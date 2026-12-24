@@ -24,6 +24,14 @@ export function useNote(path: string | null, { enabled }: QueryControl) {
   return useQuery({ ...noteQuery(path), enabled: enabled && path !== null });
 }
 
+/**
+ * A note shown inside another or in a preview. One request serves every place that shows it, an
+ * answer a moment old is reused, and leaving the last of them cancels the read.
+ */
+export function useEmbeddedNote(path: string, { enabled }: QueryControl) {
+  return useQuery({ ...noteQuery(path), enabled, staleTime: 30_000, retry: false });
+}
+
 /** The query key stays the same when the GM clicks the open note. Check its freshness explicitly. */
 export function useOpenNote() {
   const queryClient = useQueryClient();
@@ -32,10 +40,11 @@ export function useOpenNote() {
 
 export function useRefreshNotes() {
   const queryClient = useQueryClient();
-  return useCallback(
-    () => queryClient.invalidateQueries({ queryKey: NOTE_KEYS.all }, { cancelRefetch: false }),
-    [queryClient],
-  );
+  return useCallback(async () => {
+    // A link check already running may have read the files before they changed.
+    await queryClient.cancelQueries({ queryKey: NOTE_KEYS.allReferences() });
+    await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.all }, { cancelRefetch: false });
+  }, [queryClient]);
 }
 
 /** The file as it is now, replacing the cached note. */
@@ -48,11 +57,19 @@ export function useReloadNote() {
   };
 }
 
-async function refreshSearches(queryClient: QueryClient) {
-  const filter = { queryKey: NOTE_KEYS.searches() };
-  // Invalidation alone can reuse an initial search that started before the write.
-  await queryClient.cancelQueries(filter);
-  await queryClient.invalidateQueries(filter);
+async function restart(queryClient: QueryClient, queryKey: readonly string[]) {
+  // Invalidation alone can reuse an initial read that started before the write.
+  await queryClient.cancelQueries({ queryKey });
+  await queryClient.invalidateQueries({ queryKey });
+}
+
+/** For a write made outside these hooks, such as a pasted image: the vault's links are checked again. */
+export const refreshReferences = (queryClient: QueryClient) => restart(queryClient, NOTE_KEYS.allReferences());
+
+/** Find and the link check read the files' text, so a write makes both out of date. */
+function refreshTextQueries(queryClient: QueryClient) {
+  void restart(queryClient, NOTE_KEYS.searches());
+  void refreshReferences(queryClient);
 }
 
 export function useSaveNote() {
@@ -70,7 +87,7 @@ export function useSaveNote() {
     // The tree holds only paths, which a save does not change.
     onSuccess: (note) => {
       queryClient.setQueryData(NOTE_KEYS.note(note.path), note);
-      void refreshSearches(queryClient);
+      refreshTextQueries(queryClient);
     },
   });
 }
@@ -87,12 +104,18 @@ export function isNoteChangedError(error: unknown): boolean {
 export function useCreateNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (path: string) => NotesApi.createNote(path),
+    mutationFn: ({ path, vaultId }: { path: string; vaultId: string }) => NotesApi.createNote(path, vaultId),
     retry: false,
     onSuccess: (created) => {
       queryClient.setQueryData(NOTE_KEYS.note(created.path), created);
-      void refreshSearches(queryClient);
+      refreshTextQueries(queryClient);
       void queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true });
+    },
+    // Someone else made the note, or another vault is open now: the list is out of date.
+    onError: (error) => {
+      if (error instanceof NotesApiError && (error.status === 409 || error.status === 412)) {
+        void queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true });
+      }
     },
   });
 }
@@ -127,4 +150,19 @@ export function useNoteSearch(text: string, { enabled }: QueryControl) {
 /** Results that may miss matches: the vault listing or the result list was cut, or notes could not be read. */
 export function isPartialSearch(result: { truncated: boolean; skipped: number }): boolean {
   return result.truncated || result.skipped > 0;
+}
+
+/**
+ * Every link in the saved notes of the vault `vaultId`, read while the panel that shows it is open.
+ * Check the answer's own vault ID before showing it.
+ */
+export function useNoteReferences(vaultId: string, { enabled }: QueryControl) {
+  return useQuery({
+    queryKey: NOTE_KEYS.references(vaultId),
+    queryFn: ({ signal }) => NotesApi.getReferences(signal),
+    enabled,
+    staleTime: 0,
+    gcTime: 30_000,
+    retry: false,
+  });
 }

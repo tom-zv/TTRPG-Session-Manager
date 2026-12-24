@@ -15,6 +15,7 @@ import {
   getActiveTab,
   moveTabToPane,
   openBlankTab,
+  openNoteBeside,
   openNoteInPane,
   reorderTab,
   showPassage,
@@ -505,6 +506,16 @@ export function useNotesWorkspace(
     openNote,
     navigateNoteHistory,
     openBlankTab: (paneId?: string) => commit(s => openBlankTab(s, paneId ?? s.activePaneId)),
+    /** Shows a passage beside `paneId`; returns the tab that shows it. */
+    openBeside: (paneId: string, path: string, fragment: string | undefined) => {
+      let shown: string | undefined;
+      commit(s => {
+        const next = openNoteBeside(s, paneId, path, fragment, positionOf);
+        shown = getActiveTab(next)?.id;
+        return next;
+      });
+      return shown;
+    },
     splitWithNote: (targetPaneId: string, side: SplitSide, path: string) =>
       commit(s => splitPaneWithNote(s, targetPaneId, side, path)),
     activatePane: (paneId: string) => commit(s => activatePane(s, paneId), true),

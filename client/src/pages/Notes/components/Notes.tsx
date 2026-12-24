@@ -22,7 +22,7 @@ import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
-import { findTabByPath, getActivePane, MAX_NOTE_PANES, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
+import { findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
@@ -31,7 +31,6 @@ import styles from "./Notes.module.css";
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
 const READER_COLUMNS_KEY = "ttrpg:notes:readerColumns";
 const MAX_RECENT = 6;
-const NARROW_PANES_QUERY = "(max-width: 768px)";
 
 function readRecentPaths(): string[] {
   try {
@@ -463,7 +462,8 @@ export const Notes: FC = () => {
 
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
   const createAndOpen = async (path: string) => {
-    const created = await createNote.mutateAsync(path);
+    // The ID of the vault whose folders the form listed.
+    const created = await createNote.mutateAsync({ path, vaultId: tree.data?.vaultId ?? "" });
     workspace.openNote(created.path, "replace-active", { onOpen: () => requestIntent({ kind: "edit", path: created.path }) });
   };
 
@@ -647,6 +647,11 @@ export const Notes: FC = () => {
     );
   }
 
+  const openBeside = (paneId: string) => (path: string, fragment: string | undefined) => {
+    const tabId = workspace.openBeside(paneId, path, fragment);
+    // The preview that held the focus is gone.
+    requestAnimationFrame(() => document.getElementById(`notes-panel-${tabId}`)?.focus({ preventScroll: true }));
+  };
   const viewProps = {
     notePaths,
     assetPaths: tree.data?.assets ?? [],
@@ -667,7 +672,13 @@ export const Notes: FC = () => {
         viewProps={{
           ...viewProps,
           onSelectNote: next => selectNote(next, owner.id),
+          // A note made from a link, or one found to exist, opens beside the note that names it.
+          onOpenNewTab: (next, edit) => workspace.openNote(next, "new-tab", {
+            paneId: owner.id,
+            onOpen: edit ? () => requestIntent({ kind: "edit", path: next }) : undefined,
+          }),
           intent: owner.id === activePaneId ? intent : null,
+          onOpenBeside: openBeside(owner.id),
           onIntentDone: finishIntent,
           isActivePane: owner.id === activePaneId,
         }}
@@ -725,6 +736,7 @@ export const Notes: FC = () => {
             onCreateNote={createAndOpen}
             onOpenSearchHit={openSearchHit}
             searchEnabled={enabled}
+            vaultId={vaultId}
           />
           <div className={styles.tabWorkspace}>
             {hasSplit ? (

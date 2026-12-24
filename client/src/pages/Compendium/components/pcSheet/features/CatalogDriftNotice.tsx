@@ -10,7 +10,7 @@ import { pcCounterName, pcLostBenefits, pcLostCounters } from "shared/domain/enc
 import { pcObsoleteGrantMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
-import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -367,7 +367,9 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
       </div>
     );
   }
-  const updated = refreshPcOrigin(sheet.build, drift.ref, option, undefined, slotFeats.options);
+  // A player's record says nothing of a granted spell the campaign cannot use: whether a held one stays only the save knows.
+  const unlisted = option.authoring ? [] : pcUnlistedSpells(sheet.build, drift.ref, option, slotFeats.options);
+  const updated = refreshPcOrigin(sheet.build, drift.ref, option, undefined, slotFeats.options, unlisted);
   // An origin held from before its text was kept gets it with the update.
   const refreshed = updated && (drift.ref === "species" || drift.ref === "background")
     ? pcSettledOriginTexts(sheet.build, updated, new Map([[option.id, option]]), { newId: () => "preview-feature-text" as PcFeatureId, updated: drift.ref })
@@ -435,9 +437,10 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
             </li>
           ))}
         </ul>
-      ) : !lineage.takes && !lineage.unknown && !untaught && !extra.length && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
+      ) : !lineage.takes && !lineage.unknown && !untaught && !unlisted.length && !extra.length && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
       {lineage.takes && <p>The lineage replaces benefits of the species. Update takes those the character still has and lists them.</p>}
       {lineage.unknown && <p>A lineage can replace benefits of the species. If this update takes any, it lists them.</p>}
+      {unlisted.length > 0 && <p>Checked on save: {[...new Set(unlisted.map(spell => spell.name))].join(", ")}.</p>}
       {untaught && <p>The Compendium no longer gives some of this training. Update takes what nothing else gives, and lists it.</p>}
       <p className={styles.muted}>Your own text and the answers that still fit are kept.</p>
       {regranted.length > 0 && (

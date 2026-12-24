@@ -54,6 +54,7 @@ const router = express.Router();
 router.use(userAuth(), requireGm);
 router.get("/tree", notesController.getTree);
 router.get("/search", notesController.search);
+router.get("/references", notesController.getReferences);
 router.get("/note", notesController.getNote);
 router.post("/note", createNoteBody, notesController.createNote);
 router.put("/note", noteBody, notesController.putNote);

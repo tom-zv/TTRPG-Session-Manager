@@ -24,6 +24,7 @@ import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js
 const VAULT_UNAVAILABLE = "The notes vault directory is not available";
 const VAULT_NOT_CONFIGURED = "No notes vault is configured";
 const NOTE_CHANGED = "The note changed on disk since you opened it";
+const VAULT_CHANGED = "The notes vault changed since this list was loaded";
 const NOTE_NOT_FOUND = "Note not found";
 const FOLDER_NOT_FOUND = "Folder not found";
 const NOT_UTF8 =
@@ -110,8 +111,10 @@ interface VaultScan {
   assets: string[];
   /** The note limit cut the list. */
   truncated: boolean;
-  /** A folder below the root could not be listed, so some notes may be missing. */
-  incomplete: boolean;
+  /** Notes the limit left out. */
+  omittedNotes: number;
+  /** Folders below the root that could not be listed, so some notes may be missing. */
+  unlistedFolders: number;
 }
 
 /** Errors that mean a folder below the root cannot be listed right now (unreadable or gone). */
@@ -123,7 +126,7 @@ const UNLISTABLE_FOLDER = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
  * walk unless `skipUnlistableFolders` is set, in which case it is left out and reported.
  */
 async function scanVault(root: string, limit: number, skipUnlistableFolders: boolean): Promise<VaultScan> {
-  let incomplete = false;
+  let unlistedFolders = 0;
 
   // Entries are read side by side: on a Windows drive under WSL each folder costs milliseconds. The
   // results keep the walk's order, so the note limit always cuts the same notes.
@@ -135,7 +138,7 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
       if (folder === root) throw new HttpError(503, VAULT_UNAVAILABLE);
       const code = errorCode(err);
       if (skipUnlistableFolders && code !== undefined && UNLISTABLE_FOLDER.has(code)) {
-        incomplete = true;
+        unlistedFolders++;
         return [];
       }
       throw err;
@@ -171,7 +174,7 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
   const allNotes = files.filter((file) => file.isNote).map((file) => file.path);
   const notes = allNotes.slice(0, limit).sort(compareCaseInsensitive);
   const assets = files.filter((file) => !file.isNote).map((file) => file.path).sort(compareCaseInsensitive);
-  return { notes, assets, truncated: allNotes.length > limit, incomplete };
+  return { notes, assets, truncated: allNotes.length > limit, omittedNotes: allNotes.length - notes.length, unlistedFolders };
 }
 
 export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {
@@ -330,12 +333,15 @@ const CREATE_EXCLUSIVE =
 /**
  * Creates an empty note in an existing visible folder. The file is created exclusively, so an
  * existing file, folder or symlink (even a dangling one) at that name is a 409 and keeps its bytes.
+ * `vaultId` names the vault the caller chose the path in: the root written under must be that one,
+ * or the answer is 412 and nothing is written.
  */
-export async function createNote(notePath: string): Promise<NoteDTO> {
+export async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
   const problem = validateNotePath(notePath);
   if (problem) throw new ValidationError(problem);
 
   const root = await vaultRoot();
+  if (vaultIdentity(root) !== vaultId) throw new HttpError(412, VAULT_CHANGED);
   const folder = await resolveParentFolder(root, notePath);
   let handle: FileHandle;
   try {
@@ -577,11 +583,44 @@ export async function createNoteAsset(
 const SEARCH_QUERY_MIN = 2;
 const SEARCH_QUERY_MAX = 200;
 const MAX_SEARCH_HITS = 50;
-const SEARCH_CONCURRENCY = 8;
+const READ_CONCURRENCY = 8;
 const EXCERPT_LENGTH = 140;
 
+/** Runs `run` over the notes, a few at a time, keeping their order. */
+export async function mapNotes<T>(paths: readonly string[], run: (notePath: string) => Promise<T>): Promise<T[]> {
+  const results: T[] = new Array<T>(paths.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < paths.length) {
+      const i = next++;
+      results[i] = await run(paths[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, paths.length) }, worker));
+  return results;
+}
+
+/** A listed note's text, or null when it vanished, cannot be read or is over the size limit. */
+export async function readNoteText(root: string, notePath: string): Promise<string | null> {
+  try {
+    const abs = await resolveVisible(root, notePath, NOTE_NOT_FOUND);
+    const stats = await fs.stat(abs);
+    if (!stats.isFile() || stats.size > MAX_NOTE_BYTES) return null;
+    const bytes = await fs.readFile(abs);
+    return bytes.length > MAX_NOTE_BYTES ? null : bytes.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** The vault as a whole-text read starts on it. A folder that cannot be listed is left out and counted. */
+export async function openVaultForReading(limit = MAX_TREE_NOTES) {
+  const root = await vaultRoot();
+  return { root, vaultId: vaultIdentity(root), ...await scanVault(root, limit, true) };
+}
+
 /** Plain text around `index` in `line`, about EXCERPT_LENGTH characters, whitespace collapsed. */
-function excerptAround(line: string, index: number, matchLength: number): string {
+export function excerptAround(line: string, index: number, matchLength: number): string {
   const width = Math.max(EXCERPT_LENGTH, matchLength);
   let start = Math.max(0, index - Math.floor((width - matchLength) / 2));
   const end = Math.min(line.length, start + width);
@@ -617,17 +656,8 @@ function originalRange(line: string, lowerStart: number, lowerLength: number): {
 type SearchOutcome = { hit: NoteSearchHitDTO; title: boolean } | "miss" | "skipped";
 
 async function searchOne(root: string, notePath: string, needle: string): Promise<SearchOutcome> {
-  let content: string;
-  try {
-    const abs = await resolveVisible(root, notePath, NOTE_NOT_FOUND);
-    const stats = await fs.stat(abs);
-    if (!stats.isFile() || stats.size > MAX_NOTE_BYTES) return "skipped";
-    const bytes = await fs.readFile(abs);
-    if (bytes.length > MAX_NOTE_BYTES) return "skipped";
-    content = bytes.toString("utf8");
-  } catch {
-    return "skipped";
-  }
+  const content = await readNoteText(root, notePath);
+  if (content === null) return "skipped";
 
   const lines = content.split(/\r\n|\r|\n/);
   if (lines[0]?.startsWith("﻿")) lines[0] = lines[0].slice(1);
@@ -666,20 +696,9 @@ export async function searchNotes(query: string): Promise<NoteSearchResponseDTO>
   }
   const needle = trimmed.toLowerCase();
 
-  const root = await vaultRoot();
   // A folder that cannot be listed leaves its notes out; the result then says it is incomplete.
-  const tree = await scanVault(root, MAX_TREE_NOTES, true);
-  const paths = tree.notes;
-  const outcomes: SearchOutcome[] = new Array<SearchOutcome>(paths.length);
-
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < paths.length) {
-      const i = next++;
-      outcomes[i] = await searchOne(root, paths[i], needle);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(SEARCH_CONCURRENCY, paths.length) }, worker));
+  const tree = await openVaultForReading();
+  const outcomes = await mapNotes(tree.notes, notePath => searchOne(tree.root, notePath, needle));
 
   const titleHits: NoteSearchHitDTO[] = [];
   const bodyHits: NoteSearchHitDTO[] = [];
@@ -693,7 +712,7 @@ export async function searchNotes(query: string): Promise<NoteSearchResponseDTO>
 
   return {
     hits: ordered.slice(0, MAX_SEARCH_HITS),
-    truncated: tree.truncated || tree.incomplete || ordered.length > MAX_SEARCH_HITS,
+    truncated: tree.truncated || tree.unlistedFolders > 0 || ordered.length > MAX_SEARCH_HITS,
     skipped,
   };
 }

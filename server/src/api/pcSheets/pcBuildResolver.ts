@@ -30,14 +30,13 @@ import {
 import { pcFollowedPackages, pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
-  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, pcSlotFeats, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
-  pcBookPickRows, pcSpellbookClass, pcSpellbookIds, pcSpellPickOwnerIds,
+  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
+  pcBookPickRows, pcSpellbookClass, pcSpellbookIds, pcSpellPickOwnerIds, spellLine,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
-import { pcHeldFeatSpellSlot, pcWithFeatSpellSlot } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcIgnoredIncreases, pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcReplacesClassFeature } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
-import { pcProgressionGrantIds, pcWithoutLostPicks, pcWithoutOldSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
-import { pcDefenseValue, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcProgressionGrantIds, pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { pcDefenseValue, pcReconcileTraits, pcTraitsThroughLevel } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import {
   pcAbilityAward, pcAppliedIncreases, pcAbilityIssue, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
@@ -51,9 +50,9 @@ import {
   applyPcBackgroundCustom, NO_OTHER_GRANTS, sameBackground, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
-import { pcFeatsLosingOwner, pcWithHandedOverFeats } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
+import { pcDeletedSharedFeats, pcFeatsLosingOwner, pcHeirOptionIds, pcPrintingOrigin, pcWithHandedOverFeats, pcWithoutAward, pcWithoutDeletedFeatPicks } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import {
-  pcLostFeaturePicks, pcWithoutLostAwards, pcWithoutLostFeaturePicks, pcWithoutReleasedTraining, pcWithRestoredTraining,
+  answersThroughLevel, pcLostFeaturePicks, pcWithoutLostAwards, pcWithoutLostFeaturePicks, pcWithoutReleasedTraining, pcWithRestoredTraining,
 } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
@@ -65,6 +64,7 @@ import {
 import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
+import { pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
 import { findGrantSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
 import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -403,6 +403,8 @@ export class BuildResolver {
   private readonly branches = new Map<string, string>();
   /** One answer per owner's substitute slot across all requests in this save (15-R5), by `<owner> <choice key>`. */
   private readonly substitutes = new Map<string, PcFeatureChoice>();
+  /** The granted spell lines this save asked for that the campaign cannot use, by owner: left out and marked (`leftOutMarks`). */
+  private readonly skippedSpells = new Map<PcOriginRef, Set<string>>();
   /** Answers with a repeated option, by option and answer as sent: a later request of this save that sends the same one names the same picks. */
   private readonly repeats = new Map<string, PcFeatureChoice>();
 
@@ -508,7 +510,7 @@ export class BuildResolver {
   private async pickDetails(build: PcBuild, features: readonly PcFeature[]): Promise<Map<number, PcCatalogOptionDetail>> {
     const options = new Map<number, PcCatalogOptionDetail>();
     const gone = features.flatMap(feature => [feature, ...pcPickedFrom(build, feature.id).gone]);
-    for (const id of [...gone.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, gone)]) {
+    for (const id of [...gone.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, gone), ...pcHeirOptionIds(build, features)]) {
       const detail = id === undefined ? null : await this.ownedDetail(id);
       if (detail) options.set(detail.id, detail);
     }
@@ -662,7 +664,8 @@ export class BuildResolver {
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
-    const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+    const going = state.build.features.filter(feature => feature.category === "feat");
+    const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others, await this.heirOptions(state.build, going));
     return this.restoredPackageFeat(stored, withAsidePicks(stored, state.build, applied));
   }
 
@@ -1061,19 +1064,23 @@ export class BuildResolver {
 
   /**
    * The saved build with each feat's spell slot paying for the feats held now (C14-4-R2): one taken, changed or removed after
-   * the feat counts from this save on, and the table of one it replaced goes. Nothing changes while one of them cannot be read.
+   * the feat counts from this save on. The table of one it replaced goes and the new one's comes, less the spells the
+   * campaign does not have. Nothing changes while one of them cannot be read.
    */
-  async slotFeats(build: PcBuild): Promise<PcBuild> {
+  async slotFeats({ build, entity }: { build: PcBuild; entity: PcAcquireEntity }): Promise<PcBuild> {
     let next = build;
-    for (const { ref, origin } of pcTrainingOwners(build)) {
-      const slot = origin.applied?.flatMap(mark => pcHeldFeatSpellSlot(mark, origin) ?? [])[0];
-      const option = slot && await this.ownedDetail(slot.catalogIds[0]);
-      if (!slot || !option?.metadata.featSpellSlot) continue;
-      const options = await this.heldFeats(option, build, true);
-      if (options.size < pcHeldFeatSources(option, build).length) continue;
-      const feats = pcSlotFeats(option, { build, options, characterLevel: 1 }).map(feat => feat.id);
-      if (samePcJson([...feats].sort(), slot.catalogIds.slice(1).sort())) continue;
-      next = pcWithoutOldSlotTable(updateOwnerOrigin(next, ref, held => pcWithFeatSpellSlot(held, slot.resourceKey, feats)), ref, option, options);
+    for (const { ref, optionId } of pcSlotOwners(build)) {
+      const option = await this.ownedDetail(optionId);
+      if (!option) continue;
+      const options = await this.heldFeats(option, next, true);
+      const change = pcSlotTableChange(next, ref, option, options);
+      if (!change) continue;
+      const spells = new Map<string, Omit<PcSpell, "id" | "availability">>();
+      for (const { key, apply } of change.lines) {
+        const found = apply?.kind === "spell" ? await this.grantSpell(option, apply.spell) : null;
+        if (found) spells.set(key, acquiredSpell(found));
+      }
+      next = pcWithSlotTable(change, entity, options, spells, prefix => `${prefix}-${randomUUID()}`);
     }
     return next;
   }
@@ -1602,14 +1609,19 @@ export class BuildResolver {
     const wrong = pcAbilityIssue(option, changed, lines, new Set(keys), context.entity.abilityScores);
     if (wrong) throw issue("keys", wrong.message);
     const spells = new Map<string, Omit<PcSpell, "id" | "availability">>();
+    const skipped: string[] = [];
     for (const { key, apply } of added) {
       const at = confirmed.get(key)!;
       if (apply?.kind === "feature") options.set(apply.optionId, await this.require(apply.optionId, path ? `${path}.${at}` : at));
       if (apply?.kind === "spell") {
         const { spell } = apply;
         const found = await this.grantSpell(option, spell);
-        // One use casts any of the list, so a spell the campaign does not offer is left out, not named.
-        if (!found && option.metadata.spellUse) continue;
+        // The client cannot tell that a spell the option grants outright is hidden, outside the campaign or missing: it is
+        // left out and nothing says so. A spell the player picks was offered to them, so another one is refused.
+        if (!found && spell.choice === undefined) {
+          skipped.push(spellLine(key, spell));
+          continue;
+        }
         const choice = option.choices.find(choice => choice.key === spell.choice);
         if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
           || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
@@ -1654,6 +1666,7 @@ export class BuildResolver {
     made.forEach(feature => this.acquired.add(`feature:${feature.id}`));
     const ref = owner ?? (made.length > 0 ? `feature:${made[0].id}` as const : undefined);
     if (ref) applied.build = pcWithUpgradeRanks(applied.build, ref, option, added);
+    if (ref && skipped.length > 0) this.skippedSpells.set(ref, new Set([...this.skippedSpells.get(ref) ?? [], ...skipped]));
     if (ref) sentSubstitutes.forEach(({ answer }) => this.substitutes.set(`${ref} ${answer.key}`, answer));
     // A held fixed grant another owner gives is this owner's second claim: recorded for a later refresh (Q57).
     if (ref) applied.build = pcWithOwnMarks(pcWithShareMarks(applied.build, ref, option, reclaimed), ref, [...added, ...reclaimed]);
@@ -1851,17 +1864,20 @@ export class BuildResolver {
   }
 
   /**
-   * The fixed spells `build` newly grants an owner (all of them for one not held in `stored`), by the line of their spell
-   * mark, and the marks for those of them the campaign cannot use.
+   * The fixed spells `build` newly grants an owner (all of them for one not held in `stored`) or this save asked for, by the
+   * line of their spell mark, and the marks for those of them the campaign cannot use. One that waits for the player to
+   * tick it counts only when asked for: an Update keeps its earlier mark.
    */
   private async leftOutSpells(option: PcCatalogOptionDetail, ref: PcOriginRef, build: PcBuild, stored: PcBuild | undefined) {
     const lines = (of: PcBuild) => originSpellLines(this.connection, this.viewer.campaignId, of, ref, option);
     const seen = new Set(stored ? (await lines(stored)).map(entry => entry.line) : []);
     const taken = takenSpellLines(build, ref);
+    const asked = this.skippedSpells.get(ref);
+    const marked = new Set(stored ? [] : pcOriginAt(build, ref)?.applied);
     const granted = new Set<string>();
     const marks: string[] = [];
-    for (const { line, spell } of await lines(build)) {
-      if (seen.has(line)) continue;
+    for (const { line, spell, waits } of await lines(build)) {
+      if (!asked?.has(line) && (waits ? !marked.has(pcLeftOutSpellMark(line)) : seen.has(line))) continue;
       granted.add(line);
       if (!taken.has(line) && !await this.grantSpell(option, spell)) marks.push(pcLeftOutSpellMark(line));
     }
@@ -2309,6 +2325,10 @@ export class BuildResolver {
         && (from || source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK)))
         && !this.scope.options.has(source.catalogId)
         && resolved.features.some(row => row.id === id && row.source.catalogId === source.catalogId && !row.sourceParagraphs)).map(row => row.id));
+      // A feat whose owner went can stay in the request: one the viewer could not see gave it, or may give it too
+      // (`pcMayHaveUnseenHeir`). No other owner does.
+      const ends = this.hidesOwner(resolved) ? () => true : (feat: PcFeature) => pcPrintingOrigin(feat) !== undefined;
+      pcFeatsLosingOwner(stored, await this.loweredClasses(stored, resolved)).filter(feat => !feat.sourceParagraphs && ends(feat)).forEach(({ id }) => hidden.add(id));
       if (hidden.size) {
         const options = new Map<number, PcCatalogOptionDetail>();
         for (const id of new Set([...pcTrainingOwnerIds(stored), ...pcTrainingOwnerIds(resolved)])) {
@@ -2320,7 +2340,11 @@ export class BuildResolver {
     }
     resolved = withStoredSpells(resolved, stored);
     // A class feature's pick goes with that feature and with its answer. The text it links is not needed to know so.
-    if (stored) resolved = pcWithoutLostFeaturePicks(stored, resolved, await this.repackaged(stored, resolved));
+    if (stored) {
+      const repackaged = await this.repackaged(stored, resolved);
+      const lost = pcLostFeaturePicks(stored, resolved, repackaged);
+      if (lost.length) resolved = pcWithoutLostFeaturePicks(stored, resolved, new Map([...repackaged, ...await this.heirOptions(resolved, lost)]));
+    }
     // A feature acquired for a choice no longer answers it once that origin goes or links another option.
     const kept = (ref: NonNullable<PcFeature["from"]>["ref"]) => {
       const now = pcOriginAt(resolved, ref)?.catalogId;
@@ -2329,27 +2353,67 @@ export class BuildResolver {
     const linked: PcBuild = {
       ...resolved,
       features: resolved.features.map(feature => {
-        if (!feature.from || kept(feature.from.ref)) return feature;
-        const next = { ...feature };
+        // Nor does one keep the mark of the species or background that printed it once that is no longer the character's. An
+        // unedited one still held is one the new origin prints too, so it is that one's.
+        const printed = pcPrintingOrigin(feature);
+        const owned = printed && stored?.[printed]?.catalogId !== undefined && !kept(printed)
+          && (feature.sourceParagraphs || resolved[printed]?.catalogId === undefined) ? pcWithoutAward(feature) : feature;
+        if (!owned.from || kept(owned.from.ref)) return owned;
+        const next = { ...owned };
         delete next.from;
         return next;
       }),
     };
     // A pick whose feature or spell the save removed no longer answers its choice, which reopens (10r7-R1).
-    return stored ? this.withoutLostPackages(stored, pcWithoutLostPicks(stored, linked)) : linked;
+    if (!stored) return linked;
+    const deleted = pcDeletedSharedFeats(stored, linked);
+    const opened = pcWithoutDeletedFeatPicks(pcWithoutLostPicks(stored, linked), deleted, deleted.length ? await this.heirOptions(linked, deleted) : new Map());
+    return this.withoutLostPackages(stored, opened);
   }
 
-  /** `stored` and `next` with a feat held once under the origin that still gives it (`pcWithHandedOverFeats`), hidden or not. */
+  /** `stored` and `next` with a feat held once under the owner that still gives it (`pcWithHandedOverFeats`), hidden or not. */
   private async handedOver(stored: PcBuild, next: PcBuild): Promise<[PcBuild, PcBuild]> {
-    const feats = pcFeatsLosingOwner(stored, next);
+    const lowered = await this.loweredClasses(stored, next);
+    const feats = pcFeatsLosingOwner(stored, lowered);
     if (!feats.length) return [stored, next];
-    const options = new Map<number, PcCatalogOptionDetail>();
-    for (const id of new Set([...feats.map(feature => feature.source.catalogId), next.species?.catalogId, next.background?.catalogId])) {
-      const detail = id === undefined ? null : await this.ownedDetail(id);
-      if (detail) options.set(detail.id, detail);
+    const handed = pcWithHandedOverFeats(stored, lowered, await this.heirOptions(next, feats));
+    return [handed.stored, { ...handed.next, classes: next.classes }];
+  }
+
+  /**
+   * `next` without the answers its lowered classes hold above their new level: held answers are server-owned, so a request
+   * cannot say they went. A class the campaign hides now still loses the mastery picks of its lost levels, by its held detail
+   * (06-R5), and the defenses it prints above them.
+   */
+  async loweredClasses(stored: PcBuild, next: PcBuild): Promise<PcBuild> {
+    let changed = false;
+    const classes = [];
+    for (const entry of next.classes) {
+      const held = stored.classes.find(candidate => candidate.id === entry.id);
+      if (!held || held.level <= entry.level) {
+        classes.push(entry);
+        continue;
+      }
+      const retained = async (origin: PcBuildOrigin) => {
+        if (origin.catalogId === undefined) return origin;
+        const option = await this.option(origin.catalogId) ?? await this.masteryAwards(origin.catalogId);
+        return answersThroughLevel(pcTraitsThroughLevel(origin, option, entry.level), option, entry.level);
+      };
+      changed = true;
+      classes.push({ ...entry, origin: await retained(entry.origin), ...(entry.subclass ? { subclass: await retained(entry.subclass) } : {}) });
     }
-    const handed = pcWithHandedOverFeats(stored, next, options);
-    return [handed.stored, handed.next];
+    return changed ? { ...next, classes } : next;
+  }
+
+  /** Whether an owner of the build is hidden from this viewer. */
+  private hidesOwner({ species, background, features }: PcBuild): boolean {
+    return [species, background, ...features.map(({ source }) => source)].some(origin => origin?.catalogId !== undefined && !this.scope.options.has(origin.catalogId));
+  }
+
+  /** What tells who else gives these feats (`pcHeirOptionIds`), hidden options included. */
+  private async heirOptions(build: PcBuild, feats: readonly PcFeature[]): Promise<Map<number, PcCatalogOptionDetail>> {
+    const read = await Promise.all(pcHeirOptionIds(build, feats).map(id => this.ownedDetail(id)));
+    return new Map(read.flatMap(option => option ? [[option.id, option] as const] : []));
   }
 
   /**

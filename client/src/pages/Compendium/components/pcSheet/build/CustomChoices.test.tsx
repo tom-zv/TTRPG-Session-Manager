@@ -1336,7 +1336,7 @@ test.each([[false, 9], [true, 9], [false, 3]] as const)("a d6 level at CON +2 in
     await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "46");
   }
   expect(stop.getByText(`Max HP ${start} → 46 (Dwarf +1, Tough +2)`, { exact: false })).toBeVisible();
-  expect(stop.queryAllByText(/Dwarf \+3, Tough \+6.*included: 3.*Pending: \+6/)).toHaveLength(credit === 3 ? 1 : 0);
+  expect(stop.queryAllByText(/Dwarf \+3, Tough \+6\. Pending: \+6 HP/)).toHaveLength(credit === 3 ? 1 : 0);
   await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
   const save = recorder.saves[0];
   expect(save).toMatchObject({ entity: { hp: typed ? 46 : start + 6 }, confirmedMaximum: { maximum: 46, credit: 12 } });

@@ -69,6 +69,8 @@ export interface NotesWorkspaceState {
 }
 
 export const MAX_NOTE_PANES = 3;
+/** Screens too narrow for panes side by side, where none can be split. */
+export const NARROW_PANES_QUERY = "(max-width: 768px)";
 
 export type OpenMode = "replace-active" | "new-tab";
 export type SplitSide = "left" | "right";
@@ -285,6 +287,30 @@ export function splitPaneWithNote(
     activePaneId: pane.id,
     nextId: state.nextId + 2,
   };
+}
+
+/**
+ * Shows a note in the pane beside `paneId`: the one to its right, else to its left, in a new tab
+ * unless a tab there shows the note already; a single pane is split. No tab is replaced.
+ */
+export function openNoteBeside(
+  state: NotesWorkspaceState,
+  paneId: string,
+  path: string,
+  fragment: string | undefined,
+  positionOf: PositionOf = atTop,
+): NotesWorkspaceState {
+  const at = state.panes.findIndex(pane => pane.id === paneId);
+  if (at < 0) return state;
+  const beside = state.panes[at + 1] ?? state.panes[at - 1];
+  const existing = beside && findTabByPath(beside, path);
+  const opened = beside
+    ? openNoteInPane(state, beside.id, path, "new-tab")
+    : splitPaneWithNote(state, paneId, "right", path);
+  const tab = getActiveTab(opened);
+  if (!tab || fragment === undefined) return opened;
+  // A tab that was already there keeps where it was read, for Back.
+  return showPassage(opened, opened.activePaneId, tab.id, { fragment }, existing ? positionOf : undefined);
 }
 
 /** Drop the pane at `paneId`; the active pane moves to a neighbour only if it was the one removed. */

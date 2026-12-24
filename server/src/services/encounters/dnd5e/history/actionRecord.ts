@@ -3,6 +3,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import type { KeptPool } from "shared/DTO/encounterHistory.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PreparedDamage } from "../damageRequest.js";
@@ -53,6 +54,9 @@ interface ReversalTarget {
 export interface ActionReversal {
   kind: "undo" | "redo" | "rewind";
   targets: ReversalTarget[];
+  /** The pools it left alone. A Redo of a rewind reads them here: a count can stand where the use found it without having
+   * been given back. Private, and absent when there are none, as on older records. */
+  kept?: KeptPool[];
 }
 
 /** One reviewed hit as entered and decided. The outcomes keep prevented recipients, which have no HP event.

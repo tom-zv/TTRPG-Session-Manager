@@ -245,6 +245,24 @@ describe("nested Dialog stack", () => {
     expect(document.activeElement).toBe(innerDialog);
   });
 
+  test("Tab stops at a folded section that starts the dialog", () => {
+    const parent = vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+    render(
+      <Dialog isOpen hideHeader onClose={vi.fn()} title="Folded">
+        <details><summary>Six sheets</summary>Mira</details>
+        <button type="button">Confirm</button>
+      </Dialog>
+    );
+    const section = screen.getByText("Six sheets"), confirm = screen.getByRole("button", { name: "Confirm" });
+
+    confirm.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(section);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+    parent.mockRestore();
+  });
+
   test("closing a child dialog mounted in the same render as its parent keeps focus inside the parent dialog", async () => {
     const SameRenderNested = () => {
       const [innerOpen, setInnerOpen] = useState(true);

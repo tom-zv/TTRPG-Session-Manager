@@ -2,14 +2,15 @@ import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginText, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useConstitutionVitals } from "../build/useConstitutionVitals.js";
 import { VitalsPreview } from "../build/VitalsPreview.js";
-import { RemovesNote } from "../build/choiceDecisions.js";
+import { RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { NO_ANSWERS } from "./acquireDraft.js";
@@ -17,6 +18,7 @@ import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, us
 import { usePickRefusal } from "./useAcquirePreview.js";
 import { useHeldVitals } from "./useHeldVitals.js";
 import { ChoiceFields } from "./ChoiceFields.js";
+import { FollowerChoices } from "./FollowerChoices.js";
 import { PcFeatureEditor } from "./PcFeatureEditor.js";
 import { eligibleChoices, useHeldChoices } from "./useHeldChoices.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
@@ -102,7 +104,9 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
       }}
     >
       <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={feature} node={held.node} review={held.node?.review} />
-      <RemovesNote names={held.node?.removes} />
+      <FollowerChoices held={held} errors={errors} />
+      <RemovesNote names={held.node?.removes} checks={held.node?.checks} />
+      {held.dirty && <SlotTablesNote tables={held.tables} />}
       {hitPoints && <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       {refusal.message && <p role="alert">{refusal.message}</p>}
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
@@ -181,25 +185,33 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
   );
 }
 
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
+
 export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
   const save = useBuildSave();
   const { sheet } = usePcSheetAdapter();
-  const picked = pcPickedFrom(sheet.build, feature.id).gone.map(entry => entry.name);
+  const catalog = usePcCatalogAdapter();
+  // A feat held for one of its picks stays when another owner gives it too.
+  const { options, loading: reading } = (catalog?.useDetails ?? noDetails)(pcHeirOptionIds(sheet.build, [feature]));
+  const without = removeFeature(sheet.build, feature.id, options, sheet.catalogStates);
+  const picked = pcPickedFrom(sheet.build, feature.id).gone.filter(({ id }) => !without.features.some(entry => entry.id === id)).map(entry => entry.name);
+  const checks = without.features.filter(kept => pcCopyOwner(kept) === undefined && sheet.build.features.some(held => held.id === kept.id && held.from?.ref === `feature:${feature.id}` && !held.sourceParagraphs)).map(entry => entry.name);
   // A feature that raised Constitution gives back the hit points its levels got from it.
-  const { vitals, changed, loading } = useConstitutionVitals(sheet, { build: removeFeature(sheet.build, feature.id) }, NO_ANSWERS);
+  const { vitals, changed, loading } = useConstitutionVitals(sheet, { build: without }, NO_ANSWERS);
   return (
     <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>
       <p>Remove {feature.name} from this character? {picked.length > 0 ? `${picked.join(", ")}, its uses` : "Its uses"} and any spells it grants go with it.</p>
+      <RemovesNote checks={checks} />
       {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       <SaveFeedback save={save} />
       <div className={styles.actions}>
         <Button
           size="sm"
           variant="danger"
-          disabled={save.command.locked || loading}
+          disabled={save.command.locked || loading || reading}
           loading={save.command.pending}
           onClick={async () => {
-            const outcome = await save.save(build => removeFeature(build, feature.id), { describe: () => `${feature.name} removed.` }, undefined,
+            const outcome = await save.save(build => removeFeature(build, feature.id, options, sheet.catalogStates), { describe: () => `${feature.name} removed.` }, undefined,
               changed ? vitals.confirm : undefined);
             if (outcome?.kind === "ok") onRemoved?.();
           }}

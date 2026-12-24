@@ -148,6 +148,9 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["no targets", event("history", { ...preview, targets: [] })],
     ["more targets than versions", event("history", { ...preview, version: 0 })],
     ["an extra field", event("history", { ...preview, extra: true })],
+    ["an empty list of kept counters", event("history", { ...preview, kind: "rewind", kept: [] })],
+    ["a kept counter without a character", event("history", { ...preview, kind: "rewind", kept: [{ poolId: "dice" }] })],
+    ["a kept counter in one Undo", event("history", { ...preview, kind: "undo", kept: [{ entityId: 1, poolId: "dice" }] })],
   ] },
   { type: "roster add", valid: roster({ type: "add", templateId: 100, hidden: true }), invalid: [
     ["template zero", roster({ type: "add", templateId: 0 })],

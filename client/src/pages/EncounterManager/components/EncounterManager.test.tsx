@@ -242,7 +242,7 @@ describe("a switch of what players see while the GM is on the pinned fight", () 
     );
     open();
     await user.click(await chooseDelete(user));
-    await screen.findByRole("dialog", { name: /Delete encounter · Blackwater Ford/ });
+    await screen.findByRole("dialog", { name: "Delete Blackwater Ford?" });
     await switchTo(patrol);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(writes).toEqual([]);
@@ -254,8 +254,8 @@ describe("a switch of what players see while the GM is on the pinned fight", () 
     await switchTo(patrol);
     const question = within(screen.getByRole("dialog"));
     await user.click(question.getByRole("button", { name: "Delete encounter" }));
-    expect(await question.findByText(/Consequences changed/)).toBeVisible();
-    expect(question.getByText(patrol.name)).toBeVisible();
+    expect(await question.findByText(/details changed during review/)).toBeVisible();
+    expect(question.getByText(`Players stay on ${patrol.name}.`)).toBeVisible();
     expect(writes).toHaveLength(1);
     await user.click(question.getByRole("button", { name: "Delete encounter" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

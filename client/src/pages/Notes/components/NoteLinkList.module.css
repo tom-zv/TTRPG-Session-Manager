@@ -1,0 +1,68 @@
+.popover {
+  width: min(22rem, calc(100vw - 1.5rem));
+  padding: var(--spacing-xs);
+}
+
+.input {
+  width: 100%;
+  margin-bottom: var(--spacing-xs);
+}
+
+.list {
+  max-height: min(14rem, 40vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-sm);
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.option[aria-selected="true"] {
+  background: var(--bg-tertiary);
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.option[aria-disabled="true"] {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.option[data-kind="create"] {
+  border-top: 1px solid var(--border-color);
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.reason {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.message {
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,27 +19,34 @@ import {
   FiArrowLeft,
   FiCheck,
   FiCopy,
+  FiFileText,
   FiLink,
   FiRefreshCw,
   FiRotateCcw,
   FiZap,
 } from "react-icons/fi";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
+import { isTableRow, spliceLink } from "shared/domain/notes/linkText.js";
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
-import type { PopoverAnchor } from "src/components/Popover/Popover.js";
+import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
-import { isNoteChangedError, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
+import { isNoteChangedError, refreshReferences, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
 import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDraftRecovery.js";
 import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import { rebindToVault, withDraft, type NoteEditSession } from "../../services/noteTabSession.js";
+import { linkCount, useLinkRows } from "../../hooks/useLinkRows.js";
+import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../services/linkCompletion.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
+import { CreateLinkedNote } from "../CreateLinkedNote.js";
+import { LinkListbox, linkOptionId, LinkPopover } from "../NoteLinkList.js";
 import { actionTrigger, caretAnchor } from "./actionTrigger.js";
+import linkStyles from "../NoteLinkList.module.css";
 import styles from "./NoteEditor.module.css";
 
 interface NoteEditorProps {
@@ -47,6 +55,8 @@ interface NoteEditorProps {
   updateSession: Dispatch<SetStateAction<NoteEditSession>>;
   isVisible?: boolean;
   onClose: () => void;
+  /** Opens a note in a new tab of this pane, in the editor when `edit` is set. */
+  onOpenNewTab?: (path: string, edit: boolean) => void;
   /** Where the editing commands go, such as the note's header; they stay above the text without it. */
   commandsSlot?: HTMLElement | null;
   /** Why the note could not be read, shown with the editor's other notices. */
@@ -63,6 +73,47 @@ interface Insertion {
   /** Opened by typing `%%`, which the action replaces. */
   inline: boolean;
 }
+
+/** An open completion list, with the draft its link was read from. */
+interface Completion {
+  source: string;
+  sessionId: symbol;
+  /** Where the link starts, and the caret, as text area offsets. */
+  start: number;
+  caret: number;
+  /** Selected text that typing `[[` put back after the caret, to be the label. */
+  label?: string;
+  anchor: PopoverAnchor;
+}
+
+/** The open **Link to note** list: what it replaces, as text area offsets. */
+interface LinkCommand {
+  source: string;
+  sessionId: symbol;
+  start: number;
+  end: number;
+  embed: boolean;
+  label?: string;
+  query: string;
+  anchor: PopoverAnchor;
+}
+
+/** The note a link names but the vault lacks, being created; offsets are the text area's. */
+interface Creating {
+  source: string;
+  sessionId: symbol;
+  start: number;
+  end: number;
+  name: string;
+  embed: boolean;
+  label?: string;
+}
+
+/** Text a link label cannot hold. */
+const NOT_A_LABEL = /[[\]|\r\n]/;
+
+/** A link to place: what it writes and the note it must lead to. */
+type ChosenLink = Parameters<Parameters<typeof LinkPopover>[0]["onPick"]>[0];
 
 type PasteState =
   | { kind: "uploading" }
@@ -289,7 +340,7 @@ export function textareaPassage(field: HTMLTextAreaElement): Passage {
 }
 
 /** A plain text editor for one note. Mount it with the note's path as its key. */
-export function NoteEditor({ note, session, updateSession, isVisible = true, onClose, commandsSlot, loadError }: NoteEditorProps) {
+export function NoteEditor({ note, session, updateSession, isVisible = true, onClose, onOpenNewTab, commandsSlot, loadError }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
   const pasteSnapshot = usePasteSession(session.id);
@@ -315,6 +366,14 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   /** The text area's value when text was last selected in it; null with only a cursor. */
   const [selectionIn, setSelectionIn] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
+  const [completion, setCompletion] = useState<Completion | null>(null);
+  const [command, setCommand] = useState<LinkCommand | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [creating, setCreating] = useState<Creating | null>(null);
+  /** Set by Escape until the next `[[`. */
+  const dismissed = useRef(false);
+  /** A selection the first `[` replaced, to be put back after the second. */
+  const overSelection = useRef<{ at: number; text: string } | null>(null);
   const pendingCaret = useRef<number | null>(null);
   const handledPasteEvents = useRef(new WeakSet<object>());
   const mountedRef = useRef(true);
@@ -357,6 +416,150 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     return () => position.rememberSelection(field);
   }, [isActive, position]);
 
+  // A list belongs to the draft it was opened on; anything else that changes the text voids it.
+  const listOwner = isActive && busy === null && insertion === null;
+  if (completion && !(listOwner && completion.sessionId === session.id && (composing || completion.source === draft))) {
+    setCompletion(null);
+  }
+  if (creating && !(isActive && creating.sessionId === session.id)) setCreating(null);
+  if (command && !(listOwner && command.sessionId === session.id && command.source === draft)) setCommand(null);
+
+  const context = useMemo(
+    () => (completion ? linkContext(completion.source, completion.caret, completion.label) : null),
+    [completion],
+  );
+  const links = useLinkRows(context, path, completion?.source ?? draft, true);
+  const listId = useId();
+  const popupId = useId();
+  const completionAnchor = useRef<PopoverAnchor | null>(null);
+  completionAnchor.current = completion?.anchor ?? null;
+
+  /** Opens or follows the list for the link at the caret, after the GM typed or deleted in it. */
+  const followTyping = (field: HTMLTextAreaElement, source: string, label?: string) => {
+    const caret = field.selectionStart;
+    if (dismissed.current || caret !== field.selectionEnd) {
+      setCompletion(null);
+      return;
+    }
+    setCompletion(current => {
+      const kept = label ?? current?.label;
+      const found = linkContext(source, caret, kept);
+      if (!found) return null;
+      const same = current?.start === found.start;
+      return {
+        source,
+        sessionId: session.id,
+        start: found.start,
+        caret,
+        ...(found.label !== undefined && found.label === kept && (same || label !== undefined) && { label: kept }),
+        anchor: same ? current.anchor : caretAnchor(field, found.start + (found.embed ? 3 : 2)),
+      };
+    });
+  };
+
+  /** A caret that moves inside the open link is followed; one that leaves it closes the list. */
+  const followCaret = (field: HTMLTextAreaElement) => setCompletion(current => {
+    if (!current || field.value !== textareaValue(current.source)) return current;
+    const caret = field.selectionStart;
+    if (caret !== field.selectionEnd) return null;
+    if (caret === current.caret) return current;
+    const found = linkContext(current.source, caret, current.label);
+    return found?.start === current.start && found.label === (current.label ?? found.label) ? { ...current, caret } : null;
+  });
+  const followCaretRef = useRef(followCaret);
+  followCaretRef.current = followCaret;
+
+  /**
+   * Replaces part of the text area's value through the browser's own insertion, which keeps Ctrl+Z;
+   * setting the value from React would clear its history.
+   */
+  const replaceText = (from: number, to: number, text: string) => {
+    const field = textarea.current;
+    if (!field) return;
+    const expected = field.value.slice(0, from) + text + field.value.slice(to);
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(from, to);
+    // Where the browser refuses, the change goes into the draft directly.
+    if (document.execCommand?.("insertText", false, text) && field.value === expected) return;
+    const next = applyTextareaEdit(latestDraftRef.current, expected, eol);
+    latestDraftRef.current = next;
+    setDraft(next);
+    pendingCaret.current = from + text.length;
+    // No input event follows, so an open list is moved here.
+    setCompletion(current => {
+      if (!current) return null;
+      const found = linkContext(next, from + text.length, current.label);
+      return found?.start === current.start ? { ...current, source: next, caret: from + text.length } : null;
+    });
+  };
+
+  /** Writes `link` over the text area span, or says why nothing was changed. */
+  const writeLink = (link: ChosenLink, span: { start: number; end: number; embed: boolean; label?: string }, vault = links.vault) => {
+    if (!vault) return;
+    const source = latestDraftRef.current;
+    const spliced = spliceLink(source, {
+      range: { start: sourceOffset(source, span.start), end: sourceOffset(source, span.end) },
+      path: link.path,
+      fromPath: path,
+      vault,
+      parts: { ...link.parts, embed: span.embed, label: span.label },
+      passage: link.passage,
+    });
+    if (!spliced.ok) {
+      updateStatus({ error: `${spliced.error}. Nothing was changed.` });
+      return;
+    }
+    updateStatus({ error: null });
+    const { range } = spliced.value;
+    replaceText(span.start, span.end, spliced.value.source.slice(range.start, range.end));
+  };
+
+  const pickRow = (row: LinkRow) => {
+    if (!completion || !context || composing || completion.source !== latestDraftRef.current) return;
+    if (row.kind === "create") {
+      setCompletion(null);
+      setCreating({ ...context, source: completion.source, sessionId: session.id, name: row.name });
+      return;
+    }
+    const link = links.link(row);
+    if (!link) return;
+    setCompletion(null);
+    writeLink(link, context);
+  };
+
+  /** The note exists: completes the link that asked for it, if its draft is as it was, and opens it. */
+  const createdFromLink = (from: Creating, notePath: string) => {
+    // The dialog has to be gone for the text area to take the link.
+    flushSync(() => setCreating(null));
+    const vault = links.vault;
+    if (vault && !isBusy() && mountedRef.current && latestSessionIdRef.current === from.sessionId
+      && latestDraftRef.current === from.source) {
+      writeLink({ path: notePath, parts: { target: from.name } }, from, { ...vault, notePaths: [...vault.notePaths, notePath] });
+    } else {
+      updateStatus({ error: `${notePath} was created. The text changed meanwhile, so the link was left as typed.` });
+    }
+    onOpenNewTab?.(notePath, true);
+  };
+
+  /** Typing `[[` over a selection keeps the selected text, as the link's label. */
+  const restoreSelection = (field: HTMLTextAreaElement, at: number, text: string) => {
+    const value = field.value;
+    // Spaces around the selection stay around the link, not inside its label.
+    const core = text.trim();
+    const usable = core !== "" && !NOT_A_LABEL.test(core);
+    const lead = usable ? text.slice(0, text.indexOf(core)) : "";
+    queueMicrotask(() => {
+      if (!mountedRef.current || textarea.current !== field || field.value !== value) return;
+      dismissed.current = true;
+      replaceText(at, at + 2, `${lead}[[${usable ? text.slice(lead.length) : text}`);
+      const caret = at + lead.length + 2;
+      field.setSelectionRange(caret, caret);
+      if (pendingCaret.current !== null) pendingCaret.current = caret;
+      dismissed.current = false;
+      followTyping(field, latestDraftRef.current, usable ? core : undefined);
+    });
+  };
+
   // React's `onSelect` misses some selection changes in a text area, so listen to the browser's own.
   useEffect(() => {
     const field = textarea.current;
@@ -369,11 +572,24 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       }
       lastSelectionRef.current = selection;
       setSelectionIn(field.selectionStart === field.selectionEnd ? null : field.value);
+      followCaretRef.current(field);
+    };
+    const beforeInput = (event: InputEvent) => {
+      const bracket = event.inputType === "insertText" && event.data === "[" && !event.isComposing;
+      const { selectionStart, selectionEnd, value } = field;
+      if (bracket && selectionStart < selectionEnd) {
+        overSelection.current = { at: selectionStart, text: value.slice(selectionStart, selectionEnd) };
+        return;
+      }
+      const first = overSelection.current;
+      if (!bracket || !first || selectionStart !== first.at + 1 || value[first.at] !== "[") overSelection.current = null;
     };
     read();
     document.addEventListener("selectionchange", read);
     field.addEventListener("select", read);
+    field.addEventListener("beforeinput", beforeInput);
     return () => {
+      field.removeEventListener("beforeinput", beforeInput);
       document.removeEventListener("selectionchange", read);
       field.removeEventListener("select", read);
     };
@@ -525,6 +741,53 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     setDraft(result.value);
   };
 
+  /** **Link to note**: the same list at the caret, for the selection or the link the caret is in. */
+  const openLinkCommand = (button: HTMLElement) => {
+    const field = textarea.current;
+    if (!field) return;
+    if (command) {
+      setCommand(null);
+      return;
+    }
+    let { selectionStart: start, selectionEnd: end } = field;
+    const found = existingLink(draft, start);
+    let target: Pick<LinkCommand, "start" | "end" | "embed" | "label" | "query">;
+    if (found && sourceOffset(draft, end) <= found.range.end) {
+      const offset = (at: number) => textareaValue(draft.slice(0, at)).length;
+      target = { start: offset(found.range.start), end: offset(found.range.end), embed: found.embed, label: found.label, query: found.query };
+    } else {
+      const selected = field.value.slice(start, end);
+      const core = selected.trim();
+      if (NOT_A_LABEL.test(core)) {
+        updateStatus({ error: "A link label cannot hold [, ], | or a line break, so the selection was left as it is." });
+        return;
+      }
+      if (core) {
+        start += selected.indexOf(core);
+        end = start + core.length;
+      } else {
+        end = start;
+      }
+      target = { start, end, embed: false, label: core || undefined, query: "" };
+    }
+    if (!linkAllowed(draft, sourceOffset(draft, target.start))) {
+      updateStatus({ error: "A link cannot go inside code, a comment or an action." });
+      return;
+    }
+    updateStatus({ error: null });
+    setInsertion(null);
+    setCompletion(null);
+    const caret = caretAnchor(field, target.start);
+    setCommand({
+      source: draft,
+      sessionId: session.id,
+      ...target,
+      // A press on the button is not outside the list, so its click closes the list instead of opening it again.
+      anchor: { ...caret, contains: node => button.contains(node) || caret.contains(node) },
+    });
+  };
+  const commandAnchor = command?.anchor ?? null;
+
   const changeText = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const field = event.currentTarget;
     const next = applyTextareaEdit(draft, field.value, eol);
@@ -532,12 +795,32 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     setDraft(next);
     const input = event.nativeEvent as InputEvent;
     const caret = field.selectionStart;
-    if (input.inputType !== "insertText" || input.isComposing || input.data !== "%" || caret !== field.selectionEnd
-      || field.value.slice(0, caret - 1) + field.value.slice(caret) !== displayedText) return;
-    const range = actionTrigger(next, caret);
-    if (!range) return;
-    updateStatus({ error: null });
-    setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret), inline: true });
+    if (input.inputType === "insertText" && !input.isComposing && input.data === "%" && caret === field.selectionEnd
+      && field.value.slice(0, caret - 1) + field.value.slice(caret) === displayedText) {
+      const range = actionTrigger(next, caret);
+      if (range) {
+        updateStatus({ error: null });
+        setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret), inline: true });
+        return;
+      }
+    }
+    // Nothing opens or filters during a composition; its end is looked at once.
+    if (input.isComposing) return;
+    // Only typing and deleting open the list; a paste or a drop closes it.
+    if (!/^(?:insert(?!From)|delete)/.test(input.inputType ?? "")) {
+      setCompletion(null);
+      return;
+    }
+    if (input.data === "[" && field.value.slice(caret - 2, caret) === "[[") {
+      dismissed.current = false;
+      const replaced = overSelection.current;
+      overSelection.current = null;
+      if (replaced && caret === replaced.at + 2 && linkContext(next, caret)) {
+        restoreSelection(field, replaced.at, replaced.text);
+        return;
+      }
+    }
+    followTyping(field, next);
   };
 
   const insertLink = (source: string, start: number, end: number, link: string) => {
@@ -611,6 +894,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     void (async () => {
       try {
         const uploaded = await uploadNoteImage(path, pasted.file, pasted.contentType);
+        void refreshReferences(queryClient);
         queryClient.setQueryData<NoteTreeDTO>(NOTE_KEYS.tree(), tree => {
           if (!tree || tree.assets.includes(uploaded.path)) return tree;
           return { ...tree, assets: [...tree.assets, uploaded.path].sort(comparePaths) };
@@ -661,6 +945,35 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         }
       }
     })();
+  };
+
+  /** The keys the open list takes from the text area; everything else stays the text area's. */
+  const handleListKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!context || composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
+    const plain = !ctrlKey && !metaKey && !altKey;
+    const { active } = links;
+    if (plain && !shiftKey && (key === "ArrowDown" || key === "ArrowUp")) {
+      if (!active) return;
+      event.preventDefault();
+      links.move(key === "ArrowDown" ? 1 : -1);
+    } else if (plain && !shiftKey && (key === "Enter" || key === "Tab")) {
+      if (!active) return;
+      event.preventDefault();
+      pickRow(active);
+    } else if (key === "#" || key === "|") {
+      const name = links.completesTo();
+      if (name === null || !active) return;
+      // The highlighted note is taken first: `#` then lists its headings, `|` starts its label.
+      event.preventDefault();
+      if (key === "|" && context.label !== undefined) {
+        pickRow(active);
+        return;
+      }
+      const from = context.start + (context.embed ? 3 : 2);
+      const pipe = key === "|" && isTableRow(latestDraftRef.current, sourceOffset(latestDraftRef.current, from)) ? "\\|" : key;
+      replaceText(from, completion!.caret, name + pipe);
+    }
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -754,6 +1067,18 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         <Button
           size="sm"
           variant="ghost"
+          icon={<FiFileText aria-hidden="true" />}
+          title="Link to note"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          aria-expanded={command !== null}
+          onClick={event => openLinkCommand(event.currentTarget)}
+        >
+          {label("Link to note")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
           icon={<FiLink aria-hidden="true" />}
           title="Make action link"
           disabled={disabled || selectionIn !== displayedText}
@@ -817,7 +1142,16 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
             readOnly={disabled}
             value={displayedText}
             onChange={changeText}
+            onKeyDown={handleListKey}
             onPaste={pasteImage}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={event => {
+              setComposing(false);
+              followTyping(event.currentTarget, latestDraftRef.current);
+            }}
+            aria-autocomplete={context ? "list" : undefined}
+            aria-controls={context ? listId : undefined}
+            aria-activedescendant={context && links.active ? linkOptionId(listId, links.active) : undefined}
             onScroll={event => {
               if (isActive) position.rememberScroll(event.currentTarget);
             }}
@@ -956,6 +1290,54 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           </span>
         </div>
       </div>
+      <span className="visually-hidden" aria-live="polite">{context ? linkCount(links) : ""}</span>
+      {context && (
+        <Popover
+          id={popupId}
+          label="Link suggestions"
+          anchorRef={completionAnchor}
+          className={linkStyles.popover}
+          onClose={returnFocus => {
+            // Escape leaves what was typed and keeps the list closed until the next `[[`.
+            if (returnFocus) dismissed.current = true;
+            setCompletion(null);
+          }}
+        >
+          <LinkListbox id={listId} links={links} onPick={pickRow} />
+        </Popover>
+      )}
+      {command && commandAnchor && (
+        <LinkPopover
+          anchor={commandAnchor}
+          fromPath={path}
+          content={command.source}
+          initialQuery={command.query}
+          embed={command.embed}
+          onCreate={name => {
+            setCommand(null);
+            setCreating({ ...command, name });
+          }}
+          onPick={link => {
+            setCommand(null);
+            if (command.source === latestDraftRef.current && !isBusy()) writeLink(link, command);
+          }}
+          onClose={() => setCommand(null)}
+        />
+      )}
+      {creating && (
+        <CreateLinkedNote
+          name={creating.name}
+          embed={creating.embed}
+          fromPath={path}
+          returnFocusRef={textarea}
+          onCreated={notePath => createdFromLink(creating, notePath)}
+          onOpenExisting={notePath => {
+            setCreating(null);
+            onOpenNewTab?.(notePath, false);
+          }}
+          onClose={() => setCreating(null)}
+        />
+      )}
       <ActionDialog
         isOpen={insertion !== null}
         mode={insertion?.asLink ? "link" : "add"}

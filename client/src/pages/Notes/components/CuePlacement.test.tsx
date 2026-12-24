@@ -116,8 +116,8 @@ function drag(cue: HTMLElement, to: HTMLElement, point: { clientX: number; clien
   return dataTransfer;
 }
 
-const renderView = () =>
-  renderWithProviders(<NoteView path={path} notePaths={[path]} assetPaths={[]} />, { route: "/notes", user: testUser() });
+const renderView = (notePaths = [path]) =>
+  renderWithProviders(<NoteView path={path} notePaths={notePaths} assetPaths={[]} />, { route: "/notes", user: testUser() });
 const shelf = () => within(screen.getByRole("complementary", { name: "Cue shelf" }));
 
 beforeEach(() => installLayoutApis());
@@ -243,4 +243,34 @@ test("A cue picked up before the note changed on disk is not written into the ne
   await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
 
   expect(state.saves).toEqual([]);
+});
+
+test("Make link writes a link over the selected words only, with Undo; a cut through emphasis offers Edit at passage.", async () => {
+  const user = userEvent.setup();
+  const state = vault("Meet the Captain today.\n\n**Bo**ld words here.\n");
+  const { queryClient } = renderView([path, "Crew/Captain.md"]);
+  queryClient.setQueryData(NOTE_KEYS.tree(), {
+    configured: true, vaultId: "v", notes: [{ path: "Session.md" }, { path: "Crew/Captain.md" }], assets: [], truncated: false,
+  });
+  const layout = fakeLayout();
+  const paragraph = await screen.findByText("Meet the Captain today.");
+  act(() => layout.select("Captain"));
+
+  await user.click(screen.getByRole("button", { name: "Make link" }));
+  await user.type(screen.getByRole("combobox"), "capt");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(state.saves).toEqual(["Meet the [[Captain]] today.\n\n**Bo**ld words here.\n"]));
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(state.saves.at(-1)).toBe("Meet the Captain today.\n\n**Bo**ld words here.\n"));
+  expect(paragraph).toBeDefined();
+
+  act(() => {
+    const bold = document.querySelector("strong")!;
+    document.getSelection()!.setBaseAndExtent(bold.firstChild!, 0, bold.parentElement!.lastChild!, 4);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(screen.queryByRole("button", { name: "Make link" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Make cue" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit at passage" }));
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveFocus();
 });

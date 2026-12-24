@@ -146,7 +146,7 @@ export async function replaceSpellTags(db: Queryable, spellId: number, tags: Spe
 }
 
 // What resolves references (shared resolveSpell), of every live spell or only those that may match `names`.
-export async function fetchSpellRefIndex(db: Queryable, names?: string[]): Promise<SpellRefEntry[]> {
+export async function fetchSpellRefIndex(db: Queryable, names?: string[]): Promise<(SpellRefEntry & { importKey: string | null })[]> {
   if (names?.length === 0) return [];
   const [spells] = await db.query<RowDataPacket[]>(
     `SELECT id, name, source, import_key FROM dnd5e.spells WHERE deleted_at IS NULL${names ? ` AND (name IN (?)
@@ -170,6 +170,7 @@ export async function fetchSpellRefIndex(db: Queryable, names?: string[]): Promi
     name: row.name as string,
     source: row.source as string,
     aliases: aliasesById.get(row.id as number) ?? [],
+    importKey: row.import_key as string | null,
     formerly: formerSpellName(row as { import_key: string | null; name: string; source: string }),
   }));
 }

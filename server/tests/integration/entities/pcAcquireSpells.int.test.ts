@@ -84,11 +84,14 @@ describe('imported fixed PHB spell grants', () => {
 
     const five = levelTo(held, artificer, 5);
     const more = take(armorer, five.build, 5);
-    const attempt = { ...five, acquire: [...five.acquire, more] };
-    expect((await save(attempt).expect(400)).body.details).toEqual([{ path: 'acquire.1.keys.1', message: 'The spell is not available.' }]);
-    expect(await read()).toMatchObject({ revisions: held.revisions, build: held.build });
+    // Shatter is not in the Compendium yet: the level saves without it, and Update brings it.
+    await save({ ...five, acquire: [...five.acquire, more] }).expect(200);
+    const without = await read();
+    expect(without.build.spellSources[0].spells).toMatchObject([...source.spells, { spellId: mirror }]);
+    expect(without.catalogStates?.[`subclass:${ID}`]).toBe('current');
     const shatter = await printing('Shatter', 2);
-    await save(attempt).expect(200);
+    expect((await read()).catalogStates?.[`subclass:${ID}`]).toBe('changed');
+    await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, keys: [more.keys[1]], expected: { build: without.revisions.build } }).expect(200);
     const saved = await read();
     const spells = saved.build.spellSources[0].spells;
     expect(spells).toMatchObject([...source.spells,
@@ -213,11 +216,14 @@ describe('imported fixed PHB spell grants', () => {
     ] }]);
   });
 
-  test.each([
-    ['PHB', 'hidden'], ['PHB', 'elsewhere'], ['XPHB', 'hidden'], ['XPHB', 'elsewhere'],
-  ])('a %s printing that is %s refuses the grant without revealing it or saving anything', async (source, scope) => {
-    const { save, read, gift, http, gm, campaign, elsewhere, owner } = await catalog();
+  test.each((['player', 'GM'] as const).flatMap(by => [
+    ['PHB', 'hidden', by], ['PHB', 'elsewhere', by], ['XPHB', 'hidden', by], ['XPHB', 'elsewhere', by],
+  ] as const))('a %s printing that is %s is left out of the save of the %s without revealing it', async (source, scope, by) => {
+    const { save, read, gift, http, gm, campaign, elsewhere, owner, detail } = await catalog();
     const fallback = await printing('Thunderwave');
+    /** The spells the player's record names: the same rule as the save's. */
+    const named = async () => (await detail(gift.id, owner.token)).metadata.spellSuggestions?.map(spell => spell.name.toLowerCase());
+    expect(await named()).toEqual(['thunderwave']);
     const id = source === 'PHB' ? await printing('Thunderwave', 1, 'PHB') : fallback;
     const path = `/api/dnd5e/spells/${id}`;
     if (scope === 'hidden') {
@@ -225,36 +231,45 @@ describe('imported fixed PHB spell grants', () => {
     } else {
       await asToken(http.put(`${path}/campaigns`), gm.token).send({ campaignIds: [elsewhere.id] }).expect(200);
     }
-    const { build, revisions } = await read();
-    const request = { build, expectedRevision: 0, acquire: [take(gift, build, 1)] };
-    for (const token of [owner.token, gm.token]) {
-      expect((await save(request, token).expect(400)).body.details).toEqual([{ path: 'acquire.0.keys.2', message: 'The spell is not available.' }]);
+    expect(await named()).toEqual([]);
+    const { build } = await read();
+    const saved = await save({ build, expectedRevision: 0, acquire: [take(gift, build, 1)] }, (by === 'GM' ? gm : owner).token).expect(200);
+    for (const sheet of [saved.body as PcSheet, await read(owner.token), await read(gm.token)]) {
+      expect(sheet.build.features.map(feature => feature.name)).toEqual(['Storm Gift']);
+      expect(sheet.build.spellSources.flatMap(row => row.spells)).toEqual([]);
+      expect(Object.values(sheet.catalogStates ?? {})).not.toContain('changed');
+      expect(JSON.stringify(sheet)).not.toMatch(/thunderwave|unavailable\./i);
     }
-    expect(await read()).toMatchObject({ build, revisions });
   });
 
   test('XPHB aliases, renamed imports and homebrew namesakes cannot supply a grant', async () => {
-    const { save, read, gift, createSpell, owner, http, gm } = await catalog();
-    const { build, revisions } = await read();
-    const request = { build, expectedRevision: 0, acquire: [take(gift, build, 1)] };
-    const refused = async () => {
-      expect((await save(request, owner.token).expect(400)).body.details).toEqual([{ path: 'acquire.0.keys.2', message: 'The spell is not available.' }]);
-      expect((await read()).revisions).toEqual(revisions);
+    const { save, read, gift, createSpell, owner, http, gm, command } = await catalog();
+    const { build } = await read();
+    const grant = take(gift, build, 1);
+    await save({ build, expectedRevision: 0, acquire: [grant] }, owner.token).expect(200);
+    /** Neither offered nor added when asked for by name of its line. */
+    const leftOut = async () => {
+      const sheet = await read();
+      const originRef = `feature:${sheet.build.features[0].id}` as const;
+      expect(sheet.catalogStates?.[originRef]).toBe('current');
+      const updated = (await command({ kind: 'refreshOrigin', originRef, keys: [grant.keys[2]], expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+      expect(updated.build.spellSources.flatMap(row => row.spells)).toEqual([]);
     };
+    await leftOut();
     const rename = async (id: number, name: string) => {
       const path = `/api/dnd5e/spells/${id}`;
       const { spell } = (await asToken(http.get(`${path}/official`), gm.token).expect(200)).body;
       await asToken(http.put(path), gm.token).send({ ...spell, name, aliases: [] }).expect(200);
     };
     const other = await printing('Rolling Thunder', 1, 'XPHB', ['Thunderwave']);
-    await refused();
+    await leftOut();
     await rename(other, 'Thunderwave');
-    await refused();
+    await leftOut();
     await asToken(http.delete(`/api/dnd5e/spells/${other}`), gm.token).expect(204);
     await rename(await printing('Thunderwave'), 'Distant Thunder');
-    await refused();
+    await leftOut();
     await createSpell('Thunderwave', false, 1, false, 'XPHB');
-    await refused();
+    await leftOut();
   });
 
   test('a PHB manual reference stays unlinked and neither a stale ID nor a homebrew grant can claim XPHB', async () => {
@@ -269,8 +284,6 @@ describe('imported fixed PHB spell grants', () => {
     const manual = (spellId?: number) => ({ ...build, spellSources: [{ id: 'own', origin: { name: 'Own' },
       spells: [{ id: 'wave', name: 'Thunderwave', source: 'PHB', level: 1, availability: 'alwaysPrepared', spellId }] }] });
     const grant = take(homebrew, build, 1);
-    expect((await save({ expectedRevision: 0, build, acquire: [grant] }, owner.token).expect(400)).body.details)
-      .toMatchObject([{ path: 'acquire.0.keys.2' }]);
     const selections = [{ key: 'pick', selections: [{ key: 'pick', label: 'Thunderwave', spellId: stale }] }];
     expect((await save({ expectedRevision: 0, build, acquire: [{ ...grant, selections }] }, owner.token).expect(400)).body.details)
       .toMatchObject([{ path: 'acquire.0.selections.0.selections.0.spellId' }]);
@@ -278,9 +291,15 @@ describe('imported fixed PHB spell grants', () => {
       .toMatchObject([{ path: 'build.spellSources.0.spells.0.spellId' }]);
     expect(await read()).toMatchObject({ revisions, build });
     await save({ expectedRevision: 0, build: manual() }, owner.token).expect(200);
-    const [spell] = (await read()).build.spellSources[0].spells;
+    const written = await read();
+    const [spell] = written.build.spellSources[0].spells;
     expect(spell.source).toBe('PHB');
     expect(spell.spellId).toBeUndefined();
+    // The homebrew grant names the PHB printing alone: it is left out, never read as the XPHB one.
+    await save({ expectedRevision: written.revisions.build, build: written.build, acquire: [grant] }, owner.token).expect(200);
+    const granted = await read();
+    expect(granted.build.features.map(feature => feature.name)).toEqual(['Echo']);
+    expect(granted.build.spellSources.map(row => row.spells.length)).toEqual([1, 0]);
   });
 });
 
@@ -366,10 +385,12 @@ describe('catalog spell grants', () => {
     six.build.classes[0].subclass = pcBuildOrigin(shadow);
     const keys = resolveAcquirePlan(shadow, { build: six.build, classId: ID, characterLevel: 6 }).lines.filter(line => line.apply).map(line => line.key);
     const request = { ...six, acquire: [...six.acquire, { optionId: shadow.id, classId: ID, keys }] };
-    await save(request).expect(400);
-    expect((await read()).revisions.build).toBe(0);
+    // The spell is not in the Compendium yet: no copy and no payment, only the points of the class.
+    const without = (await save(request).expect(200)).body as PcSheet;
+    expect([without.calculated.spells, without.build.pools.map(pool => pool.label)]).toEqual([[], ['Sorcery Points']]);
     await createSpell('Summon Beast', false, 2);
-    const held = (await save(request).expect(200)).body as PcSheet;
+    const held = (await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, keys: keys.filter(key => key.includes(':spell:')),
+      expected: { build: without.revisions.build } }).expect(200)).body as PcSheet;
     const [source] = held.build.spellSources;
     const [row] = source.spells;
     const [points] = held.build.pools;

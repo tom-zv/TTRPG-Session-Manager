@@ -199,13 +199,13 @@ async function listForHistory(encounterId: number, executor: SqlExecutor): Promi
 }
 
 /**
- * A campaign's events that are not voided, from encounters whose stored phase is `ended` (also
- * `running` when asked for). Setup encounters never contribute. Ordered by encounter creation, then
- * recorded order.
+ * A campaign's events from encounters whose stored phase is `ended` (also `running` when asked for).
+ * Setup encounters never contribute. Ordered by encounter creation, then recorded order. Voided events
+ * are left out unless asked for.
  */
 async function listByCampaignId(
   campaignId: number,
-  options: { includeRunning?: boolean } = {},
+  options: { includeRunning?: boolean; includeVoided?: boolean } = {},
   executor: SqlExecutor = dnd5ePool,
 ): Promise<CampaignCombatEventDbRow[]> {
   const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
@@ -219,8 +219,7 @@ async function listByCampaignId(
      JOIN core.encounters e ON e.id = ce.encounter_id AND e.campaign_id = ce.campaign_id
      JOIN dnd5e.encounter_snapshots es ON es.encounter_id = ce.encounter_id
      WHERE ce.campaign_id = ?
-       AND ${EFFECTIVE_OPERATION}
-       AND ce.is_voided = 0
+       AND ${EFFECTIVE_OPERATION}${options.includeVoided ? "" : " AND ce.is_voided = 0"}
        AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
      ORDER BY e.created_at ASC, ce.encounter_id ASC, ce.id ASC`,
     [campaignId, ...phases],

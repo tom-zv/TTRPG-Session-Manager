@@ -1,6 +1,6 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
 import { PC_NO_SHIELD_MARK } from "../pcVitals.js";
-import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
 import { PC_SPELL_USE_MARK, pcSpellUseMark } from "../pcFeatSpellSlot.js";
 import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
@@ -97,6 +97,19 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
   return at > PC_ASIDE_MARK.length && Number.isInteger(id) && id > 0 ? { key: mark.slice(PC_ASIDE_MARK.length, at), id } : undefined;
 }
 
+/**
+ * On a feat taken for an improvement, the class level it stood on when a class change moved it to another one:
+ * `improvement.<class level>.<class id>`. A later class change returns the feat there once that level's improvement is
+ * open again, and the mark goes. The server writes it (`pcWithMovedOutsidePicks`).
+ */
+export const PC_IMPROVEMENT_MARK = "improvement.";
+export const pcImprovementMark = (home: { classId: PcClassId; level: number }): string => `${PC_IMPROVEMENT_MARK}${home.level}.${home.classId}`;
+
+export function pcImprovementHome(origin: PcOrigin): { classId: PcClassId; level: number } | undefined {
+  const [, level, classId] = origin.applied?.map(mark => /^improvement\.(\d+)\.(.+)$/.exec(mark)).find(found => found) ?? [];
+  return classId === undefined ? undefined : { classId: classId as PcClassId, level: Number(level) };
+}
+
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 const PC_LEFT_OUT_MARK = "unavailable.";
 
@@ -122,7 +135,7 @@ export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK)
-  || mark.startsWith(PC_LEFT_OUT_MARK);
+  || mark.startsWith(PC_LEFT_OUT_MARK) || mark.startsWith(PC_IMPROVEMENT_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;

@@ -35,6 +35,8 @@ describe('Custom Lineage through Build', () => {
         { name: 'Alert', source: 'PHB', entries: ['Quicker reactions.'], prerequisite: [{ level: 4 }] },
       ] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    // A feat that can be taken twice, so that each source has a copy of its own.
+    plan.rows.find(row => row.key === 'feat:tough|phb')!.content.metadata.repeatable = true;
     expect(plan.invalid).toEqual([]);
     expect((await import5eToolsPcCatalog(plan, { revision: previous ? 'previous' : 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
   }
@@ -357,6 +359,44 @@ describe('acquiring catalog options with a build save', () => {
     expect(saved.build.features).toEqual(start.build.features);
   });
 
+  test.each([['shown to the player', false], ['hidden from the player', true]])(
+    'a class change there and back returns a feat to its level past an older open improvement, %s', async (_name, hidden) => {
+      const { save, read, create, detail, hide, stored, owner } = await setup();
+      const improvement = await create({ kind: 'classFeature', name: 'Ability Score Improvement', description: 'Improve.', level: 4 });
+      const klass = async (name: string) => detail((await create({ kind: 'class', name, description: name,
+        references: [{ relation: 'progression', optionId: improvement.id, level: 4 }] })).id);
+      const [wizard, bard] = [await klass('Mage'), await klass('Singer')];
+      const [hardy, lucky] = [await create({ kind: 'feat', name: 'Hardy', description: 'Hardy.' }), await create({ kind: 'feat', name: 'Lucky', description: 'Lucky.' })];
+      const second = 'singer' as PcClassId;
+      const at = (level: number) => `feature-feat-at-level-${level}` as PcFeatureId;
+      const feat = (option: PcCatalogOptionDetail, level: number): PcBuild['features'][number] =>
+        ({ id: at(level), category: 'feat', source: { name: option.name, catalogId: option.id }, name: option.name, choices: [], paragraphs: [], acquiredAtLevel: level });
+      // Bard 4 on level 8; giving level 4 to the Mage makes it Mage 4, with an improvement nobody took.
+      const levels = [ID, ID, ID, second, ID, second, second, second].map((classId, i) => ({ level: i + 1, classId, spells: [] }));
+      const build: PcBuild = { ...(await read()).build, startingClassId: ID, levels, features: [feat(hardy, 8)], classes: [
+        { id: ID, origin: pcBuildOrigin(wizard), hitDie: 6, level: 4 }, { id: second, origin: pcBuildOrigin(bard), hitDie: 8, level: 4 },
+      ] };
+      await save({ expectedRevision: 0, build }).expect(200);
+      if (hidden) await hide(hardy.id);
+      const catalog = new Map([wizard, bard, improvement, lucky, ...hidden ? [] : [hardy]].map(option => [option.id, option]));
+      const move = async (toClassId: PcClassId, touch = (next: PcBuild) => next) => {
+        const from = await read();
+        const plan = resolveChangePlan(from, { kind: 'class', level: 4, toClassId }, catalog);
+        await save({ expectedRevision: from.revisions.build, build: touch(plan.build), entity: plan.entity }, owner.token).expect(200);
+        return (await stored())!.build.features.map(({ id, source }) => [id, source.catalogId, source.applied ?? []]);
+      };
+      const mark = `improvement.4.${second}`;
+      // The mark is the server's: a save that leaves it out or names another class level changes nothing.
+      const forged = (next: PcBuild): PcBuild => ({ ...next, features: next.features.map(row => ({ ...row, source: { ...row.source, applied: [`improvement.1.${ID}`] } })) });
+      expect(await move(ID, hidden ? undefined : forged)).toEqual([[at(4), hardy.id, [mark]]]);
+      expect(await move(second)).toEqual([[at(8), hardy.id, []]]);
+
+      expect(await move(ID)).toEqual([[at(4), hardy.id, [mark]]]);
+      const away = await read();
+      await save({ expectedRevision: away.revisions.build, build: { ...away.build, features: [feat(lucky, 4)] } }, owner.token).expect(200);
+      expect((await stored())!.build.features.map(row => row.source.applied ?? [])).toEqual([[]]);
+    });
+
   test('moving level 3 of 4 stamps the new feature at 3, undo keeps it at 3 and drops only answers above the lowered level', async () => {
     const { save, read, create, detail } = await setup();
     const gift = await create({ kind: 'classFeature', name: 'Verse', description: 'A verse.', level: 3 });
@@ -479,7 +519,7 @@ describe('acquiring catalog options with a build save', () => {
     expect(removed.build.pools).toEqual([]);
   });
 
-  test('a feat stores its answers and adds its spells once, and a spell players cannot see is refused', async () => {
+  test('a feat stores its answers and adds its spells once, and a granted spell players cannot see is left out', async () => {
     const { save, read, create, detail, createSpell } = await setup();
     const spellId = await createSpell('Rune Veil');
     await createSpell('Forbidden Rune', true);
@@ -493,9 +533,8 @@ describe('acquiring catalog options with a build save', () => {
     const key = (detail: string) => `${gift.id}:${detail}`;
     const request: PcAcquireRequest = {
       optionId: gift.id, selections: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Forged' }] }],
-      keys: [key(`feature:${gift.id}`), key('skill:choice.skill.arcana'), key('abilityIncrease:fixed.con'), key('spell:rune veil|ironvale')],
+      keys: [key(`feature:${gift.id}`), key('skill:choice.skill.arcana'), key('abilityIncrease:fixed.con'), key('spell:rune veil|ironvale'), key('spell:forbidden rune|ironvale')],
     };
-    await save({ expectedRevision: 0, build, acquire: [{ ...request, keys: [...request.keys, key('spell:forbidden rune|ironvale')] }] }).expect(400);
     const saved = (await save({ expectedRevision: 0, build, acquire: [request] }).expect(200)).body as PcSheet;
     expect(saved.build.features).toEqual([expect.objectContaining({ name: 'Runic Gift', choices: [{ key: 'skill', category: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }] })]);
     expect(saved.build.spellSources[0]).toMatchObject({ featureId: saved.build.features[0].id, spells: [{ spellId, details: { paragraphs: ['Rune Veil rules.'] } }] });

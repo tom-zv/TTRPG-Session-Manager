@@ -17,6 +17,7 @@ import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCa
 import {
   CATALOG_FEATURE_IDS, catalogNeris, emptyCaster, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
 } from "../testSupport/fixtures.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
 import { applyLocally, deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { addFeature } from "./buildChanges.js";
@@ -1066,6 +1067,52 @@ describe("Compendium drift (design §2 step 8)", () => {
     await user.click(review.getByRole("button", { name: "Update Genie Magic" }));
     await waitFor(() => expect(runs).toHaveLength(1));
     expect((runs[0] as { keys?: string[] }).keys?.length ?? 0).toBe(ticked ? 3 : 0);
+  });
+
+  describe("a held granted spell the option's record no longer lists", () => {
+    const option = (spells: string[]) => catalogOption({ id: 991, kind: "feat", name: "Runic Gift", source: "HB", origin: "homebrew", metadata: {
+      spellSuggestions: spells.map(name => ({ name, source: "HB", mode: "known" as const })),
+    } });
+    /** The feat with both spells, then the review of its update by the record this viewer reads now. */
+    const review = async (gm: boolean, after?: (sheet: PcSheet) => PcSheet) => {
+      const user = userEvent.setup();
+      const full = option(["Rune Veil", "Hidden Rune"]);
+      const keys = resolveAcquirePlan(full, { build: runeguardTamsin.build, characterLevel: 3 }).lines.map(line => line.key);
+      const build = acquireAsServer(runeguardTamsin.build, runeguardTamsin.entity, [{ optionId: full.id, keys }], new Map([[full.id, full]]));
+      const feature = build.features.at(-1)!;
+      const record = { ...option(["Rune Veil"]), revision: 2, authoring: {} as PcCatalogOptionDetail["authoring"] };
+      renderSheet(
+        <PcCatalogAdapterContext.Provider value={createFakeCatalog({ gm, options: [record, ...runeguardCatalog()] }).adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+        { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [`feature:${feature.id}`]: "changed" as const } }, run: (_command, current) => ({ kind: "ok", sheet: {
+          ...(after?.(current) ?? current), revisions: { ...current.revisions, build: current.revisions.build + 1 }, catalogStates: { [`feature:${feature.id}`]: "current" as const },
+        } }) },
+      );
+      await user.click(screen.getByRole("button", { name: "Review update" }));
+      return { user, shown: await screen.findByRole("region", { name: "Update Runic Gift" }) };
+    };
+
+    test("a player's review leaves it to the save, and says nothing more when it stays", async () => {
+      const { user, shown } = await review(false);
+      expect(shown).toHaveTextContent("Checked on save: Hidden Rune.");
+      expect(shown).not.toHaveTextContent(/Hidden Rune.*→|Removed|Only details the sheet does not show/);
+      await user.click(within(shown).getByRole("button", { name: "Update Runic Gift" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Compendium changes" })).not.toBeInTheDocument());
+    });
+
+    test("a player reads what went once the save took it", async () => {
+      const { user, shown } = await review(false, sheet => reprojectSheet(sheet, { build: { ...sheet.build,
+        spellSources: sheet.build.spellSources.map(source => ({ ...source, spells: source.spells.filter(spell => spell.name !== "Hidden Rune") })) } }));
+      await user.click(within(shown).getByRole("button", { name: "Update Runic Gift" }));
+      const done = await screen.findByRole("region", { name: "Runic Gift updated" });
+      expect(within(done).getAllByText("Hidden Rune")).toHaveLength(1);
+      expect(done).not.toHaveTextContent("Rune Veil");
+    });
+
+    test("the GM's record is complete, so the GM's review names the change", async () => {
+      const { shown } = await review(true);
+      expect(shown).not.toHaveTextContent("Checked on save");
+      expect(within(shown).getByText(/Hidden Rune/).closest("li")).toBeInTheDocument();
+    });
   });
 
   test("keeping a lost rule saves nothing when the update is refused, and once when a retry goes through", async () => {

@@ -7,7 +7,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import { pcDerivedSize, pcMaximumBonus, pcRebasedCredit, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcDerivedSize, pcMaximumBonus, pcRebasedCredit, pcSettledMaximum, pcVitalEffects, pcWithRebasedCovered } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
@@ -212,10 +212,13 @@ export const clampPcCurrentHp = (currentHp: number | null, maxHp: number): numbe
 
 const revisionLimit = () => new ConflictError("The revision limit has been reached.");
 
-/** The build once the own Constitution goes from `held` to `con` in a stat block. That moves no HP, so only the credit follows. */
-function withRebasedCredit(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[]): PcBuild {
+/**
+ * The build once the own Constitution goes from `held` to `con` in a stat block. That moves no HP, so the credit follows, and
+ * the levels a typed total counts. A maximum typed with it (`typed`) is taken to count the new score for those levels.
+ */
+function withRebasedCredit(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[], typed: boolean): PcBuild {
   const credit = pcRebasedCredit(build, held, con, rows, build.hpCredit);
-  const rebased: PcBuild = { ...build, hpCredit: credit };
+  const rebased: PcBuild = { ...typed ? build : pcWithRebasedCovered(build, held, con, rows), hpCredit: credit };
   if (credit === 0) delete rebased.hpCredit;
   return rebased;
 }
@@ -249,7 +252,7 @@ export interface PcTemplateWrite {
  *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
  * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
  * A change back to PC writes the sheet's fields again: what the NPC showed is not an edit, only what this save changes is.
- * While it is an NPC, or becomes one, a build only follows a new Constitution with its HP credit.
+ * While it is an NPC, or becomes one, a build only follows a new Constitution with its HP credit and the levels a typed total counts.
  * `loadRows` reads the carried rows with their `rules`, only for a character with a build.
  */
 export async function syncPcBuildWithTemplateWrite(
@@ -272,9 +275,10 @@ export async function syncPcBuildWithTemplateWrite(
   const before = dnd5eEntityDbToDomain(stored);
   const { con } = before.abilityScores;
   const nextCon = data.ability_scores?.con ?? con;
+  const typedHp = data.hp !== undefined && data.hp !== stored.hp;
   if (nextRole !== "pc") {
     if (!row.build || nextCon === con) return { data, finish: () => Promise.resolve() };
-    const rebased = withRebasedCredit(row.build, con, nextCon, await loadRows());
+    const rebased = withRebasedCredit(row.build, con, nextCon, await loadRows(), typedHp);
     return {
       data,
       finish: async () => {
@@ -314,7 +318,7 @@ export async function syncPcBuildWithTemplateWrite(
     }
 
     // A typed Constitution moves no HP: the credit follows what it takes from the items' part.
-    const credited = withRebasedCredit(edited, con, nextCon, rows);
+    const credited = withRebasedCredit(edited, con, nextCon, rows, typedHp);
 
     const next: DnD5eEntityDetails = {
       ...before,

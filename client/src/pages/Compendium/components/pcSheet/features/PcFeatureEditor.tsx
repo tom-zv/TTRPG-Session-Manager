@@ -13,8 +13,9 @@ import {
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";
-import { RemovesNote } from "../build/choiceDecisions.js";
+import { RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { ChoiceFields } from "./ChoiceFields.js";
+import { FollowerChoices } from "./FollowerChoices.js";
 import { useHeldChoices } from "./useHeldChoices.js";
 import { useHeldVitals } from "./useHeldVitals.js";
 import { NO_ANSWERS } from "./acquireDraft.js";
@@ -267,7 +268,9 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
                 <Button size="sm" onClick={() => setChoosing(true)}>Edit choices</Button>
               </div>
             )}
-            {choosing && <RemovesNote names={held.node?.removes} />}
+            {choosing && <FollowerChoices held={held} errors={choiceErrors} />}
+            {choosing && <RemovesNote names={held.node?.removes} checks={held.node?.checks} />}
+            {choicesChanged && <SlotTablesNote tables={held.tables} />}
             {choosing && hitPoints && (
               <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />
             )}

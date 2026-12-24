@@ -1,6 +1,6 @@
 import { scanActions, scanObsidianSpans } from "./actionScanner.js";
 import type { FoundAction } from "./actionScanner.js";
-import { ASSET_EXTENSIONS } from "./vaultPath.js";
+import { nameOf, parseWikiTarget, resolveVaultImage, resolveWikiTarget, WIKILINK } from "./noteReferences.js";
 
 export interface PrepareContext {
   /** Vault-relative path of the note being shown, used to resolve relative links. */
@@ -10,6 +10,17 @@ export interface PrepareContext {
   assetUrl: (path: string) => string;
   /** `fragment` is what the link names after `#`: a heading chain or a `^block` ID. */
   noteUrl: (path: string, fragment?: string) => string;
+  /** For a link that could mean any of several notes: the reader asks which. */
+  chooseUrl: (candidates: string[], fragment?: string) => string;
+  /**
+   * For a link or embed whose note does not exist: the reader offers to create it. Left out while a
+   * note that is not found may still exist, or for a reader that may not create; it is then text.
+   */
+  createUrl?: (target: string, embed: boolean) => string;
+  /**
+   * For an embed of one existing note, which the reader shows in place. Left out, it is a linked stub.
+   */
+  embedUrl?: (path: string, fragment?: string) => string;
 }
 
 export type PreparedAction =
@@ -64,72 +75,6 @@ function replaceTracked(
   return joinTracked(pieces);
 }
 
-function folderOf(path: string): string {
-  return path.slice(0, Math.max(0, path.lastIndexOf("/")));
-}
-
-function nameOf(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
-function resolveByName(target: string, paths: string[], fromPath: string): string | null {
-  const name = target.toLowerCase();
-  const fromFolder = folderOf(fromPath).toLowerCase();
-  const hasFolder = name.includes("/");
-  let best: { path: string; name: string; local: boolean } | undefined;
-  for (const path of paths) {
-    const lower = path.toLowerCase();
-    if ((hasFolder ? lower : nameOf(lower)) !== name) continue;
-    const local = folderOf(lower) === fromFolder;
-    if (!best || (local && !best.local) || (local === best.local &&
-      (lower < best.name || (lower === best.name && path < best.path)))) {
-      best = { path, name: lower, local };
-    }
-  }
-  return best?.path ?? null;
-}
-
-/** Obsidian's link resolution: by file name, case-insensitive, same folder first, then alphabetical. */
-export function resolveWikilink(target: string, notePaths: string[], fromPath: string): string | null {
-  const path = /\.md$/i.test(target) ? target : target + ".md";
-  return resolveByName(path, notePaths, fromPath);
-}
-
-function relativeAssetPath(destination: string, notePath: string): string | null {
-  let relative: string;
-  try {
-    relative = decodeURIComponent(destination);
-  } catch {
-    return null;
-  }
-  if (/^(?:\/|[a-z][a-z\d+.-]*:)|\\/i.test(relative)) return null;
-  const folder = folderOf(notePath);
-  const segments = folder ? folder.split("/") : [];
-  for (const segment of relative.split("/")) {
-    if (segment === "..") {
-      if (segments.pop() === undefined) return null;
-    } else if (segment && segment !== ".") {
-      segments.push(segment);
-    }
-  }
-  return segments.join("/");
-}
-
-/** Resolve a vault image by relative path, with optional Obsidian filename lookup. */
-export function resolveVaultImage(
-  destination: string,
-  assetPaths: string[],
-  notePath: string,
-  byName = false,
-): string | null {
-  const relative = relativeAssetPath(destination, notePath);
-  if (!relative) return null;
-  if (assetPaths.includes(relative)) return relative;
-  if (!byName) return null;
-  const target = decodeURIComponent(destination);
-  return target.includes("/") ? null : resolveByName(target, assetPaths, notePath);
-}
-
 function escapeLabel(label: string): string {
   return label.replace(/[\\[\]]/g, "\\$&");
 }
@@ -139,28 +84,34 @@ function escapePlainText(text: string): string {
 }
 
 function rewriteWikiLink(embed: boolean, contents: string, alias: string | undefined, context: PrepareContext, inLabel: boolean): string {
-  const [rawTarget, rawFragment] = contents.split(/#(.*)/, 2);
-  const target = rawTarget.trim();
-  // A table cell escapes the alias pipe, which leaves its backslash on the fragment.
-  const fragment = rawFragment?.replace(/\\$/, "").trim() || undefined;
+  const link = parseWikiTarget(contents, alias !== undefined);
+  const { target, fragment, rawFragment } = link;
   // A block ID is not a name to show.
   const heading = rawFragment && !rawFragment.startsWith("^") ? rawFragment : undefined;
   // A same-note link (`[[#Heading]]`) has an empty target; never let a wikilink vanish.
   const label = alias?.trim() || target || heading?.trim() || contents.trim() || "[[" + contents + "]]";
-  const extension = target.slice(target.lastIndexOf(".") + 1).toLowerCase();
-  if (embed && target.includes(".") && ASSET_EXTENSIONS.some(assetExtension => assetExtension === extension)) {
-    const path = resolveByName(target, context.assetPaths, context.notePath);
+  const { kind, resolution } = resolveWikiTarget(embed, link, context, context.notePath);
+  if (embed && kind === "image") {
     const name = nameOf(target);
     if (inLabel) return name;
+    // An image cannot ask which one is meant, so it shows the first.
+    const path = resolution?.status === "resolved" ? resolution.path
+      : resolution?.status === "ambiguous" ? resolution.candidates[0] : undefined;
     return path ? "![" + escapeLabel(name) + "](" + context.assetUrl(path) + ")" : escapePlainText(name);
   }
 
   if (inLabel) return label;
-  const path = target ? resolveWikilink(target, context.notePaths, context.notePath)
-    : rawFragment !== undefined ? context.notePath : null;
-  if (!path) return escapePlainText(label);
-  const link = "[" + escapeLabel(label) + "](" + context.noteUrl(path, fragment) + ")";
-  return embed ? "> Embedded note: " + link : link;
+  if (kind !== "note" || !resolution) return escapePlainText(label);
+  if (embed && resolution.status === "resolved" && context.embedUrl) {
+    return "[" + escapeLabel(label) + "](" + context.embedUrl(resolution.path, fragment) + ")";
+  }
+  let url: string;
+  if (resolution.status === "resolved") url = context.noteUrl(resolution.path, fragment);
+  else if (resolution.status === "ambiguous") url = context.chooseUrl(resolution.candidates, fragment);
+  else if (target && context.createUrl) url = context.createUrl(target, embed);
+  else return escapePlainText(label);
+  const markdownLink = "[" + escapeLabel(label) + "](" + url + ")";
+  return embed ? "> Embedded note: " + markdownLink : markdownLink;
 }
 
 function rewriteText(source: Tracked, context: PrepareContext, inLabel: boolean, startsLine: boolean, endsLine: boolean): Tracked {
@@ -180,7 +131,7 @@ function rewriteText(source: Tracked, context: PrepareContext, inLabel: boolean,
         return path ? `${open}${context.assetUrl(path)}${title}${close}` : image ?? "";
       });
   }
-  result = replaceTracked(result, /(!?)\[\[([^\]|\r\n]+)(?:\|([^\]\r\n]*))?\]\]/g,
+  result = replaceTracked(result, WIKILINK,
     ([, embed, target, alias]: (string | undefined)[]) => rewriteWikiLink(Boolean(embed), target ?? "", alias, context, inLabel),
     // A marker inside `[[…]]` would break the link, also where only its label is shown.
     true);

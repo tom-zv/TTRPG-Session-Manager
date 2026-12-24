@@ -89,11 +89,12 @@ export async function payForReaction(
   };
 }
 
-/** The pools of a sheet as an undo is judged by them, or null for a viewer who may not read it now. */
-export async function readPoolStands(connection: PoolConnection, entityId: number, viewer: PcSheetViewer) {
-  const sheet = await readScopedSheet(connection, entityId, viewer);
+/** The pools of a sheet as an undo is judged by them, or null for a viewer who may not read it now. `lock` is for a writer
+ * that holds the character: it reads the sheet as it is now, not as the transaction first saw it. */
+export async function readPoolStands(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, lock = false) {
+  const sheet = await readScopedSheet(connection, entityId, viewer, lock);
   if (!sheet) return null;
-  const { spentAt } = await readPcSheetRow(connection, entityId);
+  const { spentAt } = await readPcSheetRow(connection, entityId, lock);
   return new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
     [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }]));
 }

@@ -409,9 +409,8 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
   });
 });
 
-/** H12's start: S-Dwarf at 31 takes Tough while a live encounter holds the vitals, then the encounter ends: 31 with 6 owed. */
-async function boundTough(made: Made) {
-  const { tough } = await sDwarf(made);
+/** The character in a started encounter, which holds its hit points until `end`. */
+async function enter(made: Made) {
   const sockets = await startSocketServer();
   const encounterId = await encounterService.insertEncounter('dnd5e', {
     system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Ford', gm_notes: [],
@@ -420,10 +419,18 @@ async function boundTough(made: Made) {
   expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
   const apply = async (...events: DnD5eEncounterEvent[]) =>
     expect(await emitWithAck(socket, 'encounter:request', encounterRequest(events, { encounterId })) as SocketAck).toEqual({ success: true });
+  const instance = async () => (await snapshotModel.getSnapshot(encounterId))!.entityStates[0];
   await apply(addEntity(made.id), start);
+  return { apply, instance, end: async () => apply(await reviewed(encounterId, 'endCombat')) };
+}
+
+/** H12's start: S-Dwarf at 31 takes Tough while a live encounter holds the vitals, then the encounter ends: 31 with 6 owed. */
+async function boundTough(made: Made) {
+  const { tough } = await sDwarf(made);
+  const encounter = await enter(made);
   const bound = await made.read();
   await made.ok({ expectedRevision: bound.revisions.build, build: bound.build, acquire: [made.take(tough, bound)] });
-  await apply(await reviewed(encounterId, "endCombat"));
+  await encounter.end();
   const released = await made.read();
   expect(released.calculated.hp).toEqual({ bonus: 9, owed: 6 });
   return { tough, released };
@@ -1196,6 +1203,161 @@ describe('the server moves the maximum with every Constitution increase taken or
       const levels = sheet.build.levels!.map(entry => ({ ...entry, rollOwed: true as const }));
       await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, levels } }).expect(400);
       expect(await made.stored()).toEqual(before);
+    });
+  });
+
+  // Round 3, H1. Fighter 5, CON 14, dice 10 / 6 / 6 / 6 / 6: maximum 44. A Constitution of 16 is worth one on each level: 49.
+  describe('Constitution raised while an encounter holds the hit points', () => {
+    const five = () => levelled(14, 44, [10, 6, 6, 6, 6]);
+    const twoCon = { abilityIncreases: [{ ability: 'con' as const, amount: 2 }] };
+    const conTwo = (made: Made) => made.create({ kind: 'feat', name: 'Stone Heart', description: 'Harder.', metadata: twoCon });
+    const owed = (sheet: PcSheet) => [...shown(sheet), sheet.calculated.hp.owed];
+
+    type Route = { raise: (current: PcSheet) => Promise<PcSheet> };
+    /** Each way to raise it. What a route needs beforehand is saved before the encounter starts. */
+    const routes: Record<string, (made: Made, sheet: PcSheet) => Promise<Route>> = {
+      'the improvement of a level held': async made => {
+        const feat = await conTwo(made);
+        const id = asiFeatId(4) as PcFeatureId;
+        return { raise: current => {
+          const build = { ...current.build, features: [{ ...featureOf(feat, id), acquiredAtLevel: 4 }] };
+          return made.ok({ expectedRevision: current.revisions.build, build, confirmedMaximum: { maximum: 44, credit: -5 },
+            acquire: [{ optionId: feat.id, featureId: id, keys: increaseKeys(feat, current, build, id) }] });
+        } };
+      },
+      'a feat': async made => {
+        const feat = await conTwo(made);
+        return { raise: current => addFeat(made, current, feat) };
+      },
+      'a changed answer': async (made, sheet) => {
+        const feat = await made.create({ kind: 'feat', name: 'Even Improvement', description: 'Two points.',
+          choices: [{ key: 'ability', label: 'Increase', kind: 'weightedAbility', distributions: [[2]], values: conDex }] });
+        const id = 'feature-even' as PcFeatureId;
+        const answer = (current: PcSheet, ability: string) => made.ok({ expectedRevision: current.revisions.build,
+          build: { ...current.build, features: current.build.features.length ? current.build.features : [featureOf(feat, id)] },
+          acquire: [{ optionId: feat.id, featureId: id, selections: [{ ...pick(ability, 2), distribution: [2] }], keys: [`${feat.id}:abilityIncrease:choice.ability.${ability}`] }] });
+        await answer(sheet, 'dex');
+        return { raise: current => answer(current, 'con') };
+      },
+      'an increase at Origin': async made => {
+        const species = await made.create({ kind: 'species', name: 'Synthetic Stout', description: 'Stout.', metadata: twoCon });
+        return { raise: current => {
+          const build = { ...current.build, species: pcBuildOrigin(species) };
+          return made.ok({ expectedRevision: current.revisions.build, build, acquire: [{ optionId: species.id, keys: increaseKeys(species, current, build) }] });
+        } };
+      },
+      'scores typed at Origin': async made => ({ raise: current => made.ok({ expectedRevision: current.revisions.build, scoresCountForMaximum: true,
+        build: { ...current.build, originScores: { method: 'manual', base: { ...current.entity.abilityScores, con: 16 } } },
+        entity: { abilityScores: { ...current.entity.abilityScores, con: 16 } }, confirmedMaximum: { maximum: 44, credit: -5 } }) }),
+      'an Update': async (made, sheet) => {
+        const lineage = await made.create({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.', metadata: { replacesParentGrants: ['ability-con'] } });
+        const kin = await made.create({ kind: 'species', name: 'Synthetic Kin', description: 'Kin.', metadata: { abilityIncreases: [...twoCon.abilityIncreases, { ability: 'cha', amount: 1 }] },
+          choices: [{ kind: 'lineage', key: 'lineage', label: 'Lineage', count: 1, optionIds: [lineage.id] }] });
+        const build: PcBuild = { ...sheet.build, species: pcBuildOrigin(kin) };
+        const selections: PcFeatureChoice[] = [{ key: 'lineage', selections: [{ key: String(lineage.id), label: lineage.name, catalogId: lineage.id }] }];
+        const plan = (option: PcCatalogOptionDetail, extra: object = {}) => ({ optionId: option.id, keys: resolveAcquirePlan(option,
+          { build, entity: sheet.entity, characterLevel: 5, ...extra }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key) });
+        const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
+          acquire: [{ ...plan(kin, { selections, options: new Map([[lineage.id, lineage]]) }), selections }, plan(lineage)] });
+        expect(shown(taken)).toEqual([44, 14]);
+        await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
+        const feature = taken.build.features.find(entry => entry.source.catalogId === lineage.id)!;
+        return { raise: async current => (await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`,
+          expected: { build: current.revisions.build } }).expect(200)).body as PcSheet };
+      },
+    };
+
+    test.each(Object.keys(routes))('%s leaves 44 with 5 owed, on the board too, and settles once after it: 49', async route => {
+      const { made, sheet } = await five();
+      const { raise } = await routes[route](made, sheet);
+      const encounter = await enter(made);
+      const raised = await raise(await made.read());
+      expect(owed(raised)).toEqual([44, 16, 5]);
+      expect(await made.stored()).toMatchObject({ maximum: 44, credit: -5 });
+      expect(await encounter.instance()).toMatchObject({ maxHp: 44 });
+      await encounter.end();
+      const settled = (await made.settle(await made.read()).expect(200)).body as PcSheet;
+      expect(owed(settled)).toEqual([49, 16, 0]);
+      const after = await made.stored();
+      expect(after.maximum).toBe(49);
+      expect(after.credit).toBeUndefined();
+      await made.settle(settled).expect(200);
+      expect(await made.stored()).toEqual(after);
+    });
+
+    test('raised and taken back in the encounter owes nothing, and lowered owes a loss', async () => {
+      const { made } = await five();
+      const feat = await conTwo(made);
+      const weary = await made.create({ kind: 'feat', name: 'Weary', description: 'Weaker.', metadata: { abilityIncreases: [{ ability: 'con', amount: -2 }] } });
+      const encounter = await enter(made);
+      const raised = await addFeat(made, await made.read(), feat);
+      const back = await made.ok({ expectedRevision: raised.revisions.build, build: made.withoutFeature(raised, feat) });
+      expect(owed(back)).toEqual([44, 14, 0]);
+      expect((await made.stored()).credit).toBeUndefined();
+      const lowered = await addFeat(made, back, weary);
+      expect(owed(lowered)).toEqual([44, 12, -5]);
+      await encounter.end();
+      expect(shown((await made.settle(await made.read()).expect(200)).body as PcSheet)).toEqual([39, 12]);
+    });
+
+    test('with Tough 5 and 10 are owed, on top of the maximum the GM set on the board, and the next build save books both', async () => {
+      const { made } = await five();
+      const feat = await conTwo(made);
+      const tough = await made.create({ kind: 'feat', name: 'Tough', description: 'Hardy.', metadata: { hitPointBonus: { by: 'level', amount: 2 } } });
+      const encounter = await enter(made);
+      const raised = await addFeat(made, await made.read(), feat);
+      const both = await made.ok({ expectedRevision: raised.revisions.build, build: raised.build, acquire: [made.take(tough, raised)] });
+      expect(owed(both)).toEqual([44, 16, 15]);
+      await encounter.apply({ type: 'setHp', values: { targetId: (await encounter.instance()).instanceId, hp: 50 } });
+      await encounter.end();
+      const released = await made.read();
+      expect(owed(released)).toEqual([50, 16, 15]);
+      const saved = await made.ok({ expectedRevision: released.revisions.build, build: released.build });
+      expect(owed(saved)).toEqual([65, 16, 0]);
+      expect(await made.stored()).toMatchObject({ maximum: 65, credit: 10 });
+    });
+
+    test('a level taken in it with its improvement owes its roll, which later counts at the Constitution held then: 49, then 58', async () => {
+      const { made } = await five();
+      const feat = await conTwo(made);
+      const id = asiFeatId(6) as PcFeatureId;
+      const encounter = await enter(made);
+      const bound = await made.read();
+      const build: PcBuild = { ...bound.build, classes: [fighter(6)], levels: [...bound.build.levels!, { level: 6, classId: FIGHTER, spells: [], rollOwed: true }],
+        features: [{ ...featureOf(feat, id), acquiredAtLevel: 6 }] };
+      const taken = await made.ok({ expectedRevision: bound.revisions.build, build, acquire: [{ optionId: feat.id, featureId: id, keys: increaseKeys(feat, bound, build, id) }] });
+      expect(owed(taken)).toEqual([44, 16, 5]);
+      await encounter.end();
+      const settled = (await made.settle(await made.read()).expect(200)).body as PcSheet;
+      expect(shown(settled)).toEqual([49, 16]);
+      const rolled = await made.ok({ expectedRevision: settled.revisions.build, entity: { hp: 49 + 6 + 3 },
+        build: { ...settled.build, levels: settled.build.levels!.map(entry => entry.level === 6 ? record(6, FIGHTER, 6) : entry) } });
+      expect(shown(rolled)).toEqual([58, 16]);
+      const undo = resolveChangePlan(rolled, { kind: 'removeLevels', fromLevel: 6 }, new Map([[feat.id, feat]]));
+      expect(shown(await made.ok({ expectedRevision: rolled.revisions.build, build: undo.build, entity: undo.entity }))).toEqual([44, 14]);
+    });
+
+    test('a maximum typed in Details after it holds what was owed, and settling keeps a full character full and a wounded one wounded', async () => {
+      const { made } = await five();
+      const feat = await conTwo(made);
+      const encounter = await enter(made);
+      await addFeat(made, await made.read(), feat);
+      await encounter.end();
+      const released = await made.read();
+      const typed = await made.ok({ expectedRevision: released.revisions.build, build: released.build, entity: { hp: 47 }, typedMaximum: true });
+      expect(owed(typed)).toEqual([47, 16, 0]);
+
+      for (const [hp, after] of [[44, 49], [20, 20]]) {
+        const other = await five();
+        const boon = await conTwo(other.made);
+        const fight = await enter(other.made);
+        await addFeat(other.made, await other.made.read(), boon);
+        await fight.end();
+        const free = await other.made.read();
+        await other.made.command({ kind: 'setHp', hp, expected: { build: free.revisions.build, play: free.revisions.play } }).expect(200);
+        const settled = (await other.made.settle(await other.made.read()).expect(200)).body as PcSheet;
+        expect([settled.vitals.maxHp, settled.vitals.currentHp]).toEqual([49, after]);
+      }
     });
   });
 

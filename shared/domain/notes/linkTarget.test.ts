@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { findPassageLine, passageHash, readPassageHash } from "./linkTarget.js";
+import { findPassageLine, findPassageRange, passageHash, readPassageHash } from "./linkTarget.js";
 
 const lines = (...text: string[]) => text.join("\r\n");
 
@@ -70,4 +70,32 @@ test("Apostrophes, hyphens and underscores tell headings apart.", () => {
   expect(findPassageLine(note, "a_b")).toBe(3);
   expect(findPassageLine(note, "Bob's")).toBe(5);
   expect(findPassageLine(note, "The dock")).toBe(6);
+});
+
+test("A heading's passage runs to the next heading of the same or a higher level.", () => {
+  const source = lines("# North", "## Secrets", "a", "### Deep", "b", "## Stalls", "c", "# South", "## Secrets", "d");
+  expect(findPassageRange(source, "Secrets")).toEqual({ start: 2, end: 5 });
+  expect(findPassageRange(source, "South#Secrets")).toEqual({ start: 9, end: Number.MAX_SAFE_INTEGER });
+  expect(findPassageRange(source, "North")).toEqual({ start: 1, end: 7 });
+  expect(findPassageRange(source, "East")).toBeNull();
+});
+
+test("A block ID's passage is its paragraph, its list item with what is nested in it, or the whole block above a lone ID.", () => {
+  const source = lines(
+    "# Dock", // 1
+    "", "The water is high", "and cold. ^water", // 4
+    "", "- rope", "- crate ^crate", "  - nails", "  - tar", "- oar", // 10
+    "", "Then:", "", "- b", "^list", // 15
+    "", "> [!note] Tide", "> Comes in at night.", "", "^tide", // 20
+    "", "```", "code", "```", "^code", // 25
+    "", "| a |", "| - |", "| 1 |", "", "^table", // 31
+    "", "- outer", "  - inner", "  ^inner", // 35
+  );
+  expect(findPassageRange(source, "^water")).toEqual({ start: 3, end: 4 });
+  expect(findPassageRange(source, "^crate")).toEqual({ start: 7, end: 9 });
+  expect(findPassageRange(source, "^list")).toEqual({ start: 14, end: 15 });
+  expect(findPassageRange(source, "^tide")).toEqual({ start: 17, end: 20 });
+  expect(findPassageRange(source, "^code")).toEqual({ start: 22, end: 25 });
+  expect(findPassageRange(source, "^table")).toEqual({ start: 27, end: 31 });
+  expect(findPassageRange(source, "^inner")).toEqual({ start: 34, end: 35 });
 });

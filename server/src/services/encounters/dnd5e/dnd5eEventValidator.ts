@@ -53,14 +53,22 @@ const historyId = (value: unknown) =>
   typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 
 function validPreview(values: Record<string, unknown>): boolean {
-  const { encounterId, runId, version, kind, anchorOperationId, targets } = values;
-  if (Object.keys(values).length !== 6 || !id(encounterId) || !historyId(runId) || !id(version) ||
+  const { encounterId, runId, version, kind, anchorOperationId, targets, kept } = values;
+  if (Object.keys(values).length !== ("kept" in values ? 7 : 6) || !id(encounterId) || !historyId(runId) || !id(version) ||
       !historyId(anchorOperationId) || (kind !== "undo" && kind !== "redo" && kind !== "rewind") ||
       !Array.isArray(targets) || !targets.length || targets.length > version) return false;
   for (const target of targets as unknown[]) {
     if (!target || typeof target !== "object" || Object.keys(target).length !== 2) return false;
     const { operationId, expectedLastReversalId } = target as Record<string, unknown>;
     if (!historyId(operationId) || !(expectedLastReversalId === null || historyId(expectedLastReversalId))) return false;
+  }
+  if ("kept" in values) {
+    if (kind === "undo" || !Array.isArray(kept) || !kept.length) return false;
+    for (const pool of kept as unknown[]) {
+      if (!pool || typeof pool !== "object" || Object.keys(pool).length !== 2) return false;
+      const { entityId, poolId } = pool as Record<string, unknown>;
+      if (!id(entityId) || typeof poolId !== "string" || !poolId) return false;
+    }
   }
   return true;
 }

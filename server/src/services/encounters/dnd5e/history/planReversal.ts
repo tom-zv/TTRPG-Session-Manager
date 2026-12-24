@@ -6,8 +6,9 @@ import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlot
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
+import type { KeptPool } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
-import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
+import type { PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
@@ -74,28 +75,44 @@ function bindingUnchanged(action: ActionRecord, bindings: readonly PcAuthorityFa
       current.bindingGeneration === fact.bindingGeneration));
 }
 
-/** How the pools of each character stand once a whole range is reversed, by character and pool ID. */
+/** How the pools that go back stand once a whole range is reversed, by character and pool ID. Without the kept ones. */
 export type PoolStands = ReadonlyMap<number, ReadonlyMap<PcPoolId, PoolStand>>;
 
-/** Walk every pool through the range, in the order the reversal takes it: each step must find the count, and the change
+/**
+ * Walk every pool through the range, in the order the reversal takes it: each step must find the count, and the change
  * that count is from, as the step before it left them. A count that came back to the same number is another change.
- * Null when one does not, undefined when the viewer may not read the sheet. */
-function walkPools({ poolOf }: ReversalContext, targets: readonly ActionRecord[], redo: boolean): PoolStands | null | undefined {
-  const stands = new Map<number, Map<PcPoolId, PoolStand>>();
+ * A rewind keeps a pool that fails at any step, whole. Its Redo skips the pools on that record, whatever they stand at now.
+ * Anything else is refused by one such pool, and by a sheet that the viewer may not read.
+ */
+function walkPools({ poolOf }: ReversalContext, targets: readonly ActionRecord[], kind: ActionReversal["kind"], left: readonly KeptPool[]) {
+  const redo = kind === "redo";
+  const uses = new Map<number, Map<PcPoolId, PoolFact[]>>();
   for (const { sheetUse } of redo ? targets : [...targets].reverse()) {
     if (!sheetUse?.pools.length) continue;
-    const { entityId } = sheetUse;
-    const walked = stands.get(entityId) ?? new Map<PcPoolId, PoolStand>();
-    stands.set(entityId, walked);
-    for (const { poolId, before, after } of sheetUse.pools) {
-      const now = walked.get(poolId) ?? poolOf?.(entityId, poolId);
-      if (now === undefined) return undefined;
-      const left = redo ? before : after;
-      if (now === null || now.spent !== left.spent || now.at !== left.at) return null;
-      walked.set(poolId, redo ? after : before);
+    const pools = uses.get(sheetUse.entityId) ?? new Map<PcPoolId, PoolFact[]>();
+    uses.set(sheetUse.entityId, pools);
+    for (const fact of sheetUse.pools) pools.set(fact.poolId, [...pools.get(fact.poolId) ?? [], fact]);
+  }
+  const stands = new Map<number, Map<PcPoolId, PoolStand>>();
+  const kept: KeptPool[] = [];
+  for (const [entityId, pools] of uses) {
+    for (const [poolId, facts] of pools) {
+      let stand = poolOf?.(entityId, poolId);
+      if (stand === undefined) return "forbidden";
+      let fits = true;
+      for (const { before, after } of facts) {
+        const [from, to] = redo ? [before, after] : [after, before];
+        fits &&= stand?.spent === from.spent && stand.at === from.at;
+        stand = to;
+      }
+      if (redo ? left.some(pool => pool.entityId === entityId && pool.poolId === poolId) : kind === "rewind" && !fits) {
+        kept.push({ entityId, poolId });
+      } else if (!fits) return "resource";
+      else stands.set(entityId, (stands.get(entityId) ?? new Map<PcPoolId, PoolStand>()).set(poolId, stand!));
     }
   }
-  return stands;
+  kept.sort((a, b) => a.entityId - b.entityId || (a.poolId < b.poolId ? -1 : 1));
+  return { stands: stands as PoolStands, kept };
 }
 
 function playerAllowed(context: ReversalContext, action: ActionRecord, before: RestoredState) {
@@ -218,6 +235,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
 
   const suffix = history.filter(action => action.version >= first.version && !action.reversal && action.isEffective);
   let targets = kind === "rewind" ? suffix : [first];
+  let left: readonly KeptPool[] = [];
   if (redo) {
     const taken = first.lastReversalId ? index.get(first.lastReversalId) : undefined;
     const reversal = taken?.reversal;
@@ -227,6 +245,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     // A rewound suffix is redone as one unit, in original chronological order.
     targets = history.filter(action => action.lastReversalId === first.lastReversalId);
     if (targets.length !== reversal.targets.length) return refuse("stale");
+    left = reversal.kept ?? [];
   }
   const barrier = targets.find(boundary) ?? suffix.find(boundary);
   if (barrier) return refuse("boundary", barrier);
@@ -234,8 +253,9 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (handoff) return refuse("handoff", handoff);
   const blocker = firstBlocker(history, targets, redo);
   if (blocker) return refuse("dependency", blocker);
-  const pools = walkPools(context, targets, redo);
-  if (!pools) return refuse(pools === undefined ? "forbidden" : "resource");
+  const walked = walkPools(context, targets, kind, left);
+  if (typeof walked === "string") return refuse(walked);
+  const { stands: pools, kept } = walked;
 
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
@@ -251,6 +271,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const preview: ReversalPreview = {
     encounterId, runId, version: state.version, kind, anchorOperationId: operationId,
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
+    ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, statistics, targets, restored };

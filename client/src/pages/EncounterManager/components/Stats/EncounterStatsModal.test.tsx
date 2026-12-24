@@ -472,6 +472,26 @@ test("completed campaign totals drill into the same run, restore the row, and re
   expect(entries()).toHaveLength(0);
 });
 
+test.each([gm, player])("campaign totals tell $username who is a PC, and only the GM who is a creature or an NPC", async viewer => {
+  patrol();
+  events.push({ ...hit, id: 36, targetInstanceId: 2, targetEntityId: 102, targetName: "Hale", targetRole: "npc", targetSide: "enemy" });
+  const combatants = aggregateCombatEvents(events, "campaign");
+  server.use(http.get(`/api/campaigns/${campaign.id}/stats`, () => json({
+    campaignId: campaign.id, encountersCompleted: 1, totalRounds: 2, includesRunning: false,
+    combatants, attribution: computeAttributionSummary(events),
+    encounterTimeline: [{ encounterId: encounter.id, encounterName: "Bridge Patrol", phase: "ended", runId: "fight",
+      endedAt: null, totalRounds: 2, combatants }],
+  })));
+  const user = userEvent.setup();
+  renderWithProviders(<CampaignStatsView campaignId={campaign.id} isGm={viewer.isGm} />, { user: viewer, campaigns: [campaign] });
+  expect(await screen.findByRole("button", { name: "Mira PC · 1 fight" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^Enemies/ }));
+  for (const [name, kind] of [["Goblin", "Creature"], ["Hale", "NPC"]]) {
+    await user.click(screen.getByRole("button", { name: `${name} ${viewer.isGm ? `${kind} · ` : ""}1 fight` }));
+  }
+  expect([/creature/i, /npc/i].map(kind => kind.test(document.body.innerHTML))).toEqual([viewer.isGm, viewer.isGm]);
+});
+
 test("the GM's board refuses statistics of another run than the one it is showing", async () => {
   server.use(http.get("/api/dnd5e/encounters/:id/history", () => json({
     encounterId: encounter.id, version: snapshot.version, phase: snapshot.phase, runId: "replacement", entries: [], nextCursor: null,

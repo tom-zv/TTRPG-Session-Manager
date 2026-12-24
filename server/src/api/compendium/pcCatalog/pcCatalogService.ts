@@ -19,8 +19,8 @@ import {
 } from "./pcCatalogOptionModel.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import * as model from "./pcCatalogModel.js";
-import { fetchSpellRefIndex, readVisibleSpellIds } from "src/api/compendium/spells/spellModel.js";
-import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
+import { pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { findGrantSpellIds } from "src/api/compendium/spells/grantSpells.js";
 import type { PcCatalogIncomingLink } from "./types.js";
 
 const parentKinds: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
@@ -47,16 +47,17 @@ async function getOption(scope: PcCatalogVisibility, optionId: number, executor?
 }
 
 /**
- * For a player, a list one use casts from (`metadata.spellUse`) names only the spells they can read: the sheet's preview
- * takes a line for each, and the save leaves the others out.
+ * A player's record names only the granted spells the campaign can use: the save leaves the others out without a word, and
+ * the sheet's preview would ask for each forever. The GM's stays complete, as the option editor saves it. The spell of a
+ * grant that gives another one when it is already known stays named: the question between the two reads it.
  */
 async function withoutUnseenSpells(scope: PcCatalogVisibility, option: PcCatalogOptionDetail, executor: Pool | PoolConnection = dnd5ePool) {
-  const { spellUse, spellSuggestions } = option.metadata;
-  if (!spellUse || !spellSuggestions) return option;
-  const lookup = buildSpellLookup(await fetchSpellRefIndex(executor, spellSuggestions.map(ref => ref.name.trim())));
-  const named = spellSuggestions.map(ref => resolveSpell(lookup, ref)?.id);
-  const seen = await readVisibleSpellIds(executor, named.filter(id => id !== undefined), { isGm: false, campaignId: scope.campaignId });
-  return { ...option, metadata: { ...option.metadata, spellSuggestions: spellSuggestions.filter((_ref, index) => seen.has(named[index]!)) } };
+  const { spellSuggestions } = option.metadata;
+  if (!spellSuggestions?.length) return option;
+  const paired = new Set(option.choices.flatMap(choice => [...pcSiblingNamedSpells(option, choice)]));
+  const found = await findGrantSpellIds(executor, scope.campaignId, option, spellSuggestions);
+  const listed = spellSuggestions.filter(({ name }, index) => found[index] !== undefined || paired.has(name.toLowerCase()));
+  return { ...option, metadata: { ...option.metadata, spellSuggestions: listed } };
 }
 
 /**

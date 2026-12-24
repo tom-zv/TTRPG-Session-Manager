@@ -35,7 +35,8 @@ function chime(context: AudioContext) {
 export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedback,
   version: number, turnVersion: number | undefined, ownTurn: boolean) {
   const [visible, setVisible] = useState(!document.hidden);
-  const [wakeDenied, setWakeDenied] = useState(false);
+  const [wake, setWake] = useState<"held" | "denied">();
+  const [wakeAttempt, setWakeAttempt] = useState(0);
   const audio = useRef<AudioContext | undefined>(undefined);
   const consumed = useRef(Math.max(version, turnVersion ?? 0));
 
@@ -48,15 +49,24 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
   useEffect(() => {
     if (!visible || !keepAwake || !navigator.wakeLock) return;
     let disposed = false;
+    let dropped = false;
     let held: WakeLockSentinel | undefined;
     async function acquire() {
       try {
         const lock = await navigator.wakeLock.request("screen");
         if (disposed) return void release(lock);
         held = lock;
-        setWakeDenied(false);
+        setWake("held");
+        lock.addEventListener("release", () => {
+          // Hiding and leaving end the lock too. Only a drop on the page in view is asked for again, once.
+          if (disposed || document.hidden) return;
+          held = undefined;
+          if (dropped) return setWake("denied");
+          dropped = true;
+          void acquire();
+        });
       } catch {
-        if (!disposed) setWakeDenied(true);
+        if (!disposed) setWake("denied");
       }
     }
     void acquire();
@@ -64,17 +74,42 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
       disposed = true;
       if (held) void release(held);
     };
-  }, [keepAwake, visible]);
+  }, [keepAwake, visible, wakeAttempt]);
+
+  function retryWake() {
+    setWake(undefined);
+    setWakeAttempt(attempt => attempt + 1);
+  }
 
   // Unlock in a user gesture. Never queue a tone on a suspended context.
   function unlock() {
     if (!window.AudioContext || document.hidden) return;
     try {
       const context = audio.current ??= new AudioContext();
-      if (context.state === "suspended") void context.resume().catch(() => {});
+      if (context.state === "suspended") return context.resume().catch(() => {});
     } catch {
       // Audio is optional.
     }
+  }
+
+  function ring() {
+    if (!audio.current) return false;
+    try {
+      chime(audio.current);
+      return audio.current.state === "running";
+    } catch {
+      // A failed chime must not suppress the independent vibration.
+      return false;
+    }
+  }
+
+  /** The enabled cues, asked for by a press. It counts as no turn. False when the sound could not start. */
+  async function test() {
+    if (vibration) vibrate(100);
+    if (!sound || !window.AudioContext) return true;
+    // Some browsers never settle a resume they will not allow.
+    await Promise.race([unlock(), new Promise(resolve => setTimeout(resolve, 1000))]);
+    return ring();
   }
 
   useEffect(() => {
@@ -109,13 +144,7 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
     if (turnVersion === undefined || turnVersion <= consumed.current || version < turnVersion) return;
     consumed.current = turnVersion;
     if (!ownTurn || !visible || document.hidden) return;
-    if (sound && audio.current) {
-      try {
-        chime(audio.current);
-      } catch {
-        // A failed chime must not suppress the independent vibration.
-      }
-    }
+    if (sound) ring();
     if (vibration) vibrate(100);
   }, [turnVersion, version, ownTurn, visible, sound, vibration]);
 
@@ -123,5 +152,5 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
     if (visible && vibration && ownTurn) return () => vibrate(0);
   }, [visible, vibration, ownTurn]);
 
-  return { unlock, closeAudio, wakeDenied: keepAwake && wakeDenied };
+  return { unlock, closeAudio, test, retryWake, wakeDenied: keepAwake && wake === "denied", wakeHeld: keepAwake && wake === "held" };
 }

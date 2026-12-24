@@ -444,7 +444,7 @@ test("a turn that begins while the board is held is announced once, when the boa
   server.use(http.get("/api/users/me/preferences", () => json({ preferences: { feedback: { vibration: true } } })));
   const { user } = await open("player on a phone");
   await user.click(button("Alerts"));
-  await waitFor(() => expect(screen.getByLabelText(/Vibrate/)).toBeChecked());
+  await waitFor(() => expect(screen.getByRole("switch", { name: /^Vibration/ })).toBeChecked());
   await user.keyboard("{Escape}");
   const cues = () => vibrate.mock.calls.filter(([ms]) => ms > 0).length;
   events(add(troll));
@@ -458,6 +458,30 @@ test("a turn that begins while the board is held is announced once, when the boa
   await waitFor(() => expect(cues()).toBe(1));
   events({ type: "damage", values: { targetId: OGRE, amount: 1, source: { kind: "unknown" } } });
   expect(cues()).toBe(1);
+});
+
+test.each(["before", "after"] as const)("a turn that begins %s the read of a held board fails is not announced when a retry shows it", async when => {
+  const vibrate = vi.fn();
+  vi.stubGlobal("navigator", { ...navigator, vibrate });
+  server.use(http.get("/api/users/me/preferences", () => json({ preferences: { feedback: { vibration: true } } })));
+  const { user } = await open("player on a phone");
+  await user.click(button("Alerts"));
+  await waitFor(() => expect(screen.getByRole("switch", { name: /^Vibration/ })).toBeChecked());
+  await user.keyboard("{Escape}");
+  // Ogre, then the newcomer, then Seren.
+  const toSeren = () => { for (let turn = 0; turn < 3; turn++) events({ type: "nextTurn", values: {} }); };
+  events(add(troll));
+  await waiting();
+  if (when === "before") toSeren();
+  await answer(0, false);
+  await screen.findAllByText("The board could not be updated.");
+  if (when === "after") toSeren();
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  await waiting(2);
+  await answer(1, true);
+  await screen.findByText(turnLabel("Your turn", "Seren"));
+  events({ type: "damage", values: { targetId: OGRE, amount: 1, source: { kind: "unknown" } } });
+  expect(vibrate.mock.calls.filter(([ms]) => ms > 0)).toEqual([]);
 });
 
 const players = ["player on a phone", "player on a desktop"] as const;

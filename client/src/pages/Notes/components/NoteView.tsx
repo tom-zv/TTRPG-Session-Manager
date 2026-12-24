@@ -18,6 +18,7 @@ import { useLocation } from "react-router-dom";
 import { moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
 import { findPassageLine } from "shared/domain/notes/linkTarget.js";
+import { spliceLink } from "shared/domain/notes/linkText.js";
 import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { ActionPlacement, NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -27,7 +28,7 @@ import { Button } from "src/components/Button/Button.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { NotesApiError } from "../api/notesApi.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
-import { useNote, useReloadNote } from "../api/query/useNoteQueries.js";
+import { useNote, useNoteTree, useReloadNote } from "../api/query/useNoteQueries.js";
 import { useCuePlacement } from "../hooks/useCuePlacement.js";
 import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
 import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
@@ -43,12 +44,15 @@ import {
 } from "../services/noteTabSession.js";
 import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
-import { CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
+import { CreateLinkedNote } from "./CreateLinkedNote.js";
+import { canLinkPhrase, CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
 import { CueShelf } from "./CueShelf.js";
 import { NoteEditor, placeCaretAtLine, textareaPassage, type Passage } from "./NoteEditor/NoteEditor.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
+import { LinkPopover } from "./NoteLinkList.js";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
+import { NoteLinkContext } from "./NoteMarkdown/NotePreview.js";
 
 /**
  * A one-time request for the tab that shows `path`: reveal a source line in the rendered note,
@@ -204,6 +208,8 @@ interface NoteViewProps {
   assetPaths: string[];
   recentPaths?: string[];
   onSelectNote?: (path: string) => void;
+  /** Opens a note in a new tab of this pane, in the editor when `edit` is set. */
+  onOpenNewTab?: (path: string, edit: boolean) => void;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   twoColumns?: boolean;
@@ -219,6 +225,8 @@ interface NoteViewProps {
   intent?: NoteIntent | null;
   /** Told once a request was carried out or cannot be. */
   onIntentDone?: (token: number) => void;
+  /** Shows a linked passage in the pane beside. */
+  onOpenBeside?: (path: string, fragment: string | undefined) => void;
 }
 
 type DialogTarget =
@@ -303,6 +311,7 @@ export function NoteView({
   assetPaths,
   recentPaths = [],
   onSelectNote,
+  onOpenNewTab,
   sidebarCollapsed = false,
   onToggleSidebar,
   twoColumns = false,
@@ -313,6 +322,7 @@ export function NoteView({
   tabSession,
   intent,
   onIntentDone,
+  onOpenBeside,
 }: NoteViewProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -336,14 +346,46 @@ export function NoteView({
   const vaultId = useDraftRecoveryContext()?.currentVaultId ?? null;
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  /** Selected text being turned into a note link, with the version its offsets were read from. */
+  const [linking, setLinking] = useState<{ path: string; hash: string; phrase: CueTarget; anchor: PopoverAnchor } | null>(null);
+  /** A missing link whose note is being created. */
+  const [creating, setCreating] = useState<{ path: string; name: string; embed: boolean } | null>(null);
+  const createReturnRef = useRef<HTMLElement | null>(null);
+  // A link is only missing while the whole list is at hand: not loading, failed or cut.
+  const tree = useNoteTree({ enabled: false });
+  const linksCanBeMissing = tree.isSuccess && tree.data.configured && !tree.data.truncated;
   const [commandsSlot, setCommandsSlot] = useState<HTMLDivElement | null>(null);
   const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
   const failure = tabSession ? tabSession.state.failure : localFailure;
   const setFailure = tabSession?.updateFailure ?? setLocalFailure;
-  const edits = useNoteEdits(dialog?.path ?? path, dialog?.hash ?? note.data?.hash);
+  const edits = useNoteEdits(dialog?.path ?? linking?.path ?? path, dialog?.hash ?? linking?.hash ?? note.data?.hash);
   const renderedRef = useRef<RenderedNote | null>(null);
   // Open while it holds something, until the GM opens or closes it.
   const [shelfChoice, setShelfChoice] = useState<boolean | null>(null);
+
+  // A passage the reader was just put at stays there while what is above it, such as an embed, is
+  // still loading, until the GM takes over.
+  const landing = useRef<(() => void) | null>(null);
+  const holdLanding = (land: () => void) => {
+    land();
+    landing.current = land;
+  };
+  const watchSheet = useCallback((sheet: HTMLDivElement | null) => {
+    if (!sheet) return;
+    const release = () => { landing.current = null; };
+    const observer = new ResizeObserver(() => {
+      // A hidden tab has no heights to measure.
+      if (bodyRef.current?.clientHeight) landing.current?.();
+    });
+    observer.observe(sheet);
+    const takenOver = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const type of takenOver) document.addEventListener(type, release, { capture: true, passive: true });
+    return () => {
+      observer.disconnect();
+      for (const type of takenOver) document.removeEventListener(type, release, { capture: true });
+      release();
+    };
+  }, []);
 
   const editId = currentEdit?.id;
   const updateCurrentEdit = useCallback((update: SetStateAction<NoteEditSession>) => {
@@ -402,7 +444,11 @@ export function NoteView({
     }
     if (editId || !hasNote || !body) return;
     returnPassage.current = null;
-    if (pending.passage && showReaderPassage(body, pending.passage)) readerPosition?.remember(body, historyPassage(body));
+    const { passage } = pending;
+    if (passage && showReaderPassage(body, passage)) {
+      holdLanding(() => showReaderPassage(body, passage));
+      readerPosition?.remember(body, historyPassage(body));
+    }
   }, [editId, hasNote, path, readerPosition]);
 
   // One request per token; see `NoteIntent`.
@@ -445,15 +491,18 @@ export function NoteView({
     // The outline takes width from the text, and two columns then reflow: go there once it is shown.
     if (outline.of !== renderedRef.current) return;
     let missing = false;
+    landing.current = null;
     if (position) {
-      restorePosition(body, position);
+      holdLanding(() => restorePosition(body, position));
     } else if (fragment !== undefined) {
       const line = findPassageLine(note.data.content, fragment);
       const found = line === null ? null : findSourceBlock(body, line);
-      if (found) {
-        const target = shownBlock(found);
-        target.scrollIntoView({ block: "start" });
-        markRevealed(target);
+      if (line !== null && found) {
+        holdLanding(() => {
+          const at = findSourceBlock(body, line);
+          if (at) shownBlock(at).scrollIntoView({ block: "start" });
+        });
+        markRevealed(shownBlock(found));
       } else {
         body.scrollTop = 0;
         missing = true;
@@ -480,11 +529,14 @@ export function NoteView({
     if (currentEdit || note.isError) return finishIntent(pendingIntent.token);
     // Wait for the current file, since the hit's line comes from the saved text.
     if (!note.data || note.isFetching || !bodyRef.current) return;
-    const found = findSourceBlock(bodyRef.current, pendingIntent.line);
-    const target = found && shownBlock(found);
-    if (target) {
-      target.scrollIntoView({ block: "center" });
-      markRevealed(target);
+    const body = bodyRef.current;
+    const found = findSourceBlock(body, pendingIntent.line);
+    if (found) {
+      holdLanding(() => {
+        const at = findSourceBlock(body, pendingIntent.line);
+        if (at) shownBlock(at).scrollIntoView({ block: "center" });
+      });
+      markRevealed(shownBlock(found));
     }
     finishIntent(pendingIntent.token);
   });
@@ -569,6 +621,8 @@ export function NoteView({
 
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || !isActivePane || currentEdit || dialog.path !== path)) setDialog(null);
+  if (linking && (!isActive || !isActivePane || currentEdit || linking.path !== path)) setLinking(null);
+  if (creating && (!isActive || currentEdit || creating.path !== path)) setCreating(null);
 
   const open = (anchor: PopoverAnchor, at: DialogTarget) => {
     // Only the open picker's own button can be pressed without closing it first.
@@ -604,13 +658,17 @@ export function NoteView({
     },
   });
   const isPlacing = cuePlacement.placing;
+  const movingCue = cuePlacement.carried !== null;
+  // A preview floats over the page, so it must go when this note is no longer on it.
+  const previewsOff = movingCue || !isActive;
+  const linkOptions = useMemo(() => ({ previewsOff, onOpenBeside }), [previewsOff, onOpenBeside]);
   const { putDown } = cuePlacement;
   const isNotesPage = useLocation().pathname === "/notes";
   useEffect(() => {
     if (!isNotesPage) putDown();
   }, [isNotesPage, putDown]);
 
-  const openForPhrase = (phrase: CueTarget) => {
+  const phraseAnchor = (phrase: CueTarget): PopoverAnchor => {
     const body = bodyRef.current;
     // The place of the phrase, not of the selection bar, which goes when the picker takes focus.
     const anchorRect = () => {
@@ -620,11 +678,36 @@ export function NoteView({
       const top = (origin?.top ?? 0) + (first?.top ?? 0);
       return { left, right: left + (first?.width ?? 0), top, bottom: top + (first?.height ?? 0) };
     };
-    open({
+    return {
       getBoundingClientRect: anchorRect,
       contains: () => false,
       focus: options => (titleRef.current ?? body)?.focus(options),
-    }, { phrase });
+    };
+  };
+  const openForPhrase = (phrase: CueTarget) => open(phraseAnchor(phrase), { phrase });
+  const openLinkFor = (phrase: CueTarget) => {
+    if (note.data) setLinking({ path: note.data.path, hash: note.data.hash, phrase, anchor: phraseAnchor(phrase) });
+  };
+
+  /** Writes the chosen link over the selected text, in the version it was selected in. */
+  const writeSelectionLink = (link: Parameters<Parameters<typeof LinkPopover>[0]["onPick"]>[0]) => {
+    if (!linking || linking.phrase.placement.at !== "phrase") return;
+    const { phrase, path: fromPath } = linking;
+    const { start, end } = linking.phrase.placement;
+    setLinking(null);
+    setFailure(null);
+    void cuePlacement.commitText(content => {
+      if (!canLinkPhrase(content, phrase)) return { ok: false, error: "The selected text is not that text in the note" };
+      const spliced = spliceLink(content, {
+        range: { start, end },
+        path: link.path,
+        fromPath,
+        vault: { notePaths, assetPaths },
+        parts: { ...link.parts, label: phrase.phrase },
+        passage: link.passage,
+      });
+      return spliced.ok ? { ok: true, value: spliced.value.source } : spliced;
+    }, `Linked “${phrase.phrase}”`);
   };
 
   const save = async (action: NoteAction) => {
@@ -897,6 +980,7 @@ export function NoteView({
                 updateSession={updateCurrentEdit}
                 isVisible={isVisible}
                 onClose={closeEditor}
+                onOpenNewTab={onOpenNewTab}
                 commandsSlot={commandsSlot}
                 loadError={note.isError ? note.error.message : null}
               />
@@ -980,33 +1064,43 @@ export function NoteView({
                 <p className={styles.error} role="alert">{note.error.message}</p>
               </div>
             ) : (
-              <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"}>
-                <NoteMarkdown
-                  path={note.data.path}
-                  content={note.data.content}
-                  notePaths={notePaths}
-                  assetPaths={assetPaths}
-                  editable={editable}
-                  editsDisabled={edits.pending}
-                  onRendered={noteRendered}
-                  onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
-                  onEditAction={(target, button) => open(button, { target })}
-                  onDeleteAction={target => void remove(target)}
-                  onPickUpAction={cuePlacement.pickUp}
-                  onPutDownAction={putDown}
-                />
-                {(cuePlacement.target ?? phraseTarget) && (
+              <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"} ref={watchSheet}>
+                <NoteLinkContext.Provider value={linkOptions}>
+                  <NoteMarkdown
+                    path={note.data.path}
+                    content={note.data.content}
+                    notePaths={notePaths}
+                    assetPaths={assetPaths}
+                    editable={editable}
+                    editsDisabled={edits.pending}
+                    onRendered={noteRendered}
+                    onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
+                    onEditAction={(target, button) => open(button, { target })}
+                    onDeleteAction={target => void remove(target)}
+                    onPickUpAction={cuePlacement.pickUp}
+                    onPutDownAction={putDown}
+                    onCreateNote={editable && linksCanBeMissing && onOpenNewTab
+                      ? (name, embed, link) => {
+                        createReturnRef.current = link;
+                        setCreating({ path: note.data.path, name, embed });
+                      }
+                      : undefined}
+                  />
+                </NoteLinkContext.Provider>
+                {(cuePlacement.target ?? phraseTarget ?? linking?.phrase) && (
                   <CueTargetMark
-                    target={(cuePlacement.target ?? phraseTarget)!}
+                    target={(cuePlacement.target ?? phraseTarget ?? linking?.phrase)!}
                     effect={cuePlacement.carried?.action.effects[0]?.type}
                   />
                 )}
                 {editable && (
                   <SelectionCue
                     renderedRef={renderedRef}
-                    disabled={!isActive || dialog !== null || cuePlacement.carried !== null || edits.pending}
+                    disabled={!isActive || dialog !== null || linking !== null || cuePlacement.carried !== null || edits.pending}
                     shelf={shelf}
                     onMake={openForPhrase}
+                    onMakeLink={openLinkFor}
+                    onEditPassage={openEditor}
                     onUse={(cue, { placement, phrase }) => void cuePlacement.commit(
                       cue.action, placement, content => moveAction(content, cue, placement), { phrase },
                     )}
@@ -1049,6 +1143,32 @@ export function NoteView({
         )}
       </div>
 
+      {linking && note.data && (
+        <LinkPopover
+          anchor={linking.anchor}
+          fromPath={linking.path}
+          content={note.data.content}
+          onPick={writeSelectionLink}
+          onClose={() => setLinking(null)}
+        />
+      )}
+      {creating && (
+        <CreateLinkedNote
+          name={creating.name}
+          embed={creating.embed}
+          fromPath={creating.path}
+          returnFocusRef={createReturnRef}
+          onCreated={notePath => {
+            setCreating(null);
+            onOpenNewTab?.(notePath, true);
+          }}
+          onOpenExisting={notePath => {
+            setCreating(null);
+            onOpenNewTab?.(notePath, false);
+          }}
+          onClose={() => setCreating(null)}
+        />
+      )}
       <ActionDialog
         isOpen={dialog !== null}
         anchor={dialog?.anchor ?? null}

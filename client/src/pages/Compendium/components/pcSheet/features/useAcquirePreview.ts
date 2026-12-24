@@ -16,6 +16,8 @@ export type AcquirePreviewBase = {
   defaults?: boolean;
   /** `PcSheet.leftOutClassFeatures`; the hook takes the open sheet's. */
   leftOut?: PcSheet["leftOutClassFeatures"];
+  /** `PcSheet.catalogStates`, which tells an origin hidden from the player; the hook takes the open sheet's. */
+  states?: PcSheet["catalogStates"];
 };
 
 /**
@@ -26,8 +28,8 @@ export function useAcquirePreview(
   catalog: PcCatalogAdapter | null, unstableBase: AcquirePreviewBase, unstableItems: readonly AcquireItem[], answers: AcquireAnswers,
   { takeIncreases = false }: { takeIncreases?: boolean } = {},
 ): { preview: AcquirePreview; refresh: () => void } {
-  const leftOut = useContext(PcSheetAdapterContext)?.sheet.leftOutClassFeatures;
-  const base = useStable(leftOut ? { ...unstableBase, leftOut } : unstableBase);
+  const { leftOutClassFeatures: leftOut, catalogStates: states } = useContext(PcSheetAdapterContext)?.sheet ?? {};
+  const base = useStable({ ...unstableBase, ...(leftOut ? { leftOut } : {}), ...(states ? { states } : {}) });
   const items = useStable(unstableItems);
   const [found, setFound] = useState<readonly number[]>([]);
   const ids = useMemo(() => [...new Set([...items.map(item => item.optionId), ...found])].sort((a, b) => a - b), [items, found]);

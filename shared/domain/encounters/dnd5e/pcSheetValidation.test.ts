@@ -140,6 +140,15 @@ describe("PC sheet write decoding", () => {
     }
   });
 
+  test("scores that count for the maximum are an explicit flag that needs them", () => {
+    const { abilityScores } = entity;
+    expect(validatePcBuildSave({ ...save, entity: { abilityScores }, scoresCountForMaximum: true }))
+      .toEqual({ ok: true, value: { ...save, entity: { abilityScores }, scoresCountForMaximum: true } });
+    for (const body of [{ ...save, scoresCountForMaximum: true }, { ...save, entity: { hp: 35 }, scoresCountForMaximum: true }, { ...save, entity: { abilityScores }, scoresCountForMaximum: false }]) {
+      expect(validatePcBuildSave(body)).toMatchObject({ ok: false, issues: [{ path: "scoresCountForMaximum" }] });
+    }
+  });
+
   test("invalid credits and sizes fail at transport and after resolution", () => {
     for (const change of [{ hpCredit: -1.5 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
       const invalid = { ...initialPcBuild(entity), ...change };

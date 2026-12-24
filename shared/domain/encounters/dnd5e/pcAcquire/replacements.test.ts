@@ -35,14 +35,14 @@ describe("lineage replacement (14b)", () => {
   test("Custom Lineage keeps one linked feat across variants and lists the same unlinked feat as kept on removal", () => {
     const dark = option(261, "lineage", "Darkvision");
     const skill = option(262, "lineage", "Skill Proficiency");
-    const feat = option(263, "feat", "Tough");
+    const feat = option(263, "feat", "Magic Initiate", { metadata: { repeatable: true } });
     const key = "custom-lineage-feat";
     const custom = option(260, "species", "Custom Lineage", { choices: [
       { kind: "feat", key, label: "Choose a feat", count: 1, filter: { families: [] } }, lineageChoice([dark, skill]),
     ] });
     const catalog = new Map([custom, dark, skill, feat].map(entry => [entry.id, entry]));
     const manual: PcFeature = { id: "old" as PcFeatureId, name: feat.name, category: "feat", source: pcCatalogOrigin(feat), paragraphs: [], choices: [] };
-    const start = { ...species(custom, { applied: ["choice.feats-1-any.Tough"] }), features: [manual] };
+    const start = { ...species(custom, { applied: ["choice.feats-1-any.Magic Initiate"] }), features: [manual] };
     expect(fresh(custom, start).map(line => line.key)).toContain(`260:feature:choice.${key}`);
     let id = 0;
     const take = (before: PcBuild, selections: PcFeatureChoice[]) => {

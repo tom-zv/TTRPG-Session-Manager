@@ -53,10 +53,10 @@ function contributions(build: PcBuild, sheet: PcSheet) {
   return { hp, ac };
 }
 
-/** Credit is one total. It cannot tell us which benefits have already been applied. */
+/** Credit is one total. It cannot tell us which benefits are already in the maximum, nor what a Constitution change left owed. */
 export function pendingBenefits(sheet: PcSheet) {
   const held = changes(new Map(), contributions(sheet.build, sheet).hp);
-  return `Current benefits: ${held.join(", ") || "none"}. Already included: ${sheet.build.hpCredit ?? 0}. Pending: ${signed(sheet.calculated.hp.owed)} HP.`;
+  return `Current benefits: ${held.join(", ") || "none"}. Pending: ${signed(sheet.calculated.hp.owed)} HP from benefits or Constitution.`;
 }
 
 function changes(before: Map<string, number>, after: Map<string, number>) {
@@ -66,10 +66,10 @@ function changes(before: Map<string, number>, after: Map<string, number>) {
   });
 }
 
-function previewMaximum(sheet: PcSheet, build: PcBuild, con: number, base = sheet.entity.hp, typed = false) {
+function previewMaximum(sheet: PcSheet, build: PcBuild, con: number, base = sheet.entity.hp, typed = false, gained = 0) {
   const bound = isBound(sheet.context);
   const { owed, ...confirmedMaximum } = pcSettledMaximum(build, sheet.inventory.items, {
-    base: bound ? sheet.entity.hp : base, credit: sheet.build.hpCredit, held: sheet.entity.abilityScores.con, con, typed, bound,
+    base: bound ? sheet.entity.hp : base, credit: sheet.build.hpCredit, held: sheet.entity.abilityScores.con, con, typed, bound, gained,
   });
   return { owed, confirmedMaximum };
 }
@@ -113,13 +113,15 @@ export function holdsHiddenOrigin(sheet: PcSheet, next: PcBuild) {
 /**
  * The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests.
  * `unread`: the change gives up something that could not be read. Its maximum is then `uncertain`: the save settles it,
- * so the number shown is not confirmed.
+ * so the number shown is not confirmed. `base` counts a change of Constitution already. While an encounter holds the hit
+ * points it stays out, and `gained` (`pcConstitutionGain`) is owed instead.
  */
 export function previewVitals(
-  sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, base?: number, typed = false, unread = false,
+  sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers,
+  { base, typed = false, unread = false, gained }: { base?: number; typed?: boolean; unread?: boolean; gained?: number } = {},
 ) {
   const { build } = preview;
-  const { owed, confirmedMaximum } = previewMaximum(sheet, build, preview.entity.abilityScores.con, base, typed);
+  const { owed, confirmedMaximum } = previewMaximum(sheet, build, preview.entity.abilityScores.con, base, typed, gained);
   const { maximum } = confirmedMaximum;
   const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, build, sheet.play, sheet.inventory.items);
   const before = contributions(sheet.build, sheet);
@@ -130,20 +132,20 @@ export function previewVitals(
   const key = offers.map(entry => entry.id).sort().join();
   const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
   const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;
-  const uncertain = !typed && !isBound(sheet.context) && (unread || dropsHiddenFeature(sheet, build) || dropsHiddenOrigin(sheet, build)
+  const uncertain = !typed && (unread || dropsHiddenFeature(sheet, build) || dropsHiddenOrigin(sheet, build)
     || (pcChangesOriginPackage(sheet.build, build) && holdsHiddenOrigin(sheet, build)));
   const confirm = (save: PcBuildSave): PcBuildSave => ({
     ...save, ...(!uncertain && { confirmedMaximum }),
     ...(chosen && { build: { ...save.build, armor: { ...save.build.armor, selectedId: chosen.id } } }),
   });
-  return { maximum, owed, confirm, hpSources, acSources, ac, size, species: build.species?.name, offers, key, chosen, held: false, uncertain };
+  return { maximum, owed, confirm, hpSources, acSources, ac, size, species: build.species?.name, offers, key, chosen, uncertain };
 }
 
 export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, showHp = true }: {
   sheet: PcSheet; vitals: ReturnType<typeof previewVitals>; answers: AcquireAnswers;
   onAnswers: (next: AcquireAnswers) => void; disabled: boolean; showHp?: boolean;
 }) {
-  const { maximum, owed, hpSources, acSources, ac, size, offers, key, chosen, held, uncertain } = vitals;
+  const { maximum, owed, hpSources, acSources, ac, size, offers, key, chosen, uncertain } = vitals;
   const old = sheet.calculated;
   const sources = hpSources.length ? ` (${hpSources.join(", ")})` : "";
   const hp = isBound(sheet.context)
@@ -153,13 +155,12 @@ export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, sho
   const changedAc = acSources.length > 0 || (!chosen && total !== old.ac.total);
   const changedSize = size !== old.size;
   const pending = sheet.calculated.hp.owed !== 0;
-  if (!pending && !hp && !held && !uncertain && !changedAc && !changedSize && !offers.length) return null;
+  if (!pending && !hp && !uncertain && !changedAc && !changedSize && !offers.length) return null;
   return (
     <div className={styles.effects}>
       {pending && <p>{pendingBenefits(sheet)}</p>}
       {hp && <p>{hp}</p>}
-      {uncertain && <p>Maximum HP may change when this is saved.</p>}
-      {held && <p>The encounter controls hit points: maximum HP stays {sheet.entity.hp}.</p>}
+      {uncertain && <p>{isBound(sheet.context) ? "What is pending after the encounter may change when this is saved." : "Maximum HP may change when this is saved."}</p>}
       {changedSize && <p>Size {old.size} → {size} ({vitals.species ?? "species"})</p>}
       {changedAc && (ac.manual === undefined
         ? <p>Armor Class {old.ac.total} → {total}{acSources.length > 0 && ` (${acSources.join(", ")})`}</p>

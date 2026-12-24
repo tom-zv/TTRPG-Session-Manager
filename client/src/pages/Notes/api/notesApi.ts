@@ -1,4 +1,10 @@
-import type { CreateNoteRequestDTO, NoteDTO, NoteSearchResponseDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import type {
+  CreateNoteRequestDTO,
+  NoteDTO,
+  NoteReferencesResponseDTO,
+  NoteSearchResponseDTO,
+  NoteTreeDTO,
+} from "shared/DTO/notes/types.js";
 import { requestJson as request } from "src/api/request.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
 import { writeFailure } from "src/api/writeFailure.js";
@@ -38,8 +44,8 @@ export const NotesApi = {
     });
   },
   /** Creates an empty note; 409 when anything already has that name, 404 when its folder does not exist. */
-  createNote(path: string): Promise<NoteDTO> {
-    const body: CreateNoteRequestDTO = { path };
+  createNote(path: string, vaultId: string): Promise<NoteDTO> {
+    const body: CreateNoteRequestDTO = { path, vaultId };
     return requestJson(BASE + "/note", "Failed to create the note", {
       method: "POST",
       body: JSON.stringify(body),
@@ -48,5 +54,9 @@ export const NotesApi = {
   /** Saved notes whose title or text contains `query` (trimmed, 2–200 characters). */
   searchNotes(query: string, signal?: AbortSignal): Promise<NoteSearchResponseDTO> {
     return requestJson(BASE + "/search?q=" + encodeURIComponent(query), "Failed to search the notes", { signal });
+  },
+  /** Every link in the vault's saved notes. */
+  getReferences(signal?: AbortSignal): Promise<NoteReferencesResponseDTO> {
+    return requestJson(BASE + "/references", "Failed to check the links", { signal });
   },
 };

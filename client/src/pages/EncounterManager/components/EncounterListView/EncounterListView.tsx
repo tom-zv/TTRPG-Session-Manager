@@ -480,7 +480,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
       </Dialog>
 
       {deleteTarget && <LifecycleDialog key={`${userId}/${campaign.id}/${deleteTarget.id}`}
-        name={deleteTarget.name} action="deleteEncounter" campaignId={campaign.id} encounterId={deleteTarget.id}
+        name={deleteTarget.name} action="deleteEncounter" campaign={campaign.name} campaignId={campaign.id} encounterId={deleteTarget.id}
         close={() => setDeleting(null)}
         commit={async review => await deleteMutation.mutateAsync({ id: deleteTarget.id, campaignId: campaign.id, review })
           ? "accepted" : "refused"} />}

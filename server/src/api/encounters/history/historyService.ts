@@ -19,7 +19,7 @@ import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import type { ActionRecord } from "src/services/encounters/dnd5e/history/actionRecord.js";
-import { compareReversal, recipientsOf } from "src/services/encounters/dnd5e/history/compareReversal.js";
+import { compareReversal, recipientsOf, type ReversedPool } from "src/services/encounters/dnd5e/history/compareReversal.js";
 import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInput.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
@@ -204,7 +204,7 @@ function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: Ret
 }
 
 /** A reversal that would be accepted now. */
-type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "targets" | "restored" | "pools">;
+type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools">;
 
 /** What this viewer may read of the run. */
 interface Reading {
@@ -213,8 +213,8 @@ interface Reading {
   memberName: (member: DnD5eEntityState) => string;
   /** The turn an action was taken in and who took it off turn, for the GM. */
   placeOf: (action: ActionRecord) => Pick<HistoryEntry, "turn" | "offTurn">;
-  /** What a reversal would leave of each pool, one line for all its uses. Nothing for a sheet this viewer may not read. */
-  poolsOf: (accepted: Accepted) => { instanceId: number; label: string; before: number; after: number }[];
+  /** What a reversal would leave of each pool, one line for all its uses, also of those it keeps. Nothing for a sheet this viewer may not read. */
+  poolsOf: (accepted: Accepted) => ReversedPool[];
 }
 
 function summaries(context: ReversalContext, events: readonly CombatEventRecord[], sheets: ReadonlyMap<number, PoolStands>): Reading {
@@ -287,16 +287,27 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const offTurn = actor !== undefined && !memberIds.includes(actor) ? nameOfId(actor) : undefined;
     return { turn: { id: action.occurrence!.id, name }, ...(offTurn !== undefined && { offTurn }) };
   };
-  const poolsOf: Reading["poolsOf"] = ({ targets, pools }) => {
+  const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools }) => {
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
     const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
       sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
-    return [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
+    const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
+    const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
       const pool = sheets.get(entityId)?.get(poolId), instanceId = owners.get(entityId);
       if (!pool || instanceId === undefined) return [];
-      const left = (used: number) => Math.max(0, pool.capacity - used);
-      return [{ instanceId, label: pool.label, before: left(pool.spent), after: left(spent) }];
+      return [{ instanceId, label: pool.label, before: left(pool, pool.spent), after: left(pool, spent) }];
     }));
+    const kept = (preview.kept ?? []).flatMap(({ entityId, poolId }): ReversedPool[] => {
+      const stands = sheets.get(entityId), instanceId = owners.get(entityId);
+      if (!stands || instanceId === undefined) return [];
+      // One that is gone from the sheet has the name it was paid under.
+      const pool = stands.get(poolId);
+      const label = pool?.label ?? targets.flatMap(({ sheetUse }) => sheetUse?.entityId === entityId ? sheetUse.pools : [])
+        .find(fact => fact.poolId === poolId)!.label;
+      const now = pool ? left(pool, pool.spent) : null;
+      return [{ instanceId, label, before: now, after: now, kept: true }];
+    });
+    return [...changed, ...kept];
   };
   return { visible, memberName, placeOf, poolsOf };
 }

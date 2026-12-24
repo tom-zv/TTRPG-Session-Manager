@@ -311,24 +311,70 @@ test.each([[true, "No answer came. Press again."], [false, "The board changed fi
     expect(await tray().findByText(`Not undone · 2 actions. ${why}`)).toBeVisible();
   });
 
-test("a counter that changed under an open rewind is named after the refusal, once, and the next review says it before a press", async () => {
+const keptLine = (instanceId: number, name: string, subject: string, left: number | null): HistoryOutcome =>
+  ({ kind: "keptResource", instanceId, name, subject, before: left, after: left });
+const changes = () => within(tray().getByLabelText("What changes")).getAllByRole("term").map(term => [term.textContent, term.nextElementSibling!.textContent]);
+
+test("a counter that changed under an open rewind is named after the refusal, once, and the next review says that it stays", async () => {
   fight.rows = [row("shield", 6, "Cast Shield · 1 level 1 slot"), row("a", 5, "Damage 1")];
-  const { user, confirm } = open({ unanswered: () => false }, () => {
+  const kept = [{ entityId: 4, poolId: "slot:1" as const }];
+  const { user, confirm } = open({ unanswered: () => false }, value => {
+    if (value.kept) return commit(value);
     // The sheet changed and the board did not, so nothing on screen told of it.
-    server.use(http.get(`${url}/:id/rewind-preview`, () => json({ ok: false, reason: "resource" })));
+    server.use(http.get(`${url}/:id/rewind-preview`, () => json({ ok: true, preview: { ...preview("rewind", ["a", "shield"]), kept }, review: true,
+      outcomes: [hpLine("Wolf", 12, 20), keptLine(4, "Seren", "Level 1 slots", 2)], actions: fight.rows.toReversed().map(entry) })));
     return false;
   });
   await expand(user);
   await user.click(await button(/Damage 1/));
   await user.click(await button("Rewind to before this…"));
   await user.dblClick(await button("Rewind 2 actions"));
-  expect(await tray().findByText("Not undone · 2 actions. A resource used here has changed since. Nothing was rewound.")).toBeVisible();
+  expect(await tray().findByText("Not undone · 2 actions. A resource used here has changed since. Nothing was rewound. Review it again.")).toBeVisible();
   expect(pressed(confirm)).toEqual(["rewind a+shield"]);
   if (!screen.queryByRole("button", { name: "Rewind to before this…" })) await user.click(await button(/Damage 1/));
   await user.click(await button("Rewind to before this…"));
-  expect(await tray().findByRole("alert")).toHaveTextContent("A resource used here has changed since. Nothing was rewound.");
-  expect(screen.queryByRole("button", { name: "Rewind 2 actions" })).toBeNull();
-  expect(confirm).toHaveBeenCalledOnce();
+  await button("Rewind 2 actions");
+  expect(changes()).toEqual([["Wolf · HP", "12 → 20"], ["Seren · Level 1 slots", "Stays at 2 remaining. Changed since."]]);
+  await user.click(await button("Rewind 2 actions"));
+  // What was reviewed is what is sent.
+  expect(confirm.mock.calls.map(([value]) => value.kept)).toEqual([undefined, kept]);
+});
+
+test("a review of a rewind and of its Redo keeps a line for each counter that stays, of namesakes and of one character", async () => {
+  fight.rows = [row("b", 6, "Damage 2"), row("a", 5, "Damage 1", { refusal: { ok: false, reason: "resource" } })];
+  const outcomes = [keptLine(4, "Seren", "Level 1 slots", 2), keptLine(4, "Seren", "Dice", 0), keptLine(5, "Seren", "Dice", 0), keptLine(5, "Seren", "Focus", null)];
+  server.use(http.get(`${url}/:id/rewind-preview`, ({ request }) => json({ ok: true, review: true, outcomes, actions: fight.rows.toReversed().map(entry),
+    preview: preview(new URL(request.url).searchParams.get("kind") === "redo" ? "redo" : "rewind", ["a", "b"]) })));
+  const { user } = open();
+  await expand(user);
+  // The use alone is refused, and the way across it is offered on its own row.
+  await user.click(await button(/Damage 1/));
+  expect(tray().getByText("This resource changed since. Adjust it on Play.")).toBeVisible();
+  await user.click(await button("Rewind to before this…"));
+  await button("Rewind 2 actions");
+  expect(changes()).toEqual([["Seren · Level 1 slots", "Stays at 2 remaining. Changed since."], ["Seren · Dice", "Stays at 0 remaining. Changed since."],
+    ["Seren · Dice", "Stays at 0 remaining. Changed since."], ["Seren · Focus", "No longer on the sheet. Not given back."]]);
+  delete find("a").refusal;
+  await user.click(await button("Rewind 2 actions"));
+  await user.click(await button("Review redo"));
+  await button("Redo 2 actions");
+  const never = "Never given back, so not taken again.";
+  expect(changes().map(([, value]) => value)).toEqual([`Stays at 2 remaining. ${never}`, `Stays at 0 remaining. ${never}`, `Stays at 0 remaining. ${never}`, `No longer on the sheet. ${never}`]);
+});
+
+test("a use whose counter changed since has no rewind of itself alone, whatever was undone above it", async () => {
+  const resource = { refusal: { ok: false, reason: "resource" } } as const;
+  fight.rows = [row("r7", 7, "Undid action", { reversal: "undo" }), row("b", 6, "Damage 2", { isEffective: false, lastReversalId: "r7" }), row("a", 5, "Damage 1", resource), row("c", 4, "Damage 3", resource)];
+  const { user } = open();
+  await expand(user);
+  await user.click(await button("Show undone (1)"));
+  await button(/Damage 2/);
+  await user.click(await button(/Damage 1/));
+  expect(tray().getByText("This resource changed since. Adjust it on Play.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Rewind to before this…" })).toBeNull();
+  // An action that still stands above it makes a range.
+  await user.click(await button(/Damage 3/));
+  expect(await button("Rewind to before this…")).toBeEnabled();
 });
 
 test("a grouped Redo that a counter stands in the way of does not blame the action it is shown on", async () => {

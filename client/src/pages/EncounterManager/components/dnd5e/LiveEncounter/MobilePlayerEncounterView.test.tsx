@@ -4,6 +4,7 @@ import { changeEffects } from "shared/domain/encounters/dnd5e/combat/application
 import { afterDamage, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -641,7 +642,7 @@ test.each(["live", "remounted"])("returning control restores My Sheet on the %s 
   signal();
   await waitFor(() => expect(screen.queryByLabelText("Select Goblin")).toBeNull());
   if (mode === "remounted") {
-    await go(`${route}/${past.id}`);
+    await go(`${route}/${past.id}?run=`);
     await screen.findByText(/This is a past fight/);
     // A roster change while away means the first composition uses the new templates.
     current.entityStates.pop();
@@ -725,7 +726,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
     server.use(http.get("/api/users/me/preferences", () => json({ preferences: { feedback: { vibration: true } } })));
     renderPlayer();
     await user.click(await screen.findByRole("button", { name: "Alerts" }));
-    await waitFor(() => expect(screen.getByLabelText(/Vibrate/)).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("switch", { name: /^Vibration/ })).toBeChecked());
     await user.keyboard("{Escape}");
     if (type === "snapshot") {
       server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
@@ -760,7 +761,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
 
 test.each(["resetEncounter", "endCombat"])("personal alerts follow the current route and control until %s", async type => {
   const release = vi.fn(async () => {});
-  const request = vi.fn(async () => ({ release }));
+  const request = vi.fn(async () => Object.assign(new EventTarget(), { release }));
   const vibrate = vi.fn();
   const user = userEvent.setup();
   vi.stubGlobal("navigator", { ...navigator, wakeLock: { request }, vibrate });
@@ -775,10 +776,10 @@ test.each(["resetEncounter", "endCombat"])("personal alerts follow the current r
     }));
     renderPlayer();
     await user.click(await screen.findByRole("button", { name: "Alerts" }));
-    const buzz = screen.getByLabelText(/Vibrate/);
-    const wake = screen.getByLabelText(/Keep screen awake/);
+    const buzz = screen.getByRole("switch", { name: /^Vibration/ });
+    const wake = screen.getByRole("switch", { name: /^Keep screen awake/ });
     await waitFor(() => expect(buzz).toBeEnabled());
-    expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(3);
+    expect(screen.getAllByRole("switch", { checked: false })).toHaveLength(3);
     expect(request).not.toHaveBeenCalled();
     await user.click(buzz);
     await waitFor(() => expect(buzz).toBeChecked());
@@ -821,10 +822,189 @@ test.each(["resetEncounter", "endCombat"])("personal alerts follow the current r
   }
 });
 
+const wolf = { ...goblin, templateId: 204, name: "Wolf", controllerUserIds: [player.id] };
+
+/**
+ * A started fight on the goblin's turn, with the player's character (3) and wolf (6) and a hidden foe (5)
+ * after it in the order given.
+ */
+function startedFight(order = [4, 3, 6, 5], roster: { pack?: boolean; secondTurn?: boolean } = {}) {
+  const member = (instanceId: number, templateId: number) => entity({ instanceId, templateId, hidden: instanceId === 5,
+    initiative: 20 - 5 * order.indexOf(instanceId), initiativeEntered: true });
+  const board = normalizeDnD5eEncounterState(state(3, {
+    id: encounter.id, phase: "setup", currentRound: 0, initiativeOrder: order, nextInstanceId: 7,
+    entityStates: [member(3, pc.templateId), member(4, goblin.templateId), member(5, hidden.templateId), member(6, wolf.templateId)],
+    roster: {
+      version: 1, nextGroupId: 2, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
+      groups: roster.pack ? [{ id: 1, memberIds: [3, 6], name: "Pack", initiative: 15, initiativeEntered: true, rollerId: 3 }] : [],
+      ...(roster.secondTurn && { extraTurns: [{ instanceId: 3, initiative: 7, initiativeEntered: true }] }),
+    },
+  }));
+  DnD5eEventProcessor.applyEvent(board, { type: "startCombat", values: {} });
+  return { ...board, version: 41 };
+}
+
+/** Opens the player's board on it with vibration on, and counts the cues it gives. */
+async function watchTurns(board = startedFight()) {
+  const vibrate = vi.fn();
+  const user = userEvent.setup();
+  vi.stubGlobal("navigator", { ...navigator, vibrate });
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: { feedback: { vibration: true } } })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, wolf] })),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(board) }));
+  renderPlayer();
+  await user.click(await screen.findByRole("button", { name: "Alerts" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: /^Vibration/ })).toBeChecked());
+  await user.keyboard("{Escape}");
+  let version = board.version;
+  return {
+    user,
+    cues: () => vibrate.mock.calls.filter(([ms]) => ms > 0).length,
+    /** Delivers the operations in one queue drain: the gap before them closes last. */
+    send(...operations: (string | [type: string, values: object])[]) {
+      const first = version + 1;
+      version += operations.length;
+      act(() => {
+        for (const [index, operation] of [...operations.entries()].reverse()) {
+          const [type, values] = typeof operation === "string" ? [operation, {}] : operation;
+          socket().serverEmit("encounter:operation", { encounterId: encounter.id, operationId: String(first + index),
+            version: first + index, createdAt: encounter.createdAt, appliedEvents: [{ type, values }] });
+        }
+      });
+    },
+  };
+}
+
+const current = (name: string) => screen.findByText(turnLabel(/turn/, name));
+const settingsEdit = ["updateEncounterSettings", { patch: { automation: { expiry: false } } }] as [string, object];
+const announced = () => screen.getAllByRole("status").map(status => status.textContent).filter(text => /turn ·/.test(text));
+
+describe("personal turn alerts", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("two of the player's turns in a row each cue, and each is said once", async () => {
+    const table = await watchTurns();
+    await current("Goblin");
+    // The turn the board opens on is not news.
+    expect(announced()).toEqual([]);
+    table.send("nextTurn");
+    await current(pc.name);
+    await waitFor(() => expect(table.cues()).toBe(1));
+    expect(announced()).toEqual([`Your turn · ${pc.name}`]);
+    table.send(settingsEdit);
+    table.send("nextTurn");
+    await current("Wolf");
+    await waitFor(() => expect(table.cues()).toBe(2));
+    expect(announced()).toEqual(["Your turn · Wolf"]);
+    table.send("nextTurn");
+    await screen.findByText("Hidden combatant");
+    expect(table.cues()).toBe(2);
+    expect(announced()).toEqual(["Current turn · Hidden combatant"]);
+  });
+
+  test("a turn two of the player's creatures share cues once", async () => {
+    const table = await watchTurns(startedFight([4, 3, 6, 5], { pack: true }));
+    table.send("nextTurn");
+    await current(`${pc.name} + 1`);
+    await waitFor(() => expect(table.cues()).toBe(1));
+  });
+
+  test("a second turn of one character cues again", async () => {
+    const table = await watchTurns(startedFight([4, 3, 5, 6], { secondTurn: true }));
+    table.send("nextTurn");
+    await waitFor(() => expect(table.cues()).toBe(1));
+    table.send("nextTurn");
+    await screen.findByText("Hidden combatant");
+    table.send("nextTurn");
+    await screen.findByText(turnLabel("Your turn · Extra turn", pc.name));
+    await waitFor(() => expect(table.cues()).toBe(2));
+  });
+
+  test("of the turns that arrive together only the one still running can cue", async () => {
+    const table = await watchTurns(startedFight([4, 3, 5, 6]));
+    table.send("nextTurn", "nextTurn");
+    await screen.findByText("Hidden combatant");
+    expect(table.cues()).toBe(0);
+    table.send("nextTurn");
+    await waitFor(() => expect(table.cues()).toBe(1));
+    table.send("nextTurn");
+    await current("Goblin");
+    table.send("nextTurn", "nextTurn", "nextTurn");
+    await current("Wolf");
+    await waitFor(() => expect(table.cues()).toBe(2));
+  });
+
+  test("a turn keeps its cue when a change of its members drains with it", async () => {
+    const table = await watchTurns(startedFight([4, 3, 6, 5], { pack: true }));
+    table.send("nextTurn", ["moveToGrave", { targetId: 6 }]);
+    await current(pc.name);
+    await waitFor(() => expect(table.cues()).toBe(1));
+  });
+
+  test.each([["moveToGrave", { targetId: 4 }], ["removeEntity", { instanceId: 4 }]] as const)(
+    "a turn handed on by %s cues the player who receives it", async (type, values) => {
+      const table = await watchTurns();
+      table.send([type, values]);
+      await current(pc.name);
+      await waitFor(() => expect(table.cues()).toBe(1));
+    });
+
+  test("a reveal, a newcomer or a settings edit during the player's turn does not cue again", async () => {
+    const table = await watchTurns();
+    table.send("nextTurn");
+    await waitFor(() => expect(table.cues()).toBe(1));
+    table.send(["setHidden", { targetId: 5, hidden: false }]);
+    await screen.findAllByRole("button", { name: /Invisible foe/ });
+    table.send(["addEntity", { templateId: goblin.templateId, name: "Straggler", hp: 7 }]);
+    table.send(settingsEdit);
+    await current(pc.name);
+    expect(table.cues()).toBe(1);
+  });
+
+  test("Redo of an advance stays silent, and so does the turn it restored", async () => {
+    const board = startedFight();
+    const later = structuredClone(board);
+    DnD5eEventProcessor.applyEvent(later, { type: "nextTurn", values: {} });
+    const table = await watchTurns(board);
+    table.send(["restoreCombat", { direction: "after", advanceTurn: false, steps: [[{ scope: "board",
+      before: { currentTurn: board.currentTurn, roster: board.roster },
+      after: { currentTurn: later.currentTurn, roster: later.roster } }]] }]);
+    await current(pc.name);
+    table.send(settingsEdit);
+    expect(table.cues()).toBe(0);
+  });
+
+  test("a turn that arrived with a snapshot or while the tab was away never cues afterwards", async () => {
+    const board = startedFight();
+    const later = structuredClone(board);
+    DnD5eEventProcessor.applyEvent(later, { type: "nextTurn", values: {} });
+    const table = await watchTurns(board);
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...later, version: 42 } }));
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    await current(pc.name);
+    table.send("skippedByTheSnapshot");
+    table.send(settingsEdit);
+    expect(table.cues()).toBe(0);
+
+    const away = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    table.send("nextTurn");
+    away.mockReturnValue(false);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await current("Wolf");
+    table.send(settingsEdit);
+    expect(table.cues()).toBe(0);
+    away.mockRestore();
+  });
+});
+
 test("changing sessions during an alert save discards the old account's answer", async () => {
   const user = userEvent.setup();
   const pending = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
+  vi.stubGlobal("navigator", { ...navigator, vibrate: vi.fn() });
   server.use(http.patch("/api/users/me/preferences", async () => {
     started.resolve();
     await pending.promise;
@@ -832,14 +1012,15 @@ test("changing sessions during an alert save discards the old account's answer",
   }));
   renderPlayer();
   await user.click(await screen.findByRole("button", { name: "Alerts" }));
-  const buzz = screen.getByLabelText(/Vibrate/);
+  const buzz = screen.getByRole("switch", { name: /^Vibration/ });
   await waitFor(() => expect(buzz).toBeEnabled());
   await user.click(buzz);
   await started.promise;
   localStorage.setItem("sessionToken", "another-session");
   pending.resolve();
-  await screen.findByText(/Could not save/);
+  await screen.findByText(/No answer when saving Vibration/);
   expect(buzz).not.toBeChecked();
+  vi.unstubAllGlobals();
 });
 
 test("a selection survives a visit to My Sheet; cancelling on revoked control is covered on the desktop board", async () => {

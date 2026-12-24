@@ -51,6 +51,8 @@ describe("vault store writes", () => {
   }
 
   const entries = async (root = vault) => (await readdir(root, { recursive: true })).sort();
+  /** Creates in the vault the tree would name now. */
+  const create = async (notePath: string) => createNote(notePath, (await listVault()).vaultId!);
 
   beforeEach(async () => {
     savedVaultDir = process.env.NOTES_VAULT_DIR;
@@ -204,7 +206,7 @@ describe("vault store writes", () => {
       await mkdir(path.join(vault, "Prep"));
 
       for (const notePath of ["Finals.md", "Prep/Finals.md"]) {
-        const created = await createNote(notePath);
+        const created = await create(notePath);
 
         expect(created).toEqual({ path: notePath, content: "", hash: sha256("") });
         await expect(readNote(notePath)).resolves.toEqual(created);
@@ -215,7 +217,7 @@ describe("vault store writes", () => {
     test("two creates of the same path at once give one note and one 409", async () => {
       await mkdir(path.join(vault, "Prep"));
 
-      const results = await Promise.allSettled([createNote("Prep/Race.md"), createNote("Prep/Race.md")]);
+      const results = await Promise.allSettled([create("Prep/Race.md"), create("Prep/Race.md")]);
 
       expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
       const [rejected] = results.filter(result => result.status === "rejected");
@@ -236,7 +238,7 @@ describe("vault store writes", () => {
       const before = await entries();
 
       for (const notePath of conflicts) {
-        await expect(createNote(notePath)).rejects.toMatchObject({ statusCode: 409 });
+        await expect(create(notePath)).rejects.toMatchObject({ statusCode: 409 });
       }
       await expect(readFile(existing, "utf8")).resolves.toBe("# Finals\nRound one.\n");
       await expect(readFile(secret, "utf8")).resolves.toBe("outside\n");
@@ -256,7 +258,7 @@ describe("vault store writes", () => {
       const before = await entries();
 
       for (const notePath of refused) {
-        await expect(createNote(notePath)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(create(notePath)).rejects.toMatchObject({ statusCode: 404 });
       }
       await expect(entries()).resolves.toEqual(before);
       await expect(entries(outside)).resolves.toEqual([]);
@@ -276,7 +278,7 @@ describe("vault store writes", () => {
       const outsideBefore = await entries(outside);
 
       for (const notePath of ["Out/Back/New.md", "Alias/New.md", "Prep/Deep/Sub/New.md"]) {
-        await expect(createNote(notePath)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(create(notePath)).rejects.toMatchObject({ statusCode: 404 });
         await expect(createNoteAsset(notePath.replace("New.md", "Finals.md"), "image/png", PNG)).rejects.toMatchObject({
           statusCode: 404,
         });
@@ -292,7 +294,7 @@ describe("vault store writes", () => {
       process.env.NOTES_VAULT_DIR = path.join(base, "vault-link");
       await symlink(vault, process.env.NOTES_VAULT_DIR);
 
-      await expect(createNote("Prep/New.md")).resolves.toMatchObject({ path: "Prep/New.md" });
+      await expect(create("Prep/New.md")).resolves.toMatchObject({ path: "Prep/New.md" });
       await expect(readFile(path.join(vault, "Prep/New.md"))).resolves.toEqual(Buffer.alloc(0));
     });
 
@@ -311,7 +313,7 @@ describe("vault store writes", () => {
         return lstatOf(target, options);
       });
 
-      await expect(createNote("Prep/Deep/New.md")).rejects.toMatchObject({ statusCode: 404 });
+      await expect(create("Prep/Deep/New.md")).rejects.toMatchObject({ statusCode: 404 });
 
       expect(swapped).toBe(true);
       await expect(entries(outside)).resolves.toEqual(["Deep"]);
@@ -324,12 +326,24 @@ describe("vault store writes", () => {
       await put(".obsidian/app.json", "{}");
       const before = await entries();
 
-      for (const bad of ["../outside/New.md", ".obsidian/New.md", "Prep/New.txt", "/abs.md", "New.md "]) {
-        await expect(createNote(bad)).rejects.toMatchObject({ statusCode: 400 });
+      for (const bad of ["../outside/New.md", ".obsidian/New.md", "Prep/New.txt", "/abs.md", "New.md ", "Prep\\New.md"]) {
+        await expect(create(bad)).rejects.toMatchObject({ statusCode: 400 });
       }
       await expect(entries()).resolves.toEqual(before);
       await expect(entries(outside)).resolves.toEqual([]);
     });
+  });
+
+  test("a create that names another vault is a 412 and writes nothing in either vault", async () => {
+    const other = path.join(base, "other");
+    await mkdir(path.join(other, "Prep"), { recursive: true });
+    await mkdir(path.join(vault, "Prep"));
+    const { vaultId } = await listVault();
+    process.env.NOTES_VAULT_DIR = other;
+
+    await expect(createNote("Prep/New.md", vaultId!)).rejects.toMatchObject({ statusCode: 412 });
+    await expect(entries()).resolves.toEqual(["Prep"]);
+    await expect(entries(other)).resolves.toEqual(["Prep"]);
   });
 
   describe("pasting an image", () => {

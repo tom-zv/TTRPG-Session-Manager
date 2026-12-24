@@ -7,7 +7,7 @@ import { BoardLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
@@ -63,8 +63,8 @@ describe("deleting an encounter", () => {
     const { deleted } = renderList();
 
     await chooseDelete(user);
-    const question = await screen.findByRole("dialog", { name: /Delete encounter · Ambush at the ford/ });
-    expect(await within(question).findByText(/Library entries stay/)).toHaveTextContent(/GM notes/);
+    const question = await screen.findByRole("dialog", { name: "Delete Ambush at the ford?" });
+    expect(await within(question).findByText(/GM notes/)).toHaveTextContent("This removes the encounter and its GM notes. You can’t undo this.");
     expect(deleted).toEqual([]);
 
     await user.click(within(question).getByRole("button", { name: "Delete encounter" }));
@@ -95,12 +95,87 @@ describe("deleting an encounter", () => {
     const { deleted, rerender } = renderList();
 
     await chooseDelete(user);
-    await screen.findByRole("dialog", { name: /Delete encounter · Ambush at the ford/ });
+    await screen.findByRole("dialog", { name: "Delete Ambush at the ford?" });
 
     rerender([]);
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deleted).toEqual([]);
+  });
+});
+
+describe("answering a Delete", () => {
+  const twin: DnD5eEncounterSummary = { ...ambush, id: 302, phase: "running" };
+  /** Two fights with one name. `reply` answers each DELETE in turn, null drops the connection. */
+  function twins(reply: (count: number) => Promise<number | null> | number | null, notesRevision = () => 0) {
+    const sent: string[] = [];
+    const read: string[] = [];
+    server.use(
+      http.get("/api/dnd5e/encounters/:id/lifecycle", ({ params }) => {
+        read.push(String(params.id));
+        return json({ encounterId: Number(params.id), campaignId: campaign.id, name: ambush.name, action: "deleteEncounter",
+          phase: "running", selected: null, sheets: [], notesRevision: notesRevision(), review: `${String(params.id)}/${notesRevision()}` });
+      }),
+      http.delete("/api/dnd5e/encounters/:id", async ({ params, request }) => {
+        sent.push(`${String(params.id)} ${(await request.json() as { review: string }).review}`);
+        const status = await reply(sent.length);
+        return status === null ? HttpResponse.error() : status === 200 ? json({ success: true }) : apiError(status, "Refused");
+      }),
+    );
+    renderWithProviders(<List list={listed([ambush, twin])} />, { user: testUser({ isGm: true }) });
+    return { sent, read };
+  }
+  const openSecond = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(screen.getByRole("region", { name: /Running/ })).getByRole("button", { name: `More actions for ${ambush.name}` }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete encounter…" }));
+    const question = within(await screen.findByRole("dialog", { name: `Delete ${ambush.name}?` }));
+    await question.findByText("Saved templates stay in the Library.");
+    return question;
+  };
+
+  test("a double click or a held Enter sends one Delete, for the namesake that was chosen", async () => {
+    const user = userEvent.setup();
+    const reply = Promise.withResolvers<number>();
+    const { sent, read } = twins(() => reply.promise);
+    const question = await openSecond(user);
+    expect(question.getByText("Ashes · Running")).toBeVisible();
+    const confirm = question.getByRole("button", { name: "Delete encounter" });
+    confirm.focus();
+    await user.keyboard("{Enter>3/}");
+    await user.dblClick(confirm);
+    await waitFor(() => expect(sent).toEqual(["302 302/0"]));
+    // While it is on its way nothing closes the question.
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    reply.resolve(200);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toHaveLength(1);
+    expect(read).toEqual(["302"]);
+  });
+
+  test("a Delete that got no reply says so, reads the details again and is not sent twice", async () => {
+    const user = userEvent.setup();
+    const { sent, read } = twins(() => null);
+    const question = await openSecond(user);
+    await user.click(question.getByRole("button", { name: "Delete encounter" }));
+    expect(await question.findByText("No reply. Check the latest details before trying again.")).toBeVisible();
+    expect(question.queryByText(/No changes were applied/)).toBeNull();
+    expect(read).toEqual(["302", "302"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("a note saved meanwhile is named, and only the next answer covers it", async () => {
+    const user = userEvent.setup();
+    let revision = 0;
+    const { sent } = twins(count => count === 1 ? 409 : 200, () => revision);
+    const question = await openSecond(user);
+    revision = 1;
+    await user.click(question.getByRole("button", { name: "Delete encounter" }));
+    expect(await question.findByText(`The GM notes changed during review. Check them before you delete ${ambush.name}.`)).toBeVisible();
+    expect(sent).toEqual(["302 302/0"]);
+    await user.click(question.getByRole("button", { name: "Delete encounter" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual(["302 302/0", "302 302/1"]);
   });
 });
 

@@ -12,6 +12,8 @@ import { isPcBranchChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcBranchChoices, pcAs
 import { PC_LINEAGE_DEPTH, pcLineageChain, pcSelectedLineages, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
+import { pcMayChangeHiddenTable, pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
+import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { PC_INITIATE_ABILITY, pcAbilityFollowers, pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
   pcAcquireChoices, pcGrantedPackages, pcInitiateAbilities, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
@@ -55,7 +57,10 @@ export type AcquireItem = {
   answered?: boolean;
   /** A held feature's answers are being edited: every question it reaches is asked, not only the unanswered ones (12-R4, R5). */
   editing?: boolean;
-  /** A held feature whose picks follow an answer edited in the same change: they move with it, and nothing is asked. */
+  /**
+   * A held feature whose picks follow an answer edited in the same change: they move with it. Only a
+   * casting ability that none of the several it can follow has is asked.
+   */
   following?: boolean;
   /**
    * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer. The
@@ -100,6 +105,8 @@ export type AcquireNode = {
   depth: number;
   /** A picked or granted node's own feature in the preview: the option can be held twice. */
   ownerId?: PcFeatureId;
+  /** A held feature that follows the edited one and must choose its casting ability anew: its question is `reached`. */
+  follows?: PcFeature;
   fresh: boolean;
   lines: AcquireLineView[];
   choices: PcCatalogChoice[];
@@ -114,6 +121,8 @@ export type AcquireNode = {
   review: string[];
   /** The held features the answers given here take off the character, and what a lineage answered here takes from its species. */
   removes: string[];
+  /** Feats a changed answer gives up that an owner hidden from the player may still give: only the save can tell. */
+  checks?: string[];
 };
 
 export type AcquirePreview = {
@@ -131,7 +140,12 @@ export type AcquirePreview = {
   unavailable: number[];
   /** An answer is half given. */
   invalid: boolean;
+  /** What a feat that holds another feat's spells loses and gets as that one is replaced (`pcSlotTableChange`), beyond the lines above. */
+  tables: SlotTableView[];
 };
+
+/** `hidden`: the player's sheet leaves out one of the feats, so only the save can tell. */
+export type SlotTableView = { name: string; goes: string[]; comes: string[] } | { hidden: true };
 
 export type AcquireCatalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
 
@@ -448,13 +462,17 @@ function planAcquire(
       else typed[key] = { picks: [alternative], dirty: true, fallback: true };
     }
     // The casting ability of the feat it follows, once that one's answer moved. With several to follow the player chooses.
+    let openAbilities: ReadonlySet<string> | undefined;
     if (item.following && feature) {
       const question = option.choices.find(choice => choice.key === PC_INITIATE_ABILITY);
       const abilities = question && pcInitiateAbilities(option, { build, featureId, characterLevel, options: catalog.options, selections: feature.choices });
       const held = feature.choices.find(answer => answer.key === PC_INITIATE_ABILITY)?.selections[0]?.key;
-      const value = question?.kind === "ability" && held !== undefined && abilities?.size === 1 && !abilities.has(held)
-        ? question.values.find(entry => abilities.has(entry.value)) : undefined;
+      const moves = question?.kind === "ability" && held !== undefined && abilities !== undefined && !abilities.has(held);
+      const value = moves && abilities.size === 1 ? question.values.find(entry => abilities.has(entry.value)) : undefined;
+      if (moves && abilities.size > 1) openAbilities = abilities;
       if (value) typed[PC_INITIATE_ABILITY] = { picks: [{ key: value.value, label: value.label }], dirty: true, fallback: true };
+      // An answer given while the question stood otherwise does not count.
+      else if (!openAbilities || typed[PC_INITIATE_ABILITY]?.picks.some(pick => !abilities!.has(pick.key))) delete typed[PC_INITIATE_ABILITY];
     }
     const reachedWith = (drafted?: PcFeatureChoice[], lineages?: readonly number[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages, taking: !taken },
       pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages })).choices
@@ -488,7 +506,9 @@ function planAcquire(
     const selections = given.length > 0 || cleared.size > 0 ? pcAskedAnswers(option, answersMerged(kept, given)) : undefined;
     // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
     const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections, lineages, taking: !taken }, reached);
-    const asked = reached.filter(choice => !item.only && !followed.has(choice.key)).filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
+    const opened = reached.flatMap(choice => openAbilities && choice.key === PC_INITIATE_ABILITY && choice.kind === "ability"
+      ? [{ ...choice, values: choice.values.filter(({ value }) => openAbilities.has(value)) }] : []);
+    const asked = item.only ? opened : reached.filter(choice => !followed.has(choice.key)).filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
     let dropped: UnsureTraining | undefined;
     const featuresBefore = build.features;
     /** Notes the training picks of the features gone from `held` that the build after them no longer holds. */
@@ -504,9 +524,9 @@ function planAcquire(
     const givenUp = owner && !item.answered ? pcGivenUpCopies(build, owner, given) : [];
     if (givenUp.length > 0) {
       const going = givenUp.flatMap(gone => [gone, ...pcPickedFrom(build, gone.id).gone]);
-      for (const goneId of [...going.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, going)]) if (goneId !== undefined) needed.add(goneId);
+      for (const goneId of [...going.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, going), ...pcHeirOptionIds(build, givenUp)]) if (goneId !== undefined) needed.add(goneId);
       const held = build;
-      ({ build, entity } = pcWithoutPickedFeatures({ build, entity }, givenUp, catalog.options));
+      ({ build, entity } = pcWithoutPickedFeatures({ build, entity }, givenUp, catalog.options, undefined, base.states));
       const settled = withoutGoneTraining(held, build);
       ({ build } = settled);
       noteLost(held, build);
@@ -520,9 +540,9 @@ function planAcquire(
         const selected = pcSelectedBranches(option, selections);
         const going = pcDisplacedFeatures(build, owner, option, selected, given).flatMap(gone => [gone, ...pcPickedFrom(build, gone.id).gone]);
         for (const { source } of going) if (source.catalogId !== undefined) needed.add(source.catalogId);
-        for (const id of pcPickedSpeedOwnerIds(build, going)) needed.add(id);
+        for (const id of [...pcPickedSpeedOwnerIds(build, going), ...pcHeirOptionIds(build, going)]) needed.add(id);
         const held = build;
-        ({ build, entity } = pcWithoutDisplacedBranches({ build, entity }, owner, option, selected, { answers: given, options: catalog.options }));
+        ({ build, entity } = pcWithoutDisplacedBranches({ build, entity }, owner, option, selected, { answers: given, options: catalog.options, states: base.states }));
         const settled = withoutGoneTraining(held, build);
         ({ build } = settled);
         noteLost(held, build);
@@ -537,11 +557,10 @@ function planAcquire(
     // with the points they applied, as the save does (14b-R1, R2).
     if (owner && originAnswers.length > 0) {
       const selected = pcSelectedBranches(option, originAnswers, pcOriginAt(build, owner)?.choices);
-      for (const gone of pcDisplacedFeatures(pcWithOriginAnswers(build, owner, originAnswers), owner, option, selected, originAnswers)) {
-        if (gone.source.catalogId !== undefined) needed.add(gone.source.catalogId);
-      }
+      const going = pcDisplacedFeatures(pcWithOriginAnswers(build, owner, originAnswers), owner, option, selected, originAnswers);
+      for (const id of [...going.flatMap(({ source }) => source.catalogId ?? []), ...pcHeirOptionIds(build, going)]) needed.add(id);
       const held = pcWithOriginAnswers(build, owner, originAnswers);
-      ({ build, entity } = pcWithoutDisplacedBranches({ build: held, entity }, owner, option, selected, { answers: originAnswers, options: catalog.options }));
+      ({ build, entity } = pcWithoutDisplacedBranches({ build: held, entity }, owner, option, selected, { answers: originAnswers, options: catalog.options, states: base.states }));
       noteLost(held, withoutGoneTraining(held, build).build);
     }
 
@@ -664,8 +683,11 @@ function planAcquire(
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
     const gone = () => featuresBefore.filter(entry => !build.features.some(kept => kept.id === entry.id)).map(entry => entry.name);
+    // A feat that lost its pick here and has no other owner this player can see.
+    const checks = featuresBefore.filter(({ id: heldId, from }) => from && build.features.some(kept => kept.id === heldId && pcCopyOwner(kept) === undefined && !kept.sourceParagraphs && kept.category === "feat"))
+      .map(entry => entry.name);
     const node: AcquireNode = {
-      id, option, removes: gone(), depth, ...(depth > 0 && feature ? { ownerId: feature.id } : {}), fresh, lines, errors, review, given,
+      id, option, removes: gone(), ...(checks.length ? { checks } : {}), depth, ...(depth > 0 && feature ? { ownerId: feature.id } : {}), ...(openAbilities && feature ? { follows: feature } : {}), fresh, lines, errors, review, given,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key))
         .map(choice => missingDefaults.has(choice.key) ? { ...choice, missingDefault: true } : choice), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
       drafts: {
@@ -678,7 +700,7 @@ function planAcquire(
             ? feature.choices.find(entry => entry.key === choice.key)?.selections : undefined;
           return held?.length ? [[choice.key, { picks: held }]] : [];
         })),
-        ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
+        ...draftsFromChoices(reached, item.answered ? [] : openAbilities ? stored.filter(answer => answer.key !== PC_INITIATE_ABILITY) : stored), ...typed,
       },
     };
     nodes.push(node);
@@ -780,8 +802,26 @@ function planAcquire(
   build = pcWithoutLostArmorFormula(stored ?? base.build, build);
   // And the printed text of a species or background linked here, one copy with its lineage's.
   build = pcSettledOriginTexts(stored ?? base.build, build, catalog.options, { newId: () => `preview-feature-${++ids}` as PcFeatureId });
+  // The table of a feat whose slot pays for another's spells follows that one (Potent Dragonmark).
+  const tables: SlotTableView[] = [];
+  const read = (id: number) => {
+    needed.add(id);
+    if (!catalog.options.has(id) && !catalog.failed.has(id)) loading = true;
+    return catalog.options.get(id);
+  };
+  for (const { ref, optionId } of pcSlotOwners(build)) {
+    const option = read(optionId);
+    if (!option) continue;
+    pcHeldFeatSources(option, build).forEach(read);
+    const change = pcSlotTableChange(build, ref, option, catalog.options);
+    if (!change) continue;
+    const spells = new Map(change.lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[key, { name: apply.spell.name, level: 1 }] as const] : []));
+    build = pcWithSlotTable(change, entity, catalog.options, spells, prefix => `preview-${prefix}-${++ids}`);
+    if (change.goes.length || spells.size) tables.push({ name: option.name, goes: change.goes, comes: change.lines.map(line => line.label) });
+  }
+  if (pcMayChangeHiddenTable(savedBuild, build, catalog.options)) tables.push({ hidden: true });
   return { drafted: drafts, preview: {
-    nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
+    nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable, tables,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),
   } };
 }

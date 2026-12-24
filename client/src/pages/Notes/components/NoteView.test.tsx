@@ -11,6 +11,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
+import { rowTargets, type RenderedNote } from "../services/cueTargets.js";
 import { NoteView, type NoteIntent } from "./NoteView.js";
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
@@ -840,4 +841,26 @@ test("While editing, the outline lists the draft's own headings and moves the ca
   expect(text).toHaveFocus();
   expect(text.selectionStart).toBe(lineOffset(text, "## Round three"));
   expect(text.scrollTop).toBe(36 * ROW);
+});
+
+test("An embed's headings and cues are not part of the note around it: not its outline, nor a place for a cue.", async () => {
+  const content = ["## Before", "![[Tavern]]", "## After"].join("\n\n");
+  server.use(http.get("/api/notes/note", ({ request }) => {
+    const asked = new URL(request.url).searchParams.get("path");
+    return json(asked === path
+      ? { path, content, hash: "hash-1" }
+      : { path: asked, content: "## Rumours\n%%ttrpg Song :: playlist:3%%\n", hash: "hash-2" });
+  }));
+  renderWithProviders(<NoteView path={path} notePaths={[path, "Tavern.md"]} assetPaths={[]} />, {
+    route: "/notes",
+    user: testUser(),
+  });
+  const outline = within(await screen.findByRole("navigation", { name: "On this page" }));
+  await screen.findByRole("heading", { name: "Rumours" });
+
+  expect(outline.getAllByRole("button").map(button => button.textContent)).toEqual(["Before", "After"]);
+  const sheet = screen.getByRole("heading", { name: "Before" }).closest<HTMLElement>("[data-source-line]")!.parentElement!.parentElement!;
+  const rendered: RenderedNote = { container: sheet, content, markdown: content, sourceOffsets: [] };
+  // Before and after each of the three blocks of the note, and nothing inside the embed.
+  expect(rowTargets(rendered).map(target => target.placement)).toHaveLength(4);
 });

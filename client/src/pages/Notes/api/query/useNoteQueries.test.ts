@@ -6,7 +6,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
 import { NOTE_KEYS } from "./keys.js";
-import { isNoteChangedError, useCreateNote, useNoteSearch, useNoteTree, useSaveNote } from "./useNoteQueries.js";
+import { isNoteChangedError, useCreateNote, useNoteReferences, useNoteSearch, useNoteTree, useRefreshNotes, useSaveNote } from "./useNoteQueries.js";
 
 const PATH = "Campaign/Session 1.md";
 const before: NoteDTO = { path: PATH, content: "# Before\n", hash: "a".repeat(64) };
@@ -77,9 +77,9 @@ test("A created note is cached under its path straight away and the tree is mark
   const { result, queryClient } = renderHookWithProviders(() => useCreateNote());
   queryClient.setQueryData(NOTE_KEYS.tree(), { configured: true, vaultId: "v", notes: [], assets: [], truncated: false });
 
-  await act(() => result.current.mutateAsync(created.path));
+  await act(() => result.current.mutateAsync({ path: created.path, vaultId: "v" }));
 
-  expect(sent).toEqual({ contentType: "application/json", body: { path: created.path } });
+  expect(sent).toEqual({ contentType: "application/json", body: { path: created.path, vaultId: "v" } });
   expect(queryClient.getQueryData(NOTE_KEYS.note(created.path))).toEqual(created);
   expect(queryClient.getQueryState(NOTE_KEYS.tree())?.isInvalidated).toBe(true);
 });
@@ -92,7 +92,7 @@ test("A refused create is not retried and caches nothing.", async () => {
   }));
   const { result, queryClient } = renderHookWithProviders(() => useCreateNote());
 
-  act(() => result.current.mutate("Overview.md"));
+  act(() => result.current.mutate({ path: "Overview.md", vaultId: "v" }));
   await waitFor(() => expect(result.current.isError).toBe(true));
 
   expect(result.current.error).toMatchObject({ status: 409, message: "Note already exists" });
@@ -215,7 +215,7 @@ test("Creating an empty note adds its matching title to open Find and the tree."
     expect(result.current.tree.data).toEqual(tree);
   });
 
-  await act(() => result.current.create.mutateAsync(created.path));
+  await act(() => result.current.create.mutateAsync({ path: created.path, vaultId: "v" }));
 
   expect(queryClient.getQueryData(NOTE_KEYS.note(created.path))).toEqual(created);
   await waitFor(() => {
@@ -249,9 +249,50 @@ test("Conflicting saves and duplicate creates leave Find untouched and return th
 
   await act(async () => {
     await expect(result.current.save.mutateAsync(draft)).rejects.toMatchObject({ status: 412, message: "Changed" });
-    await expect(result.current.create.mutateAsync(PATH)).rejects.toMatchObject({ status: 409, message: "Duplicate" });
+    await expect(result.current.create.mutateAsync({ path: PATH, vaultId: "v" })).rejects.toMatchObject({ status: 409, message: "Duplicate" });
   });
 
   expect(result.current.search.data).toEqual(bodyMatch);
   expect(requests).toEqual(["search", "save", "create"]);
+});
+
+test("A link check still running at a save or a Refresh is cancelled and run again, so it cannot put back the old links.", async () => {
+  const release = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const answer = (skippedNotes: number) => ({ vaultId: "v", references: [], unsupported: [], complete: true, omittedNotes: 0, unlistedFolders: 0, skippedNotes });
+  let held = 0;
+  server.use(
+    http.get("/api/notes/references", async ({ request }) => {
+      signals.push(request.signal);
+      // The first read of each round hangs, as a slow one that started before the change would.
+      if (signals.length === 1 || signals.length === 3) {
+        held++;
+        await release.promise;
+        return json(answer(99));
+      }
+      return json(answer(signals.length));
+    }),
+    http.put("/api/notes/note", () => json(after)),
+    http.get("/api/notes/tree", () => json(tree)),
+  );
+  const { result } = renderHookWithProviders(() => ({
+    references: useNoteReferences("v", { enabled: true }),
+    save: useSaveNote(),
+    refresh: useRefreshNotes(),
+  }));
+  try {
+    await waitFor(() => expect(held).toBe(1));
+    await act(() => result.current.save.mutateAsync(draft));
+    await waitFor(() => expect(result.current.references.data?.skippedNotes).toBe(2));
+    expect(signals[0]?.aborted).toBe(true);
+
+    act(() => void result.current.references.refetch());
+    await waitFor(() => expect(held).toBe(2));
+    await act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.references.data?.skippedNotes).toBe(4));
+    expect(signals[2]?.aborted).toBe(true);
+  } finally {
+    await act(async () => { release.resolve(); });
+  }
+  expect(result.current.references.data?.skippedNotes).toBe(4);
 });

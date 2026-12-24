@@ -93,6 +93,15 @@ test("a class feature a hidden subclass leaves out is no open decision", () => {
   expect(offered({ [runeguardClass]: [RUNE_IDS.runeWard] })).not.toContain("Rune Ward");
 });
 
+test("a granted spell the player's record leaves out is no open decision, and one row once the record names it", () => {
+  const grant = (name: string) => ({ name, source: "HB", mode: "known" as const });
+  const record = (...names: string[]): PcCatalogOptionDetail => ({ ...runeguardOption, metadata: { ...runeguardOption.metadata, spellSuggestions: names.map(grant) } });
+  const rows = (option: PcCatalogOptionDetail) => openDecisions(build, runeguardTamsin.entity, catalogOf([option, runeSight, runeWard, runicSurge])).decisions.map(decision => decision.label);
+  const before = rows(record());
+  expect(rows(record("Hidden Rune")).filter(label => !before.includes(label))).toEqual(["Hidden Rune"]);
+  expect(before).not.toContain("Hidden Rune");
+});
+
 describe("open decisions and the stop each belongs to", () => {
   test("with records, a skipped level-1 skill choice is open on Level 1 and a skipped subclass on Level 3", () => {
     const found = open({ ...build, levels: records([1, 2, 3]) });

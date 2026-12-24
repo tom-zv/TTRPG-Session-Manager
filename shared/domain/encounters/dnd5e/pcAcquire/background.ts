@@ -7,7 +7,7 @@ import { inSelected, isPcSubstituteChoice, isPcToolChoice, pcReplacedByCustom, p
 import { clampScore, pcAppliedIncreases } from "./scores.js";
 import { fixedLineKey, isPcCappedMarkOf, pcLineOwnership } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
-import { GIVEN, pcCopyOwner, pcFeatHeir, pcHandedOver } from "./sharedFeats.js";
+import { GIVEN, pcCopyOwner, pcFeatHeir, pcFeatTarget, pcHandedOver, pcWithSharedAnotherFeat } from "./sharedFeats.js";
 
 // ─── A background's custom parts ──────────────────────────────────────────────
 
@@ -159,12 +159,14 @@ const withTool = (build: PcBuild, tool: string): PcBuild =>
  *   part saved again adds nothing, one reset takes it off once, and one changed moves it.
  * - A part turned on replaces the standard part it held, given the background's `option`: the increases its
  *   marks stand for (marks dropped), its fixed skills and tools, its granted feat.
+ * - `options`: the details of the options held (`pcHeirOptionIds`), for a feat that goes here and that another owner gives too.
  * - A new background (none stored, or another one): its custom parts go on. What a replaced background
  *   added, custom parts included, is taken away by the caller that replaces it (`resolveChangePlan`,
  *   `withoutPcBackgroundCustom`), as its standard parts are.
  */
 export function applyPcBackgroundCustom(
   stored: PcBuild | null, build: PcBuild, entity: PcAcquireEntity, option?: PcCatalogOptionDetail, others: PcOtherGrants = NO_OTHER_GRANTS,
+  options: ReadonlyMap<number, PcCatalogOptionDetail> = new Map(),
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const now = build.background;
   const again = sameBackground(stored?.background, now);
@@ -245,9 +247,9 @@ export function applyPcBackgroundCustom(
       const copy = result.features.find(feature => feature.source.catalogId === target.id && feature.id !== next.feat && feature.classId === undefined && !feature.from
         && pcCopyOwner(feature) !== "species");
       if (!copy) continue;
-      // The species' answer names the same feat, which is held once: the copy is the species' now.
-      const heir = pcFeatHeir(result, copy, target, ["species"], new Map());
-      result = heir ? { ...result, features: replaceWhere(result.features, entry => entry.id === copy.id, entry => pcHandedOver(entry, heir)) } : withoutFeature(result, copy.id);
+      // Another owner's answer names the same feat, which is held once: the copy is that one's now.
+      const heir = pcFeatHeir(result, copy, target, ref => ref === "background", options);
+      result = heir ? { ...result, features: replaceWhere(result.features, entry => entry.id === copy.id, entry => pcHandedOver(entry, heir)) } : withoutFeature(result, copy.id, options);
     }
     for (const feature of result.features.filter(entry => entry.from?.ref === "background" && entry.id !== next.feat)) {
       const choice = standard.choices.find(entry => entry.key === feature.from!.choice);
@@ -255,14 +257,22 @@ export function applyPcBackgroundCustom(
       const replaced = choice ? choice.branch !== undefined && pcReplacedByCustom(choice, next) : Boolean(standard.metadata.groups?.length) && feature.category === "feat";
       if (!replaced) continue;
       // One whose text the player changed stays as theirs, as a removal keeps it (design §1).
-      result = feature.sourceParagraphs ? { ...result, features: replaceWhere(result.features, entry => entry.id === feature.id, entry => {
+      const heir = pcFeatHeir(result, feature, pcFeatTarget(options, feature), ref => ref === "background", options);
+      if (heir) result = { ...result, features: replaceWhere(result.features, entry => entry.id === feature.id, entry => pcHandedOver(entry, heir)) };
+      else result = feature.sourceParagraphs ? { ...result, features: replaceWhere(result.features, entry => entry.id === feature.id, entry => {
         const kept = { ...entry };
         delete kept.from;
         return kept;
-      }) } : withoutFeature(result, feature.id);
+      }) } : withoutFeature(result, feature.id, options);
     }
   }
-  if (was.feat !== undefined && was.feat !== next.feat) result = withoutFeature(result, was.feat);
+  const old = was.feat === undefined || was.feat === next.feat ? undefined : result.features.find(feature => feature.id === was.feat);
+  // One another owner took over is that one's.
+  if (old && pcCopyOwner(old) === undefined) {
+    const heir = pcFeatHeir(result, old, pcFeatTarget(options, old), () => false, options, "background");
+    result = heir ? { ...result, features: replaceWhere(result.features, entry => entry.id === old.id, entry => pcHandedOver(entry, heir)) } : withoutFeature(result, old.id, options);
+  }
+  if (next.feat !== undefined && next.feat !== was.feat) result = pcWithSharedAnotherFeat(result, next.feat, options);
 
   if (delta.size === 0) return { build: result, entity };
   const abilityScores = { ...entity.abilityScores };

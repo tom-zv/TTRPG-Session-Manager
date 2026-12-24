@@ -15,6 +15,17 @@ import { playerIdentities, publicIdentities, publicIdentityOf, type IdentityProf
 import { controlsEntity, effectNameFor, hpDisplayFor, isVisibleTo, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 import type { ActionRecord } from "./actionRecord.js";
 
+/** What is left of a pool that a paid use took from, now and after. */
+export interface ReversedPool {
+  instanceId: number;
+  label: string;
+  /** Null for a kept pool that is gone from the sheet. */
+  before: number | null;
+  after: number | null;
+  /** The reversal leaves it alone. */
+  kept?: true;
+}
+
 interface Comparison {
   before: RestoredState;
   after: RestoredState;
@@ -24,8 +35,7 @@ interface Comparison {
   history: readonly ActionRecord[];
   viewer: { userId: number | undefined; isGm: boolean };
   profiles: ReadonlyMap<number, IdentityProfile & { controllerUserIds?: number[] }>;
-  /** What is left of the pools a paid use took from, now and after. */
-  pools?: readonly { instanceId: number; label: string; before: number; after: number }[];
+  pools?: readonly ReversedPool[];
   /** The name this viewer knows a combatant by. */
   nameOf: (member: DnD5eEntityState) => string;
 }
@@ -258,7 +268,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
       if (was !== undefined && was === is && targets.length === 1) add("reaction", id, was, is);
     }
   }
-  for (const { instanceId, label, before: was, after: is } of pools) add("resource", instanceId, was, is, label);
+  for (const { instanceId, label, before: was, after: is, kept } of pools) add(kept ? "keptResource" : "resource", instanceId, was, is, label);
   outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null, viewer.isGm).map(row =>
     row.kind === "turn" && viewer.isGm ? { ...row, ...(turnName(before) && { subject: turnName(before) }), ...(turnName(after) && { turn: turnName(after) }),
       before: withCount(row.before, before), after: withCount(row.after, after) } : row));

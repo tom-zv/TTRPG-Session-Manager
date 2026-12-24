@@ -1,12 +1,18 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { CombatEventRecord, CombatEventSource } from "./combatStats.js";
 import type { ReactionUse } from "./pcSheets/reactions.js";
-import type { PcAbility } from "./pcSheets/types.js";
+import type { PcAbility, PcPoolId } from "./pcSheets/types.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 
 export interface HistoryCursor {
   runId: string;
   beforeVersion: number;
+}
+
+/** A pool on a character's sheet that a rewind leaves as it is, because it changed after a use in the range. */
+export interface KeptPool {
+  entityId: number;
+  poolId: PcPoolId;
 }
 
 export interface HistoryPreview {
@@ -17,12 +23,16 @@ export interface HistoryPreview {
   anchorOperationId: string;
   /** Original operations in chronological order, including their current reversal guards. */
   targets: { operationId: string; expectedLastReversalId: string | null }[];
+  /** Only for the GM: what a rewind does not give back and its Redo does not take again, by character and pool ID.
+   * Absent when it keeps nothing. */
+  kept?: KeptPool[];
 }
 
 export type HistoryRefusal = {
   ok: false;
   reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "unavailable"
-    /** What a use took from a sheet has changed since. In a group one such change refuses all of it. Only for those who may read that sheet. */
+    /** What a use took from a sheet has changed since. A Redo of several is refused whole. A rewind keeps that pool instead.
+     * Only for those who may read that sheet. */
     | "resource";
   blockerId?: string;
   /** For a player's list of originals: that action as they may read it, wherever its row is. */
@@ -39,6 +49,8 @@ export type OutcomeKind =
   | "deathSaves"
   /** What is left of a pool on a character's sheet, which `subject` names. Only for those who may read that sheet. */
   | "resource"
+  /** For the GM. A pool that a rewind or its Redo leaves alone: what is left of it on both sides, null once it is gone from the sheet. */
+  | "keptResource"
   /** Whether it is used, held, active, asked for or owed. True on both sides means that it reads differently.
    * An effect that a turn ended, or that is back with it, is `active` or `ended`. */
   | "reaction" | "concentration" | "effect" | "check" | "damage"

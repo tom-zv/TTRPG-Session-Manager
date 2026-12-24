@@ -4,6 +4,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, CombatEventRecord, EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { aggregateCombatEvents } from "shared/domain/encounters/dnd5e/combatEvents.js";
+import { finalIdentities, type IdentityProfile } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { RowDataPacket } from "mysql2";
 import { corePool, dnd5ePool } from "src/db.js";
@@ -43,6 +45,13 @@ async function setPhase(encounterId: number, phase: EncounterPhase, currentRound
   await dnd5eEncounterSnapshotsModel.saveSnapshot(encounterId, {
     ...snapshot, phase, currentRound, entityStates: entityStates ?? snapshot.entityStates,
   });
+}
+
+/** Ends the fight as End does, with the identities players know everyone by. */
+async function endFight(encounterId: number, entityStates: DnD5eEntityState[], profiles: ReadonlyMap<number, IdentityProfile>) {
+  await setPhase(encounterId, "ended", 1, entityStates);
+  const snapshot = (await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId))!;
+  await dnd5eEncounterSnapshotsModel.saveSnapshot(encounterId, { ...snapshot, finalIdentities: finalIdentities(entityStates, profiles) });
 }
 
 /** Aria (PC, instance 0) hits the goblin (instance 1); overrides adjust the row. */
@@ -632,5 +641,192 @@ describe("campaign statistics", () => {
     expect(withRunning.encounterTimeline).toMatchObject([{ encounterId: legacy, totalRounds: 3, partyDamageDealt: 7 }]);
     const endedOnly = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
     expect(endedOnly).toMatchObject({ encountersCompleted: 0, totalRounds: 0, partyStats: [], encounterTimeline: [] });
+  });
+});
+
+describe("case 1604: disguised creatures in campaign totals", () => {
+  const automatic = { displayNameSource: "automatic" } as const;
+
+  /** Mira (instance 0) and the creatures she meets, with both campaign reads checked against each fight's own log. */
+  async function table(...creatures: string[]) {
+    const { agent, gm, player, campaignId } = await setup();
+    const profiles = new Map<number, IdentityProfile>();
+    const template = async (name: string, role: "pc" | "creature") => {
+      const { templateId } = await createEntity(agent, gm, name, role);
+      profiles.set(templateId, { name, role });
+      return templateId;
+    };
+    const pc = await template("Mira", "pc");
+    const ids: number[] = [];
+    for (const name of creatures) ids.push(await template(name, "creature"));
+    const mira = encounterEntity(0, { templateId: pc, displayName: "Mira" });
+    const fight = (name: string) => createEncounter(gm, campaignId, name);
+    const end = (id: number, members: DnD5eEntityState[]) => endFight(id, [mira, ...members], profiles);
+    /** Someone hits Mira. */
+    const by = (id: number, instanceId: number, templateId: number, name: string, amount: number, overrides: Partial<InsertCombatEventRow> = {}) =>
+      goblinHit(id, campaignId, amount, { target_entity_id: pc, target_name: "Mira",
+        source_instance_id: instanceId, source_entity_id: templateId, source_name: name, ...overrides });
+    const read = async (account: Account) => {
+      const stats = (await campaignStatsOf(agent, account, campaignId).expect(200)).body as CampaignCombatStats;
+      for (const part of stats.encounterTimeline) {
+        const { events } = (await statsOf(agent, account, part.encounterId).expect(200)).body as EncounterCombatStats;
+        // A row opens its entries in the fight's log by its key.
+        expect(aggregateCombatEvents(events, "campaign")).toEqual(part.combatants);
+      }
+      return stats;
+    };
+    const line = (rows: CampaignCombatStats["combatants"]) => rows.filter(row => row.role !== "pc")
+      .map(row => [row.name, row.entityId, row.damageDealt, row.encountersParticipated]);
+    /** Everyone but Mira, in the totals and by fight. */
+    const seenBy = async (account: Account) => {
+      const stats = await read(account);
+      return { totals: line(stats.combatants), fights: stats.encounterTimeline.map(part => line(part.combatants)) };
+    };
+    return { agent, gm, player, campaignId, pc, ids, mira, fight, end, by, read, seenBy };
+  }
+
+  test("a voided row still tells that a disguised creature was no PC, and is not counted", async () => {
+    const { agent, gm, player, ids: [mimic], mira, fight, end, by, read, seenBy } = await table("Mimic");
+    const open = await fight("Open");
+    const old = await fight("Old");
+    await end(open, [encounterEntity(1, { templateId: mimic, displayName: undefined })]);
+    // From before identities were kept, so only the rows tell what the crate was.
+    await setPhase(old, "ended", 1, [mira, encounterEntity(1, { templateId: mimic, displayName: "Crate" })]);
+    await insertAndList([by(open, 1, mimic, "Mimic", 8)]);
+    const [, creature] = await insertAndList([by(old, 1, mimic, "Crate", 3, { source_role: "pc" }), by(old, 1, mimic, "Crate", 5)]);
+    await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic]);
+
+    const apart = (crate: number) => {
+      const rows = [["Mimic", mimic, 8, 1], ["Crate", null, crate, 1]];
+      return { totals: rows, fights: rows.map(row => [row]) };
+    };
+    expect(await seenBy(player)).toEqual(apart(8));
+    await patchEvent(agent, gm, old, creature.id, { isVoided: true }).expect(200);
+    expect(await seenBy(player)).toEqual(apart(3));
+    const stats = await read(player);
+    expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 11, topThreats: [{ name: "Mimic", damageDealt: 8 }, { name: "Crate", damageDealt: 3 }] });
+    expect(stats.attribution).toMatchObject({ totalDamageEvents: 2 });
+    expect((await read(gm)).enemySummary).toMatchObject({ totalDamageDealt: 11, topThreats: [{ entityId: mimic, damageDealt: 11, encountersParticipated: 2 }] });
+    await patchEvent(agent, gm, old, creature.id, { isVoided: false }).expect(200);
+    expect(await seenBy(player)).toEqual(apart(8));
+  });
+
+  test.each([
+    ["the credit before a correction", { source_kind: "environment", source_instance_id: null, source_entity_id: null, source_name: null, source_role: null, source_side: null }, true],
+    ["who acted", { source_kind: "unknown", source_instance_id: null, source_entity_id: null, source_name: null, source_role: null, source_side: null }, false],
+  ] as const)("a voided row is evidence by %s too", async (_, nobody, corrected) => {
+    const { agent, gm, player, ids: [mimic], mira, fight, by, seenBy } = await table("Mimic");
+    const old = await fight("Old");
+    await setPhase(old, "ended", 1, [mira, encounterEntity(1, { templateId: mimic, displayName: "Crate" })]);
+    const [, creature] = await insertAndList([by(old, 1, mimic, "Crate", 3, { source_role: "pc" }), by(old, 1, mimic, "Crate", 5, corrected ? {}
+      : { ...nobody, actor: { instanceId: 1, entityId: mimic, name: "Crate", role: "creature", side: "enemy" } })]);
+    await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic]);
+    await patchEvent(agent, gm, old, creature.id, { isVoided: true, ...(corrected && { source: { kind: "environment" } }) }).expect(200);
+    expect(await seenBy(player)).toEqual({ totals: [["Crate", null, 3, 1]], fights: [[["Crate", null, 3, 1]]] });
+  });
+
+  test("the voided row counts as evidence for someone only the rows remember, in both reads", async () => {
+    const { agent, gm, player, ids: [mimic], mira, fight, by, read, seenBy } = await table("Mimic");
+    const lost = await fight("Lost");
+    await setPhase(lost, "ended", 1, [mira]);
+    const [, creature] = await insertAndList([by(lost, 1, mimic, "Crate", 3, { source_role: "pc" }), by(lost, 1, mimic, "Crate", 5)]);
+    await patchEvent(agent, gm, lost, creature.id, { isVoided: true }).expect(200);
+    const log = (await statsOf(agent, player, lost).expect(200)).body as EncounterCombatStats;
+    expect(log.events.map(event => [event.sourceName, event.sourceEntityId, event.sourceRole, event.effectiveAmount]))
+      .toEqual([["Unknown combatant", null, null, 3]]);
+    expect((await seenBy(player)).totals).toEqual([["Unknown combatant", null, 3, 1]]);
+    expect(JSON.stringify([log, await read(player)])).not.toMatch(/Mimic|Crate/);
+  });
+
+  test("the members a voided row names do not take a group's name from what is left of it", async () => {
+    const { agent, gm, player, ids: [goblin], fight, end, by, seenBy } = await table("Goblin");
+    const mill = await fight("Mill");
+    await end(mill, [encounterEntity(1, { templateId: goblin, ...automatic, displayName: "Goblin 1" }),
+      encounterEntity(2, { templateId: goblin, ...automatic, displayName: "Goblin 2", hidden: true })]);
+    const raiders = (...memberIds: number[]): Partial<InsertCombatEventRow> => ({ source_kind: "group", source_instance_id: null,
+      source_group: { id: 7, name: "Raiders", publicName: "Goblin", templateId: goblin, pooled: true, memberIds } });
+    const [, joint] = await insertAndList([by(mill, 1, goblin, "Raiders", 3, raiders(1)), by(mill, 1, goblin, "Raiders", 5, raiders(1, 2))]);
+    expect((await seenBy(player)).totals).toEqual([]);
+    await patchEvent(agent, gm, mill, joint.id, { isVoided: true }).expect(200);
+    expect((await seenBy(player)).totals).toEqual([["Goblin", goblin, 3, 1]]);
+  });
+
+  test("a disguised copy under its automatic name counts with its creature, one with a public name stays apart", async () => {
+    const { gm, player, campaignId, ids: [goblin, mimic], fight, end, by, seenBy } = await table("Goblin", "Mimic");
+    const disguised = { publicIdentity: { disguised: true } };
+    const fights: number[] = [];
+    for (const [index, members] of [[1, 2, 3], [1, 2, 3], [2]].entries()) {
+      const id = await fight(`Fight ${index}`);
+      fights.push(id);
+      await end(id, [encounterEntity(1, { templateId: goblin, ...automatic, displayName: "Goblin 1" }),
+        encounterEntity(2, { templateId: goblin, ...automatic, displayName: "Goblin 2", ...disguised }),
+        encounterEntity(3, { templateId: mimic, displayName: "Chest" })].filter(member => members.includes(member.instanceId)));
+    }
+    const [one, two, three] = fights;
+    // A pool with a disguised member is not named to players. Its members count one by one.
+    const pool: Partial<InsertCombatEventRow> = { source_kind: "group", source_group: { id: 7, name: "Raiders", publicName: "Goblin", templateId: goblin, pooled: true, memberIds: [1, 2] } };
+    await combatEventsModel.insertEvents([
+      by(one, 1, goblin, "Goblin 1", 3), by(one, 2, goblin, "Goblin 2", 5), by(one, 3, mimic, "Mimic", 4),
+      by(two, 1, goblin, "Goblin 1", 3, pool), by(two, 2, goblin, "Goblin 2", 5, pool), by(two, 3, mimic, "Mimic", 4),
+      by(three, 2, goblin, "Goblin", 7), by(three, 2, goblin, "Goblin", 2, { source_side: "ally" }),
+      hit(three, campaignId, { target_instance_id: 2, target_entity_id: goblin }),
+    ]);
+    expect(await seenBy(player)).toEqual({
+      totals: [["Goblin 1", goblin, 23, 3], ["Chest", null, 4, 1], ["Chest", null, 4, 1], ["Goblin", goblin, 2, 1]],
+      fights: [[["Goblin 1", goblin, 8, 1], ["Chest", null, 4, 1]], [["Goblin 1", goblin, 8, 1], ["Chest", null, 4, 1]],
+        [["Goblin", goblin, 7, 1], ["Goblin", goblin, 2, 1]]],
+    });
+    expect((await seenBy(gm)).totals).toEqual([["Goblin 1", goblin, 23, 3], ["Mimic", mimic, 8, 2], ["Goblin", goblin, 2, 1]]);
+  });
+
+  test("a disguised copy whose saved name may be a public one stays apart", async () => {
+    const { player, ids: [goblin], mira, fight, by, seenBy } = await table("Goblin");
+    const old = await fight("Old");
+    await setPhase(old, "ended", 1, [mira, encounterEntity(1, { templateId: goblin, ...automatic, displayName: "Goblin 1" }),
+      encounterEntity(2, { templateId: goblin, displayName: "Goblin 2" })]);
+    await insertAndList([by(old, 1, goblin, "Goblin 1", 3), by(old, 2, goblin, "Goblin 2", 5)]);
+    expect((await seenBy(player)).totals).toEqual([["Goblin 1", goblin, 3, 1], [expect.stringMatching(/^Goblin/), null, 5, 1]]);
+  });
+
+  test("Chest 6 and Mimic 12 stay apart until a reveal before End makes them 18 over two fights", async () => {
+    const { gm, player, ids: [mimic], fight, end, by, seenBy } = await table("Mimic");
+    const [one, two, three] = [await fight("One"), await fight("Two"), await fight("Three")];
+    const chest = (disguised: boolean) => encounterEntity(1, { templateId: mimic, displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised } });
+    await end(one, [encounterEntity(1, { templateId: mimic, displayName: undefined })]);
+    await end(two, [chest(true)]);
+    await combatEventsModel.insertEvents([by(one, 1, mimic, "Mimic", 12), by(two, 1, mimic, "Chest", 6), by(three, 1, mimic, "Chest", 1)]);
+    expect((await seenBy(player)).totals).toEqual([["Mimic", mimic, 12, 1], ["Chest", null, 6, 1]]);
+    await end(two, [chest(false)]);
+    expect((await seenBy(player)).totals).toEqual([["Mimic", mimic, 18, 2]]);
+    // A reveal in a later fight leaves an ended one as its players knew it.
+    await end(two, [chest(true)]);
+    await end(three, [chest(false)]);
+    expect((await seenBy(player)).totals).toEqual([["Mimic", mimic, 13, 2], ["Chest", null, 6, 1]]);
+    expect((await seenBy(gm)).totals).toEqual([["Mimic", mimic, 19, 3]]);
+  });
+
+  test("a hidden target and attacker leave 36 of the party's 41 and 4 unattributed in the totals and by fight", async () => {
+    const { gm, player, campaignId, pc, ids: [captain, lookout], fight, end, by, read, seenBy } = await table("Captain", "Lookout");
+    const [pass, quiet] = [await fight("Greywatch Pass"), await fight("Watch")];
+    const enemies = [encounterEntity(1, { templateId: captain, ...automatic, displayName: "Captain" }),
+      encounterEntity(2, { templateId: lookout, ...automatic, displayName: "Lookout", hidden: true })];
+    await end(pass, enemies);
+    await end(quiet, enemies);
+    const from = { source_entity_id: pc, source_name: "Mira" };
+    await combatEventsModel.insertEvents([
+      hit(pass, campaignId, { ...from, target_entity_id: captain, target_name: "Captain", effective_amount: 36 }),
+      hit(pass, campaignId, { ...from, target_instance_id: 2, target_entity_id: lookout, target_name: "Lookout", effective_amount: 5 }),
+      by(pass, 2, lookout, "Lookout", 4),
+      hit(quiet, campaignId, { ...from, target_instance_id: 2, target_entity_id: lookout, target_name: "Lookout", effective_amount: 0 }),
+    ]);
+    const [seen, master] = [await read(player), await read(gm)];
+    expect(seen.partyStats).toMatchObject([{ damageDealt: 36, damageTaken: 4, encountersParticipated: 1 }]);
+    expect(master.partyStats).toMatchObject([{ damageDealt: 41, damageTaken: 4, encountersParticipated: 2 }]);
+    expect(seen.encounterTimeline.map(part => part.partyDamageDealt)).toEqual([36, 0]);
+    expect(master.encounterTimeline.map(part => part.partyDamageDealt)).toEqual([41, 0]);
+    expect(seen.attribution).toMatchObject({ totalDamageEvents: 2, unattributedDamageEvents: 1 });
+    expect(master.attribution).toMatchObject({ totalDamageEvents: 4, unattributedDamageEvents: 0 });
+    expect(await seenBy(player)).toEqual({ totals: [["Captain", captain, 0, 1]], fights: [[["Captain", captain, 0, 1]], []] });
+    expect(JSON.stringify(seen)).not.toContain("Lookout");
   });
 });

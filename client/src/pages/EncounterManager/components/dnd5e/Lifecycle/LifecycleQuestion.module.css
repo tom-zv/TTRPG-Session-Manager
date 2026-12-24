@@ -1,0 +1,222 @@
+/* Passed to Dialog as its className. The role outranks Dialog.css whichever sheet loads first. */
+.dialog[role="dialog"] {
+  width: 36.875rem;
+  border-color: var(--enc-control-edge);
+  background: var(--enc-bar);
+  font-size: var(--fs-md);
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 0.8125rem;
+  --tone: var(--enc-gold);
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--enc-edge);
+}
+
+.head[data-action="deleteEncounter"] {
+  --tone: var(--enc-red);
+}
+
+.head h2 {
+  margin: 0;
+  font-family: var(--enc-serif);
+  font-size: var(--fs-head);
+  line-height: 1.18;
+}
+
+.emblem {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.875rem;
+  height: 2.875rem;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--enc-bar));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--tone) 11%, var(--enc-bar));
+  color: var(--tone);
+  font-size: var(--fs-2xl);
+}
+
+.emblem svg {
+  stroke-width: 1.45;
+}
+
+.eyebrow {
+  margin: 0 0 0.25rem;
+  color: var(--tone);
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.0875rem;
+  text-transform: uppercase;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 1.375rem minmax(0, 1fr);
+  gap: 0.625rem;
+  margin: 0.9375rem 0;
+}
+
+.fact > svg {
+  margin-top: 1px;
+  color: var(--enc-blue);
+  font-size: var(--fs-lg);
+}
+
+.fact strong,
+.fact summary {
+  font-weight: var(--fw-semibold);
+}
+
+.fact p {
+  margin: 2px 0 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.fact summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: fit-content;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fact summary::-webkit-details-marker {
+  display: none;
+}
+
+.fact summary:hover,
+.fact summary svg {
+  color: var(--enc-blue);
+}
+
+.fact details[open] summary svg {
+  rotate: 180deg;
+}
+
+.sheets {
+  margin-top: 0.5625rem;
+  padding: 0.4375rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--enc-tray);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.sheets li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.3125rem 0;
+}
+
+.sheets li + li {
+  border-top: 1px solid var(--enc-line);
+}
+
+.sheets li > span {
+  margin-left: auto;
+  text-align: right;
+}
+
+.sheets small {
+  display: block;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+}
+
+.sheets p {
+  margin: 0.25rem 0;
+  font-size: var(--fs-xs);
+}
+
+.kept {
+  margin-top: 0.5rem;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.kept li {
+  padding: 0.3125rem 0;
+  border-top: 1px solid var(--enc-line);
+}
+
+.problem,
+.warning {
+  --tone: var(--enc-red);
+  margin: 0.875rem 0 0;
+  padding: 0.6875rem 0.8125rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tone) 17%, var(--enc-bar));
+  color: color-mix(in srgb, var(--tone) 45%, var(--text-primary));
+  font-size: var(--fs-sm);
+}
+
+.problem {
+  border-color: color-mix(in srgb, var(--tone) 40%, var(--enc-bar));
+}
+
+.problem:not([data-problem="refused"]) {
+  --tone: var(--enc-gold);
+}
+
+.status {
+  margin: 0.875rem 0 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.warning {
+  display: flex;
+  gap: 0.625rem;
+}
+
+.warning svg {
+  flex: none;
+  margin-top: 1px;
+  font-size: var(--fs-base);
+}
+
+.reset {
+  background: var(--enc-gold);
+  border-color: var(--enc-gold);
+  color: var(--bg-deep);
+}
+
+.reset:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--enc-gold) 80%, var(--text-primary));
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--enc-edge);
+}
+
+@media (max-width: 600px) {
+  .head {
+    gap: 0.5625rem;
+  }
+
+  .head h2 {
+    font-size: var(--fs-xl);
+  }
+
+  .emblem {
+    width: 2.375rem;
+    height: 2.5rem;
+    font-size: var(--fs-xl);
+  }
+}

@@ -138,6 +138,18 @@ export function useCuePlacement({
     });
   };
 
+  /** A change that is not a cue, such as a link made from selected text, with the same way back. */
+  const commitText = async (change: (content: string) => ParseResult<string>, message: string) => {
+    if (!note) return;
+    const { path: notePath, content: previous, hash } = note;
+    setNotice(null);
+    const status = await apply(change);
+    onResult(notePath, status);
+    if (status.saved && status.saved.hash !== hash) {
+      setNotice({ message, path: notePath, previous, hash: status.saved.hash, focus: false });
+    }
+  };
+
   const put = (cue: CarriedCue, placement: ActionPlacement, options: { copy?: boolean; phrase?: string; focus?: boolean } = {}) => {
     const { copy = false, ...rest } = options;
     putDownCue();
@@ -325,6 +337,7 @@ export function useCuePlacement({
     putDown: putDownCue,
     shelve,
     commit,
+    commitText,
     undo,
     dismissNotice: useCallback(() => setNotice(null), []),
   };

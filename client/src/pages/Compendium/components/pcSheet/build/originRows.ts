@@ -28,8 +28,11 @@ export function heldOriginLanguages(build: PcBuild, rules: LanguageRules): strin
   return firstOrigin && rules === "2024" && !languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase()) ? [COMMON, ...languages] : languages;
 }
 
-/** Languages edited at the stop: what this view added and removed, and the saved list it started from. */
-export type LanguagesEdit = { added: string[]; removed: string[]; from: string[] };
+/**
+ * Languages edited at the stop: what this view added and removed, and the saved list it started from. `agreed`: those put in
+ * here while the saved list held them, so another view taking one is said though nothing is left to save.
+ */
+export type LanguagesEdit = { added: string[]; removed: string[]; from: string[]; agreed: string[] };
 
 const without = (list: readonly string[], other: readonly string[]) => {
   const names = new Set(other.map(name => name.trim().toLowerCase()));
@@ -44,20 +47,27 @@ export function editLanguages(edit: LanguagesEdit | undefined, shown: readonly s
   const settled = without(saved, edit?.added ?? []);
   // A name put in and taken out again here is no removal: another view may add it.
   const taken = without(shown, next).filter(name => without([name], saved).length === 0);
-  return { added: without(next, settled), removed: [...without(edit?.removed ?? [], next), ...taken], from: edit?.from ?? saved };
+  const put = without(next, without(shown, edit?.agreed ?? []));
+  return {
+    added: without(next, settled), removed: [...without(edit?.removed ?? [], next), ...taken], from: edit?.from ?? saved,
+    // One another view took stays named until it is put in again.
+    agreed: [...without(without(edit?.agreed ?? [], saved), next), ...put.filter(name => without([name], saved).length === 0)],
+  };
 }
 
 /**
  * What the stop shows for an edit once the saved list is `saved`: the saved one with what this view added and removed.
- * `moved` words what another save added or removed since the edit began.
+ * `moved` words what another save added or removed since the edit began; `taken` says that one of them was put in here.
  */
-export function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], saved: readonly string[]): { languages: string[]; moved: string[] } {
-  if (!edit) return { languages: held, moved: [] };
+export function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], saved: readonly string[]): { languages: string[]; moved: string[]; taken: boolean } {
+  if (!edit) return { languages: held, moved: [], taken: false };
+  const taken = without(edit.agreed, saved);
   return {
+    taken: taken.length > 0,
     languages: [...without(held, edit.removed), ...without(edit.added, held)],
     moved: [
       ...without(without(saved, edit.from), edit.added).map(name => `${name} added`),
-      ...without(without(edit.from, saved), edit.removed).map(name => `${name} removed`),
+      ...[...without(without(without(edit.from, saved), edit.removed), taken), ...taken].map(name => `${name} removed`),
     ],
   };
 }

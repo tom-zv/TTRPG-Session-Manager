@@ -11,7 +11,7 @@ import { NO_ANSWERS, refusedLines } from "../features/acquireDraft.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import type { CommandState } from "../useCommand.js";
 import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
-import { choiceDecisions } from "./choiceDecisions.js";
+import { choiceDecisions, SlotTablesNote } from "./choiceDecisions.js";
 import { droppedNames, removalNotes, useChangePlan, useLineageChange, type LineageTarget } from "./useChangePlan.js";
 import styles from "./ChangePreview.module.css";
 
@@ -166,6 +166,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
           {plan.pending.map((row, i) => <li key={i}>{row.label}</li>)}
         </List>
       )}
+      <SlotTablesNote tables={preview.tables} />
       {!undo && <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => {
         setChange(undefined);
         setAnswers(NO_ANSWERS);
@@ -266,6 +267,7 @@ export function LineageChangePreview({ target, command, focus, blocked, onClose 
               <List title="Adds">{adds.map(({ id, line, detail }) => <li key={id}>{line.label}{detail && <small>{detail}</small>}</li>)}</List>
               <List title="Keeps">{keeps.map((label, i) => <li key={i}>{label}</li>)}</List>
               {pending.length > 0 && <List title="Checked on save">{pending.map((label, i) => <li key={i}>{label}</li>)}</List>}
+              <SlotTablesNote tables={preview.tables} />
             </div>
           )}
         </>

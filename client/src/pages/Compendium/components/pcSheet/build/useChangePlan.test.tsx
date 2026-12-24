@@ -143,7 +143,7 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
   function HpProbe({ change }: { change: PcChange }) {
     const { save, vitals, loading, error } = useChangePlan(change);
     return <output aria-label="hp">{JSON.stringify(loading ? null : {
-      sent: save?.entity?.hp ?? null, shown: vitals.maximum, confirmed: save?.confirmedMaximum ?? null, held: vitals.held, error: error ?? null,
+      sent: save?.entity?.hp ?? null, shown: vitals.maximum, confirmed: save?.confirmedMaximum ?? null, error: error ?? null,
     })}</output>;
   }
   const shown = async () => {
@@ -157,7 +157,7 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
   test("an Undo shows and saves the levels that stay at the lower modifier, with the per-level credit settled once", async () => {
     show({ kind: "removeLevels", fromLevel: 4 }, hardyAtFour());
     // Sent: 39 − (5 + 3) = 31. The save takes 1 from each of three levels, and the Dwarf's 4th point goes with its level.
-    expect(await shown()).toEqual({ sent: 31, shown: 27, confirmed: { maximum: 27, credit: 3 }, held: false, error: null });
+    expect(await shown()).toEqual({ sent: 31, shown: 27, confirmed: { maximum: 27, credit: 3 }, error: null });
   });
 
   test.each([
@@ -171,10 +171,10 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
     expect(await shown()).toMatchObject({ sent: null, shown: maximum, confirmed: { maximum }, error: null });
   });
 
-  test("a swap during an encounter that lowers the modifier saves, leaving the maximum to the encounter", async () => {
+  test("a swap during an encounter that lowers the modifier saves, and owes the Dwarf's 4 and the modifier's 4 after it", async () => {
     const sheet = hardyAtFour({ species: { name: stout.name, catalogId: stout.id, choices: [], applied: ["fixed.con", "effect.hp=level:1"] }, features: [] });
     show({ kind: "species", to: { name: frail.name, catalogId: frail.id, choices: [] } }, reprojectSheet(sheet, { context: boundNeris.context }));
-    expect(await shown()).toEqual({ sent: null, shown: 39, confirmed: { maximum: 39, credit: 4 }, held: true, error: null });
+    expect(await shown()).toEqual({ sent: null, shown: 39, confirmed: { maximum: 39, credit: 8 }, error: null });
   });
 
   test("a feat whose class level only moves to another record keeps its Constitution and is confirmed at that maximum", async () => {
@@ -191,7 +191,7 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
     });
     show({ kind: "class", level: 2, toClassId: WZ }, sheet);
     // Only the moved level's 5 + 3 come off.
-    expect(await shown()).toEqual({ sent: 43, shown: 43, confirmed: { maximum: 43, credit: 0 }, held: false, error: null });
+    expect(await shown()).toEqual({ sent: 43, shown: 43, confirmed: { maximum: 43, credit: 0 }, error: null });
   });
 
   // B-R9. The five other levels gain 1 each from the +2 CON, exactly the 5 the moved level erases.

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { prepareObsidianMarkdown, resolveWikilink } from "./obsidian.js";
+import { resolveNoteLink } from "./noteReferences.js";
+import { prepareObsidianMarkdown } from "./obsidian.js";
 import type { PrepareContext } from "./obsidian.js";
 
 const context: PrepareContext = {
@@ -8,11 +9,14 @@ const context: PrepareContext = {
   assetPaths: ["Images/Market.png", "Session/Market.png"],
   assetUrl: path => "/api/notes/asset?path=" + encodeURIComponent(path),
   noteUrl: (path, heading) => "/notes?note=" + encodeURIComponent(path) + (heading ? "#" + encodeURIComponent(heading) : ""),
+  chooseUrl: (candidates, heading) => "choose:" + candidates.map(encodeURIComponent).join("&") + (heading ? "#" + encodeURIComponent(heading) : ""),
 };
 
 test("Wikilinks resolve by file name ignoring case; a note in the same folder wins; an alias is shown; a heading goes to the link.", () => {
-  expect(resolveWikilink("market", context.notePaths, context.notePath)).toBe("Session/Market.md");
-  expect(resolveWikilink("MARKET.MD", context.notePaths, "Root.md")).toBe("Archive/Market.md");
+  expect(resolveNoteLink("market", context.notePaths, context.notePath))
+    .toEqual({ status: "resolved", path: "Session/Market.md", how: "same-folder" });
+  expect(resolveNoteLink("MARKET.MD", context.notePaths, "Root.md"))
+    .toEqual({ status: "ambiguous", candidates: ["Archive/Market.md", "Other/Market.md", "Session/Market.md"] });
   const source = "[[mArKeT#Market Square|the square]] and [[other/MARKET]] and [[Market#^block-1]]";
   expect(prepareObsidianMarkdown(source, context).markdown).toBe(
     "[the square](/notes?note=Session%2FMarket.md#Market%20Square) and " +
@@ -24,8 +28,14 @@ test("Wikilinks resolve by file name ignoring case; a note in the same folder wi
 });
 
 test("An unresolved wikilink becomes plain text.", () => {
-  expect(resolveWikilink("Unknown", context.notePaths, context.notePath)).toBeNull();
+  expect(resolveNoteLink("Unknown", context.notePaths, context.notePath)).toEqual({ status: "missing" });
   expect(prepareObsidianMarkdown("Find [[Unknown]] or [[Also missing|a clue]].", context).markdown).toBe("Find Unknown or a clue.");
+});
+
+test("A missing note keeps a link that creates it, when the reader can create; a missing file stays text.", () => {
+  const createUrl = (target: string, embed: boolean) => `create:${target}:${embed}`;
+  expect(prepareObsidianMarkdown("[[Vex|the clerk]] ![[Vex]] [[map.pdf]] ![[lost.webp]]", { ...context, createUrl }).markdown)
+    .toBe("[the clerk](create:Vex:false) > Embedded note: [Vex](create:Vex:true) map.pdf lost.webp");
 });
 
 test("An image embed becomes an image pointing at the asset URL; a missing image becomes its name.", () => {
@@ -79,4 +89,23 @@ test("Text inside code fences and code spans is left exactly as written.", () =>
   const { markdown, actions } = prepareObsidianMarkdown(source, context);
   expect(markdown).toBe(source.slice(0, -"[[Market]]".length) + "[Market](/notes?note=Session%2FMarket.md)");
   expect(actions).toEqual([]);
+});
+
+test("A link that could mean several notes asks which, keeping its fragment; an image embed shows the first; a table's escaped pipe is read as an alias.", () => {
+  const root = { ...context, notePath: "Root.md" };
+  const source = "| [[Market#Stalls\\|stalls]] | ![[Market]] | ![[market.png]] |";
+  expect(prepareObsidianMarkdown(source, root).markdown).toBe(
+    "| [stalls](choose:Archive%2FMarket.md&Other%2FMarket.md&Session%2FMarket.md#Stalls) | " +
+    "> Embedded note: [Market](choose:Archive%2FMarket.md&Other%2FMarket.md&Session%2FMarket.md) | " +
+    "![market.png](/api/notes/asset?path=Images%2FMarket.png) |",
+  );
+  expect(prepareObsidianMarkdown("[[Other/Market\\|there]]", root).markdown).toBe("[there](/notes?note=Other%2FMarket.md)");
+});
+
+test("An embed of one existing note is marked for the reader to show, with its passage.", () => {
+  const prepared = prepareObsidianMarkdown("![[Market#Stalls]] ![[#Here]] ![[Gone]]", {
+    ...context,
+    embedUrl: (path, fragment) => "embed:" + encodeURIComponent(path) + (fragment ? "#" + fragment : ""),
+  });
+  expect(prepared.markdown).toBe("[Market](embed:Session%2FMarket.md#Stalls) [Here](embed:Session%2FStart.md#Here) Gone");
 });

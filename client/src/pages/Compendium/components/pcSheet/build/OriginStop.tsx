@@ -8,6 +8,7 @@ import { PC_KIND_CATEGORY, pcBuildOrigin } from "shared/domain/encounters/dnd5e/
 import {
   isPcBranchChoice, PC_BRANCH_CHOICE, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcUnavailableFeat,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcCopyOwner } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { applyPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcReleaseSavedIncreases } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
@@ -23,7 +24,7 @@ import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
-import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, removeFeature, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, releaseFeature, removeFeature, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
@@ -39,7 +40,7 @@ import { ChangePreview, LineageChangePreview } from "./ChangePreview.js";
 import { lineageTarget, type LineageTarget } from "./useChangePlan.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
-import { answeredResets, choiceDecisions, choiceRowLabel, describeAnswer } from "./choiceDecisions.js";
+import { answeredResets, choiceDecisions, choiceRowLabel, describeAnswer, SlotTablesNote } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, editScores, mergeScores, type Scores, type ScoresEdit } from "./scores.js";
@@ -230,9 +231,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // The feat chosen in place of the background's own is held as a feature of its own; one replaced here goes.
   const storedFeat = previous.background?.custom?.feat;
   const customFeat = customDraft.feat ?? undefined;
+  const { others, options: otherOptions } = useOtherGrants(previous);
   const withFeat = (() => {
     let build = next;
-    if (storedFeat !== undefined && storedFeat !== custom?.feat) build = removeFeature(build, storedFeat);
+    // One another owner's pick holds too stays that one's.
+    const given = previous.features.find(feature => feature.id === storedFeat);
+    if (storedFeat !== undefined && storedFeat !== custom?.feat && !(given && pcCopyOwner(given))) build = releaseFeature(build, storedFeat, otherOptions, sheet.catalogStates);
     if (customFeat && !build.features.some(feature => feature.id === customFeat.feature.id)) build = { ...build, features: [...build.features, customFeat.feature] };
     return build;
   })();
@@ -240,8 +244,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const withOutside = outsideFeatures.reduce((build, { feature }) =>
     build.features.includes(feature) ? build : addFeature(removeFeature(build, feature.id), feature), withFeat);
   // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
-  const { others, options: otherOptions } = useOtherGrants(previous);
-  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
+  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others, otherOptions);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
   type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
@@ -272,7 +275,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       return item && feature?.source.catalogId === item.optionId ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
     });
   const heldOpen = [...heldOrigins, ...heldFeatures];
-  const newFeatItem: AcquireItem[] = customFeat && customFeat.feature.id !== storedFeat ? [{ optionId: customFeat.optionId, featureId: customFeat.feature.id }] : [];
+  const newFeatItem: AcquireItem[] = customFeat && customFeat.feature.id !== storedFeat && prepared.build.features.some(feature => feature.id === customFeat.feature.id) ? [{ optionId: customFeat.optionId, featureId: customFeat.feature.id }] : [];
   const items: AcquireItem[] = [
     ...changedAcquisitions(previous, next), ...heldOpen.map(({ item }) => item), ...newFeatItem,
     ...outsideFeatures.map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id })),
@@ -299,7 +302,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // Maximum HP follows a changed Constitution modifier at every level, as a level-up does. The scores set here are this
   // stop's to send. The save moves the maximum itself for the increases it takes and gives up.
   const baseHp = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, current.con, before.con, sheet.inventory.items);
-  const { vitals, hp, loading: vitalsLoading } = useSavedVitals(sheet, released,
+  // In an encounter that change is owed whole, so nothing of it counts yet.
+  const bound = isBound(context);
+  const { vitals, hp, gained, loading: vitalsLoading } = useSavedVitals(sheet, bound ? { ...released, counted: current.con } : released,
     { build: withRestoredFeats(preview.build, restoredFeats), entity: preview.entity }, state.answers, { hp: baseHp });
   const loading = preview.loading || standard.loading || vitalsLoading;
   // A choice made here needs its increase keys with the answer, even before the base is set.
@@ -320,7 +325,6 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
 
   const level = pcTotalLevel(previous);
   const conChange = scoreModifier(after.con) - scoreModifier(current.con);
-  const bound = isBound(context);
   // A score typed before the held increases are read would be taken with them in its base.
   const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
   const given = (answer: { picks: unknown[]; distribution?: unknown; text?: string } | undefined) =>
@@ -379,8 +383,8 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const movedNotes = [
     ...(scoresTouched && (merged.moved.length > 0 || merged.method) ? [`The saved ability scores changed while you were editing${merged.moved.length > 0
       ? `: ${merged.moved.map(ability => `${ability.toUpperCase()} ${storedDraft.base[ability] ?? "not placed"}`).join(", ")}` : ""}. Confirm saves the scores shown here instead.`] : []),
-    ...(state.languages && languagesChanged && mergedLanguages.moved.length > 0
-      ? [`The saved languages changed while you were editing: ${mergedLanguages.moved.join(", ")}. Confirm saves the languages shown here.`] : []),
+    ...(state.languages && (languagesChanged || mergedLanguages.taken) && mergedLanguages.moved.length > 0
+      ? [`The saved languages changed while you were editing: ${mergedLanguages.moved.join(", ")}.${languagesChanged ? " Confirm saves the languages shown here." : ""}`] : []),
   ];
 
   const submit = async () => {
@@ -391,15 +395,17 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       ...(scoresProblem ? [scoresProblem] : []),
       ...(customProblem ? [customProblem] : []),
     ];
+    const scoresSent = scoresTouched && placed !== undefined;
     const entity: NonNullable<PcBuildSave["entity"]> = {
-      ...(scoresTouched && placed ? { abilityScores: before } : {}),
+      ...(scoresSent ? { abilityScores: before } : {}),
       ...(newSpecies && size ? { size } : {}),
-      ...(!bound && level > 0 && baseHp !== sheet.entity.hp ? { hp: baseHp } : {}),
+      ...(!bound && level > 0 && (baseHp !== sheet.entity.hp || scoresSent) ? { hp: baseHp } : {}),
     };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
       build: typedAnswers,
       ...(Object.keys(entity).length > 0 ? { entity } : {}),
+      ...(scoresSent ? { scoresCountForMaximum: true as const } : {}),
       ...(requests.length > 0 ? { acquire: requests } : {}),
     };
     const decoded = validatePcBuildSave(change);
@@ -791,11 +797,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
               : "Reading the increases this character already has…"}
           </p>
         )}
-        {conChange !== 0 && level > 0 && (bound || hp !== sheet.entity.hp) && (
+        {conChange !== 0 && level > 0 && (bound ? gained !== 0 : hp !== sheet.entity.hp) && (
           <p className={styles.muted} aria-live="polite">
-            {bound
-              ? `The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`
-              : `Maximum HP ${sheet.entity.hp} → ${hp} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
+            {`Maximum HP ${bound ? `${gained > 0 ? "+" : "−"}${Math.abs(gained)} after the encounter` : `${sheet.entity.hp} → ${hp}`} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
           </p>
         )}
       </>
@@ -831,6 +835,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       after={(
         <>
           {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => update({ answers })} disabled={command.locked} />}
+          {changed && !loading && <SlotTablesNote tables={preview.tables} />}
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           {Object.keys(refused.lines).length > 0 && (
             <div className={styles.error} role="alert">

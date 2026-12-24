@@ -3,7 +3,7 @@ import {
   pcCountedScore, pcDropsReplacingLineage, pcLostIncreaseIds, pcReleaseSavedIncreases, pcScoreDecrease, pcTakenIncreases,
 } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
-import { pcConstitutionHitPoints, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcConstitutionGain, pcConstitutionHitPoints, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { isBound } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import type { AcquireAnswers, AcquirePreview } from "../features/acquireDraft.js";
@@ -59,16 +59,11 @@ export function useUnreadLoss(sheet: PcSheet, next: PcBuild): { loading: boolean
     || (ofSpecies && (missing(deciding) || holdsHiddenOrigin(sheet, next))) };
 }
 
-/** `previewVitals` of `hp`, the maximum the save works out from a Constitution change. An encounter that holds the hit points keeps it as it is. */
-export function constitutionVitals(sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, hp: number, unread = false) {
-  const vitals = previewVitals(sheet, preview, answers, hp, false, unread);
-  return hp !== sheet.entity.hp && isBound(sheet.context) ? { ...vitals, held: true } : vitals;
-}
-
 /**
  * The vitals a save leaves: `preview`, its build and scores after the acquisitions over `released`, with the maximum moved
  * once for the Constitution between them. `hp`: the maximum the save sends (else the held one stands). `levels`: the level
- * records it sends when they differ from the preview's. The `hp` returned leaves out catalog bonuses.
+ * records it sends when they differ from the preview's. The `hp` returned leaves out catalog bonuses. While an encounter
+ * holds the hit points the maximum stays, and `gained`, what Constitution would have moved it by, is owed.
  */
 export function useSavedVitals(
   sheet: PcSheet, released: Pick<ReleasedBuild, "counted" | "loading" | "unread">, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers,
@@ -76,9 +71,13 @@ export function useSavedVitals(
 ) {
   const lost = useUnreadLoss(sheet, preview.build);
   const build = levels ? { ...preview.build, levels } : preview.build;
-  const maximum = pcConstitutionHitPoints(hp, sheet.build, build, released.counted, preview.entity.abilityScores.con, sheet.inventory.items);
-  const vitals = constitutionVitals(sheet, { ...preview, build }, answers, maximum, released.unread || lost.unread);
-  return { vitals, hp: maximum, changed: maximum !== sheet.entity.hp || vitals.uncertain, loading: released.loading || lost.loading };
+  const { con } = preview.entity.abilityScores;
+  const gained = pcConstitutionGain(sheet.build, build, released.counted, con, sheet.inventory.items);
+  const bound = isBound(sheet.context);
+  const maximum = bound ? sheet.entity.hp : pcConstitutionHitPoints(hp, sheet.build, build, released.counted, con, sheet.inventory.items);
+  const vitals = previewVitals(sheet, { ...preview, build }, answers, { base: maximum, unread: released.unread || lost.unread, gained });
+  const changed = (bound ? gained !== 0 : maximum !== sheet.entity.hp) || vitals.uncertain;
+  return { vitals, hp: maximum, gained, changed, loading: released.loading || lost.loading };
 }
 
 /** The vitals of a save without acquisitions, or with some that leave Constitution alone: `change` is the build as it leaves it. */

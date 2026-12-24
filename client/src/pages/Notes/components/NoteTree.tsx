@@ -6,6 +6,7 @@ import {
   FiFilePlus,
   FiFileText,
   FiFolder,
+  FiLink,
   FiRefreshCw,
   FiSearch,
   FiX,
@@ -18,6 +19,8 @@ import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.
 import { Button } from "src/components/Button/Button.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
+import { ancestorFolders, vaultFolders } from "../services/vaultFolders.js";
+import { NoteReferences } from "./NoteReferences.js";
 import { NoteSearch } from "./NoteSearch.js";
 import styles from "./Notes.module.css";
 
@@ -48,24 +51,6 @@ function groupNotes(notes: NoteTreeEntryDTO[]): Folder {
 }
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-
-function ancestorFolders(path: string | null): string[] {
-  if (!path || !path.includes("/")) return [];
-  const parts = path.split("/");
-  parts.pop();
-  const ancestors: string[] = [];
-  for (let index = 0; index < parts.length; index += 1) {
-    ancestors.push(parts.slice(0, index + 1).join("/"));
-  }
-  return ancestors;
-}
-
-/** Every folder that holds a note, directly or below, sorted; the vault root is not included. */
-function vaultFolders(notes: NoteTreeEntryDTO[]): string[] {
-  const folders = new Set<string>();
-  for (const { path } of notes) for (const folder of ancestorFolders(path)) folders.add(folder);
-  return [...folders].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-}
 
 const folderOf = (path: string | null) => (path?.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
@@ -273,6 +258,8 @@ type NoteTreeProps = {
   /** Shows Find, which searches the text of the saved notes. */
   onOpenSearchHit?: (hit: NoteSearchHitDTO) => void;
   searchEnabled?: boolean;
+  /** Shows References, which lists links to the open note and broken links, for this vault. */
+  vaultId?: string | null;
 };
 
 export function NoteTree({
@@ -287,6 +274,7 @@ export function NoteTree({
   onCreateNote,
   onOpenSearchHit,
   searchEnabled = true,
+  vaultId = null,
 }: NoteTreeProps) {
   const filterId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -294,9 +282,10 @@ export function NoteTree({
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [collapseTick, setCollapseTick] = useState(0);
-  const [panel, setPanel] = useState<"files" | "create" | "find">("files");
+  const [panel, setPanel] = useState<"files" | "create" | "find" | "references">("files");
   const newNoteButtonRef = useRef<HTMLButtonElement>(null);
   const findButtonRef = useRef<HTMLButtonElement>(null);
+  const referencesButtonRef = useRef<HTMLButtonElement>(null);
   const root = useMemo(() => groupNotes(notes), [notes]);
   const folders = useMemo(() => vaultFolders(notes), [notes]);
   const selectedFolder = folderOf(selectedPath);
@@ -428,6 +417,22 @@ export function NoteTree({
               }}
             />
           )}
+          {vaultId && onOpenSearchHit && (
+            <Button
+              ref={referencesButtonRef}
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<FiLink aria-hidden="true" />}
+              aria-label="References"
+              aria-pressed={panel === "references"}
+              title="References: links to this note and broken links"
+              onClick={() => {
+                setPanel(current => (current === "references" ? "files" : "references"));
+                setExpanded(true);
+              }}
+            />
+          )}
           {panel === "files" && !search && root.folders.size > 0 && (
             <Button
               variant="ghost"
@@ -481,7 +486,19 @@ export function NoteTree({
             }}
           />
         )}
-        {panel === "find" && onOpenSearchHit ? (
+        {panel === "references" && vaultId && onOpenSearchHit ? (
+          <NoteReferences
+            vaultId={vaultId}
+            currentPath={selectedPath}
+            enabled={searchEnabled}
+            onOpenHit={onOpenSearchHit}
+            onRefresh={onRefresh}
+            onClose={() => {
+              setPanel("files");
+              referencesButtonRef.current?.focus();
+            }}
+          />
+        ) : panel === "find" && onOpenSearchHit ? (
           <NoteSearch
             enabled={searchEnabled}
             onOpenHit={onOpenSearchHit}

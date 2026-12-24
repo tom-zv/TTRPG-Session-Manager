@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { FiCornerUpLeft, FiLink2, FiX, FiZap } from "react-icons/fi";
+import { FiCornerUpLeft, FiEdit3, FiFileText, FiLink2, FiX, FiZap } from "react-icons/fi";
 import type { FoundAction } from "shared/domain/notes/actionScanner.js";
 import { Button } from "src/components/Button/Button.js";
 import type { PlacedNotice } from "../hooks/useCuePlacement.js";
 import type { CarriedCue } from "../services/cueCarry.js";
-import { selectedPhrase, type CueTarget, type RenderedNote } from "../services/cueTargets.js";
+import { linkAllowed } from "../services/linkCompletion.js";
+import { selectedPhrase, touchesEmbed, type CueTarget, type RenderedNote, type TargetRect } from "../services/cueTargets.js";
 import styles from "./CuePlacement.module.css";
 
 const targetHint = ({ placement, phrase }: CueTarget) => {
@@ -31,21 +32,48 @@ export function CueTargetMark({ target, effect }: { target: CueTarget; effect?: 
 
 const MAX_QUICK_CUES = 3;
 
-/** Over a selected phrase: make it a cue, or give it one from the shelf. */
-export function SelectionCue({ renderedRef, disabled, shelf, onMake, onUse }: {
+/**
+ * Whether the selected phrase can become a note link: one span of the source that reads exactly as
+ * selected, holds no character a link label cannot, and stands in prose.
+ */
+export function canLinkPhrase(content: string, { placement, phrase }: CueTarget): boolean {
+  return placement.at === "phrase" && phrase !== undefined && content.slice(placement.start, placement.end) === phrase
+    && !/[[\]|\r\n]/.test(phrase) && linkAllowed(content, placement.start);
+}
+
+/** The text selected in the note: the phrase it maps to, if any, and where to put the bar. */
+function readSelection(rendered: RenderedNote): { target: CueTarget | null; at: TargetRect | undefined } | null {
+  const selection = document.getSelection();
+  const target = selectedPhrase(rendered, selection);
+  if (target) return { target, at: target.rects[0] };
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !selection.toString().trim()) return null;
+  const range = selection.getRangeAt(0);
+  if (!rendered.container.contains(range.commonAncestorContainer) || touchesEmbed(rendered, range)) return null;
+  const first = range.getClientRects?.()[0];
+  const origin = rendered.container.getBoundingClientRect();
+  return {
+    target: null,
+    at: first && { left: first.left - origin.left, top: first.top - origin.top, width: first.width, height: first.height },
+  };
+}
+
+/** Over selected text: make it a cue or a link, give it a cue from the shelf, or edit it at its source. */
+export function SelectionCue({ renderedRef, disabled, shelf, onMake, onUse, onMakeLink, onEditPassage }: {
   renderedRef: RefObject<RenderedNote | null>;
   disabled: boolean;
   shelf: FoundAction[];
   onMake: (target: CueTarget) => void;
   onUse: (cue: FoundAction, target: CueTarget) => void;
+  onMakeLink: (target: CueTarget) => void;
+  onEditPassage: () => void;
 }) {
-  const [target, setTarget] = useState<CueTarget | null>(null);
+  const [selected, setSelected] = useState<ReturnType<typeof readSelection>>(null);
   const selecting = useRef(false);
 
   useEffect(() => {
     const read = () => {
       const rendered = renderedRef.current;
-      setTarget(rendered && !selecting.current ? selectedPhrase(rendered, document.getSelection()) : null);
+      setSelected(rendered && !selecting.current ? readSelection(rendered) : null);
     };
     // Not while the pointer still draws the selection: the bar would be in its way.
     const start = (event: PointerEvent) => {
@@ -70,22 +98,34 @@ export function SelectionCue({ renderedRef, disabled, shelf, onMake, onUse }: {
     };
   }, [renderedRef]);
 
-  if (!target || disabled) return null;
-  const [first] = target.rects;
+  if (!selected || disabled) return null;
+  const { target, at } = selected;
+  const linkable = target !== null && renderedRef.current !== null && canLinkPhrase(renderedRef.current.content, target);
   return (
     <div
       className={styles.selectionBar}
       data-selection-cue=""
       role="toolbar"
       aria-label="Cue for the selected text"
-      style={{ left: first?.left ?? 0, top: first?.top ?? 0 }}
+      style={{ left: at?.left ?? 0, top: at?.top ?? 0 }}
       // The selection stays while a button is pressed.
       onMouseDown={event => event.preventDefault()}
     >
-      <Button variant="ghost" size="sm" icon={<FiZap aria-hidden="true" />} onClick={() => onMake(target)}>
-        Make cue
-      </Button>
-      {shelf.slice(0, MAX_QUICK_CUES).map(cue => (
+      {target && (
+        <Button variant="ghost" size="sm" icon={<FiZap aria-hidden="true" />} onClick={() => onMake(target)}>
+          Make cue
+        </Button>
+      )}
+      {linkable ? (
+        <Button variant="ghost" size="sm" icon={<FiFileText aria-hidden="true" />} onClick={() => onMakeLink(target)}>
+          Make link
+        </Button>
+      ) : (
+        <Button variant="ghost" size="sm" icon={<FiEdit3 aria-hidden="true" />} onClick={onEditPassage}>
+          Edit at passage
+        </Button>
+      )}
+      {target && shelf.slice(0, MAX_QUICK_CUES).map(cue => (
         <Button
           key={cue.range.start}
           variant="ghost"

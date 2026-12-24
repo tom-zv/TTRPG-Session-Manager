@@ -20,7 +20,7 @@ import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcTrainingKey } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellMark } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
-import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
+import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects, pcWithRebasedCovered } from "./pcVitals.js";
 import { pcFeatureDice } from "./pcFeatureDice.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
@@ -2933,6 +2933,16 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
       expect(undo(fighter([...recorded, covered(5), typed(8)], 36, 13), 5).entity.hp).toBe(28);
     });
 
+    // 28 at CON 14, three owed levels and 38 typed at level 7: a die of 8 and +2.
+    test("a score typed without hit points leaves the counted levels nothing to give back: 27 at CON 16, 29 at CON 12", () => {
+      const records = [...[8, 7, 7].map(value => typed(value)), covered(7), covered(7), covered(7), typed(8)];
+      const rescored = (con: number) => {
+        const input = fighter(records, 38, con);
+        return undo({ ...input, build: pcWithRebasedCovered(input.build, 14, con, []) }, 7).entity.hp;
+      };
+      expect([rescored(14), rescored(16), rescored(12)]).toEqual([28, 27, 29]);
+    });
+
     test("the increase taken with level 5 leaves with it, from the levels that stay and once", () => {
       // 31 + 3 at CON 16, + 8 for level 4, and 8 + 3.
       const input = fighter([...recorded, covered(5, 3), typed(8)], 45, 16, [improvement(5, 1)]);
@@ -3139,6 +3149,68 @@ describe("a feat taken for an improvement follows its class level when a level m
     expect(labels(back.removes, "feature")).toEqual([]);
     expect(back.entity.abilityScores.con).toBe(16);
     expect(compared(first, back)).toEqual([[asiFeatId(feat), `Taken at ${feat}.`]]);
+  });
+
+  /** The marks a feat holds beside its own increase's. */
+  const homes = ({ build }: { build: PcBuild }) => build.features.map(row => row.source.applied?.filter(mark => mark !== "fixed.con"));
+  /** The build a change leaves, as the next one starts from it: the stored marks are the save's own (`pcWithMovedOutsidePicks`). */
+  const change = (state: State, level: number, toClassId: PcClassId): State => {
+    const result = plan(state, { kind: "class", level, toClassId }, catalog);
+    const kept = pcWithMovedOutsidePicks(state.build, { ...result.build,
+      features: result.build.features.map(row => ({ ...row, source: { ...row.source, applied: ["fixed.con"] } })) });
+    const marks = new Map(kept.features.map(row => [row.id, row.source]));
+    expect(homes(result)).toEqual(result.build.features.map(row => marks.get(row.id)?.applied?.filter(mark => mark !== "fixed.con")));
+    return { ...state, build: { ...result.build, features: result.build.features.map(row => ({ ...row, source: marks.get(row.id)! })) },
+      entity: { ...state.entity, ...result.entity } };
+  };
+
+  test.each([
+    ["Bard 4, while Wizard 4 on the moved record is open", "wwwbwbbb", [8], 4, [4]],
+    ["Bard 4, while the open Wizard 4 comes before the moved record", "wwwbbwbb", [8], 5, [5]],
+    ["Bard 4 beside a feat at Wizard 4", "wwwwwbbbb", [4, 9], 6, [4, 6]],
+  ])("a change there and back returns a feat to %s", (_name, order, feats, moved, away) => {
+    const state = mage(order, feats);
+    const there = change(state, moved, WIZARD);
+    expect(held(there).map(([, level]) => level)).toEqual(away);
+    expect(homes(there).at(-1)).toEqual([`improvement.4.${BARD}`]);
+    const back = change(there, moved, BARD);
+    expect(held(back)).toEqual(feats.map(level => at(level, level)));
+    expect(homes(back)).toEqual(feats.map(() => []));
+  });
+
+  test("every change there and back that loses no feat ends where it began", () => {
+    const wrong: string[] = [];
+    let compared = 0;
+    for (let mask = 0; mask < 2 ** 7; mask += 1) {
+      const order = [...Array(7).keys()].map(bit => mask >> bit & 1 ? "w" : "b").join("");
+      const feats = [...order].flatMap((letter, index) => {
+        const rank = [...order.slice(0, index + 1)].filter(row => row === letter).length;
+        return rank === 4 || (letter === "w" && rank === 6) ? [index + 1] : [];
+      });
+      if (!order.includes("w") || !order.includes("b")) continue;
+      for (const taken of [feats.slice(0, 1), feats.slice(1)]) for (let moved = 2; moved <= 7; moved += 1) {
+        const [from, to] = order[moved - 1] === "w" ? [WIZARD, BARD] : [BARD, WIZARD];
+        const state = mage(order, taken);
+        if (state.build.classes.some(entry => entry.id === from && entry.level < 2)) continue;
+        const there = change(state, moved, to);
+        if (there.build.features.length < taken.length) continue;
+        compared += 1;
+        const back = change(there, moved, from);
+        if (String(held(back).map(([, level]) => level)) !== String(taken) || homes(back).flat().length > 0) wrong.push(`${order} ${taken} at ${moved}`);
+      }
+    }
+    expect(compared).toBeGreaterThan(300);
+    expect(wrong).toEqual([]);
+  });
+
+  test("the level another feat was taken at since is not open to return to", () => {
+    const there = change(mage("wwwbwbbb", [8]), 4, WIZARD);
+    // Another Bard level gives Bard 4 again, and its improvement takes a feat of its own.
+    const since = mage("wwwwwbbbb", [9]).build;
+    const state = { ...there, build: { ...since, features: [...there.build.features, ...since.features] } };
+    const back = plan(state, { kind: "class", level: 4, toClassId: BARD }, catalog);
+    expect(held(back)).toEqual([at(5, 8), at(8, 9)]);
+    expect(homes(back)).toEqual([[`improvement.4.${BARD}`], []]);
   });
 
   test("where another feat takes its level, the one that goes does not come back under that id", () => {

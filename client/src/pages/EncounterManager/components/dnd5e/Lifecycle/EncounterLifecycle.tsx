@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { FiCheck, FiRotateCcw, FiSliders } from "react-icons/fi";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { EncounterSettingsPanel } from "../LiveEncounter/EncounterSettingsPanel.js";
 import type { SettingsProps } from "../LiveEncounter/useEncounterSettingsDrafts.js";
@@ -26,6 +27,7 @@ export function EncounterLifecycle({ controller, name, settings }: {
   settings?: SettingsProps;
 }) {
   const { campaignId, encounterId, isRunning, confirmLifecycle, run, phase, canReset } = controller;
+  const campaign = useCampaignSelection().allCampaigns?.find(({ id }) => id === campaignId)?.name;
   const [action, setAction] = useState<"endCombat" | "resetEncounter">();
   const [showSettings, setShowSettings] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -39,7 +41,7 @@ export function EncounterLifecycle({ controller, name, settings }: {
     {settings && <EncounterSettingsPanel {...settings} encounterName={name}
       menu={{ open: showSettings, close: () => setShowSettings(false), returnTo: trigger }} />}
     {action && <LifecycleDialog name={name} action={action} campaignId={campaignId} encounterId={encounterId}
-      phase={phase} runId={isRunning ? run?.runId : undefined}
+      round={controller.encounter?.currentRound} campaign={campaign} phase={phase} runId={isRunning ? run?.runId : undefined}
       checking={controller.checkingRun || controller.lifecycleRead === "reading" || controller.lifecycleRead === "failed"}
       close={() => setAction(undefined)} commit={review => confirmLifecycle(action, review)} />}
   </div>;

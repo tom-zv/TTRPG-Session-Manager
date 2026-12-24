@@ -10,6 +10,7 @@ import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { aggregateCombatEvents, computeAttributionSummary, creditOf, sumBySide } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import { creditAt, type CreditBoard, uncredited } from "shared/domain/encounters/dnd5e/combat/credit.js";
+import { hasPublicName } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import campaignModel from "src/api/campaigns/campaignModel.js";
@@ -82,19 +83,22 @@ async function forPlayer(state: DnD5eEncounterState, events: readonly CombatEven
     const run = await actionModel.currentRun(state.id, db);
     if (run) known = runMembers(state, await actionModel.listAfter(run, 0, db), profiles, roleInEvents);
   }
+  const namedAsCreature = new Set([...known.members.values()]
+    .filter((member) => known.identity(member.instanceId) && !hasPublicName(member)).map((member) => member.instanceId));
   return {
-    events: eventsForPlayer(events, known.outOfSight, known.identity),
+    events: eventsForPlayer(events, known.outOfSight, known.identity, { evidence, namedAsCreature }),
     ...(legacy && { recordedPcs: state.entityStates.map((row) => row.instanceId)
       .filter((id) => !known.outOfSight.has(id) && known.roleThen(id) === "pc") }),
   };
 }
 
-/** The same across encounters, keeping their order. */
-async function allForPlayer(events: readonly CombatEventRecord[], db: SqlExecutor) {
+/** The same across encounters, keeping their order. Pass the voided events too: only the rest are returned. */
+async function allForPlayer(recorded: readonly CombatEventRecord[], db: SqlExecutor) {
   const permitted: CombatEventRecord[] = [];
-  for (const [encounterId, own] of byEncounter(events)) {
-    const state = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId, db);
-    if (state) permitted.push(...(await forPlayer(state, own, db)).events);
+  for (const [encounterId, own] of byEncounter(recorded)) {
+    const effective = own.filter((event) => !event.isVoided);
+    const state = effective.length ? await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId, db) : null;
+    if (state) permitted.push(...(await forPlayer(state, effective, db, own)).events);
   }
   return permitted;
 }
@@ -237,7 +241,7 @@ async function getCampaignStats(
 
   const { encounters, events, completions } = await combatEventsModel.withConsistentRead(async (executor) => {
     const encounters = await combatEventsModel.listCampaignStatsEncounters(campaignId, { includeRunning }, executor);
-    const recorded = (await combatEventsModel.listByCampaignId(campaignId, { includeRunning }, executor)).map(toCombatEventRecord);
+    const recorded = (await combatEventsModel.listByCampaignId(campaignId, { includeRunning, includeVoided: !user.is_gm }, executor)).map(toCombatEventRecord);
     const runs = await actionModel.listCompletions(encounters.map(row => row.encounter_id), executor);
     const completions = new Map(runs.map(run => [run.encounterId, run]));
     return { encounters, completions, events: user.is_gm ? recorded : await allForPlayer(recorded, executor) };

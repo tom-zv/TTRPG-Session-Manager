@@ -974,3 +974,210 @@ test("Editing commands shown in the note's header still save in place with Ctrl+
     header.remove();
   }
 });
+
+const linkTree: NoteTreeDTO = {
+  configured: true,
+  vaultId: "vault-1",
+  notes: ["Crew/Captain.md", "Fleet/Captain.md", "Fleet/Log.md", "Harbor.md"].map(notePath => ({ path: notePath })),
+  assets: [],
+  truncated: false,
+};
+
+/** The editor on `Fleet/Log.md` of a vault with two Captains, and the harbor's text. */
+async function openLinkEditor(user: UserEvent, content: string) {
+  const state = vault(content, "Fleet/Log.md");
+  server.use(http.get("/api/notes/note", ({ request }) =>
+    new URL(request.url).searchParams.get("path") === "Harbor.md"
+      ? json({ path: "Harbor.md", content: "# Harbor\n## Docks\nThe quay ^quay\n## Market\n", hash: "h" })
+      : json(state.file)));
+  const view = renderWithProviders(<NoteView path="Fleet/Log.md" notePaths={[]} assetPaths={[]} />, {
+    route: "/notes",
+    user: testUser(),
+  });
+  view.queryClient.setQueryData(NOTE_KEYS.tree(), linkTree);
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  return { ...view, state, text };
+}
+
+const caretAt = (field: HTMLTextAreaElement, offset: number) => act(() => {
+  field.focus();
+  field.setSelectionRange(offset, offset);
+});
+
+const options = () => screen.queryAllByRole("option").map(option => option.textContent);
+
+test("Typing [[ lists notes, arrows and Enter write the second Captain's shortest link, and the file keeps its bytes.", async () => {
+  const user = userEvent.setup();
+  const content = "\uFEFF# 🐉 Log\r\nSee 🐉 \r\nend\n";
+  const { state, text } = await openLinkEditor(user, content);
+  await caretAt(text, "# 🐉 Log\nSee 🐉 ".length);
+
+  await user.keyboard("[[[[capt");
+  // "capt" names no note yet, so creating one is offered last.
+  expect(options()).toEqual(["CaptainFleet", "CaptainCrew", " Create note “capt”…"]);
+  expect(text).toHaveAttribute("aria-activedescendant", screen.getAllByRole("option")[0].id);
+  await user.keyboard("{ArrowDown}{Enter}");
+
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(text).toHaveValue("# 🐉 Log\nSee 🐉 [[Crew/Captain]]\nend\n");
+  expect(text.selectionStart).toBe("# 🐉 Log\nSee 🐉 [[Crew/Captain]]".length);
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(sent(state)[0].body).toEqual(bytes("\uFEFF# 🐉 Log\r\nSee 🐉 [[Crew/Captain]]\r\nend\n"));
+});
+
+test("Escape leaves every typed character and the list stays closed until the next [[.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  await caretAt(text, 0);
+
+  await user.keyboard("[[[[Har");
+  expect(options()[0]).toBe("HarborVault root");
+  await user.keyboard("{Escape}");
+  await user.keyboard("bo");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(text).toHaveValue("[[Harbo");
+
+  await user.keyboard(" [[[[");
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+});
+
+test("A # takes the highlighted note first, lists its headings and blocks, and writes the chosen one.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  await caretAt(text, 0);
+
+  await user.keyboard("[[[[harb#");
+  expect(text).toHaveValue("[[Harbor#");
+  await waitFor(() => expect(options()).toEqual(["Harbor", "Docks", "Market"]));
+  await user.keyboard("mar{Tab}");
+  expect(text).toHaveValue("[[Harbor#Market]]");
+
+  await user.keyboard(" [[[[Harbor#^");
+  await waitFor(() => expect(options()).toEqual(["^quayThe quay"]));
+  await user.keyboard("{Enter}");
+  expect(text).toHaveValue("[[Harbor#Market]] [[Harbor#^quay]]");
+});
+
+test("A # or | takes the note the GM moved to, also when the typed name already means another one.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  await caretAt(text, 0);
+
+  await user.keyboard("[[[[Captain{ArrowDown}#");
+  expect(text).toHaveValue("[[Crew/Captain#");
+  await user.keyboard("{Escape} [[[[Captain{ArrowDown}|her");
+  expect(text).toHaveValue("[[Crew/Captain# [[Crew/Captain|her");
+  // Moved back, or never moved, the name means the Captain of the note's own folder.
+  await user.keyboard(" [[[[Captain{ArrowDown}{ArrowUp}#");
+  expect(text.value.endsWith(" [[Captain#")).toBe(true);
+  await user.keyboard("{Escape} [[[[Captain|");
+  expect(text.value.endsWith(" [[Captain|")).toBe(true);
+
+  await user.click(button("Link to note"));
+  const search = screen.getByRole("combobox");
+  await user.type(search, "Captain{ArrowDown}#");
+  expect(search).toHaveValue("Crew/Captain#");
+  // Its button closes the open list.
+  await user.click(button("Link to note"));
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+});
+
+test("A # alone lists the draft's own headings, and an existing link keeps its label.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "## Old\n[[Harb|the port]]\n");
+  await user.type(text, "## New heading\n", { initialSelectionStart: 0, initialSelectionEnd: 0 });
+
+  await caretAt(text, "## New heading\n## Old\n[[Harb".length);
+  await user.keyboard("o");
+  await user.keyboard("{Enter}");
+  expect(text).toHaveValue("## New heading\n## Old\n[[Harbor|the port]]\n");
+
+  await caretAt(text, text.value.length);
+  await user.keyboard("[[[[#new");
+  expect(options()).toEqual(["New heading"]);
+  await user.keyboard("{Enter}");
+  expect(text.value.endsWith("[[#New heading]]")).toBe(true);
+});
+
+test("No list opens in code, a comment, frontmatter, an action's phrase or after a backslash.", async () => {
+  const user = userEvent.setup();
+  const content = "---\ntag: x\n---\n`code`\n```\nfence\n```\n%%note%%\n%%ttrpg[%%phrase%%ttrpg] :: sfx:7%%\n\\end\n";
+  const { text } = await openLinkEditor(user, content);
+  for (const at of ["tag:", "`co", "fen", "%%no", "[%%phr", "\\"]) {
+    const offset = content.indexOf(at) + at.length;
+    await caretAt(text, offset);
+    await user.keyboard("[[[[");
+    expect([at, screen.queryByRole("listbox")]).toEqual([at, null]);
+    await user.click(button("Discard"));
+  }
+});
+
+test("Nothing opens or is accepted while an IME composes; the list is looked for once when it ends.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  await caretAt(text, 0);
+
+  fireEvent.compositionStart(text);
+  fireEvent.input(text, { target: { value: "[[Har" }, inputType: "insertCompositionText", isComposing: true });
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  act(() => text.setSelectionRange(5, 5));
+  fireEvent.compositionEnd(text);
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+  // Enter that confirms a composition is the IME's.
+  expect(fireEvent.keyDown(text, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(text, { key: "Enter", keyCode: 229 })).toBe(true);
+  expect(text).toHaveValue("[[Har");
+});
+
+test("Discard and Save close the open list, so it cannot write into another text.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  await caretAt(text, 0);
+  await user.keyboard("[[[[");
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+  await user.click(button("Discard"));
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+  await user.keyboard("[[[[");
+  await user.keyboard("{Control>}s{/Control}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+test("Typing [[ over a selection keeps the selected words as the label, and Escape loses none of them.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "Meet the captain tonight");
+
+  await typeOver(user, text, 9, 17, "[[[[");
+  await waitFor(() => expect(text).toHaveValue("Meet the [[captain tonight"));
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(text).toHaveValue("Meet the [[captain tonight");
+
+  await user.click(button("Discard"));
+  await typeOver(user, text, 9, 17, "[[[[");
+  await waitFor(() => expect(text).toHaveValue("Meet the [[captain tonight"));
+  await user.keyboard("capt{Enter}");
+  expect(text).toHaveValue("Meet the [[Captain|captain]] tonight");
+});
+
+test("Link to note turns the selection into a link's label, and points an existing link somewhere else.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "Meet her at [[Harbor|the port]].");
+  act(() => { text.focus(); text.setSelectionRange(0, 8); });
+  await user.click(button("Link to note"));
+  const search = screen.getByRole("combobox");
+  await user.type(search, "crew{Enter}");
+  expect(text).toHaveValue("[[Crew/Captain|Meet her]] at [[Harbor|the port]].");
+
+  await caretAt(text, text.value.indexOf("Harbor") + 2);
+  await user.click(button("Link to note"));
+  expect(screen.getByRole("combobox")).toHaveValue("Harbor");
+  await user.clear(screen.getByRole("combobox"));
+  await user.type(screen.getByRole("combobox"), "log{Enter}");
+  expect(text).toHaveValue("[[Crew/Captain|Meet her]] at [[Log|the port]].");
+});

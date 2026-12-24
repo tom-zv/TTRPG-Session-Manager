@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type DragEvent,
   type FC,
   type JSX,
@@ -14,7 +15,8 @@ import {
   type ReactNode,
 } from "react";
 import type { Element, Root } from "hast";
-import ReactMarkdown, { type Components, type ExtraProps, type UrlTransform } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type Options, type UrlTransform } from "react-markdown";
+import { FiFilePlus } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -24,17 +26,25 @@ import {
   type FoundAction,
   type MarkerProblem,
 } from "shared/domain/notes/actionScanner.js";
-import { passageHash } from "shared/domain/notes/linkTarget.js";
-import { prepareObsidianMarkdown, resolveVaultImage, type PreparedAction } from "shared/domain/notes/obsidian.js";
+import { readPassageHash, type PassageRange } from "shared/domain/notes/linkTarget.js";
+import { resolveVaultImage } from "shared/domain/notes/noteReferences.js";
+import { prepareObsidianMarkdown, type PreparedAction } from "shared/domain/notes/obsidian.js";
 import { Button } from "src/components/Button/Button.js";
 import type { RenderedNote } from "../../services/cueTargets.js";
 import { NOTE_LINK_STATE } from "../../services/workspaceState.js";
 import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
+import { LinkChooser } from "./LinkChooser.js";
+import { NoteLink, NoteLinkContext } from "./NotePreview.js";
+import { EmbedScopeContext, NoteEmbed, type EmbedScope } from "./NoteEmbed.js";
 import styles from "./NoteMarkdown.module.css";
-import { noteHtmlSchema, rehypeNormalizeNoteHtml } from "./noteHtml.js";
+import { noteHtmlSchema, rehypeEmbeds, rehypeNormalizeNoteHtml } from "./noteHtml.js";
+import {
+  ASSET_PREFIX, assetUrl, CHOOSE_PREFIX, chooseUrl, CREATE_PREFIX, createUrl, EMBED_PREFIX, embedUrl, NOTE_PREFIX, noteUrl,
+} from "./noteUrls.js";
 import { parseCallout } from "./parseCallout.js";
+import { rehypePassage, WHOLE_NOTE } from "./passageRange.js";
 
 interface NoteMarkdownProps {
   path: string;
@@ -53,6 +63,16 @@ interface NoteMarkdownProps {
   /** An action starts to move; see `ActionControl`. */
   onPickUpAction?: (target: FoundAction, event?: DragEvent<HTMLElement>) => void;
   onPutDownAction?: () => void;
+  /**
+   * A link to a missing note was followed. Given only while a note that is not found really is
+   * missing and may be created; without it such a link is plain text.
+   */
+  onCreateNote?: (target: string, embed: boolean, link: HTMLElement) => void;
+  /**
+   * Shows only these source lines, read-only, for an embed or a preview: nothing in them adds,
+   * edits or runs a cue, and the note around them cannot find a place in them.
+   */
+  passage?: { range: PassageRange | null; limit?: number };
 }
 
 type Editing = Pick<
@@ -104,17 +124,15 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
 };
 
 const ACTION_SCHEME = "ttrpg-action:";
-const NOTE_PREFIX = "/notes?note=";
-const ASSET_PREFIX = "/api/notes/asset?";
 
-// `encodeURIComponent` leaves parentheses alone, and they would end a Markdown link destination.
-function encodePath(path: string): string {
-  return encodeURIComponent(path).replace(/\(/g, "%28").replace(/\)/g, "%29");
+/** A link waiting for the GM to say which note it means. */
+interface Choice {
+  candidates: string[];
+  fragment: string | undefined;
+  newTab: boolean;
+  /** The text the link was in: another note or a new version of it drops the question. */
+  content: string;
 }
-
-const assetUrl = (path: string) => ASSET_PREFIX + "path=" + encodePath(path);
-const noteUrl = (path: string, fragment?: string) =>
-  NOTE_PREFIX + encodePath(path) + (fragment ? passageHash(fragment) : "");
 
 type HastChild = NonNullable<ExtraProps["node"]>["children"][number];
 
@@ -263,8 +281,34 @@ function headingText(node: HastChild): string {
   return node.children.map(headingText).join("");
 }
 
-export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, onRendered, ...editing }) => {
+export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, onRendered, onCreateNote, passage, ...editing }) => {
+  const readOnly = passage !== undefined;
+  const { inPreview = false } = useContext(NoteLinkContext);
+  const range = passage ? passage.range ?? WHOLE_NOTE : null;
+  const rangeStart = range?.start;
+  const rangeEnd = range?.end;
+  const limit = passage?.limit;
+  const canCreate = !readOnly && onCreateNote !== undefined;
+  // The note the reader shows starts its own count of embeds, again for each new text.
+  const outerScope = useContext(EmbedScopeContext);
+  const claimed = useMemo(() => ({ content, keys: new Set<string>() }), [content]);
+  const ownScope = useMemo<EmbedScope>(
+    () => ({
+      notePaths,
+      assetPaths,
+      ancestors: [{ path, start: passage?.range?.start ?? null }],
+      depth: 0,
+      key: "",
+      claimed: claimed.keys,
+    }),
+    [notePaths, assetPaths, path, passage?.range?.start, claimed],
+  );
+  // Kept current without rebuilding the rendered links, which would drop their run state.
+  const createRef = useRef(onCreateNote);
+  createRef.current = onCreateNote;
   const markdownRef = useRef<HTMLDivElement>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const choiceLink = useRef<HTMLElement | null>(null);
   const { markdown, actions, actionLinkOffsets, sourceOffsets } = useMemo(
     () =>
       prepareObsidianMarkdown(content, {
@@ -273,8 +317,11 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
         assetPaths,
         assetUrl,
         noteUrl,
+        chooseUrl,
+        embedUrl,
+        ...(canCreate && { createUrl }),
       }),
-    [path, content, notePaths, assetPaths],
+    [path, content, notePaths, assetPaths, canCreate],
   );
 
   // By line, since quoted, raw HTML and setext headings do not take a block marker.
@@ -287,6 +334,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       // Only links generated at a scanner-recognized marker's location may run actions.
       return offset !== undefined && actionLinkOffsets[index] === offset && url === ACTION_SCHEME + index ? url : "";
     }
+    if (key === "href" && (url.startsWith(CHOOSE_PREFIX) || url.startsWith(CREATE_PREFIX) || url.startsWith(EMBED_PREFIX))) return url;
     if (/^(?:https?:|mailto:)/i.test(url) || url.startsWith(NOTE_PREFIX) || url.startsWith(ASSET_PREFIX)) return url;
     if (key === "src" && node.tagName === "img" && offset !== undefined && markdown[offset] === "<") {
       const resolved = resolveVaultImage(url, assetPaths, path, true);
@@ -304,6 +352,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       const line = node?.position?.start.line;
       const offset = headings.get(line ?? 0);
       if (!node || offset === undefined) return <Tag {...props}>{children}</Tag>;
+      if (readOnly) return <div className={styles.sectionHeading}><Tag {...props}>{children}</Tag></div>;
       const label = headingText(node).replace(/\s+/g, " ").trim();
       return (
         <div className={styles.sectionHeading}>
@@ -326,21 +375,101 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
         if (href.startsWith(ACTION_SCHEME)) {
           const action = actions[Number(href.slice(ACTION_SCHEME.length))];
           return action ? (
-            <MarkedAction action={action}>{children}</MarkedAction>
+            readOnly
+              ? <ActionControl action={action} inert>{children}</ActionControl>
+              : <MarkedAction action={action}>{children}</MarkedAction>
           ) : (
             <span role="note" className={styles.actionInvalid}>Invalid action: marker not found</span>
           );
         }
         const { start, end } = node?.position ?? {};
-        const span = start && end && `${start.offset}-${end.offset}`;
-        // Following a passage link again is a new jump, so it does not replace the entry it matches.
-        if (href.startsWith(NOTE_PREFIX)) {
+        const span = !readOnly && start && end ? `${start.offset}-${end.offset}` : undefined;
+        if (href.startsWith(CHOOSE_PREFIX)) {
+          // Its question would close the preview it was asked from.
+          if (inPreview) return <span>{children}</span>;
+          const ask = (link: HTMLElement, newTab: boolean) => {
+            const [query = "", hash = ""] = href.slice(CHOOSE_PREFIX.length).split("#");
+            choiceLink.current = link;
+            setChoice({
+              candidates: new URLSearchParams(query).getAll("note"),
+              fragment: readPassageHash(hash),
+              newTab,
+              content,
+            });
+          };
           return (
-            <Link className={styles.noteLink} to={href} state={NOTE_LINK_STATE} replace={href.includes("#") ? false : undefined} data-span={span}>
+            <a
+              className={styles.noteLink}
+              href="#"
+              aria-haspopup="dialog"
+              data-span={span}
+              onClick={event => {
+                event.preventDefault();
+                ask(event.currentTarget, event.ctrlKey || event.metaKey || event.shiftKey);
+              }}
+              onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+              onAuxClick={event => {
+                if (event.button !== 1) return;
+                event.preventDefault();
+                ask(event.currentTarget, true);
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+        if (href.startsWith(CREATE_PREFIX)) {
+          const asked = new URLSearchParams(href.slice(CREATE_PREFIX.length));
+          return (
+            <a
+              className={styles.missingLink}
+              href="#"
+              aria-haspopup="dialog"
+              title="This note does not exist. Create it"
+              data-span={span}
+              onClick={event => {
+                event.preventDefault();
+                createRef.current?.(asked.get("name") ?? "", asked.has("embed"), event.currentTarget);
+              }}
+              onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+            >
+              {children}
+              <FiFilePlus aria-hidden="true" className={styles.missingMark} />
+              <span className="visually-hidden"> (missing note)</span>
+            </a>
+          );
+        }
+        const noteLink = (to: string) => {
+          const [query = "", hash = ""] = to.slice(to.indexOf("?")).split("#");
+          const target = new URLSearchParams(query).get("note") ?? "";
+          // Only a note that is there has something to preview.
+          return notePaths.includes(target) ? (
+            <NoteLink
+              to={to}
+              path={target}
+              fragment={readPassageHash(hash)}
+              notePaths={notePaths}
+              assetPaths={assetPaths}
+              className={styles.noteLink}
+              span={span}
+            >
+              {children}
+            </NoteLink>
+          ) : (
+            <Link className={styles.noteLink} to={to} state={NOTE_LINK_STATE} replace={to.includes("#") ? false : undefined} data-span={span}>
               {children}
             </Link>
           );
+        };
+        if (href.startsWith(EMBED_PREFIX)) {
+          const [query = "", hash = ""] = href.slice(EMBED_PREFIX.length).split("#");
+          const target = new URLSearchParams(query).get("note") ?? "";
+          const fragment = readPassageHash(hash);
+          return node?.properties.dataEmbedBlock === undefined
+            ? noteLink(noteUrl(target, fragment))
+            : <NoteEmbed path={target} fragment={fragment} at={start?.offset ?? 0} />;
         }
+        if (href.startsWith(NOTE_PREFIX)) return noteLink(href);
         return (
           <a className={styles.externalLink} href={href} data-span={span} target="_blank" rel="noopener noreferrer">
             {children}
@@ -350,24 +479,46 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       img: ({ src, alt, width }) => <AuthImage src={typeof src === "string" ? src : undefined} alt={alt} width={width} />,
       blockquote: NoteBlockquote,
     };
-  }, [actions, headings]);
+  }, [actions, assetPaths, content, headings, inPreview, notePaths, readOnly]);
+
+  const rehypePlugins = useMemo<Options["rehypePlugins"]>(() => [
+    rehypeRaw,
+    [rehypeSanitize, noteHtmlSchema],
+    rehypeNormalizeNoteHtml,
+    // Only the note itself says where its blocks came from; a passage is one opaque block in it.
+    rangeStart === undefined || rangeEnd === undefined
+      ? rehypeSourceLines
+      : [rehypePassage, { range: { start: rangeStart, end: rangeEnd }, limit }],
+    rehypeEmbeds,
+  ], [rangeStart, rangeEnd, limit]);
 
   useLayoutEffect(() => {
-    if (markdownRef.current) onRendered?.({ container: markdownRef.current, content, markdown, sourceOffsets });
-  }, [components, content, markdown, onRendered, sourceOffsets]);
+    if (!readOnly && markdownRef.current) onRendered?.({ container: markdownRef.current, content, markdown, sourceOffsets });
+  }, [components, content, markdown, onRendered, readOnly, sourceOffsets]);
 
   return (
     <EditingContext.Provider value={editing}>
-      <div ref={markdownRef} className={styles.markdown}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeRaw, [rehypeSanitize, noteHtmlSchema], rehypeNormalizeNoteHtml, rehypeSourceLines]}
-          urlTransform={urlTransform}
-          components={components}
-        >
-          {markdown}
-        </ReactMarkdown>
-      </div>
+      <EmbedScopeContext.Provider value={outerScope ?? ownScope}>
+        <div ref={markdownRef} className={styles.markdown}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={rehypePlugins}
+            urlTransform={urlTransform}
+            components={components}
+          >
+            {markdown}
+          </ReactMarkdown>
+        </div>
+      </EmbedScopeContext.Provider>
+      {choice && choice.content === content && (
+        <LinkChooser
+          candidates={choice.candidates.filter(candidate => notePaths.includes(candidate))}
+          addressOf={target => noteUrl(target, choice.fragment)}
+          newTab={choice.newTab}
+          returnFocusRef={choiceLink}
+          onClose={() => setChoice(null)}
+        />
+      )}
     </EditingContext.Provider>
   );
 };

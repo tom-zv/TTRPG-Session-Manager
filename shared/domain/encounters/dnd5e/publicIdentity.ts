@@ -48,7 +48,7 @@ export const isPublicIconKey = (value: unknown): value is string =>
 type NamedMember = Pick<DnD5eEntityState, "displayName" | "displayNameSource" | "publicIdentity">;
 
 /** Legacy names without provenance count as public names here, whatever their text. */
-function hasPublicName({ displayName, displayNameSource }: NamedMember) {
+export function hasPublicName({ displayName, displayNameSource }: NamedMember) {
   return !!displayName?.trim() && displayNameSource !== "automatic";
 }
 

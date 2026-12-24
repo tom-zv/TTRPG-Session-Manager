@@ -12,7 +12,7 @@ import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { isPcLeftOut, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { isPcLeftOut, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
@@ -100,11 +100,12 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
 /**
  * A hidden origin as the viewer reads it: no link and none of the server's marks, except the mechanical ones the sheet
  * calculates from: the attunement limit it holds (15-R7) and the effects it grants (initiative, Jack of All Trades, a
- * walking-relative speed; 08-R1). The server calculates from the locked build, so the viewer's sheet reports the same
+ * walking-relative speed; 08-R1), and the level an improvement's feat returns to, for the preview of a class change. The server calculates from the locked build, so the viewer's sheet reports the same
  * totals. Saved back unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
  */
 function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
-  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK)).map(pcPlainMark);
+  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK)
+    || mark.startsWith(PC_IMPROVEMENT_MARK)).map(pcPlainMark);
   const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
   if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus=", PC_ITEM_PICK_MARK].some(prefix => mark.startsWith(prefix)))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
@@ -127,11 +128,13 @@ function withoutLeftOut<T extends PcOrigin>(origin: T): T {
 /**
  * A feature's origin as the viewer may read it: also without the subclass mark of a subclass out of scope (02-R6), such as the
  * hidden former parent of a reparented option. Saved back unchanged, the stored source is kept (`BuildResolver.featureLinks`),
- * and a preview without the mark leaves that subclass's dice unlinked.
+ * and a preview without the mark leaves that subclass's dice unlinked. `unseen`: the award marks of a species or background
+ * hidden from the viewer, which would say what it gives.
  */
-function redactFeatureOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
+function redactFeatureOrigin(origin: PcOrigin, scope: RedactionScope, unseen: ReadonlySet<string>): PcOrigin {
   const shown = withoutLeftOut(redactOrigin(origin, scope));
   const applied = shown.applied?.filter(mark => {
+    if (unseen.has(mark)) return false;
     const subclass = pcSubclassMarkOf(mark);
     return subclass === undefined || scope.options.has(subclass);
   });
@@ -280,6 +283,8 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
   }
   const scope = { ...links, vitalGroups };
   const hidden = (catalogId: number) => !links.options.has(catalogId);
+  const unseen = new Set((["species", "background"] as const)
+    .filter(ref => build[ref]?.catalogId !== undefined && hidden(build[ref].catalogId)).map(ref => PC_AWARD_MARK + ref));
   // The local book copy is a second route to the same catalog link as its subclass answer.
   const awards = new Set(build.classes.flatMap(entry => pcSpellMarks(entry.subclass).filter(mark => mark.line === "book").map(mark => mark.id)));
   return {
@@ -290,7 +295,7 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     ...(build.species ? { species: redactBuildOrigin(build.species, scope) } : {}),
     ...(build.background ? { background: redactBuildOrigin(build.background, scope) } : {}),
     features: build.features.map(feature => ({
-      ...feature, source: redactFeatureOrigin(pcWithLocalPayments(feature.source, build, hidden), scope),
+      ...feature, source: redactFeatureOrigin(pcWithLocalPayments(feature.source, build, hidden), scope, unseen),
       choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
     })),
     spellSources: build.spellSources.map(source => ({

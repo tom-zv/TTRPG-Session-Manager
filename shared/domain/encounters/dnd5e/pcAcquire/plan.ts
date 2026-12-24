@@ -26,7 +26,7 @@ import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, speciesReplaced } f
 import { pcIgnoredIncreases } from "./originPackage.js";
 import { pcAbilityAward, pcFittingPoints, pcWastingPlacements } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
-import { pcCopyOwner } from "./sharedFeats.js";
+import { pcCopyOwner, pcHoldsSharedFeat } from "./sharedFeats.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
 // A character keeps a snapshot of what it acquires. resolveAcquirePlan lists what one option adds to
@@ -139,12 +139,6 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const countOf = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean }) => ownFeats && target.kind === "feat" && pcMayRepeat(target)
     ? build.features.filter(feature => feature.source.catalogId === target.id && (pcCopyOwner(feature) ?? owner) === owner).length
     : heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass));
-  /** The other origin's printed copy of a feat that cannot repeat: it stands in for this one's pick of it. */
-  const printedByOther = (target: { id: number; kind: PcCatalogKind; once?: boolean }) => ownFeats && target.kind === "feat" && target.once === true
-    && build.features.some(feature => {
-      const giver = feature.source.catalogId === target.id && !feature.from ? pcCopyOwner(feature) : undefined;
-      return giver !== undefined && giver !== owner && (giver === "species" || giver === "background");
-    });
   const seen = new Map<number, number>();
   const pairTargets = new Set<number>();
   const addFeature = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean; once?: boolean }, level: number | undefined, choice?: string, copy = 1) => {
@@ -154,7 +148,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (choice !== undefined) {
       detail = pcPickDetail(choice, target.id, copy);
       present = build.features.filter(feature => feature.source.catalogId === target.id
-        && feature.from?.choice === choice && feature.from.ref === owner).length >= copy || printedByOther(target);
+        && feature.from?.choice === choice && feature.from.ref === owner).length >= copy
+        // One feat for every species, background and feature that names it, unless it can repeat.
+        || (target.once === true && (copy > 1 || pcHoldsSharedFeat(build, target.id)));
       // A printed feature or its replacement, or an armor model: a copy held from before it was a choice counts, so
       // none is added twice. So does the other pair's copy of an improvement both share.
       const definition = option.choices.find(entry => entry.key === choice);
@@ -175,9 +171,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   };
   /** A feature's pick of another one the choice lists and shows, or takes by family. Its level is the choice's, else the parent's own. */
-  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean }, copy?: number) => {
+  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean; repeatable?: boolean }, copy?: number) => {
     if (target.hidden || target.id === option.id || !pcPickIsFeature(option.kind, target.kind)) return;
-    addFeature(target, choice.level ?? held?.level ?? option.level, choice.key, copy);
+    addFeature({ ...target, once: target.kind === "feat" && !pcMayRepeat(target) }, choice.level ?? held?.level ?? option.level, choice.key, copy);
   };
   if (!isPcOriginKind(option.kind)) {
     add("feature", String(option.id), option.name, {
@@ -593,13 +589,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           const target = "options" in choice ? choice.options.find(offer => offer.id === pick.catalogId) : undefined;
           if (isPcOriginKind(option.kind)) {
             const picked = context.options?.get(pick.catalogId);
-            addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature"),
-              once: picked !== undefined && !pcMayRepeat({ name: picked.name, repeatable: picked.metadata.repeatable }) }, choice.level, choice.key, copy);
+            const kind = target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature");
+            // A class's or subclass's pick is a copy of its own.
+            const once = ownFeats && kind === "feat" && picked !== undefined && !pcMayRepeat({ name: picked.name, repeatable: picked.metadata.repeatable });
+            addFeature({ id: pick.catalogId, name: pick.label, kind, once }, choice.level, choice.key, copy);
           } else if (target) addFeaturePick(choice, target, copy);
           else if (choice.kind === "feat" || choice.kind === "optionalFeature") {
             // A family choice lists nothing: the pick's own detail, read as a player, proves that it can be seen and still fits.
             const picked = context.options?.get(pick.catalogId);
-            if (picked && pcFitsFamily(choice, picked)) addFeaturePick(choice, { ...picked, hidden: picked.placement?.hidden === true }, copy);
+            if (picked && pcFitsFamily(choice, picked)) addFeaturePick(choice, { ...picked, hidden: picked.placement?.hidden === true, repeatable: picked.metadata.repeatable }, copy);
           }
         });
     }

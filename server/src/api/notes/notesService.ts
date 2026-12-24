@@ -1,9 +1,11 @@
 import type {
   NoteAssetUploadDTO,
   NoteDTO,
+  NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
+import { listReferences } from "./referenceIndex.js";
 import {
   createNote as createVaultNote,
   createNoteAsset,
@@ -32,8 +34,8 @@ async function saveNote(notePath: string, content: string, expectedHash: string)
   return writeNote(notePath, content, expectedHash);
 }
 
-async function createNote(notePath: string): Promise<NoteDTO> {
-  return createVaultNote(notePath);
+async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
+  return createVaultNote(notePath, vaultId);
 }
 
 async function createAsset(
@@ -48,4 +50,8 @@ async function search(query: string): Promise<NoteSearchResponseDTO> {
   return searchNotes(query);
 }
 
-export default { getTree, getNote, getAsset, saveNote, createNote, createAsset, search };
+async function getReferences(): Promise<NoteReferencesResponseDTO> {
+  return listReferences();
+}
+
+export default { getTree, getNote, getAsset, saveNote, createNote, createAsset, search, getReferences };

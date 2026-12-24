@@ -1,0 +1,386 @@
+/**
+ * What a link in a note points at, and where every link in a note is. The reader and the reference
+ * inventory both resolve through here, so a link the reader follows is never reported broken.
+ */
+import { scanObsidianSpans, type SourceRange } from "./actionScanner.js";
+import { ASSET_EXTENSIONS } from "./vaultPath.js";
+
+export type LinkResolution =
+  /** `exact`: the link names the file by its path (or is a link within the same note). */
+  | { status: "resolved"; path: string; how: "exact" | "same-folder" | "unique" }
+  /** Never empty. The reader's image embeds, which cannot ask, show the first. */
+  | { status: "ambiguous"; candidates: string[] }
+  | { status: "missing" };
+
+export interface VaultPaths {
+  notePaths: readonly string[];
+  assetPaths: readonly string[];
+}
+
+/** What a link points at. A `file` is something the app does not open (PDF, canvas, audio…). */
+export type ReferenceKind = "note" | "image" | "file";
+
+export interface ReferenceTarget {
+  kind: ReferenceKind;
+  /** Null for a target the app cannot check. */
+  resolution: LinkResolution | null;
+}
+
+export type ReferenceSyntax = "wikilink" | "embed" | "markdown" | "markdown-image";
+
+export interface FoundReference {
+  syntax: ReferenceSyntax;
+  /** One-based source line. */
+  line: number;
+  /** The whole link, as offsets in the source text. */
+  range: SourceRange;
+  /** As written: a wikilink's name or path, a Markdown link's destination without `#…`. */
+  target: string;
+  /** What follows `#`: a heading chain or a `^block` ID. */
+  fragment?: string;
+}
+
+/** Link syntax that is recognised but not followed. */
+export interface UnsupportedReference {
+  syntax: "frontmatter" | "html" | "reference-definition";
+  line: number;
+  range: SourceRange;
+}
+
+/** `[[target]]`, `[[target|alias]]` and the `!` embeds of both. The reader rewrites the same matches. */
+export const WIKILINK = /(!?)\[\[([^\]|\r\n\0]+)(?:\|([^\]\r\n\0]*))?\]\]/g;
+
+export interface WikiLink {
+  target: string;
+  /** The part after `#`, trimmed; undefined when there is none or it is empty. */
+  fragment?: string;
+  /** True when the link has a `#`, even with nothing after it. */
+  hasHash: boolean;
+  /** The part after `#` as written. */
+  rawFragment?: string;
+}
+
+/** The inside of `[[…]]` before any `|`. A table cell escapes that pipe, which leaves a backslash. */
+export function parseWikiTarget(contents: string, hasAlias: boolean): WikiLink {
+  const [name = "", rawFragment] = (hasAlias ? contents.replace(/\\$/, "") : contents).split(/#(.*)/, 2);
+  return { target: name.trim(), fragment: rawFragment?.trim() || undefined, hasHash: rawFragment !== undefined, rawFragment };
+}
+
+export function folderOf(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf("/")));
+}
+
+export function nameOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function extensionOf(target: string): string {
+  const name = nameOf(target);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+export const isImageTarget = (target: string): boolean =>
+  ASSET_EXTENSIONS.some(extension => extension === extensionOf(target));
+
+/** Attachments Obsidian links to that the app does not open. Other dots are part of a note's name. */
+const FILE_EXTENSIONS = new Set([
+  "3gp", "aac", "base", "bmp", "canvas", "csv", "doc", "docx", "epub", "flac", "m4a", "mkv", "mov", "mp3",
+  "mp4", "ogg", "ogv", "pdf", "svg", "txt", "wav", "webm", "xls", "xlsx", "zip",
+]);
+
+interface PathIndex {
+  byName: Map<string, string[]>;
+  byPath: Map<string, string[]>;
+}
+
+// A vault's path list is resolved against once per link, so it is indexed once.
+const indexes = new WeakMap<readonly string[], PathIndex>();
+
+function indexOf(paths: readonly string[]): PathIndex {
+  let index = indexes.get(paths);
+  if (index) return index;
+  index = { byName: new Map(), byPath: new Map() };
+  const add = (map: Map<string, string[]>, key: string, path: string) => {
+    const list = map.get(key);
+    if (list) list.push(path);
+    else map.set(key, [path]);
+  };
+  for (const path of paths) {
+    const lower = path.toLowerCase();
+    add(index.byName, nameOf(lower), path);
+    add(index.byPath, lower, path);
+  }
+  indexes.set(paths, index);
+  return index;
+}
+
+const byLowerThenExact = (a: string, b: string) => {
+  const la = a.toLowerCase();
+  const lb = b.toLowerCase();
+  if (la !== lb) return la < lb ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+/**
+ * One of several paths that matched ignoring case. Paths that differ only by letter case are told
+ * apart by an exact-case `written`; anything else stays a choice.
+ */
+function choose(matches: string[], how: "exact" | "same-folder" | "unique", exact: (path: string) => boolean): LinkResolution {
+  if (matches.length === 0) return { status: "missing" };
+  if (matches.length === 1) return { status: "resolved", path: matches[0]!, how };
+  const sameButCase = new Set(matches.map(path => path.toLowerCase())).size === 1;
+  const found = sameButCase ? matches.filter(exact) : [];
+  if (found.length === 1) return { status: "resolved", path: found[0]!, how };
+  return { status: "ambiguous", candidates: [...matches].sort(byLowerThenExact) };
+}
+
+function resolvePath(path: string, paths: readonly string[]): LinkResolution {
+  return choose(indexOf(paths).byPath.get(path.toLowerCase()) ?? [], "exact", match => match === path);
+}
+
+/**
+ * A link's file name or vault path, ignoring case. A path names one file. A bare name takes the file
+ * in the linking note's own folder, else the only match; otherwise it is ambiguous.
+ */
+export function resolveVaultName(target: string, paths: readonly string[], fromPath: string): LinkResolution {
+  if (target.includes("/")) return resolvePath(target, paths);
+  const matches = indexOf(paths).byName.get(target.toLowerCase()) ?? [];
+  const folder = folderOf(fromPath);
+  const local = matches.filter(path => folderOf(path) === folder);
+  const exact = (path: string) => nameOf(path) === target;
+  return local.length > 0 ? choose(local, "same-folder", exact) : choose(matches, "unique", exact);
+}
+
+const noteName = (target: string) => (/\.md$/i.test(target) ? target : target + ".md");
+
+export function resolveNoteLink(target: string, notePaths: readonly string[], fromPath: string): LinkResolution {
+  return resolveVaultName(noteName(target), notePaths, fromPath);
+}
+
+/** What `[[…]]` or `![[…]]` points at. */
+export function resolveWikiTarget(
+  embed: boolean,
+  link: Pick<WikiLink, "target" | "hasHash">,
+  vault: VaultPaths,
+  fromPath: string,
+): ReferenceTarget {
+  const { target } = link;
+  const image = () => ({ kind: "image" as const, resolution: resolveVaultName(target, vault.assetPaths, fromPath) });
+  if (embed && isImageTarget(target)) return image();
+  if (!target) {
+    return {
+      kind: "note",
+      resolution: link.hasHash ? { status: "resolved", path: fromPath, how: "exact" } : { status: "missing" },
+    };
+  }
+  const resolution = resolveNoteLink(target, vault.notePaths, fromPath);
+  if (resolution.status === "missing") {
+    if (isImageTarget(target)) return image();
+    if (FILE_EXTENSIONS.has(extensionOf(target))) return { kind: "file", resolution: null };
+  }
+  return { kind: "note", resolution };
+}
+
+/** `destination` from the note's folder, decoded, as a vault path; null when it leaves the vault. */
+function relativeVaultPath(decoded: string, notePath: string): string | null {
+  const folder = folderOf(notePath);
+  const segments = folder ? folder.split("/") : [];
+  for (const segment of decoded.split("/")) {
+    if (segment === "..") {
+      if (segments.pop() === undefined) return null;
+    } else if (segment && segment !== ".") {
+      segments.push(segment);
+    }
+  }
+  return segments.join("/");
+}
+
+function decode(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
+
+/** External URLs, `mailto:` and app URLs: not references to vault files. */
+const OUTSIDE_LINK = /^(?:\/|[a-z][a-z\d+.-]*:)/i;
+
+/** Resolve a vault image by relative path, with optional Obsidian filename lookup. */
+export function resolveVaultImage(
+  destination: string,
+  assetPaths: readonly string[],
+  notePath: string,
+  byName = false,
+): string | null {
+  const decoded = decode(destination);
+  if (decoded === null || OUTSIDE_LINK.test(decoded) || decoded.includes("\\")) return null;
+  const relative = relativeVaultPath(decoded, notePath);
+  if (!relative) return null;
+  if (assetPaths.includes(relative)) return relative;
+  if (!byName || decoded.includes("/")) return null;
+  const resolution = resolveVaultName(decoded, assetPaths, notePath);
+  if (resolution.status === "missing") return null;
+  return resolution.status === "resolved" ? resolution.path : resolution.candidates[0]!;
+}
+
+/**
+ * What a Markdown link or image destination (without its `#…`) points at. A path is read from the
+ * note's folder, then from the vault root; a bare name as a wikilink's would be.
+ */
+function resolveDestination(image: boolean, destination: string, vault: VaultPaths, fromPath: string): ReferenceTarget {
+  const decoded = decode(destination);
+  const kind: ReferenceKind = decoded !== null && isImageTarget(decoded) ? "image" : "note";
+  if (decoded === null || decoded.includes("\\") || relativeVaultPath(decoded, fromPath) === null) {
+    return { kind, resolution: null };
+  }
+  if (!decoded) return { kind: "note", resolution: { status: "resolved", path: fromPath, how: "exact" } };
+  // The reader shows these images, by exact relative path only.
+  if (image && kind === "image") {
+    const path = resolveVaultImage(destination, vault.assetPaths, fromPath);
+    return { kind, resolution: path ? { status: "resolved", path, how: "exact" } : { status: "missing" } };
+  }
+  const paths = kind === "image" ? vault.assetPaths : vault.notePaths;
+  const file = kind === "image" ? decoded : noteName(decoded);
+  let resolution: LinkResolution;
+  if (!file.includes("/")) {
+    resolution = resolveVaultName(file, paths, fromPath);
+  } else {
+    resolution = resolvePath(relativeVaultPath(file, fromPath)!, paths);
+    if (resolution.status === "missing" && !file.startsWith(".")) resolution = resolvePath(file, paths);
+  }
+  if (resolution.status === "missing" && kind === "note" && FILE_EXTENSIONS.has(extensionOf(decoded))) {
+    return { kind: "file", resolution: null };
+  }
+  return { kind, resolution };
+}
+
+export function resolveReference(reference: FoundReference, vault: VaultPaths, fromPath: string): ReferenceTarget {
+  switch (reference.syntax) {
+    case "wikilink":
+    case "embed":
+      return resolveWikiTarget(
+        reference.syntax === "embed",
+        { target: reference.target, hasHash: reference.fragment !== undefined },
+        vault,
+        fromPath,
+      );
+    default:
+      return resolveDestination(reference.syntax === "markdown-image", reference.target, vault, fromPath);
+  }
+}
+
+/**
+ * A link's label may wrap onto the next line, and may hold a pair of brackets or an image. Its
+ * alternatives must not overlap: a second way to read the same text doubles the time per link.
+ */
+const MARKDOWN_LINK = /(!?)\[((?:[^[\]\r\n\0]|\r?\n(?![ \t]*[\r\n])|\[[^[\]\r\n\0]*\])*)\]\([ \t]*(?:<([^<>\r\n\0]*)>|((?:[^\s()\0]|\([^()\s\0]*\))*))(?:[ \t]+(?:"[^"\r\n\0]*"|'[^'\r\n\0]*'|\([^)\r\n\0]*\)))?[ \t]*\)/g;
+const HTML_LINK = /<[a-z][^<>\0]*?\s(?:href|src)[ \t]*=[ \t]*(?:"([^"\0]*)"|'([^'\0]*)'|([^\s"'<>\0]+))[^<>\0]*>/gi;
+const REFERENCE_DEFINITION = /^(?:[ \t]*>)* {0,3}\[(?!\^)[^\]\r\n\0]+\]:[ \t]*<?([^\s<>\0]+)[^\r\n\0]*/gm;
+
+const isEscaped = (text: string, offset: number) => {
+  let slashes = 0;
+  while (text[offset - slashes - 1] === "\\") slashes++;
+  return slashes % 2 === 1;
+};
+
+/** `text` with each range's characters replaced, line breaks kept, so offsets and lines still hold. */
+function blank(text: string, ranges: SourceRange[], filler: string): string {
+  let result = "";
+  let end = 0;
+  for (const range of ranges) {
+    result += text.slice(end, range.start) + text.slice(range.start, range.end).replace(/[^\r\n]/g, filler);
+    end = range.end;
+  }
+  return result + text.slice(end);
+}
+
+/** Excluded from links: code, comments and frontmatter; action payloads are comments. */
+function visibleText(source: string): { visible: string; frontmatter: SourceRange | undefined } {
+  const spans = scanObsidianSpans(source);
+  let visible = blank(source, spans, "\0");
+  const htmlComments = Array.from(visible.matchAll(/<!--[\s\S]*?-->/g), match => ({ start: match.index, end: match.index + match[0].length }));
+  visible = blank(visible, htmlComments, "\0");
+  return { visible, frontmatter: spans.find(span => span.kind === "frontmatter") };
+}
+
+/** Every link in a note's text, in source order. */
+export function scanReferences(source: string): { references: FoundReference[]; unsupported: UnsupportedReference[] } {
+  const lineStarts = [0, ...Array.from(source.matchAll(/\r\n|\r|\n/g), match => match.index + match[0].length)];
+  const lineAt = (offset: number) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (lineStarts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return low + 1;
+  };
+
+  const references: FoundReference[] = [];
+  const unsupported: UnsupportedReference[] = [];
+  const add = (syntax: ReferenceSyntax, start: number, length: number, target: string, fragment?: string) =>
+    references.push({ syntax, line: lineAt(start), range: { start, end: start + length }, target, ...(fragment !== undefined && { fragment }) });
+  const addUnsupported = (syntax: UnsupportedReference["syntax"], start: number, length: number) =>
+    unsupported.push({ syntax, line: lineAt(start), range: { start, end: start + length } });
+
+  const { visible, frontmatter } = visibleText(source);
+
+  const wikilinks: SourceRange[] = [];
+  for (const match of visible.matchAll(WIKILINK)) {
+    if (isEscaped(visible, match.index)) continue;
+    const [whole, embed, contents = "", alias] = match;
+    const link = parseWikiTarget(contents, alias !== undefined);
+    wikilinks.push({ start: match.index, end: match.index + whole.length });
+    // `[[]]` and `[[ ]]` link nowhere.
+    if (!link.target && !link.hasHash) continue;
+    add(embed ? "embed" : "wikilink", match.index, whole.length, link.target, link.hasHash ? link.fragment ?? "" : undefined);
+  }
+
+  // Wikilinks are filled in so one inside a Markdown label leaves that link whole.
+  const rest = blank(visible, wikilinks, "\u0001");
+
+  function scanMarkdown(text: string, base: number): void {
+    for (const match of text.matchAll(MARKDOWN_LINK)) {
+      if (isEscaped(rest, base + match.index)) continue;
+      const [whole, bang, label = "", angled, bare] = match;
+      // An image inside a link's label.
+      if (label.includes("](")) scanMarkdown(label, base + match.index + bang!.length + 1);
+      const destination = (angled ?? bare ?? "").trim();
+      if (!destination || OUTSIDE_LINK.test(destination)) continue;
+      const hash = destination.indexOf("#");
+      const fragment = hash < 0 ? undefined : destination.slice(hash + 1);
+      add(
+        bang ? "markdown-image" : "markdown",
+        base + match.index,
+        whole.length,
+        hash < 0 ? destination : destination.slice(0, hash),
+        fragment === undefined ? undefined : decode(fragment) ?? fragment,
+      );
+    }
+  }
+  scanMarkdown(rest, 0);
+
+  const isLocal = (destination: string) => destination !== "" && !destination.startsWith("#") && !OUTSIDE_LINK.test(destination);
+  for (const match of visible.matchAll(HTML_LINK)) {
+    if (isLocal(match[1] ?? match[2] ?? match[3] ?? "")) addUnsupported("html", match.index, match[0].length);
+  }
+  for (const match of visible.matchAll(REFERENCE_DEFINITION)) {
+    if (isLocal(match[1] ?? "")) addUnsupported("reference-definition", match.index, match[0].length);
+  }
+  if (frontmatter) {
+    const text = source.slice(frontmatter.start, frontmatter.end);
+    for (const pattern of [WIKILINK, MARKDOWN_LINK]) {
+      for (const match of text.matchAll(pattern)) {
+        const destination = pattern === MARKDOWN_LINK ? match[3] ?? match[4] ?? "" : undefined;
+        if (destination !== undefined && !isLocal(destination)) continue;
+        addUnsupported("frontmatter", frontmatter.start + match.index, match[0].length);
+      }
+    }
+  }
+
+  const byStart = (a: { range: SourceRange }, b: { range: SourceRange }) => a.range.start - b.range.start;
+  return { references: references.sort(byStart), unsupported: unsupported.sort(byStart) };
+}

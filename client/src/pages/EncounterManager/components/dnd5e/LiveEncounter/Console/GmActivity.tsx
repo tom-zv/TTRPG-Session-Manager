@@ -117,6 +117,9 @@ function Options({ entry, scope, corrections, entries, find, press, noRoom }: Om
   const { ready } = corrections;
   const results = hpResults(entry);
   const refused = correction && !correction.ok ? correction : undefined;
+  // A rewind keeps a counter that changed since. Of one action alone it would be the undo that was just refused.
+  const rewinds = !refused || refused.reason === "dependency"
+    || refused.reason === "resource" && entries.some(row => row.version > entry.version && row.isEffective && !row.reversal);
   // What was entered is read for this action alone, and only when the GM looks at it.
   const editable = !!noRoom && entry.isEffective && !!correction?.ok;
   const read = useHistoryAction(scope, editable ? entry.operationId : undefined);
@@ -134,7 +137,7 @@ function Options({ entry, scope, corrections, entries, find, press, noRoom }: Om
       {correction.ok && <button type="button" className={styles.primary} data-act disabled={!ready} onClick={once(() => press(entry))}>
         {isImmediate(entry) ? verbOf(entry) : `Review ${verbOf(entry).toLowerCase()}`}</button>}
       {input && <button type="button" data-edit disabled={!ready || !!full} aria-describedby={full ? reason : undefined} onClick={once(() => press(entry, input))}>Undo and edit</button>}
-      {entry.isEffective && (correction.ok || correction.reason === "dependency") && <button type="button" className={styles.danger} disabled={!ready}
+      {entry.isEffective && rewinds && <button type="button" className={styles.danger} disabled={!ready}
         onClick={once(() => void corrections.press(entry, "rewind", "row"))}>Rewind to before this…</button>}
     </div>}
     {full && <p id={reason} className={styles.gold}>{full} Undo and edit needs a place for its draft.</p>}
@@ -181,7 +184,7 @@ function Review({ scope, corrections, entries, send, back: leave, review: { entr
   const settled = plan?.outcomes && settledText(plan.outcomes);
   // A turn stands above its own review, by who acts and when. Anything else has it among its lines.
   const turn = isAdvance(entry) && kind !== "rewind" && !actions ? turnOutcome(plan?.outcomes) : undefined;
-  const lines = plan?.outcomes?.filter(outcome => outcome.kind !== "settledCheck" && outcome !== turn).map(outcomeLine);
+  const lines = plan?.outcomes?.filter(outcome => outcome.kind !== "settledCheck" && outcome !== turn).map(outcome => outcomeLine(outcome, kind));
   return <div className={styles.root}>
     <header className={styles.title}>
       <h2>Review {verb.toLowerCase()}</h2>

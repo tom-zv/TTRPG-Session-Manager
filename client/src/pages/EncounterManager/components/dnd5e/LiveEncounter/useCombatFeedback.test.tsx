@@ -44,7 +44,7 @@ test("a live turn sounds only after a gesture and never repeats on grants, unrel
 });
 
 test("a denied lock leaves cues usable and a late grant after leaving is released", async () => {
-  const pending = Promise.withResolvers<{ release: () => Promise<void> }>();
+  const pending = Promise.withResolvers<EventTarget & { release: () => Promise<void> }>();
   const request = vi.fn().mockRejectedValueOnce(new Error("Denied")).mockReturnValueOnce(pending.promise);
   const vibrate = vi.fn();
   vi.stubGlobal("navigator", { wakeLock: { request }, vibrate });
@@ -57,7 +57,7 @@ test("a denied lock leaves cues usable and a late grant after leaving is release
   view.rerender({ keepAwake: true, version: 2 });
   view.unmount();
   const release = vi.fn(async () => {});
-  await act(async () => pending.resolve({ release }));
+  await act(async () => pending.resolve(Object.assign(new EventTarget(), { release })));
   expect(release).toHaveBeenCalledOnce();
 });
 
@@ -76,4 +76,50 @@ test("returning to a previously activated board restores saved sound without rep
   expect(resume).toHaveBeenCalledOnce();
   view.rerender(false);
   expect(close).toHaveBeenCalledOnce();
+});
+
+const lock = () => Object.assign(new EventTarget(), { release: vi.fn(async () => {}) });
+
+test("a lock the browser drops in view is asked for once more, then left to Try again", async () => {
+  const locks = [lock(), lock(), lock()];
+  const request = vi.fn(async () => locks[request.mock.calls.length - 1]);
+  vi.stubGlobal("navigator", { wakeLock: { request } });
+  const view = renderHook(() => useCombatFeedback(all, 1, undefined, true));
+  await waitFor(() => expect(view.result.current.wakeHeld).toBe(true));
+  await act(async () => { locks[0].dispatchEvent(new Event("release")); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(view.result.current.wakeDenied).toBe(false);
+  await act(async () => { locks[1].dispatchEvent(new Event("release")); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(view.result.current.wakeDenied).toBe(true);
+  await act(async () => view.result.current.retryWake());
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(view.result.current.wakeHeld).toBe(true);
+});
+
+test("a lock dropped as the page hides is not asked for until it is back", async () => {
+  const locks = [lock(), lock()];
+  const request = vi.fn(async () => locks[request.mock.calls.length - 1]);
+  vi.stubGlobal("navigator", { wakeLock: { request } });
+  const view = renderHook(() => useCombatFeedback(all, 1, undefined, true));
+  await waitFor(() => expect(view.result.current.wakeHeld).toBe(true));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => { locks[0].dispatchEvent(new Event("release")); });
+  expect(request).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+});
+
+test("a refused lock is asked again only on Try again, and a grant after leaving is released", async () => {
+  const late = Promise.withResolvers<ReturnType<typeof lock>>();
+  const request = vi.fn().mockRejectedValueOnce(new Error("Denied")).mockReturnValueOnce(late.promise);
+  vi.stubGlobal("navigator", { wakeLock: { request } });
+  const view = renderHook(() => useCombatFeedback(all, 1, undefined, true));
+  await waitFor(() => expect(view.result.current.wakeDenied).toBe(true));
+  expect(request).toHaveBeenCalledTimes(1);
+  act(() => view.result.current.retryWake());
+  expect(view.result.current.wakeDenied).toBe(false);
+  view.unmount();
+  const granted = lock();
+  await act(async () => late.resolve(granted));
+  expect(granted.release).toHaveBeenCalledOnce();
 });

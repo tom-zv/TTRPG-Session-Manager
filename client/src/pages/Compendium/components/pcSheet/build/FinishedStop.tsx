@@ -7,6 +7,7 @@ import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcGivenUpCopies } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
@@ -26,7 +27,7 @@ import { RemoveConfirm } from "../features/FeatureEditing.js";
 import { FeaturePreview } from "../play/FeaturePreview.js";
 import { SheetPreview } from "../play/SheetPreview.js";
 import { AddMenu } from "../features/AddMenu.js";
-import { addFeature, catalogOrigin, catalogParagraphs, removeFeature, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, releaseFeature, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -34,7 +35,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, numberedDecisions, RemovesNote } from "./choiceDecisions.js";
+import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, numberedDecisions, RemovesNote, SlotTablesNote } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -218,9 +219,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       && feature.source.catalogId !== undefined && !feature.sourceParagraphs
       && (givenUp.has(feature.id) || !draft.picks.some(pick => pick.catalogId === feature.source.catalogId))).map(feature => feature.id);
   }));
+  const heldOptions = (catalog?.useDetails ?? noDetails)(pcHeirOptionIds(previous, previous.features.filter(({ id }) => displaced.has(id))));
   // A progression without packages uses the ordinary feature removal path. Release only
   // copies linked to this precise award, preserving manual text and other awards.
-  const released = displaced.size ? pcWithoutLostPicks(previous, [...displaced].reduce(removeFeature, sized)) : sized;
+  const released = displaced.size ? pcWithoutLostPicks(previous, [...displaced].reduce((build, id) => releaseFeature(build, id, heldOptions.options, sheet.catalogStates), sized)) : sized;
   // A reopened decision answered here is a standard answer: its note, and its outside feature, go in the same save
   // (design §5). The preview and the request both start without them.
   const resets = answeredResets(decisions, reopened, answers);
@@ -278,7 +280,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   };
 
   const submit = async () => {
-    if (!changed || preview.loading || vitalsLoading || command.locked || blocked) return;
+    if (!changed || preview.loading || heldOptions.loading || vitalsLoading || command.locked || blocked) return;
     const problems = preview.invalid ? ["Finish or clear the half-answered choices."] : [];
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
@@ -427,7 +429,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           owner={node.option}
           classId={nodeClassId(preview.build, node)}
         />
-        {draft?.dirty && <RemovesNote names={node.removes} />}
+        {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
       </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
@@ -762,7 +764,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       after={(
         <>
           {changed && !preview.loading && !vitalsLoading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
-          <RemovesNote names={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.removes)} />
+          <RemovesNote names={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.removes)}
+            checks={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.checks ?? [])} />
+          {changed && !preview.loading && <SlotTablesNote tables={preview.tables} />}
           {!hole && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">
@@ -785,7 +789,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <Button
             type="submit"
             variant="primary"
-            disabled={!changed || command.locked || preview.loading || vitalsLoading || blocked !== undefined}
+            disabled={!changed || command.locked || preview.loading || heldOptions.loading || vitalsLoading || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked ? hintId : undefined}
           >

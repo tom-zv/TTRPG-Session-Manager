@@ -1,6 +1,6 @@
 import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
-import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcConstitutionGain, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
@@ -32,7 +32,7 @@ import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiLinesOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
 import { isCustomOrigin, liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
-import { choiceDecisions, describeAnswer, RemovesNote } from "../build/choiceDecisions.js";
+import { choiceDecisions, describeAnswer, RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
@@ -324,11 +324,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     : pcConstitutionHitPoints(baseHp, previous, { ...next, levels: levelRecord ? levels : previous.levels }, heldCon, nextCon, carried);
   // A maximum kept still moves as the save moves it: an increase taken with the class changes what a worn item adds.
   const keptMaximum = keepMaximum && !bound ? pcConstitutionHitPoints(sheet.entity.hp, previous, { ...next, levels }, heldCon, nextCon, carried) : undefined;
+  const gained = pcConstitutionGain(previous, { ...next, levels }, heldCon, nextCon, carried);
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
   const lostHere = useUnreadLoss(sheet, preview.build);
-  const vitals = previewVitals(sheet, { ...preview, build: { ...preview.build, levels } }, state.answers, newMaximum ?? keptMaximum, typedTotal, lostHere.unread);
+  const vitals = previewVitals(sheet, { ...preview, build: { ...preview.build, levels } }, state.answers,
+    { base: newMaximum ?? keptMaximum, typed: typedTotal, unread: lostHere.unread, gained });
   const { maximum } = vitals;
   const maximumChanges = ready && !preview.loading && (newMaximum !== undefined || keepMaximum) && maximum !== sheet.entity.hp;
   const sources = vitals.hpSources.length ? ` (${vitals.hpSources.join(", ")})` : "";
@@ -951,7 +953,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
         <>
           {ready && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => set({ answers })} disabled={command.locked} showHp={false} />}
           {ready && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
-          <RemovesNote names={preview.nodes.find(node => node.id === subclassRoot)?.removes} />
+          <RemovesNote names={preview.nodes.find(node => node.id === subclassRoot)?.removes}
+            checks={preview.nodes.find(node => node.id === subclassRoot)?.checks} />
+          {ready && !preview.loading && <SlotTablesNote tables={preview.tables} />}
           {ready && preview.unavailable.map(optionId => (
             <p key={optionId} className={styles.muted} role="status">
               No longer available: {linkedName(preview.build, optionId) ?? "an option"} was hidden or removed in the Compendium, so it adds nothing.

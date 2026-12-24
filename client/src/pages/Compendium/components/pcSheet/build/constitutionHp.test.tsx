@@ -100,6 +100,32 @@ describe("an increase answered on a finished stop", () => {
   });
 });
 
+describe("Constitution raised on a level during an encounter", () => {
+  test.each([
+    // Four recorded levels gain 1 each. A level taken now has no roll yet, so only the three before it gain.
+    ["the improvement of a finished level", { method: "average" as const, value: 7 }, "Finished Level 4", "Save answers", 4],
+    ["the improvement taken with the level", undefined, "Level 4", "Confirm Level 4", 3],
+  ])("%s owes its points after it, as the save stores", async (_, level4, name, confirm, owed) => {
+    const user = userEvent.setup();
+    const sheet = withGrantedLevel(reprojectSheet(tamsin(level4), { context: boundNeris.context }), 4);
+    const { recorder } = renderSheet(catalogued(<Build />), { sheet, saveBuild: serverSave });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await user.click(within(await screen.findByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Level 4/ }));
+    const stop = within(await screen.findByRole("form", { name }));
+    if (level4) {
+      await user.click(stop.getByRole("button", { name: /^Ability Score Improvement/ }));
+      await user.click(stop.getByRole("button", { name: "Choose a feat" }));
+    }
+    expect((await screen.findAllByText(`Max HP +${owed} pending after the encounter`)).at(-1)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity?.hp).toBeUndefined();
+    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: sheet.entity.hp, credit: -owed });
+    const saved = after(sheet, recorder.saves[0]);
+    expect([saved.entity.hp, saved.entity.abilityScores.con, saved.calculated.hp.owed]).toEqual([sheet.entity.hp, 16, owed]);
+  });
+});
+
 describe("a level taken during an encounter owes its roll", () => {
   async function openStop(sheet: PcSheet, name: string) {
     const user = userEvent.setup();
@@ -397,11 +423,35 @@ describe("Add feature", () => {
     expect(recorder.saves[0].entity).toBeUndefined();
   });
 
-  test("during an encounter the save leaves the maximum, and says so", async () => {
-    const { user, recorder } = await add(reprojectSheet(tamsin({ method: "average", value: 7 }), { context: boundNeris.context }));
-    expect(await screen.findByText("The encounter controls hit points: maximum HP stays 40.")).toBeVisible();
+  test("during an encounter its points are owed after it, and removing the feature there leaves nothing owed", async () => {
+    const sheet = reprojectSheet(tamsin({ method: "average", value: 7 }), { context: boundNeris.context });
+    const { user, recorder, unmount } = await add(sheet);
+    expect(await screen.findByText("Max HP +4 pending after the encounter")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Add to character" }));
+    expect(recorder.saves[0]).toMatchObject({ confirmedMaximum: { maximum: 40, credit: -4 } });
     expect(recorder.saves[0].entity).toBeUndefined();
+    const owing = after(sheet, recorder.saves[0]);
+    expect(owing.calculated.hp).toEqual({ bonus: 0, owed: 4 });
+    unmount();
+
+    const removal = renderSheet(catalogued(<RemoveFirstImprovement />), { sheet: owing });
+    expect(await screen.findByText("Current benefits: none. Pending: +4 HP from benefits or Constitution.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Remove Ability/ }));
+    expect(removal.recorder.saves[0]).toMatchObject({ confirmedMaximum: { maximum: 40, credit: 0 } });
+    const back = after(owing, removal.recorder.saves[0]);
+    expect([back.entity.hp, back.entity.abilityScores.con, back.calculated.hp.owed, back.build.hpCredit]).toEqual([40, 15, 0, undefined]);
+  });
+
+  test("during an encounter, removing a feature hidden from the player confirms no number and says what is pending may change", async () => {
+    const user = userEvent.setup();
+    const base = tamsin({ method: "average", value: 7 });
+    const feature: PcFeature = { id: "feature-boon" as PcFeatureId, name: "Stone Boon", category: "feat", choices: [], paragraphs: [], source: { name: "Stone Boon", book: "IRONVALE" } };
+    const sheet = reprojectSheet(base, { context: boundNeris.context, build: { ...base.build, features: [...base.build.features, feature] } });
+    const { recorder } = renderSheet(catalogued(<RemoveConfirm feature={feature} onClose={() => {}} />),
+      { sheet: { ...sheet, catalogStates: { [`feature:${feature.id}` as const]: "current" as const } } });
+    expect(await screen.findByText("What is pending after the encounter may change when this is saved.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Remove Stone Boon" }));
+    expect(recorder.saves[0].confirmedMaximum).toBeUndefined();
   });
 });
 
@@ -468,6 +518,21 @@ describe("a held increase answered again", () => {
     expect(recorder.saves[0].entity).toBeUndefined();
     expect(saveAsServer(recorder.saves[0], held(from), new Map([...byId, [split.id, split]])))
       .toMatchObject({ kind: "ok", sheet: { entity: { hp: maximum, abilityScores: { con: to === "CON" ? 17 : 13 } } } });
+  });
+
+  test.each(["Edit choices", "Edit feature"])("%s during an encounter shows the points owed after it", async route => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(held("dex"), { context: boundNeris.context });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [...options, split] }).adapter}><Editing /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(await screen.findByRole("button", { name: route }));
+    const panel = route === "Edit feature" ? within(screen.getByRole("dialog")) : within(await screen.findByRole("form", { name: "Edit choices for Tempered" }));
+    if (route === "Edit feature") await user.click(panel.getByRole("button", { name: "Edit choices" }));
+    await user.click(panel.getByRole("button", { name: "CON" }));
+    expect(await panel.findByText("Max HP +4 pending after the encounter")).toBeVisible();
+    await user.click(panel.getByRole("button", { name: route === "Edit feature" ? "Save changes" : "Save choices" }));
+    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 40, credit: -4 });
+    expect(saveAsServer(recorder.saves[0], sheet, new Map([...byId, [split.id, split]]))).toMatchObject({ kind: "ok", sheet: { calculated: { hp: { owed: 4 } } } });
   });
 });
 

@@ -125,7 +125,7 @@ describe("GM home", () => {
     expect(await highlights.findByText("14")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: `More actions for ${ford.name}` }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete encounter…" }));
-    await screen.findByText(/Remove this fight from Past fights/);
+    await screen.findByText(/It disappears from Past fights/);
     fireEvent.click(screen.getByRole("button", { name: "Delete encounter" }));
     await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
   });

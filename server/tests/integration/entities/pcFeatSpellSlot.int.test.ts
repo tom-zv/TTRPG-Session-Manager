@@ -15,7 +15,7 @@ import { picks, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js
 // pays only for the mark's spells and comes back on a Short Rest. From the pinned records through the real saves and commands.
 
 const file = join(pinnedData, 'feats.json');
-const NAMES = ['Aberrant Dragonmark', 'Mark of Healing', 'Potent Dragonmark'];
+const NAMES = ['Aberrant Dragonmark', 'Mark of Healing', 'Mark of Making', 'Potent Dragonmark'];
 const feats = () => (JSON.parse(readFileSync(file, 'utf8')) as { feat: { name: string; source: string }[] }).feat
   .filter(record => NAMES.includes(record.name) && record.source === 'EFA');
 
@@ -277,6 +277,60 @@ describe.skipIf(!existsSync(file))('the Potent Dragonmark slot and table', () =>
     expect(sheet.build.spellSources).toEqual(shown.spellSources);
     expect([spellsOf(sheet, POTENT).map(spell => spell.id), slot(sheet)!.slotFor]).toEqual([['written'], spellsOf(sheet, 'Aberrant Dragonmark').map(spell => spell.id)]);
     expect(slot(await run(castBody(sheet, 'Aberrant Dragonmark', 'Chaos Bolt')))!.current).toBe(0);
+  });
+
+  // EFA: Mark of Making adds these to a class list. The campaign has all but the last.
+  const MAKING: [string, number][] = [['Identify', 1], ["Tenser's Floating Disk", 1], ['Continual Flame', 2], ['Spiritual Weapon', 2], ['Conjure Barrage', 3],
+    ['Elemental Weapon', 3], ['Fabricate', 4], ['Stone Shape', 4], ['Creation', 5]];
+  const FOUND = MAKING.slice(0, -1).map(([name]) => name);
+  async function making(made: Awaited<ReturnType<typeof world>>) {
+    for (const [name, level] of MAKING.slice(0, -1)) await made.createSpell(name, false, level, false, 'XPHB');
+    await made.createSpell('Mending', false, 0, false, 'XPHB');
+    await made.createSpell('Magic Weapon', false, 2, false, 'XPHB');
+    await made.reach(4);
+    await made.take('Mark of Healing', [MARK]);
+    return made.take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
+  }
+  /** The new mark in place of the old one in one save, as its level or Origin sends it. */
+  async function replacing(made: Awaited<ReturnType<typeof world>>, sheet: PcSheet) {
+    const mark = await made.option('feat', 'Mark of Making');
+    const selections = [picks('spellcasting-ability', ['int', 'Intelligence'])];
+    const without = withoutFeature(sheet.build, sheet.build.features.find(entry => entry.name === 'Mark of Healing')!.id);
+    const lines = resolveAcquirePlan(mark, { build: without, entity: sheet.entity, characterLevel: 4, selections }).lines;
+    return { mark, build: without, acquire: [{ optionId: mark.id, selections, keys: lines.filter(line => line.apply && !line.alreadyPresent && line.unticked !== 'choice').map(line => line.key) }] };
+  }
+
+  test('a mark replaced in one save brings its own table, always prepared with its ability, and takes the old one', async () => {
+    const made = await world();
+    const sheet = await making(made);
+    expect(spellsOf(sheet, POTENT).map(spell => spell.name)).toEqual(TABLE);
+    const { build, acquire } = await replacing(made, sheet);
+    const after = await made.saved(acquire, { build });
+    const table = spellsOf(after, POTENT);
+    expect(table.map(spell => spell.name)).toEqual(FOUND);
+    expect(table.every(spell => spell.prepared && spell.availability === 'alwaysPrepared' && spell.ability === 'int')).toBe(true);
+    expect(slot(after)!.slotFor).toEqual(expect.arrayContaining(table.map(spell => spell.id)));
+    // A spell the campaign does not have is left out, and no response says so by a mark.
+    const potent = (from: PcSheet) => from.build.features.find(entry => entry.name === POTENT)!.source.applied ?? [];
+    expect((await made.stored())!.build.features.find(entry => entry.name === POTENT)!.source.applied?.filter(mark => mark.startsWith('unavailable.'))).toHaveLength(1);
+    for (const token of [made.gm.token, made.owner.token]) expect(potent(await made.read(token)).filter(mark => mark.startsWith('unavailable.'))).toEqual([]);
+    const { before, after: again } = await made.unchanged();
+    expect(again.build).toEqual(before.build);
+    await made.run(made.castBody(again, POTENT, 'Identify'));
+  });
+
+  test('a mark dropped first and another taken in a later save brings the new table, and one the player deleted from stays so with the same mark', async () => {
+    const made = await world();
+    const sheet = await making(made);
+    // One table spell deleted by hand, then the mark away and back: nothing is added again.
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: sheet.build.spellSources.map(source =>
+      ({ ...source, spells: source.spells.filter(spell => spell.name !== 'Healing Word') })) } }).expect(200);
+    await made.drop('Mark of Healing');
+    const same = await made.take('Mark of Healing', [MARK]);
+    expect(spellsOf(same, POTENT).map(spell => spell.name)).toEqual(TABLE.filter(name => name !== 'Healing Word'));
+    await made.drop('Mark of Healing');
+    const other = await made.take('Mark of Making', [picks('spellcasting-ability', ['int', 'Intelligence'])]);
+    expect(spellsOf(other, POTENT).map(spell => [spell.name, spell.ability])).toEqual(FOUND.map(name => [name, 'int']));
   });
 
   test('Aberrant Dragonmark gets the slot for its spell and no list', async () => {

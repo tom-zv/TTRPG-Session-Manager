@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import type { HistoryEntry, HistoryOutcome, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { corePool } from "src/db.js";
 import { PcEncounterAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { CAPTAIN, COPY, dice, LIN, ORIN, reactionTable, READY, slot } from "../../fixtures/reactionTable.js";
 import { damage, encounterRequest } from "../../fixtures/encounters.js";
@@ -301,9 +302,14 @@ async function rewinds() {
   };
   const resources = ({ outcomes }: { outcomes?: HistoryOutcome[] }) => outcomes?.filter(row => row.kind === "resource")
     .map(({ instanceId, name, subject, before, after }) => [instanceId, name, subject, before, after]);
+  /** The lines of counters that stay as they are. */
+  const left = ({ outcomes }: { outcomes?: HistoryOutcome[] }) => outcomes?.filter(row => row.kind === "keptResource")
+    .map(({ instanceId, name, subject, before, after }) => [instanceId, name, subject, before, after]);
   const all = async () => [await t.stored(), await t.rawPlay(), await t.rawPlay(t.orin), (await t.sheet()).revisions] as const;
   const mark = async (id: number) => (await t.stored()).entityStates.find(row => row.instanceId === id)!.reactionUsed;
-  return { ...t, guard, paid, group, reviewed, resources, all, mark };
+  /** Lin's counters as stored, by ID: count and stamp. */
+  const lins = async () => { const [{ spent, spentAt }] = await paid(); return Object.fromEntries(Object.keys(spentAt).map(id => [id, [spent[id] ?? 0, spentAt[id]]])); };
+  return { ...t, guard, paid, group, reviewed, resources, left, lins, all, mark };
 }
 
 test("a rewind gives back both uses of one counter with their stamps, its Redo takes them again, and each then goes back alone", async () => {
@@ -357,34 +363,147 @@ test("two counters of one character, a namesake's counter and damage all go back
   expect(await t.paid()).toEqual(after);
 });
 
-test("a counter changed by hand between two uses, or after the last, refuses the whole rewind, and a saved sheet does not", async () => {
+const SLOTS = "Level 1 spell slots", DICE = "Superiority Dice";
+type Rewinds = Awaited<ReturnType<typeof rewinds>>;
+const byHand = async (t: Rewinds, id: string) => {
+  await t.command({ kind: "restorePool", poolId: id, amount: 1 } as never);
+  await t.command({ kind: "spendPool", poolId: id, amount: 1 } as never);
+};
+
+test.each<[string, (t: Rewinds) => Promise<unknown>, number]>([
+  ["by hand, back to the same count", t => byHand(t, "slot:1"), 1],
+  ["by a correction of the maximum", t => t.command({ kind: "correctPool", poolId: "slot:1", amount: 2 } as never), 2],
+  ["by an ordinary cast", t => t.command({ kind: "cast", sourceId: "wizard", spellId: "shield", payment: slot } as never), 0],
+])("a rewind leaves alone a counter that changed since %s, says so, and its Redo does not charge it again", async (_how, change, remaining) => {
+  const t = await rewinds();
+  const [lin, orin] = await t.paid();
+  await t.send(damage(LIN, 6));
+  expect(await t.use(t.player)).toEqual({ success: true });
+  expect(await t.use(t.player, { key: "parry", payment: dice })).toEqual({ success: true });
+  await t.guard();
+  await change(t);
+  const after = await t.paid(), slots = (await t.lins())["slot:1"];
+  const board = async () => { const { entityStates, currentRound, currentTurn } = await t.stored(); return { entityStates, currentRound, currentTurn }; };
+  const played = await board();
+
+  const back = await t.reviewed("Damage 6");
+  expect(back.preview.kept).toEqual([{ entityId: t.lin, poolId: "slot:1" }]);
+  expect(t.left(back)).toEqual([[LIN, "Lin 1", SLOTS, remaining, remaining]]);
+  expect(t.resources(back)).toEqual(expect.arrayContaining([[LIN, "Lin 1", DICE, 3, 4], [ORIN, "Orin", "Focus", 2, 3]]));
+  expect(t.resources(back)).toHaveLength(2);
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect([await t.mark(LIN), await t.mark(ORIN)]).toEqual([false, false]);
+  expect((await t.stored()).entityStates.find(row => row.instanceId === LIN)!.currentHp).toBe(20);
+  const [linBack, orinBack] = await t.paid();
+  expect((await t.lins())["slot:1"]).toEqual(slots);
+  expect(linBack.spent.dice).toBe(lin.spent.dice);
+  expect(linBack.spentAt.dice).toBe(lin.spentAt.dice);
+  expect(orinBack).toEqual(orin);
+
+  const again = await t.reviewed("Cast Shield", "redo");
+  expect(t.left(again)).toEqual([[LIN, "Lin 1", SLOTS, remaining, remaining]]);
+  expect(await t.correct(t.table, again.preview)).toEqual({ success: true });
+  expect(await t.paid()).toEqual(after);
+  expect(await board()).toEqual(played);
+});
+
+test("a change between two uses of one counter keeps all of it, over a rewind, its Redo and another rewind, and the newest use then goes back alone", async () => {
   const t = await rewinds();
   expect(await t.use(t.player, { key: "parry", payment: dice })).toEqual({ success: true });
   await t.save(build => ({ features: build.features.map(row => ({ ...row, paragraphs: ["Reworded."] })) }));
-  await t.guard();
-  const open = await t.reviewed("Used Parry");
-  // The board does not move with a sheet, so this review looks as good as before.
-  await t.command({ kind: "restorePool", poolId: "dice", amount: 1 } as never);
-  await t.command({ kind: "spendPool", poolId: "dice", amount: 1 } as never);
-  const changed = await t.all();
-  expect(await t.correct(t.table, open.preview)).toMatchObject({ success: false });
-  expect(await t.group("Used Parry")).toEqual({ ok: false, reason: "resource" });
-  expect(await t.all()).toEqual(changed);
-
+  expect((await t.reviewed("Used Parry")).preview).not.toHaveProperty("kept"); // A saved sheet changes no counter.
+  await byHand(t, "dice");
+  const between = (await t.lins()).dice;
   // The newest use alone fits the counter as it is, and hides the change under it.
   expect(await t.use(t.player, { key: "riposte", payment: dice })).toEqual({ success: true });
-  const later = await t.all();
-  expect(await t.group("Used Parry")).toEqual({ ok: false, reason: "resource" });
-  const { preview: newest } = await t.reviewed("Used Riposte");
-  const { encounterId, runId, version } = newest;
-  const rows = (await t.entries(t.gm)).reverse();
-  const targets = rows.slice(rows.findIndex(row => row.operationId === open.preview.anchorOperationId))
-    .map(({ operationId }) => ({ operationId, expectedLastReversalId: null }));
-  expect(await t.correct(t.table, { encounterId, runId, version, kind: "rewind", anchorOperationId: open.preview.anchorOperationId, targets })).toMatchObject({ success: false });
-  expect(await t.all()).toEqual(later);
-  // What holds alone still goes back alone, and Orin's counter was never part of the conflict.
-  expect(await t.correct(t.table, newest)).toEqual({ success: true });
-  expect((await t.standing()).dice).toBe(3);
+  const after = await t.paid();
+  for (let round = 0; round < 2; round++) {
+    const back = await t.reviewed("Used Parry");
+    expect([t.left(back), t.resources(back)]).toEqual([[[LIN, "Lin 1", DICE, 2, 2]], []]);
+    expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+    expect([await t.paid(), await t.mark(LIN)]).toEqual([after, false]);
+    expect(await t.correct(t.table, (await t.reviewed("Used Parry", "redo")).preview)).toEqual({ success: true });
+    expect([await t.paid(), await t.mark(LIN)]).toEqual([after, true]);
+  }
+  expect(await t.press("Used Riposte", t.table, t.gm)).toEqual({ success: true });
+  expect((await t.lins()).dice).toEqual(between);
+  expect(await t.correction("Used Parry", t.gm)).toEqual({ ok: false, reason: "resource" });
+});
+
+test("a Redo leaves a kept counter alone even where it stands as the first use found it, and is refused whole by one that went back", async () => {
+  const t = await rewinds();
+  await t.command({ kind: "spendPool", poolId: "slot:1", amount: 1 } as never);
+  const first = await t.rawPlay();
+  expect(await t.use(t.player)).toEqual({ success: true });
+  expect(await t.use(t.player, { key: "parry", payment: dice })).toEqual({ success: true });
+  const charged = (await t.lins()).dice;
+  await byHand(t, "slot:1");
+  expect(await t.correct(t.table, (await t.reviewed("Cast Shield")).preview)).toEqual({ success: true });
+  // No command can bring count and stamp back, so they are written as they were.
+  await corePool.query(`UPDATE dnd5e.pc_sheets SET play = JSON_SET(play, '$.spent."slot:1"', ?, '$.spentAt."slot:1"', ?) WHERE entity_id = ?`,
+    [first.spent["slot:1"], first.spentAt!["slot:1"], t.lin]);
+  const before = (await t.lins())["slot:1"];
+  expect(before).toEqual([1, first.spentAt!["slot:1"]]);
+  const open = await t.reviewed("Cast Shield", "redo");
+  expect(t.left(open)).toEqual([[LIN, "Lin 1", SLOTS, 1, 1]]);
+  // A Redo that says nothing of it is not what the GM was shown.
+  const { kept, ...silent } = open.preview;
+  expect(kept).toHaveLength(1);
+  expect(await t.correct(t.table, silent)).toMatchObject({ success: false });
+  expect(await t.correct(t.table, open.preview)).toEqual({ success: true });
+  expect(await t.lins()).toMatchObject({ "slot:1": before, dice: charged });
+
+  expect(await t.correct(t.table, (await t.reviewed("Cast Shield")).preview)).toEqual({ success: true });
+  await t.command({ kind: "spendPool", poolId: "dice", amount: 1 } as never);
+  const spent = await t.all();
+  expect(await t.group("Cast Shield", "redo")).toEqual({ ok: false, reason: "resource" });
+  expect(await t.all()).toEqual(spent);
+});
+
+test("a counter that changes under an open rewind, either way, refuses it, changes nothing and is named by the next review", async () => {
+  const t = await rewinds();
+  const start = await t.paid();
+  expect(await t.use(t.player, { key: "gambit", payment: pool("focus") })).toEqual({ success: true });
+  await t.guard();
+  const without = (id: string) => t.save(build => ({ pools: build.pools.filter(row => row.id !== id),
+    features: build.features.map(row => ({ ...row, ...(row.poolIds && { poolIds: row.poolIds.filter(other => other !== id) }) })) }));
+  const { build: whole } = await t.sheet();
+  const refused = async (reviewed: HistoryPreview) => {
+    const before = await t.all();
+    expect(await t.correct(t.table, reviewed)).toMatchObject({ success: false });
+    expect(await t.all()).toEqual(before);
+  };
+
+  const plain = await t.reviewed("Used Gambit");
+  expect(plain.preview).not.toHaveProperty("kept");
+  await without("focus");
+  await refused(plain.preview);
+  // Gone from the sheet, it is named as it was paid. Its count is still stored.
+  const gone = await t.reviewed("Used Gambit");
+  expect(gone.preview.kept).toEqual([{ entityId: t.lin, poolId: "focus" }]);
+  expect([t.left(gone), t.resources(gone)]).toEqual([[[LIN, "Lin 1", "Focus", null, null]], [[ORIN, "Orin", "Focus", 2, 3]]]);
+  await refused({ ...gone.preview, kept: [...gone.preview.kept!, { entityId: t.orin, poolId: "focus" as PcPoolId }] });
+
+  await t.save(() => ({ pools: whole.pools, features: whole.features }));
+  await refused(gone.preview);
+  expect((await t.reviewed("Used Gambit")).preview).toEqual(plain.preview);
+  await byHand(t, "focus");
+  const changed = await t.reviewed("Used Gambit");
+  expect(t.left(changed)).toEqual([[LIN, "Lin 1", "Focus", 0, 0]]);
+  await refused(plain.preview);
+
+  // A failure after the other counters were written, then the reply is lost and the same request comes again.
+  const before = await t.all(), restore = vi.spyOn(PcEncounterAuthority.prototype, "restorePools");
+  vi.spyOn(actionModel, "append").mockRejectedValueOnce(new Error("The journal is full"));
+  expect(await t.correct(t.table, changed.preview)).toEqual({ success: false, error: "The journal is full" });
+  // Lin's sheet has nothing to write, so it is not written at all.
+  expect(restore.mock.calls.map(([, entityId]) => entityId)).toEqual([t.orin]);
+  expect(await t.all()).toEqual(before);
+  const request = encounterRequest([{ type: "history", values: changed.preview }], { encounterId: t.encounterId, baseVersion: changed.preview.version });
+  for (let sent = 0; sent < 2; sent++) expect(await emitWithAck(t.table.socket, "encounter:request", request)).toMatchObject({ success: true });
+  expect((await t.stored()).version).toBe(changed.preview.version + 1);
+  expect((await t.paid())[0]).toEqual({ spent: before[1].spent, spentAt: before[1].spentAt });
+  expect((await t.paid())[1]).toEqual(start[1]);
 });
 
 test("a Redo is refused whole once a counter was spent since, and stands after a different action", async () => {
@@ -482,10 +601,15 @@ test("a player cannot rewind, and reads after the GM's no count, counter ID or s
   expect(await t.correct(t.player, { ...own, kind: "rewind" })).toMatchObject({ success: false });
   expect(await t.all()).toEqual(before);
 
-  expect(await t.correct(t.table, whole)).toEqual({ success: true });
+  await byHand(t, "slot:1");
+  const { preview: keeping } = await t.reviewed("Cast Shield");
+  expect(keeping.kept).toHaveLength(1);
+  expect(await t.correct(t.player, keeping)).toMatchObject({ success: false });
+  expect(await t.correct(t.player, { ...own, kept: keeping.kept })).toMatchObject({ success: false });
+  expect(await t.correct(t.table, keeping)).toEqual({ success: true });
   await vi.waitFor(() => expect(t.player.operations.at(-1)!.version).toBe(whole.version + 1));
   for (const text of [await t.historyText(t.mira, { mine: 0 }), await t.historyText(t.sam, { undone: "show" }), JSON.stringify(t.player.operations)]) {
-    expect(text).not.toMatch(/slot:1|spentAt|sheetUse|poolId|"resource"|spell slots/);
+    expect(text).not.toMatch(/slot:1|spentAt|sheetUse|poolId|"kept|[rR]esource"|spell slots/);
   }
   // What the GM took back is not theirs to restore, also when it was their own use.
   expect(await t.correction("Cast Shield")).toMatchObject({ ok: false, reason: "unavailable" });

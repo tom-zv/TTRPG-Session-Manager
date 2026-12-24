@@ -350,6 +350,12 @@
 }
 
 /* ===== New note and Find ===== */
+.createNote {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: min(20rem, 80vw);
+}
+
 .newNoteForm {
   display: flex;
   flex-direction: column;
@@ -438,6 +444,17 @@
 .findError svg,
 .findPartial svg {
   flex-shrink: 0;
+}
+
+.referenceViews {
+  display: flex;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
+}
+
+.referenceReason {
+  align-self: flex-start;
+  margin-left: 1.3rem;
 }
 
 .findResults {
@@ -591,11 +608,13 @@
   background: var(--bg-secondary);
 }
 
-.paneSwitcher .panePill {
+.paneSwitcher .panePill,
+.referenceViews .panePill {
   border-radius: var(--radius-pill);
 }
 
-.paneSwitcher .panePill[aria-pressed="true"] {
+.paneSwitcher .panePill[aria-pressed="true"],
+.referenceViews .panePill[aria-pressed="true"] {
   background: var(--selected-bg);
   color: var(--accent-text);
 }

@@ -52,7 +52,7 @@ test("Play names current benefits while bound and sends both released revisions 
     },
   });
   const bound = renderSheet(<PlayVitals />, { sheet: reprojectSheet(pending, { context: boundNeris.context }) });
-  expect(screen.getByText(/Dwarf \+3, Tough \+6.*included: 3.*Pending: \+6 HP.*after the encounter/)).toBeVisible();
+  expect(screen.getByText(/Dwarf \+3, Tough \+6\. Pending: \+6 HP from benefits or Constitution\./)).toBeVisible();
   expect(screen.getByRole("button", { name: "Settle max HP" })).toBeDisabled();
   bound.unmount();
   const { recorder } = renderSheet(<PlayVitals />, {

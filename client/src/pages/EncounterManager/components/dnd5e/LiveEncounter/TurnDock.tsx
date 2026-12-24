@@ -290,11 +290,44 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
     </div>;
   return <>
     {toolbar ? createPortal(controls, toolbar) : controls}
-    {!controller.hasActiveSlot ? <span className={styles.turnLabel}><small>{controller.activeEntityName}</small></span> : <TurnLabel label={activeTurn?.extra ? "Current · Extra turn" : "Current turn"}
-      cue={activeMembers.some(mine) ? `Your turn${activeTurn?.extra ? " · Extra turn" : ""}` : undefined} members={activeMembers} locate={id => locate(id, activeTurn)} />}
+    {!controller.hasActiveSlot ? <span className={styles.turnLabel}><small>{controller.activeEntityName}</small></span>
+      : <TurnLabel {...currentHeading(controller)} members={activeMembers} locate={id => locate(id, activeTurn)} />}
     {controller.nextEntityName && <TurnLabel label={nextTurn?.extra ? "Up next · Extra turn" : "Up next"}
       cue={nextMembers.some(mine) ? `You're next${nextTurn?.extra ? " · Extra turn" : ""}` : undefined} members={nextMembers} locate={id => locate(id, nextTurn)} />}
   </>;
+}
+
+/** Who a turn label names. A board that shows nobody of a turn says only that. */
+function turnName(members: LiveEncounterController["activeMembers"]) {
+  const first = members[0];
+  if (!first) return "Hidden combatant";
+  return `${first.displayName ?? first.name}${members.length > 1 ? ` + ${members.length - 1}` : ""}`;
+}
+
+/** The heading of the Current label, with the words for a turn of this player's own. */
+function currentHeading({ activeMembers, activeTurn, sourceCombatants }: LiveEncounterController) {
+  const own = activeMembers.some(member => sourceCombatants.some(pc => pc.instanceId === member.instanceId));
+  return {
+    label: activeTurn?.extra ? "Current · Extra turn" : "Current turn",
+    cue: own ? `Your turn${activeTurn?.extra ? " · Extra turn" : ""}` : undefined,
+  };
+}
+
+/** Says a player's Current label once for each new turn, and nothing that label does not say. */
+export function TurnAnnouncement({ controller }: { controller: LiveEncounterController }) {
+  const { board, isPlayerBoard, isHistory, isBootstrapping, hasActiveSlot, activeMembers } = controller;
+  const turn = isPlayerBoard && !isHistory && !isBootstrapping && hasActiveSlot ? board?.roster.schedule.occurrence?.id : undefined;
+  const { label, cue } = currentHeading(controller);
+  const words = turn === undefined ? "" : `${cue ?? label} · ${turnName(activeMembers)}`;
+  const [said, setSaid] = useState<{ turn?: number; words: string; turns: readonly number[] }>({ words: "", turns: [] });
+  if (turn !== undefined && turn !== said.turn) {
+    // The turn the board opens on is not news, and one said before stays said.
+    const silent = said.turn === undefined || said.turns.includes(turn);
+    setSaid({ turn, words: silent ? "" : words, turns: [...said.turns, turn] });
+  } else if (said.words && said.words !== words) {
+    setSaid({ ...said, words: "" });
+  }
+  return <p role="status" aria-live="polite" className="visually-hidden">{said.words}</p>;
 }
 
 function TurnLabel({ label, members, locate, cue }: {
@@ -307,11 +340,10 @@ function TurnLabel({ label, members, locate, cue }: {
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   if (open && members.length < 2) setOpen(false);
-  if (!members.length) return <span className={styles.turnLabel}><small>{label}</small><b>Hidden combatant</b></span>;
+  const text = turnName(members);
+  if (!members.length) return <span className={styles.turnLabel}><small>{label}</small><b>{text}</b></span>;
   const first = members[0];
-  const name = first.displayName ?? first.name;
   const shared = members.length > 1;
-  const text = `${name}${shared ? ` + ${members.length - 1}` : ""}`;
   return <>
     <button type="button" ref={anchor}
       aria-label={`${cue ?? label} · ${text}${shared ? " · Show members" : " · Find in roster"}`} data-own={cue ? true : undefined} className={styles.turnLabel}

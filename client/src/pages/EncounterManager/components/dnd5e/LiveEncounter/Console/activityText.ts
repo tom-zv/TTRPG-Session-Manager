@@ -137,8 +137,8 @@ export function settledText(outcomes: readonly HistoryOutcome[]): string | undef
     `${[name, effectOf(row)].filter(Boolean).join(" · ")} ${String(after)}`).join(", ")}.` : undefined;
 }
 
-/** One line of a review. `players` marks something they would newly see. */
-export function outcomeLine({ kind, name, subject, source, turn, effect, save, before, after }: HistoryOutcome): { label: string; value: string; players?: true } {
+/** One line of a review of that kind. `players` marks something they would newly see. */
+export function outcomeLine({ kind, name, subject, source, turn, effect, save, before, after }: HistoryOutcome, reversal?: HistoryPreview["kind"]): { label: string; value: string; players?: true } {
   const change = (was: string, is: string) => was === is ? "Changes" : `${was} → ${is}`;
   const words = (map: Record<string, string>) => change(map[String(before)] ?? String(before), map[String(after)] ?? String(after));
   const plain = (nothing: string) => change(before === null ? nothing : String(before), after === null ? nothing : String(after));
@@ -154,6 +154,8 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
     case "deathSaves": return { label: `${name} · Death saves`, value: change(saves(before), saves(after)) };
     case "reaction": return { label: `${name} · Reaction`, value: before === after ? `Stays ${after ? "used" : "ready"}` : words({ true: "Used", false: "Ready" }) };
     case "resource": return { label: about, value: `${String(before)} → ${String(after)} remaining` };
+    case "keptResource": return { label: about, value: [before === null ? "No longer on the sheet." : `Stays at ${String(before)} remaining.`,
+      reversal === "redo" ? "Never given back, so not taken again." : before === null ? "Not given back." : "Changed since."].join(" ") };
     case "concentration": return { label: `${name} · Concentration`, value: state("Restored", "Ends") };
     case "effect": return { label: about, value: typeof before === "string" ? words({ active: "Active", ended: "Ended" }) : state("Restored", "Removed") };
     case "turnCheck": {
@@ -190,7 +192,7 @@ export function refusalText(refusal: HistoryRefusal, blocker: HistorySummary | u
     case "handoff": return "Cannot cross a character sheet handoff.";
     case "boundary": return "This change cannot be reversed.";
     case "reminder": return "A reminder’s time has passed since. Set it again in Schedule, or press Next Turn.";
-    case "resource": return kind === "rewind" ? "A resource used here has changed since. Nothing was rewound."
+    case "resource": return kind === "rewind" ? "A resource used here has changed since. Nothing was rewound. Review it again."
       : kind === "redo" ? "A resource used here has changed since. Adjust it on Play." : "This resource changed since. Adjust it on Play.";
     case "stale": case "mismatch": return "The board changed since. Look at the latest activity.";
     default: return "Correction unavailable.";

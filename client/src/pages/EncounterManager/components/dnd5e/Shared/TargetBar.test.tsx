@@ -5,6 +5,7 @@ import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -452,7 +453,7 @@ test("End closes live actions and keeps inspection, statistics and explicit rese
   expect(button("Stats & Log")).toBeEnabled();
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "Reset to setup…" }));
-  await screen.findByText(/Remove this fight from Past fights/);
+  await screen.findByText(/It disappears from Past fights/);
   expect(button("Reset to setup")).toBeEnabled();
   expect(requests()).toHaveLength(0);
 });
@@ -1090,12 +1091,13 @@ test("Cancel keeps a damage draft, and a changed End review needs a fresh choice
   const open = async () => {
     await user.click(button("Encounter"));
     await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-    const dialog = within(screen.getByRole("dialog", { name: /End combat · Ford/ }));
-    await dialog.findByText(/Players keep this final board/);
-    expect(dialog.getByText(/Live Undo/)).toBeVisible();
-    await user.click(dialog.getByText(/1 PC sheet/));
+    const dialog = within(screen.getByRole("dialog", { name: "End Ford?" }));
+    await dialog.findByText(/Players keep this board, read-only/);
+    expect(dialog.getByText(/Undo, redo and rewind stop here/)).toBeVisible();
+    expect(dialog.getByText("Save final vitals to 1 PC sheet")).toBeVisible();
     expect(dialog.getByText("Mira")).toBeVisible();
-    expect(dialog.getByText(/Save · 16\/24 HP · 2 temp/)).toBeVisible();
+    expect(dialog.getByText(/16 \/ 24 HP · 2 temporary HP/)).toBeVisible();
+    expect(dialog.getByText(/Sheet now · 7 \/ 24 HP/)).toBeVisible();
   };
   await open();
   await user.keyboard("{Escape}");
@@ -1105,9 +1107,9 @@ test("Cancel keeps a damage draft, and a changed End review needs a fresh choice
   hp = 11;
   socket().autoAck("encounter:request", () => ({ success: false, error: "Review changed" }));
   await user.click(button("End combat"));
-  expect(await screen.findByText(/Consequences changed/)).toBeVisible();
-  await user.click(screen.getByText(/1 PC sheet/));
-  expect(screen.getByText(/Save · 11\/24 HP/)).toBeVisible();
+  expect(await screen.findByText("The details changed during review. Check them before you end Ford.")).toBeVisible();
+  expect(button("Cancel")).toHaveFocus();
+  expect(screen.getByText(/11 \/ 24 HP/)).toBeVisible();
   expect(requests()).toHaveLength(1);
   expect(request()).toMatchObject({ requestedEvents: [{ type: "endCombat", values: { review: "16" } }] });
   socket().autoAck("encounter:request", () => ({ success: true }));
@@ -1130,8 +1132,11 @@ test("a lost Reset reply rejoins without resending the command", async () => {
   })));
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "Reset to setup…" }));
-  expect(await screen.findByText("Tower")).toBeVisible();
-  expect(screen.getByText(/saved GM notes/)).toBeVisible();
+  expect(await screen.findByText("Players stay on Tower.")).toBeVisible();
+  expect(screen.getByText("Keep the current roster, settings and GM notes")).toBeVisible();
+  // The older fight holds no sheet, so there is none to compare.
+  expect(screen.getByText("PC sheets stay unchanged.")).toBeVisible();
+  expect(screen.queryByText(/Sheet now|Live now/)).toBeNull();
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({
     emit: (event, ...args) => {
       const reply = args.pop() as (error: Error) => void;
@@ -1156,7 +1161,7 @@ test("1617 · an End that got no reply keeps a route to Activity after its dialo
   })));
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-  await screen.findByText(/Players keep this final board/);
+  await screen.findByText(/Players keep this board, read-only/);
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({
     emit: (event, ...args) => {
       const reply = args.pop() as (error: Error) => void;
@@ -1189,7 +1194,7 @@ test("P09-R1 · an End with no reply does not claim the board was read until it 
   })));
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-  await screen.findByText(/Players keep this final board/);
+  await screen.findByText(/Players keep this board, read-only/);
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({
     emit: (event, ...args) => {
       const reply = args.pop() as (error: Error) => void;
@@ -1219,7 +1224,7 @@ test("P09-R1 · Dismiss cannot clear an End's reread obligation: it is hidden wh
   })));
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-  await screen.findByText(/Players keep this final board/);
+  await screen.findByText(/Players keep this board, read-only/);
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({
     emit: (event, ...args) => {
       const reply = args.pop() as (error: Error) => void;
@@ -1239,8 +1244,8 @@ test("P09-R1 · Dismiss cannot clear an End's reread obligation: it is hidden wh
   // Reopening End after the cancel: the HTTP preview works, yet confirmation stays locked.
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-  const dialog = await screen.findByRole("dialog", { name: /End combat/ });
-  await within(dialog).findByText(/Players keep this final board/);
+  const dialog = await screen.findByRole("dialog", { name: "End Ford?" });
+  await within(dialog).findByText(/Players keep this board, read-only/);
   expect(within(dialog).getByRole("button", { name: "End combat" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(requests()).toHaveLength(1);
@@ -1262,7 +1267,7 @@ test("1617 · a changed version after an End without a reply keeps its question 
   })));
   await user.click(button("Encounter"));
   await user.click(screen.getByRole("menuitem", { name: "End combat…" }));
-  await screen.findByText(/Players keep this final board/);
+  await screen.findByText(/Players keep this board, read-only/);
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({
     emit: (event, ...args) => {
       const reply = args.pop() as (error: Error) => void;
@@ -1274,11 +1279,137 @@ test("1617 · a changed version after an End without a reply keeps its question 
   // Another GM edit landed meanwhile, so the read after the lost reply carries a newer version.
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...structuredClone(snapshot), version: snapshot.version + 1 } }));
   await user.click(button("End combat"));
-  const dialog = await screen.findByRole("dialog", { name: /End combat/ });
+  const dialog = await screen.findByRole("dialog", { name: "End Ford?" });
   await within(dialog).findByText(/No reply/);
   expect(within(dialog).getByText("Checking the current run…")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "End combat" })).toBeDisabled();
   expect(requests()).toHaveLength(1);
+});
+
+type Answer = Partial<LifecycleReview> & Pick<LifecycleReview, "action" | "review">;
+/** The review as the server gives it at that moment, and how often it was asked. */
+function reviews(answer: () => Answer) {
+  const asked = vi.fn();
+  server.use(http.get("/api/dnd5e/encounters/7/lifecycle", () => {
+    asked();
+    return json({ encounterId: 7, campaignId: 1, name: "Ford", phase: "running", runId: fightId,
+      selected: { id: 7, name: "Ford" }, sheets: [], ...answer() });
+  }));
+  return asked;
+}
+const ask = async (user: Awaited<ReturnType<typeof board>>, item: "End combat…" | "Reset to setup…") => {
+  await user.click(button("Encounter"));
+  await user.click(screen.getByRole("menuitem", { name: item }));
+  return within(await screen.findByRole("dialog"));
+};
+/** The next request reaches the server, but its reply never comes back. */
+const loseReply = () => vi.spyOn(socket(), "timeout").mockReturnValueOnce({
+  emit: (event, ...args) => {
+    const reply = args.pop() as (error: Error) => void;
+    const result = socket().emit(event, ...args);
+    reply(new Error("operation has timed out"));
+    return result;
+  },
+});
+
+test("a player's hit, another tab's edit and a turn behind an open End leave the draft alone, and End drops it", async () => {
+  let version = 1;
+  const asked = reviews(() => ({ action: "endCombat", review: `v${version}` }));
+  const user = await board();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Damage"));
+  await user.keyboard("4");
+  const dialog = await ask(user, "End combat…");
+  await dialog.findByText(/Players keep this board/);
+  expect(dialog.getByText("Round 1 · End combat")).toBeVisible();
+  deliver(1, { type: "damage", values: { targetId: 0, amount: 3 } });
+  deliver(2, { type: "setTempHp", values: { targetId: 4, tempHp: 5 } });
+  deliver(3, { type: "nextTurn", values: {} });
+  version = 2;
+  // The answer still carries what was read, so the server can refuse it. Nothing newer is taken over unseen.
+  expect(asked).toHaveBeenCalledOnce();
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Consequences changed. Review them again." }));
+  await user.click(button("End combat"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "endCombat", values: { review: "v1" } }] });
+  await dialog.findByText(/details changed during review/);
+  await user.click(button("Cancel"));
+  expect(amount()).toHaveValue("4");
+  expect(requests()).toHaveLength(1);
+
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  const again = await ask(user, "End combat…");
+  await again.findByText(/Players keep this board/);
+  expect(again.queryByRole("alert")).toBeNull();
+  await user.click(button("End combat"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "endCombat", values: { review: "v2" } }] });
+  deliver(4, { type: "endCombat", values: {} });
+  await screen.findByText(/Final board locked/);
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  expect(requests()).toHaveLength(2);
+});
+
+test("a Reset that got no reply says so, reads the board and the details again and is not sent twice", async () => {
+  const asked = reviews(() => ({ action: "resetEncounter", review: "reset" }));
+  const user = await board();
+  const dialog = await ask(user, "Reset to setup…");
+  await dialog.findByText("Players will wait for the next combat.");
+  expect(dialog.getByText(`${campaign.name} · Running`)).toBeVisible();
+  loseReply();
+  const joins = socket().emitsOf("encounter:join").length;
+  await user.click(button("Reset to setup"));
+  expect(await dialog.findByText("No reply. Check the latest details before trying again.")).toBeVisible();
+  expect(dialog.queryByText(/No changes were applied/)).toBeNull();
+  expect(button("Cancel")).toHaveFocus();
+  expect(asked).toHaveBeenCalledTimes(2);
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
+  expect(requests()).toHaveLength(1);
+});
+
+test("a refusal with the same details says that nothing was applied, not that something changed", async () => {
+  reviews(() => ({ action: "endCombat", review: "same" }));
+  const user = await board();
+  const dialog = await ask(user, "End combat…");
+  await dialog.findByText(/Players keep this board/);
+  socket().autoAck("encounter:request", () => ({ success: false, error: "History unavailable" }));
+  await user.click(button("End combat"));
+  expect(await dialog.findByText("Couldn’t end Ford. Combat is still running. No changes were applied.")).toBeVisible();
+  expect(dialog.queryByText(/changed during review/)).toBeNull();
+});
+
+test("a slow review cannot be confirmed, and a failed one is read again without sending anything", async () => {
+  const slow = Promise.withResolvers<void>();
+  let fail = true;
+  server.use(http.get("/api/dnd5e/encounters/7/lifecycle", async () => {
+    if (fail) {
+      await slow.promise;
+      return apiError(500, "The review is unavailable.");
+    }
+    return json({ encounterId: 7, campaignId: 1, name: "Ford", action: "endCombat", phase: "running", runId: fightId,
+      selected: { id: 7, name: "Ford" }, sheets: [], review: "end" });
+  }));
+  const user = await board();
+  const dialog = await ask(user, "End combat…");
+  expect(dialog.getByRole("heading", { name: "End Ford?" })).toBeVisible();
+  expect(dialog.getByRole("status")).toHaveTextContent("Checking consequences…");
+  expect(button("End combat")).toBeDisabled();
+  slow.resolve();
+  expect(await dialog.findByRole("alert")).toHaveTextContent("The review is unavailable.");
+  expect(screen.queryByRole("button", { name: "End combat" })).toBeNull();
+  fail = false;
+  await user.click(button("Check again"));
+  expect(button("Cancel")).toHaveFocus();
+  await dialog.findByText("Ending this fight won’t change PC sheets.");
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(button("End combat")).toBeEnabled();
+  expect(requests()).toHaveLength(0);
+});
+
+test("a review of another run cannot be confirmed from the board of the old one", async () => {
+  reviews(() => ({ action: "endCombat", review: "end", runId: "another-run" }));
+  const user = await board();
+  const dialog = await ask(user, "End combat…");
+  expect(await dialog.findByText("The board has changed. Reopen it to review this fight.")).toBeVisible();
+  expect(button("End combat")).toBeDisabled();
 });
 
 /** The fight with other HP for some of its members. */

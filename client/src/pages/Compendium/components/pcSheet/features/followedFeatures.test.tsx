@@ -121,6 +121,7 @@ test("answering with a copy held from before links it and its follower, and adds
 });
 
 // Adept of the Red Robes casts with the ability of Initiate of High Sorcery.
+const ABILITY_LABELS: Record<string, string> = { wis: "Wisdom", int: "Intelligence", cha: "Charisma" };
 const mental = [{ value: "wis", label: "Wisdom" }, { value: "int", label: "Intelligence" }];
 const caster = (id: number, name: string, key: string, spell: string, patch: Partial<PcCatalogOptionDetail> = {}) => option(id, name, undefined, { kind: "feat",
   metadata: { spellGroups: [{ id: "own", label: "Own", abilityChoiceKey: key }], spellSuggestions: [{ name: spell, source: "PHB", mode: "innate", spellGrant: { groupId: "own" } }] },
@@ -134,7 +135,7 @@ function casting(...feats: [PcCatalogOptionDetail, string][]) {
   const read = new Map([...options, ...feats.map(([feat]) => [feat.id, feat] as const)]);
   const holding: PcBuild = { ...base, features: feats.map(([feat]) => ({ id: `f${feat.id}` as PcFeatureId, name: feat.name, category: "feat" as const, source: { name: feat.name, catalogId: feat.id }, choices: [], paragraphs: [] })) };
   const choices = Object.fromEntries(feats.map(([feat, ability]) => [`${feat.id}@f${feat.id}`,
-    { [feat.choices[0].key]: { picks: [{ key: ability, label: mental.find(entry => entry.value === ability)!.label }], dirty: true } }]));
+    { [feat.choices[0].key]: { picks: [{ key: ability, label: ABILITY_LABELS[ability] }], dirty: true } }]));
   const { requests } = previewAcquire({ build: holding, entity: emptyCaster.entity }, feats.map(([feat]) => ({ optionId: feat.id, featureId: `f${feat.id}` as PcFeatureId })),
     { ticks: {}, choices }, { options: read, failed: new Set() });
   return { read, build: acquireAsServer(holding, emptyCaster.entity, requests, read) };
@@ -156,4 +157,40 @@ test("a follower keeps its ability while another feat it can follow still gives 
   const both = { ...robes, references: [...robes.references, { relation: "mention" as const, option: sorcery2 }] };
   const two = casting([sorcery, "wis"], [sorcery2, "wis"], [both, "wis"]);
   expect((await edit(two.build, sorcery.name, /^Intelligence/, two.read)).acquire?.map(request => request.optionId)).toEqual([sorcery.id]);
+});
+
+// Two feats the Robes can follow cast with Wisdom and Charisma. The first goes from Wisdom to Intelligence.
+test("a follower whose ability is none of the several it can follow asks in the same edit, which waits for the answer", async () => {
+  const wide = (feat: PcCatalogOptionDetail) => ({ ...feat, choices: feat.choices.map(choice => ({ ...choice, values: [...mental, { value: "cha", label: "Charisma" }] }) as typeof choice) });
+  const [first, second, follower] = [wide(sorcery), wide(sorcery2), wide({ ...robes, references: [...robes.references, { relation: "mention" as const, option: sorcery2 }] })];
+  const { read, build } = casting([first, "wis"], [second, "cha"], [follower, "wis"]);
+  const user = userEvent.setup();
+  function Controls() {
+    const { sheet } = usePcSheetAdapter();
+    const { choices, panel } = useFeatureEditing(sheet.build.features.find(feature => feature.name === first.name)!, () => {});
+    return <>{choices}{panel}</>;
+  }
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ gm: true, options: [...read.values()] }).adapter}><Controls /></PcCatalogAdapterContext.Provider>,
+    { sheet: reprojectSheet(emptyCaster, { build }), saveBuild: (change, current) =>
+      saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], read, current.build) }) },
+  );
+  await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+  const form = within(screen.getByRole("form", { name: `Edit choices for ${first.name}` }));
+  const question = () => form.queryByRole("group", { name: `${follower.name} follows this change` });
+  // Wisdom is still the first one's, so nothing is asked before the edit.
+  expect(question()).not.toBeInTheDocument();
+  await user.click(form.getByRole("button", { name: /^Intelligence/ }));
+  const asked = within(question()!);
+  expect(asked.getByRole("button", { name: /^Wisdom/, pressed: false })).toHaveAttribute("aria-disabled", "true");
+  expect([/^Intelligence/, /^Charisma/].map(name => asked.getByRole("button", { name, pressed: false }))).toHaveLength(2);
+
+  await user.click(form.getByRole("button", { name: "Save choices" }));
+  expect(recorder.saves).toHaveLength(0);
+  expect(asked.getByText("Choose an ability.")).toBeVisible();
+  await user.click(asked.getByRole("button", { name: /^Charisma/ }));
+  await user.click(form.getByRole("button", { name: "Save choices" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0].acquire?.map(({ optionId, selections }) => [optionId, selections?.map(answer => [answer.key, answer.selections[0].key])]))
+    .toEqual([[first.id, [["spellcasting-ability", "int"]]], [follower.id, [["initiate-ability", "cha"]]]]);
 });

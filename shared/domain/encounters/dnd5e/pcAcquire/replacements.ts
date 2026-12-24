@@ -1,8 +1,9 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { inSelected, isCastingAbilityChoice, isLinkedChoice, isPcPrintedPairChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcDisplacedPools } from "./branches.js";
 import { ownSource, pcChoiceBranch } from "./casting.js";
 import { isPcBuildOriginRef, markOf, ownerFeature, pcAnswersPick, pcHeldAhead, pcHeldCopy, replaceWhere, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
+import { pcWithFeatHeirs } from "./sharedFeats.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
@@ -166,9 +167,9 @@ export function pcGivenUpCopies(build: PcBuild, owner: PcOriginRef, answers: rea
  */
 export function pcWithoutDisplacedBranches(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>,
-  { answers = [], options, decrease, full = false, accepted }: {
+  { answers = [], options, decrease, full = false, accepted, states }: {
     answers?: readonly PcFeatureChoice[]; options?: ReadonlyMap<number, PcCatalogOptionDetail>; decrease?: PcScoreDecrease; full?: boolean;
-    accepted?: ReadonlyMap<string, ReadonlySet<number>>;
+    accepted?: ReadonlyMap<string, ReadonlySet<number>>; states?: PcSheet["catalogStates"];
   } = {},
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const origin = pcOriginAt(state.build, owner);
@@ -197,7 +198,7 @@ export function pcWithoutDisplacedBranches(
       ...resting.map(pool => pcRestingMark(pcResourceGrant(pool.resourceKey!), pool.id))])] }));
   }
   const { entity } = state;
-  const left = pcWithoutPickedFeatures({ build, entity }, features, options, decrease);
+  const left = pcWithoutPickedFeatures({ build, entity }, features, options, decrease, states);
   return pcReconcileTraits(state.build, { ...left, build: pcWithRestingPools(state.build, left.build, owner) });
 }
 
@@ -217,13 +218,17 @@ function pcWithRestingPools(before: PcBuild, after: PcBuild, owner: PcOriginRef)
 /**
  * `state` without these features, held for a pick that is gone, by the normal removal rules (design §1): one the player
  * wrote or changed stays as their own (`pcKeepsOwnText`), any other goes with what only it owned and the features held for
- * its own picks, and each gives back the points it applied and the speed it gave.
+ * its own picks, and each gives back the points it applied and the speed it gave. A feat another owner gives too stays as
+ * that one's (`pcWithFeatHeirs`), as far as `options` hold what it reads (`pcHeirOptionIds`). One an
+ * owner hidden from the viewer may give stays in a preview (`states`, `PcSheet.catalogStates`).
  */
 export function pcWithoutPickedFeatures(
   state: { build: PcBuild; entity: PcAcquireEntity }, features: readonly PcFeature[], options?: ReadonlyMap<number, PcCatalogOptionDetail>, decrease?: PcScoreDecrease,
+  states?: PcSheet["catalogStates"],
 ): { build: PcBuild; entity: PcAcquireEntity } {
-  let { build, entity } = state;
-  for (const feature of features) {
+  const shared = pcWithFeatHeirs(state.build, features, options ?? new Map(), { states });
+  let { build, entity } = { ...state, build: shared.build };
+  for (const feature of shared.going) {
     if (!build.features.some(entry => entry.id === feature.id)) continue;
     if (pcKeepsOwnText(feature)) {
       build = pcWithoutPickLink(build, new Set([feature.id]));

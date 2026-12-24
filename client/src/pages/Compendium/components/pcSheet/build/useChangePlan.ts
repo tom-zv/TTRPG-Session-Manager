@@ -47,6 +47,23 @@ export function removalNotes(rows: readonly PcChangeRemoval[], build: PcBuild): 
   return rows.map(row => rows.some(other => other !== row && other.label === row.label) ? note(row) : undefined);
 }
 
+/**
+ * `build` without the feats only the save can settle (`pending`), so the new option asks for its own copy of one: should the
+ * save take the old one, the request still brings it. Should it stay, the save finds it held.
+ */
+const withoutChecked = (build: PcBuild, pending: readonly PcChangeRemoval[] = []): PcBuild => build.features
+  .filter(feature => feature.category === "feat" && feature.source.catalogId !== undefined && pending.some(row => row.what === "feature" && row.id === feature.id))
+  .reduce((next, feature) => withoutFeature(next, feature.id), build);
+
+/** `plan` without the rows of such feats that the new option gives anyway. */
+function withoutTakenAgain<T extends PcChangePlan & { pending: PcChangeRemoval[] }>(plan: T, after: PcBuild): T {
+  const pending = plan.pending.filter(({ what, id }) => {
+    const catalogId = what === "feature" ? plan.build.features.find(feature => feature.id === id)?.source.catalogId : undefined;
+    return catalogId === undefined || !after.features.some(feature => feature.source.catalogId === catalogId);
+  });
+  return pending.length === plan.pending.length ? plan : { ...plan, pending };
+}
+
 /** Keep only the intended replacement in state. A new sheet (including a 409) always gets a new plan and revision. */
 export function useChangePlan(change: PcChange | undefined, answers: AcquireAnswers = NO_ANSWERS) {
   const { sheet, context } = usePcSheetAdapter();
@@ -65,7 +82,7 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   // What a moved level gave another id is held already: the preview compares it with itself, as the save does.
   const stored = useMemo(() => planned ? pcWithMovedOutsidePicks(sheet.build, planned.build) : sheet.build, [planned, sheet.build]);
   const base = {
-    build: released.build, entity: { ...sheet.entity, ...planned?.entity, abilityScores: released.scores },
+    build: useMemo(() => withoutChecked(released.build, planned?.pending), [released.build, planned]), entity: { ...sheet.entity, ...planned?.entity, abilityScores: released.scores },
     stored, previous: change?.kind === "class" ? stored : undefined,
     // The change preview draws no package question, so a substitute grant stays open for the stop that does.
     defaults: false,
@@ -88,7 +105,7 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   // Its own hit points decide, before Constitution: an increase taken with it cannot stand in for a roll it erases (B-R9).
   // The records tell: what a counted roll below lost since can outweigh the roll that goes.
   const lowers = plan !== undefined && sheet.build.levels?.some(record => record.hp && !plan.build.levels?.find(next => next.level === record.level)?.hp) === true;
-  const vitals = levels ? { ...saved.vitals, held: false } : saved.vitals;
+  const { vitals } = saved;
   const refusal = plan?.keeps.find(row => row.what === "level")?.label;
   const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
   const problem = refusal ?? (undo && change.fromLevel !== sheet.build.levels?.at(-1)?.level ? "The last level changed. Cancel and choose again."
@@ -109,7 +126,7 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
     if (decoded.ok) save = vitals.confirm(decoded.value);
     else error = decoded.issues.map(issue => issue.message).join(" ");
   }
-  const shown = useMemo(() => plan && !loading ? pcWithHiddenTableRows(sheet.build, plan, acquiredBuild) : plan, [sheet, plan, loading, acquiredBuild]);
+  const shown = useMemo(() => plan && !loading ? pcWithHiddenTableRows(sheet.build, withoutTakenAgain(plan, acquiredBuild), acquiredBuild) : plan, [sheet, plan, loading, acquiredBuild]);
   return { plan: shown, preview, vitals, loading, save, error, refresh };
 }
 

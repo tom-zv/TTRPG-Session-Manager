@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcSheet, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogParagraphs, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithFeatHeirs } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -137,10 +138,19 @@ export function replaceFeature(build: PcBuild, id: PcFeatureId, update: (feature
 /**
  * Removes a feature with what only it owns: the spell sources it grants (and attacks that cast them),
  * manual pools nothing else refers to, and the features held for its picks. An attack linked to it stays, as an attack of its own.
+ * With `options` (`pcHeirOptionIds`), a feat held for its picks that another owner gives too stays as that one's, and one that an
+ * owner hidden from the player may give stays for the save to settle (`states`, `PcSheet.catalogStates`).
  */
-export function removeFeature(build: PcBuild, id: PcFeatureId): PcBuild {
-  const next = withoutFeature(build, id);
-  return next === build ? build : relinkFeaturePreferences(next, new Set([id, ...pcPickedFrom(build, id).gone.map(feature => feature.id)]));
+export function removeFeature(build: PcBuild, id: PcFeatureId, options?: ReadonlyMap<number, PcCatalogOptionDetail>, states?: PcSheet["catalogStates"]): PcBuild {
+  const next = withoutFeature(build, id, options, states);
+  return next === build ? build : relinkFeaturePreferences(next, new Set([id, ...pcPickedFrom(build, id).gone.map(feature => feature.id)]
+    .filter(gone => !next.features.some(feature => feature.id === gone))));
+}
+
+/** Removes a feature whose owner gave it up, unless another owner gives it too: then it is that one's. */
+export function releaseFeature(build: PcBuild, id: PcFeatureId, options: ReadonlyMap<number, PcCatalogOptionDetail>, states?: PcSheet["catalogStates"]): PcBuild {
+  const shared = pcWithFeatHeirs(build, build.features.filter(feature => feature.id === id), options, { states });
+  return shared.going.length ? removeFeature(shared.build, id, options, states) : shared.build;
 }
 
 const toWriteIssues = (issues: { field: string; message: string }[]): WriteIssue[] =>

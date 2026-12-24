@@ -607,6 +607,30 @@ test("A buried copy and one that left keep the disguise they last had, also when
   }
 });
 
+test("A disguised copy under its automatic name counts with its creature in campaign totals, also buried or gone", async () => {
+  const { id, gm, player, act, mimic, chest, known, hitBy, end, encounterStats, campaignStats } = await disguisedBoard();
+  const expectedVersion = (await snapshots.getSnapshot(id))!.version;
+  await act({ type: "roster", values: { expectedVersion, command: { type: "add", templateId: mimic, quantity: 2, disguised: true } } });
+  const [buried, gone] = (await snapshots.getSnapshot(id))!.entityStates.slice(-2).map(row => row.instanceId);
+  await act(start);
+  for (const [instanceId, amount] of [[known, 1], [chest, 2], [buried, 3], [gone, 4]]) await hitBy(instanceId, amount);
+  await act({ type: "moveToGrave", values: { targetId: buried } });
+  await act(removeEntity(gone));
+  await end();
+  for (const reader of [player, gm]) {
+    expect((await campaignStats(reader.token)).combatants.filter(row => row.side === "enemy"))
+      .toMatchObject([{ entityId: mimic, damageDealt: 10, encountersParticipated: 1 }]);
+  }
+  expect((await encounterStats(player.token)).combatants.filter(row => row.side === "enemy")
+    .map(({ instanceId, entityId, damageDealt }) => [instanceId, entityId, damageDealt]))
+    .toEqual([[known, mimic, 1], [chest, mimic, 2], [buried, mimic, 3], [gone, mimic, 4]]);
+
+  // Without a name left for the one that is gone, nothing says whose copy it was.
+  await corePool.execute("UPDATE dnd5e.encounter_actions SET payload = JSON_SET(payload, '$.participants', JSON_ARRAY()) WHERE encounter_id = ?", [id]);
+  expect((await campaignStats(player.token)).combatants.filter(row => row.side === "enemy"))
+    .toMatchObject([{ entityId: mimic, damageDealt: 6 }, { name: "Unknown combatant", entityId: null, role: null, damageDealt: 4 }]);
+});
+
 test("End keeps the names, disguise and role players knew, so the past board survives a rename and a change to a PC", async () => {
   const { id, player, act, mimic, chest, known, identity, end, encounterStats, hitBy } = await disguisedBoard();
   await identity({ name: "Chest" });

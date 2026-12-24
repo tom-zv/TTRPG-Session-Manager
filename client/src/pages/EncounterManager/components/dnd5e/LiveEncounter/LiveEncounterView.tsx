@@ -14,7 +14,7 @@ import { usePartyAdditions } from "../Shared/Prep/usePartyAdditions.js";
 import { PrepRename } from "../Shared/Prep/PrepRename.js";
 import { Reserves } from "./Console/Reserves.js";
 import { InspectorReferences } from "./InspectorReferences.js";
-import { TurnDock } from "./TurnDock.js";
+import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
 import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
 import { Pending } from "./Console/Pending.js";
@@ -535,6 +535,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
 
         {/* Kept mounted so screen readers pick up each change; the grave itself is the visual cue. */}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
+        <TurnAnnouncement controller={controller} />
 
         {/* A deleted encounter has no board left to show or to wait for. */}
         {controller.unavailable ? (

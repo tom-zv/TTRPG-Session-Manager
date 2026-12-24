@@ -12,7 +12,7 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
-import { acquireItemId, isCastingAbilityChoice, NO_ANSWERS, type AcquireAnswers, type AcquireItem, type AcquireNode } from "./acquireDraft.js";
+import { acquireItemId, isCastingAbilityChoice, NO_ANSWERS, type AcquireAnswers, type AcquireItem, type AcquireNode, type SlotTableView } from "./acquireDraft.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { useAcquirePreview } from "./useAcquirePreview.js";
 
@@ -71,17 +71,24 @@ export type HeldChoices = {
   definitions: PcCatalogChoice[];
   node: AcquireNode | undefined;
   drafts: ChoiceDrafts;
-  setDrafts: (drafts: ChoiceDrafts) => void;
+  /** `node`: the held feature whose follower's question is answered (`followers`), instead of the feature's own. */
+  setDrafts: (drafts: ChoiceDrafts, node?: AcquireNode) => void;
+  /** The features that follow this one and must choose anew after the change (`AcquireNode.follows`). */
+  followers: AcquireNode[];
+  /** What the change does to a list that follows another feat (`AcquirePreview.tables`). */
+  tables: SlotTableView[];
   /** An answer was changed. */
   dirty: boolean;
   /** The Compendium is still being read. */
   blocked: boolean;
   /**
    * The answers the feature keeps and the acquire requests that make their grants: the active alternative's full answer,
-   * earlier partial picks included, and none of an alternative left behind. `errors` are found before anything is sent.
+   * earlier partial picks included, and none of an alternative left behind. `errors` are found before anything is sent, a follower's under `followerError`.
    */
   commit: (canAuthor?: boolean) => { choices: PcFeatureChoice[]; requests: PcAcquireRequest[]; errors: Record<string, string> };
 };
+
+export const followerError = (node: AcquireNode, choice: PcCatalogChoice) => `${node.id}|${choice.key}`;
 
 /**
  * The questions of one held feature as the shared acquisition flow asks them (design §§1, 4), for Edit choices and the
@@ -102,14 +109,15 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
   const base = useMemo(() => ({ build: sheet.build, entity: sheet.entity, previous: sheet.build }), [sheet.build, sheet.entity]);
   const { preview } = useAcquirePreview(catalog, base, item, answers);
   const node = preview.nodes.find(entry => entry.depth === 0 && entry.id === (item[0] && acquireItemId(item[0])));
+  const followers = legacy ? [] : preview.nodes.filter(entry => entry.follows);
   const rawDefinitions = useMemo(() => option && legacy ? eligibleChoices(option.choices, sheet.build, feature) : [], [option, legacy, sheet.build, feature]);
   const definitions = legacy ? rawDefinitions : node?.reached ?? [];
   const drafts = legacy ? rawDrafts ?? draftsFromChoices(rawDefinitions, feature.choices) : node?.drafts ?? {};
   const typed = legacy ? rawDrafts ?? {} : node ? answers.choices[node.id] ?? {} : {};
 
   return {
-    legacy, definitions, node, drafts,
-    setDrafts: next => legacy ? setRawDrafts(next) : node && setAnswers({ ...answers, choices: { ...answers.choices, [node.id]: next } }),
+    legacy, definitions, node, drafts, followers, tables: legacy ? [] : preview.tables,
+    setDrafts: (next, target = node) => legacy ? setRawDrafts(next) : target && setAnswers({ ...answers, choices: { ...answers.choices, [target.id]: next } }),
     dirty: Object.values(typed).some(draft => draft.dirty),
     blocked: !legacy && preview.loading,
     commit: canAuthor => {
@@ -142,7 +150,9 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
         if (at >= 0) requests[at] = { ...requests[at]!, keys: [...new Set([...requests[at]!.keys, ...award])] };
         else requests.push({ optionId: option.id, featureId: feature.id, ...(feature.classId ? { classId: feature.classId } : {}), selections: kept.filter(answer => pcAbilityAward(option, answer.key)), keys: award });
       }
-      return { choices: kept, requests, errors: { ...node?.errors, ...result.errors } };
+      const waiting = Object.fromEntries(followers.flatMap(follower => follower.reached
+        .filter(choice => !follower.given.some(answer => answer.key === choice.key)).map(choice => [followerError(follower, choice), "Choose an ability."])));
+      return { choices: kept, requests, errors: { ...node?.errors, ...result.errors, ...waiting } };
     },
   };
 }

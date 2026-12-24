@@ -184,8 +184,8 @@ test("alerts that were refused before a session check come back by themselves", 
   const user = userEvent.setup();
   asPlayer();
   await user.click(await screen.findByRole("button", { name: "Alerts" }));
-  expect(await screen.findByRole("checkbox", { name: /^Vibrate/ })).not.toBeChecked();
+  expect(await screen.findByRole("switch", { name: /^Vibration/ })).not.toBeChecked();
   preferences = () => json({ preferences: { feedback: { vibration: true } } });
   act(() => reportSessionRefused());
-  await waitFor(() => expect(screen.getByRole("checkbox", { name: /^Vibrate/ })).toBeChecked());
+  await waitFor(() => expect(screen.getByRole("switch", { name: /^Vibration/ })).toBeChecked());
 });

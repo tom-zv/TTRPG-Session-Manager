@@ -313,17 +313,19 @@ describe("a family pick inside a feat or option", () => {
   });
 
   test("three picks deep go together with the first, whatever another copy of the last holds", () => {
-    const options = new Map([...catalog, ...[adept, invocation, tough].map(entry => [entry.id, entry] as const)]);
+    // Each pick of a feat that can repeat is a copy of its own.
+    const initiate = option(63, "feat", "Magic Initiate", { families: ["O"], metadata: { repeatable: true } });
+    const options = new Map([...catalog, ...[adept, invocation, initiate].map(entry => [entry.id, entry] as const)]);
     const add = (build: PcBuild, detail: PcCatalogOptionDetail, answer: PcFeatureChoice, featureId?: PcFeature["id"]) => {
       const context = { build, entity, characterLevel: 3, selections: [answer], options, ...(featureId ? { featureId } : {}) };
       const { lines } = resolveAcquirePlan(detail, context);
       return applyAcquireLines(detail, context, lines.filter(line => line.apply && !line.alreadyPresent), { options, spells: new Map(), newId: prefix => `${prefix}-${ids += 1}` }).build;
     };
-    const own = add(start(), invocation, pick("lesson", tough));
+    const own = add(start(), invocation, pick("lesson", initiate));
     const adepted = add(own, adept, pick("invocation", invocation));
-    const deep = add(adepted, invocation, pick("lesson", tough), adepted.features.at(-1)!.id);
-    expect(names(deep)).toEqual(["Lessons", "Tough", "Eldritch Adept", "Lessons", "Tough"]);
-    expect(names(withoutFeature(deep, named(deep, "Eldritch Adept")[0].id))).toEqual(["Lessons", "Tough"]);
+    const deep = add(adepted, invocation, pick("lesson", initiate), adepted.features.at(-1)!.id);
+    expect(names(deep)).toEqual(["Lessons", "Magic Initiate", "Eldritch Adept", "Lessons", "Magic Initiate"]);
+    expect(names(withoutFeature(deep, named(deep, "Eldritch Adept")[0].id))).toEqual(["Lessons", "Magic Initiate"]);
     expect(withoutFeature(deep, named(deep, "Eldritch Adept")[0].id).features.map(feature => feature.id)).toEqual(own.features.map(feature => feature.id));
   });
 });

@@ -125,7 +125,10 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   );
 };
 
-/** One past fight, read-only. Anything that is not (or no longer) in the campaign's history is refused. */
+/**
+ * One past fight, read-only. Anything that is not (or no longer) in the campaign's history is refused, and so is an
+ * address without `run`: it cannot say which run it meant. An empty `run` is a fight from before runs were recorded.
+ */
 const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ campaign, encounterId }) => {
   const history = useEncounterHistory(campaign.id);
   const location = useLocation();
@@ -141,11 +144,8 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
     );
   }
   if (!history.isFetchedAfterMount || !history.data) return <p role="status">Checking past fight…</p>;
-  if (!encounter || encounter.campaignId !== campaign.id || encounter.runId === undefined || (requested !== null && requested !== (encounter.runId ?? ""))) {
+  if (!encounter || encounter.campaignId !== campaign.id || encounter.runId === undefined || requested !== (encounter.runId ?? "")) {
     return <Navigate replace to={encounterPaths.campaign(campaign.id) + `?past=1&removed=${encounterId}`} />;
-  }
-  if (requested === null) {
-    return <Navigate replace to={pastPath(campaign.id, encounter)} />;
   }
   return (
     <LiveEncounter
@@ -194,7 +194,9 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
   useLayoutEffect(() => {
     if (!open || !ready || !list.current || list.current.contains(document.activeElement)) return;
     const target = list.current.querySelector<HTMLElement>(`[data-fight="${place.current.id}"]`);
-    (target ?? list.current.querySelector("input"))?.focus({ preventScroll: true });
+    // On a touch screen focus in the search would raise the keyboard over the fights.
+    const start = window.matchMedia("(pointer: coarse)").matches ? list.current : list.current.querySelector("input");
+    (target ?? start)?.focus({ preventScroll: true });
     list.current.scrollTop = target ? place.current.top : 0;
   }, [open, ready]);
 
@@ -210,7 +212,7 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
       <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} aria-expanded={open}
         aria-controls={listId} onClick={toggle}>Past fights</button>
       {open && (
-        <div id={listId} className={styles.list} ref={list}>
+        <div id={listId} role="group" aria-label="Past fights" tabIndex={-1} className={styles.list} ref={list}>
           {params.has("removed") && <p role="status">This encounter is not one of {campaign.name}&apos;s past fights.</p>}
           <button type="button" className="btn btn-secondary" onClick={onOpenStats}>Campaign Stats</button>
           <input type="search" aria-label="Search past fights" placeholder="Search past fights" value={search}

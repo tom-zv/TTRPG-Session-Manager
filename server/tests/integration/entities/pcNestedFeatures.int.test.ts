@@ -667,6 +667,339 @@ describe('Magic Initiate taken twice', () => {
       .toEqual([[], [[held.id, undefined, ['award.background'], undefined]]]);
   });
 
+  // PHB p165: a feat is taken once unless its text says otherwise. The Human and the Lessons each keep their own answer.
+  const twoPicks = async (order: 'species first' | 'Lessons first') => {
+    const world = await initiates();
+    const { take, lessonsWith, human, tough, target, read } = world;
+    const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+    const species = () => take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]));
+    if (order === 'species first') await species();
+    await lessonsWith(tough);
+    if (order === 'Lessons first') await species();
+    return { ...world, pick, sheet: await read() };
+  };
+  const answers = (sheet: PcSheet) => [sheet.build.species, ...named(sheet.build, 'Lessons of the First Ones')]
+    .flatMap(owner => owner?.choices?.flatMap(answer => answer.selections.map(entry => entry.label)) ?? []);
+
+  test.each(['species first', 'Lessons first'] as const)('Tough picked for a Human and for Lessons of the First Ones is one feat, %s', async order => {
+    const { sheet, unchanged, human, lessons, tough } = await twoPicks(order);
+    expect([named(sheet.build, 'Tough').length, answers(sheet), sheet.build.hpCredit]).toEqual([1, ['Tough', 'Tough'], 4]);
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+    // Neither origin offers it again.
+    for (const [owner, held] of [[human, sheet.build.species], [lessons, named(sheet.build, lessons.name)[0]]] as const) {
+      expect(resolveAcquirePlan(owner, { build: sheet.build, entity: sheet.entity, characterLevel: 2, selections: held?.choices, options: new Map([[tough.id, tough]]) }).lines
+        .filter(line => line.kind === 'feature').map(line => [line.label, line.alreadyPresent])).toContainEqual(['Tough', true]);
+    }
+  });
+
+  test.each((['species first', 'Lessons first'] as const).flatMap(order => ['another species', 'Undo', 'another feat in Lessons', 'Lessons removed'].map(leave => [order, leave] as const)))(
+    'the one Tough of a Human and Lessons of the First Ones, %s, stays with the one that still names it after %s', async (order, leave) => {
+      const { sheet: before, pick, take, create, save, read, options, lessons, nestedKey, target, undo } = await twoPicks(order);
+      const [held] = named(before.build, 'Tough');
+      const parent = named(before.build, 'Lessons of the First Ones')[0];
+      const known = new Map(options);
+      let removes: string[] = [];
+      if (leave === 'another species') {
+        const to = await create({ kind: 'species', name: 'Drifter', description: 'Comes and goes.' });
+        const plan = resolveChangePlan(before, { kind: 'species', to: { name: to.name, catalogId: to.id } }, known.set(to.id, to));
+        removes = plan.removes.map(row => row.label);
+        await save({ expectedRevision: before.revisions.build, build: plan.build, acquire: [{ optionId: to.id, keys: [] }] }).expect(200);
+      } else if (leave === 'Undo') await undo(2, [...known.values()]);
+      else if (leave === 'Lessons removed') {
+        await save({ expectedRevision: before.revisions.build, build: withoutFeature(before.build, parent.id, known) }).expect(200);
+      } else {
+        const alert = await create({ kind: 'feat', name: 'Alert', description: 'Always ready.', families: ['O'] });
+        const answer = target(nestedKey(lessons), alert);
+        await take(build => withAnswer(build, parent.id, [answer]), [{ optionId: lessons.id, featureId: parent.id, editing: true }], new Map([[lessons, [answer]]]));
+      }
+      expect(removes).not.toContain('Tough');
+      const after = await read();
+      expect(named(after.build, 'Tough').map(({ id, from }) => [id, from])).toEqual([[held.id,
+        leave === 'another species' ? { ref: `feature:${parent.id}`, choice: nestedKey(lessons) } : { ref: 'species', choice: pick }]]);
+      expect(after.build.hpCredit).toBe(leave === 'Undo' ? 2 : 4);
+      expect(after.entity.hp).toBe(before.entity.hp - (leave === 'Undo' ? 2 : 0));
+    });
+
+  test("Undo of Lessons gives the Farmer no second Tough beside the Human's", async () => {
+    const { take, lessonsWith, option, human, tough, target, undo, options } = await initiates();
+    const farmer = await option('background', 'Farmer');
+    await lessonsWith(tough);
+    await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+    await take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }],
+      new Map([[human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, tough)]]]));
+    const undone = await undo(2, [...options.values(), farmer]);
+    expect([named(undone.build, 'Tough').length, undone.entity.hp, undone.build.hpCredit]).toEqual([1, 22, 2]);
+  });
+
+  // The GM hides an origin the character uses. The player's plan reads their own sheet and only what they may see.
+  const hiddenHeir = async (first: 'species' | 'background', backgroundName: 'Farmer' | 'Drifter', hidden: 'species' | 'background') => {
+    const world = await initiates();
+    const { take, option, create, detail, human, tough, warlock, target, read, save, levelTo, hide } = world;
+    if (backgroundName === 'Drifter') await create({ kind: 'background', name: 'Drifter', description: 'Comes and goes.' });
+    const background = await option('background', backgroundName);
+    const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+    const blank = await read();
+    await save({ expectedRevision: blank.revisions.build, build: levelTo(blank, warlock, 1).build }).expect(200);
+    const steps: [(build: PcBuild) => PcBuild, { optionId: number }][] = [
+      [build => ({ ...build, species: pcBuildOrigin(human) }), { optionId: human.id }], [build => ({ ...build, background: pcBuildOrigin(background) }), { optionId: background.id }]];
+    if (first === 'background') steps.reverse();
+    for (const [change, item] of steps) await take(change, [item], new Map([[human, [target(pick, tough)]]]));
+    const held = await read();
+    await hide((hidden === 'species' ? human : background).id);
+    const visible = await Promise.all([hidden === 'species' ? background : human, tough, warlock].map(entry => detail(entry.id)));
+    return { ...world, pick, background, held, tough: named(held.build, 'Tough')[0], known: new Map(visible.map(entry => [entry.id, entry])) };
+  };
+  const rows = (plan: ReturnType<typeof resolveChangePlan>) => [plan.removes, plan.keeps, plan.pending].map(list => list.some(row => row.what === 'feature' && row.label === 'Tough'));
+  const ownerOf = ({ from, source }: PcFeature) => from?.ref ?? source.applied?.find(mark => mark.startsWith('award.'));
+
+  test("a player clearing the background keeps Tough for a hidden Human's own visible answer", async () => {
+    const { known, tough, pick, read, save, owner } = await hiddenHeir('background', 'Farmer', 'species');
+    const sheet = await read();
+    expect(sheet.build.species?.catalogId).toBeUndefined();
+    const plan = resolveChangePlan(sheet, { kind: 'background' }, known);
+    expect(rows(plan)).toEqual([false, true, false]);
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build }, owner.token).expect(200);
+    const after = await read();
+    expect(named(after.build, 'Tough')).toEqual([expect.objectContaining({ id: tough.id, from: { ref: 'species', choice: pick } })]);
+    expect([after.entity.hp, after.build.hpCredit]).toEqual([22, 2]);
+  });
+
+  test.each([['Farmer', 'stays'], ['Drifter', 'goes']] as const)('a player clearing the Human beside a hidden %s is told that Tough is checked on save, where it %s', async (name, result) => {
+    const { known, tough, background, read, save, owner, gm } = await hiddenHeir('species', name, 'background');
+    const sheet = await read();
+    const plan = resolveChangePlan(sheet, { kind: 'species' }, known);
+    expect(rows(plan)).toEqual([false, false, true]);
+    const response = await save({ expectedRevision: sheet.revisions.build, build: plan.build }, owner.token).expect(200);
+    const after = await read();
+    const kept = result === 'stays';
+    expect(named(after.build, 'Tough').map(({ id }) => id)).toEqual(kept ? [tough.id] : []);
+    expect([after.entity.hp, after.build.hpCredit ?? 0]).toEqual(kept ? [22, 2] : [20, 0]);
+    // Only the GM reads which origin gives it now.
+    expect(named((await read(gm.token)).build, 'Tough').map(ownerOf)).toEqual(kept ? ['award.background'] : []);
+    for (const answer of [response.body, after]) {
+      expect(JSON.stringify(answer)).not.toContain('award.background');
+      expect(JSON.stringify(answer)).not.toContain(`"catalogId":${background.id},`);
+    }
+    // Nothing in what the player sends back changes it.
+    await save({ expectedRevision: after.revisions.build, build: after.build }, owner.token).expect(200);
+    expect(named((await read(gm.token)).build, 'Tough').map(ownerOf)).toEqual(kept ? ['award.background'] : []);
+  });
+
+  test('the GM reads the same change as the feat kept for the background', async () => {
+    const { known, background, tough, read, save, gm } = await hiddenHeir('species', 'Farmer', 'background');
+    const sheet = await read(gm.token);
+    const plan = resolveChangePlan(sheet, { kind: 'species' }, known.set(background.id, background));
+    expect(rows(plan)).toEqual([false, true, false]);
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build }).expect(200);
+    expect(named((await read(gm.token)).build, 'Tough')).toEqual([expect.objectContaining({ id: tough.id })]);
+  });
+
+  test("a player removing Lessons of the First Ones leaves its Tough for the save to check beside a hidden Farmer", async () => {
+    const { lessonsWith, take, option, tough, lessons, warlock, hide, read, save, owner, gm } = await initiates();
+    const farmer = await option('background', 'Farmer');
+    await lessonsWith(tough);
+    await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+    await hide(farmer.id);
+    const sheet = await read();
+    const parent = named(sheet.build, 'Lessons of the First Ones')[0];
+    const build = withoutFeature(sheet.build, parent.id, new Map([tough, lessons, warlock].map(entry => [entry.id, entry])), sheet.catalogStates);
+    await save({ expectedRevision: sheet.revisions.build, build }, owner.token).expect(200);
+    expect(named((await read(gm.token)).build, 'Tough').map(ownerOf)).toEqual(['award.background']);
+    expect((await read()).entity.hp).toBe(sheet.entity.hp);
+  });
+
+  test.each(['species first', 'Lessons first'] as const)('Tough deleted by hand opens the pick of the Human and of Lessons of the First Ones, taken %s, and does not come back', async order => {
+    const { sheet, human, lessons, pick, nestedKey, take, create, save, read, options, unchanged, undo } = await twoPicks(order);
+    const [held] = named(sheet.build, 'Tough');
+    await save({ expectedRevision: sheet.revisions.build, build: withoutFeature(sheet.build, held.id, options) }).expect(200);
+    const after = await read();
+    expect([named(after.build, 'Tough'), answers(after), after.build.hpCredit ?? 0]).toEqual([[], [], 0]);
+    // Both questions are asked again, with nothing offered beside them.
+    for (const [owner, key] of [[human, pick], [lessons, nestedKey(lessons)]] as const) {
+      const { lines } = resolveAcquirePlan(owner, { build: after.build, entity: after.entity, characterLevel: 2, options });
+      expect(lines.filter(line => !line.alreadyPresent && line.kind === 'feature').map(line => line.key)).toEqual([`${owner.id}:feature:choice.${key}`]);
+    }
+    const alone = await unchanged();
+    expect(alone.after.build).toEqual(alone.before.build);
+    await undo(2, [...options.values()]);
+    expect(named((await read()).build, 'Tough')).toEqual([]);
+    const alert = await create({ kind: 'feat', name: 'Alert', description: 'Always ready.', families: ['O'] });
+    const answered = await take(build => build, [{ optionId: human.id }], new Map([[human, [picks(pick, [`new-${alert.id}`, 'Alert', { catalogId: alert.id }])]]]));
+    expect(gainedFeatures(answered.build).map(feature => feature.name)).toEqual(['Alert']);
+  });
+
+  test('a Human picking a Tough the player added by hand has one, which stays when the Human goes', async () => {
+    const { take, human, tough, target, options, read, change, saved } = await initiates();
+    const [own] = named((await saved([{ optionId: tough.id, keys: [`${tough.id}:feature:${tough.id}`] }])).build, 'Tough');
+    const key = human.choices.find(choice => choice.kind === 'feat')!.key;
+    const picked = await take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(key, tough)]]]));
+    expect([named(picked.build, 'Tough'), answers(picked)]).toEqual([[own], ['Tough']]);
+    await change({ kind: 'species' }, [...options.values()]);
+    expect(named((await read()).build, 'Tough')).toEqual([own]);
+  });
+
+  test('one of two copies of a feat deleted by hand leaves the pick of the other', async () => {
+    const { lists, target, human, take, listAnswers, save, read, acolyte } = await initiates();
+    const key = human.choices.find(choice => choice.kind === 'feat')!.key;
+    const taken = await take(build => ({ ...build, background: pcBuildOrigin(acolyte), species: pcBuildOrigin(human) }), [{ optionId: acolyte.id }, { optionId: human.id }],
+      new Map([[human, [target(key, lists.Cleric)]], [lists.Cleric, listAnswers('Cleric', ['wis', 'Wisdom'])]]));
+    const printed = taken.build.features.find(feature => feature.source.catalogId === lists.Cleric.id && !feature.from)!;
+    await save({ expectedRevision: taken.revisions.build, build: withoutFeature(taken.build, printed.id) }).expect(200);
+    const after = await read();
+    expect([tree(after), after.build.species?.choices]).toEqual([[['Magic Initiate – Cleric', 'species']], taken.build.species?.choices]);
+  });
+
+  // Eldritch Adept picks Lessons of the First Ones, which picks Tough: the answer changed is two steps above the shared feat.
+  const adept = async (viewer: 'GM' | 'player') => {
+    const world = await initiates();
+    const { create, detail, options, read, save, owner, gm, saved, lessons, tough, target, nestedKey } = world;
+    const feat = await detail((await create({ kind: 'feat', name: 'Eldritch Adept', description: 'You learn one invocation.',
+      choices: [{ kind: 'optionalFeature', key: 'invocation', label: 'Invocation', count: 1, filter: { families: ['EI'] } }] })).id);
+    const sight = await detail((await create({ kind: 'optionalFeature', name: "Devil's Sight", description: 'You see in darkness.', families: ['EI'] })).id);
+    for (const entry of [feat, sight]) options.set(entry.id, entry);
+    const token = viewer === 'GM' ? gm.token : owner.token;
+    const take = previewTaker({ ...world, read: () => read(token), save: body => save(body, token) }, options);
+    const taken = await saved([{ optionId: feat.id, keys: [`${feat.id}:feature:${feat.id}`] }]);
+    const parent = named(taken.build, feat.name)[0];
+    const withLessons = () => take(build => build, [{ optionId: feat.id, featureId: parent.id }],
+      new Map([[feat, [target('invocation', lessons)]], [lessons, [target(nestedKey(lessons), tough)]]]));
+    const change = () => {
+      const answer = target('invocation', sight);
+      return take(build => withAnswer(build, parent.id, [answer]), [{ optionId: feat.id, featureId: parent.id, editing: true }], new Map([[feat, [answer]]]));
+    };
+    return { ...world, take, withLessons, change };
+  };
+
+  test.each((['GM', 'player'] as const).flatMap(viewer => (['Human', 'Farmer'] as const).flatMap(other => ['before', 'after'].map(order => [viewer, other, order] as const))))(
+    'a %s changing the pick two steps above Tough leaves it to the %s taken %s it', async (viewer, other, order) => {
+      const { take, withLessons, change, option, human, tough, target, read, gm, unchanged } = await adept(viewer);
+      const farmer = await option('background', 'Farmer');
+      const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+      const origin = () => other === 'Human' ? take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]))
+        : take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+      for (const step of order === 'before' ? [origin, withLessons] : [withLessons, origin]) await step();
+      const before = await read();
+      const [held] = named(before.build, 'Tough');
+      const after = await change();
+      expect(named(after.build, 'Lessons of the First Ones')).toEqual([]);
+      expect(named((await read(gm.token)).build, 'Tough').map(feature => [feature.id, ownerOf(feature)])).toEqual([[held.id, other === 'Human' ? 'species' : 'award.background']]);
+      expect(after.build.species?.choices).toEqual(before.build.species?.choices);
+      expect([after.entity.hp, after.build.hpCredit]).toEqual([before.entity.hp, before.build.hpCredit]);
+      const again = await unchanged();
+      expect(again.after.build).toEqual(again.before.build);
+    });
+
+  test.each(['nothing', 'another feat'] as const)('a player clearing the hidden Farmer that gave Tough reads it as checked on save, and it goes, with %s hidden too', async also => {
+    const { take, option, create, detail, tough, lessons, warlock, human, hide, read, save, owner, gm, levelTo } = await initiates();
+    const farmer = await option('background', 'Farmer');
+    const blank = await read();
+    await save({ expectedRevision: blank.revisions.build, build: levelTo(blank, warlock, 1).build }).expect(200);
+    await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+    const other = await create({ kind: 'feat', name: 'Quiet', description: 'Unheard.' });
+    const sheet0 = await read();
+    await save({ expectedRevision: sheet0.revisions.build, build: sheet0.build, acquire: [{ optionId: other.id, keys: [`${other.id}:feature:${other.id}`] }] }).expect(200);
+    await hide(farmer.id);
+    if (also !== 'nothing') await hide(other.id);
+    const sheet = await read();
+    const known = new Map((await Promise.all([tough, lessons, warlock, human].map(entry => detail(entry.id)))).map(entry => [entry.id, entry]));
+    const plan = resolveChangePlan(sheet, { kind: 'background' }, known);
+    expect(rows(plan)).toEqual([false, false, true]);
+    expect(plan.pending).toContainEqual({ what: 'feature', id: named(sheet.build, 'Tough')[0].id, label: 'Tough' });
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build }, owner.token).expect(200);
+    const after = await read(gm.token);
+    expect([named(after.build, 'Tough'), after.entity.hp, after.build.hpCredit ?? 0]).toEqual([[], 20, 0]);
+    expect(named(after.build, 'Quiet')).toHaveLength(1);
+  });
+
+  test('a player clearing the hidden Farmer that gave Tough keeps it for the Human whose pick they see', async () => {
+    const { known, tough, pick, read, save, owner, gm } = await hiddenHeir('background', 'Farmer', 'background');
+    const sheet = await read();
+    const plan = resolveChangePlan(sheet, { kind: 'background' }, known);
+    expect(rows(plan).slice(0, 1).concat(rows(plan)[2])).toEqual([false, false]);
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build }, owner.token).expect(200);
+    expect(named((await read(gm.token)).build, 'Tough').map(({ id, from }) => [id, from])).toEqual([[tough.id, { ref: 'species', choice: pick }]]);
+  });
+
+  test("a player replacing a hidden Farmer by a background that prints Tough too keeps one, the new background's", async () => {
+    const { known, tough, create, detail, read, save, take, owner, gm, option, hide, warlock, levelTo } = { ...await initiates(), known: new Map<number, PcCatalogOptionDetail>() };
+    const farmer = await option('background', 'Farmer');
+    const blank = await read();
+    await save({ expectedRevision: blank.revisions.build, build: levelTo(blank, warlock, 1).build }).expect(200);
+    await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+    await hide(farmer.id);
+    const rancher = await detail((await create({ kind: 'background', name: 'Rancher', description: 'Herds.', references: [{ relation: 'grant', optionId: tough.id }] })).id);
+    for (const entry of [tough, warlock, rancher]) known.set(entry.id, entry);
+    const sheet = await read();
+    const plan = resolveChangePlan(sheet, { kind: 'background', to: { name: rancher.name, catalogId: rancher.id } }, known);
+    const { lines } = resolveAcquirePlan(rancher, { build: plan.pending.reduce((build, row) => withoutFeature(build, row.id as PcFeature['id']), plan.build), entity: sheet.entity, characterLevel: 1 });
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build,
+      acquire: [{ optionId: rancher.id, keys: lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key) }] }, owner.token).expect(200);
+    const after = await read(gm.token);
+    expect([named(after.build, 'Tough').map(ownerOf), after.entity.hp, after.build.hpCredit]).toEqual([['award.background'], 22, 2]);
+  });
+
+  test("clearing the Human whose Tough it was leaves the background's own answer that Another feat stands in for", async () => {
+    const { take, create, detail, options, human, tough, target, read, save, change } = await initiates();
+    const chooser = await detail((await create({ kind: 'background', name: 'Wanderer', description: 'Walks.',
+      choices: [{ kind: 'feat', key: 'boon', label: 'Boon', count: 1, filter: { families: ['O'] } }] })).id);
+    options.set(chooser.id, chooser);
+    const brave = await create({ kind: 'feat', name: 'Brave', description: 'Stands firm.' });
+    await take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, tough)]]]));
+    const both = await take(build => ({ ...build, background: pcBuildOrigin(chooser) }), [{ optionId: chooser.id }], new Map([[chooser, [target('boon', tough)]]]));
+    const id = 'feature-brave' as PcFeature['id'];
+    await save({ expectedRevision: both.revisions.build, build: { ...both.build, background: { ...both.build.background!, custom: { feat: id } },
+      features: [...both.build.features, { id, name: 'Brave', source: { name: 'Brave', catalogId: brave.id }, category: 'feat', choices: [], paragraphs: [] }] } }).expect(200);
+    await change({ kind: 'species' }, [...options.values()]);
+    const after = await read();
+    expect([named(after.build, 'Tough'), after.build.background?.choices]).toEqual([[], both.build.background?.choices]);
+  });
+
+  /** The background's Another feat set to Tough, as Origin's Customize sends it. */
+  const anotherTough = async ({ read, save, tough }: Awaited<ReturnType<typeof initiates>>) => {
+    const sheet = await read();
+    const id = 'feature-another' as PcFeature['id'];
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: { ...sheet.build.background ?? { name: 'Sailor', choices: [] }, custom: { feat: id } },
+      features: [...sheet.build.features, { id, name: 'Tough', source: { name: 'Tough', catalogId: tough.id }, category: 'feat', choices: [], paragraphs: [] }] } }).expect(200);
+    return read();
+  };
+  test.each((['Human first', 'Another feat first'] as const).flatMap(order => (['species', 'background'] as const).map(leave => [order, leave] as const)))(
+    "Tough as a Human's pick and as Another feat is one feat, %s, and stays when the %s goes", async (order, leave) => {
+      const world = await initiates();
+      const { take, human, tough, target, options, read, change, unchanged } = world;
+      const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+      const species = () => take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]));
+      if (order === 'Human first') await species();
+      await anotherTough(world);
+      if (order === 'Another feat first') await species();
+      const both = await read();
+      const [held, ...rest] = named(both.build, 'Tough');
+      expect([rest, both.build.background?.custom?.feat, answers(both)]).toEqual([[], held.id, ['Tough']]);
+      const again = await unchanged();
+      expect(again.after.build).toEqual(again.before.build);
+      await change({ kind: leave }, [...options.values()]);
+      const after = await read();
+      expect(named(after.build, 'Tough').map(({ id, from }) => [id, from])).toEqual([[held.id, leave === 'species' ? undefined : { ref: 'species', choice: pick }]]);
+      expect(after.build.background?.custom?.feat).toBe(leave === 'species' ? held.id : undefined);
+      await change({ kind: leave === 'species' ? 'background' : 'species' }, [...options.values()]);
+      expect(named((await read()).build, 'Tough')).toEqual([]);
+    });
+
+  test("a class's own pick undone goes to the Human whose answer names it, and then goes with the Human", async () => {
+    const { take, create, detail, options, human, tough, target, read, undo, change } = await initiates();
+    const guard = await detail((await create({ kind: 'class', name: 'Guard', description: 'Guards.', metadata: { hitDie: { count: 1, faces: 8 } },
+      choices: [{ kind: 'feat', key: 'style', label: 'Style', count: 1, level: 2, filter: { families: ['O'] } }] })).id);
+    options.set(guard.id, guard);
+    await take(build => ({ ...build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(guard), level: 2, hitDie: 8 }],
+      levels: [1, 2].map(level => ({ level, classId: ID, spells: [] })) }), [{ optionId: guard.id, classId: ID }], new Map([[guard, [target('style', tough)]]]));
+    const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+    const both = await take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]));
+    const undone = await undo(2, [...options.values()]);
+    expect(named(undone.build, 'Tough').map(({ id, from }) => [id, from])).toEqual([[named(both.build, 'Tough')[0].id, { ref: 'species', choice: pick }]]);
+    await change({ kind: 'species' }, [...options.values()]);
+    expect(named((await read()).build, 'Tough')).toEqual([]);
+  });
+
   test('the same list twice is two copies, each with its own answers and free use', async () => {
     const { origin, cast, lists, read } = await initiates();
     const taken = await origin('Cleric');

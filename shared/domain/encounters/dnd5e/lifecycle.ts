@@ -26,6 +26,8 @@ export interface LifecycleReview {
     stored: LifecycleVitals;
     live: LifecycleVitals;
   }[];
+  /** Delete only: the saved revision of the Notes tab, which goes with the encounter. */
+  notesRevision?: number;
   /** Echo only on confirmation. Never part of a recorded operation. */
   review: string;
 }

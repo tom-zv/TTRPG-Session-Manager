@@ -4,4 +4,6 @@ export const NOTE_KEYS = {
   note: (path: string) => [...NOTE_KEYS.all, "note", path] as const,
   searches: () => [...NOTE_KEYS.all, "search"] as const,
   search: (query: string) => [...NOTE_KEYS.searches(), query] as const,
+  allReferences: () => [...NOTE_KEYS.all, "references"] as const,
+  references: (vaultId: string) => [...NOTE_KEYS.allReferences(), vaultId] as const,
 };

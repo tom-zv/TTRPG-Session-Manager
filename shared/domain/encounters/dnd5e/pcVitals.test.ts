@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcArmorId, PcBuild, PcClass, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { initialPcBuild, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
-import { pcConstitutionHitPoints } from "./pcChangePlan.js";
+import { pcConstitutionGain, pcConstitutionHitPoints } from "./pcChangePlan.js";
 import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcHitPointBonus, pcMaximumBonus, pcOwedHitPoints, pcSettledMaximum } from "./pcVitals.js";
 
 const base = initialPcBuild({
@@ -103,6 +103,14 @@ describe("Maximum HP from items that change Constitution", () => {
   test("a typed maximum stays as typed, and an encounter keeps the amount owed", () => {
     expect(pcSettledMaximum(wizard, [amulet], { base: 50, held: 14, con: 14, typed: true })).toMatchObject({ maximum: 50, credit: 10 });
     expect(pcSettledMaximum(wizard, [amulet], { base: 32, held: 14, con: 14, bound: true })).toEqual({ maximum: 32, credit: 0, owed: 10 });
+  });
+
+  test("a loss owed in an encounter is whole at a maximum of 1, so taking it back there leaves nothing owed", () => {
+    const save = (credit: number, from: number, to: number) => pcSettledMaximum(wizard, [], {
+      base: 1, credit, held: from, con: to, bound: true, gained: pcConstitutionGain(wizard, wizard, from, to, []),
+    });
+    expect(save(0, 14, 12)).toEqual({ maximum: 1, credit: 5, owed: -5 });
+    expect(save(5, 12, 14)).toEqual({ maximum: 1, credit: 0, owed: 0 });
   });
 });
 

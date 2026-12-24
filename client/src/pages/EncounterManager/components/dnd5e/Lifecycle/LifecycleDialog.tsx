@@ -1,50 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { LifecycleAction, LifecycleReview, LifecycleVitals } from "shared/domain/encounters/dnd5e/lifecycle.js";
+import type { LifecycleAction, LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { inSession } from "src/api/campaignsApi.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
-import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import DnD5eEncounterApi from "../../../api/dnd5e/encounters/dnd5eEncounterApi.js";
 import { EncounterApiError } from "../../../api/encounterApi.js";
-import styles from "./LifecycleDialog.module.css";
 import { useBoardHeld } from "../Shared/BoardHold.js";
-
-const labels = { endCombat: "End combat", resetEncounter: "Reset to setup", deleteEncounter: "Delete encounter" };
-
-function vitals(v: LifecycleVitals) {
-  return [`${v.currentHp}/${v.maxHp} HP`, `${v.tempHp} temp`, `exhaustion ${v.exhaustion}`,
-    ...v.conditions.map(c => c.name)].join(" · ");
-}
-
-function Consequences({ facts }: { facts: LifecycleReview }) {
-  const { action, phase, sheets, selected, encounterId } = facts;
-  const end = action === "endCombat";
-  const reset = action === "resetEncounter";
-  const current = selected?.id === encounterId;
-  return <>
-    <p>{!selected || (current && !end) ? "Players will wait for the next combat."
-      : current ? "Players keep this final board, read-only."
-      : <>Players stay on <strong>{selected.name}</strong>.</>}</p>
-    {sheets.length > 0 ? <details>
-      <summary>{sheets.length} PC {sheets.length === 1 ? "sheet" : "sheets"} · {reset ? "Keep stored vitals" : "Save final vitals"}</summary>
-      {sheets.map(sheet => <div key={sheet.entityId} className={styles.sheet}>
-        <strong>{sheet.name}</strong>
-        <span>Stored · {vitals(sheet.stored)}</span>
-        <span>{reset ? "Discard" : "Save"} · {vitals(sheet.live)}</span>
-      </div>)}
-    </details> : <p>No PC sheets change.</p>}
-    {end ? <p>The final roster locks and appears in Past fights. You can still inspect it, save GM notes and review Activity and statistics.
-      Live Undo, Redo and rewind close. You cannot resume this fight.</p>
-      : <>
-        {reset ? <p>Keep the current lineup, groups, placements, settings and saved GM notes. Return Grave members,
-          restore NPC HP and use stored PC vitals. Clear initiative scores, effects and turn progress.</p>
-          : <p>Remove this encounter, its settings and GM notes. Library entries stay available.</p>}
-        {phase !== "setup" && <p>{phase === "ended" ? "Remove this fight from Past fights. " : ""}
-          Erase Activity, combat log and results. Spent resources stay spent.</p>}
-        <strong>This cannot be undone.</strong>
-      </>}
-  </>;
-}
+import { LifecycleQuestion, lifecycleTitle, type LifecycleProblem } from "./LifecycleQuestion.js";
+import styles from "./LifecycleQuestion.module.css";
 
 interface Props {
   action: LifecycleAction;
@@ -53,6 +16,9 @@ interface Props {
   campaignId: number;
   encounterId: number;
   name: string;
+  /** The round and the campaign are not in the review. Whoever asks knows them. */
+  round?: number;
+  campaign?: string;
   close: () => void;
   commit: (review: string) => Promise<"accepted" | "refused" | "unknown">;
   /** The run is being checked again after a changed board. The question stays; its answer waits. */
@@ -60,7 +26,7 @@ interface Props {
 }
 
 /** One mounted question per board visit and action. Only a fresh server read can enable another attempt. */
-export function LifecycleDialog({ action, phase, runId, campaignId, encounterId, name, close, commit, checking }: Props) {
+export function LifecycleDialog({ action, phase, runId, campaignId, encounterId, name, round, campaign, close, commit, checking }: Props) {
   const { sessionToken } = useAuth();
   const held = useBoardHeld();
   const [session] = useState(sessionToken);
@@ -69,7 +35,7 @@ export function LifecycleDialog({ action, phase, runId, campaignId, encounterId,
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [previous, setPrevious] = useState<{ review: string; unknown: boolean }>();
+  const [previous, setPrevious] = useState<{ facts: LifecycleReview; unknown: boolean }>();
   useEffect(() => {
     const abort = new AbortController();
     void DnD5eEncounterApi.review(campaignId, encounterId, action, session, abort.signal).then(next => {
@@ -101,30 +67,30 @@ export function LifecycleDialog({ action, phase, runId, campaignId, encounterId,
       close();
       return;
     }
-    setPrevious({ review: facts.review, unknown: outcome === "unknown" });
+    setPrevious({ facts, unknown: outcome === "unknown" });
     setSending(false);
     setFacts(undefined);
     setAttempt(n => n + 1);
   }
 
   const replaced = facts && ((phase !== undefined && phase !== facts.phase) || (runId !== undefined && runId !== facts.runId));
-  const label = labels[action];
-  return <Dialog isOpen initialFocusRef={cancel} className={styles.dialog} onClose={() => { if (!sending) close(); }}
-    title={`${label} · ${facts?.name ?? name}?`}>
-    <div className={styles.body}>
-      {replaced && <p role="alert">The board has changed. Reopen it to review this fight.</p>}
-      {previous && <p role="alert">{previous.unknown
-        ? facts ? "No reply. Check the latest details before trying again." : "No reply. Checking what happened."
-        :
-        facts && facts.review !== previous.review ? "Consequences changed. Review the new details." : "Action refused. Check the details before trying again."}</p>}
-      {checking && <p role="status">Checking the current run…</p>}
-      {failure ? <p role="alert">{failure}</p> : facts ? <Consequences facts={facts} /> : <p role="status">Checking consequences…</p>}
-    </div>
-    <div className="dialog-buttons">
-      <Button ref={cancel} disabled={sending} onClick={close}>Cancel</Button>
-      {failure ? <Button onClick={() => { setFailure(undefined); setAttempt(n => n + 1); }}>Check again</Button>
-        : <Button variant="danger" disabled={!facts || replaced || checking || held || sending || session !== sessionToken} loading={sending}
-            onClick={() => void confirm()}>{label}</Button>}
-    </div>
+  // Only a review that differs says that something changed. Until it is read, a refusal has no reason yet.
+  let problem: LifecycleProblem | undefined;
+  if (previous?.unknown) problem = "unknown";
+  else if (previous && facts && !replaced) problem = facts.review === previous.facts.review ? "refused"
+    : facts.notesRevision !== previous.facts.notesRevision ? "notes" : "changed";
+  else if (previous && failure) problem = "refused";
+  const status = checking ? "Checking the current run…" : facts || failure || problem ? undefined : "Checking consequences…";
+  return <Dialog isOpen hideHeader initialFocusRef={cancel} className={styles.dialog} onClose={() => { if (!sending) close(); }}
+    title={lifecycleTitle(action, facts?.name ?? name)}>
+    <LifecycleQuestion action={action} name={facts?.name ?? name} facts={facts} round={round} campaign={campaign}
+      replaced={replaced} problem={problem} failure={failure} status={status} sending={sending} cancelRef={cancel}
+      blocked={checking || held || session !== sessionToken}
+      onCancel={close} onConfirm={() => void confirm()} onRetry={() => {
+        // The button makes way for the answer, so the keyboard would be left nowhere.
+        cancel.current?.focus();
+        setFailure(undefined);
+        setAttempt(n => n + 1);
+      }} />
   </Dialog>;
 }

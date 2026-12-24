@@ -105,7 +105,9 @@ async function createNote(req: Request, res: Response, next: NextFunction) {
     const notePath: unknown = typeof body === "object" && body !== null && "path" in body ? body.path : undefined;
     const problem = validateNotePath(notePath);
     if (problem || typeof notePath !== "string") throw new ValidationError(problem ?? "path is required");
-    res.status(201).json(await notesService.createNote(notePath));
+    const vaultId: unknown = typeof body === "object" && body !== null && "vaultId" in body ? body.vaultId : undefined;
+    if (typeof vaultId !== "string" || !vaultId) throw new ValidationError("vaultId is required");
+    res.status(201).json(await notesService.createNote(notePath, vaultId));
   } catch (err) {
     next(err);
   }
@@ -135,4 +137,12 @@ async function search(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-export default { getTree, getNote, getAsset, putNote, createNote, createAsset, search };
+async function getReferences(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getReferences());
+  } catch (err) {
+    next(err);
+  }
+}
+
+export default { getTree, getNote, getAsset, putNote, createNote, createAsset, search, getReferences };

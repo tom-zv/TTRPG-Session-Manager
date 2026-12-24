@@ -1,8 +1,8 @@
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import type { NoteDTO, NoteReferenceDTO, NoteReferencesResponseDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
@@ -1083,6 +1083,97 @@ function creatableVault(initial: string[] = [overview, atlas]) {
   return state;
 }
 
+/** Opens Overview in the editor and types a link to a note that does not exist, then asks to create it. */
+async function createFromLink(user: UserEvent, refuse: Array<{ status: number; message: string }> = []) {
+  const state = creatableVault();
+  state.refuse.push(...refuse);
+  renderNotes(noteUrl(overview));
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  const source = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  await user.type(source, " Meet [[[[Vex");
+  await user.click(screen.getByRole("option", { name: "Create note “Vex”…" }));
+  return { state, source, dialog: within(screen.getByRole("dialog", { name: "Create note" })) };
+}
+
+test("Creating from a link completes it in the draft and opens the note in a new tab, the draft kept and unsaved.", async () => {
+  const user = userEvent.setup();
+  const { state, source, dialog } = await createFromLink(user);
+  await user.selectOptions(dialog.getByRole("combobox", { name: "Folder" }), "Campaign");
+  expect(dialog.getByText("Campaign/Vex.md")).toBeVisible();
+  await user.dblClick(dialog.getByRole("button", { name: "Create" }));
+
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Campaign/Vex.md")));
+  expect(state.created).toEqual(["Campaign/Vex.md"]);
+  expect(source).toHaveValue("Original. Meet [[Vex]]");
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Note text" }).at(-1)).toHaveFocus());
+  await user.click(screen.getByRole("tab", { name: /Overview/ }));
+  expect(source).toBeVisible();
+  expect(source.selectionStart).toBe("Original. Meet [[Vex]]".length);
+});
+
+test("A note that someone else made first leaves the source as typed and offers to open it in a new tab.", async () => {
+  const user = userEvent.setup();
+  const { state, source, dialog } = await createFromLink(user);
+  state.paths.push("Vex.md");
+  await user.click(dialog.getByRole("button", { name: "Create" }));
+
+  // The refreshed list holds the note now, and the reason stays the same.
+  expect(await screen.findByRole("button", { name: "Vex", hidden: true })).toBeInTheDocument();
+  expect(dialog.getByRole("alert")).toHaveTextContent("Vex.md already exists. Nothing was changed.");
+  expect(source).toHaveValue("Original. Meet [[Vex");
+  expect(currentUrl()).toBe(noteUrl(overview));
+  await user.click(dialog.getByRole("button", { name: "Open" }));
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Vex.md")));
+  expect(state.created).toEqual([]);
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+});
+
+test("A failed or cancelled create changes nothing, and the dialog keeps the server's message.", async () => {
+  const user = userEvent.setup();
+  const { state, source, dialog } = await createFromLink(user, [{ status: 500, message: "The disk is full" }]);
+  await user.click(dialog.getByRole("button", { name: "Create" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("The disk is full");
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(source).toHaveValue("Original. Meet [[Vex");
+  await waitFor(() => expect(source).toHaveFocus());
+  expect(currentUrl()).toBe(noteUrl(overview));
+  expect(state.created).toEqual([]);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+});
+
+test("A link to a missing note is shown as missing and creates it from the reader without changing the source.", async () => {
+  const user = userEvent.setup();
+  const state = creatableVault();
+  state.contents.set(overview, "See [[Vex]] and [[charter.pdf]].");
+  renderNotes(noteUrl(overview));
+
+  const missing = await screen.findByRole("link", { name: /^Vex\s*\(missing note\)$/ });
+  expect(reader().getByText(/charter\.pdf/)).toBeVisible();
+  await user.click(missing);
+  await user.click(within(screen.getByRole("dialog", { name: "Create note" })).getByRole("button", { name: "Create" }));
+
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Vex.md")));
+  expect(state.created).toEqual(["Vex.md"]);
+  expect(state.contents.get(overview)).toBe("See [[Vex]] and [[charter.pdf]].");
+  await user.click(screen.getByRole("tab", { name: /Overview/ }));
+  expect(await screen.findByRole("link", { name: "Vex" })).toHaveAttribute("href", noteUrl("Vex.md"));
+});
+
+test("A link is not called missing while the vault list is cut.", async () => {
+  server.use(
+    http.get("/api/notes/tree", () => json({ ...tree, truncated: true })),
+    http.get("/api/notes/note", () => json(noteDto(overview, "See [[Vex]]."))),
+  );
+  renderNotes(noteUrl(overview));
+  expect(await screen.findByText("See Vex.")).toBeVisible();
+  expect(screen.queryByRole("link", { name: /Vex/ })).not.toBeInTheDocument();
+});
+
 const newNoteForm = () => within(screen.getByRole("form", { name: "New note" }));
 const loadedVault = async () => within(await screen.findByRole("region", { name: "Vault notes" }));
 
@@ -1390,6 +1481,119 @@ test("Declining to replace a dirty tab for a search hit stays in that tab with i
   } finally {
     restore();
   }
+});
+
+const mention = (path: string, line: number, target: string, more: Partial<NoteReferenceDTO>): NoteReferenceDTO =>
+  ({ path, line, syntax: "wikilink", kind: "note", target, status: "resolved", excerpt: `[[${target}]] in ${path}`, ...more });
+const referenceAnswer = (references: NoteReferenceDTO[], more: Partial<NoteReferencesResponseDTO> = {}): NoteReferencesResponseDTO =>
+  ({ vaultId: tree.vaultId!, references, unsupported: [], complete: true, omittedNotes: 0, unlistedFolders: 0, skippedNotes: 0, ...more });
+
+test("An ambiguous link clicked in the inactive pane asks which note, and the choice opens in that pane.", async () => {
+  const captains = ["Crew/Captain.md", "Fleet/Captain.md"];
+  installLayoutApis();
+  installMatchMedia(1280);
+  server.use(
+    http.get("/api/notes/tree", () => json({ ...tree, notes: [overview, atlas, ...captains].map(path => ({ path })) })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, path === overview ? "Ask the [[Captain]]." : `Text of ${path}`));
+    }),
+  );
+  renderNotes(noteUrl(overview));
+  fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+  await go(noteUrl(atlas));
+  await pane(2).findByText(`Text of ${atlas}`);
+
+  // The click both activates the pane, which replaces the address, and asks.
+  fireEvent.click(pane(1).getByRole("link", { name: "Captain" }));
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl(overview)));
+  fireEvent.click(await screen.findByRole("button", { name: "Captain, Fleet" }));
+
+  expect(await pane(1).findByText("Text of Fleet/Captain.md")).toBeVisible();
+  expect(pane(2).getByText(`Text of ${atlas}`)).toBeVisible();
+});
+
+test("References lists the mentions of the open note, keeping them while they are followed, and the vault's link problems.", async () => {
+  const user = userEvent.setup();
+  const { revealed, restore } = watchReveals();
+  try {
+    searchableVault({});
+    server.use(http.get("/api/notes/references", () => json(referenceAnswer([
+      mention(atlas, 1, "Overview", { resolved: overview }),
+      mention(longPath, refereeLine, "Overview", { resolved: overview }),
+      mention(overview, 1, "Captain", { status: "ambiguous", candidates: ["Crew/Captain.md", "Fleet/Captain.md"] }),
+      mention(overview, 1, "Finals", { fragment: "Round nine", status: "missing-anchor", resolved: longPath }),
+    ], {
+      complete: false,
+      skippedNotes: 2,
+      unsupported: [{ path: atlas, line: 3, syntax: "html", excerpt: "<a href=x.md>" }],
+    }))));
+    renderNotes(noteUrl(overview));
+    const button = (await loadedVault()).getByRole("button", { name: "References" });
+    await user.click(button);
+
+    const mentions = await findPanel().findByRole("listbox", { name: "Links to this note" });
+    expect(mentions).toHaveFocus();
+    expect(findPanel().getByText(/may be incomplete: 2 notes could not be read/)).toBeVisible();
+    expect(within(mentions).getAllByRole("option")).toHaveLength(2);
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(currentUrl()).toBe(noteUrl(atlas)));
+    // The second mention is still there, and opening it reveals its line.
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(currentUrl()).toBe(noteUrl(longPath)));
+    await waitFor(() => expect(revealed.at(-1)).toHaveTextContent("The referee whistles twice."));
+    expect(within(mentions).getAllByRole("option")).toHaveLength(2);
+
+    await user.click(findPanel().getByRole("button", { name: "Problems (2)" }));
+    const problems = within(findPanel().getByRole("listbox", { name: "Link problems" })).getAllByRole("option");
+    expect(problems.map(row => row.textContent)).toEqual([
+      expect.stringMatching(/Ambiguous.*Could mean Crew\/Captain or Fleet\/Captain/),
+      expect.stringContaining("Missing heading"),
+      expect.stringContaining("HTML link"),
+    ]);
+
+    await user.click(findPanel().getByRole("listbox", { name: "Link problems" }));
+    await user.keyboard("{Escape}");
+    expect(findPanel().queryByRole("listbox")).toBeNull();
+    expect(button).toHaveFocus();
+  } finally {
+    restore();
+  }
+});
+
+test("References tells a failed check and another vault's answer apart, and checks again after a new note.", async () => {
+  const user = userEvent.setup();
+  let answer: () => Response = () => apiError(503, "The notes vault directory is not available");
+  let checks = 0;
+  creatableVault();
+  server.use(http.get("/api/notes/references", () => {
+    checks++;
+    return answer();
+  }));
+  renderNotes();
+  await user.click((await loadedVault()).getByRole("button", { name: "References" }));
+
+  const alert = await findPanel().findByRole("alert");
+  expect(alert).toHaveTextContent("The notes vault directory is not available");
+  answer = () => json(referenceAnswer([mention(atlas, 1, "Gone", { status: "missing" })], { vaultId: "other-vault" }));
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await findPanel().findByText("The vault changed.")).toBeVisible();
+  expect(findPanel().queryByRole("option")).toBeNull();
+
+  answer = () => json(referenceAnswer([]));
+  await user.click(within(findPanel().getByRole("alert")).getByRole("button", { name: "Refresh" }));
+  expect(await findPanel().findByText("No broken or ambiguous links found.")).toBeVisible();
+
+  answer = () => json(referenceAnswer([mention("Later.md", 1, "Gone", { status: "missing" })]));
+  const before = checks;
+  await user.click(findPanel().getByRole("button", { name: "New note…" }));
+  await user.type(newNoteForm().getByRole("textbox", { name: "Name" }), "Later");
+  await user.click(newNoteForm().getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(currentUrl()).toBe(noteUrl("Later.md")));
+  await user.click(findPanel().getByRole("button", { name: "References" }));
+  expect(await findPanel().findByRole("button", { name: /Problems \(1\)/ })).toBeVisible();
+  expect(checks).toBeGreaterThan(before);
 });
 
 describe("Draft recovery", () => {

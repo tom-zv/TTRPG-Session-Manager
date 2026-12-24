@@ -35,6 +35,8 @@ interface ActionControlProps {
   onPickUp?: (event?: DragEvent<HTMLElement>) => void;
   /** A drag of the cue ended, wherever. */
   onPutDown?: () => void;
+  /** Shown in a preview or an embedded passage: what the cue would do, with nothing that runs it. */
+  inert?: boolean;
 }
 
 /** For example "Plays Playlist #3 + Ambience #5 + Opens Encounter #12". */
@@ -221,7 +223,31 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
   );
 };
 
-export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, onPickUp, onPutDown, ...edit }) => {
+const InertCue: FC<{ action: NoteAction; form: NoteActionForm; children?: ReactNode }> = ({ action, form, children }) => {
+  const summary = summarize(action.effects);
+  // A margin cue would float out of the passage's frame.
+  const shown = form === "side" ? "inline" : form;
+  return (
+    <span className={styles.actionWrap} data-form={shown}>
+      <span className={styles.action} data-form={shown} data-effect={action.effects[0]?.type ?? "sfx"} data-inert="" title={summary}>
+        {form === "link" ? (
+          <>
+            {children ?? action.label}
+            <FiZap className={styles.actionLinkIcon} aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <span className={styles.actionTriggerIcon} aria-hidden="true"><FiPlay /></span>
+            <span className={styles.actionLabel}>{action.label}</span>
+          </>
+        )}
+        <span className="visually-hidden"> (inactive here: {summary})</span>
+      </span>
+    </span>
+  );
+};
+
+export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, onPickUp, onPutDown, inert = false, ...edit }) => {
   if (action.kind === "invalid") {
     return (
       <span className={styles.actionWrap} data-form="inline">
@@ -233,6 +259,7 @@ export const ActionControl: FC<ActionControlProps> = ({ action, children, editab
       </span>
     );
   }
+  if (inert) return <InertCue action={action.action} form={action.form}>{children}</InertCue>;
   return (
     <span
       className={styles.actionWrap}

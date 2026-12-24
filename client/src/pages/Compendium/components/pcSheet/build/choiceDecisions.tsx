@@ -10,13 +10,28 @@ import { acquireItemId, type AcquireAnswers, type AcquireNode, type AcquirePrevi
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
+import { UNSHOWN_SPELLS } from "./hiddenLosses.js";
 import type { StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
 import styles from "../features/FeaturesTab.module.css";
 
-/** The held features an answer given here takes off the character, said before it is saved. */
-export function RemovesNote({ names }: { names: readonly string[] | undefined }) {
-  return names?.length ? <p className={styles.muted} role="status">Saving removes: {names.join(", ")}.</p> : null;
+/** The held features an answer given here takes off the character, said before it is saved. `checks`: those only the save can tell about. */
+export function RemovesNote({ names, checks }: { names?: readonly string[]; checks?: readonly string[] }) {
+  if (!names?.length && !checks?.length) return null;
+  const parts = [names?.length ? `Saving removes: ${names.join(", ")}.` : "", checks?.length ? `Checked on save: ${checks.join(", ")}.` : ""];
+  return <p className={styles.muted} role="status">{parts.filter(Boolean).join(" ")}</p>;
+}
+
+/** The spells a feat's list loses and gets with the feat it follows, said before it is saved (`AcquirePreview.tables`). */
+export function SlotTablesNote({ tables }: { tables: AcquirePreview["tables"] }) {
+  return tables.map(table => "hidden" in table
+    ? <p key="hidden" className={styles.muted} role="status">Checked on save: {UNSHOWN_SPELLS}.</p>
+    : (
+      <p key={table.name} className={styles.muted} role="status">
+        {[table.goes.length ? `Saving removes from ${table.name}: ${table.goes.join(", ")}.` : "",
+          table.comes.length ? `Saving adds to ${table.name}, always prepared: ${table.comes.join(", ")}.` : ""].filter(Boolean).join(" ")}
+      </p>
+    ));
 }
 
 type ChoiceDecisionsOptions = {
@@ -300,7 +315,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             owner={node.option}
             classId={nodeClassId(preview.build, node)}
           />
-          {draft?.dirty && <RemovesNote names={node.removes} />}
+          {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
         </>),
       };
     });

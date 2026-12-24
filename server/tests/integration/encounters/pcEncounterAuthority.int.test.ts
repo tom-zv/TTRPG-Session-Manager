@@ -1,6 +1,8 @@
 import type { LifecycleAction, LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { confirmation, reviewed } from "../../fixtures/lifecycle.js";
+import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import { pendingReminders } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { expect, test, vi } from "vitest";
 import type { RowDataPacket } from "mysql2";
@@ -25,6 +27,7 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { readPcCurrentHp, readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { readNotes, writeNotes } from "src/api/encounters/library/libraryModel.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -1355,10 +1358,12 @@ test("Set all to full covers full, overridden and kept PCs, and refuses a party 
   expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
 });
 
-async function lifecycleTable() {
+async function lifecycleTable(prepare: (wolf: number) => DnD5eEncounterEvent[] = () => []) {
   const f = await openingParty();
   const { board, mira } = f;
   await deployParty(board, mira, mira);
+  const more = prepare(f.wolf);
+  if (more.length) await board.apply(...more);
   await board.apply(await review(board, { 0: "full" }, true));
   await board.apply(damage(0, 8), hp(1, 1));
   const path = `/api/dnd5e/encounters/${board.id}`;
@@ -1369,7 +1374,11 @@ async function lifecycleTable() {
     (await asToken(readReview(action), f.gm.token).expect(200)).body as LifecycleReview;
   const remove = (review: string, token = f.gm.token) => asToken(f.http.delete(path), token).send({ campaignId, review });
   const storedHp = () => readPcCurrentHp(dnd5ePool, mira);
-  return { ...f, readReview, readLifecycle: read, remove, storedHp, path };
+  /** Answer an earlier review, by the route each action has. */
+  const confirm = async ({ action, review }: LifecycleReview) => action === "deleteEncounter"
+    ? (await remove(review)).status === 200
+    : (await board.send(board.request([{ type: action, values: { review } }]))).success;
+  return { ...f, readReview, readLifecycle: read, remove, confirm, storedHp, path };
 }
 
 async function reviewedTable(action: LifecycleAction) {
@@ -1448,6 +1457,179 @@ test("a replacement without a board edit invalidates all three reviews, and the 
   expect(await f.storedHp()).toBe(16);
   expect((await readPcSheetRow(dnd5ePool, f.mira)).binding?.encounterId).toBe(former.id);
   expect(await f.selected()).toBe(former.id);
+});
+
+/** A reminder at the start of this round and every later one. */
+const reminder = (id: number, text: string, round = 1): DnD5eEncounterEvent => ({
+  type: "schedule", values: { type: "create", id, plan: { text, round, repeat: true, count: null, side: "start" } },
+});
+const actionsUnderReview: LifecycleAction[] = ["endCombat", "resetEncounter", "deleteEncounter"];
+
+test.each(actionsUnderReview)("1570 · %s holds while a private reminder and a save are settled, and asks nothing about those still waiting", async action => {
+  const f = await lifecycleTable(wolf => [
+    addEntity(wolf), reminder(1, "The dam groans"), reminder(2, "The horn sounds"),
+    { type: "updateEncounterSettings", values: { patch: { automation: { concentrationChecks: true } } } },
+  ]);
+  const { board } = f;
+  const hitWolf = () => board.apply(damage(2, 1));
+  await board.apply({ type: "effect", values: { type: "apply", source: 2, targets: [{ instanceId: 2 }],
+    preset: { name: "Ward", concentration: true } } });
+  await hitWolf();
+  const before = await board.stored();
+  const due = pendingReminders(before.schedule!);
+  const [save] = before.effects!.pending;
+  expect(due.map(item => item.text)).toEqual(["The dam groans", "The horn sounds"]);
+  expect(save).toMatchObject({ instanceId: 2 });
+  const facts = await f.readLifecycle(action);
+
+  await board.apply({ type: "schedule", values: { type: "done", dueId: due[0].id } });
+  await board.apply(reminder(3, "The rope frays", 2));
+  await board.apply({ type: "schedule", values: { type: "stop", id: 2, revision: 1 } });
+  expect(await board.send({ ...board.request([{ type: "effect", values: { type: "resolve", resolutions: [
+    { pendingId: save.id, revision: save.revision, outcome: "success" },
+  ] } }]), baseVersion: (await board.stored()).version })).toEqual({ success: true });
+  await hitWolf();
+  const waiting = await board.stored();
+  expect(pendingReminders(waiting.schedule!)).toHaveLength(1);
+  expect(waiting.effects!.pending).toHaveLength(1);
+  const run = { encounterId: board.id, runId: facts.runId! };
+  const recorded = await actionModel.listAfter(run, 0, dnd5ePool);
+
+  expect(await f.readLifecycle(action)).toEqual(facts);
+  expect(await f.confirm(facts)).toBe(true);
+  const after = await snapshotModel.getSnapshot(board.id);
+  const appended = (await actionModel.listAfter(run, 0, dnd5ePool)).slice(recorded.length)
+    .map(entry => entry.appliedEvents.map(event => event.type));
+  // End settled nothing for the GM and passed no turn. After Reset the stopped reminder stays stopped.
+  const { schedule, currentRound, currentTurn, turnGeneration, effects } = waiting;
+  const outcome = {
+    endCombat: { hp: 16, appended: [["endCombat"]],
+      board: { phase: "ended", schedule, currentRound, currentTurn, turnGeneration, pending: effects!.pending } },
+    resetEncounter: { hp: 7, appended: [], board: { phase: "setup", currentRound: 0, pending: [],
+      schedule: { ...schedule, due: [], done: [], reminders: [{ id: 1 }, { id: 3 }] } } },
+    deleteEncounter: { hp: 16, appended: [], board: {} },
+  }[action];
+  expect({ hp: await f.storedHp(), appended, board: { ...after, pending: after?.effects?.pending ?? [] } }).toMatchObject(outcome);
+  expect(after === null).toBe(action === "deleteEncounter");
+});
+
+test.each(actionsUnderReview)("%s asks again after a player's hit on a PC whose sheet it names", async action => {
+  const f = await lifecycleTable();
+  const { board } = f;
+  await asToken(f.http.put(`/api/dnd5e/entities/${f.mira}/controllers`), f.gm.token).send({ userIds: [f.owner.user.id] }).expect(200);
+  expect(await emitWithAck(f.ownerSocket, "encounter:join", { encounterId: board.id })).toMatchObject({ success: true });
+  const facts = await f.readLifecycle(action);
+  expect(await emitWithAck(f.ownerSocket, "encounter:request", board.request([damage(0, 5)]))).toEqual({ success: true });
+  const hit = await board.stored();
+  expect(await f.confirm(facts)).toBe(false);
+  expect(await board.stored()).toEqual(hit);
+  expect(await f.storedHp()).toBe(7);
+  const fresh = await f.readLifecycle(action);
+  expect(fresh.sheets[0].live.currentHp).toBe(11);
+  expect(await f.confirm(fresh)).toBe(true);
+  expect(await f.storedHp()).toBe(action === "resetEncounter" ? 7 : 11);
+});
+
+test.each(actionsUnderReview)("%s of a fight from before runs were recorded holds when its first private edit starts one", async action => {
+  const f = await lifecycleTable();
+  const { board } = f;
+  await dnd5ePool.execute("DELETE FROM dnd5e.encounter_action_runs WHERE encounter_id = ?", [board.id]);
+  const facts = await f.readLifecycle(action);
+  expect(facts.runId).toBeNull();
+  await board.apply(reminder(1, "The dam groans", 2));
+  expect(await actionModel.currentRun(board.id, dnd5ePool)).not.toBeNull();
+  expect(await f.confirm(facts)).toBe(true);
+});
+
+test.each([["resetEncounter", 7], ["endCombat", 16]] as const)("1570 · %s and then Delete leaves %i HP, and a spent use stays spent", async (first, expectedHp) => {
+  const f = await lifecycleTable();
+  const { mira } = f;
+  const poolId = "luck" as PcManualPoolId;
+  const sheetPath = `/api/dnd5e/entities/${mira}/pc-sheet`;
+  const sheet = async () => (await asToken(f.http.get(`${sheetPath}?campaignId=${f.home.id}`), f.gm.token).expect(200)).body as PcSheet;
+  const { build, revisions } = await sheet();
+  await withTransaction(dnd5ePool, db => storePcBuild(db, mira, { ...build, pools: [
+    { id: poolId, label: "Luck", source: { name: "Lucky" }, capacity: 3, recovery: [{ on: "long", kind: "all" }] },
+  ] }, revisions.build + 1));
+  await asToken(f.http.post(`${sheetPath}/commands?campaignId=${f.home.id}`), f.gm.token)
+    .send({ kind: "spendPool", poolId, amount: 2, expected: (await sheet()).revisions }).expect(200);
+
+  expect(await f.confirm(await f.readLifecycle(first))).toBe(true);
+  expect(await f.storedHp()).toBe(expectedHp);
+  const deleting = await f.readLifecycle("deleteEncounter");
+  expect(deleting.sheets).toEqual([]);
+  expect(await f.confirm(deleting)).toBe(true);
+  expect(await f.storedHp()).toBe(expectedHp);
+  expect((await sheet()).play.spent).toEqual({ [poolId]: 2 });
+  expect(await f.selected()).toBeUndefined();
+});
+
+test("a note saved after the review refuses Delete, also when its save is only just being written", async () => {
+  const f = await lifecycleTable();
+  const { board } = f;
+  const notes = `/api/dnd5e/encounters/library/notes/${board.id}?campaignId=${f.home.id}`;
+  const first = await f.readLifecycle("deleteEncounter");
+  expect(first.notesRevision).toBe(0);
+  expect((await f.readLifecycle("resetEncounter")).notesRevision).toBeUndefined();
+  await asToken(f.http.put(notes), f.gm.token).send({ revision: 0, text: "The ferryman lies" }).expect(200);
+  await f.remove(first.review).expect(409);
+
+  const second = await f.readLifecycle("deleteEncounter");
+  expect(second.notesRevision).toBe(1);
+  // This save holds the encounter row, so the Delete behind it must not decide on notes it read earlier.
+  let removing!: Promise<{ status: number }>;
+  await withTransaction(dnd5ePool, async db => {
+    const current = (await readNotes(db, f.home.id, board.id, true))!;
+    removing = Promise.resolve(f.remove(second.review));
+    await waitOnRow("core", "encounters");
+    await writeNotes(db, board.id, { revision: current.revision + 1, text: "The ferryman is Alex" });
+  });
+  expect((await removing).status).toBe(409);
+  expect((await asToken(f.http.get(notes), f.gm.token).expect(200)).body).toEqual({ revision: 2, text: "The ferryman is Alex" });
+  expect((await board.stored()).phase).toBe("running");
+  expect(await f.storedHp()).toBe(7);
+  expect(await f.confirm(await f.readLifecycle("deleteEncounter"))).toBe(true);
+});
+
+test.each(["resetEncounter", "deleteEncounter"] as const)("a fresh %s of the replaced fight writes no sheet and keeps the players' board", async action => {
+  const f = await lifecycleTable();
+  const { board, former } = f;
+  await deployParty(former, f.mira);
+  await former.apply(start, hp(4));
+  await board.apply(hp(2));
+  const facts = await f.readLifecycle(action);
+  expect(facts).toMatchObject({ selected: { id: former.id }, sheets: [] });
+  const sheet = await readPcSheetRow(dnd5ePool, f.mira);
+  expect(await f.confirm(facts)).toBe(true);
+  expect(await readPcSheetRow(dnd5ePool, f.mira)).toEqual(sheet);
+  expect(await f.storedHp()).toBe(16);
+  expect(await f.selected()).toBe(former.id);
+  expect((await former.stored()).entityStates[0].currentHp).toBe(4);
+});
+
+test("1574 · a GM's credit correction after End changes the totals and leaves the ended roster, the sheet and the next fight alone", async () => {
+  const f = await lifecycleTable();
+  const { board, former } = f;
+  await board.apply({ type: "damage", values: { targetId: 1, amount: 1, source: { kind: "combatant", instanceId: 0 } } });
+  await board.apply(await reviewed(board.id, "endCombat"));
+  await deployParty(former, f.mira);
+  await former.apply(start, damage(0, 3));
+  const untouched = async () => ({ ended: await board.stored(), next: await former.stored(), hp: await f.storedHp(),
+    sheet: await readPcSheetRow(dnd5ePool, f.mira), nextRows: await combatEventsModel.listByEncounterId(former.id) });
+  const dealt = async () => ((await asToken(f.http.get(`${f.path}/stats`), f.gm.token).expect(200)).body as EncounterCombatStats)
+    .combatants.reduce((sum, row) => sum + row.damageDealt, 0);
+  const before = await untouched();
+  expect(before.hp).toBe(16);
+  expect(await dealt()).toBe(1);
+  const credited = (await combatEventsModel.listByEncounterId(board.id)).find(row => row.source_instance_id === 0)!;
+  const patch = (body: object) => asToken(f.http.patch(`${f.path}/combat-events/${credited.id}`), f.gm.token).send(body).expect(200);
+  await patch({ isVoided: true });
+  expect(await dealt()).toBe(0);
+  await patch({ isVoided: false, source: { kind: "environment" } });
+  expect(await dealt()).toBe(0);
+  await patch({ source: { kind: "combatant", instanceId: 0 } });
+  expect(await dealt()).toBe(1);
+  expect(await untouched()).toEqual(before);
 });
 
 test("only a GM in the right campaign can review or confirm, and neither changed vitals nor a replacement run can reuse End", async () => {

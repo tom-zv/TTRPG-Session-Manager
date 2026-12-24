@@ -112,23 +112,27 @@ export function useLiveEncounterController({
   // A queue drain can apply several operations before React displays the board.
   // Capture control at entry so a later reveal or grant cannot create a cue.
   const controlled = useRef(new Set<number>());
-  const [cue, setCue] = useState<{ version: number; generation: number; members: number[] }>();
+  // The turn last seen on any state the board got, null when nobody had one. A snapshot comes before any operation.
+  const seenTurn = useRef<number | null>(null);
+  const [cue, setCue] = useState<{ version: number; turn: number; members: number[] }>();
   const observeTurn = useCallback<NonNullable<typeof immunity.receive>>((state, operation) => {
-    if (!operation || state.phase !== "running" || document.hidden ||
+    const live = state.phase === "running" ? rosterState(state) : undefined;
+    const turn = live?.roster.schedule.occurrence?.id ?? null;
+    const previous = seenTurn.current;
+    seenTurn.current = turn;
+    if (!operation || !live || document.hidden ||
       operation.appliedEvents.some(event => event.type === "restoreCombat" || event.type === "resetEncounter")) {
       setCue(undefined);
       return;
     }
-    const live = rosterState(state);
-    const generation = live.turnGeneration;
-    if (!operation.appliedEvents.some(event => event.type === "nextTurn")) {
-      setCue(previous => previous?.generation === generation ? previous : undefined);
+    if (turn === null || turn === previous) {
+      setCue(last => last?.turn === turn ? last : undefined);
       return;
     }
     const slot = currentSlot(live);
     const members = live.entityStates.filter(entity => slot?.memberIds.includes(entity.instanceId) &&
       controlled.current.has(entity.instanceId) && isInPlay(entity)).map(entity => entity.instanceId);
-    setCue(members.length ? { version: operation.version, generation, members } : undefined);
+    setCue(members.length ? { version: operation.version, turn, members } : undefined);
   }, []);
   // A replacement snapshot can skip an entire Reset and Start. Do not revive
   // an earlier action until history has identified the run of that snapshot.
@@ -546,7 +550,9 @@ export function useLiveEncounterController({
     controlled.current = isPlayerBoard && sheetRoute.boardActive && isWritable && isRunning && !isBootstrapping
       ? eligible : new Set();
   });
-  const feedbackTurnVersion = cue && cue.generation === board?.turnGeneration &&
+  // A turn whose board could not be read is not announced when a later read brings it.
+  if (cue && hold?.failed) setCue(undefined);
+  const feedbackTurnVersion = cue && cue.turn === board?.roster.schedule.occurrence?.id &&
     activeSources.some(member => cue.members.includes(member.instanceId)) ? cue.version : undefined;
   const quickSheetEntity = sheetRoute.requestedId === undefined
     ? undefined

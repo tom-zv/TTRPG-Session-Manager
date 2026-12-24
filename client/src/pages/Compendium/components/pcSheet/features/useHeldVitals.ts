@@ -3,10 +3,10 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuildSave, PcFeature, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { clampScore, pcAbilityAward, pcReleaseAbilityAnswers, pcReleaseDroppedIncreases } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
-import { pcConstitutionHitPoints, pcLostFeaturePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcConstitutionGain, pcConstitutionHitPoints, pcLostFeaturePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { constitutionVitals } from "../build/useConstitutionVitals.js";
-import { usePcSheetAdapter } from "../adapter.js";
+import { previewVitals } from "../build/VitalsPreview.js";
+import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { NO_ANSWERS } from "./acquireDraft.js";
 import { replaceFeature } from "./buildChanges.js";
 import type { HeldChoices } from "./useHeldChoices.js";
@@ -34,7 +34,7 @@ function answeredScores(sheet: PcSheet, feature: PcFeature, option: PcCatalogOpt
 }
 
 /**
- * The maximum HP a feature's changed answers leave, for the two editors to show before saving. Undefined while it stays.
+ * The maximum HP a feature's changed answers leave, for the two editors to show before saving. Undefined while it stays, and in an encounter while nothing more is owed.
  * The number is confirmed only when the answers change scores and saves alone: another grant can bring hit points of its own.
  */
 export function useHeldVitals(feature: PcFeature, option: PcCatalogOptionDetail | undefined, held: HeldChoices, canAuthor?: boolean) {
@@ -45,9 +45,11 @@ export function useHeldVitals(feature: PcFeature, option: PcCatalogOptionDetail 
   return useMemo(() => {
     if (!option || !result || Object.keys(result.errors).length > 0) return undefined;
     const next = answeredScores(sheet, feature, option, result.choices, result.requests);
-    const hp = pcConstitutionHitPoints(sheet.entity.hp, sheet.build, next.build, sheet.entity.abilityScores.con, next.entity.abilityScores.con, sheet.inventory.items);
-    if (hp === sheet.entity.hp) return undefined;
-    const vitals = constitutionVitals(sheet, next, NO_ANSWERS, hp);
+    const change = [sheet.build, next.build, sheet.entity.abilityScores.con, next.entity.abilityScores.con, sheet.inventory.items] as const;
+    const hp = pcConstitutionHitPoints(sheet.entity.hp, ...change);
+    const gained = pcConstitutionGain(...change);
+    if (isBound(sheet.context) ? gained === 0 : hp === sheet.entity.hp) return undefined;
+    const vitals = previewVitals(sheet, next, NO_ANSWERS, { base: hp, gained });
     // A feature held for an answer that goes can give points back, which only the save reads.
     const scoresOnly = pcLostFeaturePicks(sheet.build, next.build).length === 0 && result.requests.every(request => request.keys.every(line => /^\d+:(abilityIncrease|save):/.test(line)));
     return { vitals, confirm: scoresOnly ? (change: PcBuildSave) => vitals.confirm(change) : undefined };

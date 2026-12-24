@@ -1,0 +1,215 @@
+/* The study's Alerts dialog (07-player-board, .preferences): a bottom sheet on a phone. */
+.sheet:global(.dialog-container) {
+  position: fixed;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  width: min(100%, 420px);
+  max-width: none;
+  max-height: calc(100dvh - 110px);
+  margin: 0 auto;
+  padding: 5px 16px calc(12px + env(safe-area-inset-bottom));
+  border-color: #4d6078;
+  border-radius: 14px 14px 0 0;
+  background: #1a2635;
+  box-shadow: 0 -10px 28px #07111c55;
+}
+
+.popover {
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 16px));
+  padding: 5px 16px 12px;
+  border-color: #4d6078;
+  border-radius: 12px;
+  background: #1a2635;
+}
+
+.sheet :global(.dialog-header),
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+}
+
+.sheet :global(.dialog-header) h2,
+.heading h2 {
+  margin: 0;
+  font: 600 20px var(--enc-serif);
+}
+
+.sheet :global(.close-button),
+.heading button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+/* The study closes with a 19px X; the dialog's glyph is a text ×, sized to match. */
+.sheet :global(.close-button) { font-size: calc(var(--fs-base) * 2); line-height: 1; }
+.heading button svg { width: 19px; height: 19px; }
+
+.sheet :global(.dialog-content) { padding: 0; }
+
+.intro,
+.hint,
+.subtle,
+.note,
+.missing,
+.issue {
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--enc-muted);
+}
+
+.intro { margin: 12px 0 0; }
+
+.group {
+  margin-top: 14px;
+  padding-top: 5px;
+  border-top: 1px solid #526176;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.line h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.4;
+  color: #cbd8e9;
+}
+
+.action {
+  flex: none;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--enc-blue);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action:disabled {
+  color: var(--enc-muted);
+  opacity: 0.65;
+  cursor: default;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 55px;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-base);
+  line-height: 1.32;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The phone workspace's touch-size rule for portalled dialogs outranks one class; the study's row is 55px. */
+.sheet .option.option.option.option { min-height: 55px; }
+
+/* A choice this device lacks stays readable: only its switch dims. */
+.option:disabled { cursor: default; opacity: 1; }
+.option:enabled:hover,
+.action:enabled:hover { background: #93b6e522; }
+
+.option + .option,
+.option + .issue + .option { border-top: 1px solid var(--enc-line); }
+
+.option svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  color: var(--enc-muted);
+}
+
+.copy {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-lead);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.copy small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.track {
+  display: flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  border: 1px solid #8192a9;
+  border-radius: 20px;
+  background: #111c29;
+}
+
+.track::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #b7c6d7;
+}
+
+.option[aria-checked="true"] .track {
+  justify-content: flex-end;
+  border-color: #d8e4f0;
+  background: #b6c7da;
+}
+
+.option[aria-checked="true"] .track::before { background: #152333; }
+.option:disabled .track { opacity: 0.55; }
+
+.hint {
+  min-height: 46px;
+  margin: 12px 0 0;
+  padding: 4px 0 3px;
+}
+
+.hint span { display: block; }
+
+.missing,
+.issue { color: var(--enc-gold); }
+
+.copy .missing { line-height: 1.32; }
+
+.issue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 0;
+}
+
+.note:empty { display: none; }

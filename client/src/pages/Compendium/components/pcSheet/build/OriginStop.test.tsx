@@ -322,11 +322,11 @@ describe("hit points follow Constitution", () => {
     expect(stop.queryByText(/Max(imum)? HP 40 →/)).toBeNull();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].entity?.hp).toBeUndefined();
-    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 40, credit: 6 });
+    // The unchanged maximum is sent too: it counts the scores beside it.
+    expect(recorder.saves[0]).toMatchObject({ entity: { hp: 40 }, scoresCountForMaximum: true, confirmedMaximum: { maximum: 40, credit: 6 } });
   });
 
-  test("in a live encounter the scores are saved and the maximum stays, as the stop says", async () => {
+  test("in a live encounter the scores are saved and what they are worth is owed after it, as the stop says", async () => {
     const user = userEvent.setup();
     const sheet = own(boundNeris);
     const { stop, recorder } = renderOrigin({ sheet });
@@ -336,11 +336,15 @@ describe("hit points follow Constitution", () => {
     const raised = sheet.entity.abilityScores.con + 2;
     await user.clear(con);
     await user.type(con, String(raised));
-    expect(scores.getByText(`The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`)).toBeVisible();
+    const levels = sheet.build.classes.reduce((sum, entry) => sum + entry.level, 0);
+    expect(scores.getByText(`Maximum HP +${levels} after the encounter (Constitution modifier +1 at ${levels} levels).`)).toBeVisible();
+    expect(stop.getByText(`Max HP +${levels} pending after the encounter`)).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity?.hp).toBeUndefined();
     expect(recorder.saves[0].entity?.abilityScores?.con).toBe(raised);
+    expect(recorder.saves[0]).toMatchObject({ scoresCountForMaximum: true, confirmedMaximum: { maximum: sheet.entity.hp, credit: -levels } });
+    expect(saveAsServer(recorder.saves[0], sheet, new Map())).toMatchObject({ kind: "ok", sheet: { calculated: { hp: { owed: levels } } } });
   });
 });
 
@@ -708,6 +712,23 @@ describe("Customize… on a Compendium background (O6)", () => {
     expect(save.acquire).toEqual(expect.arrayContaining([expect.objectContaining({ optionId: CATALOG_IDS.cinderWard, featureId: feat?.id })]));
     const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
     expect(keys.some(key => key.includes(":feature:"))).toBe(false);
+  });
+
+  test("Another feat that a pick holds already asks for no second copy", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    const cinder: PcFeature = { id: "feature-cinder" as PcFeatureId, name: "Cinder Ward", category: "feat", source: { name: "Cinder Ward", catalogId: CATALOG_IDS.cinderWard },
+      choices: [{ key: "effect", selections: [{ key: "ember", label: "Ember shell" }] }], paragraphs: [], from: { ref: "species", choice: "feat" } };
+    const { stop, recorder } = renderOrigin({ sheet: reprojectSheet(base, { build: { ...base.build, features: [...base.build.features, cinder],
+      species: { name: "Human", choices: [{ key: "feat", selections: [{ key: "pick", label: "Cinder Ward", catalogId: CATALOG_IDS.cinderWard }] }] } } }) });
+    await choose(user, stop, "Background", "Acolyte");
+    await customize(user, stop, "Another feat");
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Cinder Ward\b/ }));
+    expect(stop.queryByRole("button", { name: "Ward effect" })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.some(request => request.optionId === CATALOG_IDS.cinderWard)).toBe(false);
   });
 
   test("Other proficiencies: as many skills as the background grants, from all eighteen, in place of its own", async () => {
@@ -1333,6 +1354,33 @@ describe("Languages and species follow the rules (F2)", () => {
     expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Elvish", "Sylvan"]);
   });
 
+  test("languages held and picked here stay when a species that also gives them is taken and changed for one that does not", async () => {
+    const user = userEvent.setup();
+    const speaker: PcCatalogOptionDetail = { ...gnomeling, id: 97, name: "Hillfolk", metadata: { ...gnomeling.metadata, sizes: ["Small"],
+      proficiencies: ["Common", "Dwarvish", "Orc"].map(label => ({ kind: "language", value: label.toLowerCase(), label })) } };
+    const quiet: PcCatalogOptionDetail = { ...gnomeling, id: 98, name: "Mutefolk", metadata: { ...gnomeling.metadata, sizes: ["Small"] } };
+    const catalog = createFakeCatalog({ options: [...catalogMap([speaker, quiet]).values()] });
+    const base = speechless();
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>,
+      { sheet: own(reprojectSheet(base, { build: { ...base.build, training: { ...base.build.training, languages: ["Common", "Orc"] } } })) });
+    const stop = within(screen.getByRole("form", { name: "Origin" }));
+    const pick = async (name: RegExp) => {
+      await focusOn(user, stop, "Languages");
+      await user.click(decision(stop, "Languages").getByRole("button", { name }));
+    };
+    await pick(/^Dwarvish/);
+    await choose(user, stop, "Species", "Hillfolk");
+    await pick(/^Elvish/);
+    await user.click(row(stop, "Species").getByRole("button", { name: "Change…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose species" }));
+    await user.click(await picker.findByRole("option", { name: /^Mutefolk\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Mutefolk" }));
+    await waitFor(() => expect(row(stop, "Languages").getByText("Common, Orc, Dwarvish, Elvish")).toBeVisible());
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Orc", "Dwarvish", "Elvish"]);
+  });
+
   test("Common shown as held stays with the languages picked here when a 2014 background without it follows", async () => {
     const user = userEvent.setup();
     const wayfarer: PcCatalogOptionDetail = {
@@ -1603,6 +1651,28 @@ describe("scores this view did not type follow the saved sheet", () => {
     await pickLanguage(user, stop, /^Dwarvish/);
     await pickLanguage(user, stop, /^Dwarvish/);
     await refresh();
+    expect(row(stop, "Languages").getByText("Common, Elvish, Dwarvish")).toBeVisible();
+    expect(stop.queryByText(/languages changed while you were editing/)).not.toBeInTheDocument();
+  });
+
+  test("a language both views added, taken out and put in again here, goes with a note when the other view removes it", async () => {
+    const user = userEvent.setup();
+    const lists = [["Common", "Elvish", "Dwarvish"], ["Common", "Elvish"]];
+    const { stop, refresh } = renderViews({ sheet: speaking(fresh(), ["Common", "Elvish"]), refresh: current => speaking(current, lists.shift()!) });
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await refresh();
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await pickLanguage(user, stop, /^Dwarvish/);
+    expect(row(stop, "Languages").getByText("Common, Elvish, Dwarvish")).toBeVisible();
+    expect(stop.queryByText(/languages changed while you were editing/)).not.toBeInTheDocument();
+    await refresh();
+    expect(row(stop, "Languages").getByText(/Common, Elvish(?!, Dwarvish)/)).toBeVisible();
+    inFoot(stop, stop.getByText(/languages changed while you were editing: Dwarvish removed/));
+    await pickLanguage(user, stop, /^Giant/);
+    inFoot(stop, stop.getByText(/languages changed while you were editing: Dwarvish removed\. Confirm saves the languages shown here/));
+    await pickLanguage(user, stop, /^Giant/);
+    // Put in once more, it is this view's own again.
+    await pickLanguage(user, stop, /^Dwarvish/);
     expect(row(stop, "Languages").getByText("Common, Elvish, Dwarvish")).toBeVisible();
     expect(stop.queryByText(/languages changed while you were editing/)).not.toBeInTheDocument();
   });

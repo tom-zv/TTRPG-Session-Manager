@@ -1,5 +1,5 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks } from "../pcSpellGrants.js";
 import { pcHeldPoolRule, pcRenamedPoolRule } from "../pcPoolRules.js";
@@ -21,6 +21,7 @@ import { resolveAcquirePlan } from "./plan.js";
 import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcGivenBranch, pcGivenCopy, pcHeldFeatSources, pcSlotFeats, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
+import { pcWithFeatHeirs } from "./sharedFeats.js";
 import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
 
 // ─── Refreshing and removing ──────────────────────────────────────────────────
@@ -50,14 +51,29 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  * option's pools and spell sources follow, except those tied to another class. A pool the player made
  * manual keeps its number. `choices` are the feature's or the class's, subclass's, species' or background's
  * answers that still fit (02-R5). `heldFeats` are the feats a feat's slot reads its table from (`pcHeldFeatSources`): with
- * all of them the table of a mark no longer held goes (C14-4-R2), else what the feat holds stays. Undefined when the origin does not link this option.
+ * all of them the table of a mark no longer held goes (C14-4-R2), else what the feat holds stays. `unlisted`
+ * (`pcUnlistedSpells`) are spells a preview keeps for the save to settle. Undefined when the origin does not link this option.
  */
 export function refreshPcOrigin(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[], heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
+  unlisted: readonly PcSpell[] = [],
 ): PcBuild | undefined {
-  const refreshed = refreshedPcOrigin(build, ref, option, choices, heldFeats);
+  const refreshed = refreshedPcOrigin(build, ref, option, choices, heldFeats, unlisted);
   // A refresh that drops the selected formula from its last owner clears the selection with it.
   return refreshed && pcWithoutLostArmorFormula(build, withRuleNames(build, refreshed, ref));
+}
+
+/**
+ * The held spells an origin was granted outright that its option's record no longer lists. A player's record leaves out a
+ * spell the campaign cannot use, so there only the save can tell whether the option still grants one.
+ */
+export function pcUnlistedSpells(
+  build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcSpell[] {
+  const listed = new Set([option, ...heldFeats?.values() ?? []].flatMap(({ metadata }) => metadata.spellSuggestions ?? []).map(({ name }) => name.trim().toLowerCase()));
+  const granted = new Set(pcSpellMarks(pcOriginAt(build, ref))
+    .filter(mark => !mark.choice && !["level", "fixed", "book"].includes(mark.line)).map(mark => mark.id));
+  return build.spellSources.flatMap(source => source.spells.filter(spell => granted.has(spell.id) && !listed.has(spell.name.trim().toLowerCase())));
 }
 
 /**
@@ -90,7 +106,8 @@ function withRuleNames(before: PcBuild, after: PcBuild, ref: PcOriginRef): PcBui
 }
 
 function refreshedPcOrigin(
-  build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[], heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
+  build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices: PcFeatureChoice[] | undefined, heldFeats: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
+  unlisted: readonly PcSpell[],
 ): PcBuild | undefined {
   const snapshot = refreshSnapshot(build, ref, option, choices);
   if (!snapshot) return undefined;
@@ -128,7 +145,7 @@ function refreshedPcOrigin(
       }
       const offer = offers.get(mark.line);
       if (!offer) {
-        if (fromOthers) retained.set(mark.mark, mark.mark);
+        if (fromOthers || unlisted.some(({ id }) => id === spell.id)) retained.set(mark.mark, mark.mark);
         return spell;
       }
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
@@ -333,9 +350,15 @@ export function relinkFeaturePreferences(build: PcBuild, removed: ReadonlySet<st
 
 /**
  * A feature with what only it owns: the spell sources it grants, manual pools nothing else refers to and the features held
- * for its picks (`pcPickedFrom`). The shared twin of the sheet's own removal, for a part the save takes away.
+ * for its picks (`pcPickedFrom`). The shared twin of the sheet's own removal, for a part the save takes away. With `options`
+ * (`pcHeirOptionIds`), a feat held for its picks that another owner gives too stays as that one's, and one that an owner
+ * hidden from the viewer may give stays for the save to settle (`states`, `PcSheet.catalogStates`).
  */
-export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+export function withoutFeature(
+  build: PcBuild, id: PcFeatureId, options?: ReadonlyMap<number, PcCatalogOptionDetail>, states?: PcSheet["catalogStates"],
+): PcBuild {
+  const feature = options && build.features.find(entry => entry.id === id);
+  if (feature) build = pcWithFeatHeirs(build, [feature], options, { held: true, states }).build;
   const { gone, kept } = pcPickedFrom(build, id);
   return [...gone].reverse().reduce((next, feature) => withoutOneFeature(next, feature.id),
     withoutOneFeature(pcWithoutPickLink(build, new Set(kept.map(feature => feature.id))), id));

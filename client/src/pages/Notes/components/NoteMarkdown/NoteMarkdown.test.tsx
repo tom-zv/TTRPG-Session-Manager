@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { apiError } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
+import { currentHash, currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
 
 afterEach(() => {
@@ -296,4 +296,55 @@ test("A link to a heading or block keeps that passage in its address.", () => {
     note + "#Smugglers",
     note,
   ]);
+});
+
+test("A link that could mean two notes asks which, by click or Enter; Cancel changes nothing and the choice keeps the passage.", async () => {
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
+  const user = userEvent.setup();
+  renderNote("Ask the [[Captain#Orders|captain]].\n\n![[Captain]]", {
+    notePaths: ["Crew/Captain.md", "Fleet/Captain.md"],
+  });
+  const link = screen.getByRole("link", { name: "captain" });
+
+  link.focus();
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Which note?" });
+  expect(within(dialog).getByRole("button", { name: "Captain, Crew" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(link).toHaveFocus());
+  expect(currentUrl()).toBe("/notes");
+
+  await user.click(link);
+  await user.click(await screen.findByRole("button", { name: "Captain, Fleet" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(currentUrl()).toBe("/notes?note=Fleet%2FCaptain.md");
+  expect(currentHash()).toBe("#Orders");
+
+  // The embed's stub asks too, and a Ctrl+click opens the choice in a new browser tab.
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("link", { name: "Captain" }));
+  await user.keyboard("{/Control}");
+  await user.click(await screen.findByRole("button", { name: "Captain, Crew" }));
+  expect(opened).toHaveBeenCalledWith("/notes?note=Crew%2FCaptain.md", "_blank", "noopener");
+  expect(currentUrl()).toBe("/notes?note=Fleet%2FCaptain.md");
+  expect(currentHash()).toBe("#Orders");
+});
+
+test("Browser Back drops the question which note is meant, and the link asks again.", async () => {
+  const user = userEvent.setup();
+  renderNote("[[#Here]] or the [[Captain]].", { notePaths: ["Crew/Captain.md", "Fleet/Captain.md"] });
+  await user.click(screen.getByRole("link", { name: "Here" }));
+  const link = screen.getByRole("link", { name: "Captain" });
+  await user.click(link);
+  expect(await screen.findByRole("dialog", { name: "Which note?" })).toBeVisible();
+
+  await go(-1);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await go(1);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  await user.click(link);
+  expect(await screen.findByRole("dialog", { name: "Which note?" })).toBeVisible();
 });

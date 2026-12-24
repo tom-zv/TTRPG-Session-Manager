@@ -6,6 +6,7 @@ import {
   closePane,
   closeTab,
   createInitialWorkspace,
+  openNoteBeside,
   getActiveNotePath,
   moveTabToPane,
   openBlankTab,
@@ -312,4 +313,20 @@ describe("reordering and moving", () => {
     expect(paths(next, 0)).toEqual(["B.md", "A.md"]);
     expect(next.panes[0]!.activeTabId).toBe(a);
   });
+});
+
+test("Opening beside uses the pane to the right, else the left, in a new tab or the one there already, and splits a single pane.", () => {
+  const one = createInitialWorkspace("A.md");
+  const split = openNoteBeside(one, one.activePaneId, "B.md", "Secrets");
+  expect(split.panes.map(pane => pane.tabs.map(tab => tab.path))).toEqual([["A.md"], ["B.md"]]);
+  expect(split.panes[1]!.tabs[0]!.arrival).toEqual({ fragment: "Secrets" });
+
+  const back = openNoteBeside(split, split.panes[1]!.id, "C.md", undefined);
+  expect(back.panes.map(pane => pane.tabs.map(tab => tab.path))).toEqual([["A.md", "C.md"], ["B.md"]]);
+  expect(back.activePaneId).toBe(split.panes[0]!.id);
+
+  const again = openNoteBeside(back, back.panes[0]!.id, "B.md", "Gold");
+  expect(again.panes[1]!.tabs.map(tab => tab.path)).toEqual(["B.md"]);
+  expect(again.panes[1]!.tabs[0]!.arrival).toEqual({ fragment: "Gold" });
+  expect(again.panes[1]!.tabs[0]!.back).toHaveLength(1);
 });

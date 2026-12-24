@@ -269,8 +269,8 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   const details = (catalog?.useDetails ?? noDetails)(optionId === undefined ? [] : [optionId]);
   const option = optionId === undefined ? undefined : details.options.get(optionId);
   // The plan is read over the build as the save leaves it, so what comes back is what the server adds.
-  const { others, loading } = useOtherGrants(sheet.build);
-  const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option, others);
+  const { others, options, loading } = useOtherGrants(sheet.build);
+  const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option, others, options);
   const standard = useStandardParts({ build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, optionId, [part]);
   const { lines } = standard;
   const [answers, setAnswers] = useState(NO_ANSWERS);
@@ -279,7 +279,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   }, answers);
   const custom = background?.custom;
   const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
-    : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat).map(feature => feature.name)
+    : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat && !prepared.build.features.some(kept => kept.id === feature.id)).map(feature => feature.name)
       : [...custom?.skills ?? [], ...custom?.tools ?? []];
   const back = part === "abilities" ? `${background?.name ?? "The background"} offers its three abilities again; the increases are open at Origin.`
     : lines.length > 0 ? `${lines.map(view => view.line.label).join(", ")} ${lines.length === 1 ? "comes" : "come"} back.` : "The standard part comes back.";

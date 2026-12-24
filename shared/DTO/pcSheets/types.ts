@@ -446,8 +446,9 @@ export interface PcLevelRecord {
   rollOwed?: true;
   /**
    * Beside `rollOwed`: a whole maximum typed at the later level `by` counts this level too, so its roll is not asked. The
-   * level holds what its Constitution modifier gained since `modifier`, the own one the total was typed at. When the hit
-   * points of level `by` go, that gain goes and the roll is owed again. A roll owed without it is in no maximum.
+   * level holds what its Constitution modifier gained since `modifier`, the own one the total was typed at, moved by each
+   * later change that moved no hit points (`pcWithRebasedCovered`). When the hit points of level `by` go, that gain goes and
+   * the roll is owed again. A roll owed without it is in no maximum.
    */
   covered?: { by: number; modifier: number };
   /** The class spells picked at this level (compendium spell IDs), written by the save that takes the level: `[]` when it picked none. */
@@ -504,7 +505,11 @@ export interface PcBuild {
   /** The player's own values. Accepted owners' `effect.initiative` marks add their rank or bonus beside them (08). */
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
-  /** Server-owned amount of the HP bonus (granted, and from items that change Constitution) the maximum already includes. Can be negative. Defaults to zero. */
+  /**
+   * Server-owned amount of the HP bonus (granted, and from items that change Constitution) the maximum already includes.
+   * What an encounter kept a change of the own Constitution from moving is taken off it, so it stays owed. Can be negative.
+   * Defaults to zero.
+   */
   hpCredit?: number;
   /** Applies only while the species grants a size progression. Null resumes that progression. */
   sizeOverride?: PcSize | null;
@@ -858,6 +863,12 @@ export interface PcBuildSave {
    * the save takes or gives up, and adds the owed bonus. Only with `entity.hp`.
    */
   typedMaximum?: true;
+  /**
+   * The ability scores sent (the Origin stop's typed ones) count for the maximum HP. An `entity.hp` sent with them holds the
+   * change already. Without one, or while an encounter holds the hit points, the server works it out, and in an encounter it
+   * stays owed. Absent, scores typed move no hit points. Only with `entity.abilityScores`.
+   */
+  scoresCountForMaximum?: true;
   build: PcBuild;
   entity?: Partial<Pick<DnD5eEntityDetails,
     "name" | "imageUrl" | "abilityScores" | "hp" | "ac" | "speeds" | "size" | "alignment" | "passivePerception"

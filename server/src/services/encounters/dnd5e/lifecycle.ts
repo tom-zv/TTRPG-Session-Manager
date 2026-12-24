@@ -5,6 +5,7 @@ import { ConflictError, NotFoundError } from "src/api/HttpErrors.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { readNotes } from "src/api/encounters/library/libraryModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
@@ -38,14 +39,17 @@ export async function lifecycleReview(
   for (const sheet of sheets) {
     sheet.name = profiles.find(profile => profile.id === sheet.entityId)?.name ?? (sheet.name || `PC #${sheet.entityId}`);
   }
-  const facts = { campaignId, encounterId, name: details.name, action, phase, runId: run?.runId ?? null, selected, sheets };
-  // End ignores pending prompts, turn actions and other changes that do not alter its consequences.
+  // A notes save locks the encounter row first, and that row is locked by now. The read needs no lock of its own.
+  const notesRevision = action === "deleteEncounter" ? (await readNotes(db, campaignId, encounterId, false))?.revision : undefined;
+  const facts = {
+    campaignId, encounterId, name: details.name, action, phase, runId: run?.runId ?? null, selected, sheets, notesRevision,
+  };
+  // The board version stays out: prompts, turns and hits on creatures change it without changing what the question says.
   // The first recorded prompt on a legacy board can create a history ID without a new Start.
-  const legacyEnd = action === "endCombat" && await actionModel.currentStartVersion(encounterId, db) === null;
+  const legacy = await actionModel.currentStartVersion(encounterId, db) === null;
   const review = createHash("sha256").update(JSON.stringify({
     ...facts,
-    runId: legacyEnd ? null : facts.runId,
-    version: action === "endCombat" ? undefined : board.version,
+    runId: legacy ? null : facts.runId,
     notes: action === "deleteEncounter" ? details.gm_notes : undefined,
     seeds: action === "resetEncounter" ? seeds : undefined,
   }, ordered)).digest("hex");

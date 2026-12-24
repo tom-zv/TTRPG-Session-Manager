@@ -22,6 +22,9 @@ export const asiFeatLevel = (id: string): number | undefined => {
   return level === undefined ? undefined : Number(level);
 };
 
+/** What the id of a feature picked outside a choice's list starts with (`outsideFeatureId`). */
+export const PC_OUTSIDE_PREFIX = "feature-outside-";
+
 /** The sum of the class levels; 0 for a build without classes. */
 export const pcTotalLevel = (build: PcBuild): number => build.classes.reduce((sum, entry) => sum + entry.level, 0);
 

@@ -278,6 +278,26 @@ test('while an encounter holds the character the amount stays owed, a typed scor
   expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
 });
 
+test('in an encounter, scores typed at Origin owe nothing under the amulet and 5 without it, which the next Gear write that moves hit points books', async () => {
+  const made = await setup();
+  const { row, sheet } = await wearAmulet(made);
+  const encounter = await enter(made);
+  // 16 instead of 14 gives 5, and the amulet's 19 gives 5 less: 54 stays right.
+  const worn = await made.save({ entity: { abilityScores: withCon(sheet, 16) }, scoresCountForMaximum: true, confirmedMaximum: { maximum: 54, credit: 5 } });
+  expect(worn.calculated.hp).toEqual({ bonus: 5, owed: 0 });
+  // 20 is above the amulet's 19: one more on each level.
+  const raised = await made.save({ entity: { abilityScores: withCon(sheet, 20) }, scoresCountForMaximum: true });
+  expect(raised.calculated.hp).toEqual({ bonus: 0, owed: 5 });
+  await encounter.end();
+  await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+  // Above 19 the amulet gives nothing, so taking it off books nothing.
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: -5 });
+  const belt = await createBelt(made);
+  await made.carry([{ name: 'Belt', quantity: 1, itemId: belt.id, equipped: true }]);
+  // 10 + 4 × 6 and +6 on five levels.
+  expect(await made.stored()).toMatchObject({ maximum: 64, credit: 5 });
+});
+
 describe('a roll owed below a typed total', () => {
   /** Level 6 taken without its roll, then 58 typed at level 7: 44, 12 + 2, and nothing yet from level 6. */
   async function typedTotal(made: Made) {
@@ -316,6 +336,108 @@ describe('a roll owed below a typed total', () => {
     await encounter.end();
     expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(72);
     expect(await made.stored()).toMatchObject({ maximum: 72, credit: 14 });
+  });
+});
+
+// Round 3, H2. 44 at level 5, then `owed` levels without their rolls and 58 typed at the next one: a die of 12 and +2.
+describe('Undo of a typed total after a Constitution that moved no hit points', () => {
+  async function totalOver(made: Made, owed: number) {
+    const { build } = await made.read();
+    const of = (levels: PcLevelRecord[]) => ({ ...build, classes: [{ ...build.classes[0], level: levels.length }], levels });
+    const waiting = [...build.levels!, ...Array.from({ length: owed }, (_, index): PcLevelRecord => ({ level: 6 + index, classId: FIGHTER, spells: [], rollOwed: true }))];
+    const by = waiting.length + 1;
+    if (owed) await made.save({ build: of(waiting) });
+    const { build: { hpCredit = 0 }, calculated } = await made.read();
+    // The amulet's part of the levels the total counts is inside it too.
+    const items = calculated.hp.bonus / 5;
+    const total = 58 + hpCredit + items * (owed + 1);
+    await made.save({
+      build: of([...pcCoveredLevels(waiting, by, 2), { level: by, classId: FIGHTER, hp: { method: 'manual', value: 12 }, spells: [] }]), entity: { hp: total }, typedMaximum: true,
+    });
+    return total;
+  }
+  const undo = async (made: Made) => {
+    const sheet = await made.read();
+    const { build, entity } = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: sheet.build.levels!.length }, new Map());
+    // The start's five levels, and what was owed before the total.
+    return (await made.save({ build, entity })).vitals.maxHp;
+  };
+
+  // The undone level takes its die at the Constitution held now: 58 less 12 + 3, or less 12 + 1.
+  test.each([[0, 16, 43], [1, 16, 43], [3, 16, 43], [0, 12, 45], [3, 12, 45]])(
+    'with %i owed levels in it, typed as %i in the stat block: %i', async (owed, score, maximum) => {
+      const made = await setup();
+      await totalOver(made, owed);
+      await made.editStatBlock({ abilityScores: withCon(await made.read(), score) });
+      expect(await made.stored()).toMatchObject({ maximum: 58, credit: 0 });
+      expect(await undo(made)).toBe(maximum);
+    });
+
+  test('typed on the sheet without a maximum, or while the character was an NPC: 43', async () => {
+    const made = await setup();
+    await totalOver(made, 3);
+    await made.save({ entity: { abilityScores: withCon(await made.read(), 16) } });
+    expect(await undo(made)).toBe(43);
+
+    const npc = await setup();
+    await totalOver(npc, 3);
+    const { entity: { abilityScores } } = await npc.read();
+    await npc.editStatBlock({ role: 'npc' });
+    await npc.editStatBlock({ abilityScores: { ...abilityScores, con: 16 } });
+    await npc.editStatBlock({ role: 'pc' });
+    expect(await undo(npc)).toBe(43);
+  });
+
+  test('typed in the stat block beside a new maximum, that maximum counts it: 67 undoes to 49', async () => {
+    const made = await setup();
+    await totalOver(made, 3);
+    await made.editStatBlock({ abilityScores: withCon(await made.read(), 16), hp: 67 });
+    expect(await undo(made)).toBe(49);
+  });
+
+  test('typed in the stat block in one encounter and back in the next save, the total undoes to its start', async () => {
+    const made = await setup();
+    await totalOver(made, 3);
+    const encounter = await enter(made);
+    const sheet = await made.read();
+    await made.editStatBlock({ abilityScores: withCon(sheet, 16) });
+    expect((await made.read()).calculated.hp.owed).toBe(0);
+    await encounter.end();
+    await made.editStatBlock({ abilityScores: withCon(sheet, 14) });
+    expect(await undo(made)).toBe(44);
+  });
+
+  test('scores typed at Origin move the maximum, so the levels keep what they gained: 49', async () => {
+    const made = await setup();
+    await totalOver(made, 3);
+    // Nine levels gain 1 each.
+    await made.save({ entity: { abilityScores: withCon(await made.read(), 16), hp: 67 }, scoresCountForMaximum: true });
+    expect(await made.stored()).toMatchObject({ maximum: 67 });
+    expect(await undo(made)).toBe(49);
+  });
+
+  // 16 takes from the amulet's part what it gives itself, so the maximum follows with the credit: 54 as before, 49 without the amulet.
+  test.each([0, 1, 3])('under the amulet %i owed levels undo to 54, and to 49 once it is off', async owed => {
+    const made = await setup();
+    const { row, sheet } = await wearAmulet(made);
+    const total = await totalOver(made, owed);
+    await made.editStatBlock({ abilityScores: withCon(sheet, 16) });
+    expect((await made.stored()).maximum).toBe(total);
+    expect(await undo(made)).toBe(54);
+    await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+    expect((await made.stored()).maximum).toBe(49);
+  });
+
+  // Start B of the review: one step in an encounter is owed on every level, settled, and stays on the levels that stay.
+  test.each([[0, true], [1, true], [3, true], [3, false]])('raised in an encounter, %i owed levels undo to 49 (settled before: %s)', async (owed, settled) => {
+    const made = await setup();
+    await totalOver(made, owed);
+    const encounter = await enter(made);
+    await made.save({ entity: { abilityScores: withCon(await made.read(), 16) }, scoresCountForMaximum: true });
+    await encounter.end();
+    if (settled) await made.command({ kind: 'settleMaxHp' });
+    expect((await made.stored()).maximum).toBe(settled ? 58 + 6 + owed : 58);
+    expect(await undo(made)).toBe(49);
   });
 });
 

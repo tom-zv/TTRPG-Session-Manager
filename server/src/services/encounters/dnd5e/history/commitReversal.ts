@@ -8,7 +8,7 @@ import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncoun
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
-import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
+import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
@@ -63,14 +63,18 @@ export async function prepareReversal(
   const profiles = await getCombatProfiles([...templateIds], transaction);
   const bindings = pcAuthority.historyFacts(run, null, new Set(state.entityStates.map(entity => entity.instanceId)));
   // Whether the sheet may be read is asked now, not when the correction was reviewed.
-  const sheets = new Map<number, boolean>();
+  // The same reading as the review's, so a pool that is gone from the sheet is gone here too, though its count is still stored.
+  const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
   for (const { operationId, sheetUse } of history) {
     if (!sheetUse?.pools.length || !requested.has(operationId) || sheets.has(sheetUse.entityId)) continue;
-    sheets.set(sheetUse.entityId, await canRead(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }));
+    sheets.set(sheetUse.entityId, await readPoolStands(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }, true));
   }
   const plan = planReversal({
     ...run, state, history, bindings,
-    poolOf: (entityId, poolId) => sheets.get(entityId) ? pcAuthority.poolStand(entityId, poolId) : undefined,
+    poolOf: (entityId, poolId) => {
+      const stands = sheets.get(entityId);
+      return stands ? stands.get(poolId) ?? null : undefined;
+    },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     viewer: { userId: user.id, isGm, isCurrentMember },
   }, expected);
@@ -83,7 +87,7 @@ export async function prepareReversal(
   // would start from the locked counts again and take back the first.
   for (const [entityId, stands] of plan.pools) await pcAuthority.restorePools(transaction, entityId, stands);
 
-  const { kind, targets, version, runId } = plan.preview;
+  const { kind, targets, kept, version, runId } = plan.preview;
   const versions = new Set(plan.statistics.map(row => row.operationVersion));
   const originals = history.filter(action => versions.has(action.version));
   const participants = participantsOf(originals);
@@ -100,7 +104,7 @@ export async function prepareReversal(
     // Reversal links identify the original slices. Never derive another hit or heal.
     await actionModel.append({
       ...operation, runId, schemaVersion: 1, actorUserId: user.id, source: isGm ? "gm" : "player",
-      kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants, reversal: { kind, targets },
+      kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants, reversal: { kind, targets, ...(kept && { kept }) },
       pcAuthority: bindings.filter(binding => involved.has(binding.instanceId)),
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);

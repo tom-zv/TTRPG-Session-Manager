@@ -11,7 +11,10 @@ import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBound
 import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import fc from "fast-check";
 import { describe, expect, test } from "vitest";
+import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -80,7 +83,7 @@ function table() {
     DnD5eEventProcessor.applyEvent(replay, { type: "restoreCombat", values: JSON.parse(JSON.stringify(plan.restore)) });
     expect(replay).toEqual(restored);
     context.state = restored;
-    const { kind, targets } = plan.preview;
+    const { kind, targets, kept } = plan.preview;
     const operationId = crypto.randomUUID();
     for (const row of history) {
       if (!targets.some(target => target.operationId === row.operationId)) continue;
@@ -91,12 +94,100 @@ function table() {
       ...history[0], actorUserId: context.viewer.userId, source: context.viewer.isGm ? "gm" : "player",
       version: ++restored.version, operationId, kind, changes: [],
       appliedEvents: [{ type: "restoreCombat", values: plan.restore }],
-      isEffective: true, lastReversalId: null, reversal: { kind, targets },
+      isEffective: true, lastReversalId: null, reversal: { kind, targets, ...(kept && { kept }) },
     });
     return plan.statistics;
   }
   return { context, record, review, preview, commit, profilesByTemplateId };
 }
+
+/** Two characters with two counters each. A use pays one, as the server records it. */
+function paidTable() {
+  const t = table();
+  const stands = new Map<string, PoolStand>();
+  const key = (entityId: number, poolId: string) => `${entityId}/${poolId}`;
+  const stand = (entityId: number, poolId: string) => stands.get(key(entityId, poolId)) ?? { spent: 0, at: null };
+  let revision = 0;
+  t.context.poolOf = stand;
+  const change = (entityId: number, poolId: string, by: number) => {
+    const after = { spent: stand(entityId, poolId).spent + by, at: ++revision };
+    stands.set(key(entityId, poolId), after);
+    return after;
+  };
+  function pay(entityId: number, poolId: PcPoolId) {
+    const row = t.record({ type: "namedReaction", values: { targetId: entityId - 100 } });
+    const before = stand(entityId, poolId);
+    row.sheetUse = { entityId, use: { name: "Guard", spell: false, costs: [] }, pools: [{ poolId, label: poolId, before, after: change(entityId, poolId, 1) }] };
+    return row;
+  }
+  /** Commits it as reviewed, and the counters it gives back or takes with it. */
+  function reverse(kind: ActionReversal["kind"], action: ActionRecord) {
+    const review = previewReversal(t.context, kind, action.operationId);
+    if (!review.ok) return review;
+    const plan = planReversal(t.context, review.preview);
+    if (!plan.ok) throw new Error(plan.reason);
+    t.commit(review.preview);
+    for (const [entityId, pools] of plan.pools) for (const [poolId, value] of pools) stands.set(key(entityId, poolId), value);
+    return review;
+  }
+  return { ...t, stand, change, pay, reverse };
+}
+
+test("A rewind lists what it keeps in a fixed order, still refuses a sheet that cannot be read, and an older record kept nothing", () => {
+  const { context, pay, change, preview, reverse } = paidTable();
+  const first = pay(101, "b" as PcPoolId);
+  pay(100, "b" as PcPoolId);
+  pay(100, "a" as PcPoolId);
+  pay(101, "a" as PcPoolId);
+  for (const [entityId, poolId] of [[101, "b"], [100, "b"], [100, "a"]] as const) change(entityId, poolId, 0);
+  const kept = [{ entityId: 100, poolId: "a" }, { entityId: 100, poolId: "b" }, { entityId: 101, poolId: "b" }];
+  expect(preview("rewind", first).kept).toEqual(kept);
+  const { poolOf } = context;
+  context.poolOf = (entityId, poolId) => entityId === 100 ? undefined : poolOf!(entityId, poolId);
+  expect(previewReversal(context, "rewind", first.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  context.poolOf = poolOf;
+  expect(reverse("rewind", first).ok).toBe(true);
+  expect(preview("redo", first).kept).toEqual(kept);
+  delete context.history.at(-1)!.reversal!.kept;
+  expect(previewReversal(context, "redo", first.operationId)).toEqual({ ok: false, reason: "resource" });
+});
+
+test("No chain of uses, changes by hand, Undo, rewind and Redo takes a cost twice, gives one back twice or loses one", () => {
+  const did = { undo: 0, rewind: 0, redo: 0, kept: 0, keptRedo: 0 };
+  fc.assert(fc.property(fc.array(fc.record({ step: fc.constantFrom("use", "use", "use", "hand", "hand", "undo", "rewind", "redo", "redo"), pick: fc.nat(20), second: fc.boolean() }),
+    { minLength: 12, maxLength: 30 }), steps => {
+    const t = paidTable();
+    const uses: { row: ActionRecord; name: string; charged: boolean }[] = [];
+    const byHand = new Map<string, number>();
+    /** Given back or taken although it already was. */
+    const twice: typeof uses = [];
+    for (const { step, pick, second } of steps) {
+      const entityId = second ? 101 : 100, poolId = (pick % 2 ? "a" : "b") as PcPoolId, name = `${entityId}/${poolId}`;
+      if (step === "use") uses.push({ row: t.pay(entityId, poolId), name, charged: true });
+      else if (step === "hand") {
+        t.change(entityId, poolId, pick % 3);
+        byHand.set(name, (byHand.get(name) ?? 0) + pick % 3);
+      } else {
+        const open = uses.filter(({ row }) => row.isEffective === (step !== "redo"));
+        if (!open.length) continue;
+        const done = t.reverse(step, open[pick % open.length].row);
+        if (!done.ok) continue;
+        did[step]++;
+        if (done.preview.kept) did[step === "redo" ? "keptRedo" : "kept"]++;
+        const moved = uses.filter(({ row, name }) => done.targets.includes(row) &&
+          !done.preview.kept?.some(pool => `${pool.entityId}/${pool.poolId}` === name));
+        twice.push(...moved.filter(({ charged }) => charged === (step === "redo")));
+        for (const use of moved) use.charged = step === "redo";
+      }
+      for (const id of [100, 101]) for (const pool of ["a", "b"]) {
+        expect(t.stand(id, pool).spent).toBe((byHand.get(`${id}/${pool}`) ?? 0) + uses.filter(use => use.charged && use.name === `${id}/${pool}`).length);
+      }
+      // Whatever stands has been paid.
+      expect([...twice, ...uses.filter(({ row, charged }) => row.isEffective && !charged)]).toEqual([]);
+    }
+  }), { numRuns: 300, seed: 42 });
+  for (const count of Object.values(did)) expect(count).toBeGreaterThan(20);
+});
 
 test("A lethal hit and its burial undo together under an unrelated Bless and redo exactly once", () => {
   const { context, record, preview, commit } = table();

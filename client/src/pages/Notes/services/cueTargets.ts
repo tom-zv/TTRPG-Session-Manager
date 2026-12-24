@@ -38,7 +38,7 @@ const SIDE_BLOCKS = "p, ul, ol, blockquote, [data-callout]";
 
 const EMPHASIS = "strong, em, b, i";
 /** Rendered text that is not note text a cue can wrap or split. */
-const OPAQUE = "a, button, code, pre, [data-cue-range]";
+const OPAQUE = "a, button, code, pre, [data-cue-range], [data-embed]";
 /** Words that open a sentence with a capital more often than they open a name. */
 const SENTENCE_OPENERS = new Set([
   "a", "an", "the", "this", "that", "these", "those", "his", "her", "its", "their", "our", "your", "my",
@@ -388,6 +388,10 @@ export function targetAt(note: RenderedNote, x: number, y: number): CueTarget | 
   }
   return rowTarget(note, blocks, y < rect.top + rect.height / 2 ? index : index + 1);
 }
+
+/** Whether a selection reaches into an embedded passage, whose text is not this note's. */
+export const touchesEmbed = ({ container }: RenderedNote, range: Range) =>
+  [...container.querySelectorAll("[data-embed]")].some(embed => range.intersectsNode(embed));
 
 /** The text selected in the note, when it is one phrase that can become a link. */
 export function selectedPhrase(note: RenderedNote, selection: Selection | null): CueTarget | null {

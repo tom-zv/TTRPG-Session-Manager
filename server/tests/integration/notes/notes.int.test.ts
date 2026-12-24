@@ -60,6 +60,7 @@ test("a signed-in player is refused with 403 on every notes endpoint", async () 
     "/api/notes/tree",
     "/api/notes/note?path=Index.md",
     "/api/notes/asset?path=maps/town.png",
+    "/api/notes/references",
   ]) {
     const response = await asToken(agent.get(url), player.token).expect(403);
     expect(response.body).toEqual({ message: expect.any(String) });
@@ -73,6 +74,7 @@ test("an anonymous request is refused with 401", async () => {
     "/api/notes/tree",
     "/api/notes/note?path=Index.md",
     "/api/notes/asset?path=maps/town.png",
+    "/api/notes/references",
   ]) {
     const response = await agent.get(url).expect(401);
     expect(response.body).toEqual({ message: expect.any(String) });
@@ -294,9 +296,10 @@ test("the vault id stays the same across app instances and differs for another v
 test("a GM creates an empty note in an existing folder and reads it back", async () => {
   const agent = createHttpAgent();
   const gm = await createGm();
+  const { vaultId } = (await asToken(agent.get("/api/notes/tree"), gm.token).expect(200)).body as { vaultId: string };
 
   const created = await asToken(agent.post("/api/notes/note"), gm.token)
-    .send({ path: "Campaign/Finals.md" })
+    .send({ path: "Campaign/Finals.md", vaultId })
     .expect(201);
   expect(created.body).toEqual({ path: "Campaign/Finals.md", content: "", hash: hashOf("") });
 
@@ -306,7 +309,7 @@ test("a GM creates an empty note in an existing folder and reads it back", async
   expect(read.body).toEqual(created.body);
 
   // The path is used exactly as sent: a leading space names a different file.
-  const spaced = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: " Index.md" }).expect(201);
+  const spaced = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: " Index.md", vaultId }).expect(201);
   expect(spaced.body.path).toBe(" Index.md");
   await expect(readIndex()).resolves.toBe("# Index\n");
 });
@@ -315,11 +318,17 @@ test("creating an existing note is a 409, a missing folder a 404, a bad path a 4
   const agent = createHttpAgent();
   const gm = await createGm();
   const before = await vaultEntries();
+  const { vaultId } = (await asToken(agent.get("/api/notes/tree"), gm.token).expect(200)).body as { vaultId: string };
 
-  const existing = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Index.md" }).expect(409);
+  const existing = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Index.md", vaultId }).expect(409);
   expect(existing.body).toEqual({ message: expect.any(String) });
-  await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Missing/New.md" }).expect(404);
-  for (const body of [{}, { path: 5 }, { path: "Campaign/../New.md" }, { path: ".obsidian/New.md" }, { path: "New.txt" }]) {
+  await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Missing/New.md", vaultId }).expect(404);
+  // A list from another vault writes nothing.
+  await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "New.md", vaultId: "0".repeat(64) }).expect(412);
+  for (const body of [
+    {}, { path: 5, vaultId }, { path: "New.md" }, { path: "Campaign/../New.md", vaultId },
+    { path: ".obsidian/New.md", vaultId }, { path: "New.txt", vaultId },
+  ]) {
     await asToken(agent.post("/api/notes/note"), gm.token).send(body).expect(400);
   }
 
@@ -499,4 +508,39 @@ test("creating a note needs a JSON body: malformed JSON, a form or plain text is
   await asToken(post(), player.token).type("form").send({ path: "Campaign/Form.md" }).expect(403);
 
   await expect(vaultEntries()).resolves.toEqual(before);
+});
+
+test("a GM gets every link in the saved notes, with hidden files left out, and unread notes counted", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  await writeVaultFile("Index.md", "[[Session 1#Session 1]] then [[Session 1#Finale]]\r\n![[town.png]] [[workspace]] [[Huge#Top]]\r\n");
+  await writeVaultFile("Campaign/Session 1.md", "# Session 1\n[[Index]] and [[Index]] again\n");
+  await writeVaultFile(".obsidian/hidden.md", "[[Index]]\n");
+  await writeVaultFile("Huge.md", Buffer.concat([Buffer.from("[[Index]]\n"), Buffer.alloc(1024 * 1024, 0x61)]));
+
+  const response = await asToken(agent.get("/api/notes/references"), gm.token).expect(200);
+  const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
+
+  const first = "[[Session 1#Session 1]] then [[Session 1#Finale]]";
+  const second = "![[town.png]] [[workspace]] [[Huge#Top]]";
+  const back = "[[Index]] and [[Index]] again";
+  const session = { path: "Campaign/Session 1.md", line: 2, syntax: "wikilink", kind: "note", target: "Index", status: "resolved", resolved: "Index.md", excerpt: back };
+  const linked = { path: "Index.md", line: 1, syntax: "wikilink", kind: "note", target: "Session 1", resolved: "Campaign/Session 1.md", excerpt: first };
+  expect(response.body).toEqual({
+    vaultId: tree.body.vaultId,
+    references: [
+      session,
+      session,
+      { ...linked, fragment: "Session 1", status: "resolved" },
+      { ...linked, fragment: "Finale", status: "missing-anchor" },
+      { path: "Index.md", line: 2, syntax: "embed", kind: "image", target: "town.png", status: "resolved", resolved: "maps/town.png", excerpt: second },
+      { path: "Index.md", line: 2, syntax: "wikilink", kind: "note", target: "workspace", status: "missing", excerpt: second },
+      { path: "Index.md", line: 2, syntax: "wikilink", kind: "note", target: "Huge", fragment: "Top", status: "unchecked", resolved: "Huge.md", excerpt: second },
+    ],
+    unsupported: [],
+    complete: false,
+    omittedNotes: 0,
+    unlistedFolders: 0,
+    skippedNotes: 1,
+  });
 });

@@ -223,19 +223,33 @@ export const pcRebasedCredit = (build: PcBuild, held: number, con: number, rows:
   credit + pcMaximumBonus(build, con, rows) - pcMaximumBonus(build, held, rows);
 
 /**
+ * `build` once the own Constitution goes from `held` to `con` without moving the maximum, or leaving it owed. A level that a
+ * typed total counts gained nothing by it, so its `covered.modifier` takes the step too, and Undo of the total takes nothing
+ * off for it. The step is that of the modifier with the items: where they gave the difference, the credit follows instead
+ * (`pcRebasedCredit`) and the level does hold it.
+ */
+export function pcWithRebasedCovered(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[]): PcBuild {
+  const step = modifier(pcConstitutionWithItems(build, con, rows)) - modifier(pcConstitutionWithItems(build, held, rows));
+  if (step === 0 || !build.levels?.some(({ covered }) => covered)) return build;
+  return { ...build, levels: build.levels.map(record => record.covered
+    ? { ...record, covered: { ...record.covered, modifier: record.covered.modifier + step } } : record) };
+}
+
+/**
  * The maximum HP and credit a save of `build` leaves, for the server and every preview of it. `base`: the maximum before the
  * bonus, with Constitution already followed (`pcConstitutionHitPoints`). `held` and `con`: the own score before and after.
  * What is owed is measured at the held score, since `base` moved for the change with the items worn. A `typed` whole
- * maximum stays as it is. While an encounter holds the vitals (`bound`) `base` stays and the amount stays owed.
+ * maximum stays as it is. While an encounter holds the vitals (`bound`) `base` stays and the amount stays owed. So does
+ * `gained`, what the change of Constitution would have moved the maximum by (`pcConstitutionGain`): `base` does not hold it then.
  */
 export function pcSettledMaximum(
   build: PcBuild, rows: readonly PcInventoryRow[],
-  { base, credit = 0, held, con, typed = false, bound = false }: {
-    base: number; credit?: number; held: number; con: number; typed?: boolean; bound?: boolean;
+  { base, credit = 0, held, con, typed = false, bound = false, gained = 0 }: {
+    base: number; credit?: number; held: number; con: number; typed?: boolean; bound?: boolean; gained?: number;
   },
 ): { maximum: number; credit: number; owed: number } {
   const owed = pcOwedHitPoints(pcMaximumBonus(build, held, rows), credit);
-  if (bound) return { maximum: base, credit: pcRebasedCredit(build, held, con, rows, credit), owed };
+  if (bound) return { maximum: base, credit: pcRebasedCredit(build, held, con, rows, credit) - gained, owed: owed + gained };
   return { maximum: typed ? base : pcAdjustedMaximum(base, owed), credit: pcMaximumBonus(build, con, rows), owed };
 }
 

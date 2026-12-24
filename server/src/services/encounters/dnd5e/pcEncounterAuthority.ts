@@ -19,7 +19,7 @@ import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dn
 import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
-import { hasPcConditionExpired, initialPcPlayState, pcPoolSpent, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 
 interface LivePc {
   campaignId: number;
@@ -199,12 +199,6 @@ export class PcEncounterAuthority {
    * would be taken for a changed binding. */
   sheetWritten(entityId: number): void {
     this.written.add(entityId);
-  }
-
-  /** The stored count of a pool on the locked sheet, null for a character without a sheet here. */
-  poolStand(entityId: number, poolId: PcPoolId): PoolStand | null {
-    const row = this.pcs.get(entityId)?.row;
-    return row ? { spent: pcPoolSpent(row.play?.spent ?? {}, poolId), at: row.spentAt[poolId] ?? null } : null;
   }
 
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */

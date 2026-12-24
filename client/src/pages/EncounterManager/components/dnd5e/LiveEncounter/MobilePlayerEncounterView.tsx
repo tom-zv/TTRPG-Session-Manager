@@ -37,7 +37,7 @@ import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./QuickSheet/quickSheetBindings.js";
 import { PHONE_LOSS_TIMEOUT, SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
 import { SheetSwitcher } from "./QuickSheet/SheetSwitcher.js";
-import { TurnDock } from "./TurnDock.js";
+import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import styles from "./MobilePlayerEncounterView.module.css";
 import { BoardHoldNotice } from "../Shared/BoardHold.js";
@@ -400,6 +400,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
           </div>
         )}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
+        <TurnAnnouncement controller={controller} />
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
           <MobileBoard controller={controller} board={effectBoard} />
         </div>
@@ -430,7 +431,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
               </> : <><FiBookOpen aria-hidden="true" />My Sheet</>}
             </button>}
             {(showActivity || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld} onClick={activity?.show}><FiActivity aria-hidden="true" />Activity</button>}
-            <PlayerPreferences controller={controller} />
+            <PlayerPreferences controller={controller} phone />
           </nav>
         )}
         {canViewStats && statsEncounterId === encounterId && (

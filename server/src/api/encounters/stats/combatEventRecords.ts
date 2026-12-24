@@ -69,16 +69,21 @@ export function recordedRoles(events: readonly CombatEventRecord[]) {
  *   member gets individual credit and a hit without one is unattributed.
  * - A combatant goes by its last public name (`identityOf`). The name in the event is the GM's attribution: it
  *   can count hidden copies or tell what a disguised one is.
- * - A disguised one loses its template and role, so no total, key or link joins it to the creature it is.
+ * - A disguised one loses its template and role, so no total, key or link joins it to the creature it is. One in
+ *   `namedAsCreature` keeps them: it already goes by its creature's name, and a row of its own would set it apart.
  * - Without any identity left only someone recorded as a PC throughout keeps their name. Anyone else is unnamed.
  * - The named attacker and the credit before a correction are the GM's.
+ * `evidence` also holds the voided events when those were left out of `events`: they still tell who was a PC.
  */
 export function eventsForPlayer(events: readonly CombatEventRecord[], hidden: ReadonlySet<number>,
-  identityOf: (instanceId: number) => PublicIdentity | undefined): CombatEventRecord[] {
-  const roleOf = recordedRoles(events);
+  identityOf: (instanceId: number) => PublicIdentity | undefined,
+  { evidence = events, namedAsCreature = new Set() }: { evidence?: readonly CombatEventRecord[]; namedAsCreature?: ReadonlySet<number> } = {},
+): CombatEventRecord[] {
+  const roleOf = recordedRoles(evidence);
   const wasPc = (id: number) => roleOf(id) === "pc";
   const publicName = (id: number, recorded: string) => identityOf(id)?.name ?? (wasPc(id) ? recorded.replace(/ \d+$/, "") : UNNAMED);
   const isDisguised = (id: number) => identityOf(id)?.disguised ?? !wasPc(id);
+  const isUnlinked = (id: number) => isDisguised(id) && !namedAsCreature.has(id);
   const isHidden = (id: number | null) => id !== null && hidden.has(id);
   const secret = new Set<number>();
   for (const event of events) {
@@ -99,11 +104,11 @@ export function eventsForPlayer(events: readonly CombatEventRecord[], hidden: Re
       kind: credit.kind === "group" && !group ? "combatant" as const : credit.kind,
       name: credit.instanceId !== null && credit.name !== null ? publicName(credit.instanceId, credit.name)
         : group ? group.name : credit.name,
-      ...(credit.instanceId !== null && isDisguised(credit.instanceId) && { entityId: null, role: null }),
+      ...(credit.instanceId !== null && isUnlinked(credit.instanceId) && { entityId: null, role: null }),
     };
     return {
       ...event, targetName: publicName(event.targetInstanceId, event.targetName),
-      ...(isDisguised(event.targetInstanceId) && { targetEntityId: null, targetRole: null }),
+      ...(isUnlinked(event.targetInstanceId) && { targetEntityId: null, targetRole: null }),
       targetGroup: shown(event.targetGroup), ...sourceFields(projected), actor: null, correctedFrom: null,
     };
   });

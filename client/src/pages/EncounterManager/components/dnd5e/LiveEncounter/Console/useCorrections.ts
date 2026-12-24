@@ -160,9 +160,11 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
     // nor about a group that this action has left since.
     const alone = sent.preview.kind === "rewind" || sent.preview.targets.length > 1 && fate !== "none";
     let correction: RewindPreview | HistoryAction["entry"]["correction"] | undefined = alone ? undefined : read.entry.correction;
-    // A counter on a sheet can change without the board. Only the group itself, asked again, tells of that.
+    // A counter on a sheet can change without the board. Only the group itself, asked again, tells of that: it keeps others now.
     if (answered && fate === "none" && sent.preview.kind === "rewind") {
-      correction = await getGroupPreview(scope.encounterId, sent.preview.anchorOperationId, "rewind").catch(() => undefined);
+      const group = await getGroupPreview(scope.encounterId, sent.preview.anchorOperationId, "rewind").catch(() => undefined);
+      const recounted = group?.ok && group.preview.version === sent.preview.version && JSON.stringify(group.preview.kept) !== JSON.stringify(sent.preview.kept);
+      correction = recounted ? { ok: false, reason: "resource" } : group;
     }
     say({ status: "refused", why: correction && !correction.ok
       ? refusalText(correction, rows?.find(row => row.operationId === correction.blockerId), sent.preview.kind)

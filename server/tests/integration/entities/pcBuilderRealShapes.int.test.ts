@@ -79,13 +79,25 @@ async function setup(plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), crea
   };
   const detail = async (id: number) =>
     (await asToken(http.get(`/api/dnd5e/pc-options/${id}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
-  return { http, gm, player, campaign, ids, idOf, detail, sorted };
+  return { http, gm, player, campaign, ids, idOf, detail, sorted, plan };
+}
+
+/** Every spell the imported options grant: a player's record names only those the campaign can use. */
+async function importGrantedSpells(plan: ReturnType<typeof buildPcCatalogImportPlan>) {
+  const granted = plan.rows.flatMap(row => row.content.metadata.spellSuggestions ?? []);
+  const spells = [...new Map(granted.map(({ name, source }) => [`${name}|${source}`.toLowerCase(), { name, source: source.toUpperCase() }])).values()];
+  const { results } = await import5eToolsSpells(spells.map(({ name, source }) => ({
+    name, source, level: 1, school: 'V', time: [{ number: 1, unit: 'action' }], range: { type: 'point', distance: { type: 'self' } },
+    components: { v: true }, duration: [{ type: 'instant' }], entries: ['Rules.'],
+  })) as Parameters<typeof import5eToolsSpells>[0]);
+  expect(results.filter(result => result.status !== 'inserted')).toEqual([]);
 }
 
 describe('the PC builder real-shape fixtures', () => {
   test('the committed catalog options and player sheets are what the importer, the build save and the player read produce now', async () => {
-    const { http, gm, player, campaign, ids, idOf, detail, sorted } = await setup();
+    const { http, gm, player, campaign, ids, idOf, detail, sorted, plan } = await setup();
     const normalize = normalizer(ids);
+    await importGrantedSpells(plan);
 
     // Every imported option as a player of the campaign reads it.
     const options = [];

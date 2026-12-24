@@ -4,7 +4,8 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
-import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
+import type { CampaignCombatStats, CombatEventRecord, EncounterCombatStats } from "shared/DTO/combatStats.js";
+import { aggregateCombatEvents, computeAttributionSummary, sumBySide } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -78,6 +79,7 @@ let states: Record<number, DnD5eEncounterState>;
 
 beforeEach(() => {
   installLayoutApis();
+  installMatchMedia();
   localStorage.setItem(`ttrpg.lastCampaign.${player.id}`, String(ashes.id));
   current = { [ashes.id]: null, [brine.id]: null };
   history = { [ashes.id]: [], [brine.id]: [] };
@@ -976,7 +978,7 @@ describe("player actions and history", () => {
     states[ambush.id] = fight(ambush.id, { phase: "ended" });
     history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
     current[ashes.id] = bridge;
-    renderShell(`/encounter-manager/${ashes.id}/${ambush.id}`);
+    renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
     expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
 
@@ -1163,6 +1165,41 @@ test.each(["watch", "denied Stats", "denied history", "denied Campaign Stats"])(
   expect(screen.queryByText("16")).toBeNull();
 });
 
+test("1570 · Stats & Log open on a recap across Reset, Start and End shows nothing of the new run", async () => {
+  const user = await openPhoneRecap();
+  const stats = (runId: string, name: string) => {
+    const hit: CombatEventRecord = {
+      id: 1, encounterId: ambush.id, campaignId: ashes.id, operationVersion: 1, roundNum: 1, turnIndex: 0, eventType: "damage",
+      targetInstanceId: 1, targetEntityId: 101, targetName: "Vex", targetRole: "npc", targetSide: "enemy", targetGroup: null,
+      sourceKind: "combatant", sourceInstanceId: 0, sourceEntityId: 100, sourceName: name, sourceRole: "pc", sourceSide: "party",
+      sourceGroup: null, actor: null, correctedFrom: null, recordedByUserId: 1, rawAmount: 7, effectiveAmount: 7, tempHpAbsorbed: 0,
+      overkillAmount: 0, causedDown: false, causedKill: false, deathSaveOutcome: null, isVoided: false, createdAt: "2026-12-21T19:00:00Z",
+    };
+    const combatants = aggregateCombatEvents([hit], "encounter");
+    return json({
+      runId, encounterId: ambush.id, campaignId: ashes.id, encounterName: ambush.name, phase: "ended", totalRounds: 1,
+      combatants, sideTotals: sumBySide(combatants), attribution: computeAttributionSummary([hit]), events: [hit],
+    } satisfies EncounterCombatStats);
+  };
+  let run = "fight";
+  server.use(http.get(`/api/dnd5e/encounters/${ambush.id}/stats`, () => stats(run, run === "fight" ? "First Bram" : "Second Bram")));
+  await user.click(screen.getByRole("button", { name: "Stats & Log" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findAllByText(/First Bram/);
+
+  const shown: string[] = [];
+  const seen = new MutationObserver(() => { if (/Second Bram/.test(document.body.textContent)) shown.push(document.body.textContent); });
+  seen.observe(document.body, { subtree: true, childList: true, characterData: true });
+  run = "new";
+  history[ashes.id] = [{ ...ambush, runId: "new", endedAt: null }];
+  await signal(ashes.id);
+  await screen.findByText(/not one of Ashes/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/First Bram/)).toBeNull();
+  seen.disconnect();
+  expect(shown).toEqual([]);
+});
+
 test("P10-UI1 · denied Stats after deletion returns a member to Past fights and the current board", async () => {
   const user = await openPhoneRecap();
   history[ashes.id] = [];
@@ -1206,4 +1243,57 @@ test("P10-B15 · a stale recap link cannot join the same ID's replacement until 
   await screen.findByRole("heading", { name: ambush.name });
   await waitFor(() => expect(within(row("Bram")).getByText("33")).toBeVisible());
   expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+});
+
+test.each([["without a run", ""], ["with an empty run", "?run="], ["with the old run", "?run=fight"]])(
+  "1570 · a past link %s never opens what replaced the fight after Reset, Start and End", async (_link, search) => {
+    installMatchMedia(1440);
+    history[ashes.id] = [{ ...ambush, name: "Second try", runId: "new", endedAt: "2026-12-20T12:00:00.000Z" }];
+    states[ambush.id] = fight(ambush.id, { phase: "ended" });
+    states[ambush.id].entityStates[0].currentHp = 5;
+    current[ashes.id] = bridge;
+    const titles: string[] = [];
+    const seen = new MutationObserver(() => titles.push(...screen.queryAllByRole("heading").map(heading => heading.textContent)));
+    seen.observe(document.body, { subtree: true, childList: true, characterData: true });
+    renderShell(`/encounter-manager/${ashes.id}/${ambush.id}${search}`);
+    expect(await screen.findByText("This encounter is not one of Ashes's past fights.")).toBeVisible();
+    await screen.findByRole("heading", { name: bridge.name });
+    seen.disconnect();
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}?past=1&removed=${ambush.id}`);
+    expect(titles).not.toContain("Second try");
+    expect(screen.queryByText(/This is a past fight/)).toBeNull();
+    const joined = fakeSocket("/encounter").emitsOf("encounter:join").map(([payload]) => (payload as { encounterId: number }).encounterId);
+    expect(new Set(joined)).toEqual(new Set([bridge.id]));
+    // The list is the way to it, by its own run.
+    expect(await screen.findByRole("link", { name: /Second try/ })).toHaveAttribute("href", expect.stringContaining("?run=new"));
+  });
+
+test("a past link with an empty run still opens a fight from before runs were recorded", async () => {
+  installMatchMedia(1440);
+  history[ashes.id] = [{ ...ambush, runId: null, endedAt: null }];
+  states[ambush.id].phase = "ended";
+  server.use(http.get("/api/dnd5e/encounters/:id/history", () => json({
+    encounterId: ambush.id, version: 4, phase: "ended", runId: null, entries: [], nextCursor: null,
+  })));
+  renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=`);
+  expect(await screen.findByText(/This is a past fight/)).toBeVisible();
+  expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${ambush.id}?run=`);
+});
+
+test("P10-R3 · Past fights starts in the search with a mouse and on the list with touch, where the keyboard would cover it", async () => {
+  const user = userEvent.setup();
+  history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "Past fights" }));
+    await screen.findByRole("link", { name: /Ambush/ });
+  };
+  const desktop = renderShell(`/encounter-manager/${ashes.id}`);
+  await open();
+  expect(screen.getByRole("searchbox")).toHaveFocus();
+  desktop.unmount();
+
+  installMatchMedia(390, { pointer: "coarse" });
+  renderShell(`/encounter-manager/${ashes.id}`);
+  await open();
+  expect(screen.getByRole("group", { name: "Past fights" })).toHaveFocus();
 });
