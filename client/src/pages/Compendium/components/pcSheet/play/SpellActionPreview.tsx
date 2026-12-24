@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { usePrefetchSpell } from "../../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../../hooks/useSpellResolver.js";
 import { RichText } from "../../RichText/RichText.js";
@@ -22,7 +23,7 @@ export function CatalogSpellPreviews({ children }: { children: ReactNode }) {
   const { resolve } = useSpellResolver();
   const prefetch = usePrefetchSpell();
   const lookup: PcSpellCatalogPreview = spell => {
-    const summary = resolve({ name: spell.name, source: spell.source });
+    const summary = resolve(catalogSpellRef(spell));
     if (!summary) return undefined;
     return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id), castingTime: summary.castingTime };
   };

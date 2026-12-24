@@ -8,9 +8,7 @@
   font-size: var(--fs-sm);
 }
 
-.bar,
-.toggle,
-.entry {
+.bar {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -33,19 +31,10 @@
   color: var(--accent-primary);
 }
 
-.toggle[aria-expanded="false"] {
-  min-width: 0;
-  flex: 1;
-}
-
 .summary {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-secondary);
-}
-
-.size {
-  margin-left: auto;
 }
 
 .body {
@@ -53,27 +42,6 @@
   overscroll-behavior: contain;
   padding: var(--spacing-sm);
   overflow-wrap: anywhere;
-}
-
-.round {
-  color: var(--accent-primary);
-  font-size: var(--fs-sm);
-  margin: var(--spacing-sm) 0;
-}
-
-.entry {
-  justify-content: space-between;
-  padding: var(--spacing-xs) 0;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.entry small {
-  color: var(--text-secondary);
-}
-
-/* The source stays one word, however narrow the row. */
-.entry > span + small {
-  overflow-wrap: normal;
 }
 
 /* The bottom tools: icon, name and count, grouped on one quiet bar attached to the roster frame. */

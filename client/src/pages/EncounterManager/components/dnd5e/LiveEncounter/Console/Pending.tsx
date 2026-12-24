@@ -1,7 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { FiShield } from "react-icons/fi";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { Button } from "src/components/Button/Button.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
 import { lostText } from "../useTurnReview.js";
 import { EffectsLinkContext } from "./effectsLink.js";
@@ -13,15 +12,10 @@ import { ToolClose } from "../../Shared/toolClose.js";
 import { once } from "../../Shared/PlayerActions/PlayerDraftParts.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import reminderStyles from "./Schedule.module.css";
-import styles from "../TurnDock.module.css";
 import { useBoardHeld } from "../../Shared/BoardHold.js";
 
-export function Pending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
-  return controller.isGm ? <GmPending controller={controller} disabled={disabled} /> : <PlayerPending controller={controller} />;
-}
-
 /** Saves and private reminders that wait for the GM. Settling one leaves the turn and every other one alone. */
-function GmPending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
+export function Pending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
   const close = useContext(ToolClose);
   const leadsBack = useContext(EffectsLinkContext)?.leadsBack;
   const held = useBoardHeld();
@@ -85,23 +79,4 @@ function GmPending({ controller, disabled }: { controller: LiveEncounterControll
         onClick={() => void done(item.id)}>Done</button>
     </ReminderRow>)}
   </ReminderPanel>;
-}
-
-function PlayerPending({ controller }: { controller: LiveEncounterController }) {
-  const { saves, handleNextTurn, nextTurnDisabled, canEndTurn } = controller;
-  const stored = saves.stored.length > 0;
-  const projected = saves.rows.some(row => row.projected);
-  return <div className={styles.checks}>
-    <div className={styles.line}>
-      {stored && <Button size="sm" disabled={saves.busy} onClick={saves.open}>Resolve saves</Button>}
-      {projected && (canEndTurn
-        ? <Button size="sm" disabled={nextTurnDisabled} onClick={handleNextTurn.request}>Review turn end</Button>
-        : <span>Turn-end saves can be settled when the turn advances.</span>)}
-    </div>
-    {!saves.rows.length && <p>No pending saves</p>}
-    {saves.rows.map(({ prompt, key, label, projected, rule }) => <p key={key}>
-      <strong>{projected ? "Turn end" : prompt.status === "deferred" ? "Deferred" : "Due"}</strong>
-      {" · "}{label} · {rule}
-    </p>)}
-  </div>;
 }

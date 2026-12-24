@@ -145,6 +145,18 @@ describe("fighting styles", () => {
     expect(attacks(bryn, ["dueling"], [lance])).toEqual(["Lance +5 1d12+3"]);
   });
 
+  // PHB p148, XPHB p215: a Lance takes two hands unless its wielder is mounted. The sheet does not know who is mounted.
+  test("Dueling is a note on a Lance that is the only weapon in hand, and is in neither total", () => {
+    const bryn = { str: 16, dex: 10 };
+    const lance = weapon("Lance", "martial", ["Reach", "Special"], { dice: "1d12" });
+    const lance2024 = weapon("Lance", "martial", ["Heavy", "Reach", "Two-Handed (unless mounted)"], { dice: "1d10" });
+    expect(attacks(bryn, ["dueling"], [lance, shield], {}, { notes: true })).toEqual(["Lance +5 1d12+3; Mounted: +2 damage"]);
+    expect(attacks(bryn, ["dueling"], [lance2024], {}, { notes: true })).toEqual(["Lance +5 1d10+3; Mounted: +2 damage"]);
+    expect(attacks(bryn, ["dueling"], [lance, shortsword], {}, { notes: true })).toEqual(["Lance +5 1d12+3", "Shortsword +5 1d6+3"]);
+    expect(attacks(bryn, ["dueling"], [{ ...lance, quantity: 2 }], {}, { notes: true })).toEqual(["Lance +5 1d12+3"]);
+    expect(attacks(bryn, [], [lance], {}, { notes: true })).toEqual(["Lance +5 1d12+3"]);
+  });
+
   test("Thrown Weapon Fighting is a note on a melee weapon and part of a dart's damage", () => {
     const bryn = { str: 16, dex: 14 };
     expect(attacks(bryn, ["thrownWeapon"], [javelins, spear, longsword, dart, longbow], {}, { notes: true })).toEqual([

@@ -181,6 +181,48 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "abilities",
     "feat"
    ],
+   "groups": [
+    {
+     "id": "tools",
+     "label": "Your two tool proficiencies",
+     "alternatives": [
+      {
+       "id": "gaming-set-and-musical-instrument",
+       "label": "Gaming set and musical instrument"
+      },
+      {
+       "id": "gaming-set-and-thieves-tools",
+       "label": "Gaming set and thieves' tools"
+      },
+      {
+       "id": "musical-instrument-and-thieves-tools",
+       "label": "Musical instrument and thieves' tools"
+      }
+     ]
+    }
+   ],
+   "proficiencies": [
+    {
+     "kind": "tool",
+     "label": "Thieves' Tools",
+     "value": "thieves' tools",
+     "branch": {
+      "groupId": "tools",
+      "alternativeId": "gaming-set-and-thieves-tools"
+     },
+     "grantId": "tool-thieves-tools-gaming-set-and-thieves-tools"
+    },
+    {
+     "kind": "tool",
+     "label": "Thieves' Tools",
+     "value": "thieves' tools",
+     "branch": {
+      "groupId": "tools",
+      "alternativeId": "musical-instrument-and-thieves-tools"
+     },
+     "grantId": "tool-thieves-tools-musical-instrument-and-thieves-tools"
+    }
+   ],
    "equipmentSuggestions": [
     {
      "name": "pouch",
@@ -218,27 +260,110 @@ export const REAL_OPTIONS: PcRealOption[] = [
     ]
    },
    {
-    "key": "tool-1",
+    "key": "tool-gaming-set-and-musical-instrument-anyGamingSet",
+    "kind": "manual",
+    "text": "Choose any gaming set (tool).",
+    "label": "Any Gaming Set",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "gaming-set-and-musical-instrument"
+    },
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
+   },
+   {
+    "key": "tool-gaming-set-and-musical-instrument-anyMusicalInstrument",
+    "kind": "manual",
+    "text": "Choose any musical instrument (tool).",
+    "label": "Any Musical Instrument",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "gaming-set-and-musical-instrument"
+    },
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
+   },
+   {
+    "key": "tool-gaming-set-and-thieves-tools-anyGamingSet",
+    "kind": "manual",
+    "text": "Choose any gaming set (tool).",
+    "label": "Any Gaming Set",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "gaming-set-and-thieves-tools"
+    },
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
+   },
+   {
+    "key": "tool-musical-instrument-and-thieves-tools-anyMusicalInstrument",
+    "kind": "manual",
+    "text": "Choose any musical instrument (tool).",
+    "label": "Any Musical Instrument",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "musical-instrument-and-thieves-tools"
+    },
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
+   },
+   {
+    "key": "tool-thieves-tools-gaming-set-and-thieves-tools-instead",
     "kind": "proficiency",
-    "count": 2,
-    "label": "Choose tool proficiencies",
+    "count": 1,
+    "label": "Choose a tool instead of Thieves' Tools",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "gaming-set-and-thieves-tools"
+    },
     "values": [
      {
-      "label": "Gaming Set",
-      "value": "tool:gaming-set",
-      "category": "tool"
+      "label": "Vehicles (Land)",
+      "value": "tool:vehicles-land",
+      "category": "tool",
+      "eligibility": "untrained"
      },
      {
-      "label": "Musical Instrument",
-      "value": "tool:musical-instrument",
-      "category": "tool"
-     },
-     {
-      "label": "Thieves' Tools",
-      "value": "tool:thieves-tools",
-      "category": "tool"
+      "label": "Vehicles (Water)",
+      "value": "tool:vehicles-water",
+      "category": "tool",
+      "eligibility": "untrained"
      }
-    ]
+    ],
+    "substituteFor": "tool-thieves-tools-gaming-set-and-thieves-tools"
+   },
+   {
+    "key": "tool-thieves-tools-musical-instrument-and-thieves-tools-instead",
+    "kind": "proficiency",
+    "count": 1,
+    "label": "Choose a tool instead of Thieves' Tools",
+    "branch": {
+     "groupId": "tools",
+     "alternativeId": "musical-instrument-and-thieves-tools"
+    },
+    "values": [
+     {
+      "label": "Vehicles (Land)",
+      "value": "tool:vehicles-land",
+      "category": "tool",
+      "eligibility": "untrained"
+     },
+     {
+      "label": "Vehicles (Water)",
+      "value": "tool:vehicles-water",
+      "category": "tool",
+      "eligibility": "untrained"
+     }
+    ],
+    "substituteFor": "tool-thieves-tools-musical-instrument-and-thieves-tools"
    }
   ],
   "references": [],
@@ -4436,7 +4561,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "edition": "2024",
      "families": [
       "O"
-     ]
+     ],
+     "repeatable": true
     }
    }
   ],
@@ -5755,6 +5881,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "ac": 12,
    "hp": 8,
    "hpFormula": null,
+   "printedDetails": {
+    "initiative": "+4"
+   },
    "speeds": {
     "walk": 30
    },

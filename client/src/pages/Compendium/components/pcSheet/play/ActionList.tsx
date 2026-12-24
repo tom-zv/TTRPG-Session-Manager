@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useId, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import type { PcAttack, PcFeature, PcFeatureId, PcPoolId, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { canBePactWeapon, isPcAttackAtHand } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,7 +14,8 @@ import { formatModifier } from "./AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
-import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
+import type { ActionEntry, PlayAttack as Attack } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { withModuleChoices } from "./playEntries.js";
 import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
@@ -373,10 +374,12 @@ type ActionListProps = {
   onOpenInFeatures?: (featureId: PcFeatureId) => void;
   /** One counter per shared pool: the owning row draws it, other rows leave it out. */
   poolOwners?: ReadonlyMap<PcPoolId, string>;
+  /** A reader that can show hidden reactions keeps their heading, also when every one of them is hidden. */
+  reactions?: { ref: Ref<HTMLDivElement>; toggle: ReactNode };
 };
 
 /** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
-export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionListProps) {
+export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions }: ActionListProps) {
   const { sheet } = usePcSheetAdapter();
   const [casting, setCasting] = useState<(CastTarget & { anchor: HTMLElement }) | null>(null);
   const [editing, setEditing] = useState<PcAttack | null>(null);
@@ -413,12 +416,14 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionList
       {entries.length === 0 && <p className={styles.muted}>No actions shown.</p>}
       {TIMINGS.map(({ timing, label }) => {
         const group = entries.filter(entry => entry.timing === timing);
-        if (group.length === 0) return null;
+        const kept = timing === "reaction" ? reactions : undefined;
+        if (group.length === 0 && !kept) return null;
         const attacks = timing === "action" && sheet.calculated.attacksPerAction > 1 ? attacksText(sheet.calculated.attacksPerAction) : undefined;
         return (
-          <div key={timing} className={styles.actionGroup} data-timing={timing} data-attacks={attacks && ""}>
-            <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}</h4>
-            <ul className={styles.actionList}>{group.map(row)}</ul>
+          <div key={timing} className={styles.actionGroup} data-timing={timing} data-attacks={attacks && ""}
+            {...kept && { ref: kept.ref, tabIndex: -1, role: "group", "aria-label": "Reaction actions" }}>
+            <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}{kept?.toggle}</h4>
+            {group.length > 0 && <ul className={styles.actionList}>{group.map(row)}</ul>}
           </div>
         );
       })}

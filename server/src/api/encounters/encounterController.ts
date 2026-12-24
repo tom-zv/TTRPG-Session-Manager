@@ -3,6 +3,7 @@ import { AuthRequest } from "src/middleware/userAuth.js";
 import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import encounterService from "./encounterService.js";
 import damagePreviewService from "./dnd5e/damagePreviewService.js";
+import reactionsService from "./dnd5e/reactionsService.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "src/api/requestParams.js";
 import { MAX_DAMAGE_RECIPIENTS } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
@@ -164,6 +165,21 @@ async function getDamagePreview(
   }
 }
 
+async function getReactions(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (req.params.system !== "dnd5e") {
+      throw new ValidationError("Unsupported system.");
+    }
+    res.status(200).json(await reactionsService.readReactions({
+      user: (req as AuthRequest).userSession!.userDb,
+      campaignId: parseId(req.query.campaignId, "campaign ID"),
+      encounterId: parseId(req.params.id, "encounter ID"),
+    }));
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getAllEncounterSummaries(
   req: Request,
   res: Response,
@@ -274,6 +290,7 @@ export default {
   getOpeningHp,
   getLifecycleReview,
   getDamagePreview,
+  getReactions,
   getAllEncounterSummaries,
   updateEncounter,
   deleteEncounter,

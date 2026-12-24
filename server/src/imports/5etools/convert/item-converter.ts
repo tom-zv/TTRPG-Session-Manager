@@ -19,7 +19,7 @@ import {
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
-import { reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
+import { lastingConsumables, reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
 import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
@@ -797,16 +797,22 @@ const CONDITIONAL_AC = new RegExp([
   String.raw`\bbonus to (?:your |their )?(?:AC|Armor Class)(?: against\b| for every\b|[^.\n]*\b(?:if|as long as|until)\b)`,
   String.raw`\b(?:creatures?|allies|riders|transfer)\b[^.\n]*\bbonus to (?:your |their |attack rolls and )?(?:AC|Armor Class)\b`,
 ].join("|"));
+// The two conditions an effect can state (`ITEM_ARMOR_CONDITIONS`), in the wordings the books print. Any other stays text.
+const BONUS_WITHOUT_ARMOR_OR_SHIELD = new RegExp(String.raw`\byou (?:gain|have) a \+\d+ bonus to (?:AC|Armor Class)(?: while wearing [^.,\n]*)?,? if you `
+  + String.raw`(?:are wearing no armor and using no (?:shield|\{@item shield(?:\|[^}\n]*)?\})|do not wear armor or use a shield at the same time)\.`, "i");
+const BASE_WITHOUT_ARMOR = new RegExp(String.raw`\b(?:If|While) you aren't wearing armor, (?:your base (?:AC|Armor Class) is|the \w+ grants you an (?:AC|Armor Class) of) (\d+)`
+  + String.raw`( (?:\+|plus) your Dexterity (?:modifier|bonus)(?: \(maximum of \+(\d+)\))?)?(?: while wearing it)?\.`, "i");
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 
 /**
  * The upstream rules fields as effects. A consumable (potion, scroll) acts once when used, not while
  * carried, and barding is for mounts, so they have none. Upstream data without fixed numbers stays text: chosen ability increases,
  * speeds equal to another, attached spells without a cost (plain lists, `limited`, `other`), and an
- * Armor Class bonus with a condition.
+ * Armor Class bonus with a condition other than wearing no armor and using no shield. A base Armor Class
+ * without armor (Robe of the Archmagi) has no upstream field, so the text gives it.
  */
 function itemEffects(record: UpstreamRecord, description: string, key: string): ItemEffect[] {
-  if (asArray(record.miscTags).includes("CNS") || record.barding === true) return [];
+  if ((asArray(record.miscTags).includes("CNS") && !lastingConsumables.has(key)) || record.barding === true) return [];
   const effects: ItemEffect[] = [];
   const type = (asString(record.type) ?? "").split("|")[0].trim().toUpperCase();
   const attunes = normalizeAttunement(record.reqAttune, () => undefined).requires;
@@ -820,7 +826,15 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     effects.push({ kind: "armorClass", mode: "base", value: ac, ...(dexCap !== undefined ? { dexCap } : {}), ...worn });
   }
   const bonusAc = signed(record.bonusAc);
-  if (bonusAc !== undefined && !CONDITIONAL_AC.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
+  if (bonusAc !== undefined) {
+    if (BONUS_WITHOUT_ARMOR_OR_SHIELD.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc, when: "noArmorOrShield" });
+    else if (!CONDITIONAL_AC.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
+  }
+  const bare = BASE_WITHOUT_ARMOR.exec(description);
+  if (bare) {
+    const dexCap = bare[2] === undefined ? 0 : bare[3] === undefined ? undefined : Number(bare[3]);
+    effects.push({ kind: "armorClass", mode: "base", value: Number(bare[1]), ...(dexCap !== undefined ? { dexCap } : {}), when: "noArmor" });
+  }
 
   const weapon = signed(record.bonusWeapon) ?? 0;
   const attackBonus = weapon + (signed(record.bonusWeaponAttack) ?? 0);

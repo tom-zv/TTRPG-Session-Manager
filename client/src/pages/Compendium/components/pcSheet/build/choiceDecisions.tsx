@@ -37,6 +37,8 @@ type ChoiceDecisionsOptions = {
   /** The saved picks of a held option's answered choice: they stay offered while the answer changes. */
   saved?: (choice: PcCatalogChoice, node: AcquireNode) => readonly Pick[] | undefined;
   disabled?: boolean;
+  /** `false`: a caller that puts more rows beside these numbers the repeats itself, over all of them. */
+  numbered?: boolean;
 };
 
 const ABILITY_NAMES: Record<string, string> = {
@@ -238,12 +240,26 @@ export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcC
   return eligibilityDraft(build, { owner, optionId: node.option.id, key: choice.key, ...(from ? { from } : {}) });
 }
 
+/** Two rows never read alike (two Ability score increases at Level 4): repeats are numbered in the order they stand. */
+export function numberedDecisions(rows: StopDecision[]): StopDecision[] {
+  const seen = new Map<string, number>();
+  rows.forEach(row => seen.set(row.label, (seen.get(row.label) ?? 0) + 1));
+  const next = new Map<string, number>();
+  return rows.map(row => {
+    const total = seen.get(row.label) ?? 1;
+    if (total === 1) return row;
+    const index = (next.get(row.label) ?? 0) + 1;
+    next.set(row.label, index);
+    return { ...row, label: `${row.label} (${index} of ${total})` };
+  });
+}
+
 /**
  * One decision per choice of an acquire preview, so a choice is drawn once: the row says what was
  * chosen, and its panel holds that choice's chooser and nothing else. What the stop adds as a whole
  * is the summary's, not the panel's.
  */
-export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, _node, earlier) => !earlier, scores, anyAbility, heldSpells, saved, disabled }: ChoiceDecisionsOptions): StopDecision[] {
+export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, _node, earlier) => !earlier, scores, anyAbility, heldSpells, saved, disabled, numbered = true }: ChoiceDecisionsOptions): StopDecision[] {
   const rows = preview.nodes.flatMap(node => {
     const draw = (choices: PcCatalogChoice[], earlier: boolean) => choices.filter(choice => keep(choice, node, earlier)).map((choice): StopDecision => {
       const draft = node.drafts[choice.key];
@@ -290,15 +306,5 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
     });
     return [...draw(node.choices, false), ...draw(node.earlierChoices, true)];
   });
-  // Two rows never read alike (two Ability score increases at Level 4): number the repeats.
-  const seen = new Map<string, number>();
-  rows.forEach(row => seen.set(row.label, (seen.get(row.label) ?? 0) + 1));
-  const next = new Map<string, number>();
-  return rows.map(row => {
-    const total = seen.get(row.label) ?? 1;
-    if (total === 1) return row;
-    const index = (next.get(row.label) ?? 0) + 1;
-    next.set(row.label, index);
-    return { ...row, label: `${row.label} (${index} of ${total})` };
-  });
+  return numbered ? numberedDecisions(rows) : rows;
 }

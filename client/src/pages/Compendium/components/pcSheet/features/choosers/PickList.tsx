@@ -1,7 +1,7 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
-import { pressPick, type Pick } from "./draft.js";
+import { copiesOf, newCopy, pressPick, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
 
 /** One row of a pick list: what is chosen when it is pressed, how it is grouped and what it says at a glance. */
@@ -16,6 +16,8 @@ export type PickRow = {
   facts?: ReactNode;
   /** Opens the row in place when set; rendered only while open. */
   detail?: () => ReactNode;
+  /** The option can be picked more than once in this choice, each copy a pick of its own. */
+  repeatable?: boolean;
 };
 
 type PickListProps = {
@@ -38,6 +40,8 @@ type PickListProps = {
   footer?: ReactNode;
   /** Shown when no row remains. */
   empty?: ReactNode;
+  /** The copies of a repeatable option by name, by pick key. */
+  names?: ReadonlyMap<string, string>;
   disabled?: boolean;
 };
 
@@ -46,10 +50,23 @@ type PickListProps = {
  * it in place (with a Choose / Remove button inside), one open at a time. The head says "1 of 2 chosen" and holds the chosen as removable chips;
  * it stays at the top while the list scrolls inside its own box.
  */
-export function PickList({ label, named = false, noun, count, picks, onChange, rows, toolbar, filter, onFilter, footer, empty, disabled = false }: PickListProps) {
+export function PickList({ label, named = false, noun, count, picks, onChange, rows, toolbar, filter, onFilter, footer, empty, names, disabled = false }: PickListProps) {
   const filterId = useId();
   const [own, setOwn] = useState("");
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // Taking or removing a pick can take the pressed button away: the first of these still there gets the focus.
+  const [focus, setFocus] = useState<{ ids: string[] }>();
+  useEffect(() => {
+    focus?.ids.map(id => document.getElementById(id)).find(element => element !== null)?.focus();
+  }, [focus]);
+  // A row is one option or spell whichever of its copies stands for it.
+  const rowKey = ({ catalogId, spellId, key }: Pick) => catalogId !== undefined ? `option-${catalogId}` : spellId !== undefined ? `spell-${spellId}` : key;
+  const detailIdOf = (pick: Pick) => `${filterId}-${rowKey(pick)}`;
+  const anotherIdOf = (pick: Pick) => `${detailIdOf(pick)}-another`;
+  const checkIdOf = (pick: Pick) => `${detailIdOf(pick)}-check`;
+  /** Where the focus goes once a pick of `pick`'s row is gone. */
+  const afterRemoving = (pick: Pick) => setFocus({ ids: [anotherIdOf(pick), checkIdOf(pick), filterId] });
+  const nameOf = (pick: Pick) => names?.get(pick.key) ?? pick.label;
   const text = onFilter ? filter ?? "" : own;
   const needle = text.trim().toLowerCase();
   // A chosen row stays listed whatever the filter says, so a held pick is never hidden from its owner.
@@ -75,11 +92,14 @@ export function PickList({ label, named = false, noun, count, picks, onChange, r
                 <button
                   type="button"
                   className={styles.chosenChip}
-                  aria-label={`Remove ${pick.label}`}
+                  aria-label={`Remove ${nameOf(pick)}`}
                   disabled={disabled}
-                  onClick={() => onChange(picks.filter(entry => entry.key !== pick.key))}
+                  onClick={() => {
+                    onChange(picks.filter(entry => entry.key !== pick.key));
+                    afterRemoving(pick);
+                  }}
                 >
-                  {pick.label}
+                  {nameOf(pick)}
                   <FiX aria-hidden="true" />
                 </button>
               </li>
@@ -100,24 +120,29 @@ export function PickList({ label, named = false, noun, count, picks, onChange, r
             {groupRows.sort((a, b) => a.name.localeCompare(b.name)).map(row => {
               const chosen = picks.some(pick => pick.key === row.pick.key);
               const open = openKey === row.pick.key;
-              const detailId = `${filterId}-${row.pick.key}`;
+              const detailId = detailIdOf(row.pick);
               const nameId = `${detailId}-name`;
               const factsId = `${detailId}-facts`;
+              const copies = copiesOf(picks, row.pick).slice(1);
+              const name = names?.get(row.pick.key) ?? row.name;
+              const anotherId = anotherIdOf(row.pick);
+              const copyId = (pick: Pick) => `${detailId}-${pick.key}-remove`;
               const blocked = disabled || (!chosen && full && count > 1);
               const text = (
                 <span className={styles.rowText}>
-                  <span id={nameId} className={styles.rowName}>{row.name}</span>
+                  <span id={nameId} className={styles.rowName}>{name}</span>
                   {row.facts && <span id={factsId} className={styles.rowFacts}>{row.facts}</span>}
                 </span>
               );
               return (
-                <li key={row.pick.key} className={styles.row} data-chosen={chosen || undefined}>
+                <li key={rowKey(row.pick)} className={styles.row} data-chosen={chosen || undefined}>
                   <div className={styles.rowLine}>
                     <label className={styles.rowCheck}>
                       <input
                         type="checkbox"
+                        id={checkIdOf(row.pick)}
                         checked={chosen}
-                        aria-label={row.name}
+                        aria-label={name}
                         aria-describedby={row.facts ? factsId : undefined}
                         disabled={blocked}
                         onChange={() => onChange(pressPick(picks, row.pick, count))}
@@ -145,7 +170,7 @@ export function PickList({ label, named = false, noun, count, picks, onChange, r
                       <Button
                         size="sm"
                         variant={chosen ? "secondary" : "primary"}
-                        aria-label={chosen ? `Remove ${row.name} from your choices` : `Choose ${row.name}`}
+                        aria-label={chosen ? `Remove ${name} from your choices` : `Choose ${name}`}
                         disabled={blocked}
                         onClick={() => onChange(pressPick(picks, row.pick, count))}
                       >
@@ -153,6 +178,40 @@ export function PickList({ label, named = false, noun, count, picks, onChange, r
                       </Button>
                       {row.detail()}
                     </div>
+                  )}
+                  {copies.map(pick => (
+                    <div key={pick.key} className={styles.rowCopy}>
+                      <span className={styles.rowName}>{nameOf(pick)}</span>
+                      <button
+                        type="button"
+                        id={copyId(pick)}
+                        className={styles.copyRemove}
+                        aria-label={`Remove ${nameOf(pick)} from your choices`}
+                        disabled={disabled}
+                        onClick={() => {
+                          onChange(picks.filter(entry => entry.key !== pick.key));
+                          afterRemoving(row.pick);
+                        }}
+                      >
+                        <FiX aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                  {row.repeatable && chosen && !full && (
+                    <button
+                      type="button"
+                      id={anotherId}
+                      className={styles.another}
+                      aria-label={`Take another ${row.name}`}
+                      disabled={disabled}
+                      onClick={() => {
+                        const pick = newCopy(picks, row.pick);
+                        onChange([...picks, pick]);
+                        setFocus({ ids: [copyId(pick)] });
+                      }}
+                    >
+                      Take another
+                    </button>
                   )}
                 </li>
               );

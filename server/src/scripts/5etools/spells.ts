@@ -94,14 +94,16 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
     revision,
   });
 
-  console.log(`Imported ${result.total} spell(s).`);
+  // A stopped run did not get to every record, so only the counts below and the stop line speak for it.
+  if (!result.stoppedAt) console.log(`Imported ${result.total} spell(s).`);
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed}.`);
   printList(result.results.flatMap(item => item.warnings.map(warning => `warning: ${item.name}: ${warning}`)), options.verbose, "warning(s)");
   const skippedEdits = result.results.filter(item => item.status === "skipped" && options.mode !== "skip");
   for (const item of skippedEdits) console.log(`skipped: ${item.name}: ${item.reason ?? ""}`);
   for (const failure of result.results.filter(item => item.status === "failed")) {
-    console.error(`failed: ${failure.name}: ${failure.error ?? "Unknown error"}`);
+    console.error(`failed: ${failure.name}|${failure.source ?? ""}: ${failure.error ?? "Unknown error"}`);
   }
+  if (result.stoppedAt) console.error(`Stopped at ${result.stoppedAt}; pass --continue-on-error to keep going after a failure.`);
   return result.failed === 0;
 }
 

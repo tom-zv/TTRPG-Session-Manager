@@ -283,6 +283,47 @@ test("one draft with work is set aside for it, and with two there is no Undo and
   expect(form().getByText("Original hit undone")).toBeVisible();
 });
 
+test("an advance, its Undo and its Redo all clear the selection and the next source, and keep the pin and both drafts with what they replace", async () => {
+  const { user, show, edit } = await open();
+  await edit();
+  await enter(user, "5");
+  await user.keyboard("{Escape}");
+  await user.click(button("Guard 4"));
+  await user.click(screen.getAllByRole("button", { name: /^Pin entity/ })[0]);
+  /** Vex and Seren take turns. Every one of them is a new generation, also the ones that come back. */
+  const turn = (generation: number, acting: number) => {
+    const next = structuredClone(world.board);
+    next.version++;
+    next.turnGeneration = generation;
+    next.currentTurn = acting;
+    next.roster!.schedule = { ...next.roster!.schedule, occurrence: { id: acting + 1, position: `actor:${acting}`, reached: [22, 17][acting] },
+      remaining: ([1, 2, 3, 4] as const).filter(id => id > acting).map(id => `actor:${id}` as const) };
+    return show(next);
+  };
+  for (const [generation, acting] of [[2, SEREN], [3, VEX], [4, SEREN]]) {
+    const row = document.querySelector(`[data-roster-member="${OTHER}"]`)!;
+    fireEvent.click(row, { ctrlKey: true });
+    fireEvent.click(row, { altKey: true });
+    expect(screen.getByText("1 selected")).toBeVisible();
+    expect(button(/^Next source · Guard 5/)).toBeVisible();
+    await turn(generation, acting);
+    await screen.findByText(`Current turn: ${NAMES[acting]}`);
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Next source · Guard 5/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Unpin entity/ })[0]).toBeVisible();
+    expect(button(/^Resume Damage · Guard 4/)).toBeVisible();
+  }
+  // With a second one the board is out of reach, and a turn leaves both.
+  await begin(user, "Seren", "3");
+  await turn(5, VEX);
+  expect(amount()).toHaveValue("3");
+  await user.click(button("Switch drafts"));
+  expect(form().getByText("Original hit undone")).toBeVisible();
+  expect(form().getByText("Cancel leaves the hit undone. Redo remains available in Activity.")).toBeVisible();
+  expect(amount()).toHaveValue("5");
+  expect(form().getByRole("button", { name: "Source · Orin" })).toBeVisible();
+});
+
 test("a place that was filled while the Undo was on its way leaves it undone, and says so with its Redo", async () => {
   const { user, look, show, reversed } = await open();
   await begin(user, "Seren", "3");

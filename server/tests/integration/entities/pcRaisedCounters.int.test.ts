@@ -98,6 +98,26 @@ describe.skipIf(!existsSync(file))('a counter a later option changes', () => {
     expect(freeUse(sheet, 'Cure Wounds')).toEqual([3, 3]);
   });
 
+  test("a renamed mark keeps its raise after its own Update and after one of the later feat (C14-2-R5)", async () => {
+    const made = await world();
+    const { take, read, command, option, edit, load } = made;
+    await take('Mark of Healing', [picks('spellcasting-ability', ['wis', 'Wisdom'])]);
+    let sheet = await take('Greater Mark of Healing', [picks('ability-1', ['wis', 'Wisdom'])]);
+    const [mark, greater] = ['Mark of Healing', 'Greater Mark of Healing'].map(name => sheet.build.features.find(entry => entry.name === name)!.id);
+    const update = async (id: string) => {
+      await command({ kind: 'refreshOrigin', originRef: `feature:${id}`, expected: { build: (await read()).revisions.build } }).expect(200);
+      return read();
+    };
+    await edit((await option('feat', 'Mark of Healing')).id, { name: 'Mark of Mending' });
+    expect(freeUse(await read(), 'Cure Wounds')).toEqual([3, 3]);
+    sheet = await update(mark);
+    expect(sheet.build.features.find(entry => entry.id === mark)?.name).toBe('Mark of Mending');
+    expect([freeUse(sheet, 'Cure Wounds'), freeUse(sheet, 'Lesser Restoration')]).toEqual([[3, 3], [1, 1]]);
+    await load({ feats: feats() });
+    sheet = await update(greater);
+    expect(freeUse(sheet, 'Cure Wounds')).toEqual([3, 3]);
+  });
+
   test('Spell Subterfuge has as many uses as the modifier of the score it raised, and follows that score', async () => {
     const { take, read, save } = await world();
     const before = await read();

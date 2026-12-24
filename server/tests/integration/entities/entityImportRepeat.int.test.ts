@@ -453,11 +453,14 @@ describe('creature import CLI', () => {
 
       const groups = path.join(bestiary, 'legendarygroups.json');
       await writeFile(groups, JSON.stringify({ legendaryGroup: [] }));
-      // Nor one without the rules, whose mentions would all turn into words.
+      // Nor one without a rules file, whose mentions would all turn into words. Only one is missing: the files are read side by side.
+      const data = path.join(dir, REVISION, 'data');
+      await writeRules(data);
+      await rm(path.join(data, 'conditionsdiseases.json'));
       await expect(cli(mirror)).rejects.toThrow('conditionsdiseases.json is not available');
       expect(await revisions()).toEqual([]);
 
-      await writeRules(path.join(dir, REVISION, 'data'));
+      await writeRules(data);
       expect(await cli(mirror)).toContain('Inserted: 3; updated: 0; unchanged: 0; skipped: 0; failed: 0.');
       expect(await revisions()).toEqual([REVISION]);
       expect(await cli(mirror)).toContain('Inserted: 0; updated: 0; unchanged: 3; skipped: 0; failed: 0.');
@@ -470,6 +473,24 @@ describe('creature import CLI', () => {
       expect(await cli(['--file', file, '--legendary-groups', groups])).toContain('updated: 0; unchanged: 3;');
       expect(await revisions()).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
       expect(await revisions()).not.toEqual([fileOnly]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('a run that stops at a creature prints its name and the counts so far, and exits with an error', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'entity-import-'));
+    try {
+      const file = path.join(dir, 'own.json');
+      await writeFile(file, JSON.stringify({ monster: [
+        { ...monsters[0], name: 'First Goblin' }, { ...monsters[0], name: 'Frost Goblin', conditionImmune: ['frostbitten'] }, { ...monsters[0], name: 'Last Goblin' },
+      ] }));
+      const { source } = monsters[0];
+      await expect(cli(['--file', file])).rejects.toMatchObject({
+        code: 1,
+        stdout: expect.stringContaining('Inserted: 1; updated: 0; unchanged: 0; skipped: 0; failed: 1.'),
+        stderr: expect.stringMatching(new RegExp(`failed: Frost Goblin\\|${source}: .*frostbitten.*\\nStopped at Frost Goblin\\|${source};`)),
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

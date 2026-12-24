@@ -18,6 +18,7 @@ import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js"
 import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
 import { checkCampaigns } from "../compendiumScope.js";
+import { readSubclassLenders } from "../pcCatalog/pcCatalogModel.js";
 import { readPcCatalogOption } from "../pcCatalog/pcCatalogOptionModel.js";
 import {
   changeSpellLists,
@@ -78,12 +79,16 @@ export async function expandedSpellIds(
     .map(option => [option.id, option]));
   const base = options.get(listOptionId);
   if (base?.kind !== "class" && base?.kind !== "subclass") return [];
+  const classIds = [...new Set([...base.kind === "class" ? [base.id] : [],
+    ...owners.flatMap(owner => owner.kind === "class" ? owner.optionId : [])])];
+  const lenders = new Map<number, number[]>();
+  for (const id of classIds) lenders.set(id, await readSubclassLenders(connection, id));
   const takes = (classId: number, parentId: number | null) =>
-    parentId !== null && pcTakesSubclass(classId, options.get(classId)?.lenderIds ?? [], parentId);
+    parentId !== null && pcTakesSubclass(classId, lenders.get(classId) ?? [], parentId);
   // A subclass's class is the casting one that has it as its own or lent.
-  const classId = base.kind === "class" ? base.id
-    : owners.find(owner => owner.kind === "class" && takes(owner.optionId, base.parentId))?.optionId;
-  if (base.kind === "subclass" && base.parentId && classId === undefined) return [];
+  const classId = base.kind === "class" ? base.id : classIds.find(id => takes(id, base.parentId));
+  // Without any class the player's sheet left out the link to a hidden one, which the save knows.
+  if (base.kind === "subclass" && base.parentId && classIds.length && classId === undefined) return [];
   const lineages = await visibleLineages(connection, viewer, owners, options);
   const lists: PcCatalogSpellList[] = [];
   const named: { ref: PcCatalogSuggestion; imported: boolean }[] = [];

@@ -136,6 +136,27 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(reset.build.training.tools).toEqual(["Thieves' Tools"]);
   });
 
+  test("C14-6-R9: a class's stored pick stays with the rest of its list held, and only the slots left open count by list", () => {
+    const values = ["stealth", "acrobatics", "deception"].map(value => ({ value, label: value }));
+    const tools = ["lute", "drum", "flute"].map(value => ({ value: `tool:${value}`, label: value }));
+    const bard = option(10, "class", "Bard", { choices: [{ kind: "skill", key: "skills", label: "Skills", count: 2, values },
+      { kind: "proficiency", key: "tools", label: "Tools", count: 2, values: tools }] });
+    const criminal = option(42, "background", "Criminal", { metadata: { proficiencies: [{ kind: "skill", value: "stealth", label: "Stealth" }, { kind: "tool", value: "lute", label: "lute" }] } });
+    const custom = (skills: string[], picked: string[]) => {
+      const answers = [{ key: "skills", selections: skills.map(key => ({ key, label: key })) }, { key: "tools", selections: picked.map(key => ({ key: `tool:${key}`, label: key })) }];
+      const base = withClass(classOf({ level: 1 }), { startingClassId: ID, background: { name: "Criminal", catalogId: 42, choices: [] } });
+      const stored: PcBuild = { ...base, classes: [{ ...base.classes[0], origin: { ...base.classes[0].origin, choices: answers } }],
+        skills: { stealth: { rank: "proficient" }, acrobatics: { rank: "proficient" }, deception: { rank: "proficient" } }, training: { ...base.training, tools: ["lute", "drum", "flute"] } };
+      const { build } = applyPcBackgroundCustom(stored, { ...stored, background: { ...stored.background!, custom: { skills: ["history"], tools: ["Dice Set"] } } }, entity, criminal, pcOtherGrants(stored, new Map([[10, bard]])));
+      return [build.skills.stealth?.rank, build.training.tools.includes("lute")];
+    };
+    expect(custom(["stealth", "acrobatics"], ["lute", "drum"])).toEqual(["proficient", true]);
+    expect(custom(["acrobatics", "deception"], ["drum", "flute"])).toEqual(["none", false]);
+    // One slot unanswered: another held value of the list can be it.
+    expect(custom(["acrobatics"], ["drum"])).toEqual(["none", false]);
+    expect(custom([], [])).toEqual(["none", false]);
+  });
+
   test("a skill an edit added to the background since it was taken stays when custom skills replace the standard ones", () => {
     const edited = { ...option(43, "background", "Scout", { metadata: { proficiencies: [{ kind: "skill", value: "stealth", label: "Stealth" }, { kind: "skill", value: "perception", label: "Perception" }] } }), revision: 2 };
     // Perception was typed before the edit: only Stealth is marked as the background's.

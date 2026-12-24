@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { FiCheck, FiCrosshair, FiUser } from "react-icons/fi";
+import { FiCheck, FiChevronRight, FiCrosshair, FiUser } from "react-icons/fi";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import React, { useId, useRef, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
@@ -48,12 +48,15 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   // With several controlled characters the button names the one whose turn it ends.
   const actor = player && player.sourceCombatants.length > 1
     ? player.activeMembers.filter(member => player.sourceCombatants.some(pc => pc.instanceId === member.instanceId)) : [];
-  const endLabel = actor.length === 1 ? `End ${actor[0].displayName ?? actor[0].name}'s turn` : "End My Turn";
+  // Told by the members this player is shown, never by the size of the turn.
+  const endLabel = player && player.activeMembers.length > 1 ? "End shared turn" : actor.length === 1 ? `End ${actor[0].displayName ?? actor[0].name}'s turn` : "End My Turn";
+  const reviews = !!player && !retry && player.handleNextTurn.reviews;
   const nextButton = onNextTurn && (
     <button
       className={styles.nextTurnButton}
       data-slotted={endSlot ? true : undefined}
       data-next-turn={canMutate || undefined}
+      aria-label={reviews ? `${endLabel} · Review saves` : undefined}
       onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
       onClick={event => {
         // The first click may have advanced to a new grant already.
@@ -64,6 +67,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : endLabel}
     >
       <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : endLabel}</span>
+      {reviews && <FiChevronRight aria-hidden="true" />}
       {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
     </button>
   );
@@ -107,7 +111,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       </div>
       )}
       {correction}
-      {!toolbar && (endSlot ? createPortal(nextButton, endSlot) : nextButton)}
+      {!toolbar && (endSlot ? createPortal(nextButton, endSlot) : !player && nextButton)}
     </div>
   );
 };
@@ -271,7 +275,7 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
   const controls = covered && (slotted || !nextButton) ? null : <div className={styles.orientation}>
       {controller.observer && <WatchingLabel />}
       {!nextButton && !controller.observer && <strong className={styles.desktopRound}>Initiative</strong>}
-      {toolbar && nextButton}
+      {(toolbar || !slotted) && nextButton}
       {!covered && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
       {!covered && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={id => locate(id)} phone={!toolbar}
         people={sourceCombatants.map(entity => ({

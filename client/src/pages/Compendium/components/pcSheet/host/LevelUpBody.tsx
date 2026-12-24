@@ -9,7 +9,7 @@ import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dn
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
-import { pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -29,7 +29,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
-import { asiFeatId, asiFeatOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
+import { asiFeatId, asiLinesOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
 import { isCustomOrigin, liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
 import { choiceDecisions, describeAnswer, RemovesNote } from "../build/choiceDecisions.js";
@@ -224,15 +224,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The class spells picked here join the build after the preview: a package default counts them by name.
   const spells = nextEntry ? classSpellAdditions(state.spells?.[nextEntry.id] ?? NO_CLASS_SPELLS).map(pick => pick.label) : [];
   const first = useAcquirePreview(catalog, { build: givenBuild, entity: sheet.entity, previous, spells }, items, state.answers).preview;
-  const asi = (() => {
-    for (const node of first.nodes) {
-      const link = asiFeatOf(node.option);
-      if (!link) continue;
-      const line = first.nodes.flatMap(parent => parent.lines).find(view => view.line.apply?.kind === "feature" && view.line.apply.optionId === node.option.id && view.state === "add" && !view.earlier);
-      if (line) return { lineId: line.id, lineKey: line.line.key, label: line.line.label, feat: link };
-    }
-    return undefined;
-  })();
+  const [asked] = asiLinesOf(first.nodes);
+  const asi = asked && { lineId: asked.view.id, lineKey: asked.view.line.key, label: asked.view.line.label, feat: asked.feat };
   const asiDetail = (catalog?.useDetails ?? noDetails)(asi ? [asi.feat.id] : []).options.get(asi?.feat.id ?? -1);
   const featFor = (option: PcCatalogOptionDetail): PcFeature => ({
     id: asiFeatId(total + 1) as PcFeatureId, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
@@ -296,18 +289,20 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const keepMaximum = firstLevel && state.hitPoints.method === "keep";
   // "Type a total" (design §5): the maximum as a number, stored with a `typedValue` note on `hp`. The record
   // keeps the gain that total implies, so the level has hit points and Derive can sum the records later. The total
-  // holds the catalog HP bonus still owed after this level (catalog-vitals D1), which the server books inside it, so the
-  // record's gain leaves it out and an Undo takes it back with its owners.
+  // holds the HP bonus still owed after this level (catalog-vitals D1), which the server books inside it, so the
+  // record's gain leaves it out and an Undo takes it back with its owners. So does what worn items add through Constitution.
   const typedTotal = !firstLevel && state.hitPoints.method === "total";
-  const owedHp = typedTotal ? pcOwedHitPoints(pcHitPointBonus(preview.build), sheet.build.hpCredit) : 0;
+  const carried = sheet.inventory.items;
+  const withItems = (own: number) => pcConstitutionWithItems(previous, own, carried);
+  const owedHp = typedTotal ? pcHitPointBonus(preview.build) + pcItemHitPoints(previous, heldCon, withItems(heldCon)) - (sheet.build.hpCredit ?? 0) : 0;
   const totalValue = Number(state.hitPoints.value);
   const validTotal = typedTotal && state.hitPoints.value.trim() !== "" && Number.isInteger(totalValue)
     && totalValue >= PLAYER_CHARACTER_LIMITS.hp[0] && totalValue <= PLAYER_CHARACTER_LIMITS.hp[1];
   const hpMethod: NonNullable<PcLevelRecord["hp"]>["method"] | undefined = typedTotal ? "manual" : firstLevel ? (keepMaximum ? undefined : "max")
     : state.hitPoints.method === "max" || state.hitPoints.method === "keep" || state.hitPoints.method === "total" ? undefined : state.hitPoints.method;
   /** The maximum of the levels already held, at the Constitution this level leaves. */
-  const earlierMaximum = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, heldCon, nextCon);
-  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - conAfter) : undefined)
+  const earlierMaximum = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, heldCon, nextCon, carried);
+  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - modifier(withItems(nextCon))) : undefined)
     : hpMethod === "max" ? faces
       : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
   const validRoll = typedTotal ? validTotal
@@ -317,14 +312,17 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     ? { level: total + 1, classId: nextEntry.id, hp: { method: hpMethod, value: rolled }, spells: [] } : undefined;
   const baseHp = typedTotal ? (validTotal ? totalValue : undefined)
     : levelRecord && rolled !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], (firstLevel ? 0 : sheet.entity.hp) + Math.max(1, rolled + conBefore)) : undefined;
-  const newMaximum = typedTotal || baseHp === undefined ? baseHp
-    : pcConstitutionHitPoints(baseHp, previous, { ...next, levels: [...(previous.levels ?? []), ...(levelRecord ? [levelRecord] : [])] }, heldCon, nextCon);
   const bound = isBound(context);
+  // The level as this save records it: what items add to it follows its own hit points, and a level without any owes them.
+  const levels: PcLevelRecord[] = [...(previous.levels ?? []), ...(levelRecord && !bound ? [levelRecord] : nextEntry
+    ? [{ level: total + 1, classId: nextEntry.id, spells: [], ...(keepMaximum ? {} : { rollOwed: true as const }) }] : [])];
+  const newMaximum = typedTotal || baseHp === undefined ? baseHp
+    : pcConstitutionHitPoints(baseHp, previous, { ...next, levels: levelRecord ? levels : previous.levels }, heldCon, nextCon, carried);
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
   const lostHere = useUnreadLoss(sheet, preview.build);
-  const vitals = previewVitals(sheet, preview, state.answers, newMaximum, typedTotal, lostHere.unread);
+  const vitals = previewVitals(sheet, { ...preview, build: { ...preview.build, levels } }, state.answers, newMaximum, typedTotal, lostHere.unread);
   const { maximum } = vitals;
   const maximumChanges = ready && !preview.loading && (newMaximum !== undefined || keepMaximum) && maximum !== sheet.entity.hp;
   const sources = vitals.hpSources.length ? ` (${vitals.hpSources.join(", ")})` : "";
@@ -880,7 +878,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
             : typedTotal ? `Maximum HP ${sheet.entity.hp} → ${maximum}, the whole maximum including benefits.`
             : `Maximum HP ${sheet.entity.hp} → ${maximum}`
               + ` (${rolled} ${conText}`
-              + `${conAfter !== conBefore ? `, ${earlierMaximum < sheet.entity.hp ? "−" : "+"}${Math.abs(earlierMaximum - sheet.entity.hp)} for earlier levels` : ""}).`}
+              + `${conAfter !== conBefore && earlierMaximum !== sheet.entity.hp ? `, ${earlierMaximum < sheet.entity.hp ? "−" : "+"}${Math.abs(earlierMaximum - sheet.entity.hp)} for earlier levels` : ""}).`}
         </p>
       </>
     ),

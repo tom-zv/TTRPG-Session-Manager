@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { HistoryCursor } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, HistoryCursor } from "shared/DTO/encounterHistory.js";
 import { EncounterApiError } from "../../../encounterApi.js";
 import { getAction, getHistory, type UndoneRows } from "../historyApi.js";
 import { ENCOUNTER_KEYS } from "./keys.js";
@@ -21,7 +21,7 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope, en
     queryKey,
     enabled,
     initialPageParam: null as HistoryCursor | null,
-    queryFn: ({ pageParam, signal }) => getHistory(encounterId, pageParam, signal, undone),
+    queryFn: ({ pageParam, signal }) => getHistory(encounterId, pageParam, signal, { undone }),
     getNextPageParam: page => page.nextCursor,
     gcTime: 0,
     retry: false,
@@ -58,6 +58,56 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope, en
     retry: () => void client.resetQueries({ queryKey, exact: true }),
     hasOlder: history.hasNextPage,
     busy: history.isFetching,
+    loadOlder: () => void history.fetchNextPage(),
+  };
+}
+
+const REFUSED = [401, 403, 404];
+const statusOf = (error: unknown) => error instanceof EncounterApiError ? error.status : undefined;
+
+/**
+ * A player's list of originals. Its rows stay while they are read again, while disconnected and after a failed read:
+ * `current` says whether they are the newest there are. Another count of `losses` is another list, which starts empty.
+ * `shown` is the version of the board on screen.
+ */
+export function useOriginals({ userId, campaignId, encounterId }: HistoryScope, { mine, losses, enabled, shown }: {
+  mine: boolean; losses: number; enabled: boolean; shown: number | undefined;
+}) {
+  const client = useQueryClient();
+  const queryKey = ENCOUNTER_KEYS.originals(userId, campaignId, encounterId, mine ? "mine" : "all", losses);
+  const history = useInfiniteQuery({
+    queryKey,
+    enabled,
+    initialPageParam: null as HistoryCursor | null,
+    queryFn: ({ pageParam, signal }) => getHistory(encounterId, pageParam, signal, { mine }),
+    getNextPageParam: page => page.nextCursor,
+    gcTime: 0,
+    retry: false,
+    refetchOnMount: "always",
+    meta: { keepsRows: true },
+  });
+  const pages = history.data?.pages, first = pages?.[0];
+  const mixed = pages?.some(page => page.runId !== first?.runId || page.version !== first?.version) || statusOf(history.error) === 409;
+  const denied = REFUSED.includes(statusOf(history.error) ?? 0);
+  const key = JSON.stringify(queryKey);
+  // Two pages of different versions start the list over. What was read before stands until then.
+  const [kept, setKept] = useState<{ key: string; pages: EncounterHistory[] }>();
+  if (denied) {
+    if (kept) setKept(undefined);
+  } else if (pages && first && !mixed && (kept?.key !== key || kept.pages !== pages)) setKept({ key, pages });
+  useEffect(() => {
+    if (mixed) void client.resetQueries({ queryKey: JSON.parse(key) as unknown[], exact: true });
+  }, [mixed, client, key]);
+  const read = !denied && kept?.key === key ? kept.pages : undefined;
+  return {
+    first: read?.[0],
+    rows: read?.flatMap(page => page.entries.filter(row => shown === undefined || row.version <= shown)),
+    /** Read for the board on screen, with nothing newer on its way. */
+    current: enabled && !!read && !mixed && !history.isFetching && !history.isError && read[0].version === shown,
+    failed: history.isError && !mixed && !history.isFetching,
+    retry: () => void history.refetch(),
+    hasOlder: !!read?.at(-1)?.nextCursor,
+    loadingOlder: history.isFetchingNextPage,
     loadOlder: () => void history.fetchNextPage(),
   };
 }

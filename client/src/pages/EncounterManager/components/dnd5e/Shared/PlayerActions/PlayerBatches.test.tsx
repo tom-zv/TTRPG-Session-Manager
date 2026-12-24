@@ -250,6 +250,7 @@ test.each(phones)("a held heal is sent once after the board moved, and an exact 
   expect(screen.getByRole("textbox", { name: "Current HP" })).toHaveValue("11");
   expect(applyButton()).toBeDisabled();
   await user.click(button("Use current board"));
+  expect(document.body).not.toHaveFocus();
   await apply(user);
   expect(last()).toMatchObject([{ type: "setCurrentHp", values: { targetId: SEREN, hp: 11 } }]);
 });
@@ -291,6 +292,7 @@ test("two of one name leave two places that differ only by order, and who is lef
   expect(places).toHaveLength(2);
   expect(places[0].parentElement!.outerHTML).toBe(places[1].parentElement!.outerHTML);
   await user.click(places[0]);
+  expect(document.body).not.toHaveFocus();
   expect(applyButton()).toBeDisabled();
   await user.click(button("Remove unavailable target"));
   await apply(user);
@@ -897,6 +899,60 @@ test("amounts from the table are asked again when the last target with a roll le
   expect(recipients()).toEqual([[FIRST, "full", 5]]);
 });
 
+/** Orin's row takes them out of the hit and back in. Whoever is left has 5 of their own, which needs no look. */
+async function withoutOrin(user: User) {
+  await giveOwn(user, "Amount for Outrider", "5");
+  await user.click(row(ORIN));
+  await waitFor(() => expect(amount()).toHaveValue("5"));
+  await waitFor(() => expect(applyButton()).toBeEnabled());
+  expect(screen.queryByText(/The question changed/)).toBeNull();
+}
+
+test("what is left of a cleared amount is still asked about after its target was taken off and added again", async () => {
+  known = [ORIN, FIRST];
+  const user = await board();
+  await open(user, "Damage", ORIN, FIRST);
+  await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  await user.keyboard("1");
+  known = [];
+  deliver(hurt(LURKER));
+  await waitFor(() => expect(amount()).toHaveValue(""));
+  amount().focus();
+  await user.keyboard("2");
+  await user.click(await screen.findByRole("button", { name: "Use updated defenses" }));
+  await withoutOrin(user);
+  await user.click(row(ORIN));
+  expect(await screen.findByRole("button", { name: "Use 2" })).toBeVisible();
+  expect(applyButton()).toBeDisabled();
+});
+
+test("an amount given for one target after the question came needs no look when that target is the only one left", async () => {
+  known = [];
+  const user = await board(), release = holdReads();
+  await open(user, "Damage", ORIN, FIRST);
+  await user.keyboard("12");
+  await act(async () => release());
+  await screen.findByRole("button", { name: "Use 12" });
+  await withoutOrin(user);
+  await user.click(row(ORIN));
+  await user.click(await screen.findByRole("button", { name: "Use 12" }));
+  await apply(user);
+  expect(recipients()).toEqual([[FIRST, "full", 5], [ORIN, "full", 12]]);
+});
+
+test("with the roll gone, an amount for each target is enough and the empty common amount asks for nothing", async () => {
+  const user = await board();
+  await open(user, "Damage", SEREN, ORIN, FIRST);
+  await user.keyboard("12");
+  await screen.findByLabelText("Table amount for Orin");
+  await user.click(row(SEREN));
+  await waitFor(() => expect(amount()).toHaveValue(""));
+  await giveOwn(user, "Amount for Orin", "9");
+  await giveOwn(user, "Amount for Outrider", "5");
+  await apply(user);
+  expect(recipients()).toEqual([[ORIN, "full", 9], [FIRST, "full", 5]]);
+});
+
 test.each([["Half", " (half)", ["half", 6]], ["Zero", " (skip)", ["zero", 0]], ["5", " (5)", ["full", 5]]] as const)(
   "taking the other target off and on again leaves the hit as it was, with %s", async (given, mark, result) => {
     const user = await board();
@@ -1160,6 +1216,7 @@ async function sendLoseAndReview(user: User, meanwhile?: () => void) {
   act(() => socket().serverConnect());
   await waitFor(() => expect(screen.queryByText(/^Reconnecting/)).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Review again" }));
+  expect(document.body).not.toHaveFocus();
   expect(sent()).toHaveLength(1);
 }
 

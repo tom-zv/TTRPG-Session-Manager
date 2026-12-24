@@ -482,6 +482,20 @@
   line-height: var(--lh-tight);
 }
 
+.editElsewhere {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.editElsewhere a {
+  color: var(--accent-text);
+}
+
+.editElsewhere [aria-disabled] {
+  opacity: 0.6;
+}
+
 .detailActions {
   flex: none;
 }

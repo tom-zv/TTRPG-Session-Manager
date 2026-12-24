@@ -6,6 +6,7 @@ import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from 
 import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcGivenUpCopies } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
@@ -33,7 +34,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, RemovesNote } from "./choiceDecisions.js";
+import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, numberedDecisions, RemovesNote } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -211,10 +212,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const displaced = new Set(editable.flatMap(({ item, choice }) => {
     const draft = answers.choices[acquireItemId(item)]?.[choice.key];
     if (!draft?.dirty) return [];
-    const owner = item.optionId === entry?.origin.catalogId ? `class:${item.classId}` : `subclass:${item.classId}`;
+    const owner = item.optionId === entry?.origin.catalogId ? `class:${item.classId}` as const : `subclass:${item.classId}` as const;
+    const givenUp = new Set(pcGivenUpCopies(previous, owner, [{ key: choice.key, selections: draft.picks }]).map(feature => feature.id));
     return previous.features.filter(feature => feature.from?.ref === owner && feature.from.choice === choice.key
       && feature.source.catalogId !== undefined && !feature.sourceParagraphs
-      && !draft.picks.some(pick => pick.catalogId === feature.source.catalogId)).map(feature => feature.id);
+      && (givenUp.has(feature.id) || !draft.picks.some(pick => pick.catalogId === feature.source.catalogId))).map(feature => feature.id);
   }));
   // A progression without packages uses the ordinary feature removal path. Release only
   // copies linked to this precise award, preserving manual text and other awards.
@@ -316,7 +318,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     if (item === undefined) return [];
     const own = previewOf(preview, item);
     return [
-      ...withPackageChoices(choiceDecisions({ preview: own, answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked }),
+      ...withPackageChoices(choiceDecisions({ preview: own, answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked, numbered: false }),
         { preview, answers, onAnswers: setAnswers, disabled: command.locked }),
       ...twinRows(twins.filter(twin => own.nodes.includes(twin.node)), answers, setAnswers, command.locked),
     ];
@@ -333,7 +335,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     const own = new Set(active.flatMap(other => (other.kind === "line" || other.kind === "manual") && other.choice
       && acquireItemId(other.item) === acquireItemId(decision.item) ? [other.choice.key] : []));
     return choiceDecisions({
-      preview: previewOf(preview, decision.item), answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked,
+      preview: previewOf(preview, decision.item), answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked, numbered: false,
       keep: (choice, holder) => holder.id === node.id && !own.has(choice.key)
         && `${PC_BRANCH_CHOICE}${pcChoiceBranch(holder.option, choice)?.groupId}` === question,
     });
@@ -618,6 +620,12 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       workspace: <p className={styles.muted}>{`${answer.label}: ${answerOf(answer)}, chosen with ${answer.source}.`}</p>,
     });
   }
+  // What an option picked in a row above asks in turn (a cantrip, a plan's item), so one Save answers both.
+  const heldRoots = new Set(items.map(acquireItemId));
+  rows.push(...choiceDecisions({
+    preview: { ...preview, nodes: preview.nodes.filter(node => node.depth > 0 && node.fresh && heldRoots.has(node.id.split(">")[0]!)) },
+    answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked, numbered: false,
+  }));
 
   // What was taken at this level, and anything else taken there by hand.
   const level = stop.level;
@@ -710,6 +718,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     ),
   };
 
+  // The rows come from several places (open, answered, asked by a pick above), and a repeat can stand in any of them.
+  const numbered = numberedDecisions(rows);
   const drifted = driftedOrigins(sheet).filter(({ ref, origin }) => (
     (ref.startsWith("feature:") && acquired.some(feature => `feature:${feature.id}` === ref))
     || (entry !== undefined && ref === `subclass:${entry.id}` && status.subclassAt[entry.id] === classLevel)
@@ -727,7 +737,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     setRefused(current => ({ ...current, lines: Object.fromEntries(Object.entries(current.lines).filter(([key]) => key !== lineId)) }));
   };
   if (changing && changes) return (
-    <ChangePreview host={changes} target={changing} heading={heading} rows={rows} focus={focus} command={command} blocked={blocked}
+    <ChangePreview host={changes} target={changing} heading={heading} rows={numbered} focus={focus} command={command} blocked={blocked}
       onClose={saved => {
         setChanging(undefined);
         if (saved && changing.kind === "class") setHp({ value: "" });
@@ -738,7 +748,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       label={`Finished ${heading}`}
       heading={heading}
       headingNote={headingNote}
-      decisions={rows}
+      decisions={numbered}
       focus={focus}
       fallback="class"
       summary={summary}

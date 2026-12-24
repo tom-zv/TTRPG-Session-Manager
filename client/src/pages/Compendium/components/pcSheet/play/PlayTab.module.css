@@ -552,6 +552,156 @@
   text-transform: none;
 }
 
+/* The GM's own Show and Hide for a character's Play (study 05-pc-inspector, #pop.settings). */
+.playViewMenu {
+  width: min(380px, calc(100vw - 1rem));
+  padding: 11px 13px;
+  border-color: #526984;
+  border-radius: 9px;
+  background: #263548;
+  box-shadow: 0 8px 34px #030a16bd;
+  color: #edf3fa;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+/* The last choice needs a look: no answer came, or it was refused. */
+.headingIconButton[data-problem] {
+  color: #ffdb90;
+}
+
+.playViewTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.playViewTitle strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.playViewNote,
+.playViewStatus,
+.playViewFixed {
+  color: #cbd6e4;
+  font-size: var(--fs-sm);
+}
+
+.playViewNote,
+.playViewStatus {
+  margin: 0;
+}
+
+.playViewStatus[role="alert"] {
+  padding: 6px 0;
+  color: #ffdb90;
+}
+
+.playViewSetting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid #405065;
+}
+
+.playViewSetting > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.playViewSetting small {
+  display: block;
+  color: #adbed2;
+  font-size: var(--fs-xs);
+}
+
+.playViewSetting select {
+  max-width: 48%;
+  padding: 5px;
+  border: 1px solid #52637c;
+  border-radius: 5px;
+  background: #192533;
+  color: #eaf2ff;
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.playViewSetting select[data-changed] {
+  color: #ffdb90;
+}
+
+.playViewSetting select:focus-visible,
+.playViewReset:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.playViewMenu [aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+.playViewReset {
+  margin-top: 8px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #a2caff;
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+/* An encounter reader's look at every named reaction, beside the group's title (study 05-pc-inspector, .moreR). */
+.timingHeading:has(.moreReactions) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.moreReactions {
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #aad1ff;
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+/* A finger gets 44px; the heading keeps its height. */
+@media (pointer: coarse) {
+  .moreReactions {
+    margin-block: -14px;
+    padding-block: 14px;
+  }
+}
+
+:is(.moreReactions, .playViewReset):hover {
+  background: #88bfff12;
+  color: #c7e2ff;
+}
+
+.moreReactions:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.actionGroup:focus-visible {
+  outline: 1px solid #9cc3f2;
+  outline-offset: 2px;
+}
+
 /* A thin rail against the rows only; the group title sits above it. */
 .actionList {
   padding-inline-start: 2px;
@@ -1505,6 +1655,11 @@
 
 .gmHost .actionGroup[data-timing="reaction"] {
   --play-timing-accent: #c2a5fb;
+}
+
+/* The ring stands clear of the heading and the rail; the reader's other controls have an inset one. */
+:global([data-gm-reader="true"]) .gmHost .actionGroup:focus-visible {
+  outline-offset: 2px;
 }
 
 .gmHost .timingHeading {

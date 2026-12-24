@@ -426,17 +426,13 @@ export async function replaceSpellCampaigns(
 
 export type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata"> & {
   parentId: number | null;
-  /** The classes whose subclasses this class also offers. */
-  lenderIds: number[] | null;
 };
 
 /** Read just the rules of the visible owners and casting list, in the caller's transaction. */
 export async function fetchExpansionOptions(db: Queryable, viewer: SpellViewer, ids: number[]): Promise<ExpansionOption[]> {
   const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
   const [rows] = await db.query<(RowDataPacket & ExpansionOption)[]>(
-    `SELECT o.id, o.kind, ${pcCatalogOriginSql("o")} AS origin, o.content->'$.metadata' AS metadata, r.target_id AS parentId,
-       (SELECT JSON_ARRAYAGG(l.target_id) FROM dnd5e.pc_catalog_relations l
-        WHERE l.option_id = o.id AND l.relation = 'mention' AND l.grants_subclass = 1 AND l.target_kind = 'class') AS lenderIds
+    `SELECT o.id, o.kind, ${pcCatalogOriginSql("o")} AS origin, o.content->'$.metadata' AS metadata, r.target_id AS parentId
      FROM dnd5e.pc_catalog_options o
      LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id AND r.relation = 'parent'
      WHERE o.id IN (?) AND ${visible.sql}`, [ids, ...visible.params],

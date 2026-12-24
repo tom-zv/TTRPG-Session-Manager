@@ -30,8 +30,8 @@ const records = () => ({
   ],
 });
 
-async function world() {
-  const made = await pinnedWorld(records());
+async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
+  const made = await pinnedWorld(records(), earlier);
   const option = async (kind: Parameters<typeof made.option>[0], name: string, source = 'PHB') => {
     const [rows] = await (await import('src/db.js')).dnd5ePool.execute('SELECT id FROM dnd5e.pc_catalog_options WHERE kind = ? AND name = ? AND source = ?', [kind, name, source]);
     return made.detail((rows as { id: number }[])[0].id);
@@ -79,7 +79,7 @@ async function world() {
     await made.save({ expectedRevision: revisions.build, build: { ...build, background } }).expect(200);
     return made.read();
   };
-  return { ...made, option, instead, open, holding, request, send, take, change, custom };
+  return { ...made, records, option, instead, open, holding, request, send, take, change, custom };
 }
 
 const skills = (sheet: PcSheet) => Object.entries(sheet.build.skills).filter(([, skill]) => skill?.rank === 'proficient').map(([name]) => name).sort();
@@ -294,6 +294,65 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-rogue.json')))('the sa
     expect(skills(await third.custom(undefined))).toEqual(['perception', 'stealth']);
   });
 
+  test('custom skills keep a skill the class picked, though the rest of its list is held too (C14-6-R9)', async () => {
+    const rogueWith = async (made: Awaited<ReturnType<typeof world>>, ...names: string[]) => {
+      const rogue = await made.option('class', 'Rogue');
+      const key = rogue.choices.find(choice => choice.kind === 'skill' && !choice.upgrade && choice.count === 4)!.key;
+      return made.take(rogue, [picks(key, ...names.map(name => [name.toLowerCase(), name] as [string, string]))]);
+    };
+    // Soldier gives Athletics outright.
+    const first = await world();
+    await rogueWith(first, 'Athletics', 'Insight', 'Acrobatics', 'Deception');
+    await first.take(await first.option('background', 'Soldier'));
+    expect(skills(await first.custom({ skills: ['history', 'medicine'] }))).toEqual(['acrobatics', 'athletics', 'deception', 'history', 'insight', 'medicine']);
+    expect(skills(await first.custom(undefined))).toEqual(['acrobatics', 'athletics', 'deception', 'insight']);
+
+    // Urban Bounty Hunter's own picks: Persuasion was the background's alone.
+    const second = await world();
+    await rogueWith(second, 'Athletics', 'Insight', 'Acrobatics', 'Deception');
+    const hunter = await second.option('background', 'Urban Bounty Hunter', 'SCAG');
+    await second.take(hunter, [picks(hunter.choices.find(choice => choice.kind === 'skill')!.key, ['deception', 'Deception'], ['persuasion', 'Persuasion'])]);
+    expect(skills(await second.custom({ skills: ['history', 'medicine'] }))).toEqual(['acrobatics', 'athletics', 'deception', 'history', 'insight', 'medicine']);
+  });
+
+  test('the background held, chosen again, keeps its increases, its answers and its open question (C14-3-R10, D-b1-1)', async () => {
+    const { option, instead, open, take, read, save, change } = await world();
+    const [orc, modern, soldier] = [await option('species', 'Half-Orc'), await option('background', 'Soldier', 'XPHB'), await option('background', 'Soldier')];
+    const all = [orc, modern, soldier];
+    const before = (await read()).entity.abilityScores;
+    const placed: PcFeatureChoice = { key: modern.choices.find(choice => choice.kind === 'weightedAbility')!.key, distribution: [2, 1],
+      selections: [{ key: 'str', label: 'Strength', weight: 2 }, { key: 'con', label: 'Constitution', weight: 1 }] };
+    const answered = await take(modern, [placed]);
+    expect(answered.entity.abilityScores).toEqual({ ...before, str: before.str + 2, con: before.con + 1 });
+    const removes = (sheet: PcSheet, to: PcCatalogOptionDetail) =>
+      resolveChangePlan(sheet, { kind: 'background', to: { name: to.name, catalogId: to.id } }, new Map(all.map(entry => [entry.id, entry]))).removes;
+    expect(removes(answered, modern)).toEqual([]);
+    let sheet = await change('background', modern, all);
+    expect([sheet.entity, sheet.build]).toEqual([answered.entity, answered.build]);
+
+    // A request that lowers a score takes that part of the answer with it: the question does not read as answered.
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: { ...sheet.build.background!, applied: [], choices: [] } },
+      entity: { abilityScores: { ...sheet.entity.abilityScores, str: before.str } } }).expect(200);
+    sheet = await read();
+    expect(sheet.entity.abilityScores).toEqual({ ...before, con: before.con + 1 });
+    expect(sheet.build.background?.choices).toEqual([{ ...placed, distribution: [1], selections: [placed.selections[1]] }]);
+
+    // The question a duplicate opened stays open, and its answer stays too.
+    await change('background', soldier, all);
+    sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: undefined } }).expect(200);
+    await take(orc);
+    sheet = await take(soldier);
+    const key = instead(soldier, 'intimidation');
+    expect(open(soldier, sheet)).toEqual([key]);
+    sheet = await change('background', soldier, all);
+    expect(open(soldier, sheet)).toEqual([key]);
+    const picked = [picks(key, ['skill:arcana', 'Arcana'])];
+    await save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: soldier.id, selections: picked, keys: [`${soldier.id}:skill:choice.${key}.skill:arcana`] }] }).expect(200);
+    sheet = await change('background', soldier, all);
+    expect([sheet.build.background?.choices, skills(sheet)]).toEqual([picked, ['arcana', 'athletics', 'intimidation']]);
+  });
+
   test.each(['Medani', 'Tharashk'])("a Rogue who joins House %s is asked for a tool besides the thieves' tools (C14-6-R6)", async house => {
     const { option, open, read, levelTo, save, take, change } = await world();
     const [rogue, agent, acolyte] = [await option('class', 'Rogue'), await option('background', 'House Agent', 'ERLW'), await option('background', 'Acolyte')];
@@ -308,5 +367,32 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-rogue.json')))('the sa
     const sheet = await take(agent, [branch, picks(key, ['tool:lute', 'Lute'])]);
     expect(sheet.build.training.tools).toEqual(expect.arrayContaining(['Lute', "Thieves' Tools"]));
     expect(open(agent, sheet)).toEqual([key]);
+  });
+});
+
+describe.skipIf(!existsSync(join(pinnedData, 'class/class-rogue.json')))('Urban Bounty Hunter takes two different kinds of tool (SCAG p153)', () => {
+  const HUNTER = 'background:urban bounty hunter|scag';
+  const tool = (name: string, id: string) => ({ category: 'tool' as const, value: `tool:${id}`, label: name });
+
+  test('two instruments are refused, and two chosen before the import said so stay', async () => {
+    const before = { choices: [{ kind: 'proficiency' as const, key: 'tool-1', label: 'Choose tool proficiencies', count: 2,
+      values: [tool('Lute', 'lute'), tool('Horn', 'horn')] }], metadata: {} };
+    const { option, load, records: pinned, asks, saved, refused, unchanged, send } = await world({ [HUNTER]: before });
+    const old = await option('background', 'Urban Bounty Hunter', 'SCAG');
+    expect((await send(old, [picks('tool-1', ['tool:lute', 'Lute'], ['tool:horn', 'Horn'])])).status).toBe(200);
+
+    await load(pinned());
+    const { after } = await unchanged();
+    expect([...after.build.training.tools].sort()).toEqual(['Horn', 'Lute']);
+
+    const hunter = await option('background', 'Urban Bounty Hunter', 'SCAG');
+    const [group] = hunter.metadata.groups!;
+    const pair = group.alternatives.find(entry => entry.label === 'Gaming set and musical instrument')!;
+    const [games, instruments] = ['anyGamingSet', 'anyMusicalInstrument'].map(kind => `tool-${pair.id}-${kind}`);
+    const branch = picks(`branch.${group.id}`, [pair.id, pair.label]);
+    await refused([asks(after, hunter, [branch, picks(instruments, ['tool:lute', 'Lute'], ['tool:horn', 'Horn'])])]);
+    const sheet = await saved([asks(after, hunter, [branch, picks(games, ['tool:dice-set', 'Dice Set']), picks(instruments, ['tool:lute', 'Lute'])])]);
+    // The old answer keeps its tools beside the new one: the player removes what the pair replaces by hand.
+    expect([...sheet.build.training.tools].sort()).toEqual(['Dice Set', 'Horn', 'Lute']);
   });
 });

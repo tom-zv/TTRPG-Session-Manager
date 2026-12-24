@@ -1,0 +1,102 @@
+/* Study 05-pc-inspector, #peek: the named reactions of one combatant, beside its mark. */
+.preview {
+  width: min(295px, 82vw);
+  padding: 12px 14px;
+  border: 1px solid #536986;
+  border-radius: 8px;
+  background: #223143;
+  box-shadow: 0 8px 24px #0006;
+  color: #edf3fa;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.summary b,
+.line b {
+  font-weight: 600;
+}
+
+.summary span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+
+.summary:focus {
+  outline: none;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  padding: 7px 0;
+  border-bottom: 1px solid #405063;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.line b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.list small {
+  font-size: var(--fs-xs);
+}
+
+.line small {
+  flex: none;
+  color: #9cdbc6;
+}
+
+.line small[data-off] {
+  color: #dfa977;
+}
+
+.open {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: #abd1ff;
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.open:hover {
+  text-decoration: underline;
+}
+
+.open:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.rest {
+  margin: 6px 0 0;
+  color: #cbd6e4;
+  font-size: var(--fs-sm);
+}

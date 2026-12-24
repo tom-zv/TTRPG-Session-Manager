@@ -5,8 +5,10 @@ import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
 import { pcItemPicks } from "./pcItemPicks.js";
-import { itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
-import { PC_XP_THRESHOLDS } from "./pcLevels.js";
+import {
+  isArmorBase, itemAbilityScore, itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer,
+} from "./pcItemEffects.js";
+import { PC_XP_THRESHOLDS, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 function formula(
@@ -178,6 +180,64 @@ export function pcHitPointBonus(
   return total;
 }
 
+const modifier = (score: number) => Math.floor((score - 10) / 2);
+
+/**
+ * How far the hit points of the levels of `after` move when the Constitution score `from` becomes `to`. A level with a
+ * recorded die gives at least 1. One `before` already held without a die moves by the whole difference of the modifiers.
+ * One that arrives without a die, gives it up to be asked again, or still owes its roll moves nothing.
+ */
+export function pcConstitutionChange(before: PcBuild, after: PcBuild, from: number, to: number): number {
+  const [held, next] = [modifier(from), modifier(to)];
+  if (held === next) return 0;
+  const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp }) => hp ? [[level, hp.value] as const] : []));
+  const [was, now] = [dice(before), dice(after)];
+  const heldLevels = pcTotalLevel(before);
+  const owed = new Set(before.levels?.flatMap(({ level, rollOwed }) => rollOwed ? [level] : []));
+  let moved = 0;
+  for (let level = 1; level <= pcTotalLevel(after); level++) {
+    const die = now.get(level);
+    if (die !== undefined) moved += Math.max(1, die + next) - Math.max(1, die + held);
+    else if (level <= heldLevels && !was.has(level) && !owed.has(level)) moved += next - held;
+  }
+  return moved;
+}
+
+/** What items add to maximum HP by changing Constitution from the character's `own` score to `withItems`. Negative when they lower it. */
+export const pcItemHitPoints = (build: PcBuild, own: number, withItems: number): number => pcConstitutionChange(build, build, own, withItems);
+
+/** The Constitution score `own` becomes with what `rows` do. */
+export const pcConstitutionWithItems = (build: PcBuild, own: number, rows: readonly PcInventoryRow[]): number =>
+  itemAbilityScore(projectItemEffects(rows, pcItemPicks(build, rows)).modifiers, "con", own);
+
+/** Everything the HP credit counts: the accepted owners' bonus and what items add through Constitution. `con` is the own score. */
+export const pcMaximumBonus = (build: PcBuild, con: number, rows: readonly PcInventoryRow[]): number =>
+  pcHitPointBonus(build) + pcItemHitPoints(build, con, pcConstitutionWithItems(build, con, rows));
+
+/**
+ * `credit` once the own Constitution goes from `held` to `con` without moving HP. The items' part changes with the own
+ * score (from 14 to 16, an item that sets 19 gives 5 less at level 5), and the maximum already holds the rest.
+ */
+export const pcRebasedCredit = (build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[], credit = 0): number =>
+  credit + pcMaximumBonus(build, con, rows) - pcMaximumBonus(build, held, rows);
+
+/**
+ * The maximum HP and credit a save of `build` leaves, for the server and every preview of it. `base`: the maximum before the
+ * bonus, with Constitution already followed (`pcConstitutionHitPoints`). `held` and `con`: the own score before and after.
+ * What is owed is measured at the held score, since `base` moved for the change with the items worn. A `typed` whole
+ * maximum stays as it is. While an encounter holds the vitals (`bound`) `base` stays and the amount stays owed.
+ */
+export function pcSettledMaximum(
+  build: PcBuild, rows: readonly PcInventoryRow[],
+  { base, credit = 0, held, con, typed = false, bound = false }: {
+    base: number; credit?: number; held: number; con: number; typed?: boolean; bound?: boolean;
+  },
+): { maximum: number; credit: number; owed: number } {
+  const owed = pcOwedHitPoints(pcMaximumBonus(build, held, rows), credit);
+  if (bound) return { maximum: base, credit: pcRebasedCredit(build, held, con, rows, credit), owed };
+  return { maximum: typed ? base : pcAdjustedMaximum(base, owed), credit: pcMaximumBonus(build, con, rows), owed };
+}
+
 export const pcOwedHitPoints = (bonus: number, credit = 0): number => bonus - credit;
 
 /** Clamp the resulting maximum, keeping the full credit independent of that limit. */
@@ -237,7 +297,7 @@ export function pcArmorWearer(build: PcBuild, rows: readonly PcInventoryRow[], e
 
 /** Worn armor supplies the base when available, even for a character with high Dexterity. */
 export function pcFallbackArmorClass(items: readonly PcItemModifier[], rows: readonly PcInventoryRow[], dexterity: number, wearer?: PcArmorWearer): number {
-  const armored = items.some(({ effect }) => effect.kind === "armorClass" && effect.mode === "base");
+  const armored = items.some(({ effect }) => isArmorBase(effect));
   return itemArmorClass(items, rows, { base: armored ? -Infinity : 10 + dexterity, shield: 0 }, dexterity, wearer);
 }
 
@@ -266,12 +326,14 @@ export function pcArmorFormulas(
     }
     const bonus = entry.abilities.reduce((sum, ability) => sum + modifiers[ability], 0);
     const base = entry.base + Math.min(bonus, entry.maximumAbilityBonus ?? Infinity);
-    // A Tortle's shell ignores body armor, including magic bonuses on that armor.
+    // A Tortle's shell ignores body armor, including magic bonuses on that armor. It is still worn, so what counts
+    // only without armor does not.
     let rows = worn;
     if (entry.armor === "any" && armor.size) {
       const ignored = new Set(worn.filter(row => pcWornArmor([row]).armor.size).map(row => row.rowId));
-      overruleItemArmorClass(items.filter(item => ignored.has(item.rowId)));
-      items = items.filter(item => !ignored.has(item.rowId));
+      const counts = ({ rowId, effect }: PcItemModifier) => !ignored.has(rowId) && !(effect.kind === "armorClass" && effect.when);
+      overruleItemArmorClass(items.filter(item => !counts(item)));
+      items = items.filter(counts);
       rows = worn.filter(row => !ignored.has(row.rowId));
     }
     const total = itemArmorClass(items, rows, { base, shield: 0 }, modifiers.dex, wearer) + pcArmorBonus(build, rows, effects);

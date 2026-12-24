@@ -1,8 +1,13 @@
 import type { CombatEventRecord } from "shared/DTO/combatStats.js";
-import type { HistoryEntry, HistoryOutcome, HistoryRefusal, HistorySummary } from "shared/DTO/encounterHistory.js";
+import { TURN_ADVANCED, type HistoryEntry, type HistoryOutcome, type HistoryRefusal, type HistorySummary } from "shared/DTO/encounterHistory.js";
+import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { Reopened } from "../../../../hooks/useCombatTargets.js";
 import type { ReopenedInput } from "../../Shared/reopenDraft.js";
-import { describeEntry } from "./Activity.js";
+
+export function describeEntry(entry: HistorySummary) {
+  const targets = entry.affected.map(target => target.name).join(", ");
+  return [entry.summary, targets, !entry.isEffective && "Undone"].filter(Boolean).join(" · ");
+}
 
 type HpEvent = CombatEventRecord & { eventType: "damage" | "heal" | "temp_hp" };
 export type HpResult = { instanceId: number; name: string; event: HpEvent | null };
@@ -104,18 +109,32 @@ export function entryAmount(entry: HistorySummary): { kind: "damage" | "heal" | 
 const LIFE: Record<string, string> = { up: "Up", down: "Down", dead: "Dead", grave: "In the Grave" };
 const PLACE: Record<string, string> = { play: "In play", reserve: "In reserve", null: "Not in the fight" };
 const REMINDER: Record<string, string> = { scheduled: "Scheduled", pending: "Pending", done: "Done", null: "None" };
+const CHECK: Record<string, string> = { due: "Due now", deferred: "Deferred", passed: "Passed", failed: "Failed", dismissed: "Dismissed", null: "Not asked" };
 const saves = (value: HistoryOutcome["before"]) => {
   const [passed, failed] = String(value).split("/");
   return `${passed} passed, ${failed} failed`;
 };
 
+/** An action that ended a turn, with whatever was answered in its review. */
+export const isAdvance = ({ summary }: Pick<HistorySummary, "summary">) => summary.startsWith(TURN_ADVANCED);
+export const turnOutcome = (outcomes: readonly HistoryOutcome[] | undefined) => outcomes?.find(({ kind }) => kind === "turn");
+
+const effectOf = ({ subject, source }: Pick<HistoryOutcome, "subject" | "source">) => source ? `${subject} (${source})` : subject;
+
+/** What a review adds to its lines: the checks of that turn that have an action of their own, and stay as they are. */
+export function settledText(outcomes: readonly HistoryOutcome[]): string | undefined {
+  const kept = outcomes.filter(({ kind }) => kind === "settledCheck");
+  return kept.length ? `Settled on their own and stay so: ${kept.map(({ name, after, ...row }) =>
+    `${[name, effectOf(row)].filter(Boolean).join(" · ")} ${String(after)}`).join(", ")}.` : undefined;
+}
+
 /** One line of a review. `players` marks something they would newly see. */
-export function outcomeLine({ kind, name, subject, before, after }: HistoryOutcome): { label: string; value: string; players?: true } {
+export function outcomeLine({ kind, name, subject, source, turn, effect, save, before, after }: HistoryOutcome): { label: string; value: string; players?: true } {
   const change = (was: string, is: string) => was === is ? "Changes" : `${was} → ${is}`;
   const words = (map: Record<string, string>) => change(map[String(before)] ?? String(before), map[String(after)] ?? String(after));
   const plain = (nothing: string) => change(before === null ? nothing : String(before), after === null ? nothing : String(after));
   const state = (back: string, gone: string) => before && after ? "Changes" : after ? back : gone;
-  const about = [name, subject].filter(Boolean).join(" · ");
+  const about = [name, effectOf({ subject, source })].filter(Boolean).join(" · ");
   switch (kind) {
     case "hp": return { label: `${name} · HP`, value: plain("—") };
     case "maxHp": return { label: `${name} · Maximum HP`, value: plain("—") };
@@ -126,7 +145,16 @@ export function outcomeLine({ kind, name, subject, before, after }: HistoryOutco
     case "deathSaves": return { label: `${name} · Death saves`, value: change(saves(before), saves(after)) };
     case "reaction": return { label: `${name} · Reaction`, value: words({ true: "Used", false: "Ready" }) };
     case "concentration": return { label: `${name} · Concentration`, value: state("Restored", "Ends") };
-    case "effect": return { label: about, value: state("Restored", "Removed") };
+    case "effect": return { label: about, value: typeof before === "string" ? words({ active: "Active", ended: "Ended" }) : state("Restored", "Removed") };
+    case "turnCheck": {
+      const check = (value: typeof before) => value === "turnEnd" ? turn ? `Save at ${possessive(turn)} turn end` : "Save at turn end" : CHECK[String(value)];
+      if (!effect) return { label: `${about} · ${save ? `${save.toUpperCase()} save` : "Check"}`, value: change(check(before), check(after)) };
+      if (effect === "stays") return { label: about, value: change(check(before), check(after)) };
+      const ended = (value: typeof before) => value === null ? "Ended" : `${check(value)}, ended`;
+      const active = (value: typeof before) => value === null ? "Active" : `Active, ${check(value)[0].toLowerCase()}${check(value).slice(1)}`;
+      return { label: about, value: effect === "endedBefore" ? change(ended(before), active(after)) : change(active(before), ended(after)) };
+    }
+    case "settledCheck": return { label: `${about} · Check`, value: `Stays ${String(after)}` };
     case "check": return { label: `${about} · Check`, value: state("Pending again", "Pending check removed") };
     case "damage": return { label: `${about} · Damage`, value: state("Due again", "No longer due") };
     case "reminder": return { label: `Reminder · ${name}`, value: words(REMINDER) };

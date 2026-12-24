@@ -391,6 +391,167 @@ test("an action undone in a run that is over by then opens no draft in the next 
   expect(place.open).not.toHaveBeenCalled();
 });
 
+describe("a turn", () => {
+  const outcome = (kind: HistoryOutcome["kind"], name: string, before: HistoryOutcome["before"], after: HistoryOutcome["after"], more: Partial<HistoryOutcome> = {}): HistoryOutcome =>
+    ({ kind, instanceId: 1, name, before, after, ...more });
+  const back = [outcome("turnCheck", "Captain", "passed", "turnEnd", { subject: "Web", effect: "endedBefore" }), outcome("turnCheck", "Captain", "deferred", "turnEnd", { subject: "Poison", effect: "stays" }),
+    outcome("reaction", "Iris", false, true), outcome("reminder", "Sound the alarm", "done", "scheduled"),
+    outcome("settledCheck", "Captain", "passed", "passed", { subject: "Bless" }),
+    outcome("turn", "", "Round 2 · Iris · Initiative 18", "Round 2 · Captain · Initiative 22", { subject: "Iris", turn: "Captain" })];
+  const again = [outcome("turn", "", "Round 2 · Captain · Initiative 22", "Round 2 · Iris · Initiative 18", { subject: "Captain", turn: "Iris" })];
+  const turnRow = (more: Partial<Row> = {}) => row("turn", 7, "Turn advanced, Effects updated", { affected: [{ instanceId: 1, name: "Captain" }], plan: { review: true, outcomes: back }, ...more });
+  async function look(view = open()) {
+    await expand(view.user);
+    await view.user.click(await button(/Turn advanced/));
+    await view.user.click(await button("Review undo"));
+    return view;
+  }
+
+  test("is reviewed by who acts, line by line, with what stays settled apart, and the result says whose turn it is", async () => {
+    fight.rows = [turnRow(), row("hit", 6, "Damage 8")];
+    const { user } = await look();
+    expect(tray().getByRole("heading", { name: "Iris → Captain" })).toBeVisible();
+    const lines = [...screen.getByLabelText("What changes").children].map(line => [...line.children].map(({ textContent }) => textContent).join(": "));
+    expect(lines).toEqual(["Captain · Web: Passed, ended → Active, save at turn end", "Captain · Poison: Deferred → Save at turn end", "Iris · Reaction: Ready → Used",
+      "Reminder · Sound the alarm: Done → Scheduled"]);
+    expect(tray().getByText("Round 2 · Iris · Initiative 18 → Round 2 · Captain · Initiative 22")).toBeVisible();
+    expect(tray().getByText("Settled on their own and stay so: Captain · Bless passed.")).toBeVisible();
+    await user.click(await button("Undo turn"));
+    expect(await tray().findByText("Undone · Back on Captain’s turn")).toBeVisible();
+    find("turn").plan!.outcomes = again;
+    // The bar has no Redo for a turn, the line has it, behind its own review.
+    const redo = await button("Review redo");
+    await waitFor(() => expect(redo).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Redo" })).toBeNull();
+  });
+
+  test.each<[string, HistoryOutcome, string]>([
+    ["a Redo", outcome("turnCheck", "Captain", "turnEnd", "passed", { subject: "Web", effect: "endedAfter" }), "Captain · Web: Active, save at turn end → Passed, ended"],
+    ["an effect whose time was up", outcome("turnCheck", "Captain", null, "turnEnd", { subject: "Web", effect: "endedBefore" }), "Captain · Web: Ended → Active, save at turn end"],
+    ["several turns", outcome("turnCheck", "Captain", "passed", "turnEnd", { subject: "Web", effect: "endedBefore", turn: "Iris" }), "Captain · Web: Passed, ended → Active, save at Iris’ turn end"],
+    ["one of two effects with one name", outcome("turnCheck", "Captain", "failed", "turnEnd", { subject: "Web", source: "Lurker", effect: "stays" }), "Captain · Web (Lurker): Failed → Save at turn end"],
+    ["one of several checks", outcome("turnCheck", "Captain", "failed", "turnEnd", { subject: "Web", save: "str" }), "Captain · Web · STR save: Failed → Save at turn end"],
+    ["a check with another DC", outcome("turnCheck", "Captain", "deferred", "deferred", { subject: "Ward" }), "Captain · Ward · Check: Changes"],
+  ])("words %s", (_, said, line) => {
+    const { label, value } = outcomeLine(said);
+    expect(`${label}: ${value}`).toBe(line);
+  });
+
+  test("without anything settled on its own has no line for it", async () => {
+    fight.rows = [turnRow({ plan: { review: true, outcomes: again } })];
+    await look();
+    expect(screen.queryByText(/stay so/)).toBeNull();
+    // Nor a list of nothing: the turn is what changes.
+    expect(screen.queryByLabelText("What changes")).toBeNull();
+    expect(screen.queryByText(/Nothing on the board changes/)).toBeNull();
+    expect(tray().getByText("Round 2 · Captain · Initiative 22 → Round 2 · Iris · Initiative 18")).toBeVisible();
+  });
+
+  test("that was restored is named too, and so is the one a rewind goes back to", async () => {
+    fight.rows = [turnRow({ isEffective: false, lastReversalId: "r1", plan: { review: true, outcomes: again } }), row("hit", 6, "Damage 8")];
+    fight.undone = ["turn"];
+    server.use(http.get(`${url}/:id/rewind-preview`, () => json({ ok: true, preview: preview("rewind", ["hit", "turn"]), review: true, outcomes: back, actions: fight.rows.map(entry) })));
+    const { user } = open();
+    await expand(user);
+    await user.click(await button(/^Show undone/));
+    await user.click(await button(/Turn advanced/));
+    await user.click(await button("Review redo"));
+    await user.click(await button("Redo turn"));
+    expect(await tray().findByText("Restored · Iris’ turn")).toBeVisible();
+    await user.click(await button(/Damage 8/));
+    await user.click(await button("Rewind to before this…"));
+    await user.click(await button("Rewind 2 actions"));
+    expect(await tray().findByText("Undone · 2 actions · Back on Captain’s turn")).toBeVisible();
+  });
+
+  test.each([[true, "Undone · Back on Captain’s turn"], [false, "Not undone · Turn advanced, Effects updated · Captain. No answer came. Press again."]])(
+    "without an answer is asked for by its own operation (%s)", async (applied, said) => {
+      fight.rows = [turnRow(), row("older", 5, "Turn advanced")];
+      const asked: string[] = [];
+      const view = open({ unanswered: () => true }, value => { if (applied) commit(value); return false; });
+      view.confirm.mockClear();
+      server.events.on("request:start", ({ request }) => { if (/history\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.url.split("/").at(-1)!); });
+      await expand(view.user);
+      await view.user.click((await screen.findAllByRole("button", { name: /Turn advanced/ }))[0]);
+      await view.user.click(await button("Review undo"));
+      asked.length = 0;
+      await view.user.click(await button("Undo turn"));
+      expect(await tray().findByText(said)).toBeVisible();
+      server.events.removeAllListeners();
+      expect(new Set(asked)).toEqual(new Set(["turn"]));
+      expect(pressed(view.confirm)).toEqual(["undo turn"]);
+    });
+
+  test("that something came after names it, leads to it, and is only widened to a rewind by its own review", async () => {
+    fight.rows = [row("mark", 8, "Reaction", { affected: [{ instanceId: 1, name: "Iris" }] }), turnRow({ refusal: { ok: false, reason: "dependency", blockerId: "mark" } })];
+    fight.version = 8;
+    const { user, confirm } = open();
+    await expand(user);
+    await user.click(await button(/Turn advanced/));
+    expect(tray().getByText("Reaction · Iris came later and depends on this. Undo it first.")).toBeVisible();
+    expect(tray().queryByRole("button", { name: /^(Review u|U)ndo$/ })).toBeNull();
+    await user.click(await button("Rewind to before this…"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await button("Rewind 2 actions")).toBeEnabled();
+    await user.click(await button("Back"));
+    await user.click(await button("Show action"));
+    await user.click(await button("Undo"));
+    expect(await tray().findByText("Undone · Reaction · Iris")).toBeVisible();
+    expect(pressed(confirm)).toEqual(["undo mark"]);
+  });
+});
+
+test("an older read of the action does not judge a newer request about it", async () => {
+  fight.rows = [row("newer", 7, "Damage 1"), row("hit", 6, "Damage 8")];
+  let lost = false, reads = 0;
+  const { user, sync } = open({ unanswered: () => lost }, value => lost ? false : commit(value));
+  await expand(user);
+  await user.click(await button(/Damage 8/));
+  await user.click(await button("Undo"));
+  expect(await tray().findByText("Undone · Damage 8")).toBeVisible();
+  await waitFor(async () => expect(within(tray().getByRole("status")).getByRole("button", { name: "Redo" })).toBeEnabled());
+  // The other tab restores it. The list is read again, that one action is not, until the check asks for it.
+  let failing = true;
+  server.use(http.get(`${url}/hit`, () => {
+    reads++;
+    return failing ? apiError(500, "Down") : json({ encounterId: 3, runId: "fight", version: fight.version, entry: entry(find("hit")), lastReversalId: find("hit").lastReversalId, input: null });
+  }));
+  commit(preview("redo", ["hit"]));
+  lost = true;
+  await sync();
+  await waitFor(() => expect(reads).toBeGreaterThan(0));
+  const again = await button(/Damage 8/);
+  if (again.getAttribute("aria-expanded") !== "true") await user.click(again);
+  await waitFor(async () => expect(within(again.closest("article")!).getByRole("button", { name: "Undo" })).toBeEnabled());
+  server.use(http.get(`${url}/hit`, () => {
+    // Only the check of the request itself gets an answer.
+    if (!failing) return apiError(500, "Down");
+    failing = false;
+    return json({ encounterId: 3, runId: "fight", version: fight.version, entry: entry(find("hit")), lastReversalId: find("hit").lastReversalId, input: null });
+  }));
+  await user.click(within(again.closest("article")!).getByRole("button", { name: "Undo" }));
+  expect(await tray().findByText("Not undone · Damage 8. No answer came. Press again.")).toBeVisible();
+  await act(async () => { await new Promise(done => setTimeout(done, 50)); });
+  expect(tray().queryByText("Undone · Damage 8")).toBeNull();
+});
+
+test("a refused Redo of a group is not explained by what its first action waits for once that was undone alone", async () => {
+  fight.rows = [row("b", 6, "Damage 2"), row("a", 5, "Damage 1")];
+  commit(preview("rewind", ["a", "b"]));
+  const { user } = open({}, () => {
+    commit(preview("redo", ["a", "b"]));
+    commit(preview("undo", ["a"]));
+    find("a").refusal = { ok: false, reason: "dependency" };
+    return false;
+  });
+  await expand(user);
+  await user.click(await button(/^Show undone/));
+  await user.click(await button(/Damage 1/));
+  await user.click(await button("Review redo"));
+  await user.click(await button("Redo 2 actions"));
+  expect(await tray().findByText("Not restored · 2 actions. The board changed first. Press again.")).toBeVisible();
+});
+
 describe("the keyboard after a review", () => {
   const looked = { plan: { review: true, outcomes: [hpLine("Wolf", 0, 9)] } };
   async function review() {

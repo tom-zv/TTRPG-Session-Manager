@@ -180,7 +180,7 @@ export const EntitySheet: React.FC<{
       case "speeds":
         return live ? <><LiveSpeeds /><PrintedLine text={stat.printed} /></> : <EditTarget id="speeds" label={`Speed, ${stat.value}`} editor={<SpeedsEditor />}>{stat.value}</EditTarget>;
       default:
-        return editing ? <span title={stat.printed ? "As printed. Changing Dexterity shows its modifier" : "From the Dex modifier"}>{stat.value}</span> : stat.value;
+        return editing ? <span title={stat.printed && isPc ? "From the character sheet" : stat.printed ? "As printed. Changing Dexterity shows its modifier" : "From the Dex modifier"}>{stat.value}</span> : stat.value;
     }
   };
 

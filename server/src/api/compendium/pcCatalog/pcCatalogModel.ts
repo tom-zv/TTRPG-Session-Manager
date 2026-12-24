@@ -2,6 +2,7 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcCatalogOptionIdentity, PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
+import { booksOfEdition } from "src/imports/5etools/convert/pcChoicePools.js";
 import {
   insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, projectPcCatalogIdentity,
   projectPcCatalogPlacement, type PcCatalogOfficial, type PcCatalogVisibility,
@@ -53,11 +54,18 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
     conditions.push(`o.id IN (${preview.ids.map(() => "?").join(", ")})`);
     params.push(...preview.ids);
   }
-  for (const field of ["kind", "source", "edition", "level", "origin"] as const) {
+  for (const field of ["kind", "source", "level", "origin"] as const) {
     const value = query[field];
     if (value === undefined) continue;
     conditions.push(`o.${field} = ?`);
     params.push(value);
+  }
+  if (query.edition !== undefined) {
+    // The printed edition, as `editionOf` reads it: the stored one, else that of the book (TCE, EFA store none).
+    // Neither says it for homebrew without an edition, which is listed under both.
+    const others = booksOfEdition(query.edition === "2014" ? "2024" : "2014");
+    conditions.push(`(o.edition = ? OR (o.edition IS NULL AND UPPER(o.source) NOT IN (${others.map(() => "?").join(", ")})))`);
+    params.push(query.edition, ...others);
   }
   if (query.family !== undefined) {
     conditions.push("JSON_CONTAINS(o.families, JSON_QUOTE(?))");
@@ -160,6 +168,14 @@ export async function readEligibilityLinks(executor: SqlExecutor, campaignId: nu
   );
   for (const row of rows) found.set(row.id, row);
   return found;
+}
+
+/** The classes whose subclasses this class also offers. IDs only, so a held class answers after the GM hid it. */
+export async function readSubclassLenders(executor: SqlExecutor, classId: number): Promise<number[]> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT target_id AS id FROM dnd5e.pc_catalog_relations
+     WHERE option_id = ? AND relation = 'mention' AND grants_subclass = 1 AND target_kind = 'class'`, [classId]);
+  return rows.map(row => row.id as number);
 }
 
 /** Internal batches are independent of the requested result page. */

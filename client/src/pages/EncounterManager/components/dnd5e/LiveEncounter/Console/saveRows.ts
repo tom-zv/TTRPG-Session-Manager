@@ -70,6 +70,20 @@ function saveSignature(effects: EffectsState, prompt: PendingEffect, member: DnD
     projected && rules?.saves.filter(rule => JSON.stringify(rule) === same).length]);
 }
 
+/** What became of a check since it was answered, in the words of its row. `was` is the signature it had then. */
+export function changeText(was: string, row: SaveRow) {
+  const read = (signature: string) => {
+    const [, , save, modifier] = JSON.parse(signature) as [unknown, unknown, PendingEffect["save"], string | null];
+    return { dc: save.dc, modifier };
+  };
+  const [before, now] = [read(was), read(row.signature)];
+  const what = row.prompt.reason === "concentration" ? "Concentration" : row.what, dc = (value: number | null) => value === null ? "manual" : String(value);
+  const change = before.dc !== now.dc ? `${what} changed from DC ${dc(before.dc)} to ${dc(now.dc)}.`
+    : before.modifier && now.modifier && before.modifier !== now.modifier
+      ? `${possessive(row.who)} ${row.prompt.save.ability.toUpperCase()} modifier changed from ${before.modifier} to ${now.modifier}.` : `${what} changed.`;
+  return `${change} Check ${possessive(row.who)} result again.`;
+}
+
 export function saveRule({ save, reason }: PendingEffect, concentrationLoss = true) {
   return reason === "concentration" ? (concentrationLoss ? "A failure ends concentration" : "A failure does not end concentration")
     : save.onSuccess === "endApplication" ? "A pass ends the whole effect"

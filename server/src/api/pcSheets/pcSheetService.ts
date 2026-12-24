@@ -13,6 +13,10 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { catalogCastingTimes, namedReactions, untimedSpells } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
+import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
+import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAcquireEntity as acquireEntity, pcReconcileTraits, pcTraitsThroughLevel } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
@@ -24,7 +28,7 @@ import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcM
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcAdjustedMaximum, pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcSettledMaximum } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
 import campaignModel from "src/api/campaigns/campaignModel.js";
@@ -42,7 +46,7 @@ import {
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
-import { pcLineageLosses } from "./pcLineageLosses.js";
+import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
 
@@ -63,14 +67,39 @@ async function getPcSheet(user: SheetUser, campaignId: number, entityId: number)
   const viewer = await viewerFor(user, campaignId);
   // One read view for the character, its sheet, gear and catalog links.
   return withReadSnapshot(dnd5ePool, async connection => {
-    if (!await canRead(connection, entityId, viewer)) throw notFound();
-    const entity = await dnd5eModel.readEntity(connection, entityId);
-    const inventory = await readInventory(connection, entityId, inventoryViewer(viewer));
-    if (!entity || entity.role !== "pc" || !inventory) throw notFound();
-    const row = await readPcSheetRow(connection, entityId);
-    const currentHp = await readPcCurrentHp(connection, entityId);
-    return project(connection, viewer, entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
+    const sheet = await readScopedSheet(connection, entityId, viewer);
+    if (!sheet) throw notFound();
+    return sheet;
   });
+}
+
+/** The sheet as this viewer reads it, on the caller's snapshot; null for a character the viewer may not read. */
+async function readScopedSheet(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<PcSheet | null> {
+  if (!await canRead(connection, entityId, viewer)) return null;
+  const entity = await dnd5eModel.readEntity(connection, entityId);
+  const inventory = await readInventory(connection, entityId, inventoryViewer(viewer));
+  if (!entity || entity.role !== "pc" || !inventory) return null;
+  const row = await readPcSheetRow(connection, entityId);
+  const currentHp = await readPcCurrentHp(connection, entityId);
+  return project(connection, viewer, entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
+}
+
+/** The named reactions of each character among `entityIds` whose sheet this viewer may read. The others are left out whole. */
+export async function readNamedReactions(
+  connection: PoolConnection, entityIds: readonly number[], viewer: PcSheetViewer,
+): Promise<EncounterReactions["characters"]> {
+  let castingTimes: ReturnType<typeof catalogCastingTimes> | undefined;
+  const characters: EncounterReactions["characters"] = [];
+  for (const entityId of entityIds) {
+    const sheet = await readScopedSheet(connection, entityId, viewer);
+    if (!sheet) continue;
+    if (!castingTimes && untimedSpells(sheet).length) {
+      const scope = { isGm: viewer.isGm, campaignId: viewer.campaignId };
+      castingTimes = catalogCastingTimes((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
+    }
+    characters.push({ entityId, reactions: namedReactions(sheet, castingTimes) });
+  }
+  return characters;
 }
 
 // ─── Build save ───────────────────────────────────────────────────────────────
@@ -99,7 +128,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (patch.hp !== undefined && patch.hp !== locked.entity.hp && locked.context.authority.kind !== "persistent") {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
     }
-    // A moved level gives an outside pick another id: the save compares it, and what it holds, with itself.
+    // A moved level gives an outside pick or an improvement's feat another id: the save compares it, and what it holds, with itself.
     const stored = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, save.build);
     const resolver = new BuildResolver(connection, viewer);
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
@@ -202,7 +231,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(stored, state.build) };
     // A duplicate this save ended is no longer asked about.
-    state = { ...state, build: await resolver.soleGrants(state.build) };
+    state = { ...state, build: await resolver.slotFeats(await resolver.soleGrants(state.build)) };
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
@@ -251,7 +280,7 @@ interface ConfirmedChange {
   constitution?: number;
 }
 
-/** `build` with `credit` as its catalog HP credit; undefined leaves the field out. */
+/** `build` with `credit` as its HP credit; undefined leaves the field out. */
 function withHpCredit(build: PcBuild, credit: number | undefined): PcBuild {
   const credited: PcBuild = { ...build, hpCredit: credit };
   if (credit === undefined) delete credited.hpCredit;
@@ -263,31 +292,37 @@ function withHpCredit(build: PcBuild, credit: number | undefined): PcBuild {
  * stored maximum with the levels it adds or takes, at the Constitution held before), else the stored maximum. A typed whole
  * total (`typed`) and a maximum an encounter holds stay.
  */
-function settleConstitution(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>, counted: number | undefined, typed: boolean) {
+function settleConstitution(
+  locked: LockedSheet, build: PcBuild, rows: readonly PcInventoryRow[], patch: NonNullable<PcBuildSave["entity"]>, counted: number | undefined, typed: boolean,
+) {
   if (counted === undefined || locked.context.authority.kind !== "persistent" || (typed && patch.hp !== undefined)) return patch;
   const held = dnd5eEntityDbToDomain(locked.entity);
   const base = patch.hp ?? held.hp;
-  const hp = pcConstitutionHitPoints(base, locked.row.build ?? initialPcBuild(held), build, counted, patch.abilityScores?.con ?? held.abilityScores.con);
+  const hp = pcConstitutionHitPoints(base, locked.row.build ?? initialPcBuild(held), build, counted, patch.abilityScores?.con ?? held.abilityScores.con, rows);
   return hp === base ? patch : { ...patch, hp };
 }
 
 /**
- * The catalog HP ledger (catalog-vitals design §3, D1–D3) over the final build. The request's `hpCredit` never counts: only
- * the locked stored credit. Outside an encounter the owed bonus (bonus − stored credit) is booked once: a typed whole total
- * (`typed`, D1) already holds it, so the maximum stays as typed; otherwise it moves the maximum the save leaves (the
- * request's base, else the stored one), clamped. Either way the credit becomes the bonus. While an encounter holds the vitals
- * the stored maximum and credit stay, so the bonus stays owed until a later save or `settleMaxHp`. `raised` is how far the
+ * The HP ledger (catalog-vitals design §3, D1–D3) over the final build and the carried `rows`: the accepted owners' bonus and
+ * what items add through Constitution. The request's `hpCredit` never counts: only the locked stored credit. Outside an
+ * encounter the owed bonus is booked once: a typed whole total (`typed`, D1) already holds it, so the maximum stays as typed;
+ * otherwise it moves the maximum the save leaves (the request's base, else the stored one), clamped. Either way the credit
+ * becomes the bonus. While an encounter holds the vitals the stored maximum stays, so the bonus stays owed until a later save
+ * or `settleMaxHp`; the credit then follows only what a new own score takes from the items' part. `raised` is whether the
  * bonus itself raised the maximum, for D2's full stays full.
  */
-function settleHpCredit(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>, typed: boolean) {
+function settleHpCredit(
+  locked: LockedSheet, build: PcBuild, rows: readonly PcInventoryRow[], patch: NonNullable<PcBuildSave["entity"]>, typed: boolean,
+) {
   const stored = locked.row.build?.hpCredit;
-  const owed = locked.context.authority.kind === "persistent" ? pcOwedHitPoints(pcHitPointBonus(build), stored ?? 0) : 0;
-  if (owed === 0) return { build: withHpCredit(build, stored), patch, raised: false };
-  const credited = withHpCredit(build, (stored ?? 0) + owed || undefined);
-  if (typed && patch.hp !== undefined) return { build: credited, patch, raised: false };
+  const { con } = dnd5eEntityDbToDomain(locked.entity).abilityScores;
   const base = patch.hp ?? locked.entity.hp;
-  const hp = pcAdjustedMaximum(base, owed);
-  return { build: credited, patch: { ...patch, hp }, raised: hp > base };
+  const { maximum, credit } = pcSettledMaximum(build, rows, {
+    base, credit: stored, held: con, con: patch.abilityScores?.con ?? con,
+    typed: typed && patch.hp !== undefined, bound: locked.context.authority.kind !== "persistent",
+  });
+  const credited = withHpCredit(build, credit === (stored ?? 0) ? stored : credit || undefined);
+  return maximum === base ? { build: credited, patch, raised: false } : { build: credited, patch: { ...patch, hp: maximum }, raised: maximum > base };
 }
 
 /**
@@ -314,10 +349,14 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
-  const settledArmor = pcWithoutLostArmorFormula(locked.row.build, resolved);
-  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
+  const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
+  const settledArmor = pcWithoutLostArmorFormula(held, resolved);
+  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
   const typed = confirmed.typedMaximum === true;
-  const { build, patch, raised } = settleHpCredit(locked, normalized, settleConstitution(locked, normalized, requested, confirmed.constitution, typed), typed);
+  const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
+  const { build, patch, raised } = settleHpCredit(
+    locked, normalized, carried, settleConstitution(locked, normalized, carried, requested, confirmed.constitution, typed), typed,
+  );
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
@@ -332,7 +371,6 @@ async function storeBuild(
 
   const lockedPlay = locked.row.play ?? initialPcPlayState();
   const reconciled = reconcilePcPlayState(build, lockedPlay);
-  const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;
@@ -346,9 +384,9 @@ async function storeBuild(
   }
   const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
   const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
-  const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
+  const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated, entity.abilityScores) });
   const currentHp = savedCurrentHp(locked, patch.hp, raised);
-  const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain) }) as Record<string, unknown>;
+  const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain), printedDetails: currentDomain.printedDetails ?? null }) as Record<string, unknown>;
   // Both writers skip an undefined field (a name the save left out), so it changes nothing; any defined one counts.
   const entityUnchanged = Object.entries(data).every(([key, value]) => value === undefined || isDeepStrictEqual(value, currentDb[key]));
   if (
@@ -469,7 +507,7 @@ async function refreshOrigin(
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
       revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
-    }), command, option ? { refresh: { option, choices: fitted?.choices } } : {});
+    }), command, option ? { refresh: { option, choices: fitted?.choices, heldFeats: build ? await resolver.heldFeats(option, build) : undefined } } : {});
     if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
     // The training the dropped answers gave goes, unless another owner claims it (02-R5).
@@ -515,7 +553,7 @@ async function refreshOrigin(
     state = { ...state, build: await resolver.originTexts(state.build, build, { updated: kind === "species" || kind === "background" ? kind : undefined }) };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
-    state = { ...state, build: await resolver.soleGrants(state.build) };
+    state = { ...state, build: await resolver.slotFeats(await resolver.soleGrants(state.build)) };
     await new FreePickTracker(build).refuse(resolver, state.build);
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},
@@ -539,7 +577,7 @@ async function refreshOrigin(
 }
 
 /**
- * `settleMaxHp`: applies the catalog HP bonus a save left owed while bound (design §3, D3). A build write under a build
+ * `settleMaxHp`: applies the HP bonus left owed while bound, or by an item changed in the Compendium (design §3, D3). A build write under a build
  * save's locks: the shared planner checks authority, capability and both revisions; `storeBuild` applies the ledger to the
  * locked stored build, advancing the build revision and, when the maximum moves, the play and carry revisions.
  */
@@ -551,6 +589,7 @@ async function settleMaxHp(
     const locked = await lockSheet(connection, entityId, viewer, true);
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
+      inventory: await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer)),
       revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
     }), command);
     if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
@@ -595,6 +634,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     const { change } = outcome;
     let inventory: DnD5eIdentifiedInventory | undefined;
     let entity = locked.entity;
+    let { row, currentHp } = locked;
     if (change.items) {
       const rows = storedRows(change.items, stack);
       const splits = "rowId" in command && rows.some(row => row.rowId === splitRowId)
@@ -603,12 +643,11 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       if (saved.status === "full") throw await conflict(connection, locked, viewer, "stock", "The inventory has no space for this change.", "inventory");
       if (saved.status === "invalidLink") throw await conflict(connection, locked, viewer, "eligibility", "A linked item is unavailable.", "inventory");
       inventory = saved.inventory;
-      // Attuning or unattuning can change the stat block.
+      // Attuning or unattuning can change the stat block, and Constitution from an item the maximum HP with its revisions.
       entity = await dnd5eModel.readEntity(connection, entityId) ?? entity;
+      ({ row, currentHp } = saved.settled ?? { row, currentHp });
     }
 
-    let row = locked.row;
-    let currentHp = locked.currentHp;
     if (change.play !== undefined || change.currentHp !== undefined) {
       const carried = change.currentHp !== undefined || carriedChanged(locked.row.play, change.play ?? null);
       if (carried && row.carryRevision >= PC_LIMITS.revision) {
@@ -617,12 +656,14 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       row = {
         ...row,
         play: change.play ?? row.play,
+        // One write moves each counter once, also when the inventory write settled the maximum HP.
         playRevision: outcome.revisions.play,
-        carryRevision: row.carryRevision + Number(carried),
+        carryRevision: Math.max(row.carryRevision, locked.row.carryRevision + Number(carried)),
       };
       await storePcPlay(connection, entityId, change.play ?? null, { play: row.playRevision, carry: row.carryRevision });
       if (change.currentHp !== undefined) {
-        currentHp = change.currentHp;
+        // Planned against the maximum before the inventory write: full is full of the one it leaves.
+        currentHp = change.currentHp === locked.entity.hp ? entity.hp : Math.min(change.currentHp, entity.hp);
         await storePcCurrentHp(connection, entityId, currentHp);
       }
     }

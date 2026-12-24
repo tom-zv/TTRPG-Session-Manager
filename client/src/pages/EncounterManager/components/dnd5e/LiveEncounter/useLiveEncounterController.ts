@@ -1,5 +1,5 @@
 import { creditAt } from "shared/domain/encounters/dnd5e/combat/credit.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ENCOUNTER_KEYS } from "../../../api/dnd5e/encounters/query/keys.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -26,7 +26,7 @@ import {
 } from "shared/domain/encounters/dnd5e/view.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { ApplicationIntent, SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { boardSeen, forecastReminders, pendingReminders, playVersion, scheduleOf, type ReminderAnswer, type ScheduleCommand } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { boardSeen, forecastReminders, pendingReminders, scheduleOf, type ReminderAnswer, type ScheduleCommand } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
 import { saveRows } from "./Console/saveRows.js";
 import { isImmediate } from "./Console/useCorrections.js";
@@ -53,7 +53,7 @@ import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
 import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { useReminderNotice } from "./useReminderNotice.js";
 import { useTurnMoves } from "./useTurnMoves.js";
-import { movedText, useTurnReview } from "./useTurnReview.js";
+import { useTurnReview } from "./useTurnReview.js";
 import { useCheckNotice } from "./useCheckNotice.js";
 import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 
@@ -107,7 +107,7 @@ export function useLiveEncounterController({
     ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const reminders = useReminderNotice(isGm ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const { receive: receiveReminders, receiveOwn: receiveOwnTurn } = reminders;
-  const { moves: turnMoves, latest: latestMoves, receive: receiveTurn } = useTurnMoves(`${currentUser?.id}/${campaignId}/${encounterId}`);
+  const { moves: turnMoves, receive: receiveTurn } = useTurnMoves(`${currentUser?.id}/${campaignId}/${encounterId}`);
   // A queue drain can apply several operations before React displays the board.
   // Capture control at entry so a later reveal or grant cannot create a cue.
   const controlled = useRef(new Set<number>());
@@ -173,6 +173,8 @@ export function useLiveEncounterController({
     reconnectGaveUp,
     lastSendUnconfirmed,
     lastSendUnsent,
+    lastSendOperation,
+    losses,
     syncs,
     readFailed,
     accessRefused,
@@ -210,6 +212,8 @@ export function useLiveEncounterController({
   // and Activity stay hidden, whichever read met the refusal, until a later join commits the state again.
   const unavailable = accessRefused && !isGm;
   const connected = !!currentUser && !isHistory && isLifecycleReady && !encounterEnded && !unavailable;
+  /** Reads are open to them. Past fights are read like the current one. */
+  const mayRead = !!currentUser && isLifecycleReady && !encounterEnded && !unavailable;
   const canReset = connected && isGm && (isRunning || phase === "ended");
   const viewer = useMemo(() => ({ userId: currentUser?.id, isGm }), [currentUser?.id, isGm]);
   const settings = encounter?.settings;
@@ -627,7 +631,7 @@ export function useLiveEncounterController({
     if (active && active !== document.body && !(isGm && active.matches("[data-separator]"))) return;
     [sheetTriggerRef.current, mySheetRef.current, headingRef.current].find((element) => element?.isConnected)?.focus();
   });
-  const openQuickSheet = (instanceId: number | undefined, trigger: HTMLElement) => {
+  const openQuickSheet = (instanceId: number | undefined, trigger: HTMLElement | null) => {
     if (instanceId === undefined) return;
     sheetTriggerRef.current = trigger;
     if (quickSheetShown) sheetRoute.switchTo(instanceId);
@@ -707,31 +711,10 @@ export function useLiveEncounterController({
   // What the next advance passes. Only the GM is ever shown it.
   const forecast = useMemo(() => isGm && board ? forecastReminders(board) : [], [isGm, board]);
   const version = encounter?.version ?? 0;
-  // A GM's private reminder work raises the version and changes nothing for a review that is open.
-  const play = encounter ? playVersion(encounter) : 0;
   const storedRows = rows.filter(row => !row.projected);
-  const grant = JSON.stringify([token, turn?.controllers]);
   // Player pages remain mounted behind other routes. A portal belongs only
   // to the board or sheet where the player opened it.
-  const reviewActive = !isPlayerBoard || sheetRoute.boardActive;
-  const reviewScope = isPlayerBoard ? `${boardScope}/${requestedSheetId}` : boardScope;
-  const [reviewing, setReviewing] = useState<{
-    scope: string; runId?: string | null; grant?: string; version: number; edited: boolean; moves: number; whose: string;
-  }>();
-  const advance = reviewing?.grant !== undefined;
-  const reviewRows = advance ? turnRows : storedRows;
-  const suspended = isLoading && !encounter;
-  if (reviewing) {
-    const scopeLost = !reviewActive || !isWritable || reviewing.scope !== reviewScope ||
-      (reviewing.runId !== undefined && reviewing.runId !== run?.runId);
-    const turnLost = advance && (reviewing.grant !== grant ||
-      (!reviewing.edited && reviewing.version !== play));
-    if (scopeLost || (!suspended && (turnLost || !reviewRows.length))) setReviewing(undefined);
-    // One's own advance moves the turn too. What came of that is said once its answer is in.
-    if (!scopeLost && turnLost && reviewing.edited && reviewing.moves !== turnMoves && !advancing) {
-      setRetiredNote(movedText({ whose: reviewing.whose, how: "unsent" }));
-    }
-  }
+  const place = sheetRoute.boardActive ? requestedSheetId ?? "board" : "away";
 
   const submit = async (advance: boolean, results: SaveResolution[], reminded: ReminderAnswer[] = []) => {
     if (hold || !board || !isWritable || !actions || sendingTurn.current || advancing) return "unsent";
@@ -772,40 +755,37 @@ export function useLiveEncounterController({
     }
   };
 
-  const openReview = (turnGrant?: string) => {
-    if (reviewActive && !reviewing && !advancing && isWritable && board) {
-      setReviewing({ scope: reviewScope, runId: run?.runId, grant: turnGrant, version: play, edited: false, moves: turnMoves, whose: active?.label ?? "" });
-    }
-  };
   const turnReview = useTurnReview({
-    enabled: isGm && (!phase || isRunning), ready: isWritable && isRunning && !isBootstrapping, scope: boardScope, runId: run?.runId, board, entities: encounter?.entities ?? [],
-    held: !!hold, syncs, moves: turnMoves, whose: active?.label ?? "", rows, reminders: forecast, busy: advancing,
+    enabled: !phase || isRunning, gm: isGm, ready: isWritable && isRunning && !isBootstrapping, scope: boardScope, runId: run?.runId, board, entities: encounter?.entities ?? [],
+    held: !!hold, syncs, moves: turnMoves, whose: active?.label ?? "", losses, rows, reminders: forecast, busy: advancing,
     advance: (results, reminded) => submit(true, results, reminded), save: results => submit(false, results),
   });
   const checkNotice = useCheckNotice({ scope: `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}`, runId: run?.runId, phase,
     ready: isGm && isWritable && isRunning && !isBootstrapping, shown: !!turnReview.view, rows: storedRows });
+  const playerSaves = turnReview.player;
+  const [openedAt, setOpenedAt] = useState(place);
+  // Another page or sheet closes it, also without a connection, while nothing of it is on screen. The answers stay.
+  if (openedAt !== place) {
+    setOpenedAt(place);
+    if (!isGm) turnReview.leave();
+  }
+  // So does a turn that is no longer this player's to end, or nothing left to ask.
+  if (playerSaves?.shown && (playerSaves.shown.mode === "turn" && !turn
+    || !playerSaves.shown.rows.length && !playerSaves.shown.problem && !advancing)) playerSaves.leave();
+  const savesNote = playerSaves?.note, forgetNote = useEffectEvent(() => playerSaves?.dismiss());
+  useEffect(() => {
+    if (!savesNote) return;
+    const timer = setTimeout(() => forgetNote(), 8000);
+    return () => clearTimeout(timer);
+  }, [savesNote]);
   const requestTurn = () => {
-    if (nextTurnDisabled || reviewing || turnReview.view) return;
-    if (isGm && (turnRows.length || forecast.length)) turnReview.open();
-    else if (turnRows.length) openReview(grant);
-    else void submit(true, []);
+    if (nextTurnDisabled || sendingTurn.current || turnReview.view) return;
+    if (turnRows.length || forecast.length) turnReview.open();
+    else if (isGm) void submit(true, []);
+    else turnReview.advance();
   };
-  const review = reviewActive && reviewing?.scope === reviewScope ? {
-    rows: reviewRows, version: play, busy: advancing, advance, suspended,
-    onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
-    submit: async (results: SaveResolution[]) => {
-      const sent = await submit(advance, results);
-      if (advance && (sent === false || sent === "unanswered") && latestMoves() !== reviewing.moves) {
-        setRetiredNote(movedText({ whose: reviewing.whose, how: sent ? "unknown" : "unsent" }));
-      }
-      return sent;
-    },
-    close: () => setReviewing(current => current === reviewing ? undefined : current),
-  } : undefined;
-  const handleNextTurn = { request: requestTurn, review: advance ? review : undefined };
-  const saves = {
-    rows, stored: storedRows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
-  };
+  const handleNextTurn = { request: requestTurn, reviews: turnRows.length > 0 };
+  const saves = { rows, stored: storedRows, open: playerSaves?.openSaves, shown: playerSaves?.shown, close: playerSaves?.leave, note: savesNote };
 
   // One private reminder change. A lost answer reads the board again, which shows whether it was saved.
   const changeSchedule = async (command: ScheduleCommand) => {
@@ -1066,7 +1046,7 @@ export function useLiveEncounterController({
     // Automatic attempts ended, or the join after the last reconnect failed.
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
-    undoing, undoOf, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
+    undoing, undoOf, mayRead, losses, lastSendOperation, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     observer, targets, saves, turnReview: turnReview.view, pendingSaves: turnReview.pending, movedNote: turnReview.moved, newChecks: checkNotice.checks,
     /** Everything the notice over the bar says has been read. The work itself stays. */

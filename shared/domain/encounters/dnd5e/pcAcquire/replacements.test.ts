@@ -109,6 +109,24 @@ describe("lineage replacement (14b)", () => {
     expect(low.entity.abilityScores.str).toBe(9);
   });
 
+  test("C2b-R1: a replaced increase a maximum cut short gives back what it gave, and takes the same again", () => {
+    const held = species(dragonborn, { applied: ["fixed.str", "capped.str=1", "fixed.cha"] });
+    const scores = { ...entity.abilityScores, str: 20, cha: 11 };
+    const replaced = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: scores } }, dragonborn, [draconblood]);
+    expect(replaced.entity.abilityScores.str).toBe(19);
+    expect(replaced.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=1"]);
+    const restored = pcWithLineageReplacement(replaced, dragonborn, []);
+    expect(restored.entity.abilityScores.str).toBe(20);
+    expect([...restored.build.species?.applied ?? []].sort()).toEqual(["capped.str=1", "fixed.cha", "fixed.str"]);
+  });
+
+  test("C2b-R1: another increase of the same ability keeps its own part of a capped total", () => {
+    const twice = option(232, "species", "Titan", { metadata: { abilityIncreases: [{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "str", amount: 1, grantId: "ability-str-2" }] }, choices: [lineageChoice([draconblood])] });
+    const held = species(twice, { applied: ["fixed.str", "capped.str=2"] });
+    const replaced = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 20 } } }, twice, [draconblood]);
+    expect([replaced.entity.abilityScores.str, replaced.build.species?.applied]).toEqual([19, ["fixed.str", "replaced.ability-str=1"]]);
+  });
+
   test("Fleet of Foot under Wood Elf Descent replaces Skill Versatility: the answer goes and the choice is not asked; without it it is asked again", () => {
     const answered = species(halfElf, { choices: [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }, { key: "stealth", label: "Stealth" }] }] });
     expect(pcAcquireChoices(halfElf, { build: answered, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);

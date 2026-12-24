@@ -11,6 +11,7 @@ import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/pla
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import type { PcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -303,6 +304,26 @@ describe("hit points follow Constitution", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0]).toMatchObject({ entity: { hp: 14 }, confirmedMaximum: { maximum: 14, credit: 0 } });
+  });
+
+  test("a Constitution raised under an item that sets it to 19 leaves the maximum, and the item gives that much less", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    // CON 13 is +1 and 19 is +4: three more on each of three levels.
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, hp: 40 }, build: { ...base.build, hpCredit: 9 },
+      inventory: [{ rowId: "amulet", name: "Amulet of Health", quantity: 1, equipped: true, rules: { effects: [{ kind: "abilityScore", ability: "con", mode: "set", value: 19 }] } }],
+    });
+    const { stop, recorder } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Ability scores");
+    const con = decision(stop, "Ability scores").getByRole("spinbutton", { name: "Constitution base" });
+    await user.clear(con);
+    await user.type(con, "14");
+    expect(stop.queryByText(/Max(imum)? HP 40 →/)).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity?.hp).toBeUndefined();
+    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 40, credit: 6 });
   });
 
   test("in a live encounter the scores are saved and the maximum stays, as the stop says", async () => {
@@ -1458,4 +1479,69 @@ test("a species formula starts unchecked, includes the additive bonus once and s
   await user.click(offer);
   await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
   expect(recorder.saves[0].build.armor.selectedId).toBe("formula:tortle");
+});
+
+describe("scores this view did not type follow the saved sheet", () => {
+  /** Another view saves `scores` over the sheet as this one holds it. */
+  const elsewhere = (sheet: PcSheet, scores: Partial<PcSheet["entity"]["abilityScores"]>) => {
+    const abilityScores = { ...sheet.entity.abilityScores, ...scores };
+    return reprojectSheet(sheet, {
+      entity: { ...sheet.entity, abilityScores },
+      build: { ...sheet.build, originScores: { method: "manual", base: abilityScores } },
+      revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 },
+    });
+  };
+
+  function renderViews(options: Partial<Parameters<typeof renderSheet>[1]>) {
+    const catalog = createFakeCatalog({ options: [...catalogMap([]).values()] });
+    const sheet = fresh();
+    let adapter: PcSheetAdapter | undefined;
+    const result = renderSheet(current => {
+      adapter = current;
+      return <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop /></PcCatalogAdapterContext.Provider>;
+    }, { sheet, ...options });
+    return { ...result, sheet, refresh: () => act(() => adapter!.refresh()), stop: within(screen.getByRole("form", { name: "Origin" })) };
+  }
+
+  async function typeScore(user: User, stop: Stop, name: string, value: number) {
+    await focusOn(user, stop, "Ability scores");
+    const input = decision(stop, "Ability scores").getByRole("spinbutton", { name: `${name} base` });
+    await user.clear(input);
+    await user.type(input, String(value));
+    return input;
+  }
+
+  test("a live change shows at once and is saved with the typed score", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder, refresh } = renderViews({ refresh: current => elsewhere(current, { cha: 14 }) });
+    await typeScore(user, stop, "Wisdom", 13);
+    await refresh();
+    const scores = decision(stop, "Ability scores");
+    expect(scores.getByRole("spinbutton", { name: "Charisma base" })).toHaveValue(14);
+    expect(scores.getByRole("spinbutton", { name: "Wisdom base" })).toHaveValue(13);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity?.abilityScores).toMatchObject({ cha: 14, wis: 13 });
+  });
+
+  test("after a missed change, the refused Confirm shows it, and a typed score changed on both sides stands on the next", async () => {
+    const user = userEvent.setup();
+    let missed = true;
+    const { stop, recorder } = renderViews({
+      saveBuild: (change, current) => {
+        if (!missed) return saveLocally(current, change);
+        missed = false;
+        return { kind: "conflict", sheet: elsewhere(current, { cha: 14, wis: 9 }), reason: "The character has changed." };
+      },
+    });
+    await typeScore(user, stop, "Wisdom", 12);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    const scores = decision(stop, "Ability scores");
+    await waitFor(() => expect(scores.getByRole("spinbutton", { name: "Charisma base" })).toHaveValue(14));
+    expect(scores.getByRole("spinbutton", { name: "Wisdom base" })).toHaveValue(12);
+    expect(stop.getByText(/scores changed while you were editing: WIS 9\. Confirm saves/)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].entity?.abilityScores).toMatchObject({ cha: 14, wis: 12 });
+  });
 });

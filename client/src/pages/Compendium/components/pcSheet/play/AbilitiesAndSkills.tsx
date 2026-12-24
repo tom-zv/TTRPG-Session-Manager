@@ -253,7 +253,7 @@ export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onTo
   const { saves, passivePerception } = sheet.calculated;
   return (
     <>
-      <div className={styles.stickySaves}>
+      <div className={styles.stickySaves} data-sticky-saves>
         <strong className={styles.stickyLabel} aria-hidden="true">Saves</strong>
         <ul className={styles.stickySaveList} aria-label="Saving throws">
           {ABILITY_ORDER.map(ability => (

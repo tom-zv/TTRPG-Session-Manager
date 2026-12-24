@@ -498,7 +498,7 @@ export interface PcBuild {
   /** The player's own values. Accepted owners' `effect.initiative` marks add their rank or bonus beside them (08). */
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
-  /** Server-owned amount of the granted HP bonus already included in the maximum. Defaults to zero. */
+  /** Server-owned amount of the HP bonus (granted, and from items that change Constitution) the maximum already includes. Can be negative. Defaults to zero. */
   hpCredit?: number;
   /** Applies only while the species grants a size progression. Null resumes that progression. */
   sizeOverride?: PcSize | null;
@@ -841,13 +841,13 @@ export interface PcAcquireRequest {
 export interface PcBuildSave {
   expectedRevision: number;
   /**
-   * The resulting maximum HP and catalog HP credit the preview showed when confirming a change. When the save under lock
+   * The resulting maximum HP and HP credit the preview showed when confirming a change. When the save under lock
    * would store others, it is refused as stale and nothing changes. Absent: the save is not checked.
    */
   confirmedMaximum?: { maximum: number; credit: number };
   /**
    * `entity.hp` is the whole maximum the player typed (Details, the Level stop's "Type a total"): it is stored as sent and
-   * the catalog HP bonus still owed counts as inside it, so nothing is added. Absent, `entity.hp` is a base (a level's
+   * the HP bonus still owed counts as inside it, so nothing is added. Absent, `entity.hp` is a base (a level's
    * gain, an Undo) counted at the Constitution held before the save. The server moves it for the Constitution increases
    * the save takes or gives up, and adds the owed bonus. Only with `entity.hp`.
    */
@@ -892,7 +892,7 @@ export type PcCastingPayment =
   | { kind: "ritual" };
 
 /**
- * Applies the catalog HP bonus a build save left owed while the encounter held the character's vitals (`calculated.hp.owed`):
+ * Applies the HP bonus still owed (`calculated.hp.owed`), from while an encounter held the character's vitals or an item changed in the Compendium:
  * the maximum moves by it (clamped) and the credit becomes the bonus. Nothing owed: no change. Refused while bound.
  */
 export type PcSettleMaxHpCommand = PcExpected<"build" | "play"> & { kind: "settleMaxHp" };

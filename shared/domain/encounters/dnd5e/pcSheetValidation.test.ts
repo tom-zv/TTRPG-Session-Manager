@@ -118,10 +118,12 @@ describe("PC sheet write decoding", () => {
     const confirmedMaximum = { maximum: 37, credit: 9 };
     expect(validatePcBuildSave({ ...save, confirmedMaximum })).toEqual({ ok: true, value: { ...save, confirmedMaximum } });
     expect(validatePcBuildSave({ ...save, confirmedMaximum: { maximum: 1, credit: 0 } })).toMatchObject({ ok: true });
+    // An item that lowers Constitution books a negative credit.
+    expect(validatePcBuildSave({ ...save, build: { ...save.build, hpCredit: -5 }, confirmedMaximum: { maximum: 37, credit: -5 } })).toMatchObject({ ok: true });
     for (const [path, value] of [
       ["confirmedMaximum.maximum", { maximum: 0, credit: 0 }],
       ["confirmedMaximum.maximum", { maximum: 10000, credit: 0 }],
-      ["confirmedMaximum.credit", { maximum: 37, credit: -1 }],
+      ["confirmedMaximum.credit", { maximum: 37, credit: 1.5 }],
       ["confirmedMaximum.credit", { maximum: 37 }],
       ["confirmedMaximum.owed", { maximum: 37, credit: 9, owed: 6 }],
       ["confirmedMaximum", 37],
@@ -139,7 +141,7 @@ describe("PC sheet write decoding", () => {
   });
 
   test("invalid credits and sizes fail at transport and after resolution", () => {
-    for (const change of [{ hpCredit: -1 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
+    for (const change of [{ hpCredit: -1.5 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
       const invalid = { ...initialPcBuild(entity), ...change };
       const field = Object.keys(change)[0];
       expect(validatePcBuildSave({ ...save, build: invalid })).toMatchObject({ ok: false, issues: [{ path: `build.${field}` }] });

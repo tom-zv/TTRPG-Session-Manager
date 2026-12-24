@@ -1,5 +1,6 @@
 import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
+import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import type { PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
@@ -71,7 +72,7 @@ export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalcul
   const active = calculated.itemModifiers
     .filter(modifier => modifier.rowId === row.rowId)
     .map((modifier): GearContribution => ({ text: describeEffect(modifier.effect), ...(modifier.overruled ? { overruled: true as const } : {}) }));
-  const worn = Boolean(row.rules?.effects?.some(effect => effect.kind === "armorClass" && effect.mode === "base"))
+  const worn = Boolean(row.rules?.effects?.some(isArmorBase))
     || WORN_CATEGORY.test(row.rules?.category ?? "");
   const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
     if (effect.kind === "spell") return [];

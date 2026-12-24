@@ -1,6 +1,6 @@
 import type { PcBuild, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { poolCapacity } from "./pcClassRules.js";
+import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
 import { projectItemEffects } from "./pcItemEffects.js";
 import { pcActiveRecovery, pcCapacityContext, pcPoolUsed } from "./pcSheet.js";
 
@@ -12,7 +12,8 @@ export function recoverPcInitiative(
   let spent = play.spent;
   for (const pool of build.pools) {
     const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative" && rule.kind !== "optional");
-    if (!rules.length) continue;
+    // A counter without a limit is not counted: its stored count waits for a level below the limit's.
+    if (!rules.length || poolUnlimited(pool, context)) continue;
     const capacity = poolCapacity(pool, context);
     const used = pcPoolUsed(play.spent, { ...pool, capacity });
     const current = Math.max(0, capacity - used);

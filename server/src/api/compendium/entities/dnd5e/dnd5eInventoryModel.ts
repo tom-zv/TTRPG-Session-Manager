@@ -22,7 +22,7 @@ import type {
   InventoryViewer,
 } from "../entityModel.js";
 import { PARTY_CHARACTER_WHERE, HAS_INVENTORY_SQL, isPartyCharacter } from "./dnd5eEntityModel.js";
-import { syncPcStatBlock } from "src/api/pcSheets/pcStatBlock.js";
+import { syncPcStatBlock, type SettledVitals } from "src/api/pcSheets/pcStatBlock.js";
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
 // The JSON column dnd5e.entities.inventory and its counter inventory_revision. They are kept out of
@@ -37,7 +37,8 @@ import { syncPcStatBlock } from "src/api/pcSheets/pcStatBlock.js";
 //   editable. Links available in this scope show its effective hidden flag;
 // - both get the item's `rules` (what it does on a character sheet) only while the players of that
 //   campaign see the item, so GM and player calculate the same sheet.
-// Every write of a player character's list also refreshes the stat-block totals items change (syncPcStatBlock).
+// Every write of a player character's list also refreshes the stat-block totals items change, and settles maximum HP when
+// Constitution from items changed (syncPcStatBlock).
 //
 // Row identity (see DnD5eInventoryRowId): every read gives each row a `rowId`, derived for rows stored
 // before IDs existed. Every write persists the IDs of all rows it keeps and mints `r-` IDs for new
@@ -46,9 +47,12 @@ import { syncPcStatBlock } from "src/api/pcSheets/pcStatBlock.js";
 //
 // Lock order: a caller that also locks core.entities (template saves) locks it first; then the
 // dnd5e.entities row FOR UPDATE (lockInventoryForWrite), then any per-PC rows keyed by it
-// (dnd5e.pc_sheets), then the catalog rows FOR SHARE (done here). Item writers lock only catalog
-// rows, so the order cannot deadlock, and appends, replacements and sheet commands on one entity
-// serialize on the entity row. Several entities: lock them in ascending ID order.
+// (dnd5e.pc_sheets), then the catalog rows FOR SHARE (done here). Item writers lock catalog rows
+// after any entities whose text they repair, so the order cannot deadlock, and appends, replacements
+// and sheet commands on one entity serialize on the entity row. An inventory write that settles
+// maximum HP locks its pc_sheets row after the catalog rows. That is safe: a writer of that row holds
+// the entity row first, so none can hold it while this transaction does.
+// Several entities: lock them in ascending ID order.
 //
 // GMs write any eligible inventory. A player writes only their characters in the campaign's party,
 // and may link only items they can see there. A player's read leaves out links they cannot see, so
@@ -468,7 +472,8 @@ function checkLinks(
 }
 
 export type StoreLockedInventoryResult =
-  | { status: "saved"; items: DnD5eIdentifiedInventoryItem[]; inventory: DnD5eIdentifiedInventory }
+  /** `settled`: the sheet row and current HP, when the write moved the maximum HP credit under them. */
+  | { status: "saved"; items: DnD5eIdentifiedInventoryItem[]; inventory: DnD5eIdentifiedInventory; settled?: SettledVitals }
   | { status: "full" }
   | InvalidLink;
 
@@ -541,12 +546,12 @@ export async function storeLockedInventory(
   const validated = validateStoredInventory(items);
   const continued = continuedRows(locked.items, validated, splits);
   const identified = validated.map((row): DnD5eIdentifiedInventoryItem => ({ ...row, rowId: row.rowId ?? newInventoryRowId() }));
-  const links = await fetchCatalogLinks(connection, linkedIds(identified), true, campaignOf(writer));
+  const links = await fetchCatalogLinks(connection, linkedIds([...locked.items, ...identified]), true, campaignOf(writer));
   const invalid = checkLinks(locked.items, identified, continued, links, writer);
   if (invalid) return invalid;
   const revision = await writeInventory(connection, locked.entityId, identified);
-  await syncPcStatBlock(connection, locked.entityId, withRules(identified, links));
-  return { status: "saved", items: identified, inventory: { items: toEntries(identified, links, writer), revision } };
+  const settled = await syncPcStatBlock(connection, locked.entityId, withRules(locked.items, links), withRules(identified, links));
+  return { status: "saved", items: identified, settled, inventory: { items: toEntries(identified, links, writer), revision } };
 }
 
 /**
@@ -588,9 +593,11 @@ async function replaceInventory(
     if (invalid) return invalid;
 
     const revision = await writeInventory(connection, entityId, items);
-    await syncPcStatBlock(connection, entityId, withRules(items, links));
+    // One reading of each item for both lists: an item hidden between the two reads is no change of this write.
+    const rules = new Map([...storedLinks, ...links]);
+    await syncPcStatBlock(connection, entityId, withRules(stored.items, rules), withRules(items, rules));
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
-  });
+  }, "READ COMMITTED");
 }
 
 /**
@@ -618,9 +625,9 @@ async function appendInventoryItem(
     ];
     const revision = await writeInventory(connection, entityId, items);
     const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignOf(writer));
-    await syncPcStatBlock(connection, entityId, withRules(items, links));
+    await syncPcStatBlock(connection, entityId, withRules(stored.items, links), withRules(items, links));
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
-  });
+  }, "READ COMMITTED");
 }
 
 export default { getInventory, replaceInventory, appendInventoryItem };

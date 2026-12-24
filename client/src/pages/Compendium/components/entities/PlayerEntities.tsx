@@ -1,6 +1,6 @@
 import React from "react";
 import type { PlayerEntitiesView } from "../../hooks/useCompendiumUrl.js";
-import type { PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
+import type { PcSheetBrowserNavigation } from "../pcSheet/host/PcSheetHost.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { EntityCatalogBrowser } from "./EntityCatalogBrowser.js";
 import { MyCharactersBrowser } from "./MyCharactersBrowser.js";
@@ -13,7 +13,7 @@ type PlayerEntitiesProps = {
   isActive: boolean;
   view: PlayerEntitiesView;
   onViewChange: (view: PlayerEntitiesView) => void;
-  sheetNavigation: PcSheetNavigation;
+  sheetNavigation: PcSheetBrowserNavigation;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 };

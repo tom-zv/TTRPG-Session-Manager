@@ -3,7 +3,8 @@ import { UserDB } from "./types.js";
 import { corePool, type SqlExecutor } from "src/db.js";
 import { type UserPreferences, type UserPreferencesPatch, mergeUserPreferences } from "shared/domain/users/preferences.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
-import { NotFoundError } from "src/api/HttpErrors.js";
+import { playViewsProblem } from "shared/domain/users/playViews.js";
+import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 
 
 type DbRow<T> = T & RowDataPacket;
@@ -93,6 +94,8 @@ export async function patchPreferences(userId: number, patch: UserPreferencesPat
     );
     if (!rows[0]) throw new NotFoundError("User not found");
     const preferences = mergeUserPreferences(readJsonObjectColumn(rows[0].preferences) as UserPreferences, patch);
+    const problem = patch.playViews && playViewsProblem(preferences.playViews ?? {});
+    if (problem) throw new ValidationError(problem);
     await connection.execute("UPDATE core.users SET preferences = ? WHERE id = ?", [JSON.stringify(preferences), userId]);
     await connection.commit();
     return preferences;

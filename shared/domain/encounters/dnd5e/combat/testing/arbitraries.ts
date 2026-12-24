@@ -20,8 +20,8 @@ export const STEP_KINDS = [
   // queued save, a buried timed source and a turn that asked for damage, which a random walk almost never meets.
   "undo", "redo", "rewind", "saveMacro", "sourceMacro", "linkedHit", "noDamage",
 ] as const;
-/** `reminder` is not in the walk above: only the property that asks for it writes, edits and stops them. */
-export type StepKind = (typeof STEP_KINDS)[number] | "reminder";
+/** Not in the walk above, only in a property that asks for them: `reminder` writes, edits and stops one, `reaction` marks one used. */
+export type StepKind = (typeof STEP_KINDS)[number] | "reminder" | "reaction";
 
 export interface Step {
   kind: StepKind;
@@ -92,6 +92,7 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
       const dead = pick(members.filter(member => member.inGrave), step.pick);
       return dead && single({ type: "restoreFromGrave", values: { targetId: dead.instanceId, hp: Math.max(1, step.amount) } });
     }
+    case "reaction": return target && { events: [{ type: "setReactionUsed", values: { targetId: target.instanceId, used: true } }], baseVersion: state.version };
     case "hide": return target && single({ type: "setHidden", values: { targetId: target.instanceId, hidden: step.flag } });
     case "initiative":
       return target && single({ type: "setInitiative", values: { targetId: target.instanceId, initiative: step.amount + (step.pick2 % 3) } });

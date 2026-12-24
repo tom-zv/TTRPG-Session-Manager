@@ -4,7 +4,7 @@ import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/en
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { controlsEntity, getHpStatus, HP_STATUS_LABEL } from "shared/domain/encounters/dnd5e/view.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
-import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
+import { DraftRecovery, NOT_SENT_NOTICE, RecoveryButton } from "../DraftRecovery.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import { AmountField } from "../AmountField.js";
@@ -138,7 +138,7 @@ function Recovery({ targets, stale }: { targets: CombatTargets; stale?: boolean 
     {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE
       : draft.failed ? "Action failed. Review before retrying." : "Board changed. Review before applying."}
     {draft.unconfirmed ? <DraftRecovery targets={targets} />
-      : <button type="button" onClick={targets.review}>Use current board</button>}
+      : <RecoveryButton onClick={targets.review}>Use current board</RecoveryButton>}
   </p>;
 }
 
@@ -195,8 +195,7 @@ function PlayerHpForm({ controller, board, targets, titled }: {
   const adjusting = !!before;
   const choosing = draft.search !== undefined;
   // A roll and an amount agreed at the table are different answers. What was typed belongs to the mode the player
-  // saw, and to none before the first answer arrives. Only a roll typed in a roll mode, or a table amount typed
-  // against a table prompt, survives. Anything else needs a fresh answer.
+  // saw, and to none before the first answer arrives. `settleMode` says what becomes of it.
   const { settleMode, show } = targets;
   const pending = !!draft.pending;
   useEffect(() => {
@@ -215,7 +214,10 @@ function PlayerHpForm({ controller, board, targets, titled }: {
   const skipped = (id: number) => damage ? (several || !asked) && shareOf(id) === "zero" : draft.choices?.[id]?.use === false;
   const affected = recipients.filter(member => !skipped(member.instanceId));
   const again = affected.filter(member => draft.again?.includes(member.instanceId));
-  const ready = damage ? !!hit?.request && !changed.length && (!table || hit.rows.some(row => row.review.settledAmount)) : parsed !== null;
+  // An empty field holds nothing to look at: each target can have an amount of their own.
+  const unchecked = !!draft.unchecked && draft.input !== "";
+  // Until the draft has the mode on screen, nobody has said what its amount means there.
+  const ready = damage ? !!hit?.request && draft.table === table && !unchecked && !changed.length && (!table || hit.rows.some(row => row.review.settledAmount)) : parsed !== null;
   const invalid = targets.paused || lost || choosing || adjusting || !affected.length || ids.length > 500 || !ready
     || !!draft.failed || missing.length > 0 || pending || again.length > 0;
   const self = source?.kind === "combatant" ? recipients.find(member => member.instanceId === source.instanceId) : undefined;
@@ -250,7 +252,11 @@ function PlayerHpForm({ controller, board, targets, titled }: {
     Your {asked ? "" : "final "}amount for {again.map(label).join(", ")} could not be kept. {draft.damage?.resolved ? "Choose a share" : "Set it again"} in Adjust damage.
     <button type="button" onClick={targets.settleAgain}>Use the {asked ? "common amount" : "calculated damage"}</button>
   </div>;
-  const notes = <>{slots}{defensesChanged}{unkept}{waiting}<Recovery targets={targets} /></>;
+  const whole = unchecked && !draft.failed && !pending && <div role="alert" className={styles.alert}>
+    The question changed. {parseAmount(draft.input, true) === null ? "Enter the whole amount." : <>
+      Is {draft.input} the whole amount? <RecoveryButton onClick={targets.confirmAmount}>Use {draft.input}</RecoveryButton></>}
+  </div>;
+  const notes = <>{slots}{defensesChanged}{whole}{unkept}{waiting}<Recovery targets={targets} /></>;
   const done = () => show({ before: undefined, basis: undefined });
   // Numbers of someone whose HP this player may not read stay out of the text and out of every name.
   const outcome = (member: DnD5eEntity) => {
@@ -284,7 +290,7 @@ function PlayerHpForm({ controller, board, targets, titled }: {
           const applied = damage
             ? hit?.request ? await actions.hp.reviewDamage(hit.request, targets.version) : false
             : await actions.hp.applyBatch(memberIds.filter(id => included.includes(id)), { type: "heal", actionSource: source, amount: parsed ?? 0 });
-          if (applied && facts.length) announce?.(facts, scope);
+          if (applied && facts.length) announce?.(facts, scope, controller.lastSendOperation());
           return applied;
         });
       }}>
@@ -422,7 +428,7 @@ function PlayerVitalsForm({ controller, board, targets, titled, onHealing }: {
           const applied = await actions.hp.applyBatch(memberIds, current
             ? { type: "setCurrentHp", actionSource: credited, hp: next, expectedVersion }
             : { type: "setTempHp", actionSource: credited, tempHp: next, expectedVersion });
-          if (applied) announce?.([entry], scope);
+          if (applied) announce?.([entry], scope, controller.lastSendOperation());
           return applied;
         });
       }}>

@@ -348,6 +348,34 @@ test.each([['Fighter', 'Eldritch Knight'], ['Rogue', 'Arcane Trickster']])('%s u
   expect(seven.build.spellSources[0].spells).toContainEqual(expect.objectContaining({ spellId: misty, availability: 'learned' }));
 });
 
+test('a borrowed subclass keeps its list and takes new picks after its class is hidden', async () => {
+  const { caster, option, spell, onList, hide, read, save, list } = await setup();
+  const wizard = await caster('Wizard');
+  const fighter = await option({ kind: 'class', name: 'Fighter', description: 'Martial.' });
+  const warrior = await option({ kind: 'class', name: 'Warrior', description: 'Martial.',
+    references: [{ relation: 'mention', optionId: fighter.id, grantsSubclass: true }] });
+  const knight = await option({ kind: 'subclass', name: 'Eldritch Knight', description: 'Magic.', parentId: fighter.id, metadata: {
+    spellcasting: { ...casting, progression: 'third', preparation: 'known' },
+    spellGroups: [group], spellLists: [{ groupId: group.id, classes: ['Wizard'] }],
+  } });
+  const [shield, jump] = [await spell('Shield'), await spell('Jump')];
+  for (const id of [shield, jump]) await onList(id, wizard.id);
+  const taken = await save(pick(level(await read(), warrior, 3, knight), shield));
+
+  await hide(warrior.id, 'option');
+  const seen = await read();
+  expect(seen.build.classes[0].origin.catalogId).toBeUndefined();
+  expect(await list(seen.build.classes[0], seen.build)).toEqual(expect.arrayContaining([shield, jump]));
+  // The class's own link, as the GM's sheet has it.
+  expect(await list(taken.build.classes[0], taken.build)).toEqual(expect.arrayContaining([shield, jump]));
+
+  const build = structuredClone(taken.build);
+  build.classes[0].level = 4;
+  build.levels!.push({ level: 4, classId: build.classes[0].id, spells: [] });
+  const saved = await save(pick({ expectedRevision: taken.revisions.build, build }, jump));
+  expect(saved.build.spellSources.flatMap(source => source.spells.map(row => row.spellId))).toEqual([shield, jump]);
+});
+
 test('menus narrowed by a re-import keep the picks already held, and Spell Sniper takes only its list of attack cantrips', async () => {
   const { read, save, refuse, detail, spell } = await setup();
   const weapon = (name: string, type: string) => ({ name, source: 'XPHB', type, weaponCategory: 'martial', mastery: ['Topple|XPHB'] });

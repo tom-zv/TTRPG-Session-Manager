@@ -25,6 +25,8 @@ export function useKeptDraftGuard(kept: KeptDraft | null) {
   type Leave = { onLeave: () => void; onStay?: () => void };
   const waiting = useRef<Leave | null>(null);
   const [asking, setAsking] = useState(false);
+  // The draft went away under the question, which asks about nothing: it must not show for a later draft.
+  if (asking && !kept) setAsking(false);
   const settle = () => {
     const leave = waiting.current;
     waiting.current = null;
@@ -64,5 +66,5 @@ export function useKeptDraftGuard(kept: KeptDraft | null) {
       onCancel={() => settle()?.onStay?.()}
     />
   );
-  return { guard, question };
+  return { guard, question, asking };
 }

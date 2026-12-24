@@ -164,6 +164,22 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   expect((await stored()).currentRound).toBe(2);
 });
 
+test.each(["moveToGrave", "park"] as const)("Another player's member leaves the shared turn with whoever runs the rest after %s, also for Undo of an older turn", async how => {
+  const { gm, member, player, other, changeControl, submit, grant, roster, run, stored, history } = await sharedTurn();
+  await changeControl([other.user.id]);
+  await expect(submit(member, await grant())).resolves.toMatchObject({ success: false });
+  await asOlderServer(() => gm.send(how === "park" ? roster({ type: "park", memberIds: [1] }) : { type: "moveToGrave", values: { targetId: 1 } }));
+  await member.waitForVersion(gm.state.version);
+  const before = await stored();
+  // Only the member in play answers for the turn.
+  await member.send(turnRequest(before, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
+  await gm.waitForVersion(member.state.version);
+  const offer = (await history(player)).entries[0].correction;
+  if (!offer?.ok) throw new Error("Expected the player's own Undo");
+  await member.send({ type: "history", values: offer.preview });
+  expect(await stored()).toMatchObject({ currentRound: before.currentRound, currentTurn: before.currentTurn });
+});
+
 test("An insertion invalidates a delayed advance even when both controllers and the acting slot survive", async () => {
   const { gm, member, grant, roster, stored, history, run, player } = await sharedTurn();
   await gm.send(roster({ type: "add", templateId: gm.state.entityStates[0].templateId, inReserve: true }));

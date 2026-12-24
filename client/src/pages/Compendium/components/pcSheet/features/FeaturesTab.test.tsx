@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogPoolRule } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcPoolId, PcInventoryRow, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
@@ -643,6 +643,93 @@ describe("Configure uses after a refresh", () => {
   });
 });
 
+test("a timing changed elsewhere is named before a second save replaces it, and one that was not chosen is kept", async () => {
+  const user = userEvent.setup();
+  const timed = (timing?: "reaction" | "bonus action", revision = 0) => reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, features: nerisVoss.build.features.map(feature => feature.id === NERIS_IDS.arcaneRecovery ? { ...feature, timing } : feature) },
+    revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + revision },
+  });
+  const elsewhere = timed("bonus action", 1);
+  let refused = 0;
+  const { recorder } = renderSheet(<FeaturesTab layout="wide" focus={{ featureId: NERIS_IDS.arcaneRecovery }} />, {
+    sheet: timed("reaction"),
+    saveBuild: (change, current) => refused++ === 0 ? { kind: "conflict", sheet: elsewhere, reason: "The character has changed." } : saveLocally(current, change),
+  });
+  await user.click(screen.getByRole("button", { name: "Edit feature" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByText(/timing is now/)).toBeNull();
+  await user.selectOptions(dialog.getByRole("combobox", { name: "Action timing" }), "None");
+  await user.click(dialog.getByRole("button", { name: "Save changes" }));
+  expect(await dialog.findByText(/timing is now Bonus Action\. Saving replaces it/)).toBeInTheDocument();
+  expect(recorder.saves).toHaveLength(1);
+  // Taking the choice back leaves the other one alone.
+  await user.selectOptions(dialog.getByRole("combobox", { name: "Action timing" }), "Bonus Action");
+  expect(dialog.getByText(/timing is now Bonus Action\. It stays that way/)).toBeInTheDocument();
+  await user.type(dialog.getByRole("textbox", { name: "Action note" }), "short");
+  await user.click(dialog.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(2));
+  expect(recorder.saves[1].expectedRevision).toBe(elsewhere.revisions.build);
+  expect(recorder.saves[1].build.features.find(feature => feature.id === NERIS_IDS.arcaneRecovery)).toMatchObject({ timing: "bonus action", actionLabel: "short" });
+});
+
+test("the timing the form opened with can be put back over a newer one, and a conflict that left the timing alone says so", async () => {
+  const user = userEvent.setup();
+  const timed = (timing: "reaction" | "bonus action", revision = 0) => reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, features: nerisVoss.build.features.map(feature => feature.id === NERIS_IDS.arcaneRecovery ? { ...feature, timing } : feature) },
+    revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + revision },
+  });
+  const answers = [timed("reaction", 1), timed("bonus action", 2)];
+  const { recorder } = renderSheet(<FeaturesTab layout="wide" focus={{ featureId: NERIS_IDS.arcaneRecovery }} />, {
+    sheet: timed("reaction"),
+    saveBuild: (change, current) => {
+      const sheet = answers.shift();
+      return sheet ? { kind: "conflict", sheet, reason: "The character has changed." } : saveLocally(current, change);
+    },
+  });
+  await user.click(screen.getByRole("button", { name: "Edit feature" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const list = dialog.getByRole("combobox", { name: "Action timing" });
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await user.selectOptions(list, "None");
+  await user.click(save);
+  expect(await dialog.findByText(/timing is now Reaction\. Saving replaces it/)).toBeInTheDocument();
+  await user.click(save);
+  expect(await dialog.findByText(/timing is now Bonus Action\. Saving replaces it/)).toBeInTheDocument();
+  await user.selectOptions(list, "Reaction");
+  expect(dialog.getByText(/timing is now Bonus Action\. Saving replaces it/)).toBeInTheDocument();
+  await user.click(save);
+  await waitFor(() => expect(recorder.saves).toHaveLength(3));
+  expect(recorder.saves[2].build.features.find(feature => feature.id === NERIS_IDS.arcaneRecovery)).toMatchObject({ timing: "reaction" });
+});
+
+test("a timing nobody touched follows the character, and choosing the old one is a choice", async () => {
+  const user = userEvent.setup();
+  const timed = (timing: "reaction" | "bonus action", revision = 0) => reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, features: nerisVoss.build.features.map(feature => feature.id === NERIS_IDS.arcaneRecovery ? { ...feature, timing } : feature) },
+    revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + revision },
+  });
+  let refused = 0;
+  const { recorder } = renderSheet(<FeaturesTab layout="wide" focus={{ featureId: NERIS_IDS.arcaneRecovery }} />, {
+    sheet: timed("reaction"),
+    saveBuild: (change, current) => refused++ === 0 ? { kind: "conflict", sheet: timed("bonus action", 1), reason: "The character has changed." } : saveLocally(current, change),
+  });
+  await user.click(screen.getByRole("button", { name: "Edit feature" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const list = dialog.getByRole("combobox", { name: "Action timing" });
+  // Chosen and taken back is not chosen.
+  await user.selectOptions(list, "None");
+  await user.selectOptions(list, "Reaction");
+  await user.type(dialog.getByRole("textbox", { name: "Action note" }), "short");
+  await user.click(dialog.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(list).toHaveDisplayValue("Bonus Action"));
+  expect(dialog.getByText(/timing is now Bonus Action\. It stays that way/)).toBeInTheDocument();
+  await user.selectOptions(list, "Reaction");
+  await user.selectOptions(list, "Bonus Action");
+  await user.click(dialog.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(2));
+  expect(recorder.saves[1].build.features.find(feature => feature.id === NERIS_IDS.arcaneRecovery)).toMatchObject({ timing: "bonus action", actionLabel: "short" });
+});
+
 /** Opens the `+ Add feature` menu and chooses one of its entries. */
 async function openAddMenu(user: ReturnType<typeof userEvent.setup>, entry: "Browse catalog" | "Add custom feature") {
   await user.click(screen.getByRole("button", { name: "+ Add feature" }));
@@ -1109,7 +1196,7 @@ describe("Compendium drift (design §2 step 8)", () => {
 
   // The stored counters stay as they are: only what the sheet calculates from the later option's rule changes.
   test.each<[string, PcCatalogPoolRule, string, string]>([
-    ["the uses of an earlier option's free cast", { spell: "Mending Light", of: { name: "Lesser Mark", book: "HB" }, uses: "proficiency" }, "Mending Light uses", "1 → 2"],
+    ["the uses of an earlier option's free cast", { spell: "Mending Light", of: { name: "Lesser Mark", book: "HB" }, uses: "proficiency" }, "Mending Light (Lesser Mark) uses", "1 → 2"],
     ["the recovery of an earlier option's counter", { resourceKey: "fortitude", shortRest: true }, "Fortitude recovery", "All on long rest → All on short rest · All on long rest"],
   ])("Update that brings a pool rule names %s", async (_, rule, label, change) => {
     const user = userEvent.setup();
@@ -1119,7 +1206,7 @@ describe("Compendium drift (design §2 step 8)", () => {
     const free = "spell-use-limited-light" as PcManualPoolId;
     const long: PcPoolDefinition["recovery"] = [{ on: "long", kind: "all" }];
     const build: PcBuild = { ...runeguardTamsin.build,
-      pools: [...runeguardTamsin.build.pools, { id: free, label: "Mending Light", capacity: 1, source, recovery: long },
+      pools: [...runeguardTamsin.build.pools, { id: free, label: "Lesser Mark", capacity: 1, source, recovery: long },
         { id: "fortitude" as PcManualPoolId, label: "Fortitude", capacity: 0, source, resourceKey: "fortitude", scaling: { kind: "fixed", amount: 1 }, recovery: long }],
       spellSources: [...runeguardTamsin.build.spellSources, { id: "marks" as PcSpellSourceId, origin: source,
         spells: [{ id: "light" as PcSpellId, name: "Mending Light", level: 1, availability: "alwaysPrepared", freeUsePoolId: free }] }] };
@@ -1220,6 +1307,108 @@ describe("Compendium drift (design §2 step 8)", () => {
       await waitFor(() => expect(screen.queryByRole("region", { name: "Update Winged" })).not.toBeInTheDocument());
       expect(lists()).toEqual(takes ? [["Winged updated from the Compendium.", "The lineage replaced these benefits of the species:", "Darkness"]] : []);
     });
+
+  /** Neris as a Winged Tiefling whose lineage changed; `nested` is the answer to a question Winged itself asks. */
+  function wingedNeris(nested?: { key: string; label: string; catalogId?: number }) {
+    const winged = catalogOption({ id: 962, kind: "lineage", name: "Winged", source: "SCAG", origin: "imported", metadata: { replacesParentGrants: ["species-spells"] } });
+    const tiefling = catalogOption({ id: 961, kind: "species", name: "Tiefling", source: "PHB", origin: "imported",
+      choices: [{ kind: "lineage", key: "lineage", label: "Lineage", count: 1, options: [winged] }] });
+    const id = "feature-winged" as PcFeatureId;
+    const ref = `feature:${id}` as const;
+    const sheet: PcSheet = { ...reprojectSheet(nerisVoss, { build: { ...nerisVoss.build,
+      species: { name: "Tiefling", catalogId: 961, applied: [], choices: [{ key: "lineage", selections: [{ key: "962", label: "Winged", catalogId: 962 }] }] },
+      features: [...nerisVoss.build.features, { id, name: "Winged", kind: "species", description: "", source: { name: "Winged", catalogId: 962 },
+        choices: nested ? [{ key: "lineage", selections: [nested] }] : [], from: { ref: "species", choice: "lineage" } } as unknown as PcFeature] } }),
+      catalogStates: { [ref]: "changed" } };
+    return { winged, tiefling, ref, sheet };
+  }
+
+  test.each([["its nested lineage is hidden", true], ["the species cannot be read", false]])("the review promises no loss when %s", async (_when, nested) => {
+    const user = userEvent.setup();
+    const { winged, tiefling, sheet } = wingedNeris(nested ? { key: "nested", label: "Hidden" } : undefined);
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: nested ? [tiefling, winged] : [winged] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Winged" }));
+    expect(await review.findByText(/If this update takes any, it lists them/)).toBeInTheDocument();
+    expect(review.queryByText(/Update takes those|Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
+  test("an update whose reply was lost still lists what the character no longer has", async () => {
+    const user = userEvent.setup();
+    const { winged, tiefling, sheet, ref } = wingedNeris();
+    const [source] = sheet.build.spellSources.filter(entry => entry.spells.length > 0);
+    const saved: PcSheet = { ...reprojectSheet(sheet, { build: { ...sheet.build, spellSources: sheet.build.spellSources.map(entry =>
+      entry === source ? { ...entry, spells: entry.spells.slice(1) } : entry) } }),
+      catalogStates: { [ref]: "current" }, revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 } };
+    let answered = false;
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [tiefling, winged] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet, run: () => { answered = true; return { kind: "failed", message: "Lost.", retryable: true }; }, refresh: () => answered ? saved : sheet },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Winged" }));
+    await user.click(await review.findByRole("button", { name: "Update Winged" }));
+    await user.click(await review.findByRole("button", { name: "Retry" }));
+    const done = within(await screen.findByRole("region", { name: "Winged updated" }));
+    expect(done.getAllByRole("listitem").map(item => item.textContent)).toEqual([source.spells[0].name]);
+  });
+
+  /** Neris with a subclass that changed, and a spell its counter casts free. */
+  function guidedNeris(applied: string[] = []) {
+    const [first] = nerisVoss.build.classes;
+    const ref = `subclass:${first.id}` as const;
+    const guide = catalogOption({ id: 964, kind: "subclass", name: "Way of the Guide", source: "PHB", origin: "imported", metadata: {} });
+    const source = nerisVoss.build.spellSources.find(entry => entry.spells.length > 0)!;
+    const [spell] = source.spells;
+    const poolId = "option:964:sanctuary" as PcPoolId;
+    const sheet: PcSheet = { ...reprojectSheet(nerisVoss, { build: { ...nerisVoss.build,
+      classes: nerisVoss.build.classes.map(entry => entry === first ? { ...entry, subclass: { name: guide.name, catalogId: 964, choices: [], applied } } : entry),
+      spellSources: nerisVoss.build.spellSources.map(entry => entry === source ? { ...entry, spells: [{ ...spell, freeUsePoolId: poolId }, ...entry.spells.slice(1)] } : entry),
+      pools: [...nerisVoss.build.pools, { id: poolId, label: guide.name, resourceKey: "sanctuary", source: { name: guide.name, catalogId: 964 }, capacity: 1,
+        scaling: { by: "fixed", value: 1 }, recovery: [{ on: "long", kind: "all" }] } as unknown as PcBuild["pools"][number]],
+      training: { ...nerisVoss.build.training, languages: [...nerisVoss.build.training.languages, "Gnomish"] },
+    } }), catalogStates: { [ref]: "changed" } };
+    return { guide, ref, sheet, spell, poolId };
+  }
+
+  test("an update that takes a counter names it in the review, and not again after it", async () => {
+    const user = userEvent.setup();
+    const { guide, ref, sheet, spell, poolId } = guidedNeris();
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [guide] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet, run: (_command, current) => ({ kind: "ok", sheet: { ...reprojectSheet(current, { build: { ...current.build, pools: current.build.pools.filter(pool => pool.id !== poolId) } }),
+        catalogStates: { [ref]: "current" } } }) },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: `Update ${guide.name}` }));
+    expect(review.getByText(`${spell.name} (${guide.name}) counter`).closest("li")).toHaveTextContent("On the sheet → Removed");
+    expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: `Update ${guide.name}` }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Compendium changes" })).not.toBeInTheDocument());
+  });
+
+  test.each([
+    ["is listed after it", [], ["Gnomish language"]],
+    ["is not listed twice when a dropped answer names it", [{ field: "choices.language", message: "Languages no longer fits and was removed: Gnomish." }], ["Languages no longer fits and was removed: Gnomish."]],
+  ])("a language only the server can take with an update %s", async (_when, refreshIssues, listed) => {
+    const user = userEvent.setup();
+    const { guide, ref, sheet, poolId } = guidedNeris(["grant.language-gnomish=language:gnomish"]);
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [guide] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet, run: (_command, current) => ({ kind: "ok", sheet: { ...reprojectSheet(current, { build: { ...current.build, pools: current.build.pools.filter(pool => pool.id !== poolId),
+        training: { ...current.build.training, languages: current.build.training.languages.filter(name => name !== "Gnomish") } } }),
+        catalogStates: { [ref]: "current" }, ...(refreshIssues.length > 0 ? { refreshIssues } : {}) } }) },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: `Update ${guide.name}` }));
+    expect(review.getByText(/no longer gives some of this training/)).toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: `Update ${guide.name}` }));
+    const done = within(await screen.findByRole("region", { name: `${guide.name} updated` }));
+    expect(done.getAllByRole("listitem").map(item => item.textContent)).toEqual(listed);
+  });
 
   test("a change made in the Compendium elsewhere shows once the Features tab opens or the page is looked at again", async () => {
     const ref = `class:${RUNE_IDS.classId}` as const;

@@ -124,7 +124,9 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
     ac: db.ac,
     hp: db.hp,
     hpFormula: db.hp_formula,
-    ...(db.printed_details && db.role !== "pc" ? { printedDetails: db.printed_details } : {}),
+    // A player character's only line is the Initiative its sheet writes (`pcStatBlockFields`).
+    ...(db.role !== "pc" ? db.printed_details ? { printedDetails: db.printed_details } : {}
+      : db.printed_details?.initiative ? { printedDetails: { initiative: db.printed_details.initiative } } : {}),
     speeds: db.speeds,
     size: db.size,
     alignment: db.alignment,

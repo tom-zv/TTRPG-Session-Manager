@@ -351,6 +351,11 @@
   border-top: 1px solid var(--activity-line);
 }
 
+/* A turn has a line for every check and reminder, in a tray that stays as low as for one hit. */
+.box[data-turn="true"] > div {
+  padding-block: 8px;
+}
+
 .box dd {
   margin: 0;
   font-weight: var(--fw-semibold);
@@ -396,6 +401,15 @@
   background: #202c3a;
 }
 
+.end p {
+  flex: 1;
+  align-self: center;
+  margin: 0;
+  color: var(--activity-muted);
+  font-size: var(--fs-sm);
+}
+
 .root .end button {
+  flex: none;
   min-height: 38px;
 }

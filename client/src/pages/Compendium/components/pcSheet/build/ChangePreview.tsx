@@ -12,7 +12,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import type { CommandState } from "../useCommand.js";
 import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
 import { choiceDecisions } from "./choiceDecisions.js";
-import { droppedNames, useChangePlan, useLineageChange, type LineageTarget } from "./useChangePlan.js";
+import { droppedNames, removalNotes, useChangePlan, useLineageChange, type LineageTarget } from "./useChangePlan.js";
 import styles from "./ChangePreview.module.css";
 
 export type ChangeTarget =
@@ -134,6 +134,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   );
   const adds = preview.nodes.flatMap(node => node.lines.filter(view => view.state === "add" && view.ticked));
   const lost = refused.filter(issue => !adds.some(view => view.id === issue.id));
+  const removed = removalNotes(plan?.removes ?? [], build);
   const workspace = !change ? chooser : !ready ? <p role="status">Reading the Compendium…</p> : (
     <div className={styles.preview}>
       <h4 ref={title} tabIndex={-1}>Change preview</h4>
@@ -141,7 +142,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
         : <p>{old?.name} → {replacement?.name}</p>}
       <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />
       <List title="Removes">
-        {plan.removes.map((row, i) => <li key={i}>{row.label}</li>)}
+        {plan.removes.map((row, i) => <li key={i}>{row.label}{removed[i] && <small>{removed[i]}</small>}</li>)}
       </List>
       <List title="Adds">
         {[

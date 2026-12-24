@@ -59,6 +59,9 @@ for (const tier of ["dormant", "awakened", "exalted"]) {
   reviewedPassives.set(`named:infiltrator's key (${tier})|egw`, omit("attack"));
 }
 
+/** Upstream marks these as consumables because they break with their last charge. Until then they protect whoever carries them. */
+export const lastingConsumables: ReadonlySet<string> = new Set(["named:scarab of protection|xdmg"]);
+
 /**
  * Items whose fixed speeds hold for as long as they are worn or held, by family for their variants.
  * Upstream lists a speed the same way when it needs an action, a charge, a drawn card or a god's favor,

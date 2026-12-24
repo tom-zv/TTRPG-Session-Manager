@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
+import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { InventoryApi, InventoryConflictError } from "../inventoryApi.js";
@@ -45,8 +46,9 @@ async function cancelReads(queryClient: QueryClient, { viewer, isCurrent }: Item
 
 /**
  * An inventory write also changes a character's AC, skills, saves and passive Perception on the stat
- * block (syncPcStatBlock on the server). A cached copy left behind would show the old numbers on the
- * board, and the stat-block editor would send them back as manual values. Summaries hold none of them.
+ * block, and its maximum HP when an item changes Constitution (syncPcStatBlock on the server). A cached copy
+ * left behind would show the old numbers on the board, and the stat-block editor would send them back as
+ * manual values. Summaries and party lists hold the maximum HP.
  */
 function refreshStatBlock(queryClient: QueryClient, entityId: number) {
   const copies: QueryFilters[] = [
@@ -56,7 +58,9 @@ function refreshStatBlock(queryClient: QueryClient, entityId: number) {
       queryKey: [...ENCOUNTER_KEYS.all, "entityTemplates"],
       predicate: ({ queryKey }) => Array.isArray(queryKey[4]) && queryKey[4].includes(entityId),
     },
-    { queryKey: MY_CHARACTER_KEYS.all, predicate: ({ queryKey }) => queryKey.at(-2) === "detail" && queryKey.at(-1) === entityId },
+    { queryKey: MY_CHARACTER_KEYS.all, predicate: ({ queryKey }) => queryKey.at(-1) === "list" || (queryKey.at(-2) === "detail" && queryKey.at(-1) === entityId) },
+    { queryKey: ENTITY_KEYS.summaryLists() },
+    { predicate: ({ queryKey }) => isCampaignPartyKey(queryKey) },
   ];
   for (const filter of copies) {
     // A read that started before the write must not land after it.

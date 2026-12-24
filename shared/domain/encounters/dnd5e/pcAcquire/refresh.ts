@@ -2,6 +2,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks } from "../pcSpellGrants.js";
+import { pcHeldPoolRule, pcRenamedPoolRule } from "../pcPoolRules.js";
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import {
@@ -15,8 +16,9 @@ import {
   joinSharedPools, keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, refreshedSharedPool, releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
   withoutSubmittedSharedLinks,
 } from "./pools.js";
+import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcGivenBranch, pcGivenCopy, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcGivenBranch, pcGivenCopy, pcHeldFeatSources, pcSlotFeats, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
@@ -47,17 +49,56 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  * One origin at its option's current version: its text, and for a class its Hit Die and casting. The
  * option's pools and spell sources follow, except those tied to another class. A pool the player made
  * manual keeps its number. `choices` are the feature's or the class's, subclass's, species' or background's
- * answers that still fit (02-R5). Undefined when the origin does not link this option.
+ * answers that still fit (02-R5). `heldFeats` are the feats a feat's slot reads its table from (`pcHeldFeatSources`): with
+ * all of them the table of a mark no longer held goes (C14-4-R2), else what the feat holds stays. Undefined when the origin does not link this option.
  */
-export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
-  const refreshed = refreshedPcOrigin(build, ref, option, choices);
+export function refreshPcOrigin(
+  build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[], heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcBuild | undefined {
+  const refreshed = refreshedPcOrigin(build, ref, option, choices, heldFeats);
   // A refresh that drops the selected formula from its last owner clears the selection with it.
-  return refreshed && pcWithoutLostArmorFormula(build, refreshed);
+  return refreshed && pcWithoutLostArmorFormula(build, withRuleNames(build, refreshed, ref));
 }
 
-function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
-  const updated = refreshSnapshot(build, ref, option, choices);
-  if (!updated) return undefined;
+/**
+ * A counter's rule names its earlier option as printed (a Greater Mark its Mark, `pcPoolRules.ts`). A GM's new name reaches
+ * the counter with this Update, so the rules held on it follow (C14-2-R5), and an Update of the later option keeps the name
+ * its counter has here.
+ */
+function withRuleNames(before: PcBuild, after: PcBuild, ref: PcOriginRef): PcBuild {
+  const [was, now] = [pcOriginAt(before, ref), pcOriginAt(after, ref)];
+  if (!was || !now) return after;
+  const renamed = was.name !== now.name || was.book !== now.book;
+  const names = new Set(after.pools.map(pool => JSON.stringify([pool.source.name, pool.source.book])));
+  const ofRule = (mark: string) => {
+    const rule = pcHeldPoolRule(mark)?.rule;
+    return rule && "of" in rule ? { rule: { ...rule, of: undefined }, of: rule.of } : undefined;
+  };
+  const held = (was.applied ?? []).flatMap(mark => ofRule(mark) ?? []);
+  const follow = (mark: string, own: boolean) => {
+    const read = ofRule(mark);
+    if (!read) return mark;
+    const kept = own && !names.has(JSON.stringify([read.of.name, read.of.book]))
+      ? held.find(entry => JSON.stringify(entry.rule) === JSON.stringify(read.rule) && names.has(JSON.stringify([entry.of.name, entry.of.book]))) : undefined;
+    const next = kept ? pcRenamedPoolRule(mark, read.of, kept.of) : mark;
+    return renamed ? pcRenamedPoolRule(next, was, now) : next;
+  };
+  return pcTrainingOwners(after).reduce((build, owner) => {
+    const applied = owner.origin.applied?.map(mark => follow(mark, owner.ref === ref));
+    return !applied || applied.every((mark, at) => mark === owner.origin.applied![at]) ? build : updateOwnerOrigin(build, owner.ref, origin => ({ ...origin, applied }));
+  }, after);
+}
+
+function refreshedPcOrigin(
+  build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[], heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcBuild | undefined {
+  const snapshot = refreshSnapshot(build, ref, option, choices);
+  if (!snapshot) return undefined;
+  const { featSpellSlot } = option.metadata;
+  const slotRead = featSpellSlot !== undefined && heldFeats !== undefined && !pcHidesSlotFeat(pcOriginAt(snapshot, ref)!)
+    && pcHeldFeatSources(option, snapshot).every(id => heldFeats.has(id));
+  const updated = !slotRead ? snapshot : updateOwnerOrigin(snapshot, ref, origin => pcWithFeatSpellSlot(origin, featSpellSlot.resourceKey,
+    pcSlotFeats(option, { build: snapshot, options: heldFeats, characterLevel: 1 }).map(feat => feat.id)));
   const owner = pcTrainingOwners(updated).find(candidate => candidate.ref === ref);
   if (!owner) return updated;
   const { classId, featureId, selections } = owner;
@@ -65,11 +106,11 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
   if (!marks.length) return updated;
   const entry = updated.classes.find(row => row.id === classId);
   const characterLevel = Math.max(1, updated.classes.reduce((sum, row) => sum + row.level, 0));
-  const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true });
+  const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true, ...(slotRead ? { options: heldFeats } : {}) });
   const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
   const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
-  // The spells and ability of a feat's slot come from other held feats, which are not read here: they stay as they are.
-  const fromOthers = option.metadata.featSpellSlot !== undefined
+  // The spells of a feat's slot come from other held feats: they stay as they are unless each of those was read. Its ability stays.
+  const fromOthers = (featSpellSlot !== undefined && !slotRead)
     // A follower with no answer: the feat it follows is not held or not shown, so what it gave stays until answered.
     || (option.choices.some(choice => choice.key === PC_INITIATE_ABILITY) && !selections.some(answer => answer.key === PC_INITIATE_ABILITY));
   let next = updated;
@@ -102,7 +143,7 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
       return refreshed;
     });
-    return { ...source, spells, ...(ownSource(option, ref)(source) && (ability || !fromOthers) ? { ability } : {}) };
+    return { ...source, spells, ...(ownSource(option, ref)(source) && (ability || !(fromOthers || featSpellSlot)) ? { ability } : {}) };
   });
   // A school's named cantrip stays as it was when no line grants it now: another package answered, or a grant from before them.
   const given = new Set(pcGivenCopy(option, updated, ref));

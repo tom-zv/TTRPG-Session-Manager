@@ -194,6 +194,7 @@ function invalidateRelated(client: QueryClient, scope: SheetScope) {
   void client.invalidateQueries({ predicate: query => isCampaignPartyKey(query.queryKey) });
   void client.invalidateQueries({ queryKey: ENTITY_KEYS.template(scope.entityId) });
   void client.invalidateQueries({ queryKey: ENTITY_KEYS.summaryLists() });
+  void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactions() });
   void client.invalidateQueries({
     queryKey: [...ENCOUNTER_KEYS.all, "entityTemplates"],
     predicate: query => Array.isArray(query.queryKey[4]) && query.queryKey[4].includes(scope.entityId),

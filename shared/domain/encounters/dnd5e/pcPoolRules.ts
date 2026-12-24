@@ -30,6 +30,13 @@ export function pcHeldPoolRule(mark: string, choices: readonly PcFeatureChoice[]
   }
 }
 
+/** A rule mark whose earlier option is now called `to`, unchanged when it names another one. */
+export function pcRenamedPoolRule(mark: string, from: { name: string; book?: string }, to: { name: string; book?: string }): string {
+  const rule = pcHeldPoolRule(mark)?.rule;
+  if (!rule || !("of" in rule) || rule.of.name !== from.name || rule.of.book !== from.book) return mark;
+  return pcPoolRuleMark({ ...rule, of: { ...rule.of, name: to.name, ...(to.book !== undefined ? { book: to.book } : {}) } });
+}
+
 /** Whether the pool is the counter the rule names: by its key, or the free cast of its spell from its option. */
 function names(rule: PcCatalogPoolRule, pool: PcPoolDefinition, build: PcBuild): boolean {
   if ("resourceKey" in rule) return pool.resourceKey === rule.resourceKey;

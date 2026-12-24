@@ -1,9 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import type { PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcChange } from 'shared/DTO/pcSheets/changePlan.js';
+import type { PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
+import { refreshPcOrigin, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
@@ -131,6 +134,116 @@ describe.skipIf(!existsSync(file))('the Potent Dragonmark slot and table', () =>
     expect(slot(sheet)).toBeUndefined();
     expect(spellsOf(sheet, POTENT)).toEqual([]);
     expect(sheet.build.features.map(entry => entry.name)).not.toContain(POTENT);
+  });
+
+  test('the table goes with the Spellcasting that brought it, named in the preview; the slot and what the player wrote stay (D-b3-4)', async () => {
+    const made = await world();
+    const { reach, take, option, read, save, saved, create, detail, fighter } = made;
+    const caster = await detail((await create({ kind: 'class', name: 'Magus', description: 'Casts.', metadata: { hitDie: { count: 1, faces: 8 },
+      spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [2] } } })).id);
+    await reach(4, fighter);
+    await take('Mark of Healing', [MARK]);
+    await take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
+    const [potent, mark] = [await option('feat', POTENT), await option('feat', 'Mark of Healing')];
+    const held = new Map([potent, mark, caster, fighter].map(entry => [entry.id, entry]));
+    /** A level of the caster, then the table the feat now offers, and a spell the player writes into the feat's own list. */
+    const learn = async (write = true) => {
+      let sheet = await read();
+      const level = sheet.build.levels!.length + 1;
+      const mage: PcClass = { id: 'mage' as PcClassId, origin: { name: caster.name, catalogId: caster.id, choices: [] }, level: 1, hitDie: 8 };
+      const build = { ...sheet.build, classes: [...sheet.build.classes, mage], levels: [...sheet.build.levels!, { level, classId: mage.id, spells: [] }] };
+      const keys = resolveAcquirePlan(caster, { build, entity: sheet.entity, classId: mage.id, characterLevel: level }).lines
+        .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+      await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: caster.id, classId: mage.id, classLevel: 1, keys }] }).expect(200);
+      sheet = await read();
+      const feature = sheet.build.features.find(entry => entry.name === POTENT)!;
+      const { lines } = resolveAcquirePlan(potent, { build: sheet.build, entity: sheet.entity, characterLevel: level, featureId: feature.id,
+        selections: feature.choices, options: held });
+      sheet = await saved([{ optionId: potent.id, featureId: feature.id, selections: feature.choices,
+        keys: lines.filter(line => line.apply && !line.alreadyPresent && line.unticked !== 'choice').map(line => line.key) }]);
+      expect(spellsOf(sheet, POTENT).map(spell => spell.name)).toEqual(expect.arrayContaining(TABLE));
+      if (write && !spellsOf(sheet, POTENT).some(spell => spell.id === 'written')) {
+        await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: sheet.build.spellSources.map(source =>
+          source.origin.name === POTENT ? { ...source, spells: [...source.spells, { id: 'written', name: 'Healing Word', level: 1, availability: 'alwaysPrepared' }] } : source) } }).expect(200);
+      }
+      return read();
+    };
+    // With nothing written into it, the feat's list goes with its table and leaves no empty section.
+    const sections = (sheet: PcSheet) => sheet.build.spellSources.filter(source => source.origin.name === POTENT).length;
+    expect(sections(await read())).toBe(0);
+    const bare = await learn(false);
+    const undone = resolveChangePlan(bare, { kind: 'removeLevels', fromLevel: 5 }, held);
+    await save({ expectedRevision: bare.revisions.build, build: undone.build, entity: undone.entity }).expect(200);
+    expect(sections(await read())).toBe(0);
+    for (const change of [{ kind: 'removeLevels', fromLevel: 5 }, { kind: 'class', level: 5, toClassId: ID }] satisfies PcChange[]) {
+      const sheet = await learn();
+      const plan = resolveChangePlan(sheet, change, held);
+      expect(plan.removes.filter(entry => entry.what === 'spell').map(entry => entry.label)).toEqual(TABLE);
+      await save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity }).expect(200);
+      const after = await read();
+      expect(after.build.spellSources).toEqual(plan.build.spellSources);
+      expect(spellsOf(after, POTENT).map(spell => spell.id)).toEqual(['written']);
+      expect(spellsOf(after, 'Mark of Healing').map(spell => spell.name).sort()).toEqual(['Cure Wounds', 'Lesser Restoration']);
+      expect(slot(after)!.capacity).toBe(1);
+    }
+    // The save alone does the same, for a client that sends the class gone and nothing else.
+    const sheet = await learn();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, classes: sheet.build.classes.slice(0, 1), levels: sheet.build.levels!.slice(0, -1) } }).expect(200);
+    expect(spellsOf(await read(), POTENT).map(spell => spell.id)).toEqual(['written']);
+  });
+
+  test('a mark or feat hidden after it was taken: the player\'s sheet offers the slot as before, by no hidden ID (C14-4-R3)', async () => {
+    const { reach, take, run, castBody, option, read, hide, owner, stored, save } = await world();
+    await reach(4);
+    await take('Mark of Healing', [MARK]);
+    const taken = await take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
+    const [mark, potent] = [await option('feat', 'Mark of Healing'), await option('feat', POTENT)];
+    for (const [hidden, shown] of [[mark, true], [potent, false]] as const) {
+      await hide(hidden.id);
+      const seen = await read(owner.token);
+      expect([slotState(seen), slot(seen)!.slotFor]).toEqual([slotState(taken), slot(taken)!.slotFor]);
+      expect(calculatePcSheet(seen.entity, seen.build, seen.play, seen.inventory.items).pools).toEqual(seen.calculated.pools);
+      expect(seen.build.features.find(entry => entry.name === POTENT)!.source.catalogId).toBe(shown ? potent.id : undefined);
+      expect(seen.build.features.flatMap(entry => entry.source.applied ?? []).filter(entry => entry.startsWith('effect.featSpellSlot='))).toEqual([]);
+      const before = await stored();
+      await save({ expectedRevision: seen.revisions.build, build: seen.build }, owner.token).expect(200);
+      expect((await stored())!.build).toEqual(before!.build);
+    }
+    expect(slot(await run(castBody(await read(owner.token), 'Mark of Healing', 'Cure Wounds')))!.current).toBe(0);
+  });
+
+  test('a mark taken after the feat is paid for at once, and takes the table of the one that went but not a spell the player wrote (C14-4-R2)', async () => {
+    const { reach, take, drop, run, castBody, option, read, save, unchanged, createSpell } = await world();
+    await reach(4);
+    await take('Mark of Healing', [MARK]);
+    await take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
+    const lost = await drop('Mark of Healing');
+    // Without another mark the table stays.
+    expect(spellsOf(lost, POTENT).map(spell => spell.name)).toEqual(TABLE);
+    await save({ expectedRevision: lost.revisions.build, build: { ...lost.build, spellSources: lost.build.spellSources.map(source =>
+      source.origin.name === POTENT ? { ...source, spells: [...source.spells, { id: 'written', name: 'Healing Word', level: 1, availability: 'alwaysPrepared' }] } : source) } }).expect(200);
+    const mark = await option('feat', 'Aberrant Dragonmark');
+    const picked = await Promise.all(([['Light', 0], ['Chaos Bolt', 1]] as const).map(async ([name, level]) => {
+      const id = await createSpell(name, false, level, false, 'XPHB', ['Sorcerer']);
+      return picks(mark.choices.find(choice => choice.kind === 'spell' && choice.filter.levels?.[0] === level)!.key, [String(id), name, { spellId: id }]);
+    }));
+    let sheet = await take('Aberrant Dragonmark', picked);
+    const bolt = spellsOf(sheet, 'Aberrant Dragonmark').find(spell => spell.name === 'Chaos Bolt')!;
+    expect(slot(sheet)!.slotFor).toContain(bolt.id);
+    expect(spellsOf(sheet, POTENT).map(spell => spell.id)).toEqual(['written']);
+    expect(slot(sheet)!.slotFor).toEqual(spellsOf(sheet, 'Aberrant Dragonmark').map(spell => spell.id));
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+    sheet = after;
+
+    const feature = sheet.build.features.find(entry => entry.name === POTENT)!;
+    const potent = await option('feat', POTENT);
+    const shown = refreshPcOrigin(sheet.build, `feature:${feature.id}`, potent, undefined, new Map([[mark.id, mark]]))!;
+    await run({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: sheet.revisions.build } });
+    sheet = await read();
+    expect(sheet.build.spellSources).toEqual(shown.spellSources);
+    expect([spellsOf(sheet, POTENT).map(spell => spell.id), slot(sheet)!.slotFor]).toEqual([['written'], spellsOf(sheet, 'Aberrant Dragonmark').map(spell => spell.id)]);
+    expect(slot(await run(castBody(sheet, 'Aberrant Dragonmark', 'Chaos Bolt')))!.current).toBe(0);
   });
 
   test('Aberrant Dragonmark gets the slot for its spell and no list', async () => {

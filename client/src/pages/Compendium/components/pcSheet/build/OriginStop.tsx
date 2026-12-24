@@ -42,7 +42,7 @@ import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { answeredResets, choiceDecisions, choiceRowLabel, describeAnswer } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
-import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
+import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, editScores, mergeScores, type Scores, type ScoresEdit } from "./scores.js";
 import { stopSummary } from "./StopSummary.js";
 import styles from "./OriginStop.module.css";
 
@@ -59,7 +59,7 @@ type OriginState = {
   /** The whole list as it will be saved; unset leaves the stored languages. */
   languages?: string[];
   /** Unset leaves the stored scores. */
-  scores?: ScoresDraft;
+  scores?: ScoresEdit;
   answers: AcquireAnswers;
   /** Choices answered with an option from outside their list: the option as its own feature, stored with an `outsideList` note. */
   outside?: Record<string, { optionId: number; label: string; name: string; feature: PcFeature }>;
@@ -174,8 +174,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const heldWaiting = heldUnread.length > 0;
   const held = stored ? mapScores(ability => current[ability] - stored.base[ability]) : heldIncreases(previous, details.options).increases;
   const storedDraft = readScores(previous, current, held);
-  const draft = state.scores ?? storedDraft;
-  const scoresTouched = state.scores !== undefined && !sameJson(state.scores, storedDraft);
+  // A score this view did not set follows the saved sheet (`mergeScores`).
+  const merged = mergeScores(state.scores, storedDraft);
+  const draft = merged.draft;
+  const scoresTouched = state.scores !== undefined && !sameJson(draft, storedDraft);
   const placed = placedScores(draft);
   // The scores before this stop's increases: the new base with what the build applied already.
   const before = scoresTouched && placed ? finalScores(placed, held) : current;
@@ -294,7 +296,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const restoredFeats = standard.lines.filter(({ line }) => line.kind === "feature" && standardKeys.includes(line.key));
   // Maximum HP follows a changed Constitution modifier at every level, as a level-up does. The scores set here are this
   // stop's to send. The save moves the maximum itself for the increases it takes and gives up.
-  const baseHp = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, current.con, before.con);
+  const baseHp = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, current.con, before.con, sheet.inventory.items);
   const { vitals, hp, loading: vitalsLoading } = useSavedVitals(sheet, released,
     { build: withRestoredFeats(preview.build, restoredFeats), entity: preview.entity }, state.answers, { hp: baseHp });
   const loading = preview.loading || standard.loading || vitalsLoading;
@@ -768,7 +770,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       <>
         <ScoresDecision
           draft={draft}
-          onDraft={scores => update({ scores })}
+          onDraft={scores => update({ scores: editScores(state.scores, draft, scores, storedDraft) })}
           increases={increases}
           increasesLabel="Increases"
           disabled={command.locked || heldWaiting}
@@ -780,7 +782,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
               : "Reading the increases this character already has…"}
           </p>
         )}
-        {conChange !== 0 && level > 0 && (
+        {conChange !== 0 && level > 0 && (bound || hp !== sheet.entity.hp) && (
           <p className={styles.muted} aria-live="polite">
             {bound
               ? `The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`
@@ -829,6 +831,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           )}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           {leftOut && changed && <p className={styles.muted} role="status">{leftOut}</p>}
+          {scoresTouched && (merged.moved.length > 0 || merged.method) && (
+            <p className={styles.muted} role="status">
+              {`The saved ability scores changed while you were editing${merged.moved.length > 0
+                ? `: ${merged.moved.map(ability => `${ability.toUpperCase()} ${storedDraft.base[ability] ?? "not placed"}`).join(", ")}` : ""}. Confirm saves the scores shown here instead.`}
+            </p>
+          )}
           <CommandNote command={command} />
         </>
       )}

@@ -33,6 +33,8 @@ export interface PcCatalogLinkedOption extends PcCatalogOptionIdentity {
    * option), so it cannot be given to a character there. Absent when it can, and in every player read.
    */
   hidden?: true;
+  /** A feat that can be taken more than once, by its own `metadata.repeatable`. */
+  repeatable?: true;
 }
 
 /** The option's campaigns and visibility as the read's campaign sees them. */

@@ -10,6 +10,7 @@ import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { asiFeatId, pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { dnd5ePool } from 'src/db.js';
+import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
@@ -1008,8 +1009,16 @@ const awardInputs = () => {
       { name: 'Ability Score Improvement', source: 'XPHB', category: 'G', entries: ['Increase your scores.'] },
       { name: 'Actor', source: 'XPHB', category: 'G', ability: [{ cha: 1 }], entries: ['Mimicry.'] },
       { name: 'Boon of Fate', source: 'XPHB', category: 'EB', ability: [{ choose: { from }, max: 30 }], entries: ['Fate.'] },
+      { name: 'Lucky', source: 'XPHB', category: 'O', entries: ['You gain the following benefits.', { type: 'entries', name: 'Luck Points', entries: [
+        'You have a number of Luck Points equal to your {@variantrule Proficiency|XPHB|Proficiency Bonus} and can spend the points on the benefits below. You regain your expended Luck Points when you finish a {@variantrule Long Rest|XPHB}.'] }] },
+      { name: 'Fey-Touched', source: 'XPHB', category: 'G', prerequisite: [{ level: 4 }], ability: [{ choose: { from: ['int', 'wis', 'cha'] } }],
+        additionalSpells: [{ ability: 'inherit', innate: { _: { daily: { '1e': ['misty step|xphb', { choose: 'level=1|school=E;D' }] } } } }], entries: ['Fey Magic.'] },
     ] },
     classFiles: [
+      { file: 'class/fighter.json', data: { class: [classOf('Fighter', 'PHB', [4, 6, 8])],
+        classFeature: asi('Fighter', 'PHB', [4, 6, 8], level => [`When you reach ${level}th level, ${IMPROVE}`]) } },
+      { file: 'class/wizard.json', data: { class: [classOf('Wizard', 'PHB', [4, 8])],
+        classFeature: asi('Wizard', 'PHB', [4, 8], level => [`When you reach ${level}th level, ${IMPROVE}`]) } },
       { file: 'class/cleric.json', data: {
         class: [
           classOf('Cleric', 'PHB', [4, 8]),
@@ -1088,10 +1097,12 @@ describe('score awards through the real import, build save and reload', () => {
       await save({ build, entity: { hp: total === 1 ? 8 + con : sheet.entity.hp + 5 + con }, acquire: [{ optionId: option.id, classId, classLevel: level, keys }] });
     };
     /** The improvement taken at the level just reached, as the "Choose a feat" row saves it. */
-    const improve = async (raise: Raise) => {
+    const improve = (raise: Raise) =>
+      take(feat, [{ key: 'ability-1', distribution: Object.values(raise), selections: Object.entries(raise).map(([key, weight]) => ({ key, label: key, weight })) }]);
+    /** Another feat in the improvement's place, picked in the same row. */
+    const take = async (feat: PcCatalogOptionDetail, selections: PcFeatureChoice[]) => {
       const total = pcTotalLevel(sheet.build);
       const featureId = asiFeatId(total) as PcBuild['features'][number]['id'];
-      const selections = [{ key: 'ability-1', distribution: Object.values(raise), selections: Object.entries(raise).map(([key, weight]) => ({ key, label: key, weight })) }];
       const build: PcBuild = { ...sheet.build, features: [...sheet.build.features,
         { id: featureId, name: feat.name, source: pcCatalogOrigin(feat), category: 'feat', paragraphs: [], choices: [], acquiredAtLevel: total }] };
       const keys = resolveAcquirePlan(feat, { build, entity: sheet.entity, characterLevel: total, featureId, selections })
@@ -1102,9 +1113,25 @@ describe('score awards through the real import, build save and reload', () => {
       const plan = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel }, catalog);
       await save({ build: plan.build, entity: plan.entity });
     };
+    /** A recorded level to another class of the build, as its preview saves it. Answers the plan. */
+    const move = async (level: number, option: PcCatalogOptionDetail) => {
+      const toClassId = sheet.build.classes.find(entry => entry.origin.catalogId === option.id)!.id;
+      const plan = resolveChangePlan(sheet, { kind: 'class', level, toClassId }, catalog);
+      await save({ build: plan.build, entity: plan.entity });
+      return plan;
+    };
+    /** Takes these classes' levels in order. */
+    const reach = async (...order: PcCatalogOptionDetail[]) => {
+      for (const option of order) await levelUp(option);
+    };
+    const command = async (body: object) => {
+      await asToken(http.post(url('/commands')), gm.token).send({ ...body, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+      sheet = await read();
+      return sheet;
+    };
     const hide = (optionId: number) => asToken(http.put(`/api/dnd5e/pc-options/${optionId}/visibility?campaignId=${campaign.id}`), gm.token)
       .send({ scope: 'campaign', hidden: true }).expect(200);
-    return { sheet: () => sheet, read, put, save, levelUp, improve, undo, linksFeat, optionOf, hide };
+    return { sheet: () => sheet, read, put, save, levelUp, improve, take, undo, move, reach, command, linksFeat, optionOf, hide };
   }
 
   test('Oren, a 2014 Cleric, takes it at 4 and 8, keeps each increase through a reload, and Undo takes back only the latest', async () => {
@@ -1126,6 +1153,129 @@ describe('score awards through the real import, build save and reload', () => {
     expect(made.sheet().entity.abilityScores).toMatchObject({ con: 16, wis: 16 });
     await made.undo(4);
     expect(made.sheet().entity).toMatchObject({ hp: 27, abilityScores: { con: 15, wis: 15 } });
+  });
+
+  test('a level moved to a class level with no improvement gives up its feat and increase, on the save and after a reload', async () => {
+    const made = await awards();
+    const [cleric, sidekick] = [await made.optionOf('class', 'Cleric', 'PHB'), await made.optionOf('class', 'Expert Sidekick', 'TCE')];
+    for (let level = 1; level <= 3; level++) await made.levelUp(cleric);
+    await made.levelUp(sidekick);
+    await made.levelUp(cleric);
+    await made.improve({ con: 1, wis: 1 });
+    // d8: 8 + 4 × 5 = 28, Constitution 16 gives +3 at 5 levels.
+    expect((await made.read()).entity).toMatchObject({ hp: 43, abilityScores: { con: 16, wis: 16 } });
+
+    // As the preview reads them: the options the character holds.
+    const held = new Map([cleric, sidekick].map(option => [option.id, option]));
+    const sidekickId = made.sheet().build.classes[1].id;
+    const plan = resolveChangePlan(made.sheet(), { kind: 'class', level: 5, toClassId: sidekickId }, held);
+    expect(plan.removes.map(row => row.label)).toContain('Ability Score Improvement');
+    await made.save({ build: plan.build, entity: plan.entity });
+
+    const saved = await made.read();
+    expect(saved.build.features.filter(feature => feature.category === 'feat')).toEqual([]);
+    // The moved level's die waits to be rolled again: 8 + 3 × 5 = 23 at Constitution +2 on those 4 levels.
+    expect(saved.entity).toMatchObject({ hp: 31, abilityScores: { con: 15, wis: 15 } });
+  });
+
+  describe('an improvement feat follows its class level when another level changes class', () => {
+    /** Each feat with its level's id, its stamp and its answers' first pick. */
+    const feats = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.category === 'feat')
+      .map(({ id, name, acquiredAtLevel, choices }) => [id, name, acquiredAtLevel, choices[0]?.selections[0]?.key]);
+    const asi = (level: number, raised: string) => [asiFeatId(level), 'Ability Score Improvement', level, raised];
+    const world = async () => {
+      const made = await awards();
+      return { ...made, fighter: await made.optionOf('class', 'Fighter', 'PHB'), wizard: await made.optionOf('class', 'Wizard', 'PHB') };
+    };
+
+    test('Fighter 4 and 6 both shift one level on, into an id the other leaves too, and Undo takes the one that stands there', async () => {
+      const { reach, improve, move, undo, sheet, fighter, wizard } = await world();
+      await reach(fighter, fighter, fighter, fighter);
+      await improve({ str: 2 });
+      await reach(fighter, fighter);
+      await improve({ dex: 2 });
+      await reach(fighter, wizard);
+      const before = sheet();
+      const marks = before.build.features.map(feature => feature.source.applied);
+
+      const plan = await move(2, wizard);
+      expect(plan.removes.filter(row => row.what === 'feature' || row.what === 'abilityIncrease')).toEqual([]);
+      expect(feats(sheet())).toEqual([asi(5, 'str'), asi(7, 'dex')]);
+      expect(sheet().build.features.map(feature => feature.source.applied)).toEqual(marks);
+      expect(sheet().entity.abilityScores).toEqual(before.entity.abilityScores);
+
+      await undo(7);
+      expect(feats(sheet())).toEqual([asi(5, 'str')]);
+      expect(sheet().entity.abilityScores).toMatchObject({ str: 17, dex: 10 });
+    });
+
+    test('the repair of a wrong multiclass level keeps a Constitution increase, and no hit points move for it', async () => {
+      const { reach, improve, move, undo, sheet, fighter, wizard } = await world();
+      await reach(fighter, fighter, fighter, wizard, fighter);
+      await improve({ con: 1, str: 1 });
+      await reach(fighter, fighter, fighter, wizard);
+      // 8 + 8 × 5 and Constitution 16 at 9 levels.
+      expect(sheet().entity).toMatchObject({ hp: 75, abilityScores: { con: 16, str: 16 } });
+
+      await move(4, fighter);
+      expect(feats(sheet())).toEqual([asi(4, 'con')]);
+      // Only the moved level's own 5 + 3 come off, to be rolled again.
+      expect(sheet().entity).toMatchObject({ hp: 67, abilityScores: { con: 16, str: 16 } });
+      expect((await undo(9), feats(sheet()))).toEqual([asi(4, 'con')]);
+      await undo(4);
+      expect([feats(sheet()), sheet().entity.abilityScores.con]).toEqual([[], 15]);
+    });
+
+    test('a feat with spells and one with a counter keep them, spent uses included', async () => {
+      const { reach, take, move, command, undo, sheet, optionOf, fighter, wizard } = await world();
+      const { results } = await import5eToolsSpells([['Misty Step', 2, 'C'], ['Bless', 1, 'E']].map(([name, level, school]) => ({
+        name, source: 'XPHB', level, school, time: [{ number: 1, unit: 'action' }], range: { type: 'point', distance: { type: 'self' } },
+        components: { v: true }, duration: [{ type: 'instant' }], entries: ['Rules.'],
+      })) as Parameters<typeof import5eToolsSpells>[0]);
+      expect(results.map(result => result.status)).toEqual(['inserted', 'inserted']);
+      const [touched, lucky] = [await optionOf('feat', 'Fey-Touched', 'XPHB'), await optionOf('feat', 'Lucky', 'XPHB')];
+      await reach(fighter, fighter, fighter, fighter);
+      const spell = touched.choices.find(choice => choice.kind === 'spell')!;
+      const [[bless]] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.spells WHERE name = ?', ['Bless']);
+      await take(touched, [{ key: 'ability-1', selections: [{ key: 'wis', label: 'Wisdom' }] },
+        { key: spell.key, selections: [{ key: `spell-${bless.id}`, label: 'Bless', spellId: bless.id as number }] }]);
+      await reach(fighter, fighter);
+      await take(lucky, []);
+      await reach(fighter, wizard);
+      const source = sheet().build.spellSources.find(entry => entry.featureId === asiFeatId(4))!;
+      expect(source.spells.map(entry => entry.name).sort()).toEqual(['Bless', 'Misty Step']);
+      const pool = sheet().build.pools.find(entry => entry.source.name === 'Lucky')!;
+      await command({ kind: 'cast', sourceId: source.id, spellId: source.spells[0].id, payment: { kind: 'freeUse', poolId: source.spells[0].freeUsePoolId } });
+      await command({ kind: 'spendPool', poolId: pool.id, amount: 1 });
+      const before = sheet();
+      expect(Object.keys(before.play.spent)).toHaveLength(2);
+
+      await move(2, wizard);
+      expect(feats(sheet())).toEqual([[asiFeatId(5), 'Fey-Touched', 5, 'wis'], [asiFeatId(7), 'Lucky', 7, undefined]]);
+      expect(sheet().build.spellSources).toEqual(before.build.spellSources.map(entry => entry === source || entry.id === source.id ? { ...entry, featureId: asiFeatId(5) } : entry));
+      expect(sheet().build.pools).toEqual(before.build.pools);
+      expect(sheet().play).toEqual(before.play);
+      expect(sheet().build.features.map(feature => [feature.source, feature.poolIds])).toEqual(before.build.features.map(feature => [feature.source, feature.poolIds]));
+
+      await undo(7);
+      expect(feats(sheet())).toEqual([[asiFeatId(5), 'Fey-Touched', 5, 'wis']]);
+      expect(sheet().build.pools.some(entry => entry.id === pool.id)).toBe(false);
+    });
+
+    test('the feat of the class level that is gone goes, also where another feat takes its id', async () => {
+      const { reach, improve, move, sheet, fighter, wizard } = await world();
+      await reach(wizard, wizard, wizard, fighter, fighter, fighter, fighter);
+      await improve({ con: 1, str: 1 });
+      await reach(wizard);
+      await improve({ dex: 2 });
+      // Fighter 4 is gone, and Wizard 4 stands on its record now.
+      const plan = await move(7, wizard);
+      expect(plan.removes.filter(row => row.what === 'feature')).toHaveLength(1);
+      expect(feats(sheet())).toEqual([asi(7, 'dex')]);
+      expect(sheet().entity.abilityScores).toMatchObject({ str: 15, con: 15, dex: 12 });
+      // 8 + 6 × 5 and Constitution 15 at 7 levels: the moved level is to be rolled again.
+      expect(sheet().entity.hp).toBe(52);
+    });
   });
 
   test('two classes reaching their improvement at different character levels keep an increase each', async () => {

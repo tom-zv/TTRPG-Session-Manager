@@ -1,16 +1,18 @@
 import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encounterHistory.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { EffectApplication, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { sameValue, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { currentSlot, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { currentSlot, turnOccurrence, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { playerIdentities, publicIdentities, publicIdentityOf, type IdentityProfile } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { effectNameFor, hpDisplayFor, isVisibleTo, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, effectNameFor, hpDisplayFor, isVisibleTo, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 import type { ActionRecord } from "./actionRecord.js";
 
 interface Comparison {
@@ -18,8 +20,10 @@ interface Comparison {
   after: RestoredState;
   /** The actions the reversal covers. */
   targets: readonly ActionRecord[];
+  /** The whole run, for what stays settled. */
+  history: readonly ActionRecord[];
   viewer: { userId: number | undefined; isGm: boolean };
-  profiles: ReadonlyMap<number, IdentityProfile>;
+  profiles: ReadonlyMap<number, IdentityProfile & { controllerUserIds?: number[] }>;
   /** The name this viewer knows a combatant by. */
   nameOf: (member: DnD5eEntityState) => string;
 }
@@ -73,12 +77,14 @@ const restorable = (board: RestoredState) => ({
 
 /**
  * The board before and after a reversal, as one list of what differs. Nothing reads the text of an action for it.
- * The GM gets everything. A player is told only of combatants in sight, with the numbers their board shows, and
- * nothing of what is the GM's: reminders, damage that is owed, labels, sides, disguises and settings.
+ * The GM gets everything. A player is told only of combatants in sight, with numbers only if they were exact both
+ * then and now, of the checks of a turn only for those they run, and nothing of what is the GM's: reminders, damage
+ * that is owed, labels, sides, disguises and settings.
  * It needs a review unless one recipient on record gets back its HP, its reaction, one plain effect or its label.
  * For the GM, no outcomes means that nothing changes. A change without a line of its own is told as one that has no name.
+ * A player gets no such line. Whatever changes on someone in sight without being told to them only asks for a review.
  */
-export function compareReversal({ before, after, targets, viewer, profiles, nameOf }: Comparison): Consequences {
+export function compareReversal({ before, after, targets, history, viewer, profiles, nameOf }: Comparison): Consequences {
   const outcomes: HistoryOutcome[] = [];
   const old = new Map(before.entityStates.map(member => [member.instanceId, member]));
   const next = new Map(after.entityStates.map(member => [member.instanceId, member]));
@@ -92,7 +98,21 @@ export function compareReversal({ before, after, targets, viewer, profiles, name
     return row ? nameOf(row) : "";
   };
   function add(kind: OutcomeKind, id: number, was: HistoryOutcome["before"], is: HistoryOutcome["after"], subject?: string) {
-    if (inSight(id)) outcomes.push({ kind, instanceId: id, name: name(id), ...(subject !== undefined && { subject }), before: was, after: is });
+    if (!inSight(id)) return;
+    const outcome: HistoryOutcome = { kind, instanceId: id, name: name(id), ...(subject !== undefined && { subject }), before: was, after: is };
+    outcomes.push(outcome);
+    return outcome;
+  }
+
+  /** Something changes on a combatant in sight that this player is not told. */
+  let unsaid = false;
+  const unspoken = (id: number) => { unsaid ||= inSight(id); };
+  /** What this viewer was shown of someone's HP when the actions were made and is shown now, whichever is less. */
+  function hpShown({ instanceId, templateId }: DnD5eEntityState) {
+    const role = profiles.get(templateId)?.role ?? "creature";
+    const shown = [hpDisplayFor(viewer, { role }, before.settings), ...targets.map(({ visibility, participants }) => hpDisplayFor(viewer,
+      { role: participants.find(row => row.instanceId === instanceId)?.role ?? role }, { ...before.settings, visibility }))];
+    return (["hidden", "status"] as const).find(display => shown.includes(display)) ?? "exact";
   }
 
   const shownBefore = publicIdentities(before.entityStates, profiles);
@@ -104,12 +124,16 @@ export function compareReversal({ before, after, targets, viewer, profiles, name
     if (!was || !is) continue;
     const changed = new Set((Object.keys({ ...was, ...is }) as (keyof DnD5eEntityState)[])
       .filter(key => !FOLLOWS.has(key) && !sameValue(was[key], is[key])).sort((a, b) => rank(a) - rank(b)));
-    const hp = hpDisplayFor(viewer, { role: profiles.get(is.templateId)?.role ?? "creature" }, before.settings);
+    const hp = hpShown(is);
+    const number = (kind: OutcomeKind, was: HistoryOutcome["before"], is: HistoryOutcome["after"]) => {
+      if (hp === "exact") add(kind, id, was, is);
+      else unspoken(id);
+    };
     for (const key of changed) {
       switch (key) {
-        case "currentHp": if (hp === "exact") add("hp", id, was.currentHp, is.currentHp); break;
-        case "maxHp": if (hp === "exact") add("maxHp", id, was.maxHp, is.maxHp); break;
-        case "tempHp": if (hp === "exact") add("tempHp", id, was.tempHp, is.tempHp); break;
+        case "currentHp": number("hp", was.currentHp, is.currentHp); break;
+        case "maxHp": number("maxHp", was.maxHp, is.maxHp); break;
+        case "tempHp": number("tempHp", was.tempHp, is.tempHp); break;
         case "reactionUsed": add("reaction", id, was.reactionUsed, is.reactionUsed); break;
         case "isConcentrating": add("concentration", id, was.isConcentrating, is.isConcentrating); break;
         case "exhaustion": add("exhaustion", id, was.exhaustion ?? 0, is.exhaustion ?? 0); break;
@@ -120,7 +144,7 @@ export function compareReversal({ before, after, targets, viewer, profiles, name
           break;
         case "deathSaveSuccesses": case "deathSaveFailures":
           if (key === "deathSaveSuccesses" || !changed.has("deathSaveSuccesses")) {
-            if (hp === "exact") add("deathSaves", id, `${was.deathSaveSuccesses}/${was.deathSaveFailures}`, `${is.deathSaveSuccesses}/${is.deathSaveFailures}`);
+            number("deathSaves", `${was.deathSaveSuccesses}/${was.deathSaveFailures}`, `${is.deathSaveSuccesses}/${is.deathSaveFailures}`);
           }
           break;
         case "privateLabel": if (viewer.isGm) add("label", id, was.privateLabel ?? null, is.privateLabel ?? null); break;
@@ -128,7 +152,9 @@ export function compareReversal({ before, after, targets, viewer, profiles, name
         // Told by their own lines below, or by the place above.
         case "inGrave": case "inReserve": case "hidden": case "displayName": case "publicIdentity": break;
         case "conditions": if (!before.effects) add("effect", id, true, true, "Conditions"); break;
-        default: add("other", id, null, null);
+        default:
+          if (viewer.isGm) add("other", id, null, null);
+          else unspoken(id);
       }
     }
     const life = [lifeOf(was), lifeOf(is)] as const;
@@ -158,28 +184,85 @@ export function compareReversal({ before, after, targets, viewer, profiles, name
     return row && { ...row, name: profiles.get(row.templateId)?.name ?? "", identity: identities?.get(id) };
   };
   const effectName = (app: EffectApplication | undefined) => app ? effectNameFor(viewer, app, combatantOf) : "";
-  for (const { id, app, subject, was, is } of effects.changes) add("effect", id, was, is, subject ?? effectName(app));
-  for (const { id, app, was, is } of effects.checks) add("check", id, was, is, effectName(app));
+  const sourceName = ({ source }: EffectApplication) => {
+    if (typeof source !== "number") return source === "manual" ? "Manual" : "Environment";
+    // One that has left the board since is still on record.
+    const gone = history.flatMap(({ participants }) => participants).filter(({ instanceId }) => instanceId === source).at(-1);
+    return name(source) || (gone && profiles.get(gone.templateId)?.name) || "Removed source";
+  };
+  const [action] = targets;
+  // The board of the turn that the first of them ended. For a Redo that is the one on screen.
+  const earlier = action.isEffective ? after : before;
+  const turned = occurrenceOf(before) !== occurrenceOf(after);
+  const turnName = (board: RestoredState) => turnNameOf(rosterState(board), name);
+  /** An open check is for the GM and whoever runs that combatant now. */
+  const checkTold = (id: number) => {
+    if (viewer.isGm) return true;
+    const profile = profiles.get(member(id)?.templateId ?? NaN);
+    return inSight(id) && !!profile && controlsEntity(viewer, profile);
+  };
+  const checks = turned ? compareTurnChecks(before, after, earlier, targets, history).filter(({ id }) => checkTold(id)) : [];
+  // The review of one turn names it once, above its lines.
+  const turn = targets.filter(({ appliedEvents }) => appliedEvents.some(({ type }) => type === "nextTurn")).length > 1 ? turnName(earlier) : undefined;
+  const written = new Map<HistoryOutcome, EffectApplication>();
+  const told = (app: EffectApplication | undefined, ...row: Parameters<typeof add>) => {
+    const outcome = add(...row);
+    if (outcome && app) written.set(outcome, app);
+    return outcome;
+  };
+  const addCheck = ({ id, app, was, is, kept, ability }: CheckRow, effect?: HistoryOutcome["effect"]) => {
+    const outcome = told(app, kept ? "settledCheck" : "turnCheck", id, was, is, effectName(app));
+    if (outcome) Object.assign(outcome, { ...(turn && { turn }), ...(effect && { effect }), ...(ability && { save: ability }) });
+  };
+  for (const row of effects.changes) {
+    const { id, app, subject, was, is } = row;
+    // What was there before a turn and is not after it has ended with it.
+    const over = turned && was !== is && was === (earlier === before);
+    // Its one check tells of that too, but only when the check ended it, or was never answered.
+    const own = over ? checks.filter(check => !check.kept && sameEffect(check, row)) : [];
+    const answer = was ? own[0]?.is : own[0]?.was;
+    if (own.length === 1 && (answer === null || own[0].ends && answer === "passed")) {
+      addCheck(checks.splice(checks.indexOf(own[0]), 1)[0], was ? "endedAfter" : "endedBefore");
+      continue;
+    }
+    const state = (there: boolean) => over ? there ? "active" : "ended" : there;
+    told(app, "effect", id, state(was), state(is), subject ?? effectName(app));
+  }
+  for (const check of checks) {
+    const alone = !check.kept && !check.ability && check.was !== check.is && [check.was, check.is].includes("turnEnd") &&
+      check.recipientId !== null && !effects.changes.some(row => sameEffect(check, row));
+    addCheck(check, alone ? "stays" : undefined);
+  }
+  if (!turned) for (const { id, app, was, is } of effects.checks) {
+    if (checkTold(id)) told(app, "check", id, was, is, effectName(app));
+    else unspoken(id);
+  }
   if (viewer.isGm) {
-    for (const { id, app, was, is } of compareOwed(before, after)) add("damage", id, was, is, effectName(app));
+    for (const { id, app, was, is } of compareOwed(before, after)) told(app, "damage", id, was, is, effectName(app));
+    // Two effects of one name on one combatant differ by where they came from.
+    for (const [outcome, app] of written) {
+      const twin = [...written].some(([other, { id }]) => id !== app.id && other.instanceId === outcome.instanceId && other.subject === outcome.subject);
+      if (twin) outcome.source = sourceName(app);
+    }
     outcomes.push(...compareReminders(before, after));
     outcomes.push(...compareSettings(before, after));
   }
-  outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null));
+  outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null, viewer.isGm).map(row =>
+    row.kind === "turn" && viewer.isGm ? { ...row, ...(turnName(before) && { subject: turnName(before) }), ...(turnName(after) && { turn: turnName(after) }),
+      before: withCount(row.before, before), after: withCount(row.after, after) } : row));
   if (viewer.isGm && !outcomes.length && !sameValue(restorable(before), restorable(after))) {
     outcomes.push({ kind: "other", instanceId: null, name: "", before: null, after: null });
   }
 
-  const [action] = targets;
   const recipients = recipientsOf(action);
   const family = outcomes[0] && SIMPLE[outcomes[0].kind];
   const simple = targets.length === 1 && recipients.size === 1 && !!before.effects && !!action.occurrence && !effects.holds &&
     outcomes.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
     outcomes.filter(({ kind }) => kind === "effect").length <= 1;
-  return { review: !simple, outcomes };
+  return { review: !simple || unsaid || (!viewer.isGm && !outcomes.length), outcomes };
 }
 
-interface EffectRow { id: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }
+interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }
 
 /** Only the effects that the actions wrote. `holds` says that one of them carries more than its own text. */
 function compareEffects(before: RestoredState, after: RestoredState, targets: readonly ActionRecord[]) {
@@ -202,7 +285,7 @@ function compareEffects(before: RestoredState, after: RestoredState, targets: re
       // A turn moves every clock. Its own line says that.
       const clock = !differs && !turned && !(sameValue(was!.clock, is!.clock) && sameValue(x.clock, y.clock));
       if (!differs && !clock) continue;
-      changes.push({ id: (y ?? x)!.instanceId, app: is ?? was, was: !!x && !x.dormant, is: !!y && !y.dormant });
+      changes.push({ id: (y ?? x)!.instanceId, recipientId, app: is ?? was, was: !!x && !x.dormant, is: !!y && !y.dormant });
       for (const [app, row] of [[was, x], [is, y]] as const) {
         if (!app || !row) continue;
         const rules = recipientEffect(app, row);
@@ -230,6 +313,78 @@ function compareEffects(before: RestoredState, after: RestoredState, targets: re
     }
   }
   return { changes, checks, holds };
+}
+
+const occurrenceOf = (state: RestoredState) => rosterState(state).roster.schedule.occurrence?.id;
+
+/** Whose turn it is, a shared one by its own name. */
+function turnNameOf(state: RosterState, nameOf: (id: number) => string) {
+  const slot = currentSlot(state);
+  return slot && (sharedTurn(state.roster.groups, slot.id)?.name ?? nameOf(slot.memberIds[0]));
+}
+/** A turn may be taken out of its place, so this is the count the round had come to. */
+function withCount(text: HistoryOutcome["before"], state: RestoredState) {
+  const reached = turnOccurrence(rosterState(state))?.reached;
+  return reached == null ? text : `${text} · Initiative ${reached}`;
+}
+
+const ANSWERS = { success: "passed", failure: "failed", dismiss: "dismissed" } as const;
+type CheckState = "turnEnd" | PendingEffect["status"] | (typeof ANSWERS)[keyof typeof ANSWERS];
+interface CheckRow {
+  id: number; app?: EffectApplication; was: CheckState | null; is: CheckState | null; kept?: true;
+  /** Null for a check of concentration, which is about whoever holds it. */
+  recipientId: number | null;
+  /** A pass ends the effect for them. */
+  ends?: boolean;
+  /** With several checks of the same effect on them. */
+  ability?: PendingEffect["save"]["ability"];
+}
+
+/** By their IDs alone. Two effects can have the same name. */
+const sameEffect = (check: CheckRow, { app, recipientId }: { app?: EffectApplication; recipientId?: number | null }) =>
+  check.recipientId !== null && check.recipientId === recipientId && check.app?.id === app?.id;
+
+/** The same check of a turn has other IDs each time the turn is asked for its checks. */
+const checkKey = ({ id, applicationId, recipientId, saveIndex, turn, save }: PendingEffect) =>
+  turn && saveIndex !== undefined ? [applicationId, recipientId, saveIndex, turn.occurrence, turn.slotId, turn.round, save.boundary].join("/") : `${id}`;
+
+const answersOf = ({ appliedEvents }: ActionRecord) => appliedEvents.flatMap(event =>
+  event.type === "effectChange" && (event.values.kind === "turn" || event.values.kind === "resolution") ? event.values.results : [])
+  .flatMap(({ prompt, outcome }) => outcome in ANSWERS ? [{ prompt, state: ANSWERS[outcome as keyof typeof ANSWERS] }] : []);
+
+/** Every check that a turn change asks for, answers, puts off or takes away, and those of the turn that stay settled. */
+function compareTurnChecks(before: RestoredState, after: RestoredState, earlier: RestoredState, targets: readonly ActionRecord[],
+  history: readonly ActionRecord[]): CheckRow[] {
+  const rows = new Map<string, CheckRow & { saves: Partial<Record<"was" | "is", PendingEffect["save"]>> }>();
+  const appOf = (id: number) => [before, after].flatMap(state => state.effects?.applications ?? []).find(app => app.id === id);
+  const note = (prompt: PendingEffect, side: "was" | "is", state: CheckState) => {
+    const key = checkKey(prompt);
+    const row = rows.get(key) ?? { id: prompt.instanceId, recipientId: prompt.recipientId, app: appOf(prompt.applicationId),
+      ends: prompt.save.onSuccess !== "manual", was: null, is: null, saves: {} };
+    rows.set(key, { ...row, [side]: row[side] ?? state, saves: { [side]: prompt.save, ...row.saves } });
+  };
+  for (const [side, board] of [["was", before], ["is", after]] as const) {
+    const stored = new Set(board.effects?.pending.map(({ id }) => id));
+    for (const prompt of board.effects?.pending ?? []) note(prompt, side, prompt.status);
+    // What the later turn will ask for goes or comes with it, as the turn's own line says.
+    if (board === earlier) for (const prompt of pendingForTurn(rosterState(board))) if (!stored.has(prompt.id)) note(prompt, side, "turnEnd");
+  }
+  // An answer can have ended its effect for good.
+  const endedBy = ({ changes }: ActionRecord, id: number) =>
+    changes.flatMap(change => change.scope === "effects" ? change.before.applications : []).find(app => app.id === id);
+  const [first] = targets;
+  for (const { prompt, state } of targets.flatMap(answersOf)) {
+    // A check that neither board asks for belonged to a turn in between.
+    if (rows.has(checkKey(prompt))) note(prompt, first.isEffective ? "was" : "is", state);
+  }
+  const turn = first.occurrence?.id;
+  const kept = turn === undefined ? [] : history.filter(action => action.isEffective && action.version < first.version && action.occurrence?.id === turn)
+    .flatMap(action => answersOf(action).map(({ prompt, state }): CheckRow =>
+      ({ id: prompt.instanceId, recipientId: prompt.recipientId, app: appOf(prompt.applicationId) ?? endedBy(action, prompt.applicationId), was: state, is: state, kept: true })));
+  // One that waits on both sides can have been given another DC or ability in between.
+  const changed = [...rows.values()].filter(({ was, is, saves }) => was !== is || !sameValue(saves.was, saves.is));
+  const several = (check: CheckRow) => changed.filter(row => sameEffect(check, row)).length > 1;
+  return [...changed.map(({ saves, ...row }): CheckRow => ({ ...row, ...(several(row) && { ability: (saves.is ?? saves.was)!.ability }) })), ...kept];
 }
 
 /** Who is owed damage from a turn, by turn and recipient. */
@@ -270,12 +425,19 @@ function compareReminders(before: RestoredState, after: RestoredState): HistoryO
     rows.set(key, row);
     return row;
   };
+  // One that has not come up yet on the other side waits there in its place, if it is still planned.
+  const ahead = (reminderId: number, schedule: typeof old) => schedule.reminders.some(({ id }) => id === reminderId);
   for (const [side, schedule] of [["before", old], ["after", next]] as const) {
     for (const item of schedule.due) line(item.id, item.text)[side] = item.settled || schedule.done.includes(item.id) ? "done" : "pending";
     for (const { revision, text, id } of schedule.reminders) {
       // An edit is the same reminder with other words or another time.
       line(`plan:${id}`, text)[side] = `scheduled:${revision}`;
     }
+  }
+  for (const { id, reminderId } of [...old.due, ...next.due]) {
+    const row = rows.get(id)!;
+    if (ahead(reminderId, old)) row.before ??= "scheduled";
+    if (ahead(reminderId, next)) row.after ??= "scheduled";
   }
   return [...rows.values()].filter(row => row.before !== row.after).map(row => ({
     ...row, before: String(row.before ?? "").startsWith("scheduled") ? "scheduled" : row.before,
@@ -294,7 +456,8 @@ function compareSettings({ settings: old }: RestoredState, { settings: next }: R
   return rows;
 }
 
-function compareTurn(before: RosterState, after: RosterState, known: readonly HistoryOutcome[], nameOf: (id: number) => string | null) {
+/** A player learns nothing about the place of someone out of sight, nor what else the GM planned for the order. */
+function compareTurn(before: RosterState, after: RosterState, known: readonly HistoryOutcome[], nameOf: (id: number) => string | null, isGm: boolean) {
   const rows: HistoryOutcome[] = [];
   const row = { instanceId: null, name: "" };
   const turn = (state: RosterState) => {
@@ -306,7 +469,8 @@ function compareTurn(before: RosterState, after: RosterState, known: readonly Hi
   if (was.id !== is.id || was.slot !== is.slot || was.round !== is.round) {
     rows.push({ ...row, kind: "turn", before: was.text, after: is.text });
   }
-  const slots = (state: RosterState) => turnSlots(state).map(slot => slot.id);
+  const slots = (state: RosterState) => turnSlots(state)
+    .filter(({ memberIds }) => isGm || memberIds.some(id => nameOf(id) !== null)).map(slot => slot.id);
   const [a, b] = [slots(before), slots(after)];
   const moved = !sameValue(a.filter(id => b.includes(id)), b.filter(id => a.includes(id)));
   const kept = ({ roster: { groups, extraTurns, blanksLast } }: RosterState) =>
@@ -314,7 +478,7 @@ function compareTurn(before: RosterState, after: RosterState, known: readonly Hi
   const queue = ({ roster: { schedule: { actNext, remaining, away } } }: RosterState) => [actNext, remaining, away];
   // Who still has a turn follows from a turn or from someone coming or going.
   const explained = rows.length > 0 || known.some(({ kind }) => kind === "life" || kind === "combatant");
-  if (moved || !sameValue(kept(before), kept(after)) || (!explained && !sameValue(queue(before), queue(after)))) {
+  if (moved || (isGm && (!sameValue(kept(before), kept(after)) || (!explained && !sameValue(queue(before), queue(after)))))) {
     rows.push({ ...row, kind: "order", before: null, after: null });
   }
   return rows;

@@ -13,7 +13,7 @@ import { EntityRowLiveActions } from "./EntityRowLiveActions.js";
 import { CombatantMenu } from "../Menus/CombatantMenu.js";
 import { DeathSaveTracker } from "./DeathSaveTracker.js";
 import { EntityVitalBadge } from "./EntityVitalBadge.js";
-import { ReactionMark } from "./ReactionMark.js";
+import { EntityReaction } from "../Reactions/NamedReactions.js";
 import { InlineConfirm } from "./InlineConfirm.js";
 import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { CreatureMark } from "./CreatureMark.js";
@@ -317,7 +317,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
         <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} row={gmView} />
 
-        {showReaction && <ReactionMark used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
+        {showReaction && <EntityReaction entity={entity} name={entityName} controls={canControl} used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
           recovery={marking?.id === entity.instanceId && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />}
 
         {isLive && !readOnly && gmView && (

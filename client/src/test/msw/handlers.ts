@@ -12,8 +12,9 @@ export const builtInTermRows = (): VocabularyTerm[] =>
 /**
  * Default handlers shared by every client test. Keep this near-empty: tests declare the requests they
  * expect with `server.use(http.get("/api/...", () => json(...)))`. The two library lists,
- * the printed rules and the creature links are the exception: every Compendium editor reads the lists on mount,
- * and every text that names a condition or a creature asks for it. A test that cares serves its own.
+ * the printed rules, the creature links and a fight's named reactions are the exception: every Compendium editor
+ * reads the lists on mount, every text that names a condition or a creature asks for it, and every running board
+ * asks for the reactions and, for a GM, their own preferences. A test that cares serves its own.
  */
 export const handlers = [
   http.get("/api/dnd5e/vocabulary", () => HttpResponse.json({ terms: builtInTermRows() })),
@@ -26,6 +27,8 @@ export const handlers = [
     const { refs } = await request.json() as EntityResolveRequest;
     return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
   }),
+  http.get("/api/users/me/preferences", () => HttpResponse.json({ preferences: {} })),
+  http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
 ];
 
 /** A JSON success response. */

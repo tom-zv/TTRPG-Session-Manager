@@ -1,3 +1,8 @@
+/* The host only listens: the mark keeps its own place in the row or tile. */
+.host {
+  display: contents;
+}
+
 .mark,
 .indicator {
   display: inline-flex;
@@ -14,6 +19,7 @@
 .indicator {
   min-width: 1.5rem;
   min-height: 1.5rem;
+  border-radius: var(--radius-sm);
 }
 
 .mark {
@@ -21,7 +27,7 @@
   border-radius: var(--radius-sm);
 }
 
-.mark:focus-visible {
+:is(.mark, .indicator):focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 1px;
 }
@@ -67,6 +73,10 @@
   font-size: var(--fs-sm);
   text-decoration: underline;
   cursor: pointer;
+}
+
+:global([data-gm-board]) .mark:hover:enabled {
+  background: #dae8ff18;
 }
 
 /* The study's mark: 20px in a row, 16px in a tile. */

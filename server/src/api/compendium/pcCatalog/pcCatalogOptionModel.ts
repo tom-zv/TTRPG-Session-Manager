@@ -5,7 +5,7 @@ import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
-  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogLinkedOption, PcCatalogOptionAuthoring,
+  PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogLinkedOption, PcCatalogMetadata, PcCatalogOptionAuthoring,
   PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOrigin, PcCatalogPlacement, PcCatalogReferenceInput, PcCatalogRelationKind, PcCatalogSection, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcCatalogContent, PcCatalogImportRow, PcCatalogStoredSection } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -154,7 +154,7 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   derived_from_id: number | null;
   position: number | null;
   target_unavailable: number;
-  target: PcCatalogIdentityRow | null;
+  target: PcCatalogIdentityRow & { repeatable: true | null } | null;
   /** GM reads: the target is out of the players' visibility in the read's campaign. */
   target_hidden?: number | null;
 }
@@ -376,6 +376,25 @@ function visibleSections(sections: PcCatalogStoredSection[], unavailablePosition
   return sections.flatMap(({ text, title, requires }) => requires?.some(position => unavailablePositions.has(position)) ? [] : [{ title, text }]);
 }
 
+/**
+ * The metadata of an option without the name of a class feature this viewer cannot read: a printed pair is labelled with
+ * its two features' names (C6c-1-R5). The question and the other side keep theirs.
+ */
+function pairLabelsFor(
+  metadata: PcCatalogMetadata, choices: PcCatalogContent["choices"], unavailablePositions: ReadonlySet<number>,
+): PcCatalogMetadata {
+  if (!unavailablePositions.size || !metadata.groups?.some(group => group.printed !== undefined)) return metadata;
+  return { ...metadata, groups: metadata.groups.map(group => {
+    if (group.printed === undefined) return group;
+    // A hidden later improvement does not hide the feature it improves.
+    const hidden = new Set(choices.flatMap(choice => "positions" in choice && choice.branch?.groupId === group.id && choice.level === group.level
+      && choice.positions.some(position => unavailablePositions.has(position)) ? [choice.branch.alternativeId] : []));
+    if (!hidden.size) return group;
+    return { ...group, ...(hidden.has(group.printed) ? { label: "A class feature" } : {}), alternatives: group.alternatives.map(alternative =>
+      !hidden.has(alternative.id) ? alternative : { ...alternative, label: alternative.id === group.printed ? "The printed feature" : "Its replacement" }) };
+  }) };
+}
+
 export async function readPcCatalogOption(
   query: PcCatalogVisibility & { optionId: number },
   executor: SqlExecutor = dnd5ePool,
@@ -390,7 +409,8 @@ export async function readPcCatalogOption(
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'origin', ${pcCatalogOriginSql("t")},
-            'edition', t.edition, 'level', t.level, 'families', t.families
+            'edition', t.edition, 'level', t.level, 'families', t.families,
+            'repeatable', IF(t.kind = 'feat', JSON_EXTRACT(t.content, '$.metadata.repeatable'), NULL)
           ) END AS target${assignable ? `,
           t.id IS NOT NULL AND NOT (${assignable.sql}) AS target_hidden` : ""}
      FROM dnd5e.pc_catalog_options o
@@ -409,7 +429,9 @@ export async function readPcCatalogOption(
     if (row.target_unavailable) unavailablePositions.add(row.position);
     if (!row.target) return [];
     const identity = projectPcCatalogIdentity(row.target);
-    const option: PcCatalogLinkedOption = row.target_hidden ? { ...identity, hidden: true } : identity;
+    const option: PcCatalogLinkedOption = {
+      ...identity, ...(row.target_hidden ? { hidden: true } : {}), ...(row.target.repeatable ? { repeatable: true } : {}),
+    };
     targets.set(row.position, option);
     return [{
       relation: row.relation, option, level: row.relation_level ?? undefined, grantsSubclass: Boolean(row.grants_subclass) || undefined,
@@ -429,7 +451,7 @@ export async function readPcCatalogOption(
     page: row.page ?? undefined,
     sections: visibleSections(sections, unavailablePositions),
     prerequisiteText: visibleSections(prerequisites ?? [], unavailablePositions).map(section => section.text).join(" or ") || undefined,
-    metadata,
+    metadata: pairLabelsFor(metadata, choices, unavailablePositions),
     choices: choices.flatMap<PcCatalogChoice>(choice => {
       if (!("positions" in choice)) return [choice];
       const { positions, ...definition } = choice;

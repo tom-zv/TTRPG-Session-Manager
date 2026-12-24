@@ -2,6 +2,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcClassId, PcSheet, PcSpellSource } from 'shared/DTO/pcSheets/types.js';
+import { pcLostBenefits, pcLostCounters } from 'shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js';
+import { refreshPcOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -178,7 +180,10 @@ describe('granted spells pay the printed way', () => {
     const held = sheet;
 
     await load(false);
+    // The review names the counter from the client's own refresh, as the server then takes it.
+    const reviewed = refreshPcOrigin(held.build, `subclass:${ID}`, await option('College of the Moon'))!;
     sheet = await refresh(held, `subclass:${ID}`);
+    expect([pcLostCounters(held.build, reviewed), pcLostBenefits(held, sheet)]).toEqual([[{ name: 'Moonbeam counter', free: true }], ['Moonbeam counter']]);
     expect(spell(sheet, 'Moonbeam')).toMatchObject({ id: before.id });
     expect(spell(sheet, 'Moonbeam').freeUsePoolId).toBeUndefined();
     expect(sheet.build.pools.map(pool => pool.id)).not.toContain(before.freeUsePoolId);

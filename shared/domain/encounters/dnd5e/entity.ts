@@ -125,7 +125,7 @@ export interface DnD5eEntityDetails extends CoreEntity {
   ac: number;
   hp: number;
   hpFormula?: string;      // e.g. '6d10 + 12'
-  /** The printed lines shown in place of numbers (printedDetails.ts). Never on a player character. */
+  /** The printed lines shown in place of numbers (printedDetails.ts). On a player character only the Initiative of its sheet. */
   printedDetails?: PrintedDetails;
   speeds: { [key: string]: number }; // e.g., { walk: 30, fly: 40, swim: 20 }
   size: DnD5eEntitySize;

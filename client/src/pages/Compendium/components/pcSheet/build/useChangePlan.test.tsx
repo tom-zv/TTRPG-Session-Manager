@@ -7,6 +7,8 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
+import { openDecisions } from "./buildStatus.js";
 import { droppedNames, useChangePlan } from "./useChangePlan.js";
 
 const WZ = "wizard" as PcClassId;
@@ -158,6 +160,23 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
     expect(await shown()).toEqual({ sent: null, shown: 39, confirmed: { maximum: 39, credit: 4 }, held: true, error: null });
   });
 
+  test("a feat whose class level only moves to another record keeps its Constitution and is confirmed at that maximum", async () => {
+    const other = "fighter" as PcClassId;
+    const base = wizardTwo([]);
+    // Wizard 1, Fighter 1, Wizard 2 to 4 and Fighter 2: the feat of Wizard 4 is on level 5.
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, hp: 51, abilityScores: { ...base.entity.abilityScores, con: 16 } },
+      build: { ...base.build, spellSources: [],
+        classes: [{ ...base.build.classes[0], level: 4, hitDie: 8 }, { id: other, origin: { name: "Fighter", choices: [] }, level: 2, hitDie: 8 }],
+        levels: [8, 5, 5, 5, 5, 5].map((value, index) => ({ level: index + 1, classId: index === 1 || index === 5 ? other : WZ, spells: [], hp: { method: "average" as const, value } })),
+        features: [{ id: "feature-feat-at-level-5" as PcFeatureId, name: hardy.name, category: "feat", choices: [], paragraphs: [], acquiredAtLevel: 5,
+          source: { name: hardy.name, catalogId: hardy.id, applied: ["fixed.con"] } }] },
+    });
+    show({ kind: "class", level: 2, toClassId: WZ }, sheet);
+    // Only the moved level's 5 + 3 come off.
+    expect(await shown()).toEqual({ sent: 43, shown: 43, confirmed: { maximum: 43, credit: 0 }, held: false, error: null });
+  });
+
   // B-R9. The five other levels gain 1 each from the +2 CON, exactly the 5 the moved level erases.
   test("a level moved during an encounter keeps its recorded roll, whatever Constitution the new class would give back", async () => {
     const fighterId = "fighter" as PcClassId;
@@ -181,4 +200,47 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
     render(reprojectSheet(free, { context: boundNeris.context }));
     expect(await shown()).toMatchObject({ sent: null, confirmed: null, error: "The encounter controls hit points. Change this level after the encounter." });
   });
+});
+
+// The order of the levels: `f` a Fighter level, `w` a Wizard level, both with an improvement at 4 and Fighter another at 6.
+test.each([
+  ["a new improvement is open on the moved level", "fffw", undefined, 4, ["level:4"]],
+  ["one that was open stays open beside a feat that follows its class level", "fffffwwww", 9, 6, ["level:4"]],
+] as const)("Change class sends no improvement as a class feature: %s", async (_, order, feat, level, open) => {
+  const identity = ({ id, kind, name, source, origin }: PcCatalogOptionDetail): PcCatalogOptionIdentity => ({ id, kind, name, source, origin });
+  const detail = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail =>
+    ({ id, kind, name, source: "HB", origin: "homebrew", revision: 1, sections: [{ text: `${name}.` }], metadata: {}, choices: [], references: [], ...patch });
+  const improvement = detail(971, "feat", "Ability Score Improvement");
+  const lucky = detail(972, "feat", "Lucky");
+  const asi = detail(973, "classFeature", "Ability Score Improvement", { references: [{ relation: "mention", option: identity(improvement) }] });
+  const drill = detail(974, "classFeature", "Sword Drill");
+  const gives = (option: PcCatalogOptionDetail, at: number) => ({ relation: "progression" as const, option: identity(option), level: at });
+  const classes = {
+    f: detail(975, "class", "Fighter", { references: [gives(asi, 4), gives(drill, 4), gives(asi, 6)] }),
+    w: detail(976, "class", "Wizard", { references: [gives(asi, 4)] }),
+  };
+  const options = [improvement, lucky, asi, drill, classes.f, classes.w];
+  const letters = [...order] as (keyof typeof classes)[];
+  const sheet = reprojectSheet(emptyCaster, { build: { ...emptyCaster.build, startingClassId: undefined, spellSources: [],
+    classes: (["f", "w"] as const).map(letter => ({ id: letter as string as PcClassId, hitDie: 8, level: letters.filter(entry => entry === letter).length,
+      origin: { name: classes[letter].name, catalogId: classes[letter].id, catalogRevision: 1, choices: [] } })),
+    levels: letters.map((letter, index) => ({ level: index + 1, classId: letter as string as PcClassId, spells: [], hp: { method: "average", value: 5 } })),
+    features: feat === undefined ? [] : [{ id: `feature-feat-at-level-${feat}` as PcFeatureId, name: lucky.name, category: "feat", choices: [], paragraphs: [],
+      acquiredAtLevel: feat, source: { name: lucky.name, catalogId: lucky.id, catalogRevision: 1 } }],
+  } });
+  let saved: ReturnType<typeof useChangePlan>["save"];
+  let added: string[] = [];
+  function Change() {
+    const { save, preview, loading } = useChangePlan({ kind: "class", level, toClassId: "f" as PcClassId });
+    saved = loading ? undefined : save;
+    added = preview.nodes.flatMap(node => node.lines.filter(view => view.state === "add" && view.ticked).map(view => view.line.label));
+    return null;
+  }
+  renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options }).adapter}><Change /></PcCatalogAdapterContext.Provider>, { sheet });
+  await waitFor(() => expect(saved).toBeDefined());
+  expect(added).not.toContain("Ability Score Improvement");
+  const catalog = { options: new Map(options.map(option => [option.id, option])), failed: new Set<number>(), loading: false };
+  const after = acquireAsServer(saved!.build, sheet.entity, saved!.acquire ?? [], catalog.options, sheet.build);
+  expect(after.features.map(feature => feature.name)).toEqual(feat === undefined ? ["Sword Drill"] : ["Lucky"]);
+  expect(openDecisions(after, sheet.entity, catalog).decisions.filter(({ key }) => key.includes(`:feature:${asi.id}`)).map(({ stop }) => stop)).toEqual(open);
 });

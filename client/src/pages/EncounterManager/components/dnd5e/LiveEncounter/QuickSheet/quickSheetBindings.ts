@@ -107,6 +107,8 @@ export type QuickSheetBinding = {
   adapter?: PcSheetAdapter;
   /** False while the watch (re)connects or after a failed refresh: every write is disabled. */
   ready: boolean;
+  /** The sheet is what the server last said: its watch is up and no read is due, under way or failed. */
+  fresh: boolean;
   error?: string;
   /** Subscribes and reads again after a failure. Never re-sends a command. */
   retry: () => void;
@@ -320,5 +322,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     : data ? "ready"
       : current.error || sheet.isError ? "error"
         : "loading";
-  return { status, adapter, ready: current.ready && admitted, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
+  const ready = current.ready && admitted;
+  const fresh = ready && !paused && !current.error && sheet.fetchStatus === "idle" && sheet.isSuccess && !sheet.isStale;
+  return { status, adapter, ready, fresh, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
 }

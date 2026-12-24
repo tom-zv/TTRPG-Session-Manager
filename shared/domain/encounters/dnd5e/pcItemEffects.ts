@@ -23,8 +23,11 @@ export interface PcItemProjection {
   spells: { row: PcInventoryRow; effect: EffectOf<"spell"> }[];
 }
 
-const hasArmorBase = (row: PcInventoryRow) =>
-  row.rules?.effects?.some(effect => effect.kind === "armorClass" && effect.mode === "base") ?? false;
+/** Is this the Armor Class of armor itself? A base that counts only without armor (Robe of the Archmagi) is not. */
+export const isArmorBase = (effect: ItemEffect): boolean =>
+  effect.kind === "armorClass" && effect.mode === "base" && effect.when === undefined;
+
+const hasArmorBase = (row: PcInventoryRow) => row.rules?.effects?.some(isArmorBase) ?? false;
 
 /** Armor and shields, also homebrew ones that list only their bonus. */
 const isWornForArmorClass = (row: PcInventoryRow) =>
@@ -101,13 +104,21 @@ const MEDIUM_DEXTERITY = 2;
 /**
  * Armor Class from the character's own calculation and the items. One armor counts, the best with its
  * own bonuses, since calculations never combine; one shield counts, the build's or the best carried
- * one; bonuses of other items add up.
+ * one; bonuses of other items add up. An effect with a condition (`when`) counts only while it holds,
+ * whatever that armor or shield is worth.
  */
 export function itemArmorClass(
   modifiers: readonly PcItemModifier[], rows: readonly PcInventoryRow[], own: { base: number; shield: number }, dexterity: number,
   { untrainedShields, mediumDexterity = 0 }: PcArmorWearer = {},
 ): number {
-  const armor = ofKind(modifiers, "armorClass");
+  const equipment = pcWornArmor(rows);
+  const barred = ({ effect: { when } }: ModifierOf<"armorClass">) => when !== undefined
+    && (equipment.armor.size > 0 || (when === "noArmorOrShield" && (equipment.shield || own.shield > 0)));
+  const armor = ofKind(modifiers, "armorClass").filter(modifier => {
+    if (!barred(modifier)) return true;
+    modifier.overruled = true;
+    return false;
+  });
   const bonusOf = (rowId: string) =>
     sum(armor.filter(modifier => modifier.rowId === rowId && modifier.effect.mode === "bonus").map(({ effect }) => effect.value));
   const armorRows = new Set(rows.filter(hasArmorBase).map(row => row.rowId));
@@ -119,7 +130,8 @@ export function itemArmorClass(
     if (mode !== "base") continue;
     const dexCap = modifier.effect.dexCap === MEDIUM_DEXTERITY && mediumRows.has(modifier.rowId)
       ? Math.max(MEDIUM_DEXTERITY, mediumDexterity) : modifier.effect.dexCap;
-    const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity)) + bonusOf(modifier.rowId);
+    const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity))
+      + (armorRows.has(modifier.rowId) ? bonusOf(modifier.rowId) : 0);
     if (total <= base) continue;
     worn = modifier;
     base = total;
@@ -137,8 +149,10 @@ export function itemArmorClass(
   let other = 0;
   for (const modifier of armor) {
     const { rowId, effect } = modifier;
-    if (armorRows.has(rowId)) {
-      if (effect.mode === "base" ? modifier !== worn : rowId !== worn?.rowId) modifier.overruled = true;
+    if (effect.mode === "base") {
+      if (modifier !== worn) modifier.overruled = true;
+    } else if (armorRows.has(rowId)) {
+      if (rowId !== worn?.rowId) modifier.overruled = true;
     } else if (shieldRows.has(rowId)) {
       if (rowId !== held) modifier.overruled = true;
     } else other += effect.value;

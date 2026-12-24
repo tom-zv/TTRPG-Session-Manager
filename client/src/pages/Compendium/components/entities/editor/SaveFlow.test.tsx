@@ -854,10 +854,10 @@ describe("Step 06 corrections", () => {
 });
 
 describe("Step 15 corrections", () => {
-  test("10-R8: a character's stat-block save leaves out the AC, saves, skills and passive Perception it did not change", async () => {
+  test("10-R8: a character's stat-block save leaves out the maximum HP, AC, saves, skills and passive Perception it did not change", async () => {
     const user = userEvent.setup();
     const bram = template(17, "Bram", {
-      role: "pc", ac: 15, passivePerception: 12, saves: { dex: "+4" }, skills: { perception: "+2" },
+      role: "pc", hp: 54, ac: 15, passivePerception: 12, saves: { dex: "+4" }, skills: { perception: "+2" },
     });
     const requests = serveCatalog([bram]);
     render(`/compendium?entity=${bram.templateId}&edit=1`);
@@ -867,18 +867,22 @@ describe("Step 15 corrections", () => {
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.puts).toHaveLength(1));
     expect(requests.puts[0].body.data).toMatchObject({ name: "Bram Ashby" });
-    for (const key of ["ac", "saves", "skills", "passivePerception"]) expect(requests.puts[0].body.data).not.toHaveProperty(key);
+    for (const key of ["hp", "ac", "saves", "skills", "passivePerception"]) expect(requests.puts[0].body.data).not.toHaveProperty(key);
   });
 
-  test("10-R8: a changed Armor Class still goes out for a character, and a creature's save keeps sending its values", async () => {
+  test("10-R8: a changed maximum HP or Armor Class still goes out for a character, and a creature's save keeps sending its values", async () => {
     const user = userEvent.setup();
-    const bram = template(17, "Bram", { role: "pc", ac: 15 });
+    const bram = template(17, "Bram", { role: "pc", hp: 54, ac: 15 });
     const requests = serveCatalog([bram, goblin]);
     render(`/compendium?entity=${bram.templateId}&edit=1`);
     await screen.findByRole("toolbar", { name: "Editing" }, { timeout: 3000 });
     await setAc(user, 15, 16);
+    await user.click(details().getByRole("button", { name: "Edit Template HP, 54" }));
+    const popover = within(await screen.findByRole("dialog", { name: /Edit Template HP/ }));
+    await replaceText(user, popover.getByRole("textbox", { name: "Hit points" }), "50");
+    await user.click(popover.getByRole("button", { name: "Done" }));
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.puts).toHaveLength(1));
-    expect(requests.puts[0].body.data).toMatchObject({ ac: 16 });
+    expect(requests.puts[0].body.data).toMatchObject({ hp: 50, ac: 16 });
   });
 });

@@ -1,6 +1,7 @@
 import {
   ITEM_LIMITS,
   OPTIONAL_ITEM_ATTUNEMENT,
+  type ItemArmorCondition,
   type ItemDetails,
   type ItemEffect,
   type ItemEffectRequirement,
@@ -113,16 +114,23 @@ export const fixedSpellRolls = ({ saveDc, attackBonus }: { saveDc?: number; atta
   ...(saveDc !== undefined ? [`save DC ${saveDc}`] : []),
 ];
 
+const ARMOR_CONDITION_TEXT: Record<ItemArmorCondition, string> = {
+  noArmor: "without armor",
+  noArmorOrShield: "without armor or a shield",
+};
+
 /**
  * An effect in the sheet's words: "+1 to Armor Class", "Armor Class 13 + Dex (max 2)", "Resistance to
  * fire", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
  */
 export function describeEffect(effect: ItemEffect): string {
   switch (effect.kind) {
-    case "armorClass":
-      if (effect.mode === "bonus") return `${signed(effect.value)} to Armor Class`;
-      if (effect.dexCap === 0) return `Armor Class ${effect.value}`;
-      return `Armor Class ${effect.value} + Dex${effect.dexCap === undefined ? "" : ` (max ${effect.dexCap})`}`;
+    case "armorClass": {
+      const when = effect.when ? ` ${ARMOR_CONDITION_TEXT[effect.when]}` : "";
+      if (effect.mode === "bonus") return `${signed(effect.value)} to Armor Class${when}`;
+      if (effect.dexCap === 0) return `Armor Class ${effect.value}${when}`;
+      return `Armor Class ${effect.value} + Dex${effect.dexCap === undefined ? "" : ` (max ${effect.dexCap})`}${when}`;
+    }
     case "attack": {
       const { attackBonus: attack, damageBonus: damage } = effect;
       if (attack !== undefined && attack === damage) return `${signed(attack)} to attack and damage rolls`;

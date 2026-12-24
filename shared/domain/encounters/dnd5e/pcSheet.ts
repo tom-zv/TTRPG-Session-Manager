@@ -9,7 +9,7 @@ import type {
   PcSpeedBonus, PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights } from "./pcSpellGrants.js";
+import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights, pcWithSpellPoolNames } from "./pcSpellGrants.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
@@ -22,7 +22,7 @@ import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
-  pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
+  pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
 } from "./pcVitals.js";
 import {
@@ -378,7 +378,7 @@ export function calculatePcSheet(
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
   for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
-  const bonus = pcHitPointBonus(build, build.classes, effects);
+  const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con);
   const jack = pcJackOfAllTrades(build, effects);
   const attuned = items.filter(item => item.copy?.attuned).length;
   const bonusesFor = (targets: readonly string[]) => pcNumberBonus(effects.bonuses ?? [], targets, { modifiers, proficiency, attuned });
@@ -453,7 +453,7 @@ export function calculatePcSheet(
   });
   const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
   const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
-  const slotted = pcWithFeatSpellSlots(pools, build, effects.featSpellSlots ?? [], level);
+  const slotted = pcWithFeatSpellSlots(pcWithSpellPoolNames(pools, build), build, effects.featSpellSlots ?? [], level);
   const poolViews = [...slotted, ...itemSpellPools(itemSpells)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
@@ -587,11 +587,11 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
       const held = pcHeldPoolRule(mark, choices);
       if (held) (effects.poolRules ??= []).push(held);
     }
-    else if (effect === "featSpellSlot") {
+    else if (effect === "featSpellSlot" || effect === "slotPool") {
       const slot = pcHeldFeatSpellSlot(mark, origin);
       if (slot) (effects.featSpellSlots ??= []).push(slot);
     }
-    else if (effect === "spellUse") {
+    else if (effect === "spellUse" || effect === "usePool") {
       const use = pcHeldSpellUse(mark, origin);
       if (use) (effects.spellUses ??= []).push(use);
     }
@@ -657,6 +657,20 @@ const TYPED_DWARF_LINEAGE = /^(?:(?:hill|mountain) )?dwarf$|^duergar$/i;
 const STEADY_BOOTS = "Boots of Striding and Springing";
 
 /**
+ * "The arcane armor lacks this requirement for you" (TCE p15, EFA p15): the Armorer's Arcane Armor, held as a feature of an
+ * Artificer of level 3 or more. Worn armor counts as the Arcane Armor, as for the Armorer's other benefits. Read by name and
+ * book, so a sheet that took it before this rule needs no Update; a typed one names no book.
+ */
+function wearsArcaneArmor(build: PcBuild): boolean {
+  const named = (origin: { name: string; book?: string } | undefined, name: string) => origin?.name.trim().toLowerCase() === name
+    && (origin.book === undefined || origin.book === "TCE" || origin.book === "EFA");
+  const armorers = build.classes.filter(entry => entry.level >= 3 && entry.origin.name.trim().toLowerCase() === "artificer" && named(entry.subclass, "armorer"));
+  return armorers.length > 0 && build.features.some(({ name, source, classId }) =>
+    (named(source, "arcane armor") || (source.catalogId === undefined && named({ ...source, name }, "arcane armor")))
+    && (classId === undefined || armorers.some(entry => entry.id === classId)));
+}
+
+/**
  * Whether worn armor asks for more Strength than the character has. A species saved before this rule keeps its exemption
  * by its own name and book; a typed dwarf that names no book keeps its speed too.
  */
@@ -665,6 +679,7 @@ function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInven
   const { species } = build;
   if (species ? (/\bdwarf\b/i.test(species.name) && STEADY_DWARF_BOOKS.includes(species.book)) || isSteadyDuergar(species.name, species.book)
     : TYPED_DWARF_LINEAGE.test(build.lineage?.trim() ?? "")) return false;
+  if (wearsArcaneArmor(build)) return false;
   return !modifiers.some(({ item, effect }) => effect.kind === "speed" && item === STEADY_BOOTS);
 }
 
@@ -836,7 +851,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
     issue("customNotes", "Each decision has at most one note.");
   }
-  if (build.hpCredit !== undefined && !isPcInteger(build.hpCredit)) issue("hpCredit", "Invalid maximum HP credit.");
+  if (build.hpCredit !== undefined && !isPcInteger(build.hpCredit, -PC_LIMITS.amount)) issue("hpCredit", "Invalid maximum HP credit.");
   if (build.sizeOverride != null && !PLAYER_CHARACTER_SIZES.includes(build.sizeOverride)) issue("sizeOverride", "Invalid size.");
   if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit, 0, PC_LIMITS.combatBonus)) issue("attunementLimit", "Invalid attunement limit.");
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {

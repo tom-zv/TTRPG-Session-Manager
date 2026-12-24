@@ -296,6 +296,13 @@ export function pcHeldFeatSources(option: PcCatalogOptionDetail, build: PcBuild)
     && category === "feat" && (!linked || linked.has(catalogId)) ? [catalogId] : []))];
 }
 
+/** The held feats that cast with the ability of one of these options, whose details are read. */
+export const pcAbilityFollowers = (ids: ReadonlySet<number>, build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcFeature[] =>
+  build.features.filter(({ source }) => {
+    const option = source.catalogId === undefined ? undefined : options.get(source.catalogId);
+    return option !== undefined && followsInitiate(option) && pcHeldFeatSources(option, build).some(id => ids.has(id));
+  });
+
 /** The held feats such a feat follows, each with its selected packages and the ability it casts with. */
 function pcFollowedFeats(option: PcCatalogOptionDetail, { build, options }: PcAcquireContext) {
   if (!followsInitiate(option)) return [];
@@ -353,12 +360,15 @@ export function pcSlotFeats(option: PcCatalogOptionDetail, { build, options }: P
   });
 }
 
+/** Whether a class of the character has Spellcasting or Pact Magic: a list a feat's table can join. */
+export const pcCastsSpells = ({ classes }: Pick<PcBuild, "classes">) => classes.some(entry => classCasting(entry).maxSpellLevel >= 0);
+
 /**
  * The spells those feats add to a class spell list, which the option keeps always prepared, whatever the character's
  * slots reach. Only a character with Spellcasting or Pact Magic has a list to add them to.
  */
 export function pcSlotFeatSpells(option: PcCatalogOptionDetail, context: PcAcquireContext) {
-  if (!context.build.classes.some(entry => classCasting(entry).maxSpellLevel >= 0)) return [];
+  if (!pcCastsSpells(context.build)) return [];
   return pcSlotFeats(option, context).flatMap(feat => (feat.metadata.spellSuggestions ?? []).filter(spell => spell.mode === "expanded")
     .map(({ name, source }) => ({
       spell: { name, source, mode: "prepared" as const },

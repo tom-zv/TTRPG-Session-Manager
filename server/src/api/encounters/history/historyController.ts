@@ -20,14 +20,15 @@ function uuid(value: unknown): string {
 
 async function getHistory(req: Request, res: Response, next: NextFunction) {
   try {
-    const { limit, runId, beforeVersion, undone } = req.query;
+    const { limit, runId, beforeVersion, undone, mine } = req.query;
     const size = limit === undefined ? 30 : parseId(limit, "page size");
     if (size > 100) throw new ValidationError("Page size exceeds 100");
     const cursor = runId === undefined && beforeVersion === undefined ? undefined : {
       runId: uuid(runId), beforeVersion: parseId(beforeVersion, "history version"),
     };
     if (undone !== undefined && undone !== "hide" && undone !== "show") throw new ValidationError("Invalid undone filter");
-    res.json(await historyService.getHistory(scope(req), size, cursor, undone));
+    if (mine !== undefined && mine !== "0" && mine !== "1") throw new ValidationError("Invalid submitter filter");
+    res.json(await historyService.getHistory(scope(req), size, cursor, undone, mine === undefined ? undefined : mine === "1"));
   } catch (error) { next(error); }
 }
 

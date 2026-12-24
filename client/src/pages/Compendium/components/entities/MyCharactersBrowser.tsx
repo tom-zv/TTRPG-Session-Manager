@@ -17,7 +17,7 @@ import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { leaveThrough, useFollowedEntityLink } from "../../hooks/useCompendiumUrl.js";
+import { useFollowedEntityLink } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import type { SelectVia } from "../browser/BrowserList.js";
@@ -26,7 +26,7 @@ import { ActionMenu } from "../ActionMenu/ActionMenu.js";
 import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
 import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
 import { useReportKeptDraft } from "../pcSheet/host/keptDraft.js";
-import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
+import { PcSheetHost, PcSheetUnavailable, type PcSheetBrowserNavigation, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
 import { sortEntities } from "./entityFilters.js";
 import browserStyles from "../browser/Browser.module.css";
@@ -38,7 +38,7 @@ type MyCharactersBrowserProps = {
   /** The selected campaign. The Compendium keys this browser by it, so a switch starts fresh. */
   campaignId: number;
   isActive: boolean;
-  sheetNavigation: PcSheetNavigation;
+  sheetNavigation: PcSheetBrowserNavigation;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 };
@@ -83,7 +83,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
   const closeBuild = useCallback(() => setBuildId(undefined), []);
   useReportKeptDraft(details.unsaved, closeBuild, sheetNavigation.onDraftKept);
-  const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
+  const mayLeaveBuild = sheetNavigation.mayLeave;
   // The pane beside the column, on desktop only: its narrow dialog starts below the mobile width.
   const detailState = useBrowserDetail();
 
@@ -170,7 +170,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const notYours = selectedId !== null && !eligibleSelected && main !== null && (
     <div className={styles.notYours}>
       <p className={browserStyles.status}>This character is not one of yours in this campaign.</p>
-      <Button onClick={() => choose(main.templateId)}>Show {main.name}</Button>
+      <Button onClick={() => selectCharacter(main.templateId, "keyboard")}>Show {main.name}</Button>
     </div>
   );
   const createForm = (

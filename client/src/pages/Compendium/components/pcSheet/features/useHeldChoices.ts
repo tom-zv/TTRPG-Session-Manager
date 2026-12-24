@@ -124,7 +124,7 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       // A pick that is a feature of its own brings that feature's requests along, and so does one that follows this answer.
       // A casting ability answered alone adds nothing, but its spell source takes it from the request. A pick of a copy
       // held from before adds nothing either: the request links it.
-      const casts = (request: PcAcquireRequest, at: number) => preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.reached
+      const casts = (request: PcAcquireRequest, at: number) => preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.option.choices
         .some(choice => isCastingAbilityChoice(choice) && request.selections?.some(answer => answer.key === choice.key));
       const adopts = (request: PcAcquireRequest, at: number) => {
         const owner = preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.option;

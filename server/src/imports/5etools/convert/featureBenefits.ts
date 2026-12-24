@@ -17,7 +17,7 @@ export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label
 
 /** Where a pick takes its values: a list of the option's edition, any skill, or a printed list. */
 export type PickPool =
-  | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyWeapon" | "anyLanguage" | "anySkill"
+  | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyHandbookTool" | "anyWeapon" | "anyLanguage" | "anySkill"
   | { weapons: readonly string[] } | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] } | { resistances: readonly string[] };
 
 export interface FeaturePick {
@@ -247,7 +247,7 @@ const WHISPERS: FeatureBenefit = { picks: [{
 }] };
 /** Trance of the later books (AAG, MPMM): training from the Player's Handbook lists of 2014 that lasts until the next long rest. */
 const LONG_REST = "can change after a Long Rest";
-const PHB_WEAPON_OR_TOOL = { from: ["anyWeapon", "anyTool"], edition: "2014" } as const;
+const PHB_WEAPON_OR_TOOL = { from: ["anyWeapon", "anyHandbookTool"], edition: "2014" } as const;
 const trance = (count?: number): FeaturePick => ({
   ...PHB_WEAPON_OR_TOOL, key: "trance-1", ...(count ? { count, untrained: true } : {}),
   label: count ? `Trance: choose ${count} weapons or tools you lack (${LONG_REST})` : `Trance: choose a weapon or tool (${LONG_REST})`,
@@ -765,6 +765,8 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "species:reborn|vrgr": { saved: [ANCESTRAL_LEGACY] },
   "species:simic hybrid|ggr": SIMIC,
   "species:kender|dsotdq": { saveAbility: saveAbility("Taunt", ...MENTAL) },
+  // "Two tool proficiencies of your choice, selected from the Player's Handbook" (AAG p9), under the key its field asks.
+  "species:autognome|aag": { picks: [{ ...pick("tool-1-any", "Choose tool proficiencies", ["anyHandbookTool"], 2), edition: "2014" }] },
   "species:eladrin|mpmm": { saved: [SEASON], picks: [trance(2)], saveAbility: saveAbility("Fey Step", ...MENTAL) },
   "lineage:eladrin|elf|phb|mtf": { saved: [SEASON] },
   "species:sea elf|mpmm": { picks: [trance(2)] },

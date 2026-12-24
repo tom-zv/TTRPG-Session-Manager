@@ -3,7 +3,7 @@ import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { usePcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionPreview } from "../OptionLibrary.js";
 import { fitsFamilyChoice, TAKEN_WORDS, type FamilyChoice } from "./fits.js";
-import { linkedOptions, type Pick } from "./draft.js";
+import { copyNames, linkedOptions, type Pick } from "./draft.js";
 import { ToggleChips } from "./ChipChooser.js";
 import { PickList, type PickRow } from "./PickList.js";
 import { Button } from "src/components/Button/Button.js";
@@ -33,6 +33,8 @@ type OptionChooserProps = {
   firstGroup?: string;
   /** Options not offered, by ID (what the choice's owner grants outright); a pick already held stays. */
   exclude?: ReadonlySet<number>;
+  /** What each held copy of a repeatable option is for (its cantrip, its item), by pick key. */
+  targets?: ReadonlyMap<string, string>;
 };
 
 function useHeldOptions(eligibility: PcEligibilityDraft | undefined, picks: Pick[]) {
@@ -42,13 +44,25 @@ function useHeldOptions(eligibility: PcEligibilityDraft | undefined, picks: Pick
     { enabled: !!eligibility && ids.length > 0 });
 }
 
+/**
+ * `load`'s data, or while it is read again the data last shown for the same `place`. A read holds nothing back until it is
+ * fresh, so without this each pick would take the rows away and bring them back, and the focus with them.
+ */
+function useShown<T>(place: string, load: { status: string; data?: T } | undefined): T | undefined {
+  const data = load?.data;
+  const signature = data === undefined ? undefined : `${place}${JSON.stringify(data)}`;
+  const [kept, setKept] = useState<{ place: string; signature: string; data: T }>();
+  if (data !== undefined && signature !== undefined && kept?.signature !== signature) setKept({ place, signature, data });
+  return data ?? (load?.status === "loading" && kept?.place === place ? kept.data : undefined);
+}
+
 /** A held pick stays visible even when search is cleared or the decision panel is closed. */
 export function PendingOptionTag({ eligibility, picks }: { eligibility: PcEligibilityDraft; picks: Pick[] }) {
   const held = useHeldOptions(eligibility, picks);
   return held?.data?.unmetIds.length ? <span> · {UNMET}</span> : null;
 }
 
-export function OptionChooser({ definition, eligibility, picks, onChange, disabled = false, firstGroup, exclude }: OptionChooserProps) {
+export function OptionChooser({ definition, eligibility, picks, onChange, disabled = false, firstGroup, exclude, targets }: OptionChooserProps) {
   const catalog = usePcCatalogAdapter();
   const explicit = "options" in definition;
   const families = explicit ? [] : definition.filter.families;
@@ -82,9 +96,14 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
     family: families.length === 1 ? families[0] : undefined, source: sources.length === 1 ? sources[0] : undefined,
   }) : undefined;
   const page = eligible ?? library;
+  // What the player reads in place of a page being read again: the same question, search and page.
+  const place = JSON.stringify([catalog?.campaignId, definition.key, search, [...family], [...source], offset]);
+  const assigned = useShown(place, eligible);
+  const shown = useShown(place, library) ?? assigned;
+  const heldShown = useShown(definition.key, held);
   if (!catalog || !page) return <p className={styles.muted}>Option lookup is not available here. Record the pick as a custom feature.</p>;
-  const total = page.data?.total ?? 0;
-  const matches = (page.data?.rows ?? []).filter(row => {
+  const total = shown?.total ?? 0;
+  const matches = (shown?.rows ?? []).filter(row => {
     if (explicit) return definition.options.some(option => !option.hidden && option.id === row.id);
     if (!fitsFamilyChoice(definition, row)) return false;
     return eligible || (!row.placement?.hidden && !exclude?.has(row.id)
@@ -97,9 +116,10 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
     const id = pick.catalogId;
     const match = matches.find(row => row.id === id);
     // A held pick from another printing of a listed name says its book, so the two can be told apart.
-    const shown = match ?? (matches.some(row => row.name === pick.label) ? held?.data?.rows.find(row => row.id === id) : undefined);
-    const unmet = id !== undefined && !!(eligible?.data?.unmetIds.includes(id) || held?.data?.unmetIds.includes(id));
-    const taken = id !== undefined && !!(eligible?.data?.takenIds?.includes(id) || held?.data?.takenIds?.includes(id));
+    const shown = match ?? (matches.some(row => row.name === pick.label) ? heldShown?.rows.find(row => row.id === id) : undefined);
+    const unmet = id !== undefined && !!(assigned?.unmetIds.includes(id) || heldShown?.unmetIds.includes(id));
+    const taken = id !== undefined && !!(assigned?.takenIds?.includes(id) || heldShown?.takenIds?.includes(id));
+    const repeatable = id !== undefined && !!(assigned?.repeatableIds?.includes(id) || heldShown?.repeatableIds?.includes(id));
     const group = id === undefined || !match ? "Chosen" : grouped.get(id) ?? "Other";
     return {
       pick,
@@ -107,6 +127,7 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
       group: group === "Chosen" || group === "Other" ? group : familyName(group),
       groupOrder: group === "Chosen" ? "" : group === leading ? " " : familyName(group),
       facts: shown || taken || unmet ? <>{shown && <span>{shown.source}</span>}{taken && <span>{TAKEN_WORDS}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
+      repeatable,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} unmet={unmet} />,
     };
   });
@@ -126,6 +147,7 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
         picks={picks}
         onChange={onChange}
         rows={rows}
+        names={copyNames(picks, targets)}
         toolbar={toolbar || undefined}
         filter={q}
         onFilter={setQ}
@@ -139,7 +161,7 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
           </nav>
         ) || undefined}
       />
-      {eligible?.data?.unmetHidden && <p className={styles.muted}>Some options need prerequisites this character does not meet. Search by name to find them.</p>}
+      {assigned?.unmetHidden && <p className={styles.muted}>Some options need prerequisites this character does not meet. Search by name to find them.</p>}
     </>
   );
 }

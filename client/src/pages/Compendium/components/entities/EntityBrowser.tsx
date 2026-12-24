@@ -32,7 +32,7 @@ import { EntityList } from "./EntityList.js";
 import { EntitySheet } from "./EntitySheet.js";
 import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
 import { useReportKeptDraft } from "../pcSheet/host/keptDraft.js";
-import { PcSheetHost, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
+import { PcSheetHost, type PcSheetBrowserNavigation, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import {
   EntityEditor,
   type EntityEditorHandle,
@@ -50,7 +50,7 @@ import { createDefaultEntity, duplicateEntity, type EntityDraft } from "./editor
 import { InventorySection } from "./InventorySection.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { leaveThrough, type EditLocation } from "../../hooks/useCompendiumUrl.js";
+import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { hasInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import {
@@ -69,7 +69,7 @@ import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 type EntityBrowserProps = {
   /** The signed-in GM; viewer-scoped caches such as inventories are keyed by them. */
   viewer: ItemViewer;
-  sheetNavigation: PcSheetNavigation;
+  sheetNavigation: PcSheetBrowserNavigation;
   /** The campaign selected in the shell; its party's PCs carry a Party badge. */
   partyCampaignId: number | null;
   /** The page and tab stay mounted while hidden; load the index the first time this is shown. */
@@ -158,7 +158,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
   const closeBuild = useCallback(() => setBuilding(undefined), []);
   useReportKeptDraft(details.unsaved, closeBuild, sheetNavigation.onDraftKept);
-  const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
+  const mayLeaveBuild = sheetNavigation.mayLeave;
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();
   const campaignName = (id: number) => campaignList.find(item => item.id === id)?.name ?? `campaign ${id}`;
@@ -330,7 +330,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const unsavedBar = keptSlot && (
     <UnsavedBar
       name={parkedSlot ? `${draftName(keptSlot)} (${parkedSlot.campaignName})` : draftName(keptSlot)}
-      onResume={parkedSlot ? undefined : () => onEdit(keptSlot.edit)}
+      onResume={parkedSlot ? undefined : () => mayLeaveBuild(() => {
+        setBuilding(undefined);
+        onEdit(keptSlot.edit);
+      })}
       onDiscard={slots.discard}
     />
   );

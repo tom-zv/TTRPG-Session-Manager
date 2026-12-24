@@ -58,7 +58,6 @@ option	optionalFeature:banishing arrow|xge	unsupported: Unresolved resource "Arc
 option	optionalFeature:banishing shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:beguiling arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:beguiling shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:book of ancient secrets|phb	unsupported: Unsupported spell payment: ritual.
 option	optionalFeature:bursting arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:bursting shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:enfeebling arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
@@ -85,8 +84,6 @@ option	species:tortle|ttp	unsupported: Text uses "@note"; its readable label was
 option	subclass:demon hunter|demon hunter|wow|wow	unsupported: Unsupported spell payment: resource.
 option	subclass:sun soul|monk|phb|xge	unsupported: Unsupported spell payment: resource.
 option	subclass:sun soul|monk|xphb|xge	unsupported: Unsupported spell payment: resource.
-option	subclass:totem warrior|barbarian|phb|phb	unsupported: Unsupported spell payment: ritual.
-option	subclass:totem warrior|barbarian|xphb|phb	unsupported: Unsupported spell payment: ritual.
 option	subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce	unsupported: Variable or unsupported cost for "Sorcery Point" stays manual.
 option	subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb	unsupported: Variable or unsupported cost for "Sorcery Point" stays manual.

@@ -27,11 +27,8 @@ import type { Board } from "../Shared/Effects/useEffectPicker.js";
 import { draftTitle } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
-import { Pending } from "./Console/Pending.js";
-import { SaveGrid } from "./Console/SaveGrid.js";
-import { Activity, type Review } from "./Console/Activity.js";
-import { ReversalPanel } from "./Console/ReversalPanel.js";
-import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
+import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
+import { hasPlayerActivity, usePlayerActivityState } from "./Console/PlayerActivity.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { CauseDialog } from "../Shared/Effects/CauseDialog.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
@@ -59,11 +56,9 @@ function ReconnectLine({ controller }: ViewProps) {
 function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: HTMLElement | null; sheetOpen?: boolean }) {
   const {
     encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef,
-    canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, saves, nextEntityName,
+    canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, nextEntityName,
     reconnecting,
   } = controller;
-  // One that this turn's end will ask for is told, never counted.
-  const [check] = saves.stored.length ? saves.stored : saves.rows;
 
   return (
     <header className={styles.strip}>
@@ -73,6 +68,7 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
             || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
         </h1>
         <HeaderArt />
+        <SavesButton controller={controller} />
         {isRunning && encounter && !controller.unavailable && <span className={styles.round}>Round <b>{encounter.currentRound}</b></span>}
       </div>
       {/* An open sheet carries the line itself, so End Turn beside its profile does not move. */}
@@ -90,12 +86,7 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
             retry={retryTurn}
             canMutate={false}
           />
-          {check ? (
-            <details className={styles.pending}>
-              <summary>{saves.stored.length ? `${saves.stored.length} pending` : "At turn end"} · {check.prompt.save.ability.toUpperCase()} DC {check.prompt.save.dc ?? "manual"}</summary>
-              <Pending controller={controller} />
-            </details>
-          ) : <TurnReminders controller={controller} />}
+          <TurnReminders controller={controller} />
         </>
       )}
     </header>
@@ -164,6 +155,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
         readOnly={hideHpActions}
         watching={controller.observer}
         actionSource={actionSource}
+        boardActive={sheetRoute.boardActive}
         {...selection}
         bottomAdornment={
           <GraveSection
@@ -365,28 +357,15 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
   // It counts the characters the player controls, not the sheets they may open, and a lone Grave sheet says so.
   const target = !panel ? quickSheet.openable.find(pc => pc.instanceId === quickSheet.defaultInstanceId) : undefined;
   const destination = target && (controller.sourceCombatants.length > 1 || target.inGrave) ? target : undefined;
-  const [activity, setActivity] = useState(false);
-  const showActivity = !encounterEnded && !controller.unavailable && !controller.isBootstrapping && !controller.hasDataError &&
-    (controller.phase === "ended" || (controller.isRunning && !isHistory));
-  if (activity && (!showActivity || !sheetRoute.boardActive)) setActivity(false);
-  // A send without an answer sends the player to Activity, where it shows whether it applied.
-  const [askedActivity, setAskedActivity] = useState(controller.activityRequest);
-  if (askedActivity !== controller.activityRequest) {
-    setAskedActivity(controller.activityRequest);
-    if (showActivity && sheetRoute.boardActive) setActivity(true);
-  }
-  const review = controller.handleNextTurn.review ?? controller.saves.review;
-  const reviewing = useRef(false);
+  const activity = usePlayerActivityState();
+  const showActivity = hasPlayerActivity(controller);
   useEffect(() => {
-    // Control and sheet loss can arrive separately. Let Dialog and the route
-    // return focus first, then cover a launcher that disappeared with its grant.
-    const closed = (sheetWasOpen.current && !panel) || (reviewing.current && !review);
-    if (closed && sheetRoute.boardActive) {
+    // Let the route return focus first, then cover a launcher that disappeared with its grant.
+    if (sheetWasOpen.current && !panel && sheetRoute.boardActive) {
       window.requestAnimationFrame(() => {
         if (document.activeElement === document.body) controller.headingRef.current?.focus();
       });
     }
-    reviewing.current = !!review;
     sheetWasOpen.current = !!panel;
   });
 
@@ -406,12 +385,11 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
       <div className={styles.workspace}>
         <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
         <BoardHoldNotice />
-        {review && <SaveGrid {...review} />}
-        {activity && showActivity && currentUser && <MobileActivity controller={controller}
-          userId={currentUser.id} close={() => setActivity(false)} />}
+        <PlayerSaves controller={controller} board={effectBoard} />
         {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert">{commandError}</p>}
         {controller.retiredNote && !controller.reconnecting && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}
+        {controller.saves.note && <p role="status" className={styles.retiredNote}>{controller.saves.note}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
         {canViewStats && (
           <div className={styles.summary}>
@@ -420,13 +398,15 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
           </div>
         )}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
-        <PlayerActionNotice visible={visibleEntities} hpDisplayFor={controller.hpDisplayForEntity} scope={controller.boardScope} />
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
           <MobileBoard controller={controller} board={effectBoard} />
         </div>
         {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen}
           onEndSlot={setEndSlot} onAccessLost={sheetLoss.refused} />}
         <SheetLossNotice loss={sheetLoss.loss} reading={!!panel} onDismiss={() => { sheetLoss.dismiss(); controller.headingRef.current?.focus(); }} />
+        <div className={styles.noticeAnchor}>
+          <PlayerActionNotice visible={visibleEntities} hpDisplayFor={controller.hpDisplayForEntity} scope={controller.boardScope} />
+        </div>
         {(showActivity || controller.controlsHeld || quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
             <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}><FiList aria-hidden="true" />Board</button>
@@ -447,7 +427,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
                 <b className={styles.sheetName}>{nameOf(destination)}{destination.inGrave ? " · Grave" : ""}</b>
               </> : <><FiBookOpen aria-hidden="true" />My Sheet</>}
             </button>}
-            {(showActivity || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld} onClick={() => setActivity(true)}><FiActivity aria-hidden="true" />Activity</button>}
+            {(showActivity || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld} onClick={activity?.show}><FiActivity aria-hidden="true" />Activity</button>}
             <PlayerPreferences controller={controller} />
           </nav>
         )}
@@ -458,27 +438,4 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
      </PlayerActionNoticeProvider>
     </EncounterCampaignId.Provider>
   );
-}
-
-function MobileActivity({ controller, userId, close }: ViewProps & { userId: number; close: () => void }) {
-  const { encounterId, campaignId, encounter, actions, isWritable, isRunning } = controller;
-  const version = encounter?.version;
-  const history = useHistory({ userId, campaignId, encounterId }, true, version);
-  const { first, busy, refreshing, failed, hasOlder, loadOlder, retry, refresh } = history;
-  const [review, setReview] = useState<Review>();
-  const entries = refreshing ? undefined : history.entries;
-  const watching = controller.observer;
-  if (review && watching) setReview(undefined);
-  const writable = isWritable && !controller.observer && isRunning && first?.phase === "running" && first.version === version;
-  return <Dialog isOpen title="Activity" className={styles.drawer} onClose={close}>
-    {failed ? <p>Activity unavailable. <Button onClick={retry}>Retry</Button></p>
-      : !entries ? <p role="status">Loading activity…</p> : <>
-        <Activity entries={entries} busy={busy} review={writable ? setReview : undefined} />
-        {hasOlder && <Button disabled={busy} onClick={loadOlder}>Load older</Button>}
-      </>}
-    {review && actions && version !== undefined && <ReversalPanel review={review}
-      entries={writable && entries ? entries : []} encounterId={encounterId} runId={first?.runId ?? null}
-      version={version} busy={busy} refresh={refresh} confirm={preview => actions.history.confirm(preview)}
-      unanswered={controller.lastSendUnconfirmed} close={() => setReview(undefined)} />}
-  </Dialog>;
 }

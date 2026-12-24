@@ -1,4 +1,5 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
+import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeInput, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
@@ -8,12 +9,12 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcBuildOrigin, pcCatalogOrigin, pcWithOriginAnswers, type PcAcquireContext } from "./pcAcquire/origins.js";
-import { pcUnownedLines } from "./pcAcquire/marks.js";
+import { pcPriorRanks, pcUnownedLines } from "./pcAcquire/marks.js";
 import { pcReconcileTraits } from "./pcAcquire/traits.js";
 import { pcTrainingClaims, resolveAcquirePlan } from "./pcAcquire/plan.js";
 import { applyAcquireLines } from "./pcAcquire/apply.js";
 import {
-  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, pcConstitutionHitPoints, pcSpeciesThroughLevel, resolveChangePlan,
+  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks, resolveChangePlan,
 } from "./pcChangePlan.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcTrainingKey } from "./pcTraining.js";
@@ -866,7 +867,9 @@ describe("Expertise when changing a background", () => {
     { to: acolyte, owner: "class", rank: "expertise", removes: [] },
     { to: envoy, owner: "class", rank: "expertise", removes: [] },
     { to: scribe, owner: "class", rank: "none", removes: ["Insight Expertise", "Insight"] },
-    { to: acolyte, owner: "background", rank: "proficient", removes: ["Insight Expertise"] },
+    // The one held already keeps its answer (C14-3-R14).
+    { to: acolyte, owner: "background", rank: "expertise", removes: [] },
+    { to: envoy, owner: "background", rank: "proficient", removes: ["Insight Expertise"] },
   ])("taking $to.name with a $owner claim previews and saves Insight at $rank", ({ to, owner, rank, removes }) => {
     const origin = { ...pcBuildOrigin(guard), choices: owner === "class" ? [claim] : [] };
     const build = withClasses([{ id: RG, level: 1, origin, hitDie: 12 }], {
@@ -879,7 +882,7 @@ describe("Expertise when changing a background", () => {
     const saved = acquire(to, applyPlan(state, result), {}, catalog);
     expect(saved.build.skills.insight?.rank).toBe(rank);
     expect(saved.build.classes[0].origin.choices).toEqual(origin.choices);
-    expect(saved.build.background?.choices).toEqual([]);
+    expect(saved.build.background?.choices).toEqual(to === acolyte && owner === "background" ? [claim] : []);
     expect(result.build.skills.insight?.rank).toBe(rank);
     expect(labels(result.removes, "training")).toEqual(removes);
   });
@@ -1720,6 +1723,47 @@ describe("training an owner dropped outside a change plan (02-R5)", () => {
     expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(["expertise.skill:arcana"]), ranks)).toBe(expert);
   });
 
+  test("a change plan and a direct removal of the same owner leave the same training, whatever else gives it (property)", () => {
+    const proficiencies = [
+      { kind: "skill", value: "insight", label: "Insight" }, { kind: "skill", value: "insight", label: "Insight", rank: "expertise" },
+      { kind: "save", value: "wis", label: "Wisdom" }, { kind: "tool", value: "lute", label: "Lute" }, { kind: "tool", value: "lute", label: "Lute", rank: "expertise" },
+    ] as const;
+    const owner = fc.record({ gives: fc.subarray([...proficiencies]), claims: fc.subarray(["claim.skill:insight", "claim.expertise.skill:insight", "claim.save:wis"]) });
+    const rank = fc.constantFrom("none", "half", "proficient", "expertise");
+    fc.assert(fc.property(
+      fc.record({
+        leaves: owner, stays: owner, baselines: fc.subarray(["rank.skill:insight=half", "rank.save:wis=half"]), upgraded: fc.boolean(),
+        insight: rank, wis: rank, tools: fc.constantFrom<string[]>([], ["Lute"]), toolExpertise: fc.boolean(),
+      }),
+      ({ leaves, stays, baselines, upgraded, insight, wis, tools, toolExpertise }) => {
+        const sage = option(780, "background", "Sage", { metadata: { proficiencies: [...leaves.gives] } });
+        const keen = option(781, "feat", "Keen Mind", {
+          metadata: { proficiencies: [...stays.gives] },
+          choices: [{ kind: "skill", key: "lore", label: "Lore", count: 1, upgrade: true, values: [{ value: "insight", label: "Insight" }] }],
+        });
+        const options = new Map([sage, keen].map(entry => [entry.id, entry]));
+        const held = build({
+          background: { ...pcBuildOrigin(sage), applied: [...leaves.claims, ...baselines] },
+          features: [{
+            id: "keen" as PcFeatureId, name: "Keen Mind", category: "feat", paragraphs: [], source: { ...pcCatalogOrigin(keen), applied: stays.claims },
+            choices: upgraded ? [{ key: "lore", rank: "expertise", selections: [{ key: "insight", label: "Insight" }] }] : [],
+          }],
+          skills: { insight: { rank: insight } }, saves: { wis: { rank: wis } }, training: { armor: [], weapons: [], tools, languages: [] },
+          ...(toolExpertise && tools.length > 0 ? { toolExpertise: tools } : {}),
+        });
+        // As a save settles an owner it no longer holds (`BuildResolver.released`).
+        const rest = withoutKey(held, "background");
+        const was = pcTrainingClaims(held, options, ({ ref }) => ref === "background");
+        const claims = pcTrainingClaims(rest, options);
+        const direct = pcWithoutReleasedTraining(rest, was.certain, claims.identities, pcPriorRanks([held.background]), claims.upgraded);
+        const planned = resolveChangePlan({ build: held, entity: ENTITY, play: initialPcPlayState() }, { kind: "background" }, options).build;
+        const trained = ({ skills, saves, training, toolExpertise, features }: PcBuild) =>
+          ({ skills, saves, training, toolExpertise, answers: features.map(entry => entry.choices) });
+        expect(trained(direct)).toEqual(trained(planned));
+      },
+    ), { numRuns: 500 });
+  });
+
   test("leaves the build as it was for a tool Expertise it does not hold (02-R21)", () => {
     const held = build({ training: { armor: [], weapons: [], tools: ["Drum", "Lute"], languages: [] }, toolExpertise: ["Lute"] });
     expect(pcWithoutReleasedTraining(held, ["expertise.tool:drum"], new Set())).toBe(held);
@@ -1857,7 +1901,7 @@ describe("the remaining sources of defenses and senses", () => {
     expect(labels(both.pending)).toEqual(["Gift"]);
   });
 
-  test.each([false, true])("03-R1: retaking Scout keeps its traits in the change plan (shared Perception and released Stealth: %s)", partial => {
+  test.each([false, true])("03-R1: retaking Scout changes nothing, and with custom parts keeps its traits (shared Perception and released Stealth: %s)", partial => {
     const perception = { kind: "skill" as const, value: "perception", label: "Perception" };
     const kin = option(9004, "species", "Watch Kin", { metadata: { proficiencies: [perception] } });
     const scout = option(9005, "background", "Scout", {
@@ -1871,8 +1915,12 @@ describe("the remaining sources of defenses and senses", () => {
     const build = withClasses([], { background: { ...pcBuildOrigin(scout), choices: selections }, ...(partial && { species: pcBuildOrigin(kin) }) });
     const taken = acquire(scout, { build, entity: ENTITY, play: initialPcPlayState() }, { selections }, options);
     const held = partial ? acquire(kin, taken, {}, options) : taken;
-    const retake = plan(held, { kind: "background", to: pcCatalogOrigin(scout) }, options);
+    const again = plan(held, { kind: "background", to: pcCatalogOrigin(scout) }, options);
+    expect([again.build, again.removes, again.keeps]).toEqual([{ ...held.build, levels: undefined }, [], []]);
+    const custom = { ...held, build: { ...held.build, background: { ...held.build.background!, custom: { tools: ["Lute"] } }, training: { ...held.build.training, tools: ["Lute"] } } };
+    const retake = plan(custom, { kind: "background", to: pcCatalogOrigin(scout) }, options);
     expect(retake.build.background).toMatchObject({ applied: [], choices: [] });
+    expect(retake.build.training.tools).toEqual([]);
     expect(held.build.skills.stealth?.rank ?? "none").toBe(partial ? "proficient" : "none");
     expect(retake.build.skills.stealth?.rank ?? "none").toBe("none");
     expect(retake.build.skills.perception?.rank ?? "none").toBe(partial ? "proficient" : "none");
@@ -2747,7 +2795,7 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
 
 /** The maximum the save of a plan without acquisitions leaves, before catalog bonuses. */
 const settledMaximum = (input: PcChangeInput, { build, entity }: PcChangePlan) =>
-  pcConstitutionHitPoints(entity.hp, input.build, build, input.entity.abilityScores.con, entity.abilityScores.con);
+  pcConstitutionHitPoints(entity.hp, input.build, build, input.entity.abilityScores.con, entity.abilityScores.con, []);
 
 describe("a lowered Constitution modifier on the levels that stay", () => {
   const FIGHTING = "fighter" as PcClassId;
@@ -2807,7 +2855,7 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
     const levels = [8, null, 5, null].map((value, index) =>
       ({ level: index + 1, classId: FIGHTING, spells: [], ...(value === null ? {} : { hp: { method: "roll" as const, value } }) }));
     const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 4, hitDie: 10 }], { levels });
-    expect(pcConstitutionHitPoints(30, build, build, from, to)).toBe(hp);
+    expect(pcConstitutionHitPoints(30, build, build, from, to, [])).toBe(hp);
   });
 
   // A die of 1 gives the minimum of 1 at -1, and at -2; the level without a record gives the whole point back and forth.
@@ -2815,7 +2863,7 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
     const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }], {
       levels: [{ level: 1, classId: FIGHTING, spells: [], hp: { method: "roll", value: 1 } }, { level: 2, classId: FIGHTING, spells: [] }],
     });
-    expect(pcConstitutionHitPoints(10, build, build, from, to)).toBe(hp);
+    expect(pcConstitutionHitPoints(10, build, build, from, to, [])).toBe(hp);
   });
 
   // CON 9: 8 / 1 / 5 give 7 + 1 + 4 = 12. A fourth 5 is a base of 16, and CON 10 then gives 19: the 1 gave 1 already.
@@ -2824,9 +2872,9 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
       levels: dice.map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], hp: { method: "roll" as const, value } })),
     });
     const [three, four] = [fighter([8, 1, 5]), fighter([8, 1, 5, 5])];
-    expect(pcConstitutionHitPoints(16, three, four, 9, 10)).toBe(19);
-    expect(pcConstitutionHitPoints(12, three, three, 9, 10)).toBe(14);
-    expect(pcConstitutionHitPoints(19 - 5, four, three, 10, 9)).toBe(12);
+    expect(pcConstitutionHitPoints(16, three, four, 9, 10, [])).toBe(19);
+    expect(pcConstitutionHitPoints(12, three, three, 9, 10, [])).toBe(14);
+    expect(pcConstitutionHitPoints(19 - 5, four, three, 10, 9, [])).toBe(12);
   });
 
   test("a level that arrives without hit points, or whose roll is asked again, moves nothing", () => {
@@ -2835,8 +2883,8 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
     const two = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }], { levels: levels.slice(0, 2) });
     const rolled = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 3, hitDie: 10 }],
       { levels: [...levels.slice(0, 2), { ...levels[2], hp: { method: "roll", value: 6 } }] });
-    expect(pcConstitutionHitPoints(20, two, three, 15, 16)).toBe(22);
-    expect(pcConstitutionHitPoints(20, rolled, three, 15, 16)).toBe(22);
+    expect(pcConstitutionHitPoints(20, two, three, 15, 16, [])).toBe(22);
+    expect(pcConstitutionHitPoints(20, rolled, three, 15, 16, [])).toBe(22);
   });
 
   // Dice 8 / 9 / 8 at +2 are 31. The fourth level's 7 is not in that until it is recorded.
@@ -2846,11 +2894,11 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
         { level: 4, classId: FIGHTING, spells: [], ...last }],
     });
     const [owed, unmarked, rolled] = [four({ rollOwed: true }), four({}), four({ hp: { method: "roll", value: 7 } })];
-    expect(pcConstitutionHitPoints(31, owed, owed, 15, 16)).toBe(34);
-    expect(pcConstitutionHitPoints(34, owed, owed, 16, 15)).toBe(31);
-    expect(pcConstitutionHitPoints(31, unmarked, unmarked, 15, 16)).toBe(35);
+    expect(pcConstitutionHitPoints(31, owed, owed, 15, 16, [])).toBe(34);
+    expect(pcConstitutionHitPoints(34, owed, owed, 16, 15, [])).toBe(31);
+    expect(pcConstitutionHitPoints(31, unmarked, unmarked, 15, 16, [])).toBe(35);
     // The roll and the increase in one save: 31 + 7 + 2, then 1 on each of the four.
-    expect(pcConstitutionHitPoints(40, owed, rolled, 15, 16)).toBe(44);
+    expect(pcConstitutionHitPoints(40, owed, rolled, 15, 16, [])).toBe(44);
   });
 
   test("a moved level owes its roll when it gives one up, and a further move keeps the mark; an older open level gets none", () => {
@@ -2895,5 +2943,153 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
     const result = plan(input, { kind: "species", to: { name: "Elf" } }, new Map([[stout.id, stout]]));
     expect(result.entity).toMatchObject({ hp: 31, abilityScores: { con: 14 } });
     expect(settledMaximum(input, result)).toBe(28);
+  });
+});
+
+// ─── A feat taken for an Ability Score Improvement, on a level that moves ──────
+
+describe("a feat taken for an improvement follows its class level when a level moves", () => {
+  const WIZARD = "wizard" as PcClassId;
+  const BARD = "bard" as PcClassId;
+  const improvement = feature(300, "Ability Score Improvement", 4);
+  const boon = feature(301, "Epic Boon", 19);
+  const wizard = option(302, "class", "Wizard", { references: [gains(4, improvement), gains(6, improvement), gains(19, boon)] });
+  const bard = option(303, "class", "Bard", { references: [gains(4, improvement)] });
+  const hardy = option(304, "feat", "Hardy", { metadata: { abilityIncreases: [{ ability: "con", amount: 2 }] } });
+  const catalog = new Map([improvement, boon, wizard, bard, hardy].map(row => [row.id, row]));
+  const id = (level: number) => asiFeatId(level) as PcFeatureId;
+  const taken = (level: number): PcFeature => ({
+    id: id(level), name: hardy.name, category: "feat", choices: [], paragraphs: [`Taken at ${level}.`], acquiredAtLevel: level,
+    source: { name: hardy.name, catalogId: hardy.id, applied: ["fixed.con"] },
+  });
+  /** Levels in order, `w` a Wizard level and `b` a Bard level, each with a die of 4, and a feat at each of `feats`. */
+  function mage(order: string, feats: number[], extra: Partial<PcBuild> = {}): State {
+    const levels = [...order].map((letter, index) => ({
+      level: index + 1, classId: letter === "w" ? WIZARD : BARD, spells: [], hp: { method: "roll" as const, value: 4 },
+    }));
+    const entry = (classId: PcClassId, detail: PcCatalogOptionDetail) =>
+      ({ id: classId, origin: pcBuildOrigin(detail), level: levels.filter(row => row.classId === classId).length, hitDie: 6 as const });
+    return {
+      build: withClasses([entry(WIZARD, wizard), entry(BARD, bard)], { levels, features: feats.map(taken), ...extra }),
+      entity: { ...ENTITY, hp: 40, abilityScores: { ...ENTITY.abilityScores, con: 16 } }, play: initialPcPlayState(),
+    };
+  }
+  /** Where each feat stands, with the level it was taken at. */
+  const held = ({ build }: { build: PcBuild }) => build.features.map(row => [row.id, row.acquiredAtLevel, row.paragraphs[0]]);
+  const at = (now: number, was: number) => [asiFeatId(now), now, `Taken at ${was}.`];
+  /** The stored build as the save compares it: each feat under the id it moved to, so none is new. */
+  const compared = (state: State, result: { build: PcBuild }) => pcWithMovedOutsidePicks(state.build, result.build).features.map(row => [row.id, row.paragraphs[0]]);
+
+  test("the feat of the class level that is gone goes with its Constitution, and its hit points come off once", () => {
+    const state = mage("wwwbw", [5]);
+    const result = plan(state, { kind: "class", level: 5, toClassId: BARD }, catalog);
+    expect(held(result)).toEqual([]);
+    expect(labels(result.removes, "feature")).toEqual(["Hardy"]);
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Hardy: CON +2"]);
+    expect(result.entity.abilityScores.con).toBe(14);
+    // The plan takes the moved level's die at the Constitution held; the save moves the levels that stay once.
+    expect(result.entity.hp).toBe(33);
+    expect(settledMaximum(state, result)).toBe(29);
+  });
+
+  test("it goes also from a later level, when no record holds its class level any more", () => {
+    const result = plan(mage("wwwbbw", [6]), { kind: "class", level: 3, toClassId: BARD }, catalog);
+    expect(held(result)).toEqual([]);
+    expect(labels(result.removes, "feature")).toEqual(["Hardy"]);
+    expect(result.touchedLevels).toContain(6);
+  });
+
+  test("feats that shift either way keep their increases", () => {
+    // Wizard 4, Bard 4 and Wizard 6 at 7, 8 and 10; level 2 to Bard puts them on 9, 5 and 11.
+    const state = mage("wwbbbwwbwww", [7, 8, 10]);
+    const result = plan(state, { kind: "class", level: 2, toClassId: BARD }, catalog);
+    expect(held(result)).toEqual([at(9, 7), at(5, 8), at(11, 10)]);
+    expect(labels(result.removes, "feature")).toEqual([]);
+    expect(result.entity.abilityScores.con).toBe(16);
+    expect(result.keeps.map(row => [row.id, row.label])).toEqual([9, 5, 11].map(level => [asiFeatId(level), `Hardy · Level ${level}`]));
+    expect(compared(state, result)).toEqual(result.build.features.map(row => [row.id, row.paragraphs[0]]));
+  });
+
+  test("a feat that arrives on a level another leaves does not overwrite it, and each keeps what is held for it", () => {
+    // Wizard 4 on level 7 goes to level 9, and Bard 4 from level 8 to level 7.
+    const child = (name: string, level: number): PcFeature => ({ id: name as PcFeatureId, name, category: "feat", choices: [], paragraphs: [name], acquiredAtLevel: level,
+      source: { name }, from: { ref: `feature:${id(level)}`, choice: "pick" } });
+    const award: PcFeature = { id: "award" as PcFeatureId, name: "Award", category: "feat", choices: [], paragraphs: ["Award"], source: { name: "Award", applied: [`award.feature:${id(7)}`] } };
+    const state = mage("bbbwwwwbw", [7, 8], {
+      featurePlacements: [{ key: id(7), hidden: true }], attacks: [{ id: "ray" as PcAttackId, name: "Ray", timing: "action", roll: { kind: "manual", text: "+5" }, damage: [], featureId: id(8) }],
+      customNotes: [{ decision: `level:7:line:${hardy.id}:abilityIncrease:choice.up`, kind: "ruleAside", label: "Up" }],
+    });
+    state.build = { ...state.build, features: [...state.build.features, child("of-seven", 7), child("of-eight", 8), award] };
+    const result = plan(state, { kind: "class", level: 7, toClassId: BARD }, catalog);
+    const features = result.build.features;
+    expect(held({ build: { ...result.build, features: features.slice(0, 2) } })).toEqual([at(9, 7), at(7, 8)]);
+    expect(features.slice(2).map(row => [row.from?.ref ?? row.source.applied, row.acquiredAtLevel]))
+      .toEqual([[`feature:${id(9)}`, 9], [`feature:${id(7)}`, 7], [[`award.feature:${id(9)}`], undefined]]);
+    expect(result.build.featurePlacements).toEqual([{ key: id(9), hidden: true }]);
+    expect(result.build.attacks[0].featureId).toBe(id(7));
+    expect(result.build.customNotes?.map(note => note.decision)).toEqual([`level:9:line:${hardy.id}:abilityIncrease:choice.up`]);
+    expect(pcWithMovedOutsidePicks(state.build, result.build).features.map(row => [row.id, row.from, row.source]))
+      .toEqual(features.map(row => [row.id, row.from, row.source]));
+  });
+
+  test("the feat left over stays on the moved record when its class level gives an improvement nobody holds", () => {
+    const kept = plan(mage("wwwbbbw", [7]), { kind: "class", level: 7, toClassId: BARD }, catalog);
+    expect(held(kept)).toEqual([at(7, 7)]);
+    expect(labels(kept.removes, "feature")).toEqual([]);
+    // Wizard 4 on level 7 is gone, and level 4 is Bard 4 now.
+    const state = mage("bbbwwww", [7]);
+    const onto = plan(state, { kind: "class", level: 4, toClassId: BARD }, catalog);
+    expect(held(onto)).toEqual([at(4, 7)]);
+    expect(onto.entity.abilityScores.con).toBe(16);
+    expect(compared(state, onto)).toEqual([[asiFeatId(4), "Taken at 7."]]);
+  });
+
+  test.each([
+    ["on a later level", "bbbwwww", 7, 4],
+    ["on an earlier level", "wwwwbbb", 4, 7],
+    ["on the moved level", "wwwbbbw", 7, 7],
+    ["on a level between, while the other class's improvement comes later", "wwbwwbb", 5, 2],
+  ])("changing a class and back returns a feat that stood %s to its level", (_name, order, feat, moved) => {
+    const state = mage(order, [feat]);
+    const to = order[moved - 1] === "w" ? BARD : WIZARD;
+    const there = plan(state, { kind: "class", level: moved, toClassId: to }, catalog);
+    const first: State = { ...state, build: there.build, entity: { ...state.entity, ...there.entity } };
+    const back = plan(first, { kind: "class", level: moved, toClassId: to === BARD ? WIZARD : BARD }, catalog);
+    expect(held(back)).toEqual([at(feat, feat)]);
+    expect(labels(back.removes, "feature")).toEqual([]);
+    expect(back.entity.abilityScores.con).toBe(16);
+    expect(compared(first, back)).toEqual([[asiFeatId(feat), `Taken at ${feat}.`]]);
+  });
+
+  test("where another feat takes its level, the one that goes does not come back under that id", () => {
+    // Wizard 4 on level 7 is gone; Bard 4 moves from level 8 to it.
+    const state = mage("bbbwwwwb", [7, 8]);
+    const result = plan(state, { kind: "class", level: 7, toClassId: BARD }, catalog);
+    expect(held(result)).toEqual([at(7, 8)]);
+    expect(labels(result.removes, "feature")).toEqual(["Hardy"]);
+    expect(compared(state, result)).toEqual([[`gone-${asiFeatId(7)}`, "Taken at 7."], [asiFeatId(7), "Taken at 8."]]);
+  });
+
+  test("a feat that cannot be judged gives way to the one that arrives and is kept", () => {
+    const state = mage("bbbwwwwb", [7, 8]);
+    const result = plan(state, { kind: "class", level: 7, toClassId: BARD }, new Map([bard, hardy].map(row => [row.id, row])));
+    expect(held(result)).toEqual([at(8, 7), at(7, 8)]);
+    expect(result.keeps.filter(row => row.what === "feature").map(row => [row.id, row.kept])).toEqual([[asiFeatId(8), "unattributed"], [asiFeatId(7), undefined]]);
+    expect(compared(state, result)).toEqual([[asiFeatId(8), "Taken at 7."], [asiFeatId(7), "Taken at 8."]]);
+  });
+
+  test("a feat the player gave a class goes by its level too", () => {
+    const state = mage("wwwwwb", [4]);
+    state.build = { ...state.build, features: [{ ...taken(4), classId: BARD, level: 4 }] };
+    expect(held(plan(state, { kind: "class", level: 6, toClassId: WIZARD }, catalog))).toEqual([at(4, 4)]);
+  });
+
+  test.each([
+    ["the class's details cannot be read", new Map([bard, hardy].map(row => [row.id, row]))],
+    ["the records name no improvement", new Map([option(302, "class", "Wizard"), bard, hardy].map(row => [row.id, row]))],
+  ])("the feat left over is kept and listed when %s", (_name, partial) => {
+    const result = plan(mage("wwwwb", [4]), { kind: "class", level: 2, toClassId: BARD }, partial);
+    expect(held(result)).toEqual([at(4, 4)]);
+    expect(labels(result.keeps, "feature")).toEqual(["Hardy"]);
   });
 });

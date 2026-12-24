@@ -13,6 +13,7 @@ function ownPreferences(user: Viewer, stored: UserPreferences): UserPreferences 
   if (user.is_gm) return stored;
   const visible = { ...stored };
   delete visible.encounterDefaults;
+  delete visible.playViews;
   return visible;
 }
 
@@ -22,7 +23,7 @@ async function getPreferences(user: Viewer) {
 
 async function patchPreferences(user: Viewer, patch: UserPreferencesPatch) {
   if (!user.is_gm && Object.keys(patch).some(key => key !== "feedback")) {
-    throw new HttpError(403, "Only GMs can change encounter defaults");
+    throw new HttpError(403, "Only GMs can change these preferences");
   }
   return ownPreferences(user, await userModel.patchPreferences(user.id, patch));
 }

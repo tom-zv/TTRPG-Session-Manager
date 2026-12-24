@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { PcArmorId, PcBuild, PcClass, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { initialPcBuild, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
-import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcHitPointBonus, pcOwedHitPoints } from "./pcVitals.js";
+import { pcConstitutionHitPoints } from "./pcChangePlan.js";
+import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcHitPointBonus, pcMaximumBonus, pcOwedHitPoints, pcSettledMaximum } from "./pcVitals.js";
 
 const base = initialPcBuild({
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 28, ac: 12,
@@ -60,6 +61,48 @@ describe("Maximum HP from accepted owners", () => {
     expect(pcOwedHitPoints(0, 40)).toBe(-40);
     expect(pcAdjustedMaximum(3, pcOwedHitPoints(0, 3))).toBe(1);
     expect(pcAdjustedMaximum(9990, 40)).toBe(9999);
+  });
+});
+
+describe("Maximum HP from items that change Constitution", () => {
+  const wizard: PcBuild = { ...base, classes: [pcClass("Wizard", 5)] };
+  const worn = (mode: "set" | "bonus", value: number, more: Partial<PcInventoryRow> = {}): PcInventoryRow => ({
+    rowId: `${mode}${value}`, name: "Trinket", quantity: 1, equipped: true, ...more,
+    rules: { effects: [{ kind: "abilityScore", ability: "con", mode, value }], ...more.rules },
+  });
+  const amulet = worn("set", 19);
+
+  test.each([
+    ["a set score above the own one", 14, [amulet], 10],
+    ["an own score already above it", 20, [amulet], 0],
+    ["a bonus", 14, [worn("bonus", 2)], 5],
+    ["a set score with a bonus on top", 14, [amulet, worn("bonus", 2)], 15],
+    ["a penalty", 14, [worn("bonus", -4)], -10],
+    ["an unequipped item", 14, [worn("set", 19, { equipped: false })], 0],
+    ["an item still waiting for attunement", 14, [worn("set", 19, { rules: { requiresAttunement: true, effects: amulet.rules!.effects } })], 0],
+  ])("%s counts on each of five levels", (_, con, rows, bonus) => {
+    expect(pcMaximumBonus(wizard, con, rows)).toBe(bonus);
+  });
+
+  test("a recorded roll keeps its floor of 1, and a level that owes its roll gets nothing yet", () => {
+    const level = (at: number, more: object) => ({ level: at, classId: wizard.classes[0].id, spells: [], ...more });
+    const levels = [level(1, { hp: { method: "max" as const, value: 8 } }), level(2, { hp: { method: "roll" as const, value: 1 } }), level(3, { rollOwed: true as const })];
+    // At CON 6 the roll of 1 gives 1, not -1. At 19 it gives 5, so the level gains 4 where the first gains 6.
+    expect(pcMaximumBonus({ ...wizard, classes: [pcClass("Wizard", 3)], levels }, 6, [amulet])).toBe(10);
+  });
+
+  test("an own increase under the amulet moves no HP, and what it gives stays when the amulet leaves", () => {
+    const base = pcConstitutionHitPoints(42, wizard, wizard, 14, 16, [amulet]);
+    const raised = pcSettledMaximum(wizard, [amulet], { base, credit: 10, held: 14, con: 16 });
+    expect(raised).toEqual({ maximum: 42, credit: 5, owed: 0 });
+    const off = pcSettledMaximum(wizard, [], { base: raised.maximum, credit: raised.credit, held: 16, con: 16 });
+    // 32 without the amulet at CON 14, and one more on each of five levels at CON 16.
+    expect(off).toMatchObject({ maximum: 37, credit: 0 });
+  });
+
+  test("a typed maximum stays as typed, and an encounter keeps the amount owed", () => {
+    expect(pcSettledMaximum(wizard, [amulet], { base: 50, held: 14, con: 14, typed: true })).toMatchObject({ maximum: 50, credit: 10 });
+    expect(pcSettledMaximum(wizard, [amulet], { base: 32, held: 14, con: 14, bound: true })).toEqual({ maximum: 32, credit: 0, owed: 10 });
   });
 });
 

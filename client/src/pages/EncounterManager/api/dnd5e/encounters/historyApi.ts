@@ -5,10 +5,15 @@ import { EncounterApiError } from "../../encounterApi.js";
 /** Whether undone actions are listed. The GM's reads always choose. */
 export type UndoneRows = "hide" | "show";
 
-export function getHistory(encounterId: number, cursor: HistoryCursor | null, signal: AbortSignal, undone?: UndoneRows) {
+/** `mine` asks for a player's list of originals: true leaves only what they submitted. */
+export type HistoryChoice = { undone?: UndoneRows; mine?: boolean; limit?: number };
+
+export function getHistory(encounterId: number, cursor: HistoryCursor | null, signal: AbortSignal | undefined, { undone, mine, limit }: HistoryChoice = {}) {
   const params = new URLSearchParams({
     ...(cursor && { runId: cursor.runId, beforeVersion: String(cursor.beforeVersion) }),
     ...(undone && { undone }),
+    ...(mine !== undefined && { mine: mine ? "1" : "0" }),
+    ...(limit !== undefined && { limit: String(limit) }),
   });
   const query = params.size ? `?${params}` : "";
   return requestJson<EncounterHistory>(
@@ -18,6 +23,13 @@ export function getHistory(encounterId: number, cursor: HistoryCursor | null, si
     async (response, message) => new EncounterApiError(message, response.status),
   );
 }
+
+/** One action as a player's list has it, or no entry while that list has no such row. */
+export async function getOriginal(encounterId: number, { operationId, version, runId }: { operationId: string; version: number; runId: string }, signal?: AbortSignal) {
+  const page = await getHistory(encounterId, { runId, beforeVersion: version + 1 }, signal, { mine: false, limit: 1 });
+  return { runId: page.runId, version: page.version, phase: page.phase, entry: page.entries.find(row => row.operationId === operationId) };
+}
+export type Original = Awaited<ReturnType<typeof getOriginal>>;
 
 /** Everything that a rewind to before this action covers, or its Redo with all that was undone together. */
 export function getGroupPreview(encounterId: number, operationId: string, kind: "rewind" | "redo", signal: AbortSignal) {

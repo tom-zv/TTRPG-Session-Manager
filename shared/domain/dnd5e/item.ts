@@ -99,11 +99,18 @@ export type ItemSpellCost =
   | { kind: "perRest"; uses: number; rest: PcRestKind | "dawn" }
   | { kind: "atWill" };
 
+/** When an Armor Class effect counts, beyond `requires`: without worn armor, or without worn armor and a held shield. */
+export const ITEM_ARMOR_CONDITIONS = ["noArmor", "noArmorOrShield"] as const;
+export type ItemArmorCondition = typeof ITEM_ARMOR_CONDITIONS[number];
+
 export const ITEM_DEFENSE_MODES = ["resist", "immune", "vulnerable", "conditionImmune"] as const;
 
 type ItemEffectRule =
-  /** `base`: armor, plus Dexterity up to `dexCap` (0: no Dexterity at all). `bonus`: added to the total. */
-  | { kind: "armorClass"; mode: "base" | "bonus"; value: number; dexCap?: number }
+  /**
+   * `base`: armor, plus Dexterity up to `dexCap` (0: no Dexterity at all). `bonus`: added to the total. A base with
+   * `when` is no armor itself (Robe of the Archmagi).
+   */
+  | { kind: "armorClass"; mode: "base" | "bonus"; value: number; dexCap?: number; when?: ItemArmorCondition }
   /** Attacks made with this item. */
   | { kind: "attack"; attackBonus?: number; damageBonus?: number }
   | { kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"; bonus: number }
@@ -634,7 +641,8 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
           ? required(entry, "value", "Armor Class bonus", -bonusLimit, bonusLimit, prefix)
           : required(entry, "value", "Armor Class", 0, ITEM_LIMITS.armorClass, prefix);
         const dexCap = mode === "base" ? whole(entry, "dexCap", "Maximum Dexterity bonus", 0, bonusLimit, prefix) : undefined;
-        return mode && value !== undefined ? dropUndefined({ kind, mode, value, dexCap }) : undefined;
+        const when = isAbsent(entry.when) ? undefined : choice(entry, "when", "Armor Class condition", ITEM_ARMOR_CONDITIONS, prefix);
+        return mode && value !== undefined ? dropUndefined({ kind, mode, value, dexCap, when }) : undefined;
       }
       case "attack": {
         const attackBonus = whole(entry, "attackBonus", "Attack bonus", -bonusLimit, bonusLimit, prefix);

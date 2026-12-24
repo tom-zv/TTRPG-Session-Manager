@@ -4,6 +4,7 @@ import type { PcBuild, PcClassId, PcFeatureId, PcPlayState } from "shared/DTO/pc
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { initialPcPlayState, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
@@ -184,6 +185,27 @@ describe("an Ability Score Improvement line is answered by a feat held at that l
     expect(asked([{ ...featHeld(asiFeat, "feature-feat-at-level-4"), acquiredAtLevel: 4 }])).toEqual([second]);
     expect(asked([{ ...featHeld(asiFeature, "feature-old"), category: "class", classId: runeguard, acquiredAtLevel: 4 }])).toEqual([second]);
   });
+});
+
+// After "Change class" of one level: `r` a Runeguard level, `m` a Mage level, both with an improvement at 4.
+test.each([
+  ["a held improvement is not offered again on its new level", "rrrmr", 5, 4, "r", []],
+  ["nor is one the left over feat took over", "mmmrrrr", 7, 4, "m", []],
+  ["nor is the one the change added on a later level, which it took too", "rrmrrmm", 5, 2, "m", []],
+  ["and the one that is really free is open", "rrrrmmmr", 4, 8, "m", ["level:8"]],
+] as const)("%s", (_, order, feat, level, to, open) => {
+  const asiFeat = originOption({ id: 302, kind: "feat", name: "Ability Score Improvement" });
+  const asi = originOption({ id: 215, kind: "classFeature", name: "Ability Score Improvement", level: 4,
+    references: [{ relation: "mention", option: { id: 302, kind: "feat", name: asiFeat.name, source: "IRONVALE", origin: "homebrew" } }] });
+  const classes = { r: 216, m: 217 };
+  const options = Object.entries(classes).map(([letter, id]) => originOption({ id, kind: "class", name: letter,
+    references: [{ relation: "progression", level: 4, option: { id: 215, kind: "classFeature", name: asi.name, source: "IRONVALE", origin: "homebrew" } }] }));
+  const catalog = catalogOf([...options, asi, asiFeat]);
+  const held: PcBuild = { ...build, startingClassId: undefined, features: [{ ...featHeld(asiFeat, `feature-feat-at-level-${feat}`), acquiredAtLevel: feat }],
+    classes: options.map(option => ({ id: option.name as PcClassId, origin: pcBuildOrigin(option), hitDie: 8, level: [...order].filter(letter => letter === option.name).length })),
+    levels: [...order].map((letter, index) => ({ level: index + 1, classId: letter as PcClassId, spells: [], hp: { method: "average", value: 5 } })) };
+  const plan = resolveChangePlan({ build: held, entity: runeguardTamsin.entity, play: play() }, { kind: "class", level, toClassId: to as PcClassId }, catalog.options);
+  expect(openDecisions(plan.build, runeguardTamsin.entity, catalog).decisions.flatMap(({ key }) => /:feature:215/.test(key) ? [key.split(":line")[0]] : [])).toEqual(open);
 });
 
 // ─── D17: Origin's own rows count with its plan's lines ─────────────────────────

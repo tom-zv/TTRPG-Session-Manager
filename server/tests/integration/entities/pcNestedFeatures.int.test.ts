@@ -419,7 +419,8 @@ const pinned = {
       _versions: LISTS.map(list => ({ name: `Magic Initiate; ${list}`, source: 'XPHB', additionalSpells: [initiateSpells(list)] })) },
     { name: 'Tough', source: 'XPHB', page: 202, category: 'O', entries: ['Your Hit Point maximum increases by an amount equal to twice your character level.'] },
   ],
-  backgrounds: [{ name: 'Acolyte', source: 'XPHB', page: 178, edition: 'one', feats: [{ 'magic initiate; cleric|xphb': true }], entries: ['Serves a temple.'] }],
+  backgrounds: [{ name: 'Acolyte', source: 'XPHB', page: 178, edition: 'one', feats: [{ 'magic initiate; cleric|xphb': true }], entries: ['Serves a temple.'] },
+    { name: 'Farmer', source: 'XPHB', page: 181, edition: 'one', feats: [{ 'tough|xphb': true }], entries: ['Grew up close to the land.'] }],
   races: [{ name: 'Human', source: 'XPHB', page: 194, edition: 'one', size: ['M'], speed: 30, feats: [{ anyFromCategory: { category: ['O'], count: 1 } }], entries: ['Versatile.'] }],
   optionalFeatures: [{ name: 'Lessons of the First Ones', source: 'XPHB', page: 156, featureType: ['EI'],
     featProgression: [{ name: 'Origin Feat', category: ['O'], progression: { '*': 1 } }], entries: ['You gain one Origin feat of your choice.'] }],
@@ -429,15 +430,18 @@ const pinned = {
  * Saves what the client's own preview sends for these items, each option answered as given: the preview is read again
  * after each answer, as a pick brings the option it names. `increases`: the player ticks the ability increases too.
  */
-const previewTaker = ({ read, save }: Awaited<ReturnType<typeof setup>>, options: ReadonlyMap<number, PcCatalogOptionDetail>, increases = false) =>
+const previewTaker = ({ read, save, detail }: Awaited<ReturnType<typeof setup>>, known: ReadonlyMap<number, PcCatalogOptionDetail>, increases = false, removed: string[] = []) =>
   async (change: (build: PcBuild) => PcBuild, items: object[], given: Map<PcCatalogOptionDetail, PcFeatureChoice[]>) => {
     const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewNodes };
     const sheet = await read();
     const base = { build: change(sheet.build), entity: sheet.entity, previous: sheet.build };
     const choices: Record<string, object> = {};
     const ticks: Record<string, boolean> = {};
+    const options = new Map(known);
     const preview = () => previewAcquire(base, items, { ticks, choices }, { options, failed: new Set() });
     for (let step = 0; step < 6; step += 1) {
+      // The options it asks for are read, as the app reads them.
+      for (const id of preview().needed) if (!options.has(id)) options.set(id, await detail(id));
       for (const node of preview().nodes) {
         choices[node.id] = Object.fromEntries((given.get(node.option) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
       }
@@ -445,6 +449,7 @@ const previewTaker = ({ read, save }: Awaited<ReturnType<typeof setup>>, options
     if (increases) preview().nodes.flatMap(node => node.lines).filter(({ line }) => line.kind === 'abilityIncrease').forEach(({ id }) => { ticks[id] = true; });
     const final = preview();
     expect([final.loading, final.invalid]).toEqual([false, false]);
+    removed.splice(0, removed.length, ...final.nodes.flatMap(node => node.removes ?? []));
     const response = await save({ expectedRevision: sheet.revisions.build, build: base.build, acquire: final.requests });
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     const after = await read();
@@ -505,9 +510,9 @@ async function initiates() {
     build => ({ ...build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(warlock), level: 2, hitDie: 8 }],
       levels: [1, 2].map(level => ({ level, classId: ID, spells: [] })) }),
     [{ optionId: warlock.id, classId: ID }], new Map([[warlock, [target('invocations', lessons)]], [lessons, [target(nestedKey(lessons), feat)]], ...answers]));
-  return { ...made, options, initiate, tough, lessons, lists, warlock, listAnswers, target, nestedKey, source, free, cast, rest, take, origin, lessonsWith };
+  return { ...made, options, acolyte, human, initiate, tough, lessons, lists, warlock, listAnswers, target, nestedKey, source, free, cast, rest, take, origin, lessonsWith };
 }
-type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; nodes: { id: string; option: PcCatalogOptionDetail; lines: { id: string; line: { kind: string } }[] }[] };
+type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; needed: number[]; nodes: { id: string; option: PcCatalogOptionDetail; removes?: string[]; lines: { id: string; line: { kind: string } }[] }[] };
 /** Each feature with the name of the one it was picked in. */
 const tree = ({ build }: PcSheet) => gainedFeatures(build).map(({ name, from }) => [name, build.features.find(entry => `feature:${entry.id}` === from?.ref)?.name ?? from?.ref]);
 
@@ -549,6 +554,54 @@ describe('Magic Initiate taken twice', () => {
     const updated = await read();
     expect(tree(updated)).toEqual(tree(changed));
     expect([updated.build.spellSources, free(updated, 'Cleric')]).toEqual([changed.build.spellSources, 0]);
+  });
+
+  // The Human's own pick names the list Acolyte prints. Either origin can be read first, in one save or in two.
+  test.each(['in one save', 'in two saves'])('a Human picking Acolyte\'s own feat before the background has a copy of each source, %s, and each goes with its source', async order => {
+    const { take, acolyte, human, target, lists, listAnswers, source, unchanged, save, detail, read, command } = await initiates();
+    const given = new Map([[human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, lists.Cleric)]],
+      [lists.Cleric, listAnswers('Cleric', ['wis', 'Wisdom'])]]);
+    const species = (build: PcBuild) => ({ ...build, species: pcBuildOrigin(human) });
+    const background = (build: PcBuild) => ({ ...build, background: pcBuildOrigin(acolyte) });
+    if (order === 'in two saves') await take(species, [{ optionId: human.id }], given);
+    const taken = order === 'in two saves' ? await take(background, [{ optionId: acolyte.id }], given)
+      : await take(build => background(species(build)), [{ optionId: human.id }, { optionId: acolyte.id }], given);
+    expect(tree(taken)).toEqual([['Magic Initiate – Cleric', 'species'], ['Magic Initiate – Cleric', undefined]]);
+    expect(taken.build.spellSources.filter(entry => entry.origin.catalogId === lists.Cleric.id).map(entry => entry.spells.length)).toEqual([3, 3]);
+    expect(source(taken, 'Cleric')).toBeDefined();
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+    const known = new Map([acolyte, human, await detail(lists.Cleric.id)].map(entry => [entry.id, entry]));
+    for (const [change, left] of [[{ kind: 'background' }, 'species'], [{ kind: 'species' }, undefined]] as const) {
+      const sheet = await read();
+      const plan = resolveChangePlan(sheet, change, known);
+      expect(tree({ ...sheet, build: plan.build })).toEqual([['Magic Initiate – Cleric', left]]);
+    }
+    // A character saved without the background's copy keeps the one it has on Update, and is offered the missing one.
+    let sheet = await read();
+    const own = sheet.build.features.find(feature => feature.source.catalogId === lists.Cleric.id && !feature.from)!;
+    await save({ expectedRevision: sheet.revisions.build, build: withoutFeature(sheet.build, own.id) }).expect(200);
+    await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: (await read()).revisions.build } }).expect(200);
+    sheet = await read();
+    expect(tree(sheet)).toEqual([['Magic Initiate – Cleric', 'species']]);
+    expect(resolveAcquirePlan(acolyte, { build: sheet.build, entity: sheet.entity, characterLevel: 1 }).lines
+      .filter(line => line.kind === 'feature' && !line.alreadyPresent).map(line => line.label)).toEqual(['Magic Initiate – Cleric']);
+  });
+
+  test.each(['in one save', 'species first', 'background first'])('Tough from a Human and a Farmer is one feat, as it cannot be taken twice, %s', async order => {
+    const { take, option, human, tough, target, unchanged, read } = await initiates();
+    const farmer = await option('background', 'Farmer');
+    const given = new Map([[human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, tough)]]]);
+    const species = (build: PcBuild) => ({ ...build, species: pcBuildOrigin(human) });
+    const background = (build: PcBuild) => ({ ...build, background: pcBuildOrigin(farmer) });
+    const steps: [(build: PcBuild) => PcBuild, { optionId: number }[]][] = order === 'in one save' ? [[build => background(species(build)), [{ optionId: farmer.id }, { optionId: human.id }]]]
+      : [[species, [{ optionId: human.id }]], [background, [{ optionId: farmer.id }]]];
+    if (order === 'background first') steps.reverse();
+    for (const [change, items] of steps) await take(change, items, given);
+    const taken = await read();
+    expect(named(taken.build, 'Tough')).toHaveLength(1);
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
   });
 
   test('the same list twice is two copies, each with its own answers and free use', async () => {
@@ -676,7 +729,9 @@ async function descents() {
     if (found.length !== 1) throw new Error(`${end}: ${JSON.stringify(all.map(entry => [entry.kind, entry.name]))}`);
     return found[0];
   };
-  const take = previewTaker(made, options);
+  /** What the last preview said its save removes. */
+  const removed: string[] = [];
+  const take = previewTaker(made, options, false, removed);
   /** One lineage choice's answer. */
   const answer = (entry: PcCatalogOptionDetail) => picks('lineage', [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
   /** The species with its lineage and the one picked in that, answered at Origin in one save. */
@@ -702,14 +757,14 @@ async function descents() {
     await made.save({ expectedRevision: revisions.build, build: change(build), ...(entity ? { entity } : {}) }).expect(200);
     return read();
   };
-  return { ...made, labelled, saveWith, options, find, take, answer, origin, change, asked, lightning: options.get(lightning.id)! };
+  return { ...made, removed, labelled, saveWith, options, find, take, answer, origin, change, asked, lightning: options.get(lightning.id)! };
 }
 const resisted = (sheet: PcSheet) => (sheet.entity.resistances ?? []).map(entry => entry.damageType);
 const DESCENTS = { swim: ['Aquatic Elf Descent', 'Swim Speed', { swim: 30 }], walk: ['Wood Elf Descent', 'Fleet of Foot', { walk: 35 }] } as const;
 
 describe('a half-elf descent', () => {
   test.each(['swim', 'walk'] as const)('its %s speed comes with the trait, goes with another and comes back, and the species asks its skills only without it', async mode => {
-    const { find, origin, change, take, asked, unchanged } = await descents();
+    const { find, origin, change, take, asked, unchanged, removed } = await descents();
     const [descent, trait, speeds] = DESCENTS[mode];
     const [elf, middle, leaf, versatile] = [find('species', 'Half-Elf'), find('lineage', descent), find('lineage', trait), find('lineage', `${descent} – Skill Versatility`)];
     const first = await origin(elf, middle, leaf);
@@ -728,6 +783,8 @@ describe('a half-elf descent', () => {
 
     const again = await change(middle, leaf);
     expect([tree(again), again.entity.speeds, await asked(elf)]).toEqual([tree(first), { walk: 30, ...speeds }, ['lineage']]);
+    // The preview names the two skills with the trait, and the save takes them (D-b1-3).
+    expect([removed, again.build.skills.arcana?.rank, again.build.skills.stealth?.rank]).toEqual([[versatile.name, 'Arcana proficiency', 'Stealth proficiency'], 'none', 'none']);
     expect(again.build.species?.choices?.map(choice => choice.key)).toEqual(['lineage']);
     const reloaded = await unchanged();
     expect([reloaded.after.build, reloaded.after.entity]).toEqual([again.build, again.entity]);
@@ -1001,6 +1058,7 @@ describe('a tiefling whose lineage has no Infernal Legacy', () => {
     const { become, castDarkness, read, save, hide, find, owner } = await lineages();
     const hellfire = await become('Tiefling', ['Hellfire']);
     expect([spellNames(hellfire), casts(hellfire)]).toEqual([['Burning Hands', 'Darkness', 'Thaumaturgy'], { 'Burning Hands': 1, Darkness: 1 }]);
+    expect(hellfire.calculated.pools.filter(pool => pool.id.startsWith('spell-use-')).map(pool => pool.label.replace(/^.*: /, '')).sort()).toEqual(['Burning Hands', 'Darkness']);
     await castDarkness();
     // The player cannot see the lineage they give up: the server gives the species' spells back without naming it.
     await hide(find('lineage', 'Hellfire').id);

@@ -562,8 +562,7 @@
   min-height: var(--control-h-lg);
 }
 
-.playerNav > button,
-.playerNav > section > div:first-child > button {
+.playerNav > button {
   padding-inline: 20px;
   min-height: 47px;
   background: transparent;
@@ -625,13 +624,6 @@
 
 .playerNav button:disabled {
   opacity: 0.7;
-}
-
-.playerNav > section {
-  min-width: 0;
-  flex-shrink: 1;
-  max-height: none;
-  border: 0;
 }
 
 :global(.app-page):has(.liveEncounterShell:not([data-gm-board])) {

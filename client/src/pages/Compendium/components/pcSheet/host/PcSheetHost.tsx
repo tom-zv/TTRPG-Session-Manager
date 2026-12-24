@@ -40,6 +40,12 @@ export type PcSheetNavigation = {
   onDraftKept?: (draft: KeptDraft | null) => void;
 };
 
+/** What a browser that hosts the sheet also needs. */
+export type PcSheetBrowserNavigation = PcSheetNavigation & {
+  /** Asks before a control beside the sheet leaves it: the open editor, or a dialog about the stored draft while none is mounted. */
+  mayLeave: LeaveGuard;
+};
+
 type PcSheetHostProps = PcSheetNavigation & {
   scope: ItemMutationScope;
   entityId: number;

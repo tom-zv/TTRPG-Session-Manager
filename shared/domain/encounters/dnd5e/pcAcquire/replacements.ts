@@ -2,7 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { inSelected, isCastingAbilityChoice, isLinkedChoice, isPcPrintedPairChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcDisplacedPools } from "./branches.js";
 import { ownSource, pcChoiceBranch } from "./casting.js";
-import { isPcBuildOriginRef, markOf, ownerFeature, pcHeldCopy, replaceWhere, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
+import { isPcBuildOriginRef, markOf, ownerFeature, pcAnswersPick, pcHeldAhead, pcHeldCopy, replaceWhere, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
@@ -11,7 +11,7 @@ import { pcReconcileSpellGrants } from "./grants.js";
 import { withoutPoolLinks } from "./pools.js";
 import { PC_SPELL_POOL, pcSpellMarks } from "../pcSpellGrants.js";
 import { pcOptionResource, pcRestingMark, pcRestingPools } from "../pcSheet.js";
-import { isPcPriorMarkOf, PC_REPLACED_MARK, pcPickedSpeedMark } from "./marks.js";
+import { isPcCappedMarkOf, isPcPriorMarkOf, PC_REPLACED_MARK, pcCappedMark, pcCappedPoints, pcPickedSpeedMark } from "./marks.js";
 
 // ─── Replacements ─────────────────────────────────────────────────────────────
 
@@ -34,8 +34,9 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
 /**
  * What the owner's answers find the character already holding from before their question was asked. `build` links each held
  * copy of a selected pick to the answer (`pcAdoptsHeld`), so it is that pick from now on. `gone`: the other side of a
- * printed pair, linked to no pick, where the character holds nothing of the answered side. Holding both sides, or several
- * armor models, the ones not chosen stay. A side another printed pair still holds stays (a shared improvement).
+ * printed pair or a list of class features (an armor model), linked to no pick, where the character holds nothing of the
+ * answered side. Holding both sides, or several armor models, the ones not chosen stay. A side another printed pair still
+ * holds stays (a shared improvement).
  */
 function pcAdoptedPicks(build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): { build: PcBuild; gone: PcFeature[] } {
   const stored = ownerFeature(build, owner)?.choices ?? pcOriginAt(build, owner)?.choices ?? [];
@@ -53,22 +54,35 @@ function pcAdoptedPicks(build: PcBuild, owner: PcOriginRef, option: PcCatalogOpt
     for (const id of ids) {
       if (next.features.some(feature => feature.source.catalogId === id && feature.from?.ref === owner && feature.from.choice === choice.key)) continue;
       const copy = pcHeldCopy(next.features, id, classId);
-      if (copy) next = { ...next, features: replaceWhere(next.features, feature => feature === copy, feature => ({ ...feature, from: { ref: owner, choice: choice.key } })) };
+      if (copy && !pcHeldAhead(build, copy, classId, choice.level)) next = { ...next, features: replaceWhere(next.features, feature => feature === copy, feature => ({ ...feature, from: { ref: owner, choice: choice.key } })) };
     }
   }
   const gone = (option.metadata.groups ?? []).flatMap(group => {
     const picked = answered(group.id);
-    if (group.printed === undefined || !group.alternatives.some(entry => entry.id === picked)) return [];
+    if (!group.alternatives.some(entry => entry.id === picked)) return [];
     const own = choices.filter(choice => choice.branch?.groupId === group.id);
     const holds = own.some(choice => choice.branch!.alternativeId === picked && choice.level === group.level && choice.options.some(target =>
-      pcHeldCopy(next.features, target.id, classId) || next.features.some(feature => feature.source.catalogId === target.id && feature.from?.ref === owner)));
-    if (holds) return [];
+      pcHeldCopy(next.features, target.id, classId) || next.features.some(feature => feature.source.catalogId === target.id && feature.from?.ref === owner)))
+      // A side hidden from the viewer names no targets, and its choice may be left out: its pick still says it is held (R6).
+      || next.features.some(({ from }) => from?.ref === owner && from.choice.startsWith(`${group.id}-${picked}`));
+    // Armor models answered before: only the linked one goes, by its answer.
+    const answeredBefore = group.printed === undefined && next.features.some(({ from }) => from?.ref === owner && own.some(choice => choice.key === from.choice));
+    if (holds || answeredBefore) return [];
     const kept = new Set(choices.filter(choice => choice.branch && choice.branch.groupId !== group.id && isPcPrintedPairChoice(option, choice)
       && (answered(choice.branch.groupId) ?? choice.branch.alternativeId) === choice.branch.alternativeId).flatMap(choice => choice.options.map(target => target.id)));
     return own.filter(choice => choice.branch!.alternativeId !== picked).flatMap(choice => choice.options.flatMap(target =>
       kept.has(target.id) ? [] : pcHeldCopy(next.features, target.id, classId) ?? []));
   });
-  return { build: next, gone };
+  // The same for a list with one answer: a model held by hand gives way to another one picked (R8).
+  const listed = choices.filter(choice => !choice.branch && choice.count === 1).flatMap(choice => {
+    const ids = picks(choice.key)?.flatMap(pick => pick.catalogId ?? []) ?? [];
+    if (!ids.length || next.features.some(feature => feature.from?.ref === owner && feature.from.choice === choice.key)
+      || ids.some(id => pcHeldCopy(next.features, id, classId))) return [];
+    // One another list offers too may be that list's.
+    const elsewhere = (id: number) => choices.some(other => other !== choice && other.options.some(target => target.id === id));
+    return choice.options.flatMap(target => ids.includes(target.id) || elsewhere(target.id) ? [] : pcHeldCopy(next.features, target.id, classId) ?? []);
+  });
+  return { build: next, gone: [...gone, ...listed] };
 }
 
 /**
@@ -124,6 +138,21 @@ export function pcDisplacedFeatures(
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
     return answer !== undefined && !selects(answer, feature);
   })];
+}
+
+/**
+ * The copies of a repeatable option these answers, not on the build yet, give up while they keep another copy of it.
+ * `pcDisplacedFeatures` judges by target alone, so it keeps every copy of a target still picked.
+ */
+export function pcGivenUpCopies(build: PcBuild, owner: PcOriginRef, answers: readonly PcFeatureChoice[]): PcFeature[] {
+  const stored = ownerFeature(build, owner)?.choices ?? pcOriginAt(build, owner)?.choices ?? [];
+  return build.features.filter(feature => {
+    const picksOf = (from: readonly PcFeatureChoice[]) => feature.from?.ref === owner ? from.find(answer => answer.key === feature.from!.choice)?.selections ?? [] : [];
+    const picks = picksOf(answers);
+    if (!picks.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId)) return false;
+    const answersPick = pcAnswersPick(build, feature);
+    return picksOf(stored).some(answersPick) && !picks.some(answersPick);
+  });
 }
 
 /**
@@ -311,9 +340,20 @@ export function pcWithLineageReplacement(
   const base = state.build.originScores?.base;
   const stillGiven = (ability: PcAbility, replaced: ReadonlySet<string>) =>
     increases.some(entry => entry.ability === ability && !replaced.has(entry.id));
+  // What the species' increases of one ability print, less the replaced ones, and what they really gave (`capped.`).
+  const out = new Set(marks.keys());
+  const printed = (ability: PcAbility) => increases.reduce((sum, entry) => sum + (entry.ability === ability && !out.has(entry.id) ? entry.amount : 0), 0);
+  const given = (ability: PcAbility) => applied.includes(`fixed.${ability}`) ? pcCappedPoints(applied, `fixed.${ability}`) ?? printed(ability) : 0;
+  const record = (ability: PcAbility, points: number) => {
+    applied = applied.filter(entry => !isPcCappedMarkOf(entry, `fixed.${ability}`));
+    if (applied.includes(`fixed.${ability}`) && points < printed(ability)) applied.push(pcCappedMark(`fixed.${ability}`, points));
+  };
   // The increases left after this change name the `fixed.<ability>` marks that stay.
   for (const [id, { mark, points }] of marks) {
     if (now.has(id)) continue;
+    const held = increases.find(entry => entry.id === id);
+    const before = held ? given(held.ability) : 0;
+    out.delete(id);
     const rested = new Set(pcRestingPools(state.build).filter(entry => entry.grantId === id).map(entry => entry.mark));
     applied = applied.filter(entry => entry !== mark && !rested.has(entry));
     // Points given back come back, none when it gave none back; a grant replaced before it was offered comes with the
@@ -325,6 +365,7 @@ export function pcWithLineageReplacement(
     if (origin.applied?.includes(`fixed.${increase.ability}`) && !stillGiven(increase.ability, new Set(marks.keys()))) continue;
     abilityScores[increase.ability] = clampScore(abilityScores[increase.ability] + restored);
     if (!applied.includes(`fixed.${increase.ability}`)) applied.push(`fixed.${increase.ability}`);
+    record(increase.ability, before + restored);
   }
   const dropped: PcFeatureChoice[] = [];
   for (const id of now) {
@@ -334,9 +375,14 @@ export function pcWithLineageReplacement(
     if (increase && applied.includes(`fixed.${increase.ability}`)) {
       const score = abilityScores[increase.ability];
       const floor = Math.min(base?.[increase.ability] ?? 1, score);
-      abilityScores[increase.ability] = Math.max(floor, score - increase.amount);
+      // A maximum may have left less than the printed amount: only what the increase gave goes (C2b-R1).
+      const before = given(increase.ability);
+      out.add(id);
+      const left = pcCappedPoints(applied, `fixed.${increase.ability}`) === undefined ? printed(increase.ability) : Math.min(before, printed(increase.ability));
+      abilityScores[increase.ability] = Math.max(floor, score - (before - left));
       points = score - abilityScores[increase.ability];
       if (!stillGiven(increase.ability, now)) applied = applied.filter(entry => entry !== `fixed.${increase.ability}`);
+      record(increase.ability, left);
     } else if (increase && !offered) points = 0;
     if (!increase) {
       const answer = choices?.find(entry => entry.key === id);

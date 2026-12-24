@@ -67,7 +67,7 @@ async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicat
       user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
   );
   // The first board of the file also loads its modules, which takes longer than the default wait on a busy machine.
-  await waitFor(() => expect(button(gm ? /Next Turn/ : "End My Turn")).toBeEnabled(), { timeout: 4000 });
+  await waitFor(() => expect(button(gm ? /Next Turn/ : /^End My Turn/)).toBeEnabled(), { timeout: 4000 });
   return { user: userEvent.setup(), board, entities, queryClient,
     requests: () => socket.emitsOf("encounter:request").map(args => args[0]) };
 }
@@ -112,17 +112,17 @@ test("a competing save retires only its pick, says so and leaves the rest for th
 
 test("a player sees only controlled checks, resolves a specific duplicate and loses access with control", async () => {
   const { board, user, requests, queryClient, entities } = await openBoard("start", false, true);
-  await user.click(button("2 pending"));
-  await user.click(button("Resolve saves"));
+  await user.click(button("2 pending saves"));
   const dialog = screen.getByRole("dialog");
   expect(dialog).not.toHaveTextContent(/Scout 1|Fail remaining|check #/);
   const second = board.effects!.pending[1];
-  await user.click(within(screen.getByRole("group", { name: /Binding save.* · 2 of 2$/ })).getByRole("button", { name: "Pass" }));
-  await user.click(button("Save results"));
+  await user.click(within(screen.getByRole("group", { name: /Binding save.* · 2 of 2$/ })).getByRole("button", { name: /^Pass/ }));
+  await user.click(button("Apply selected"));
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: [{ pendingId: second.id, revision: 1, outcome: "success" }],
   } }] }]);
-  await user.click(button("Resolve saves"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(button("2 pending saves"));
   act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     Object.fromEntries(entities.map(m => [m.templateId, { ...m, controllerUserIds: [], controllerRevision: 4 }]))); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -132,10 +132,10 @@ test("a player sees only controlled checks, resolves a specific duplicate and lo
 
 test("a player's turn settles its own prompts and leaves other actors' checks due", async () => {
   const { board, user, requests } = await openBoard("end", false);
-  await user.click(button("End My Turn"));
-  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 1");
-  await user.click(button("Fail"));
-  await user.click(button("Resolve and advance"));
+  await user.click(button("End My Turn · Review saves"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Unanswered saves stay pending.");
+  await user.click(button(/^Fail/));
+  await user.click(button("Apply & end turn"));
   const due = pendingForTurn(board);
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
     pendingIds: [String(due[0].id)], defer: false,
@@ -145,23 +145,22 @@ test("a player's turn settles its own prompts and leaves other actors' checks du
 
 test.each([true, false])("a changed loss policy clears the answer to a pending check and is shown before it is sent (GM %s)", async gm => {
   const { board, queryClient, user, requests } = await openBoard("none", gm, false, false, true);
-  await user.click(button("1 pending"));
+  const save = gm ? "Save results" : "Apply selected";
+  await user.click(button(gm ? "1 pending" : "1 pending save"));
   expect(screen.getByText(/A failure ends concentration/)).toBeVisible();
-  if (!gm) await user.click(button("Resolve saves"));
-  await user.click(button("Fail"));
+  await user.click(button(/^Fail(?! remaining)/));
   const updated = structuredClone(board);
   updated.version++;
   updated.settings = { ...updated.settings, automation: { ...updated.settings.automation, concentrationLoss: false } };
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
   const place = () => gm ? screen.getByRole("region", { name: "Pending" }) : screen.getByRole("dialog");
   await waitFor(() => expect(place()).toHaveTextContent("A failure does not end concentration"));
-  expect(place()).toHaveTextContent("Changed");
+  expect(place()).toHaveTextContent(/changed/i);
   expect(document.body).not.toHaveTextContent("A failure ends concentration");
   expect(within(place()).queryByRole("button", { pressed: true })).toBeNull();
-  expect(button("Save results")).toBeDisabled();
-  if (!gm) await user.click(button("Review changes"));
-  await user.click(button("Fail"));
-  await user.click(button("Save results"));
+  expect(button(save)).toBeDisabled();
+  await user.click(button(/^Fail(?! remaining)/));
+  await user.click(button(save));
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: [{ outcome: "failure" }],
   } }] }]);
@@ -344,11 +343,10 @@ test.each(["double click", "held T"])("%s cannot advance twice after fast accept
 
 test("a player's selected check survives revealing its hidden source, which only changes the name shown", async () => {
   const { board, user, queryClient } = await openBoard("start", false, false, false, false, "Carrion Crawler \u2014 Paralyzing Tentacles");
-  await user.click(button("1 pending"));
-  await user.click(button("Resolve saves"));
+  await user.click(button("1 pending save"));
   expect(screen.getByRole("dialog")).toHaveTextContent("Paralyzing Tentacles");
   expect(document.body).not.toHaveTextContent("Carrion Crawler");
-  await user.click(button("Fail"));
+  await user.click(button(/^Fail/));
   expect(screen.getByRole("dialog")).toHaveTextContent("1 of 1 selected");
   const updated = structuredClone(board);
   updated.version++;

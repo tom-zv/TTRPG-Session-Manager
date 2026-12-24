@@ -20,7 +20,7 @@ export type SettingsProps = {
   /** Server states read this visit. After a send without an answer, Apply waits for a later one. */
   syncs?: number;
   /** Read the board again, which shows whether the change applied. */
-  recheck?: () => Promise<void> | void;
+  recheck?: () => Promise<unknown> | void;
   /** The last read of the board did not finish. */
   readFailed?: boolean;
 };

@@ -1,7 +1,8 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
 import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
-import type { PcAbility, PcAcquireEntity, PcBuild, PcSkill, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcSkill, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
+import { PC_CAPPED_MARK } from "./marks.js";
 import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
 import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
 
@@ -170,6 +171,16 @@ export const CLASS_FEATURE_KINDS: readonly PcCatalogKind[] = ["classFeature", "s
 export const isClassFeatureKind = (kind: PcCatalogKind) => CLASS_FEATURE_KINDS.includes(kind);
 const isFeatKind = (kind: PcCatalogKind) => kind === "feat" || kind === "optionalFeature";
 
+/**
+ * Whether the character held this copy before the level that asks the choice, as one a player or GM gave by hand ahead of it
+ * (C6c-1-R7). A copy that does not say when it came, or a class whose levels are not recorded, says nothing.
+ */
+export function pcHeldAhead(build: PcBuild, feature: PcFeature, classId: PcClassId | undefined, classLevel: number | undefined): boolean {
+  if (feature.from !== undefined || feature.acquiredAtLevel === undefined || classId === undefined || classLevel === undefined) return false;
+  const reached = build.levels?.filter(record => record.classId === classId)[classLevel - 1]?.level;
+  return reached !== undefined && feature.acquiredAtLevel < reached;
+}
+
 /** A copy of the option linked to no pick, of this class or of none: one held from before a choice asked for it. */
 export const pcHeldCopy = (features: readonly PcFeature[], catalogId: number, classId: PcClassId | undefined) => features.find(feature =>
   feature.from === undefined && feature.source.catalogId === catalogId
@@ -249,6 +260,33 @@ export function pcPickedFrom(build: Pick<PcBuild, "features">, id: PcFeatureId):
   };
   visit(id);
   return { gone, kept };
+}
+
+/** The plan detail of a choice's pick held as a feature. The second and later copies of one repeatable option are numbered. */
+export const pcPickDetail = (choice: string, target: number, copy = 1): string => `choice.${choice}.${target}${copy > 1 ? `#${copy}` : ""}`;
+
+/** The choice and copy such a line's key names, for its option and target. */
+export function pcPickedLine(optionId: number, key: string, target: number): { choice: string; copy: number } | undefined {
+  const prefix = `${optionId}:feature:choice.`;
+  const copy = /#(\d+)$/.exec(key);
+  const body = copy ? key.slice(0, copy.index) : key;
+  return body.startsWith(prefix) && body.endsWith(`.${target}`)
+    ? { choice: body.slice(prefix.length, body.length - `.${target}`.length), copy: copy ? Number(copy[1]) : 1 } : undefined;
+}
+
+/**
+ * Which selection a feature held for a choice (`from`) answers: the one with its target. A repeatable option picked more than
+ * once in one question has a feature for each pick, matched in order: both lists grow at the end and lose entries in place.
+ */
+export function pcAnswersPick(build: PcBuild, { id, from, source }: PcFeature): (selection: PcFeatureChoiceSelection) => boolean {
+  const target = source.catalogId;
+  const isTarget = (selection: PcFeatureChoiceSelection) => target !== undefined && selection.catalogId === target;
+  const answers = from && (ownerFeature(build, from.ref)?.choices ?? pcOriginAt(build, from.ref)?.choices);
+  const picks = answers?.find(answer => answer.key === from!.choice)?.selections.filter(isTarget) ?? [];
+  if (picks.length < 2) return isTarget;
+  const own = picks[build.features.filter(feature => feature.source.catalogId === target && feature.from?.ref === from!.ref
+    && feature.from.choice === from!.choice).findIndex(feature => feature.id === id)];
+  return selection => own !== undefined && isTarget(selection) && selection.key === own.key;
 }
 
 /** The build with these features no longer held for a choice. */
@@ -364,5 +402,6 @@ export const pcTrainingOwnerIds = (build: PcBuild): number[] =>
 export const isStartingClass = (option: PcCatalogOptionDetail, build: PcBuild, entry: PcClass | undefined) =>
   option.kind === "class" && (build.startingClassId ?? build.classes[0]?.id) === entry?.id;
 
-/** `choice.<key>.<value>` of one of these choices. */
-export const markOf = (mark: string, keys: ReadonlySet<string>) => [...keys].some(key => mark.startsWith(`choice.${key}.`));
+/** `choice.<key>.<value>` of one of these choices, or the points a maximum left of it. */
+export const markOf = (mark: string, keys: ReadonlySet<string>) =>
+  [...keys].some(key => mark.startsWith(`choice.${key}.`) || mark.startsWith(`${PC_CAPPED_MARK}choice.${key}.`));

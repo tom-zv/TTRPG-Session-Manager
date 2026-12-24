@@ -82,12 +82,16 @@ export const fightsAsMonk = (
 const isInHand = (row: PcInventoryRow): boolean =>
   !!row.equipped && (row.rules?.weapon !== undefined || row.rules?.category === "melee weapon" || row.rules?.category === "ranged weapon");
 
+/** A Lance takes two hands on foot (PHB: its Special property; XPHB: "Two-Handed (unless mounted)"). */
+const isLance = (row: PcInventoryRow): boolean => /\blance\b/i.test(itemName(row))
+  && (pcWeaponHas(row, "special") || (row.rules?.weapon?.properties?.some(property => /\(unless mounted\)/i.test(property)) ?? false));
+
 /**
  * One melee weapon in one hand. A row of several is a pair in hand, unless it is a supply to throw: Light ones are the two of
- * two-weapon fighting. A PHB Lance takes two hands on foot (its Special property), and the sheet does not know who is mounted.
+ * two-weapon fighting. A Lance does not count: the sheet does not know who is mounted, so it only gets a note.
  */
 const isDueling = (row: PcInventoryRow, rows: readonly PcInventoryRow[]): boolean =>
-  isMelee(row) && !pcWeaponHas(row, "two-handed") && !(pcWeaponHas(row, "special") && /\blance\b/i.test(itemName(row)))
+  isMelee(row) && !pcWeaponHas(row, "two-handed") && !isLance(row)
   && rows.filter(isInHand).length === 1 && (row.quantity === 1 || (pcWeaponHas(row, "thrown") && !pcWeaponHas(row, "light")));
 
 /** The average of "2d6". Damage in other words counts as more than any die, so nothing replaces it. */
@@ -177,6 +181,7 @@ export function pcWeaponUse(
   }
   if (rules.has("magicIntelligence") && isMagic(row)) abilities.push("int");
   const dueling = rules.has("dueling") && isDueling(row, rows);
+  const mounted = rules.has("dueling") && isLance(row) && row.quantity === 1 && rows.filter(isInHand).length === 1;
   const thrown = rules.has("thrownWeapon") && pcWeaponHas(row, "thrown");
   const higher = (dice: string | undefined) => martialArtsDie !== undefined && (martialArtsDie + 1) / 2 > averageRoll(dice);
   const damageDice = row.rules?.weapon?.damage;
@@ -191,6 +196,7 @@ export function pcWeaponUse(
     notes: [
       ...(twoHanded ? [`Two-handed: ${twoHanded}${dueling ? ", without the +2 for one hand" : ""}`] : []),
       ...(thrown && !isRanged(row) ? ["Thrown: +2 damage"] : []),
+      ...(mounted ? ["Mounted: +2 damage"] : []),
     ],
   };
 }

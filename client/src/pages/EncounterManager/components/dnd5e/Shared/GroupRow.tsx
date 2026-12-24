@@ -2,7 +2,7 @@ import { useContext, useRef, useState, type ReactNode } from "react";
 import { EffectBoard } from "./Effects/useEffectPicker.js";
 import { statusEntries, StatusBadges } from "./Effects/StatusBadges.js";
 import { GraveSlot } from "./DnD5eEntityRow/GraveSlot.js";
-import { ReactionMark } from "./DnD5eEntityRow/ReactionMark.js";
+import { EntityReaction } from "./Reactions/NamedReactions.js";
 import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./DnD5eEntityRow/vitalStatus.js";
 import { FiEyeOff, FiShield } from "react-icons/fi";
 import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
@@ -181,7 +181,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
               <span className={styles.tileControls} inert={!!targets?.draft}>
               <StatusBadges member={member} slots={2} size={15} verb="Conditions of" add={false} className={styles.tileConditions} />
               {(targets || onMarkReaction) && inPlay && (
-                <ReactionMark used={!!member.reactionUsed} onMark={used => mark(member.instanceId, used)} locked={!!marking}
+                <EntityReaction entity={member} name={name} controls used={!!member.reactionUsed} onMark={used => mark(member.instanceId, used)} locked={!!marking}
                   recovery={marking?.id === member.instanceId && marking.reading
                     ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />)}
               {hpControls && targets && (

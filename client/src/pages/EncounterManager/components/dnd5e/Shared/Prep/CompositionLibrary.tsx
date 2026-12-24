@@ -32,7 +32,7 @@ export interface BoardLink {
   /** The last request got no answer, so it may have been applied. */
   unconfirmed: () => boolean;
   /** Reads the board again. */
-  reread: () => Promise<void> | undefined;
+  reread: () => Promise<unknown> | undefined;
   readFailed: boolean;
   /** Grows with every state read from the server. */
   syncs: number;

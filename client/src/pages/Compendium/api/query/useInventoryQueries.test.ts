@@ -285,10 +285,14 @@ describe("the stat block after an inventory write", () => {
     await waitFor(() => expect(shownAc()).toEqual([16, 16]));
     const myCharacter = MY_CHARACTER_KEYS.detail(2, 7, ENTITY);
     queryClient.setQueryData(myCharacter, character(16));
+    // These show the maximum HP, which an item that changes Constitution moves.
+    const summaries = ENTITY_KEYS.summaryLists();
+    queryClient.setQueryData(summaries, []);
 
     await act(() => result.current.save.mutateAsync(remove));
     await waitFor(() => expect(shownAc()).toEqual([15, 15]));
     expect(queryClient.getQueryState(myCharacter)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(summaries)?.isInvalidated).toBe(true);
 
     await act(() => result.current.give.mutateAsync(give));
     await waitFor(() => expect(shownAc()).toEqual([16, 16]));

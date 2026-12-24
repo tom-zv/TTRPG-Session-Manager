@@ -72,6 +72,60 @@ describe("Armor Class", () => {
     expect([mail, held, plain].map(row => calculate([{ ...row, copy: undefined }]).ac.total)).toEqual([16, 14, 12]);
   });
 
+  describe("that counts only without armor", () => {
+    const bracers = worn("Bracers of Defense", [{ kind: "armorClass", mode: "bonus", value: 2, when: "noArmorOrShield" }]);
+    const robe = worn("Robe of the Archmagi", [{ kind: "armorClass", mode: "base", value: 15, when: "noArmor" }]);
+    const leather = worn("Leather", [acBase(11)], { rules: { category: "light armor" } });
+    const overruled = (items: PcInventoryRow[], build = derived) =>
+      calculate(items, build).itemModifiers.filter(modifier => modifier.overruled).map(modifier => modifier.item);
+    const option = (more: object): PcBuild => ({ ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "Mage Armor", base: 13, ability: "dex", ...more }] } });
+    const formula = (name: string): PcBuild => ({
+      ...derived, species: { name: "Training", applied: [`effect.armor=formula:${name}`] },
+      armor: { options: [], manual: null, selectedId: `formula:${name}` as PcArmorId },
+    });
+
+    test("Bracers of Defense add 2 without armor and shield, and are marked as not counted with either", () => {
+      expect([calculate([bracers]).ac.total, overruled([bracers])]).toEqual([14, []]);
+      expect([calculate([bracers, leather]).ac.total, overruled([bracers, leather])]).toEqual([13, ["Bracers of Defense"]]);
+      expect([calculate([bracers, shield("Shield", 2)]).ac.total, overruled([bracers, shield("Shield", 2)])]).toEqual([14, ["Bracers of Defense"]]);
+      // Carried armor is not worn.
+      expect(calculate([bracers, { ...leather, equipped: undefined }]).ac.total).toBe(14);
+    });
+
+    test("they add to Unarmored Defense and to an armor option without a shield of its own", () => {
+      // Barbarian 10 + 2 + 1 keeps its shield, which ends the bracers' bonus; monk 10 + 2 + 1.
+      expect(calculate([bracers], formula("barbarian")).ac.total).toBe(15);
+      expect(calculate([bracers, shield("Shield", 2)], formula("barbarian")).ac.total).toBe(15);
+      expect(overruled([bracers, shield("Shield", 2)], formula("barbarian"))).toEqual(["Bracers of Defense"]);
+      expect(calculate([bracers], formula("monk")).ac.total).toBe(15);
+      expect(calculate([bracers], formula("tortle")).ac.total).toBe(19);
+      // A shell ignores armor, but the character still wears it.
+      expect([calculate([bracers, leather], formula("tortle")).ac.total, overruled([bracers, leather], formula("tortle"))])
+        .toEqual([17, ["Bracers of Defense", "Leather"]]);
+      expect(calculate([bracers], option({})).ac.total).toBe(17);
+      expect([calculate([bracers], option({ shieldBonus: 2 })).ac.total, overruled([bracers], option({ shieldBonus: 2 }))])
+        .toEqual([17, ["Bracers of Defense"]]);
+    });
+
+    test("a robe's base replaces a lower one, takes a shield, and yields to worn armor even when that is worse", () => {
+      expect(calculate([robe]).ac.total).toBe(17);
+      expect(calculate([robe, shield("Shield", 2)]).ac.total).toBe(19);
+      expect([calculate([robe, leather]).ac.total, overruled([robe, leather])]).toEqual([13, ["Robe of the Archmagi"]]);
+      expect([calculate([robe], formula("tortle")).ac.total, overruled([robe], formula("tortle"))]).toEqual([17, ["Robe of the Archmagi"]]);
+      const silk = worn("Pride Silk Outfit", [{ kind: "armorClass", mode: "base", value: 11, when: "noArmor" }]);
+      expect([calculate([silk, robe]).ac.total, overruled([silk, robe])]).toEqual([17, ["Pride Silk Outfit"]]);
+    });
+
+    test("a robe is not armor: it leaves Unarmored Defense, Unarmored Movement and the bracers alone", () => {
+      const monk: PcBuild = { ...formula("monk"), classes: [{ ...wizard, rules: { unarmoredMovementByLevel: [0, 10, 10, 10, 10] } }] };
+      const { ac, speeds } = calculate([robe, bracers], monk);
+      expect(ac.formulas[0]).toMatchObject({ eligible: true });
+      expect(speeds.walk).toBe(40);
+      expect(ac.total).toBe(19);
+      expect(overruled([robe, bracers], monk)).toEqual([]);
+    });
+  });
+
   test("a manual Armor Class wins over every item, also the stat block's before anyone derives it", () => {
     const items = [worn("Plate", [acBase(18, 0)]), shield("Shield", 2)];
     for (const [manual, total] of [[12, 12], [undefined, 15]] as const) {

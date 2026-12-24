@@ -12,11 +12,11 @@ import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/sp
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
   pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
-  pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers, selectionsOf,
+  pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers, selectionsOf, updateOwnerOrigin,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, isPcOwnershipMark, pcClaimedTraining, pcPriorTraining, pcTrainingMark,
-  pcGrantMarks, pcUnownedLines, pcLineMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
+  pcGrantMarks, pcUnownedLines, pcLineMark, pcTypedSpeedMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
   pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
   PC_OWN_MARK, PC_PRIOR_MARK, PC_SHARE_MARK, pcLineOwnership, pcWithOwnMarks, pcWithSoleGrants,
   pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey,
@@ -29,12 +29,13 @@ import {
 import { pcFollowedPackages, pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
-  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
+  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, pcSlotFeats, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
   pcBookPickRows, pcSpellbookClass, pcSpellbookIds, pcSpellPickOwnerIds,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcHeldFeatSpellSlot, pcWithFeatSpellSlot } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcIgnoredIncreases, pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcReplacesClassFeature } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
-import { pcProgressionGrantIds, pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { pcProgressionGrantIds, pcWithoutLostPicks, pcWithoutOldSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcDefenseValue, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import {
   pcAbilityAward, pcAppliedIncreases, pcAbilityIssue, pcReleaseAbilityAnswers, type PcScoreDecrease,
@@ -43,7 +44,7 @@ import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/save
 import { pcDoubledSkills, pcGrantedPackages, pcInitiateAbilities, pcWithUpgradeRanks, substitutePrimary } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTrainingClaims, type PcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import {
-  pcDisplacedFeatures, pcGoneFeatures, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
+  pcDisplacedFeatures, pcGivenUpCopies, pcGoneFeatures, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import {
   applyPcBackgroundCustom, NO_OTHER_GRANTS, sameBackground, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
@@ -263,9 +264,13 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
   return { ...build, spellSources, pools: [...pools, ...allowances.values()] };
 }
 
-/** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */
-function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSelection[] {
-  const used = new Set(selections.map(selection => selection.key).filter(key => key !== ""));
+/** The targets picked more than once. */
+const repeatedTargets = (selections: readonly PcFeatureChoiceSelection[]): Set<number> => new Set(selections.flatMap(({ catalogId }, at) =>
+  catalogId !== undefined && selections.findIndex(other => other.catalogId === catalogId) !== at ? [catalogId] : []));
+
+/** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. `taken`: keys not to give again. */
+function withPickKeys(selections: PcFeatureChoiceSelection[], taken: readonly string[] = []): PcFeatureChoiceSelection[] {
+  const used = new Set([...taken, ...selections.map(selection => selection.key).filter(key => key !== "")]);
   let next = 0;
   return selections.map(selection => {
     if (selection.key !== "") return selection;
@@ -395,6 +400,8 @@ export class BuildResolver {
   private readonly branches = new Map<string, string>();
   /** One answer per owner's substitute slot across all requests in this save (15-R5), by `<owner> <choice key>`. */
   private readonly substitutes = new Map<string, PcFeatureChoice>();
+  /** Answers with a repeated option, by option and answer as sent: a later request of this save that sends the same one names the same picks. */
+  private readonly repeats = new Map<string, PcFeatureChoice>();
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -897,6 +904,10 @@ export class BuildResolver {
       }
       default: {
         if (!LINKED_CHOICES.includes(definition.kind)) throw issue("key", "Unsupported choice.");
+        // A save adds two new copies of a repeatable option in two requests with the same answer: it is resolved once.
+        const sent = `${owner.id} ${JSON.stringify(choice)}`;
+        const resolved = this.repeats.get(sent);
+        if (resolved) return resolved;
         const granted = pcProgressionGrantIds(owner, definition);
         const selections: PcFeatureChoiceSelection[] = [];
         for (const [s, selection] of choice.selections.entries()) {
@@ -914,14 +925,22 @@ export class BuildResolver {
           if (granted.has(picked.id)) throw issue(`selections.${s}.catalogId`, `${owner.name} grants ${picked.name} already: choose another.`);
           selections.push({ key: "", label: picked.name, paragraphs: sectionParagraphs(picked), catalogId: picked.id });
         }
-        if (new Set(selections.map(selection => selection.catalogId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
-        return { key: choice.key, selections: withPickKeys(selections) };
+        const repeated = repeatedTargets(selections);
+        for (const id of repeated) {
+          const copies = selections.filter(selection => selection.catalogId === id);
+          if (copies.some(copy => copy.key === "") && !(await this.option(id))?.metadata.repeatable) throw issue("selections", "A selection is repeated.");
+        }
+        // The key of a copy given up is not given to a new one: the feature held for it goes.
+        const held = repeatedTargets(stored?.selections ?? []);
+        const answer = { key: choice.key, selections: withPickKeys(selections, stored?.selections.flatMap(({ key, catalogId }) => held.has(catalogId!) ? [key] : [])) };
+        if (repeated.size || held.size) this.repeats.set(sent, answer);
+        return answer;
       }
     }
   }
 
   private async choices(
-    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, build: PcBuild, entry?: PcClass, classId = entry?.id,
+    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, build: PcBuild, entry?: PcClass, classId = entry?.id, whole = false,
   ): Promise<PcFeatureChoice[]> {
     const resolved: PcFeatureChoice[] = [];
     for (const [index, choice] of choices.entries()) {
@@ -933,8 +952,10 @@ export class BuildResolver {
         resolved.push(previous);
         continue;
       }
-      // With the answers this request gives: one of them can turn a question back on (`unless`).
-      const definition = pcChoiceDefinition(detail, choice.key, [...choices, ...stored]);
+      // With the answers this request gives: one of them can turn a question back on (`unless`). `whole`: they are the
+      // owner's whole list (Edit choices), so a stored answer left out turns nothing off. The stored answer to this question
+      // counts all the same: a replacement taken before it was hidden can still be given up for the printed side.
+      const definition = pcChoiceDefinition(detail, choice.key, [...choices, ...whole ? previous ? [previous] : [] : stored]);
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
@@ -973,7 +994,7 @@ export class BuildResolver {
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
     const held = sameSource ? previous.choices : [];
-    const resolved = await this.choices(detail, choices, held, `${path}.choices`, build, undefined, feature.classId);
+    const resolved = await this.choices(detail, choices, held, `${path}.choices`, build, undefined, feature.classId, true);
     const refused = groupAnswerIssue(detail, resolved, held, Math.max(1, pcTotalLevel(build)), build.classes.find(entry => entry.id === feature.classId)?.level, true);
     if (refused) throw buildIssue(`${path}.choices.${refused.at}.${refused.field}`, refused.message);
     return sameSource
@@ -1025,6 +1046,35 @@ export class BuildResolver {
     }
   }
 
+  /** The held feats an option reads, by ID: those this viewer's campaign shows, or with `owned` also the hidden ones. */
+  async heldFeats(option: PcCatalogOptionDetail, build: PcBuild, owned = false): Promise<Map<number, PcCatalogOptionDetail>> {
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of pcHeldFeatSources(option, build)) {
+      const detail = owned ? await this.ownedDetail(id) : await this.option(id);
+      if (detail) options.set(id, detail);
+    }
+    return options;
+  }
+
+  /**
+   * The saved build with each feat's spell slot paying for the feats held now (C14-4-R2): one taken, changed or removed after
+   * the feat counts from this save on, and the table of one it replaced goes. Nothing changes while one of them cannot be read.
+   */
+  async slotFeats(build: PcBuild): Promise<PcBuild> {
+    let next = build;
+    for (const { ref, origin } of pcTrainingOwners(build)) {
+      const slot = origin.applied?.flatMap(mark => pcHeldFeatSpellSlot(mark, origin) ?? [])[0];
+      const option = slot && await this.ownedDetail(slot.catalogIds[0]);
+      if (!slot || !option?.metadata.featSpellSlot) continue;
+      const options = await this.heldFeats(option, build, true);
+      if (options.size < pcHeldFeatSources(option, build).length) continue;
+      const feats = pcSlotFeats(option, { build, options, characterLevel: 1 }).map(feat => feat.id);
+      if (samePcJson([...feats].sort(), slot.catalogIds.slice(1).sort())) continue;
+      next = pcWithoutOldSlotTable(updateOwnerOrigin(next, ref, held => pcWithFeatSpellSlot(held, slot.resourceKey, feats)), ref, option, options);
+    }
+    return next;
+  }
+
   /**
    * A refreshed feat that casts with another held feat's ability takes it where only one can be meant, so its spells keep
    * their numbers when the catalog replaces the question it asked before. An answer it holds stays.
@@ -1033,11 +1083,7 @@ export class BuildResolver {
     const question = option.choices.find(choice => choice.key === PC_INITIATE_ABILITY);
     if (question?.kind !== "ability") return choices;
     const held = choices.find(choice => choice.key === question.key)?.selections[0]?.key;
-    const options = new Map<number, PcCatalogOptionDetail>();
-    for (const id of pcHeldFeatSources(option, build)) {
-      const detail = await this.option(id);
-      if (detail) options.set(id, detail);
-    }
+    const options = await this.heldFeats(option, build);
     const abilities = pcInitiateAbilities(option, { build, options, featureId, selections: choices, characterLevel: 1 });
     // An answer the followed feats still allow stays; with several allowed, the player chooses.
     const value = abilities?.size === 1 && (held === undefined || !abilities.has(held))
@@ -1404,10 +1450,12 @@ export class BuildResolver {
         }
         if (owner && answered) this.branches.set(`${owner} ${groupId}`, alternativeId);
       }
+      const givenUp = owner ? pcGivenUpCopies(build, owner, selections) : [];
+      if (givenUp.length > 0) ({ build, entity } = pcWithoutPickedFeatures({ build, entity }, givenUp, await this.pickDetails(build, givenUp), decrease));
       if (feature) {
         const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
         selections = [...answered.values()];
-        build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
+        build = { ...build, features: build.features.map(candidate => candidate.id === feature.id ? { ...candidate, choices: [...answered.values()] } : candidate) };
         // A class feature's pick answered anew gives up the feature held for the old one, as an origin's does below, and a
         // package answered anew the counters of the one it leaves (the armor model's). A copy held from before the
         // question is taken as its pick.
@@ -1582,7 +1630,7 @@ export class BuildResolver {
     // The lines this acquisition decides that its owner does not own: held as the character's own, or declined (`prior.`).
     const decided = this.decided(option, owner, classId, taken);
     const claimed = await this.claimed();
-    const prior = pcUnownedLines(lines, new Set(added.map(line => line.key)), decided, claimed);
+    const prior = [...pcUnownedLines(lines, new Set(added.map(line => line.key)), decided, claimed), ...await this.typedSpeeds(lines, context.build, option, decided)];
     // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
     const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context,
       added.filter(line => line.apply?.kind !== "spell" || spells.has(line.key)), { options, spells, recordAwards: true, newId: prefix => `${prefix}-${randomUUID()}`, stored: this.stored }, prior);
@@ -1740,6 +1788,20 @@ export class BuildResolver {
     };
   }
 
+  /**
+   * The climb, swim and fly speeds this save decides that the player typed: on the sheet already, and named by no other
+   * option the character holds, or only by ones that found them typed too. Each stays when its new owner goes.
+   */
+  private async typedSpeeds(lines: readonly PcAcquireLine[], build: PcBuild, option: PcCatalogOptionDetail, decided: (line: PcAcquireLine) => boolean): Promise<PcAcquireLine[]> {
+    const held = lines.filter(line => line.alreadyPresent && line.apply?.kind === "speed" && !("relativeTo" in line.apply) && !line.apply.branch
+      && line.apply.mode !== "walk" && decided(line));
+    if (!held.length) return [];
+    const others = pcTrainingOwners(build).filter(({ origin }) => origin.catalogId !== undefined && origin.catalogId !== option.id);
+    const details = await Promise.all(others.map(({ origin }) => this.ownedDetail(origin.catalogId!)));
+    return held.filter(({ apply }) => apply?.kind === "speed" && details.every((detail, at) => detail
+      && (detail.metadata.speeds?.[apply.mode] === undefined || others[at].origin.applied?.includes(pcTypedSpeedMark(apply.mode)))));
+  }
+
   /** What the stored character's owners surely gave (`pcTrainingClaims`) and what this save applied so far: a held value they gave is not the character's own. */
   private async claimed(): Promise<ReadonlySet<string>> {
     this.storedClaims ??= this.stored ? this.claimsOf(this.stored) : Promise.resolve(undefined);
@@ -1791,7 +1853,7 @@ export class BuildResolver {
         const wrong = pcAbilityIssue(option, changed, lines, new Set());
         if (wrong) throw buildIssue(`build.features.${at}.choices`, wrong.message);
       }
-      const unowned = pcUnownedLines(lines, new Set(), decided, claimed);
+      const unowned = [...pcUnownedLines(lines, new Set(), decided, claimed), ...await this.typedSpeeds(lines, build, option, decided)];
       if (unowned.length > 0) build = pcWithOwnershipMarks(build, ref, unowned);
       // A held fixed grant another owner gives is this owner's second claim, as in `acquire` (Q57).
       const shared = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !unowned.includes(line));
@@ -1885,9 +1947,10 @@ export class BuildResolver {
     const uncertain = new Set(lines.filter(line => pcLineOwnership(held, option, line) === "uncertain"));
     // A held fixed grant with a substitute, of an owner saved before `own.` marks existed, is its own only when no other
     // owner's option gives it at all: `prior.` or `share.` would ask the substitute of an owner that is not owed one
-    // (C14-3-R1). Another owner that old has no marks either, or an Update's `prior.`, so both count as a source (R12).
-    const fixedPriors = (origin: PcOrigin) => new Set((origin.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK) && !mark.includes(":choice.")));
-    const unsettled = pcTrainingOwners(stored).reduce((build, owner) => pcWithoutOwnerMarks(build, owner.ref, fixedPriors(owner.origin)), stored);
+    // (C14-3-R1). Another owner that old has no marks either, or an Update's `prior.`, so both count as a source (R12), and
+    // so does a pick of a value the character held already (R14).
+    const priors = (origin: PcOrigin) => new Set((origin.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK)));
+    const unsettled = pcTrainingOwners(stored).reduce((build, owner) => pcWithoutOwnerMarks(build, owner.ref, priors(owner.origin)), stored);
     const others = await this.readClaims(unsettled, owner => owner.ref !== ref);
     const primaries = new Set(option.choices.flatMap(choice => {
       const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
@@ -1979,6 +2042,8 @@ export class BuildResolver {
     // The request's lowering of an ability stands for the increase, and each point of it for one increase only (14-R1).
     // A lowering short of the increase releases it whole: the rest is `owed`, for the caller to take (14b-R10).
     for (const { mark, ability, amount } of option ? pcAppliedIncreases(held, held.choices ?? [], option) : []) {
+      // One its maximum left without points lowers nothing: the answer's others tell what the request gave up.
+      if (amount === 0) continue;
       const lowered = decrease.get(ability) ?? 0;
       if (!gives(lowered > 0)) continue;
       marks.add(mark);

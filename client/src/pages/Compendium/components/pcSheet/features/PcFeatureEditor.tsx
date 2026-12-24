@@ -86,8 +86,9 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
     paragraphs: feature.paragraphs,
     fields: {
       name: feature.name, source: feature.source.name, level: feature.level?.toString() ?? "",
-      category: feature.category, timing: (feature.timing ?? "") as PcTiming | "", actionLabel: feature.actionLabel ?? "",
+      category: feature.category, actionLabel: feature.actionLabel ?? "",
     },
+    timing: (feature.timing ?? "") as PcTiming | "",
   }));
   const [fields, setFields] = useState(opening.fields);
   const [rules, setRules] = useState(() => rulesDraft(opening.paragraphs));
@@ -112,11 +113,18 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   const set = (patch: Partial<typeof fields>) => setFields(current => ({ ...current, ...patch }));
   const changed = (key: keyof typeof fields) => fields[key].trim() !== opening.fields[key];
   const linked = feature.source.catalogId !== undefined || isRedactedCatalogFeature(feature);
+  // Without a choice the list follows the character. A choice stays, so the form names the timing a save would replace.
+  const [timingChoice, setTimingChoice] = useState<PcTiming | "">();
+  const timingNow = feature.timing ?? "";
+  const timing = timingChoice ?? timingNow;
+  const timingChanged = timing !== timingNow;
+  const timingMoved = timingNow !== opening.timing || (save.command.note?.kind === "conflict" && timingChanged);
+  const timingName = OPTIONAL_TIMING_OPTIONS.find(entry => entry.value === timingNow)?.label;
   const paragraphs = rulesParagraphs(rules);
   const rulesChanged = !sameJson(paragraphs, opening.paragraphs);
   const usesChanged = (entry: UsesDraft, index: number) => !sameJson(entry.value, openingUses[index].value);
   const choicesChanged = choosing && held.dirty;
-  const dirty = (Object.keys(fields) as (keyof typeof fields)[]).some(changed) || rulesChanged || choicesChanged || uses.some(usesChanged);
+  const dirty = (Object.keys(fields) as (keyof typeof fields)[]).some(changed) || timingChanged || rulesChanged || choicesChanged || uses.some(usesChanged);
   const discard = useDiscard(dirty, onClose);
 
   const submit = async () => {
@@ -156,8 +164,8 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
           if (level === undefined) delete next.level;
           else next.level = level;
         }
-        if (changed("timing")) {
-          if (fields.timing) next.timing = fields.timing;
+        if (timingChanged) {
+          if (timing) next.timing = timing;
           else delete next.timing;
         }
         if (changed("actionLabel")) {
@@ -198,9 +206,17 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
           <>
             <div className={styles.field}>
               <label htmlFor={ids.timing}>Action timing</label>
-              <select id={ids.timing} value={fields.timing} onChange={event => set({ timing: event.target.value as PcTiming | "" })}>
+              <select id={ids.timing} value={timing} onChange={event => {
+                const chosen = event.target.value as PcTiming | "";
+                setTimingChoice(chosen === timingNow ? undefined : chosen);
+              }}>
                 {OPTIONAL_TIMING_OPTIONS.map(entry => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
               </select>
+              {timingMoved && (timingChanged || timingChoice === undefined) && (
+                <p className={styles.note} role="status">
+                  This character&apos;s timing is now {timingName}. {timingChanged ? "Saving replaces it with your choice." : "It stays that way unless you choose another."}
+                </p>
+              )}
             </div>
             <div className={styles.field}>
               <label htmlFor={ids.note}>Action note</label>

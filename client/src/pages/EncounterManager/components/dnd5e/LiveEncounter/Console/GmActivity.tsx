@@ -5,7 +5,7 @@ import { reopenInput, type ReopenedInput } from "../../Shared/reopenDraft.js";
 import { getGroupPreview } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { useHistoryAction, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { EffectsIcon } from "../../Shared/toolIcons.js";
-import { creditOf, entryAmount, entryDetail, entryTitle, hpResults, outcomeLine, refusalText, resultText, type HpResult } from "./activityText.js";
+import { creditOf, entryAmount, entryDetail, entryTitle, hpResults, isAdvance, outcomeLine, refusalText, resultText, settledText, turnOutcome, type HpResult } from "./activityText.js";
 import { isImmediate, lineText, lineWarns, type Corrections, type OpenReview } from "./useCorrections.js";
 import styles from "./GmActivity.module.css";
 
@@ -176,31 +176,36 @@ function Review({ scope, corrections, entries, send, back: leave, review: { entr
   const plan = !grouped ? correction : group?.ok ? group : undefined;
   const actions = group?.ok ? group.actions : undefined;
   const verb = kind === "rewind" ? "Rewind" : verbOf(entry);
-  const noun = hpResults(entry).some(isDamage) ? "hit" : "action";
+  const noun = isAdvance(entry) ? "turn" : hpResults(entry).some(isDamage) ? "hit" : "action";
   const label = plan && plan.preview.targets.length > 1 ? `${verb} ${plan.preview.targets.length} actions` : input ? "Undo and edit" : `${verb === "Redo" ? "Redo" : "Undo"} ${noun}`;
-  const lines = plan?.outcomes?.map(outcomeLine);
+  const settled = plan?.outcomes && settledText(plan.outcomes);
+  // A turn stands above its own review, by who acts and when. Anything else has it among its lines.
+  const turn = isAdvance(entry) && kind !== "rewind" && !actions ? turnOutcome(plan?.outcomes) : undefined;
+  const lines = plan?.outcomes?.filter(outcome => outcome.kind !== "settledCheck" && outcome !== turn).map(outcomeLine);
   return <div className={styles.root}>
     <header className={styles.title}>
       <h2>Review {verb.toLowerCase()}</h2>
       <button ref={back} type="button" className={styles.back} disabled={sending} onClick={once(leave)}>Back</button>
     </header>
     <div className={styles.review}>
-      <h3>{kind === "rewind" ? `Rewind to before ${entryTitle(entry)}?` : actions ? `Restore ${actions.length} actions` : entryTitle(entry)}</h3>
+      <h3>{kind === "rewind" ? `Rewind to before ${entryTitle(entry)}?` : actions ? `Restore ${actions.length} actions` : turn?.subject && turn.turn ? `${turn.subject} → ${turn.turn}` : entryTitle(entry)}</h3>
+      {turn && <p className={styles.sub}>{outcomeLine(turn).value}</p>}
       {group && !group.ok ? <p role="alert" className={styles.gold}>{refusalText(group, entries.find(row => row.operationId === group.blockerId))}</p>
         : !plan ? <p role="status">Loading what this changes…</p> : <>
-        <dl className={styles.box} aria-label="What changes">
+        {(!turn || !!lines?.length) && <dl className={styles.box} data-turn={!!turn} aria-label="What changes">
           {lines?.length ? lines.map(({ label: name, value, players }, index) => <div key={index} data-players={players}><dt>{name}</dt><dd>{value}</dd></div>)
             : <div><dt>{lines ? "Nothing on the board changes." : "The changes could not be read for this action."}</dt></div>}
-        </dl>
+        </dl>}
         {actions && <ol className={styles.timeline} aria-label="Actions">{actions.map(action => <li key={action.operationId}>
           <b>{entryTitle(action)}</b><small>Round {action.round}</small><span>{entryAmount(action).text}</span></li>)}</ol>}
         <p className={styles.sub}>{kind === "rewind" ? "Includes this action and everything after it that still stands."
           : verb === "Redo" ? "Restores the recorded results. Nothing is rolled or calculated again." : `Other actions stay in place.${input ? " It opens as a draft with what was entered." : ""}`}</p>
       </>}
       <div className={styles.end}>
+        {settled && <p>{settled}</p>}
         <button type="button" disabled={sending} onClick={once(leave)}>Cancel</button>
         {plan && <button type="button" className={kind === "rewind" ? styles.dangerFill : styles.primary} data-confirm disabled={!ready || plan.preview.version !== version}
-          onClick={once(() => void send(entry, plan.preview, input))}>{sending ? "Applying…" : label}</button>}
+          onClick={once(() => void send(entry, plan, input))}>{sending ? "Applying…" : label}</button>}
       </div>
     </div>
   </div>;

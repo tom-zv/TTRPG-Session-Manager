@@ -5,6 +5,7 @@ import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
 import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -18,6 +19,7 @@ import { acquireAsServer, realCatalog, realOption, realOptions, realSheet } from
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
+import { removalNotes } from "./useChangePlan.js";
 
 beforeEach(() => {
   installLayoutApis();
@@ -347,6 +349,34 @@ test("undo only the last Monk level, keeping an independent boon, a swapped spel
   expect(screen.getByText(`${total} open`)).toBeVisible();
   await user.click(button("Back to sheet"));
   expect(screen.getByRole("button", { name: /^Level up/ })).toBeVisible();
+});
+
+test("undo says which row of one name is the feature and which the book entry", async () => {
+  const sheet = monkSix();
+  const { build } = sheet;
+  const { user } = renderBuild(reprojectSheet(sheet, { build: {
+    ...build,
+    features: build.features.map(feature => feature.name === "Strike" ? { ...feature, name: "Lullaby" } : feature),
+    spellSources: build.spellSources.map(source => ({ ...source, spells: source.spells.map(spell => ({ ...spell, availability: "preparable" as const, inSpellbook: true })) })),
+  } }));
+  await user.click(track("Level 6"));
+  await user.click(button("Undo this level"));
+  const rows = within(group("Removes")).getAllByRole("listitem").map(row => row.textContent);
+  // A name said once needs no word beside it.
+  expect(rows).toEqual(["LullabyFeature", "LullabyIn the spellbook", "Level 6"]);
+});
+
+test("a granted spell, its free cast and the book entry of one name are told apart, and two grants by who gave them", () => {
+  const spell = (id: string, patch: object) => ({ id: id as PcSpellId, name: "Haste", level: 3, availability: "alwaysPrepared" as const, ...patch });
+  const source = (id: string, name: string, ...spells: ReturnType<typeof spell>[]) => ({ id: id as PcSpellSourceId, origin: { name }, spells });
+  const pool = (id: string) => ({ id: id as PcManualPoolId, source: { name: "Any" }, label: "Haste", capacity: 1, recovery: [] });
+  const build = { ...monkSix().build, pools: [pool("spell-use-spell-a"), pool("typed")], spellSources: [
+    source("wizard", "Wizard", spell("book", { availability: "preparable", inSpellbook: true })), source("signature", "Signature Spells", spell("given", {})), source("boon", "Boon", spell("other", {})),
+  ] };
+  const row = (what: PcChangeRemoval["what"], id: string, label = "Haste") => ({ what, id, label });
+  const [cast, uses, book, given, other] = [row("pool", "spell-use-spell-a"), row("pool", "typed"), row("spell", "book"), row("spell", "given"), row("spell", "other")];
+  expect(removalNotes([cast, uses, book, given, row("feature", "x", "Fly")], build)).toEqual(["Free cast", "Uses", "In the spellbook", "Granted by Signature Spells", undefined]);
+  expect(removalNotes([given, other], build)).toEqual(["Granted by Signature Spells", "Granted by Boon"]);
 });
 
 test("a bound character cannot undo even a level without hit points", async () => {

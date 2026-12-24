@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { act, useEffect, useState, useSyncExternalStore } from "react";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -64,6 +64,27 @@ describe("the ability chooser", () => {
       key: "abilities", distribution: [2, 1],
       selections: [{ key: "int", label: "Intelligence", weight: 2 }, { key: "wis", label: "Wisdom", weight: 1 }],
     }]);
+  });
+
+  test("with two of three abilities at the maximum every distribution can be placed, without a score above 20", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser({ ...background, ceiling: 20 }, { scores: { int: 20, wis: 20, cha: 14 } });
+    // Charisma has room for the +2, so the others cannot waste it.
+    expect(tile(/^Intelligence/)).toHaveAttribute("aria-disabled", "true");
+    await user.click(tile(/^Charisma/));
+    await user.click(tile(/^Wisdom/));
+    expect(tile("Wisdom, +1, score 20 becomes 20")).toHaveAttribute("aria-pressed", "true");
+    expect(saved().choices[0].selections.map(({ key, weight }) => [key, weight])).toEqual([["cha", 2], ["wis", 1]]);
+    await user.click(tile("+1 / +1 / +1"));
+    expect(tile("Intelligence, +1, score 20 becomes 20")).toHaveAttribute("aria-pressed", "true");
+    expect(tile("Charisma, +1, score 14 becomes 15")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/21/)).toBeNull();
+  });
+
+  test("an ability at the maximum stays unavailable while another has room", () => {
+    renderChooser({ ...background, ceiling: 20 }, { scores: { int: 20, wis: 14, cha: 14 } });
+    expect(tile(/^Intelligence/)).toHaveAttribute("aria-disabled", "true");
+    expect(tile(/^Wisdom/)).not.toHaveAttribute("aria-disabled");
   });
 
   test("pressing a placed tile takes its weight back, and the next press places that weight again", async () => {
@@ -632,6 +653,94 @@ describe("assignment options", () => {
     expect(screen.getByRole("checkbox", { name: cloak.name })).not.toHaveAccessibleDescription(/Already taken/);
     await user.click(screen.getByRole("checkbox", { name: step.name }));
     expect(saved()[0].selections[0].catalogId).toBe(step.id);
+  });
+
+  test("a repeatable option takes another copy while a pick is open, each with its own remove button", async () => {
+    const user = userEvent.setup();
+    const saved = renderPicker({ ...invocation, count: 3 }, () => ({ status: "ready", retry: () => {},
+      data: { rows: [step, cloak], total: 2, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, repeatableIds: [step.id] } }));
+    const another = () => screen.queryByRole("button", { name: `Take another ${step.name}` });
+    expect(another()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: cloak.name }));
+    expect(screen.queryByRole("button", { name: /^Take another/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: step.name }));
+    await user.click(another()!);
+    expect(saved()[0].selections.map(pick => pick.catalogId)).toEqual([cloak.id, step.id, step.id]);
+    expect(new Set(saved()[0].selections.map(pick => pick.key)).size).toBe(3);
+    // Full: no line, and the focus is on the new copy.
+    expect(another()).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: `${step.name} (1)` })).toBeChecked();
+    expect(screen.getByRole("button", { name: `Remove ${step.name} (2) from your choices` })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(saved()[0].selections.map(pick => pick.catalogId)).toEqual([cloak.id, step.id]);
+    expect(another()).toHaveFocus();
+  });
+
+  test("focus stays in the picker while the offers are read again after each pick", async () => {
+    const user = userEvent.setup();
+    let reading = false;
+    const listeners = new Set<() => void>();
+    const read = (next: boolean) => act(() => {
+      reading = next;
+      listeners.forEach(listener => listener());
+    });
+    const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = () => {
+      const pending = useSyncExternalStore(listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }, () => reading);
+      // As the app's read does: nothing is offered while it is read again.
+      return pending ? { status: "loading", retry: () => {}, data: undefined } : { status: "ready", retry: () => {},
+        data: { rows: [step, cloak], total: 2, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, repeatableIds: [step.id] } };
+    };
+    renderPicker({ ...invocation, count: 2 }, useEligible);
+    const settle = () => {
+      read(true);
+      read(false);
+    };
+    const box = () => screen.getByRole("checkbox", { name: new RegExp(`^${step.name}`) });
+    const another = () => screen.getByRole("button", { name: `Take another ${step.name}` });
+    await user.click(box());
+    settle();
+    await user.click(another());
+    settle();
+    expect(screen.getByRole("button", { name: `Remove ${step.name} (2) from your choices` })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    settle();
+    expect(another()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    settle();
+    // The first copy's chip goes: its row stays, and offers another again.
+    await user.click(screen.getByRole("button", { name: `Remove ${step.name} (1)` }));
+    settle();
+    expect(another()).toHaveFocus();
+    // The last pick's chip goes: the row's checkbox takes the focus.
+    await user.click(screen.getByRole("button", { name: `Remove ${step.name}` }));
+    settle();
+    expect(box()).toHaveFocus();
+  });
+
+  test("held copies are named by what each is for, and removing the first leaves the second", async () => {
+    const user = userEvent.setup();
+    const definition: PcCatalogChoice = { ...invocation, count: 2 };
+    const selections = ["pick-1", "pick-2"].map(key => ({ key, label: step.name, catalogId: step.id }));
+    const copy = (id: string, cantrip: string) => ({ id, name: step.name, category: "class", source: { name: step.name, catalogId: step.id },
+      from: { ref: "class:w", choice: invocation.key }, choices: [{ key: "spell", selections: [{ key: "pick-1", label: cantrip }] }] });
+    const build = { ...emptyCaster.build, classes: [{ id: "w", level: 2, origin: { name: "Warlock", catalogId: 7, choices: [{ key: invocation.key, selections }] } }],
+      features: [copy("one", "Fire Bolt"), copy("two", "Ray of Frost")] } as unknown as PcBuild;
+    const { adapter } = createFakeCatalog({ options: [step] });
+    let latest: ChoiceDrafts = {};
+    renderWithProviders(
+      <PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible: () => ({ status: "ready", retry: () => {},
+        data: { rows: [step], total: 1, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, repeatableIds: [step.id] } }) }}>
+        <Harness definition={definition} build={build} answers={[{ key: invocation.key, selections }]}
+          eligibility={{ ...eligibility, choice: { owner: "class:w" as never, optionId: 7, key: invocation.key } }} report={drafts => { latest = drafts; }} />
+      </PcCatalogAdapterContext.Provider>,
+    );
+    expect(screen.getByRole("checkbox", { name: `${step.name} · Fire Bolt` })).toBeChecked();
+    expect(screen.getByRole("button", { name: `Remove ${step.name} · Ray of Frost from your choices` })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: `Remove ${step.name} · Fire Bolt` }));
+    expect(choicesFromDrafts([definition], latest).choices[0].selections).toEqual([selections[1]]);
   });
 
   test("the exchange line shows, and an optional rule's line only to a holder of its feature", () => {

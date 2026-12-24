@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcChange } from 'shared/DTO/pcSheets/changePlan.js';
 import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -109,12 +110,14 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
     await made.save({ expectedRevision: sheet.revisions.build, build: sheet.build }, made.owner.token).expect(200);
     return { before: sheet, after: await made.read() };
   };
-  /** Undoes the levels from this one as the change preview does. */
-  const undo = async (fromLevel: number, options: readonly PcCatalogOptionDetail[]) => {
+  /** Saves a build change as its preview does. */
+  const change = async (kind: PcChange, options: readonly PcCatalogOptionDetail[]) => {
     const sheet = await made.read();
-    const { build, entity } = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel }, new Map(options.map(entry => [entry.id, entry])));
+    const { build, entity } = resolveChangePlan(sheet, kind, new Map(options.map(entry => [entry.id, entry])));
     await made.save({ expectedRevision: sheet.revisions.build, build, entity }).expect(200);
     return made.read();
   };
-  return { ...made, undo, load, option, asks, send, saved, refused, unchanged };
+  /** Undoes the levels from this one as the change preview does. */
+  const undo = (fromLevel: number, options: readonly PcCatalogOptionDetail[]) => change({ kind: 'removeLevels', fromLevel }, options);
+  return { ...made, change, undo, load, option, asks, send, saved, refused, unchanged };
 }

@@ -94,6 +94,8 @@ export interface LiveEncounterConfig<
     encounter: TEncounter | null;
     /** `encounter` is the last complete board, while the details of the newest one are missing. Nothing is sent from it. */
     hold?: BoardHold;
+    /** How often a newer state took something away from what this viewer could see. */
+    losses?: number;
     /** The details could not be read. Reads only them again. */
     retryDetails?: () => void;
     isLoading: boolean;
@@ -113,6 +115,9 @@ export interface LiveEncounterConfig<
  * after that the cache only changes through the operations the server broadcasts. Every action
  * is sent as a request and shows up when its operation arrives.
  */
+/** The operation that a request of this page became. */
+export type SentOperation = { operationId: string; version: number };
+
 /** A request and the state it was sent against. */
 type SentRequest<TState, TEvent> = { before: TState | undefined; events: TEvent[] };
 
@@ -168,7 +173,7 @@ export function useGenericLiveEncounter<
   const [joinedVisit, setJoinedVisit] = useState<string>();
   const foreign = joinedVisit !== undefined && joinedVisit !== visit;
   const composed = useComposedEncounter(encounterId, campaignId, isGm, details, accessRefused || foreign);
-  const { hold, retryDetails } = composed;
+  const { hold, retryDetails, losses = 0 } = composed;
   const encounter = foreign ? null : composed.encounter;
   const isLoading = foreign || composed.isLoading;
   const holding = useRef(false);
@@ -183,6 +188,10 @@ export function useGenericLiveEncounter<
   // Whether it never left: no connection to send it on. Nothing reached the server, so it is no refusal either.
   const unsentRef = useRef(false);
   const lastSendUnsent = useCallback(() => unsentRef.current, []);
+  // What the request that was accepted last became. Unknown while a gap holds its operation back.
+  const ownOperations = useRef(new Map<string, SentOperation>());
+  const operationRef = useRef<SentOperation>(undefined);
+  const lastSendOperation = useCallback(() => operationRef.current, []);
   // Server states committed this visit, so a control can tell whether it was read again after a failure.
   const [syncs, setSyncs] = useState(0);
   // The last read of the board after a failed send did not finish, so no state came back from it.
@@ -201,8 +210,9 @@ export function useGenericLiveEncounter<
   const isLifecycleReadyRef = useRef(false);
   const requestLedgerRef = useRef<RequestLedger<TState, TEvent> | null>(null);
 
-  const rejoinRef = useRef<(() => Promise<void>) | null>(null);
-  const rejoin = useCallback(() => rejoinRef.current?.(), []);
+  const rejoinRef = useRef<(() => Promise<boolean>) | null>(null);
+  /** Reads the board whole. Answers whether that came through. */
+  const rejoin = useCallback(() => rejoinRef.current?.() ?? Promise.resolve(false), []);
   const reconnectRef = useRef<(() => void) | null>(null);
   const reconnect = useCallback(() => reconnectRef.current?.(), []);
 
@@ -210,6 +220,7 @@ export function useGenericLiveEncounter<
     async (events, expectedVersion, openingVersion) => {
       unconfirmedRef.current = false;
       unsentRef.current = false;
+      operationRef.current = undefined;
       const socketService = socketServiceRef.current;
       if (!socketService || !isLifecycleReadyRef.current) {
         const error = "Not connected to the encounter";
@@ -247,6 +258,8 @@ export function useGenericLiveEncounter<
       const ledger = requestLedgerRef.current;
       ledger?.sent(requestId, { before, events });
       const ack = await socketService.sendMessage(EncounterSocketEvents.REQUEST, request);
+      operationRef.current = ownOperations.current.get(requestId);
+      ownOperations.current.delete(requestId);
 
       if (!ack.success) {
         unconfirmedRef.current = "unconfirmed" in ack;
@@ -319,7 +332,8 @@ export function useGenericLiveEncounter<
     const dropActivityRows = () => {
       if (!activityKey) return;
       // One action read by its ID has no pages. Its reader compares versions.
-      queryClient.setQueriesData<InfiniteData<EncounterHistory>>({ queryKey: activityKey }, data => !data || !("pages" in data) ? data : {
+      // A player's own list compares boards itself, and keeps what is not taken away.
+      queryClient.setQueriesData<InfiniteData<EncounterHistory>>({ queryKey: activityKey, predicate: ({ meta }) => !meta?.keepsRows }, data => !data || !("pages" in data) ? data : {
         pages: data.pages.slice(0, 1).map(page => ({ ...page, entries: [], nextCursor: null, ...(page.undone && { undone: { count: 0, last: null } }) })),
         pageParams: data.pageParams.slice(0, 1),
       });
@@ -479,6 +493,7 @@ export function useGenericLiveEncounter<
         const after = getState();
         const own = requestId === undefined ? undefined : requested.get(requestId);
         if (requestId !== undefined) requested.delete(requestId);
+        if (own && sent.has(requestId!)) ownOperations.current.set(requestId!, { operationId: operation.operationId, version: operation.version });
         if (own && after) ownOperationRef.current?.(operation, own, after);
         if (before && after && after !== before) {
           reportRefresh(afterStateChange?.(queryClient, before, after));
@@ -528,7 +543,7 @@ export function useGenericLiveEncounter<
 
     // A refused control can reveal a missed operation or a changed template without a version gap.
     // Callers that ask while a read is under way share it: one failed send, one read.
-    let reading: Promise<void> | undefined;
+    let reading: Promise<boolean> | undefined;
     const readBoard = async () => {
       setReadFailed(false);
       let committed = false;
@@ -546,11 +561,12 @@ export function useGenericLiveEncounter<
           setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
         }
       }
+      return committed;
     };
     rejoinRef.current = async () => {
-      if (!isCurrentSession() || !isLifecycleReadyRef.current) return;
+      if (!isCurrentSession() || !isLifecycleReadyRef.current) return false;
       reading ??= readBoard().finally(() => { reading = undefined; });
-      await reading;
+      return reading;
     };
 
     // A dropped connection took its room with it: a join begun on it must not open the board.
@@ -674,7 +690,9 @@ export function useGenericLiveEncounter<
     commandError,
     lastSendUnconfirmed,
     lastSendUnsent,
+    lastSendOperation,
     syncs,
+    losses,
     readFailed,
     accessRefused,
     encounterEnded,

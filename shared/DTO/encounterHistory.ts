@@ -1,5 +1,6 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { CombatEventRecord, CombatEventSource } from "./combatStats.js";
+import type { PcAbility } from "./pcSheets/types.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 
 export interface HistoryCursor {
@@ -21,6 +22,8 @@ export type HistoryRefusal = {
   ok: false;
   reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "unavailable";
   blockerId?: string;
+  /** For a player's list of originals: that action as they may read it, wherever its row is. */
+  blocker?: HistorySummary;
 };
 
 /** What a reversal would change on the board, found by comparing the board before and after it. */
@@ -31,13 +34,19 @@ export type OutcomeKind =
   | "life"
   /** `<successes>/<failures>`. */
   | "deathSaves"
-  /** Whether it is used, held, active, asked for or owed. True on both sides means that it reads differently. */
+  /** Whether it is used, held, active, asked for or owed. True on both sides means that it reads differently.
+   * An effect that a turn ended, or that is back with it, is `active` or `ended`. */
   | "reaction" | "concentration" | "effect" | "check" | "damage"
+  /** For a player only of those they run. A check of a turn that comes or goes: `turnEnd` while only the end of the turn asks for it, `due`, `deferred`,
+   * `passed`, `failed`, `dismissed` or null. */
+  | "turnCheck"
+  /** The same. A check of that turn that an action of its own settled, `passed`, `failed` or `dismissed` on both sides. It stays so. */
+  | "settledCheck"
   /** `scheduled`, `pending`, `done` or null. The name is its text. */
   | "reminder"
   /** `play`, `reserve` or null. */
   | "combatant"
-  /** `Round <n> · <who>`. */
+  /** `Round <n> · <who>`, for the GM with `Initiative <count>` after it. Its `turn` acts afterwards and its `subject` before. */
   | "turn"
   | "order"
   | "label" | "side"
@@ -56,11 +65,20 @@ export interface HistoryOutcome {
   name: string;
   /** The effect that it is about, or the creature that players recognise once its disguise is gone. */
   subject?: string;
+  /** For the GM. What the effect came from, once two of one name on the same combatant are told of. */
+  source?: string;
+  /** For the GM. Who acts after a turn, or whose turn a check is of when several come or go. */
+  turn?: string;
+  /** With a `turnCheck` that also tells of its effect, which has no line of its own then: `stays`, or `ended` before the
+   * reversal or after it. It ended by that check once the same side says `passed`, and by something else with null. */
+  effect?: "stays" | "endedBefore" | "endedAfter";
+  /** The ability of a check when its effect asks that combatant for several. */
+  save?: PcAbility;
   before: number | string | boolean | null;
   after: number | string | boolean | null;
 }
 
-/** Whether the GM has to look first, and what there is to see. */
+/** Whether one has to look first, and what there is to see. A player who has to look can have nothing listed. */
 export interface Consequences {
   review: boolean;
   outcomes: HistoryOutcome[];
@@ -73,6 +91,9 @@ export interface HistoryResult {
   /** Null when the recipient was hit but every point was prevented. Correct credit by `event.id`. */
   event: CombatEventRecord | null;
 }
+
+/** How the summary of an action that ended a turn begins. What was answered with it follows. */
+export const TURN_ADVANCED = "Turn advanced";
 
 export interface HistorySummary {
   operationId: string;
@@ -99,8 +120,9 @@ export interface HistoryEntry extends HistorySummary {
   offTurn?: string;
 }
 
-/** The consequences are the GM's. Without `review` a correction must be reviewed.
- * They hold for the version in the preview alone, which is also all that a commit accepts. */
+/** A player gets the consequences only in the list of originals (`mine`). Without `review` a correction must be reviewed.
+ * They hold for the version in the preview, which is all that a commit accepts from the GM. A player's holds after
+ * private work of the GM too, which none of their lines can tell of. */
 export type Correction = { ok: true; preview: HistoryPreview } & Partial<Consequences> | HistoryRefusal;
 
 /** Activity as filtered by what stands. Counted over the whole run, for this viewer. */

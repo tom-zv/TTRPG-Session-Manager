@@ -67,6 +67,7 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   const { import5eToolsPcCatalog } = await import("src/imports/5etools/5eToolsPcCatalogImportService.js");
   const result = await import5eToolsPcCatalog(plan, { ...options, revision });
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed.length}.`);
+  printList(result.edited.map(({ name, source }) => `  ${name} (${source}): skipped, a GM edited it`), options.verbose, "skipped edits");
   printList(result.failed.map(({ key, message }) => `  ${key}: ${message}`), options.verbose, "write failures");
   await noteMissingFamilies(plan);
   return !result.failed.length && !plan.invalid.length;

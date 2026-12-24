@@ -121,6 +121,38 @@ export function scoresIssue(draft: ScoresDraft): string | undefined {
   }
 }
 
+/** Scores edited at the stop: the draft, which scores this view set, and the saved ones it started from. */
+export type ScoresEdit = ScoresDraft & { own: PcAbility[]; from: ScoresDraft };
+
+/** `shown` changed to `next` by the player. Another method makes every score theirs, as it decides which ones stay. */
+export function editScores(edit: ScoresEdit | undefined, shown: ScoresDraft, next: ScoresDraft, saved: ScoresDraft): ScoresEdit {
+  const own = ABILITY_KEYS.filter(ability => edit?.own.includes(ability) || next.method !== shown.method || next.base[ability] !== shown.base[ability]);
+  return { method: next.method, base: next.base, own, from: edit?.from ?? saved };
+}
+
+/** Whether the scores are ones their method allows: each array value once, point buy within its budget. */
+const allowed = (draft: ScoresDraft) => draft.method === "pointBuy" ? pointBuyLeft(draft) >= 0
+  : draft.method !== "array" || arrayLeft(draft.base).length + Object.values(draft.base).filter(value => value !== undefined).length === PC_STANDARD_ARRAY.length;
+
+/**
+ * What the stop shows for an edit once the saved scores are `saved`. Only the scores this view set are its own: the others
+ * follow the saved ones. Where the method differs, or the two together break it, the draft stays as it is. `moved` lists
+ * the scores saved since the edit began that Confirm would overwrite.
+ */
+export function mergeScores(edit: ScoresEdit | undefined, saved: ScoresDraft): { draft: ScoresDraft; moved: PcAbility[]; method?: ScoreMethod } {
+  if (!edit) return { draft: saved, moved: [] };
+  const kept: ScoresDraft = { method: edit.method, base: edit.base };
+  const base = { ...saved.base };
+  for (const ability of edit.own) {
+    if (edit.base[ability] === undefined) delete base[ability];
+    else base[ability] = edit.base[ability];
+  }
+  const merged: ScoresDraft = { method: saved.method, base };
+  const draft = edit.method === saved.method && edit.from.method === saved.method && allowed(merged) ? merged : kept;
+  const moved = ABILITY_KEYS.filter(ability => saved.base[ability] !== edit.from.base[ability] && draft.base[ability] !== saved.base[ability]);
+  return { draft, moved, ...(draft.method !== saved.method ? { method: saved.method } : {}) };
+}
+
 /** The six base scores once every one is placed. */
 export const placedScores = (draft: ScoresDraft): Scores | undefined =>
   ABILITY_KEYS.every(ability => draft.base[ability] !== undefined) ? draft.base as Scores : undefined;

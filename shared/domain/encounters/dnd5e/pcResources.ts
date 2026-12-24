@@ -46,7 +46,7 @@ export interface PcCommandOptions {
    * The option a `refreshOrigin` names, as the server reads it, and the feature's answers that still
    * fit it. Without it the command is refused, so a client never predicts one.
    */
-  refresh?: { option: PcCatalogOptionDetail; choices?: PcFeatureChoice[] };
+  refresh?: { option: PcCatalogOptionDetail; choices?: PcFeatureChoice[]; heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail> };
   /** Rolls one die for an item's recharge. Without it (a client preview) a rolled recharge is left out. */
   rollDie?: (sides: number) => number;
   /** Server time in epoch milliseconds for expiration of timed effects. */
@@ -552,7 +552,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
 }
 
 /**
- * The owed catalog HP bonus (design §3): the maximum moves by it, clamped, and the credit becomes the bonus even where the
+ * The owed HP bonus (design §3): the maximum moves by it, clamped, and the credit becomes the bonus even where the
  * clamp held the maximum. A higher maximum keeps current HP, but full stays full (D2); a lower one lowers it to the maximum.
  */
 function planSettleMaxHp(sheet: PcSheet): Plan {
@@ -643,7 +643,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return planSettleMaxHp(sheet);
     case "refreshOrigin": {
       const { refresh } = options;
-      const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices);
+      const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices, refresh.heldFeats);
       return build ? { change: { build } } : conflict("eligibility", "The Compendium option is not available for this update.", "build");
     }
   }

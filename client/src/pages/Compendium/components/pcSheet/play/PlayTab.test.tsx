@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { pcFeatSpellSlotMark } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
@@ -208,6 +209,77 @@ describe("Play on a wide sheet", () => {
     renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });
     expect(within(region("Combat vitals")).getByText("Speed").nextElementSibling).toHaveTextContent("50 ft");
     expect(screen.getByText("fly 50 ft")).toBeInTheDocument();
+  });
+
+  test("the AC crest names the worn armor that makes the total, and Unarmored only without one", () => {
+    const build = { ...nerisVoss.build, armor: { options: [], manual: null } };
+    const mail = {
+      rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
+      rules: { category: "heavy armor", effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 16, dexCap: 0 }] },
+    };
+    const shield = {
+      rowId: "r-shield", name: "Shield", quantity: 1, equipped: true,
+      rules: { category: "shield", effects: [{ kind: "armorClass" as const, mode: "bonus" as const, value: 2 }] },
+    };
+    const vitals = () => within(region("Combat vitals"));
+    const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [mail, shield] }) });
+    expect(vitals().getByRole("button", { name: "Armor Class 18" })).toBeVisible();
+    expect(vitals().getByText("Chain Mail")).toBeVisible();
+    expect(vitals().queryByText("Unarmored")).toBeNull();
+    unmount();
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [{ ...mail, equipped: false }, shield] }) });
+    expect(vitals().getByText("Unarmored")).toBeVisible();
+  });
+
+  test("the AC crest names a robe that beats the chosen formula, and says which item does not count beside armor", async () => {
+    const user = userEvent.setup();
+    const build = {
+      ...nerisVoss.build, species: { name: "Training", applied: ["effect.armor=formula:barbarian"] },
+      armor: { options: [], manual: null, selectedId: PC_ARMOR_FORMULAS.barbarian.id },
+    };
+    const robe = {
+      rowId: "r-robe", name: "Robe of the Archmagi", quantity: 1, equipped: true,
+      rules: { effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 15, when: "noArmor" as const }] },
+    };
+    const mail = {
+      rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
+      rules: { category: "heavy armor", effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 16, dexCap: 0 }] },
+    };
+    const vitals = () => within(region("Combat vitals"));
+    const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [robe] }) });
+    expect(vitals().getByText("Robe of the Archmagi")).toBeVisible();
+    unmount();
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [robe, mail] }) });
+    expect(vitals().getByText("Fallback")).toBeVisible();
+    await user.click(vitals().getByRole("button", { name: /^Armor Class 16/ }));
+    expect(screen.getByRole("list", { name: "From items" })).toHaveTextContent("Armor Class 15 + Dex without armor (not counted)");
+  });
+
+  test("lists the defenses of worn items with the typed ones, each once, and drops them with the item", () => {
+    const resisting = (name: string, value: string, equipped = true) => ({
+      rowId: `r-${name}`, name, quantity: 1, equipped,
+      rules: { effects: [{ kind: "defense" as const, mode: "resist" as const, value }, { kind: "defense" as const, mode: "conditionImmune" as const, value: "frightened" }] },
+    });
+    const entity = {
+      ...nerisVoss.entity, resistances: [{ damageType: "Cold" }, { damageType: "fire", conditionNote: "while raging" }],
+      immunities: [{ damageType: "poison" }],
+    };
+    const chips = (label: string) => {
+      const term = screen.queryByText(label);
+      return term && within(term.nextElementSibling as HTMLElement).getAllByText(/./).map(chip => chip.textContent);
+    };
+    const { unmount } = renderSheet(<PlayTab layout="wide" />, {
+      sheet: reprojectSheet(nerisVoss, { entity, inventory: [resisting("Chain Mail of Cold Resistance", "cold"), resisting("Ring of Acid Resistance", "acid")] }),
+    });
+    expect(chips("Resistances")).toEqual(["Cold", "fire (while raging)", "acid"]);
+    expect(chips("Immunities")).toEqual(["poison"]);
+    expect(chips("Condition immunities")).toEqual(["frightened"]);
+    unmount();
+    renderSheet(<PlayTab layout="wide" />, {
+      sheet: reprojectSheet(nerisVoss, { entity, inventory: [resisting("Ring of Acid Resistance", "acid", false)] }),
+    });
+    expect(chips("Resistances")).toEqual(["Cold", "fire (while raging)"]);
+    expect(screen.queryByText("Condition immunities")).toBeNull();
   });
 
   test("item bonuses carry their item's name in the Armor Class and skill previews", async () => {

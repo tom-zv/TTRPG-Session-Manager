@@ -4,7 +4,7 @@ import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effects
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
-import { causeGroups, describe, endedBy, isActive, remainingCauses } from "../../Shared/Effects/causes.js";
+import { causeGroups, describe, endedBy, isActive, remainingCauses, shownRecipients } from "../../Shared/Effects/causes.js";
 import { shownEffectName, type Board } from "../../Shared/Effects/useEffectPicker.js";
 import { answerFor, isInvalid, settle, type SaveAnswers } from "./saveAnswers.js";
 import type { SaveRow } from "./saveRows.js";
@@ -87,7 +87,7 @@ export function cascadeOf(board: Board | null, rows: SaveRow[], answers: SaveAns
     && results.some(({ pendingId, outcome }) => pendingId === prompt.id && outcome === "success") ? prompt.recipientId : []));
   const wider = effects.flatMap(({ id, name }) => {
     const before = board.effects!.applications.find(app => app.id === id)!, after = next.applications.find(app => app.id === id);
-    const gone = before.recipients.filter(r => !passed.has(r.id) && !after?.recipients.some(other => other.id === r.id));
+    const gone = shownRecipients(board, before).filter(r => !passed.has(r.id) && !after?.recipients.some(other => other.id === r.id));
     return gone.length ? [{ id, name, ids: gone.map(r => r.instanceId) }] : [];
   });
   if (!wider.length && !released.length) return undefined;

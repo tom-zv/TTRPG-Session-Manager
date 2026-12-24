@@ -8,6 +8,8 @@ export enum EncounterSocketEvents {
     REQUEST = 'encounter:request',
     OPERATION = 'encounter:operation',
     TEMPLATE_UPDATED = 'encounter:templateUpdated',
+    /** A character's reactions may have changed; receivers read them again. It carries nothing. */
+    REACTIONS_CHANGED = 'encounter:reactionsChanged',
 }
 
 export enum PcSheetSocketEvents {

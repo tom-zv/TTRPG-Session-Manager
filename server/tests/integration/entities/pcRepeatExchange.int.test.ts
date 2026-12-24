@@ -73,6 +73,51 @@ describe.skipIf(!pinned)('a saved answer exchanged', () => {
       .map(answer => [answer.key, answer.selections.map(pick => pick.label)])).toEqual([[first.key, [mind.name]]]);
   });
 
+  test('Agonizing Blast is taken twice in one question, on two cantrips, and goes with the level', async () => {
+    const { warlock, second, byName, link, levelTo, read, save, saved, asks, undo, http, gm, onList, eligible } = await world();
+    const blast = await byName('Agonizing Blast');
+    const cantrip = blast.choices.find(choice => choice.kind === 'spell')!;
+    const names = ['Eldritch Blast', 'Chill Touch'];
+    const ids: number[] = [];
+    for (const name of names) ids.push(((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+      name, source: 'XPHB', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+      range: '120 feet', components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+      classes: ['Warlock'], damageTypes: ['force'], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { spell: { id: number } }).spell.id);
+    for (const id of ids) await onList(id, warlock.id);
+    await save(levelTo(await read(), warlock, 2)).expect(200);
+    let sheet = await read();
+    // The character knows both cantrips.
+    const known = { id: 'known-source', classId: sheet.build.classes[0].id, origin: { name: 'Warlock', catalogId: warlock.id }, ability: 'cha',
+      spells: ids.map((spellId, at) => ({ id: `known-${at}`, name: names[at], level: 0, spellId, availability: 'learned' })) };
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: [...sheet.build.spellSources, known] } }).expect(200);
+
+    const targets = (from: PcSheet) => from.build.features.filter(feature => feature.source.catalogId === blast.id)
+      .map(feature => feature.choices.flatMap(answer => answer.selections.map(pick => pick.label)));
+    // As the preview sends them: one request for each copy, each followed by the cantrip of the copy it made.
+    const answer = [picks(second.key, link(blast), [`new-${blast.id}-2`, blast.name, { catalogId: blast.id }])];
+    const keys = asks(await read(), warlock, answer).keys.filter(key => key.includes(`:choice.${second.key}.`));
+    expect(keys).toHaveLength(2);
+    sheet = await saved(keys.flatMap((key, at) => [
+      { optionId: warlock.id, classId: sheet.build.classes[0].id, selections: answer, keys: [key] },
+      { optionId: blast.id, classId: sheet.build.classes[0].id, selections: [picks(cantrip.key, ['new', names[at], { spellId: ids[at] }])], keys: [] },
+    ]));
+    expect(targets(sheet)).toEqual([['Eldritch Blast'], ['Chill Touch']]);
+    expect(sheet.build.classes[0].origin.choices!.find(entry => entry.key === second.key)!.selections.map(pick => pick.key)).toEqual(['pick-1', 'pick-2']);
+    expect((await read()).build).toEqual(sheet.build);
+    expect((await eligible({ ids: [blast.id, (await byName('Eldritch Mind')).id] })).repeatableIds).toEqual([blast.id]);
+
+    // The first copy given up and a new one taken in the same answer: the second keeps its cantrip, the new one has none yet.
+    const [, chill] = sheet.build.classes[0].origin.choices!.find(entry => entry.key === second.key)!.selections;
+    const [first, kept] = sheet.build.features.filter(feature => feature.source.catalogId === blast.id);
+    const build = withoutFeature(sheet.build, first.id);
+    const next = [{ key: second.key, selections: [chill, { key: `new-${blast.id}-2`, label: blast.name, catalogId: blast.id }] }];
+    sheet = await saved([asks({ ...sheet, build }, warlock, next)], { build });
+    expect(targets(sheet)).toEqual([['Chill Touch'], []]);
+    expect(sheet.build.features.some(feature => feature.id === kept.id)).toBe(true);
+    expect(targets(await undo(2, [warlock, blast]))).toEqual([]);
+  });
+
   test('a feat\'s own style is exchanged, reloads and goes once with the level that took the feat', async () => {
     const { warlock, byName, link, levelTo, read, save, saved, asks, undo } = await world();
     const [initiate, defense, dueling] = [await byName('Fighting Initiate', 'TCE'), await byName('Defense', 'PHB'), await byName('Dueling', 'PHB')];

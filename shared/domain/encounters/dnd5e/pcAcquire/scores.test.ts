@@ -193,3 +193,41 @@ describe("a fixed increase stops at its printed maximum", () => {
     expect(increases(holder(), at(19, 10), actor).map(line => line.label)).toEqual(["STR +1"]);
   });
 });
+
+// XPHB: a background raises three named abilities by +2/+1 or +1/+1/+1, none above 20.
+describe("a background's increases at the maximum waste a point instead of having no answer", () => {
+  const soldier = option(280, "background", "Soldier", { choices: [
+    { key: "boost", label: "Increases", kind: "weightedAbility", distributions: [[2, 1], [1, 1, 1]], ceiling: 20,
+      values: ["str", "dex", "con"].map(value => ({ value, label: value })) },
+  ] });
+  const answer = (abilities: string[], weights: number[]): PcFeatureChoice[] => [{ key: "boost", distribution: weights,
+    selections: abilities.map((key, i) => ({ key, label: key, weight: weights[i] })) }];
+  const held = (applied?: string[]) => withClass(classOf(), { background: { name: "Soldier", catalogId: 280, choices: [], ...(applied ? { applied } : {}) } });
+  const take = (from: number[], abilities: string[], weights: number[]) => acquire(soldier, held(), {
+    entity: { ...entity, abilityScores: { ...entity.abilityScores, str: from[0], dex: from[1], con: from[2] } }, selections: answer(abilities, weights),
+  });
+  const three = ({ abilityScores: { str, dex, con } }: Pick<typeof entity, "abilityScores">) => [str, dex, con];
+
+  test.each([
+    { from: [20, 20, 14], abilities: ["str", "dex", "con"], weights: [1, 1, 1], to: [20, 20, 15], capped: ["capped.choice.boost.str=0", "capped.choice.boost.dex=0"] },
+    { from: [20, 20, 14], abilities: ["con", "str"], weights: [2, 1], to: [20, 20, 16], capped: ["capped.choice.boost.str=0"] },
+    { from: [19, 20, 20], abilities: ["str", "dex"], weights: [2, 1], to: [20, 20, 20], capped: ["capped.choice.boost.str=1", "capped.choice.boost.dex=0"] },
+    { from: [22, 20, 14], abilities: ["con", "str"], weights: [2, 1], to: [22, 20, 16], capped: ["capped.choice.boost.str=0"] },
+  ])("$abilities $weights from $from becomes $to, and the release returns $from", ({ from, abilities, weights, to, capped }) => {
+    const taken = take(from, abilities, weights);
+    expect(three(taken.entity)).toEqual(to);
+    const background = taken.build.background!;
+    expect(background.applied?.filter(mark => mark.startsWith("capped."))).toEqual(capped);
+    expect(validatePcBuild(taken.build)).toEqual([]);
+    const released = pcReleaseIncreaseMarks(taken, "background", background, soldier, answer(abilities, weights));
+    expect(three(released.entity)).toEqual(from);
+    expect(released.build.background?.applied).toBeUndefined();
+  });
+
+  test.each([
+    { why: "+2 on an ability at 20 while another has room for it", from: [20, 20, 14], abilities: ["str", "con"], weights: [2, 1] },
+    { why: "+1 at 20 while the third ability has room", from: [20, 14, 14], abilities: ["dex", "str"], weights: [2, 1] },
+  ])("refused as before: $why", ({ from, abilities, weights }) => {
+    expect(three(take(from, abilities, weights).entity)).toEqual(from);
+  });
+});

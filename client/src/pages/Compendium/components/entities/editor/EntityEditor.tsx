@@ -169,13 +169,13 @@ type CheckedDraft =
   | { ok: true; create: true; value: CreateEntityRequest }
   | { ok: true; create: false; id: number; value: UpdateEntityRequest };
 
-/** A player character's values that its sheet calculates from the build and carried items. */
-const PC_CALCULATED_FIELDS = ["ac", "saves", "skills", "passivePerception"] as const;
+/** A player character's values that its sheet, or an item it carries, can change behind an open draft. */
+const PC_CALCULATED_FIELDS = ["hp", "ac", "saves", "skills", "passivePerception"] as const;
 
 /**
  * 10-R8: a character's calculated values go out only when this draft changed them. A draft opened
  * before an item change elsewhere still holds the old AC and saves; sending them back unchanged would
- * store them as overrides of the new ones.
+ * store them as overrides of the new ones. An old maximum HP would no longer match the credit stored for the items.
  */
 const withoutUnchangedPcValues = (data: Partial<EntityDraft>, state: EntityDraftState): Partial<EntityDraft> => {
   if (data.role !== "pc" && state.base.draft.role !== "pc") return data;

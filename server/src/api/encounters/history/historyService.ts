@@ -1,6 +1,7 @@
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
+import { TURN_ADVANCED } from "shared/DTO/encounterHistory.js";
 import type { CombatEventRecord } from "shared/DTO/combatStats.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -18,6 +19,7 @@ import { compareReversal, recipientsOf } from "src/services/encounters/dnd5e/his
 import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInput.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
+import { isPrivate } from "src/services/encounters/dnd5e/history/privateWork.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
@@ -146,7 +148,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "removeEntity": labels.add("Combatant removed"); break;
       case "startCombat": labels.add("Combat started"); break;
       case "endCombat": labels.add("Combat ended"); break;
-      case "nextTurn": labels.add("Turn advanced"); break;
+      case "nextTurn": labels.add(TURN_ADVANCED); break;
       case "updateEncounterSettings": if (gm) labels.add("Settings updated"); break;
       case "setHidden": if (gm) labels.add("Visibility updated"); break;
       // What a turn brought up for the GM must not change its row for anyone.
@@ -191,13 +193,19 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   const hidden = viewer.isGm ? new Set<number>() : run.outOfSight;
   const nameOf = viewerNames(context, run);
   const permitted = viewer.isGm ? events
-    : eventsForPlayer(events, hidden, run.identity).filter(event => !event.isVoided);
+    // Nothing in Activity reads a side. That of a disguised creature is the GM's.
+    : eventsForPlayer(events, hidden, run.identity).filter(event => !event.isVoided).map(event => ({ ...event, targetSide: null, sourceSide: null }));
   const eventsByVersion = new Map<number, CombatEventRecord[]>();
   for (const event of permitted) {
     eventsByVersion.set(event.operationVersion, [...eventsByVersion.get(event.operationVersion) ?? [], event]);
   }
+  // A group that took private work along still shows what it did to the actions a player can see. Its row says no more
+  // than without that work. Anything else that is kept from them keeps the whole group from them.
+  const unsaid = new Set(viewer.isGm ? [] : history.filter(isPrivate).map(action => action.operationId));
+  const isTold = (targets: { operationId: string }[]) => targets.some(({ operationId }) => visible.has(operationId)) &&
+    targets.every(({ operationId }) => visible.has(operationId) || unsaid.has(operationId));
   for (const action of history) {
-    if (!viewer.isGm && action.reversal?.targets.some(target => !visible.has(target.operationId))) continue;
+    if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
     if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
     const exact = viewer.isGm || action.participants.every(row => {
       const profile = profilesByTemplateId.get(row.templateId);
@@ -260,16 +268,17 @@ function actingId(action: ActionRecord, events: readonly CombatEventRecord[]): n
 }
 
 /** A row as a page or a read of its own gives it. */
-const entryOf = (context: ReversalContext, action: ActionRecord, reading: Reading): HistoryEntry =>
-  ({ ...reading.visible.get(action.operationId)!, ...reading.placeOf(action), correction: correction(context, action, reading) });
+const entryOf = (context: ReversalContext, action: ActionRecord, reading: Reading, told = context.viewer.isGm): HistoryEntry =>
+  ({ ...reading.visible.get(action.operationId)!, ...reading.placeOf(action), correction: correction(context, action, reading, told) });
 
 /** The consequences of a reversal that would be accepted now. */
-function consequences({ state, viewer, profilesByTemplateId }: ReversalContext,
+function consequences({ state, history, viewer, profilesByTemplateId }: ReversalContext,
   { targets, restored }: Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "targets" | "restored">, { memberName }: Reading) {
-  return compareReversal({ before: state, after: restored, targets, viewer, profiles: profilesByTemplateId, nameOf: memberName });
+  return compareReversal({ before: state, after: restored, targets, history, viewer, profiles: profilesByTemplateId, nameOf: memberName });
 }
 
-function correction(context: ReversalContext, action: ActionRecord, reading: Reading): HistoryEntry["correction"] {
+/** `told` adds what it would change. The GM is always told. */
+function correction(context: ReversalContext, action: ActionRecord, reading: Reading, told: boolean): HistoryEntry["correction"] {
   const { state, viewer } = context;
   const { visible } = reading;
   if (action.reversal || state.phase !== "running" ||
@@ -279,11 +288,13 @@ function correction(context: ReversalContext, action: ActionRecord, reading: Rea
   if (viewer.isGm) return result.ok ? { ok: true, preview: result.preview, ...consequences(context, result, reading) } : result;
   if (result.ok) {
     if (result.preview.targets.some(target => target.expectedLastReversalId && !visible.has(target.expectedLastReversalId))) {
-      return null;
+      // What stood behind this row is kept from them. It has no correction, and that is all they are told.
+      return { ok: false, reason: "unavailable" };
     }
-    return { ok: true, preview: result.preview };
+    return { ok: true, preview: result.preview, ...(told && consequences(context, result, reading)) };
   }
-  if (result.reason === "dependency" && result.blockerId && visible.has(result.blockerId)) return result;
+  const blocker = result.reason === "dependency" && result.blockerId ? visible.get(result.blockerId) : undefined;
+  if (blocker) return { ...result, ...(told && { blocker }) };
   return { ok: false, reason: "unavailable" };
 }
 
@@ -300,7 +311,9 @@ function undoneActions(context: ReversalContext, reading: Reading): UndoneAction
 /** Whether a page lists undone actions and the rows of their reversals. Neither names every row, as before the choice existed. */
 export type UndoneRows = "hide" | "show";
 
-async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, undone?: UndoneRows): Promise<EncounterHistory> {
+/** `mine` chooses the list of originals: reversals are folded into the rows they changed, which stay in place, and an
+ * eligible correction says what it changes. True leaves only what the viewer submitted, whoever it was credited to. */
+async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, undone?: UndoneRows, mine?: boolean): Promise<EncounterHistory> {
   const { state, context, events } = await readBoard(scope);
   const runId = context?.runId ?? null;
   if (cursor && cursor.runId !== runId) throw new HttpError(409, "Encounter history has changed");
@@ -315,12 +328,14 @@ async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, u
     const action = context.history[i];
     if (cursor && action.version >= cursor.beforeVersion) continue;
     if (undone === "hide" && (action.reversal || !action.isEffective)) continue;
+    if (mine !== undefined && action.reversal) continue;
+    if (mine && action.actorUserId !== scope.user.id) continue;
     if (!reading.visible.has(action.operationId)) continue;
     if (page.entries.length === limit) {
       page.nextCursor = { runId: context.runId, beforeVersion: page.entries[limit - 1].version };
       break;
     }
-    page.entries.push(entryOf(context, action, reading));
+    page.entries.push(entryOf(context, action, reading, scope.user.is_gm || mine !== undefined));
   }
   return page;
 }

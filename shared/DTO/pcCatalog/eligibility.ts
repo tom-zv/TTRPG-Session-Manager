@@ -55,6 +55,8 @@ export interface PcEligibilityPage extends PcCatalogPage {
   unmetHidden: boolean;
   /** Rows the character has already ("Already taken", D2): marked, and still selectable. Absent when none is. */
   takenIds?: number[];
+  /** Rows printed as repeatable: one question can take each more than once. Absent when none is. */
+  repeatableIds?: number[];
 }
 
 type Body = Omit<PcEligibilityRequest, "campaignId">;

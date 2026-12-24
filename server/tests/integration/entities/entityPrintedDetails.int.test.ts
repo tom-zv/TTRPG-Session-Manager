@@ -202,7 +202,7 @@ test('both kinds of duplicate copy the lines, and homebrew may have its own', as
   expect(own.entity.printedDetails).toEqual({ ac: '17, or 21 in its shell' });
 });
 
-test('a player character has no printed lines, whether created as one or made one', async () => {
+test('a player character without a build has no printed lines, whether created as one or made one', async () => {
   const { send, put, imported } = await setup();
   const created = (await send('post', '', { data: { name: 'Wren', role: 'pc', printedDetails: { ac: '15 (mail)' } }, placement: { campaignIds: null, hidden: false } }).expect(201)).body as CreateEntityResponse;
   expect(created.entity.printedDetails).toBeUndefined();

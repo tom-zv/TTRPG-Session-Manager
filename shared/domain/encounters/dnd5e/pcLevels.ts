@@ -16,6 +16,12 @@ export function pcLevelForXp(xp: number): number {
 /** A level's chosen feat is its own feature, even when the same option is held elsewhere. */
 export const asiFeatId = (level: number) => `feature-feat-at-level-${level}`;
 
+/** The character level whose improvement a feature with this id was taken for. */
+export const asiFeatLevel = (id: string): number | undefined => {
+  const level = /^feature-feat-at-level-(\d+)$/.exec(id)?.[1];
+  return level === undefined ? undefined : Number(level);
+};
+
 /** The sum of the class levels; 0 for a build without classes. */
 export const pcTotalLevel = (build: PcBuild): number => build.classes.reduce((sum, entry) => sum + entry.level, 0);
 

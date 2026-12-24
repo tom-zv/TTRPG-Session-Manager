@@ -283,11 +283,28 @@ describe("imported item effects", () => {
     expect(effectsOf({ type: "LA|XPHB", ac: 12 })).toEqual([{ kind: "armorClass", mode: "base", value: 12 }]);
   });
 
+  test("an Armor Class the item gives only without armor states that condition, in each printed wording", () => {
+    const acOf = (entry: string, item: Record<string, unknown> = {}) => effectsOf({ reqAttune: true, entries: [entry], ...item });
+    for (const entry of [
+      "While wearing these bracers, you gain a +2 bonus to AC if you are wearing no armor and using no {@item shield|PHB}.",
+      "While wearing these bracers, you gain a +2 bonus to {@variantrule Armor Class|XPHB} if you are wearing no armor and using no {@item Shield|XPHB}.",
+      "You have a +2 bonus to AC while wearing these bracers, if you do not wear armor or use a shield at the same time.",
+    ]) expect(acOf(entry, { bonusAc: "+2" })).toEqual([{ kind: "armorClass", mode: "bonus", value: 2, when: "noArmorOrShield" }]);
+    for (const [entry, base] of [
+      ["If you aren't wearing armor, your base Armor Class is 15 + your Dexterity modifier.", { value: 15 }],
+      ["If you aren't wearing armor, your base {@variantrule Armor Class|XPHB} is 15 plus your Dexterity modifier.", { value: 15 }],
+      ["It costs 500 gp. If you aren't wearing armor, your base Armor Class is 11 + your Dexterity modifier while wearing it.", { value: 11 }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 12 + your dexterity bonus.", { value: 12 }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 15 + your Dexterity modifier (maximum of +2).", { value: 15, dexCap: 2 }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 18.", { value: 18, dexCap: 0 }],
+    ] as const) expect(acOf(entry)).toEqual([{ kind: "armorClass", mode: "base", ...base, when: "noArmor" }]);
+  });
+
   test("an Armor Class bonus that holds only sometimes, or for others, stays text", () => {
     const acOf = (entry: string, item: Record<string, unknown> = {}) => effectsOf({ bonusAc: "+2", reqAttune: true, entries: [entry], ...item });
     for (const conditional of [
-      "While wearing these bracers, you gain a +2 bonus to {@variantrule Armor Class|XPHB} if you are wearing no armor and using no {@item Shield|XPHB}.",
       "You have a +2 bonus to AC while wearing these bracers, if you do not wear armor.",
+      "While wearing the badge, you gain a +2 bonus to AC if you aren't using a {@item shield|phb}.",
       "You can take a {@variantrule Reaction|XPHB}, gaining a +2 bonus to your {@variantrule Armor Class|XPHB} against the triggering attack.",
       "The chariot's riders gain a +2 bonus to their AC.",
       "The creatures you chose gain a +2 bonus to attack rolls and AC.",

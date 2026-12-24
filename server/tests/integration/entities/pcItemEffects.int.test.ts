@@ -58,6 +58,24 @@ async function setup() {
 }
 
 describe('worn items on the sheet and the stat block', () => {
+  test('stored Bracers of Defense raise the stat block only while no armor is worn', async () => {
+    const { read, deriveAc, carry, statBlock, createItem } = await setup();
+    await deriveAc();
+    const bracers = await createItem({
+      name: 'Bracers of Defense', category: 'wondrous item', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2, when: 'noArmorOrShield' }] },
+    });
+    const leather = await createItem({ name: 'Leather', category: 'light armor', details: { effects: [{ kind: 'armorClass', mode: 'base', value: 11 }] } });
+    const rows = await carry([
+      { name: 'Bracers of Defense', quantity: 1, itemId: bracers.id, equipped: true }, { name: 'Leather', quantity: 1, itemId: leather.id },
+    ]);
+    expect((await read()).calculated.ac.total).toBe(14);
+    expect((await statBlock()).ac).toBe(14);
+
+    await carry([rows[0], { ...rows[1], equipped: true }]);
+    expect((await read()).calculated.itemModifiers.filter(modifier => modifier.overruled)).toMatchObject([{ item: 'Bracers of Defense' }]);
+    expect((await statBlock()).ac).toBe(13);
+  });
+
   test('equipping a shield raises the calculated Armor Class, names the item and reaches the stat block', async () => {
     const { gm, read, deriveAc, carry, statBlock, createItem } = await setup();
     await deriveAc();

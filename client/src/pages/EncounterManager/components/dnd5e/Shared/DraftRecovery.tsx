@@ -1,3 +1,4 @@
+import { useEffect, useRef, type ComponentProps } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { outcomeText } from "./Effects/effectText.js";
@@ -27,6 +28,20 @@ export function lostNotice(targets: CombatTargets, name: (member: DnD5eEntity) =
   ].filter(Boolean).join(" ");
 }
 
+/** A way on that goes with what it settles. The keyboard then stays in the draft: on its first field, or its first control. */
+export function RecoveryButton({ onClick, ...props }: ComponentProps<"button">) {
+  const draft = useRef<Element>(null);
+  useEffect(() => () => {
+    const { activeElement } = document, form = draft.current;
+    if (!form?.isConnected || activeElement && activeElement !== document.body) return;
+    (form.querySelector<HTMLElement>("input:enabled") ?? form.querySelector<HTMLElement>("button:enabled, select:enabled"))?.focus({ preventScroll: true });
+  }, []);
+  return <button type="button" {...props} onClick={event => {
+    draft.current = event.currentTarget.closest("form, fieldset, [role=region], [role=dialog]");
+    onClick?.(event);
+  }} />;
+}
+
 /**
  * The way on from a send that got no answer. The board is read again by itself; nothing is sent again.
  * A read that fails stays on screen with a retry, and the draft waits for a read that worked.
@@ -50,6 +65,6 @@ export function DraftRecovery({ targets }: { targets: CombatTargets }) {
       : !hit.text ? "Board read again. This hit is not recorded."
       : [`Already recorded: ${hit.text}.`, hit.due && `Still due: ${hit.due}.`, hit.gone && `No longer due: ${hit.gone}.`].filter(Boolean).join(" ")}</span>
     {targets.showActivity && <button type="button" onClick={targets.showActivity}>Open Activity</button>}
-    <button type="button" onClick={targets.review}>Review again</button>
+    <RecoveryButton onClick={targets.review}>Review again</RecoveryButton>
   </>;
 }

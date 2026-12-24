@@ -3,7 +3,7 @@ import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcL
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, isPcOriginText, pcAcquireOwner, pcOriginAt, pcPickAncestors } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
-import { isPcPrintedPairQuestion, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcPrintedPairQuestion, PC_BRANCH_CHOICE, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -27,7 +27,7 @@ export type BuildStop =
   | { kind: "next"; level: number; label: string };
 
 /** A choice answered without a plan line: typed words, or the ability a feature's spells are cast with. */
-type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
+type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" | "spell" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
 
 /** A stop that holds decisions: Origin or one recorded level. */
 export type StopKey = "origin" | `level:${number}`;
@@ -340,10 +340,18 @@ function originPartials(option: PcCatalogOptionDetail, choices: readonly PcCatal
  * The Ability Score Improvement feat a class feature links, by any relation (text-only included): at such a
  * level the Level stop asks "Choose a feat" in place of the class-feature line (work item 6, X33).
  */
-export function asiFeatOf(option: PcCatalogOptionDetail) {
+function asiFeatOf(option: PcCatalogOptionDetail) {
   if (option.kind !== "classFeature") return undefined;
   return option.references.find(reference => reference.option.kind === "feat" && /ability score improvement/i.test(reference.option.name))?.option;
 }
+
+/** The new lines of a preview whose class feature links that feat, each with the feat. Such a line is asked, never acquired. */
+export const asiLinesOf = (nodes: readonly AcquireNode[]) => nodes.flatMap(({ option }) => {
+  const feat = asiFeatOf(option);
+  if (!feat) return [];
+  return nodes.flatMap(node => node.lines).filter(view => view.line.apply?.kind === "feature" && view.line.apply.optionId === option.id
+    && view.state === "add" && !view.earlier).map(view => ({ view, feat }));
+});
 
 /** What an option gives outright: its grants, features and progression, not the options its text merely mentions (X40). */
 const givenReferences = (option: PcCatalogOptionDetail) =>
@@ -596,11 +604,12 @@ export function openDecisions(
           : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
         const pair = isPcPrintedPairQuestion(option, choice.key);
         // A saved replacement that is hidden now is not among the sides offered, and is not named.
-        const unoffered = pair && choice.kind === "proficiency"
-          && !choice.values.some(({ value }) => value === stored.find(entry => entry.key === choice.key)?.selections[0]?.key);
+        const side = stored.find(entry => entry.key === choice.key)?.selections[0]?.key;
+        const unoffered = pair && choice.kind === "proficiency" && !choice.values.some(({ value }) => value === side);
+        const isPrinted = option.metadata.groups?.some(group => choice.key === `${PC_BRANCH_CHOICE}${group.id}` && group.printed === side);
         answered.push({
           key: `${stop}:answered:${option.id}:${choice.key}`, stop, label: choice.label, source: option.name,
-          values: unoffered ? ["Its replacement"] : originChoiceValues(option, choice, build), optionId: option.id, choice, ...(pair ? { pair } : {}),
+          values: unoffered ? [isPrinted ? "The printed feature" : "Its replacement"] : originChoiceValues(option, choice, build), optionId: option.id, choice, ...(pair ? { pair } : {}),
         });
       }
     }
@@ -615,11 +624,14 @@ export function openDecisions(
           values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}) });
       }
     }
-    // A feature's manual choice and its spellcasting ability make no plan line; each is open until the feature holds an
-    // answer to it, on the feature's stop (P6-N1b: a lineage's ability stays Origin's after Confirm, its spells line or not).
+    // A feature's manual choice, its spellcasting ability and a spell picked from those known or listed make no plan line;
+    // each is open until the feature holds an answer to it, on the feature's stop (P6-N1b: a lineage's ability stays
+    // Origin's after Confirm, its spells line or not).
     if (feature) {
       for (const choice of node.choices) {
-        if (!(choice.kind === "manual" || isCastingAbilityChoice(choice)) || pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
+        const lineless = choice.kind === "manual" || isCastingAbilityChoice(choice)
+          || (choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")));
+        if (!lineless || pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
         const stop = featureStop(feature);
         decisions.push({ kind: "manual", key: `${stop}:choice:${feature.id}:${choice.key}`, stop, label: choice.label, source: option.name, item, choice });
       }

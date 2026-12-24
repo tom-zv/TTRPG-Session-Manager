@@ -56,6 +56,8 @@ interface FiveEToolsSpellImportItemResult {
 
 export interface FiveEToolsSpellImportResult extends Record<WriteStatus | "failed", number> {
   total: number;
+  /** Set when a failure stopped the run (no --continue-on-error); later records were not attempted. */
+  stoppedAt?: string;
   results: FiveEToolsSpellImportItemResult[];
 }
 
@@ -136,7 +138,8 @@ async function writeSpell(
   return written;
 }
 
-// One transaction per spell. Existing rows keep their id, so references stay valid.
+// One transaction per spell. Existing rows keep their id, so references stay valid. A run that stops
+// at a failure leaves the links to the next complete run.
 export async function import5eToolsSpells(
   spells: FiveEToolsSpell[],
   options: FiveEToolsSpellImportOptions = {}
@@ -161,7 +164,10 @@ export async function import5eToolsSpells(
         warnings: [],
         error: error instanceof Error ? error.message : String(error),
       });
-      if (!options.continueOnError) throw error;
+      if (!options.continueOnError) {
+        summary.stoppedAt = `${label.name}|${label.source ?? ""}`;
+        return summary;
+      }
     }
   }
 

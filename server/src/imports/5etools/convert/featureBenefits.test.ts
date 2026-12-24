@@ -1158,7 +1158,6 @@ describe.skipIf(!existsSync(data))("origin tool and language picks, from the pin
     ["background:prismari student|scc", "Choose 1 artisan's tool or musical instrument", 1, ["lute", "smith-s-tools"]],
     ["background:selesnya initiate|ggr", "Choose 1 artisan's tool or musical instrument", 1, ["lute", "smith-s-tools"]],
     ["background:uthgardt tribe member|scag", "Choose 1 musical instrument or artisan's tool", 1, ["lute", "smith-s-tools"]],
-    ["background:urban bounty hunter|scag", "Choose tool proficiencies", 2, ["lute", "dice-set", "thieves-tools"]],
     ["background:witchlight hand|wbtw", "Choose tool proficiencies", 1, ["lute", "disguise-kit"]],
     ["background:variant guild artisan (guild merchant)|phb", "Choose 1 artisan's tool, navigator's tools or a language", 1, ["smith-s-tools", "navigator-s-tools", "elvish"]],
   ])("%s asks which tool, never for the category", (key, label, count, offered) => {
@@ -1166,6 +1165,53 @@ describe.skipIf(!existsSync(data))("origin tool and language picks, from the pin
     expect(asked).toBe(count);
     expect(values).toEqual(expect.arrayContaining(offered));
     expect(values.filter(value => ["gaming-set", "musical-instrument", "any-artisans-tool"].includes(value))).toEqual([]);
+  });
+
+  // AAG p9, p12 and MPMM p16, p17, p32: "selected from the Player's Handbook". SCAG prints more instruments.
+  test.each<[string, string, number]>([
+    ["species:astral elf|aag", "trance-1", 37], ["species:eladrin|mpmm", "trance-1", 37], ["species:sea elf|mpmm", "trance-1", 37],
+    ["species:shadar-kai|mpmm", "trance-1", 37], ["species:githyanki|mpmm", "tool-1-any", 37], ["species:autognome|aag", "tool-1-any", 0],
+  ])("%s offers only what the Player's Handbook prints", (key, choiceKey, weapons) => {
+    const choice = rows.get(key)!.content.choices.find(entry => entry.key === choiceKey);
+    const offered = choice?.kind === "proficiency" ? choice.values.map(value => value.value) : [];
+    const tools = offered.filter(value => value.startsWith("tool:"));
+    // 17 artisan's tools, 10 instruments, 4 gaming sets, 6 kits or sets of tools and its "Vehicles (land or water)" (PHB p154).
+    expect(tools).toHaveLength(39);
+    expect(tools).toEqual(expect.arrayContaining(["tool:vehicles-land", "tool:vehicles-water"]));
+    expect(tools).toEqual(expect.arrayContaining(["tool:shawm", "tool:viol", "tool:thieves-tools", "tool:three-dragon-ante-set"]));
+    expect(["birdpipes", "glaur", "yarting", "zulkoon"].filter(name => offered.includes(`tool:${name}`))).toEqual([]);
+    expect(offered.filter(value => value.startsWith("weapon:"))).toHaveLength(weapons);
+  });
+
+  // SCAG p153: "two from among one type of gaming set, one type of musical instrument, and thieves' tools".
+  // PHB p125: "a different proficiency of the same kind", and PHB p154 lists vehicles (land or water) as tools. The 2024
+  // tools table has none, and a pick of one kind of tool offers that kind alone.
+  test.each<[string, string, string[]]>([
+    ["background:soldier|phb", "tool-vehicles-land-instead", ["vehicles-water"]],
+    ["background:criminal|phb", "tool-thieves-tools-instead", ["vehicles-land", "vehicles-water"]],
+    ["background:custom background|phb", "skill-tool-language-1", ["vehicles-land", "vehicles-water"]],
+    ["feat:skilled|phb", "", ["vehicles-land", "vehicles-water"]],
+    ["feat:prodigy|xge", "", ["vehicles-land", "vehicles-water"]],
+    ["species:warforged|erlw", "", ["vehicles-land", "vehicles-water"]],
+    ["feat:skilled|xphb", "", []],
+    ["species:warforged|efa", "", []],
+    ["background:entertainer|phb", "tool-1-anyMusicalInstrument", []],
+  ])("%s offers the vehicles its printed tools include", (key, choiceKey, vehicles) => {
+    const offered = rows.get(key)!.content.choices.flatMap(choice => choice.kind === "proficiency" && (!choiceKey || choice.key === choiceKey)
+      ? choice.values.filter(value => value.category === "tool") : []);
+    expect(offered.length).toBeGreaterThan(4);
+    expect(offered.flatMap(({ value, label }) => value.startsWith("tool:vehicles") ? [[value, label]] : []))
+      .toEqual(vehicles.map(name => [`tool:${name}`, name === "vehicles-land" ? "Vehicles (Land)" : "Vehicles (Water)"]));
+  });
+
+  test("Urban Bounty Hunter takes two of the three kinds, never two of one", () => {
+    const { metadata, choices } = rows.get("background:urban bounty hunter|scag")!.content;
+    const takes = metadata.groups!.flatMap(group => group.alternatives.map(({ id }) => [
+      ...(metadata.proficiencies ?? []).filter(entry => entry.kind === "tool" && entry.branch?.alternativeId === id).map(entry => entry.value),
+      ...choices.flatMap(choice => choice.kind === "proficiency" && !choice.substituteFor && choice.branch?.alternativeId === id
+        ? [`${choice.count} of ${choice.values.some(value => value.value === "tool:lute") ? "instruments" : "gaming sets"}`] : []),
+    ]));
+    expect(takes).toEqual([["1 of gaming sets", "1 of instruments"], ["thieves' tools", "1 of gaming sets"], ["thieves' tools", "1 of instruments"]]);
   });
 
   test("a gaming set pick offers the four printed sets", () => {

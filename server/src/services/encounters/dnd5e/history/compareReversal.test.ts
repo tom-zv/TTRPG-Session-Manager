@@ -5,7 +5,7 @@ import { settleDamage, linkedRecipients } from "shared/domain/encounters/dnd5e/c
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { pendingForTurn, afterDamage, finishBoundary, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { pendingForTurn, afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -80,7 +80,7 @@ function fight(overrides: Record<number, Partial<DnD5eEntityState>> = {}) {
   function compare(kind: "undo" | "redo" | "rewind", action: ActionRecord, viewer: typeof gm = gm) {
     const result = previewReversal({ ...context, viewer: gm }, kind, action.operationId);
     if (!result.ok) throw new Error(result.reason);
-    return compareReversal({ before: context.state, after: result.restored, targets: result.targets, viewer,
+    return compareReversal({ before: context.state, after: result.restored, targets: result.targets, history, viewer,
       profiles: profilesByTemplateId, nameOf: member => member.privateLabel ?? member.displayName ?? profilesByTemplateId.get(member.templateId)!.name });
   }
   function commit(kind: "undo" | "redo" | "rewind", action: ActionRecord) {
@@ -165,12 +165,150 @@ test.each(looked)("%s is reviewed, and the review says it", (_, make, lines) => 
   expect(undo.lines).toEqual(lines);
 });
 
-test("A turn is one outcome, with the round and who acts, and the reaction it gave back", () => {
+test("A turn is one outcome, with the round, who acts and the count, and the reaction it gave back", () => {
   const game = fight({ 1: { reactionUsed: true } });
   const turn = game.nextTurn();
-  expect(read(game.compare("undo", turn))).toEqual({ review: true, lines: expect.arrayContaining(["turn · Round 1 · Orin → Round 1 · Rook"]) });
+  const undo = game.compare("undo", turn);
+  expect(read(undo).lines.filter(text => !text.startsWith("turn"))).toEqual(["reaction · Orin · false → true"]);
+  expect(undo.review).toBe(true);
+  expect(undo.outcomes.at(-1)).toEqual({ kind: "turn", instanceId: null, name: "", subject: "Orin", turn: "Rook",
+    before: "Round 1 · Orin · Initiative 19", after: "Round 1 · Rook · Initiative 20" });
+  expect(read(game.compare("undo", turn, player)).lines).toContain("turn · Round 1 · Orin → Round 1 · Rook");
   game.commit("undo", turn);
-  expect(read(game.compare("redo", turn)).lines).toContain("turn · Round 1 · Rook → Round 1 · Orin");
+  expect(game.compare("redo", turn).outcomes.at(-1)).toMatchObject({ subject: "Rook", turn: "Orin", after: "Round 1 · Orin · Initiative 19" });
+});
+
+describe("the turn of someone with checks", () => {
+  /** The turn's checks are answered in order, and what is not named is put off. */
+  function answered(game: Fight, answers: ("success" | "failure" | "dismiss" | "later")[]) {
+    const board = rosterState(game.context.state);
+    const [end, start] = scheduledBoundaries(board, { type: "advance" });
+    const due = pendingForTurn(board);
+    const { state: ended, results } = finishBoundary(board.effects!, end, due.map(p => String(p.id)),
+      due.flatMap((p, index) => answers[index] === "later" ? [] : [{ pendingId: p.id, revision: p.revision, outcome: answers[index] }]),
+      answers.includes("later"))!;
+    const values = effectReplay(board.effects!, triggerBoundary(ended, start, start.board))!;
+    return game.act({ type: "nextTurn", values: {} },
+      { type: "effectChange", values: { ...values, kind: "turn", results, explicitIds: [] } } as DnD5eEncounterEvent);
+  }
+  const checks = (outcomes: HistoryOutcome[]) => outcomes.filter(({ kind }) => /check|effect/i.test(kind))
+    .map(row => [line(row), row.effect, row.save].filter(Boolean).join(" · "));
+
+  test("asks for each again at its end, in one line with the effect that a pass ended, and a Redo answers them alike", () => {
+    const game = fight();
+    for (const name of ["Web", "Poison", "Fear", "Chill"]) game.apply({ name, saves: save }, 1, 0);
+    const turn = answered(game, ["success", "later", "failure", "dismiss"]);
+    expect(checks(game.compare("undo", turn).outcomes)).toEqual(["turnCheck · Rook · Web · passed → turnEnd · endedBefore",
+      "turnCheck · Rook · Poison · deferred → turnEnd · stays", "turnCheck · Rook · Fear · failed → turnEnd · stays", "turnCheck · Rook · Chill · dismissed → turnEnd · stays"]);
+    // Rook is this player's own, and nobody else's to be told of.
+    expect(checks(game.compare("undo", turn, player).outcomes)).toEqual(checks(game.compare("undo", turn).outcomes));
+    expect(checks(game.compare("undo", turn, { ...player, userId: 8 }).outcomes)).toEqual(["effect · Rook · Web · ended → active"]);
+    game.commit("undo", turn);
+    expect(checks(game.compare("redo", turn).outcomes)).toEqual(["turnCheck · Rook · Web · turnEnd → passed · endedAfter",
+      "turnCheck · Rook · Poison · turnEnd → deferred · stays", "turnCheck · Rook · Fear · turnEnd → failed · stays", "turnCheck · Rook · Chill · turnEnd → dismissed · stays"]);
+  });
+
+  const ending = { duration: { kind: "nextTurn", anchor: "target", boundary: "end" } } as const;
+  test("never says that a check ended an effect whose time was up", () => {
+    const game = fight();
+    game.nextTurn();
+    for (const name of ["Web", "Poison", "Fear"]) game.apply({ name, saves: save, ...ending }, 1, 0);
+    for (let index = 0; index < 3; index++) game.nextTurn();
+    const turn = answered(game, ["failure", "later", "success"]);
+    expect(game.context.state.effects!.applications).toEqual([]);
+    expect(checks(game.compare("undo", turn).outcomes)).toEqual(["effect · Rook · Web · ended → active",
+      "turnCheck · Rook · Poison · null → turnEnd · endedBefore", "turnCheck · Rook · Fear · passed → turnEnd · endedBefore", "turnCheck · Rook · Web · failed → turnEnd"]);
+  });
+
+  test("keeps the effect apart from the check of someone whom another's pass freed", () => {
+    const game = fight();
+    game.context.state.roster!.groups.push({ id: 9, name: "Pair", memberIds: [0, 1], turnMode: "group" } as never);
+    game.apply({ name: "Web", saves: [{ ...save[0], onSuccess: "endApplication" }] }, 2, 0, 1);
+    const turn = answered(game, ["success", "failure"]);
+    expect(checks(game.compare("undo", turn).outcomes)).toEqual(["turnCheck · Rook · Web · passed → turnEnd · endedBefore", "effect · Orin · Web · ended → active",
+      "turnCheck · Orin · Web · failed → turnEnd"]);
+  });
+
+  test("keeps every check of an effect with several, by its ability, and the effect apart from them", () => {
+    const game = fight();
+    game.apply({ name: "Web", saves: [save[0], { ...save[0], ability: "str" }] }, 1, 0);
+    expect(checks(game.compare("undo", answered(game, ["success", "failure"])).outcomes)).toEqual(["effect · Rook · Web · ended → active",
+      "turnCheck · Rook · Web · passed → turnEnd · wis", "turnCheck · Rook · Web · failed → turnEnd · str"]);
+  });
+
+  test("tells two effects of one name apart by where they came from, and players only that there are two", () => {
+    const game = fight();
+    game.apply({ name: "Web", saves: save }, 2, 0);
+    game.apply({ name: "Web", saves: save }, 3, 0);
+    game.apply({ name: "Poison", saves: save }, 3, 0);
+    const turn = answered(game, ["success", "later", "later"]);
+    const sources = (outcomes: HistoryOutcome[]) => outcomes.filter(({ kind }) => /check|effect/i.test(kind)).map(({ subject, source, before }) => [subject, source, before]);
+    expect(sources(game.compare("undo", turn).outcomes)).toEqual([["Web", "Goblin 1", "passed"], ["Web", "Goblin 2", "deferred"], ["Poison", undefined, "deferred"]]);
+    expect(sources(game.compare("undo", turn, player).outcomes)).toEqual([["Web", undefined, "passed"], ["Web", undefined, "deferred"], ["Poison", undefined, "deferred"]]);
+  });
+
+  test("names whose turn it is once several come back together", () => {
+    const game = fight();
+    game.apply({ name: "Web", saves: save }, 1, 0);
+    const turn = answered(game, ["success"]);
+    expect(game.compare("undo", turn).outcomes.find(({ kind }) => kind === "turnCheck")).not.toHaveProperty("turn");
+    game.nextTurn();
+    expect(game.compare("rewind", turn).outcomes.find(({ kind }) => kind === "turnCheck")).toMatchObject({ before: "passed", after: "turnEnd", effect: "endedBefore", turn: "Rook" });
+  });
+
+  test("says that a check which waits on both sides changes", () => {
+    const game = fight();
+    game.apply({ name: "Ward", concentration: true }, 0, 1);
+    const asked = game.context.state.effects!;
+    game.act(damage(0, 4), { type: "effectChange", values: effectReplay(asked, afterDamage(asked, 0, 4, false))! });
+    const settle = (choice: { outcome: "defer" } | { outcome: "override"; ability: "wis"; dc: number }) => {
+      const board = game.context.state.effects!, [{ id, revision }] = board.pending;
+      const { state, results } = resolveSaves(board, [{ pendingId: id, revision, ...choice }])!;
+      return game.act({ type: "effectChange", values: { ...effectReplay(board, state)!, kind: "resolution", results } });
+    };
+    settle({ outcome: "defer" });
+    const changed = settle({ outcome: "override", ability: "wis", dc: 25 });
+    game.nextTurn();
+    expect(checks(game.compare("rewind", changed).outcomes)).toEqual(["turnCheck · Rook · Ward · deferred → deferred"]);
+  });
+
+  /** Rook holds Bless, was hit and has passed the check for it in an action of its own. */
+  function settled() {
+    const game = fight();
+    game.apply({ name: "Bless", concentration: true }, 0, 1);
+    const board = game.context.state.effects!;
+    game.act(damage(0, 4), { type: "effectChange", values: effectReplay(board, afterDamage(board, 0, 4, false))! });
+    const asked = game.context.state.effects!;
+    const { state, results } = resolveSaves(asked, [{ pendingId: asked.pending[0].id, revision: asked.pending[0].revision, outcome: "success" }])!;
+    const answer = game.act({ type: "effectChange", values: { ...effectReplay(asked, state)!, kind: "resolution", results } });
+    return { game, answer };
+  }
+  test("keeps what an action of its own settled in that turn, unless it was undone, and tells whoever runs that combatant", () => {
+    const { game } = settled();
+    const turn = game.nextTurn();
+    expect(checks(game.compare("undo", turn).outcomes)).toEqual(["settledCheck · Rook · Bless · passed → passed"]);
+    expect(checks(game.compare("undo", turn, player).outcomes)).toEqual(["settledCheck · Rook · Bless · passed → passed"]);
+    expect(game.compare("undo", turn, { ...player, userId: 8 }).outcomes.map(({ kind }) => kind)).toEqual(["turn"]);
+    // The answers of another turn are not of this one.
+    expect(checks(game.compare("undo", game.nextTurn()).outcomes)).toEqual([]);
+    // A rewind from before that answer takes it along.
+    expect(checks(game.compare("rewind", game.context.history[1]).outcomes).join()).not.toContain("settledCheck");
+    // One that was taken back settles nothing: its check waits, and the turn puts it off.
+    const other = settled();
+    other.game.commit("undo", other.answer);
+    expect(checks(other.game.compare("undo", other.game.nextTurn()).outcomes)).toEqual(["turnCheck · Rook · Bless · deferred → due"]);
+  });
+
+  test("says that a reminder which came up waits for its time again", () => {
+    const game = fight();
+    const plan = { text: "Gate falls", round: 1, repeat: false, count: 19, side: "start" as const };
+    game.act({ type: "schedule", values: { type: "create", id: 1, plan } });
+    const turn = game.act({ type: "nextTurn", values: {} }, { type: "remindersDue", values: { due: [
+      { id: "1:1:2", reminderId: 1, text: plan.text, round: 1, count: 19, side: "start", repeat: false, settled: true }] } } as unknown as DnD5eEncounterEvent);
+    expect(read(game.compare("undo", turn)).lines).toContain("reminder · Gate falls · done → scheduled");
+    game.commit("undo", turn);
+    expect(read(game.compare("redo", turn)).lines).toContain("reminder · Gate falls · scheduled → done");
+  });
 });
 
 test("A check that a hit asked for is named with it", () => {
@@ -308,7 +446,7 @@ test("A record that is too old to tell is reviewed, and so is a board without ef
   const action = old.act(damage(1, 2));
   const { restored, targets } = previewReversal(old.context, "undo", action.operationId) as Extract<ReturnType<typeof previewReversal>, { ok: true }>;
   const before = { ...old.context.state, effects: undefined };
-  expect(compareReversal({ before, after: restored, targets, viewer: gm, profiles: old.context.profilesByTemplateId, nameOf: () => "" }).review).toBe(true);
+  expect(compareReversal({ before, after: restored, targets, history: old.context.history, viewer: gm, profiles: old.context.profilesByTemplateId, nameOf: () => "" }).review).toBe(true);
 });
 
 test("A field this version does not know is reviewed and says that something else changes", () => {
@@ -338,6 +476,57 @@ describe("a player", () => {
     const { settings } = game.context.state;
     game.context.state.settings = { ...settings, visibility: { ...settings.visibility, monsterHp: "hidden" } };
     expect(read(game.compare("undo", hit, player)).lines).toEqual(["hp · Rook · 8 → 10"]);
+  });
+
+  test("reads a number only if it was exact when the hit was made and is exact now", () => {
+    const showing = (game: Fight, monsterHp: "exact" | "status") => {
+      const { settings } = game.context.state;
+      game.context.state.settings = { ...settings, visibility: { ...settings.visibility, monsterHp } };
+    };
+    for (const [then, now] of [["status", "exact"], ["exact", "status"]] as const) {
+      const game = fight();
+      showing(game, then);
+      const hit = game.act(damage(2, 3));
+      showing(game, now);
+      expect(game.compare("undo", hit, player)).toEqual({ review: true, outcomes: [] });
+    }
+    const game = fight();
+    showing(game, "exact");
+    expect(read(game.compare("undo", game.act(damage(2, 3)), player))).toEqual({ review: false, lines: ["hp · Goblin 1 · 7 → 10"] });
+  });
+
+  test("puts one simple result back at once, but looks first where something in sight changes without a word", () => {
+    const own = fight();
+    expect(read(own.compare("undo", own.act(damage(0, 3)), player))).toEqual({ review: false, lines: ["hp · Rook · 7 → 10"] });
+    // Their only line is a simple one, and the goblin's HP changes with it.
+    const mixed = fight();
+    const hit = mixed.act(damage(2, 3), { type: "setReactionUsed", values: { targetId: 2, used: true } });
+    expect(read(mixed.compare("undo", hit, player))).toEqual({ review: true, lines: ["reaction · Goblin 1 · true → false"] });
+    // Nothing they are not told of can make them look.
+    const unseen = fight({ 3: { hidden: true } });
+    const both = unseen.act(damage(0, 3), damage(3, 3));
+    both.participants = both.participants.filter(({ instanceId }) => instanceId === 0);
+    both.appliedEvents = both.appliedEvents.slice(0, 1);
+    both.changes = both.changes.filter(change => change.scope !== "entity" || change.instanceId === 0);
+    expect(read(unseen.compare("undo", both, player))).toEqual({ review: false, lines: ["hp · Rook · 7 → 10"] });
+  });
+
+  test("looks first where they are shown no change at all, which the GM need not", () => {
+    const game = fight();
+    const hit = game.hit(6, [0, "zero"]);
+    expect(game.compare("undo", hit)).toEqual({ review: false, outcomes: [] });
+    expect(game.compare("undo", hit, player)).toEqual({ review: true, outcomes: [] });
+  });
+
+  test("is told of a field that this version does not know only by having to look", () => {
+    const game = fight();
+    const action = game.act(damage(0, 3));
+    const rook = game.context.state.entityStates[0];
+    const result = previewReversal(game.context, "undo", action.operationId);
+    if (!result.ok) throw new Error(result.reason);
+    const after = { ...result.restored, entityStates: result.restored.entityStates.map(row => row.instanceId === rook.instanceId ? { ...row, luck: 1 } : row) };
+    expect(read(compareReversal({ before: game.context.state, after, targets: result.targets, history: game.context.history, viewer: player,
+      profiles: game.context.profilesByTemplateId, nameOf: () => "Rook" }))).toEqual({ review: true, lines: ["hp · Rook · 7 → 10"] });
   });
 
   test("is told nothing of labels, sides, reminders, disguises or settings", () => {

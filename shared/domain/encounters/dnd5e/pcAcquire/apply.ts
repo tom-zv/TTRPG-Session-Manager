@@ -6,7 +6,7 @@ import { pcHeldIdentity } from "../pcTraining.js";
 import { pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import {
   CLASS_KINDS, followsOneClass, isPcBuildOriginRef, pcHoldsClassSpells, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
-  pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
+  pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickedLine, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
 import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
@@ -181,7 +181,7 @@ export function applyAcquireLines(
         } };
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [
           ...(origin.applied ?? []).filter(mark => !isPcCappedMarkOf(mark, apply.mark)), apply.mark,
-          ...(apply.capped ? [pcCappedMark(apply.ability, apply.amount)] : []),
+          ...(apply.capped ? [pcCappedMark(apply.mark, apply.amount)] : []),
         ] }));
         break;
       case "feature": {
@@ -202,8 +202,7 @@ export function applyAcquireLines(
         const resourceClass = classSpells || followsOneClass(detail) ? (isOwner ? classId : grantClass) : undefined;
         const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
         // A pick held as a feature names the choice it answers (10-r7).
-        const choice = owner && pcPickIsFeature(option.kind, detail.kind) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
-          ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
+        const choice = owner && pcPickIsFeature(option.kind, detail.kind) ? pcPickedLine(option.id, key, apply.optionId)?.choice : undefined;
         const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
         // A granted feature carries its own option's attunement limit from creation (15-R1): no request of its own needed.
         const source = pcWithFeatureMarks(walk !== undefined && entity.speeds.walk === walk
@@ -280,7 +279,7 @@ export function applyAcquireLines(
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
-  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
+  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined || line.apply?.kind === "speed"));
   // The option's attunement limit and effects are its owner's while held (15, 08). An owner of another option is never
   // marked. Only a first link takes them from the catalog as it is now: an owner the stored build already held for this
   // option keeps what it accepted through an acquisition of other lines, and only an explicit refresh

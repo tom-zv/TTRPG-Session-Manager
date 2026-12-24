@@ -113,13 +113,15 @@ async function runEntityImport(options: EntityOptions, context: RunContext): Pro
     replacements,
   });
 
-  console.log(`Imported ${result.total} monster(s).`);
+  // A stopped run did not get to every record, so only the counts below and the stop line speak for it.
+  if (!result.stoppedAt) console.log(`Imported ${result.total} monster(s).`);
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed}.`);
   printSkips(result.results.filter(item => item.status === "skipped" && !(options.mode === "skip" && item.reason === ENTITY_SKIP_REASONS.exists)), options.verbose);
   printList(result.results.flatMap(item => item.warnings.map(warning => `warning: ${item.name}: ${warning}`)), options.verbose, "warning(s)");
   for (const failure of result.results.filter(item => item.status === "failed")) {
-    console.error(`failed: ${failure.name}: ${failure.error ?? "Unknown error"}`);
+    console.error(`failed: ${failure.name}|${failure.source ?? ""}: ${failure.error ?? "Unknown error"}`);
   }
+  if (result.stoppedAt) console.error(`Stopped at ${result.stoppedAt}; pass --continue-on-error to keep going after a failure.`);
   if (options.checkSpells) await checkSpellReferences(monsters.map(monster => transform5eToolsMonster(monster, replacements)));
   return result.failed === 0;
 }

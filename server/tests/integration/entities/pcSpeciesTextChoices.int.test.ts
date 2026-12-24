@@ -108,6 +108,20 @@ const skills = (sheet: PcSheet) => Object.entries(sheet.build.skills).filter(([,
 const NONE = { metadata: {}, choices: [] };
 
 describe.skipIf(!existsSync(join(data, 'races.json')))('choices a species states only in its text', () => {
+  test("Trance takes only what the Player's Handbook prints, and keeps an instrument chosen before the import said so", async () => {
+    const BIRDPIPES = { category: 'tool' as const, value: 'tool:birdpipes', label: 'Birdpipes' };
+    const { take, reimport, steady, species, asks, refused } = await world('Eladrin', 'MPMM', { earlier: content => ({ 'species:eladrin|mpmm': {
+      choices: content['species:eladrin|mpmm'].choices.map(choice => choice.kind === 'proficiency' && choice.key === 'trance-1'
+        ? { ...choice, values: [...choice.values, BIRDPIPES] } : choice),
+    } }) });
+    expect(training(await take([answer('trance-1', 'tool:birdpipes', 'weapon:longsword')]))).toEqual(['Birdpipes', 'Longsword']);
+    await reimport();
+    expect(training(await steady())).toEqual(['Birdpipes', 'Longsword']);
+    await refused([asks(await steady(), await species(), [answer('trance-1', 'tool:glaur', 'weapon:longsword')])]);
+    // The new picks are saved. The instrument the list dropped is the player's to remove.
+    expect(answers(await take([answer('trance-1', 'tool:shawm', 'weapon:longsword')]))['trance-1']).toBe('tool:shawm,weapon:longsword');
+  });
+
   describe('Simic Hybrid', () => {
     const KEY = 'species:simic hybrid|ggr';
     const first = (id: string) => branch('enhancement-1', id);

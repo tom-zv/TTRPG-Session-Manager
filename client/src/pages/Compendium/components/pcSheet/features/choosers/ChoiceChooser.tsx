@@ -3,7 +3,8 @@ import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "sha
 import { pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcSpellbookClass, pcSpellbookIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcBranchChoice, pcNamesListed } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
-import type { PcAbility, PcBuild, PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { pcAnswersPick, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import type { PcAbility, PcBuild, PcClass, PcClassId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
@@ -112,6 +113,16 @@ function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind:
   return pcHoldsExpertise(build, category, key) || pcHoldsExpertise(build, category, value.label);
 }
 
+/** What each pick of a choice held as a feature was answered with itself: the last question says it (an item typed for an open row). */
+function copyTargets(build: PcBuild, owner: PcOriginRef, key: string): ReadonlyMap<string, string> {
+  const picks = pcTrainingOwners(build).find(entry => entry.ref === owner)?.selections.find(answer => answer.key === key)?.selections ?? [];
+  return new Map(build.features.filter(({ from }) => from?.ref === owner && from.choice === key).flatMap(feature => {
+    const pick = picks.find(pcAnswersPick(build, feature));
+    const target = feature.choices.at(-1)?.selections.map(({ label }) => label).join(", ");
+    return pick && target ? [[pick.key, target] as const] : [];
+  }));
+}
+
 /** The spells on any of these casting lists, one read for each: the lookup takes one list at a time. */
 function OnLists({ lists, levels, found = new Set(), children }: {
   lists: readonly number[]; levels?: number[]; found?: ReadonlySet<number>; children: (found: ReadonlySet<number>) => ReactNode;
@@ -150,6 +161,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   const setPicks = (picks: Pick[]) => {
     onChange({ ...draft, fallback: false, picks, dirty: true });
   };
+  const targets = build && eligibility?.choice && copyTargets(build, eligibility.choice.owner, definition.key);
   let body;
   switch (definition.kind) {
     case "weightedAbility":
@@ -195,7 +207,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "variant":
     case "catalog": {
       if (definition.kind === "catalog" && catalog?.useEligible && (eligibility || build)) {
-        body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} />;
+        body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} targets={targets} />;
         break;
       }
       // A target players cannot see is not offered (the save would refuse it), but a pick already held stays.
@@ -206,7 +218,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     }
     case "feat":
     case "optionalFeature":
-      body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} />;
+      body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} targets={targets} />;
       break;
     case "spell": {
       const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();

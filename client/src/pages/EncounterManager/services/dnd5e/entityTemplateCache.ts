@@ -245,6 +245,8 @@ export function refreshDnD5eEncounterTemplates(
   encounterState: DnD5eEncounterState,
   templateId?: number
 ): Promise<void> {
+  // A join, a reread of the board or a new controller can each change which sheets this viewer reads.
+  void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactions() });
   return queueRefresh(queryClient, () => refreshTemplateIds(queryClient, templateId !== undefined ? [templateId]
     : [...new Set(encounterState.entityStates.map(entity => entity.templateId))]));
 }

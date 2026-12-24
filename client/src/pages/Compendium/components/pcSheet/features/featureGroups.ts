@@ -2,7 +2,7 @@ import type { PcBuild, PcFeatureCatalogEntry, PcFeature, PcFeatureId, PcSheet, P
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { pcFeatureAwardLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { acquiredFeatures } from "../play/AcquiredNames.js";
+import { acquiredFeatures } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 
 export type FeatureView = "source" | "level";
 export type FeatureSort = "name" | "level";

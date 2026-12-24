@@ -3,6 +3,7 @@ import {
   ITEM_EFFECT_KINDS,
   ITEM_EFFECT_REQUIREMENTS,
   validateItemInput,
+  type ItemArmorCondition,
   type ItemEffect,
   type ItemEffectKind,
   type ItemEffectRequirement,
@@ -21,6 +22,8 @@ export type EffectForm = {
   mode: string;
   value: string;
   dexCap: string;
+  /** Armor Class: when it counts. Not edited here, only kept; the effect's words show it. */
+  when?: ItemArmorCondition;
   attackBonus: string;
   damageBonus: string;
   bonus: string;
@@ -108,7 +111,7 @@ export function effectToForm(effect: ItemEffect): EffectForm {
   const form: EffectForm = { ...blankEffectForm(effect.kind), requires: effect.requires ?? "" };
   switch (effect.kind) {
     case "armorClass":
-      return { ...form, mode: effect.mode, value: text(effect.value), dexCap: text(effect.dexCap) };
+      return { ...form, mode: effect.mode, value: text(effect.value), dexCap: text(effect.dexCap), when: effect.when };
     case "attack":
       return { ...form, attackBonus: text(effect.attackBonus), damageBonus: text(effect.damageBonus) };
     case "saves":
@@ -153,7 +156,10 @@ export function formToEffect(form: EffectForm): ItemEffect {
   const effect = ((): Record<string, unknown> => {
     switch (form.kind) {
       case "armorClass":
-        return { kind: form.kind, mode: form.mode, value: number(form.value), dexCap: form.mode === "base" ? number(form.dexCap) : undefined };
+        return {
+          kind: form.kind, mode: form.mode, value: number(form.value),
+          dexCap: form.mode === "base" ? number(form.dexCap) : undefined, when: form.when,
+        };
       case "attack":
         return { kind: form.kind, attackBonus: number(form.attackBonus), damageBonus: number(form.damageBonus) };
       case "saves":

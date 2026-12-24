@@ -3,7 +3,7 @@ import {
   pcCountedScore, pcDropsReplacingLineage, pcLostIncreaseIds, pcReleaseSavedIncreases, pcScoreDecrease, pcTakenIncreases,
 } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
-import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcConstitutionHitPoints, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { isBound } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import type { AcquireAnswers, AcquirePreview } from "../features/acquireDraft.js";
@@ -30,12 +30,14 @@ export interface ReleasedBuild {
 export function useReleasedIncreases(sheet: PcSheet, { build, scores, sent = sheet.entity.abilityScores }: { build: PcBuild; scores?: Scores; sent?: Scores }): ReleasedBuild {
   const catalog = usePcCatalogAdapter();
   const held = sheet.entity.abilityScores;
-  const ids = pcLostIncreaseIds(sheet.build, build);
+  // As the server compares them: a feat a moved level gave another id is still the same one.
+  const stored = pcWithMovedOutsidePicks(sheet.build, build);
+  const ids = pcLostIncreaseIds(stored, build);
   const { options, loading } = (catalog?.useDetails ?? noDetails)(ids);
-  const released = pcReleaseSavedIncreases(sheet.build, { build, entity: { ...sheet.entity, abilityScores: scores ?? sent } }, options,
-    pcScoreDecrease(sheet.build, build, sent, held));
+  const released = pcReleaseSavedIncreases(stored, { build, entity: { ...sheet.entity, abilityScores: scores ?? sent } }, options,
+    pcScoreDecrease(stored, build, sent, held));
   return {
-    build: released.build, scores: released.entity.abilityScores, counted: pcCountedScore(sheet.build, released.build, "con", held.con, sent.con, options),
+    build: released.build, scores: released.entity.abilityScores, counted: pcCountedScore(stored, released.build, "con", held.con, sent.con, options),
     loading, unread: !loading && ids.some(id => !options.has(id)),
   };
 }
@@ -46,13 +48,14 @@ export function useReleasedIncreases(sheet: PcSheet, { build, scores, sent = she
  */
 export function useUnreadLoss(sheet: PcSheet, next: PcBuild): { loading: boolean; unread: boolean } {
   const catalog = usePcCatalogAdapter();
-  const lost = pcLostIncreaseIds(sheet.build, next);
-  const taken = pcTakenIncreases(sheet.build, next);
+  const stored = pcWithMovedOutsidePicks(sheet.build, next);
+  const lost = pcLostIncreaseIds(stored, next);
+  const taken = pcTakenIncreases(stored, next);
   const deciding = taken.length > 0 ? pcOriginPackageIds(next) : [];
   const { options, loading } = (catalog?.useDetails ?? noDetails)([...new Set([...lost, ...deciding])]);
   const missing = (ids: readonly number[]) => ids.some(id => !options.has(id));
   const ofSpecies = !loading && taken.some(({ ref, catalogId }) => ref === "species" || options.get(catalogId)?.kind === "lineage");
-  return { loading, unread: pcDropsReplacingLineage(sheet.build, next) || (!loading && missing(lost))
+  return { loading, unread: pcDropsReplacingLineage(stored, next) || (!loading && missing(lost))
     || (ofSpecies && (missing(deciding) || holdsHiddenOrigin(sheet, next))) };
 }
 
@@ -72,8 +75,9 @@ export function useSavedVitals(
   { hp = sheet.entity.hp, levels }: { hp?: number; levels?: PcLevelRecord[] } = {},
 ) {
   const lost = useUnreadLoss(sheet, preview.build);
-  const maximum = pcConstitutionHitPoints(hp, sheet.build, levels ? { ...preview.build, levels } : preview.build, released.counted, preview.entity.abilityScores.con);
-  const vitals = constitutionVitals(sheet, preview, answers, maximum, released.unread || lost.unread);
+  const build = levels ? { ...preview.build, levels } : preview.build;
+  const maximum = pcConstitutionHitPoints(hp, sheet.build, build, released.counted, preview.entity.abilityScores.con, sheet.inventory.items);
+  const vitals = constitutionVitals(sheet, { ...preview, build }, answers, maximum, released.unread || lost.unread);
   return { vitals, hp: maximum, changed: maximum !== sheet.entity.hp || vitals.uncertain, loading: released.loading || lost.loading };
 }
 

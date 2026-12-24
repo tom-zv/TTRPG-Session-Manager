@@ -9,7 +9,7 @@ import { countOf, turnLabel } from "../Shared/turnText.js";
 import {
   answer, answerFor, failBlanks, filledIn, isAnswered, matchAnswers, rollFor, settle, type SaveAnswers, type SaveOutcome,
 } from "./Console/saveAnswers.js";
-import type { SaveRow } from "./Console/saveRows.js";
+import { changeText, type SaveRow } from "./Console/saveRows.js";
 import { movedTo, reminderKey } from "./Console/scheduleText.js";
 import { turnKey } from "./useTurnMoves.js";
 
@@ -28,6 +28,8 @@ interface Work {
   moves: number;
   /** Whose turn that is, for the line that says it is over. */
   whose: string;
+  /** How often this viewer had lost something by then. After another loss the name is not told again. */
+  losses: number;
   open: boolean;
   /** The saves answered so far, in the review or in Pending: a check in both has one answer. */
   answers: SaveAnswers;
@@ -36,6 +38,8 @@ interface Work {
   choices: Record<string, ReminderChoice>;
   /** The board the review was opened on, to say what changed since. */
   from?: Shown;
+  /** A player's stored checks are open, and these were there then. */
+  saves?: SaveRow[];
   /** What is on its way, and the checks it answers. */
   sending?: { what: "turn" | "saves"; keys: ReadonlySet<string> };
   /** `given`: the checks it answered. */
@@ -44,11 +48,13 @@ interface Work {
    * left. See `unsureOf`. */
   doubt?: { what: "turn" | "saves"; keys: ReadonlySet<string>; syncs: number; read?: true };
   /** The turn ended elsewhere while answers waited for it. `unknown`: they were sent and no answer came. */
-  moved?: { whose: string; count: number; how: "unsent" | "sending" | "unknown" };
+  moved?: { whose: string; losses: number; count: number; how: "unsent" | "sending" | "unknown" };
 }
 
 interface Options {
   enabled: boolean;
+  /** Whether the GM reads this. Nobody else is told what changed on the rest of the board. */
+  gm: boolean;
   /** The board can be changed and is known to be of this run. Until then nothing is shown and nothing forgotten. */
   ready: boolean;
   /** A newer board is being read. What is on screen stays as it is until that one is shown. */
@@ -61,6 +67,8 @@ interface Options {
   /** See `useTurnMoves`. */
   moves: number;
   whose: string;
+  /** See `useComposedDnD5eEncounter`. */
+  losses: number;
   entities: readonly DnD5eEntity[];
   /** Every check, stored or asked for when this turn ends. */
   rows: SaveRow[];
@@ -86,10 +94,10 @@ const doubted = (earlier: Work["doubt"], { what, keys, syncs }: NonNullable<Work
   : { what: earlier.what === "turn" ? "turn" : what, keys: new Set([...earlier.keys, ...keys]), syncs };
 
 /** Carries the work to the board on screen. Returns the same object when nothing about it changes. */
-function follow(work: Work, turn: string, { moves, whose, runId, rows, reminders, syncs }: Options): Work {
+function follow(work: Work, turn: string, { moves, whose, losses, runId, rows, reminders, syncs }: Options): Work {
   const unsure = unsureOf(work);
   const doubt = work.doubt && !work.doubt.read && syncs > work.doubt.syncs ? { ...work.doubt, read: true as const } : work.doubt;
-  if (work.turn === undefined) return { ...work, turn, moves, whose, runId };
+  if (work.turn === undefined) return { ...work, turn, moves, whose, losses, runId };
   if (work.turn !== turn || work.moves !== moves) {
     // The answers belong to the turn that is over. Only one to a stored check that still waits, unchanged, is still an
     // answer to anything, unless the same turn came back: whatever happened in between was not seen.
@@ -98,25 +106,25 @@ function follow(work: Work, turn: string, { moves, whose, runId, rows, reminders
     const ownSaves = work.sending?.what === "saves" ? work.sending.keys : undefined;
     const count = Object.entries(work.answers).filter(([key, given]) => !(key in answers) && isAnswered(given) && !unsure?.has(key) && !ownSaves?.has(key)).length;
     const how = work.sending?.what === "turn" ? "sending" : unsure && work.doubt?.what === "turn" ? "unknown" : "unsent";
-    return { scope: work.scope, runId, turn, moves, whose, open: false, answers, lost: 0, choices: {}, sending: work.sending, doubt,
+    return { scope: work.scope, runId, turn, moves, whose, losses, open: false, saves: work.saves, answers, lost: 0, choices: {}, sending: work.sending, doubt,
       problem: work.problem?.what === "saves" ? work.problem : undefined,
-      moved: count || how !== "unsent" ? { whose: work.whose, count, how } : work.moved };
+      moved: count || how !== "unsent" ? { whose: work.whose, losses: work.losses, count, how } : work.moved };
   }
   const own = work.sending?.keys;
   const matched = matchAnswers(work.answers, rows, unsure);
   const lost = work.lost + matched.lost.filter(key => !own?.has(key)).length;
   const planned = new Set(reminders.map(reminderKey));
   const choices = omit(work.choices, key => !planned.has(key));
-  return matched.answers === work.answers && choices === work.choices && whose === work.whose && lost === work.lost && runId === work.runId && doubt === work.doubt ? work
-    : { ...work, runId, whose, answers: matched.answers, lost, choices, doubt };
+  return matched.answers === work.answers && choices === work.choices && whose === work.whose && losses === work.losses && lost === work.lost && runId === work.runId && doubt === work.doubt ? work
+    : { ...work, runId, whose, losses, answers: matched.answers, lost, choices, doubt };
 }
 
-/** What the GM has marked but not sent: the saves, in the turn review and in Pending, and the reminders the next advance
+/** What the GM or a player has marked but not sent: the saves, in the turn review and in Pending, and the reminders the next advance
  * passes. It follows the board. A choice stays while its save or reminder is still the same one, and goes with it
  * otherwise. Only an accepted request uses the choices. */
 export function useTurnReview(options: Options) {
-  const { enabled, ready, held, scope, runId, board, moves, entities, rows, reminders, busy } = options;
-  const fresh = (): Work => ({ scope, runId, moves, whose: "", open: false, answers: {}, lost: 0, choices: {} });
+  const { enabled, gm, ready, held, scope, runId, board, moves, entities, rows, reminders, busy, whose, losses } = options;
+  const fresh = (): Work => ({ scope, runId, moves, whose: "", losses, open: false, answers: {}, lost: 0, choices: {} });
   const [stored, setWork] = useState(fresh);
   let work = stored;
   const turn = board && turnKey(board);
@@ -137,6 +145,13 @@ export function useTurnReview(options: Options) {
     edit(() => ({ open: true, from: { board, entities, reminders, saves: due } }));
   };
 
+  const openSaves = () => {
+    if (!enabled || !ready || busy || !pending.length) return;
+    edit(() => ({ saves: pending }));
+  };
+  /** The answers stay for the next time, and so does what is still to be said about them. */
+  const leave = () => setWork(latest => ({ ...latest, open: false, saves: undefined }));
+
   async function send(what: "turn" | "saves", answered: SaveRow[], request: () => Promise<SaveSent>) {
     const keys = new Set(answered.map(({ key }) => key));
     const given = answered.filter(row => isAnswered(answerFor(work.answers, row))).map(({ key }) => key);
@@ -146,7 +161,7 @@ export function useTurnReview(options: Options) {
       const { moved, ...rest } = { ...latest, sending: undefined };
       const over = moved?.how === "sending";
       if (sent === true) {
-        return { ...rest, ...(!over && { moved }), answers: omit(latest.answers, key => keys.has(key)),
+        return { ...rest, ...(!over && { moved }), answers: omit(latest.answers, key => keys.has(key)), ...(what === "saves" && { saves: undefined }),
           // Once the turn has moved, what is open now belongs to the next one.
           ...(what === "turn" && !over && { open: false, choices: {}, from: undefined }) };
       }
@@ -183,13 +198,26 @@ export function useTurnReview(options: Options) {
   const kept = !work.problem?.given.some(key => !isAnswered(work.answers[key]));
   const view = work.open && work.from && ready && board ? {
     saves: due, marks, reminders, board, entities, busy, problem: work.problem?.what === "turn" ? work.problem.how : undefined, kept, choices: work.choices,
-    changes: changesSince(work.from, { board, entities, reminders, saves: due }, work.lost),
+    changes: gm ? changesSince(work.from, { board, entities, reminders, saves: due }, work.lost) : saveChanges(work.from.saves, due, work),
     choose: (key: string, choice?: ReminderChoice) => edit(latest => ({
       choices: choice ? { ...latest.choices, [key]: choice } : omit(latest.choices, other => other === key) })),
     submit, close: () => edit(() => ({ open: false })),
   } : undefined;
+  const read = !!work.doubt?.read;
+  const problemWith = (what: "turn" | "saves") => work.problem?.what === what ? work.problem.how : undefined;
+  /** What a player has open, and what a line on their board says while neither is. */
+  const player = gm || !ready || !board ? undefined : {
+    openSaves, leave,
+    shown: view ? { mode: "turn" as const, rows: due, marks, changes: view.changes, problem: view.problem, kept, read, busy, board, submit: () => submit() }
+      : work.saves && { mode: "saves" as const, rows: pending, marks, changes: saveChanges(work.saves, pending, work), problem: problemWith("saves"), kept, read, busy, board, submit: save },
+    note: view || work.saves ? undefined
+      : work.moved && work.moved.how !== "sending" ? movedText({ ...work.moved, how: work.moved.how, whose: work.moved.losses === losses ? work.moved.whose : "" }, whose)
+      : problemWith("turn") === "unanswered" && read ? `No answer came for it. It is still ${possessive(whose)} turn.`
+      : work.lost ? lostText(work.lost) : undefined,
+    dismiss: () => setWork(({ moved: _, problem: __, ...rest }) => ({ ...rest, lost: 0 })),
+  };
   return {
-    open, view,
+    open, view, player, leave, advance: () => submit(),
     pending: { rows: pending, marks, save, sending: work.sending?.what === "saves", problem: work.problem?.what === "saves" ? work.problem.how : undefined, kept },
     moved: work.moved && work.moved.how !== "sending" ? movedText({ ...work.moved, how: work.moved.how }) : undefined,
     dismissMoved: () => setWork(({ moved: _, ...rest }) => rest),
@@ -208,6 +236,8 @@ export interface SaveMarks {
   unfill: (rows: SaveRow[]) => void;
 }
 
+/** What a player has open: the review of the turn they end, or their stored checks. */
+export type PlayerSavesView = NonNullable<NonNullable<ReturnType<typeof useTurnReview>["player"]>["shown"]>;
 export type TurnReviewView = NonNullable<ReturnType<typeof useTurnReview>["view"]>;
 
 /** What moved between the board the review was opened on and this one, as far as it matters to this advance. */
@@ -248,14 +278,26 @@ function changesSince(from: Shown, now: Shown, lost: number): string[] {
   return lines;
 }
 
+/** The same for a player, about the checks they may answer and nothing else. */
+function saveChanges(from: SaveRow[], now: SaveRow[], { answers, lost }: Pick<Work, "answers" | "lost">): string[] {
+  const seen = new Set(from.map(({ key }) => key)), answered = now.some(row => isAnswered(answerFor(answers, row)));
+  return [...new Set(now.flatMap(row => {
+    const given = answerFor(answers, row);
+    if (given?.changed) return given.was === undefined ? [] : changeText(given.was, row);
+    if (seen.has(row.key) || isAnswered(given)) return [];
+    return `New ${row.projected ? "turn-end " : ""}save for ${row.who}.${answered ? " Other answers kept." : ""}`;
+  })), ...(lost ? [lostText(lost)] : [])];
+}
+
 const sharedVerb = (slot: TurnSlot) => slot.memberIds.length > 1 ? "act" : "acts";
 
 export const lostText = (lost: number) => lost === 1 ? "One answer went with its save. Nothing was sent for it."
   : `${lost} answers went with their saves. Nothing was sent for them.`;
 
-/** One line for answers that waited for a turn which is over. It names the turn as this viewer may read it. */
-export function movedText({ whose, count, how }: { whose: string; count?: number; how: "unsent" | "unknown" }) {
+/** One line for answers that waited for a turn which is over. It names the turn as this viewer may read it. `now` is whose
+ * turn a player's board shows: Activity need not tell them of a turn that went to somebody they may not see. */
+export function movedText({ whose, count, how }: { whose: string; count: number; how: "unsent" | "unknown" }, now?: string) {
   const turn = whose ? `${possessive(whose)} turn` : "The turn";
-  if (how === "unknown") return `${turn} moved on, and no answer came for it. Activity shows what was saved.`;
-  return `${turn} moved on. ${count === undefined ? "Your marked saves were" : count === 1 ? "One marked save was" : `${count} marked saves were`} not sent.`;
+  if (how === "unknown") return `${turn} moved on, and no answer came for it. ${now === undefined ? "Activity shows what was saved." : now && `It is ${possessive(now)} turn now.`}`.trimEnd();
+  return `${turn} moved on. ${count === 1 ? "One marked save was" : `${count} marked saves were`} not sent.`;
 }

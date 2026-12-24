@@ -89,7 +89,8 @@ function table() {
     }
     history.push({
       ...history[0], actorUserId: context.viewer.userId, source: context.viewer.isGm ? "gm" : "player",
-      version: ++restored.version, operationId, kind, appliedEvents: [], changes: [],
+      version: ++restored.version, operationId, kind, changes: [],
+      appliedEvents: [{ type: "restoreCombat", values: plan.restore }],
       isEffective: true, lastReversalId: null, reversal: { kind, targets },
     });
     return plan.statistics;
@@ -559,6 +560,26 @@ test("Undo and redo restore the interrupted schedule and invalidate each previou
   commit(preview("redo", turn));
   expect(context.state.roster).toEqual(advanced.roster);
   expect(context.state.turnGeneration).toBe(token.turnGeneration + 3);
+});
+
+test("An advance stored before turns were numbered is undone and redone from its saved board, and the next one is numbered again", () => {
+  const { context, record, preview, commit } = table();
+  context.state = { ...normalize(context.state) };
+  const turn = record(next);
+  // Its row and its board know who acts, and not which turn it is.
+  delete turn.occurrence;
+  delete context.state.roster!.schedule.occurrence;
+  for (const change of turn.changes) if (change.scope === "board") for (const side of [change.before, change.after]) delete side.roster?.schedule.occurrence;
+  const before = structuredClone(turn.changes), after = structuredClone(context.state);
+  commit(preview("undo", turn));
+  expect(context.state).toMatchObject({ currentRound: 1, currentTurn: 0 });
+  expect(context.state.roster!.schedule).not.toHaveProperty("occurrence");
+  commit(preview("redo", turn));
+  expect({ ...context.state, version: 0, turnGeneration: 0 }).toEqual({ ...after, version: 0, turnGeneration: 0 });
+  expect(turn.changes).toEqual(before);
+  commit(preview("undo", turn));
+  record(next);
+  expect(context.state.roster!.schedule.occurrence).toBeDefined();
 });
 
 test("A visibility correction on a shared turn cannot revive a prior grant, and a group roll restores all members", () => {
@@ -1837,6 +1858,69 @@ describe("a correction never leaves a reminder behind", () => {
       undo(passed);
       asGm({ type: "create", id: 4, plan: plan(20) });
       expect(previewReversal(context, "redo", passed.operationId)).toEqual({ ok: false, reason: "reminder" });
+    });
+  });
+
+  describe("a player's review stays good beside the GM's private work", () => {
+    const plan = (count: number): ReminderPlan => ({ text: "Gate", round: 1, repeat: false, count, side: "end" });
+    const create = (id: number, count: number): ScheduleCommand => ({ type: "create", id, plan: plan(count) });
+    function shown() {
+      const base = fight();
+      const { context, turn, send, undo, redo } = base;
+      const gm = context.viewer;
+      const asGm = <T>(act: () => T) => { context.viewer = gm; const done = act(); context.viewer = player; return done; };
+      asGm(() => send(create(1, 20)));
+      context.viewer = player;
+      const passed = turn();
+      const work: [string, () => void][] = [
+        ["Done", () => send({ type: "done", dueId: pendingReminders(scheduleOf(context.state))[0].id })],
+        ["a new time", () => send({ type: "edit", id: 1, revision: 1, plan: { ...plan(5), round: 2 } })],
+        ["a new reminder, taken back and restored", () => { const written = send(create(2, 5)); undo(written); redo(written); }],
+      ];
+      return { ...base, gm, asGm, passed, work };
+    }
+
+    test("so their Undo and Redo are accepted on the older version, and made on the board as it is", () => {
+      for (const kind of ["undo", "redo"] as const) {
+        for (const index of kind === "undo" ? [0, 1, 2] : [2]) {
+          const { context, passed, work, asGm, preview, commit, undo } = shown();
+          if (kind === "redo") undo(passed);
+          const opened = preview(kind, passed);
+          asGm(work[index][1]);
+          const version = context.state.version;
+          expect(version).toBeGreaterThan(opened.version);
+          commit(opened);
+          expect(context.state.version).toBe(version + 1);
+          expect(passed.isEffective).toBe(kind === "redo");
+          // It is spent, and the same review does not hold a second time.
+          expect(planReversal(context, opened)).toEqual({ ok: false, reason: "stale" });
+        }
+      }
+    });
+
+    test("but not beside anything that players can see, a GM's own review, or a version without a record", () => {
+      const cases: [string, (game: ReturnType<typeof shown>) => void][] = [
+        ["a hit", ({ record }) => { record(damage(2, 1)); }],
+        ["a hit between private work", ({ record, work }) => { work[0][1](); record(damage(2, 1)); }],
+        ["private work with something else in one action", ({ record }) => {
+          record({ type: "schedule", values: create(2, 5) }, { type: "setHidden", values: { targetId: 2, hidden: true } });
+        }],
+        ["a skipped version", ({ work, context }) => { work[0][1](); context.history.at(-1)!.version++; context.state.version++; }],
+      ];
+      for (const [, change] of cases) {
+        const game = shown();
+        const opened = game.preview("undo", game.passed);
+        game.asGm(() => change(game));
+        const board = structuredClone(game.context.state);
+        expect(planReversal(game.context, opened)).toEqual({ ok: false, reason: "stale" });
+        expect(game.context.state).toEqual(board);
+      }
+      const { context, gm, passed, work, preview, asGm } = shown();
+      context.viewer = gm;
+      const reviewed = preview("undo", passed);
+      asGm(work[0][1]);
+      context.viewer = gm;
+      expect(planReversal(context, reviewed)).toEqual({ ok: false, reason: "stale" });
     });
   });
 });

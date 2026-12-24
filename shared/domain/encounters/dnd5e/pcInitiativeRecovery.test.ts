@@ -69,3 +69,27 @@ test("empty-only recovery leaves a single use alone, and fixed and floor recover
     expect(recoverPcInitiative({ classes, pools: [small] }, spent(2), scores).spent).toEqual({ "slot:1": 1 });
   }
 });
+
+// PHB p67: from Archdruid (20) a Druid uses Wild Shape any number of times, so nothing is counted or regained.
+test("a counter without a limit is left alone, and offers to regain nothing", () => {
+  const classes = [{ ...monk, level: 20 }];
+  const limitless = (rule: PcRecoveryRule): PcPoolDefinition => ({
+    ...pool(rule), scaling: { kind: "table", by: "classLevel", classId: monk.id, table: [2], unlimitedFrom: 20 },
+  });
+  const start = spent(2);
+  const regained = [limitless({ on: "initiative", kind: "fixed", amount: 1 })];
+  expect(recoverPcInitiative({ classes, pools: regained }, start, scores)).toBe(start);
+  // One level lower the limit is back, and so is the use at combat start.
+  expect(recoverPcInitiative({ classes: [{ ...monk, level: 19 }], pools: regained }, start, scores)).toEqual(spent(1));
+
+  const allowance: PcPoolDefinition = {
+    id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source: monk.origin,
+    capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+  };
+  const offering = limitless({ on: "initiative", kind: "optional", allowance: "restore" });
+  expect(recoveryOffers({ classes, pools: [offering, allowance] }, start, scores, { currentHp: 10, maxHp: 10 })).toEqual([]);
+  // An offer that also heals still stands for a hurt character.
+  const healing = limitless({ on: "initiative", kind: "optional", allowance: "restore", healsLevelPlusDie: true });
+  expect(recoveryOffers({ classes, pools: [healing, allowance] }, start, scores, { currentHp: 5, maxHp: 10 }))
+    .toEqual([{ poolId: id, allowanceId: allowance.id, restores: 0 }]);
+});

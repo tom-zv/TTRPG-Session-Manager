@@ -32,7 +32,5 @@ export function useTurnMoves(scope: string | undefined) {
     last.current = { scope, turn, generation };
     if (before && (before.turn !== turn || (!operation && before.generation !== generation))) setMoves(++known.current);
   }, [scope]);
-  /** The count by now, for a request that waited while boards came in. */
-  const latest = useCallback(() => known.current, []);
-  return { moves, latest, receive };
+  return { moves, receive };
 }

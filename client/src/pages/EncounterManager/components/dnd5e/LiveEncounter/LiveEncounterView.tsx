@@ -5,7 +5,7 @@ import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FiBookOpen, FiList, FiLock } from "react-icons/fi";
+import { FiActivity, FiBookOpen, FiList, FiLock } from "react-icons/fi";
 import { FiCrosshair, FiMaximize } from "react-icons/fi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { PrepWorkspace } from "../Shared/Prep/PrepWorkspace.js";
@@ -15,7 +15,7 @@ import { Reserves } from "./Console/Reserves.js";
 import { InspectorReferences } from "./InspectorReferences.js";
 import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
-import { SaveGrid } from "./Console/SaveGrid.js";
+import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
 import { Pending } from "./Console/Pending.js";
 import { TurnReview } from "./Console/TurnReview.js";
 import { ReminderCue } from "./Console/ReminderCue.js";
@@ -23,6 +23,7 @@ import { Schedule } from "./Console/Schedule.js";
 import { NotesMark, ScheduleMark } from "./Console/DraftMarks.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
+import { hasPlayerActivity, PlayerActivityProvider, usePlayerActivityState } from "./Console/PlayerActivity.js";
 import { EncounterNotes } from "./Console/EncounterNotes.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
@@ -80,10 +81,10 @@ function EncounterBoard({ controller, ...props }: LiveEncounterProps & { control
       return <p role="status">Checking past fight… {controller.reconnect && <button type="button" onClick={controller.reconnect}>Reconnect</button>}</p>;
     }
   }
-  if (controller.isPlayerBoard && typeof window.matchMedia === "function") {
-    return <PlayerBoard controller={controller} />;
-  }
-  return <WideBoard controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
+  const wide = <WideBoard controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
+  return controller.isPlayerBoard ? <PlayerActivityProvider controller={controller}>
+    {typeof window.matchMedia === "function" ? <PlayerBoard controller={controller} /> : wide}
+  </PlayerActivityProvider> : wide;
 }
 
 function WideBoard(props: Omit<DesktopProps, "effectBoard">) {
@@ -161,7 +162,6 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
-  const saveReview = handleNextTurn.review ?? controller.saves.review;
   const gmBoard = isGm && !isPlayerBoard;
   const players = gmBoard && controller.selection?.status === "selected" ? controller.selection.encounter : undefined;
   const [focused, setFocused] = useState<string>();
@@ -207,6 +207,11 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
 
   const shellRef = useRef<HTMLDivElement>(null);
   useOutsideLeave(isPlayerBoard ? effectBoard : undefined, shellRef, controller.boardAreaElement);
+  const openReactions = (id: number) => {
+    if (gmBoard) return handleSelectEntity(id);
+    openQuickSheet(id, shellRef.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`) ?? null);
+  };
+  const canOpenReactions = (id: number) => gmBoard || controller.sheetAdmitted && quickSheet.openable.some(entity => entity.instanceId === id);
   const { found, locate } = useLocate(encounter, shellRef, handleSelectEntity);
   const desk = useGraveDesk(controller);
   const libraryLink = { unconfirmed: lastSendUnconfirmed, reread: controller.refreshBoard, readFailed: controller.readFailed, syncs: controller.syncs, problem: commandError };
@@ -256,9 +261,10 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
       onSelectEntity={handleSelectEntity}
     />
   );
-  const tools = currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
+  const activity = usePlayerActivityState();
+  const tools = gmBoard && currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
     <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
-      campaignId={campaignId} encounterId={encounterId} isGm={gmBoard}
+      campaignId={campaignId} encounterId={encounterId}
       reveal={controller.activityRequest}
       review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
       cue={gmBoard && isRunning && encounter ? openPending => <ReminderCue encounter={encounter} notice={controller.reminderNotice}
@@ -296,8 +302,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
         Notes: gmBoard && (isWritable || canReset) && <EncounterNotes
           userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
         // The GM's stays open and read-only through a disconnect, so a reminder notice still leads to its reminder.
-        Pending: isRunning && (gmBoard ? !isHistory : isWritable && controller.saves.rows.length > 0)
-          && <Pending controller={controller} disabled={!isWritable} />,
+        Pending: gmBoard && isRunning && !isHistory && <Pending controller={controller} disabled={!isWritable} />,
         // Its links and place outlast a short disconnect, so nobody is sent to another tool while the board is read again.
         Effects: gmBoard && isRunning && !isHistory && <Overview controller={controller} />,
         Schedule: gmBoard && isRunning && !isHistory && encounter && <Schedule encounter={encounter} userId={currentUser.id} disabled={!isWritable || !!controller.hold}
@@ -387,7 +392,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
     <MoveReview desk={desk} />
     <CauseDialog board={effectBoard} />
     <PlayerActionNoticeProvider epoch={controller.syncs}>
-    {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
+    <PlayerSaves controller={controller} board={effectBoard} />
     <div className="page-container">
       <div ref={shellRef} data-gm-board={gmBoard || undefined} data-focus={focusMode || undefined} data-prep={prepShown || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
@@ -410,7 +415,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
           </div>
           <HeaderArt />
           <div className={layoutStyles.encounterHeaderActions}>
-                {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
+            <SavesButton controller={controller} />
+            {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
             {canMutate && phase !== "ended" && encounter && actions && !prepShown && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add combatants (a)" onClick={openPicker}>
                 + Add combatants
@@ -496,6 +502,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
             : <>{desk.notice} <button type="button" className="btn btn-sm btn-ghost" onClick={desk.dismissNotice}>Dismiss</button></>}
         </p>}
         {controller.retiredNote && !(controller.reconnecting && isPlayerBoard) && <p role="status" className={styles.liveMessageStatus}>{controller.retiredNote}</p>}
+        {controller.saves.note && <p role="status" className={styles.liveMessageStatus}>{controller.saves.note}</p>}
 
         {gmBoard && controller.immunityWarning && (
           <p role="status" className={styles.liveMessageStatus} key={controller.immunityWarning.version}>
@@ -601,6 +608,9 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                       guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
                       selectedEntityId={selectedEntityId}
                       onSelectEntity={handleSelectEntity}
+                      onOpenReactions={openReactions}
+                      canOpenReactions={canOpenReactions}
+                      boardActive={sheetRoute.boardActive}
                       isPinned={effectiveIsPinned}
                       onTogglePin={handleTogglePin}
                       bottomAdornment={!gmBoard && grave}
@@ -636,7 +646,6 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                             {!isHistory && isRunning && <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
                               onSelect={id => shellRef.current?.querySelector<HTMLElement>(`[data-player-rows] [data-entity-instance-id="${id}"]`)?.focus({ preventScroll: true })}
                               onEffect={id => effectBoard.open(id)} />}
-                            <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />
                           </div>
                         )}
                         <div className={styles.sidePanelCardContainer}>
@@ -702,6 +711,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
               </Group>
             )}
             {gmBoard ? tools : sheet}
+            {isPlayerBoard && <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />}
           </div>
           {isPlayerBoard && isRunning && <SheetLossNotice loss={sheetLoss.loss} onDismiss={() => { sheetLoss.dismiss(); headingRef.current?.focus(); }} />}
           {isPlayerBoard && <PlayerBar board={effectBoard} onClear={() => headingRef.current?.focus()} />}
@@ -728,7 +738,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                 </> : <><FiBookOpen aria-hidden="true" /> My Sheet</>}
               </button>
             )}
-            {tools}
+            {activity && (hasPlayerActivity(controller) || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld}
+              onClick={activity.show}><FiActivity aria-hidden="true" /> Activity</button>}
             <PlayerPreferences controller={controller} />
           </nav>}
           </>

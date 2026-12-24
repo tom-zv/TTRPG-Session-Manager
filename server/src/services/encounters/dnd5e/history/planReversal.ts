@@ -11,6 +11,7 @@ import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.j
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
+import { onlyPrivateSince } from "./privateWork.js";
 
 export interface ReversalContext extends ActionRun {
   state: RestoredState;
@@ -232,11 +233,15 @@ export function previewReversal(context: ReversalContext, kind: ActionReversal["
   return result.ok ? { ok: true as const, preview: result.preview, targets: result.targets, restored: result.restored } : result;
 }
 
-/** Recompute under the write locks. Never accept a patch or a partial suffix from the requester. */
+/** Recompute under the write locks. Never accept a patch or a partial suffix from the requester.
+ * A player's correction also holds after private work of the GM, which their review could not show. The GM's own review
+ * names reminders, so it holds for its version alone. Either way everything is judged on the board as it is now. */
 export function planReversal(context: ReversalContext, expected: ReversalPreview) {
-  if (!expected.targets.length || expected.runId !== context.runId || expected.version !== context.state.version ||
-      expected.encounterId !== context.encounterId) return refuse("stale");
+  const { state: { version }, history, viewer } = context;
+  if (!expected.targets.length || expected.runId !== context.runId || expected.encounterId !== context.encounterId) return refuse("stale");
+  if (expected.version !== version && (viewer.isGm ||
+      !onlyPrivateSince(expected.version, version, history.filter(action => action.version > expected.version)))) return refuse("stale");
   const result = evaluate(context, expected.kind, expected.anchorOperationId);
   if (!result.ok) return result;
-  return isDeepStrictEqual(result.preview, expected) ? result : refuse("stale");
+  return isDeepStrictEqual(result.preview, { ...expected, version }) ? result : refuse("stale");
 }

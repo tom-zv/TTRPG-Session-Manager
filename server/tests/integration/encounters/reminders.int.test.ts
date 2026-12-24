@@ -1,6 +1,6 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, EncounterCombatStats } from "shared/DTO/combatStats.js";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import {
   forecastReminders, pendingReminders, scheduleOf, type ReminderPlan, type ScheduleCommand,
@@ -196,6 +196,77 @@ test("a turn does not come back over a reminder written behind it, and the playe
   expect(waiting(member.state)).toEqual([[1, 20, "end"]]);
 });
 
+test("a player's open Undo and Redo of their turn go through beside every private act, and anything else still ends them", async () => {
+  const { gm, member, player, stored, advance, remind, undoable, request, submit, correct, journal } = await table();
+  await remind(plan(20, "start"), plan(20, "end"));
+  await member.waitForVersion(gm.state.version);
+  const before = await stored();
+  await member.send(advance(member.state));
+  const turn = member.state.version;
+  await gm.waitForVersion(turn);
+  const send = async (kind: "undo" | "redo", ...work: (() => Promise<unknown>)[]) => {
+    const opened = await undoable(player, turn);
+    expect(opened.values.kind).toBe(kind);
+    for (const act of work) await act();
+    const { version } = gm.state;
+    expect(version).toBe(opened.values.version + work.length);
+    const answer = await submit(member, request(opened, version));
+    if (answer && (answer as { success: boolean }).success) await Promise.all([gm.waitForVersion(version + 1), member.waitForVersion(version + 1)]);
+    return answer;
+  };
+  const waitingId = () => pendingReminders(scheduleOf(gm.state))[0].id;
+  // The one it passed is settled and moved, another is written, taken back and restored.
+  expect(await send("undo", () => gm.send(command({ type: "done", dueId: waitingId() })),
+    () => gm.send(command({ type: "edit", id: 1, revision: 1, plan: plan(5, "end", { round: 2 }) })),
+    () => remind(plan(6, "end")), () => correct(gm.state.version), () => correct(gm.state.version - 1))).toEqual({ success: true });
+  const undone = await stored();
+  expect(reversible({ ...undone, schedule: undefined })).toEqual(reversible({ ...before, schedule: undefined }));
+  expect(undone).toEqual(member.state);
+  const rows = await journal();
+  expect(rows.at(-1)).toMatchObject({ version: gm.state.version, source: "player", kind: "undo" });
+  expect(await send("redo", () => remind(plan(4, "end")))).toEqual({ success: true });
+  expect((await journal())).toHaveLength(rows.length + 2);
+
+  const hit = () => gm.send(damage(2, 1));
+  const refusals = [
+    await send("undo", () => remind(plan(3, "end")), hit),
+    await send("undo", () => correct(gm.state.version)),
+    await send("undo", () => gm.send({ type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "exact" } } } }), () => remind(plan(2, "end"))),
+  ];
+  for (const answer of refusals) {
+    expect(answer).toEqual({ success: false, error: "This correction is unavailable. Refresh activity and try again." });
+  }
+  expect((await stored()).version).toBe(gm.state.version);
+});
+
+test("a player takes back a turn that only asked for damage, and once the GM settled that it is unavailable without a word of why", async () => {
+  const { gm, member, player, stored, advance, history, undoable, correct } = await table();
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 1 }],
+    preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } } });
+  await member.waitForVersion(gm.state.version);
+  const before = await stored();
+  await member.send(advance(member.state));
+  const turn = member.state.version;
+  const after = await stored();
+  expect(after.effects!.dueDamage).toHaveLength(1);
+  await member.send(await undoable(player, turn));
+  expect(reversible(await stored())).toEqual(reversible(before));
+  await member.send(await undoable(player, turn));
+  expect(reversible(await stored())).toEqual(reversible(after));
+  await gm.waitForVersion(member.state.version);
+
+  const [due] = gm.state.effects!.dueDamage!;
+  await gm.send({ type: "effect", values: { type: "noDamage", dueId: due.id, recipientIds: due.recipients } });
+  const settled = gm.state.version;
+  const page = await history(player);
+  expect(page.entries.find(entry => entry.version === turn)!.correction).toEqual({ ok: false, reason: "unavailable" });
+  expect(JSON.stringify(page)).not.toMatch(/No damage this time|settle|due/i);
+  await correct(settled);
+  await member.waitForVersion(gm.state.version);
+  await member.send(await undoable(player, turn));
+  expect(reversible(await stored())).toEqual(reversible(before));
+});
+
 test("a private edit in between refuses no player's temporary HP, reaction or effect change, and a hit still does", async () => {
   const { gm, member, remind, request, submit, correct } = await table();
   await gm.send({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Venom" } } });
@@ -212,6 +283,10 @@ test("a private edit in between refuses no player's temporary HP, reaction or ef
     await gm.send(damage(2, 1));
     expect(await submit(member, request(event, hit))).toMatchObject(refused);
     await member.waitForVersion(gm.state.version);
+    // Nor is the Undo of that hit private work, though it is a restore too.
+    expect(await correct(hit + 1)).toBe("undo");
+    expect(await submit(member, request(event, hit + 1))).toMatchObject(refused);
+    await member.waitForVersion(gm.state.version);
     const shown = member.state.version;
     await remind(plan(5, "end"));
     expect(await correct(gm.state.version)).toBe("undo");
@@ -219,6 +294,73 @@ test("a private edit in between refuses no player's temporary HP, reaction or ef
     await gm.waitForVersion(shown + 3);
     await member.waitForVersion(shown + 3);
   }
+});
+
+describe("a player's own action after the GM's rewind and its Redo", () => {
+  /** What the player reads after each step, without what no two fights share. */
+  async function told(kind: "hit" | "turn", work: "none" | "private" | "hidden") {
+    const { http, id, gm, member, host, player, stored, advance, remind, undoable } = await table();
+    await gm.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+    if (kind === "turn" && work === "private") await remind(plan(20, "end"));
+    await member.waitForVersion(gm.state.version);
+    await member.send(kind === "hit" ? damage(1, 3) : advance(member.state));
+    const { version } = member.state;
+    await gm.waitForVersion(version);
+    if (work === "hidden") await gm.send(damage(2, 1));
+    if (work === "private") {
+      if (kind === "hit") await remind(plan(5, "end"));
+      else await gm.send(command({ type: "done", dueId: pendingReminders(scheduleOf(gm.state))[0].id }));
+    }
+    const { operationId } = (await actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool)).find(row => row.version === version)!;
+    const reads: { undone: number; last?: string; entries: { summary: string; correction?: boolean; reason?: string }[] }[] = [];
+    const read = async () => {
+      const page = (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), player.token).query({ undone: "show" }).expect(200)).body as EncounterHistory;
+      expect(JSON.stringify(page)).not.toMatch(/ZZ-private|remind|schedule/i);
+      reads.push({ undone: page.undone!.count, last: page.undone!.last?.summary, entries: page.entries.map(({ summary, isEffective, affected, results, reversal, correction }) =>
+        ({ summary, isEffective, affected, results: results.map(({ name, event }) => [name, event?.rawAmount]), reversal, correction: correction?.ok, ...(correction?.ok === false && { reason: correction.reason }) })) });
+    };
+    await read();
+    for (const group of ["rewind", "redo"] as const) {
+      const shown = (await asToken(http.get(`/api/dnd5e/encounters/${id}/history/${operationId}/rewind-preview`), host.token).query({ kind: group }).expect(200)).body as RewindPreview;
+      if (!shown.ok) throw new Error(shown.reason);
+      expect(shown.actions).toHaveLength(work === "none" ? 1 : 2);
+      await gm.send({ type: "history", values: shown.preview });
+      await read();
+    }
+    return { reads, member, stored, undo: () => undoable(player, version), version: gm.state.version };
+  }
+
+  test.each(["hit", "turn"] as const)("a %s can be taken back, and with a private act in the group every row reads as without it", async kind => {
+    const [plain, secret] = [await told(kind, "none"), await told(kind, "private")];
+    expect(secret.reads).toEqual(plain.reads);
+    expect(secret.reads.at(-1)!.entries.map(({ summary, correction }) => [summary, correction]).slice(0, 3)).toEqual([
+      ["Redid action", undefined], ["Rewound actions", undefined], [kind === "hit" ? "Damage" : "Turn advanced", true]]);
+    await secret.member.waitForVersion(secret.version);
+    await secret.member.send(await secret.undo());
+    expect((await secret.stored()).version).toBe(secret.version + 1);
+  });
+
+  test("stays out of their hands and unexplained when the group held an act on someone out of their sight", async () => {
+    const { reads } = await told("hit", "hidden");
+    expect(reads.at(-1)!.entries[0].reason).toBe("unavailable");
+    expect(reads.at(-1)!.entries.map(({ summary, correction }) => [summary, correction]).slice(0, 2)).toEqual([["Damage", false], ["Combat started", undefined]]);
+  });
+});
+
+test("the Undo and the Redo of a reminder are no rows for a player, alone or as a group", async () => {
+  const { http, id, gm, player, host, remind, history, correct } = await table();
+  const rows = async () => (await history(player)).entries.map(({ version, summary }) => [version, summary]);
+  const before = await rows();
+  await remind(plan(5, "end"), plan(6, "end"));
+  const { operationId, version } = (await history(host)).entries[1];
+  expect(await correct(version + 1)).toBe("undo");
+  expect(await correct(version + 1)).toBe("redo");
+  const shown = (await asToken(http.get(`/api/dnd5e/encounters/${id}/history/${operationId}/rewind-preview`), host.token).query({ kind: "rewind" }).expect(200)).body as RewindPreview;
+  if (!shown.ok) throw new Error(shown.reason);
+  expect(shown.actions).toHaveLength(2);
+  await gm.send({ type: "history", values: shown.preview });
+  expect((await history(host)).entries[0].summary).toBe("Rewound actions");
+  expect(await rows()).toEqual(before);
 });
 
 test("a send whose answer was lost adds one reminder and clears one occurrence", async () => {

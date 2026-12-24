@@ -60,8 +60,9 @@ test("excluded PHB tools supply only proficiency values, within their family and
   ]);
   expect(poolFor("tool", "anyGamingSet", classic)?.map(value => value.label)).toEqual(["Dice Set"]);
   expect(poolFor("tool", "any", classic)?.map(value => value.label).sort()).toEqual([
-    "Birdpipes", "Dice Set", "Glassblower's Tools", "Herbalism Kit", "Horn", "Lute",
+    "Birdpipes", "Dice Set", "Glassblower's Tools", "Herbalism Kit", "Horn", "Lute", "Vehicles (Land)", "Vehicles (Water)",
   ]);
+  // The 2024 Player's Handbook lists no vehicles among its tools.
   expect(poolFor("tool", "any", context("XPHB"))?.map(value => value.item)).toEqual([
     { name: "Lute", source: "XPHB" }, { name: "Cittern", source: "FRHoF" },
   ]);
@@ -86,11 +87,13 @@ test("a reprinted classic instrument keeps its proficiency without an item link 
   ] }];
   const kept = toolPools(instruments, createSourceFilter());
   const excluded = toolPools(instruments, createSourceFilter({ only: ["FRHoF", "MOT"] }));
+  // "Any" also has the vehicles, which are no items.
+  const items = (key: string, from: typeof kept) => poolFor("tool", key, { ...context("MOT"), pools: from })?.filter(value => !value.value.startsWith("tool:vehicles-"));
   for (const key of ["anyMusicalInstrument", "any"]) {
-    expect(poolFor("tool", key, { ...context("MOT"), pools: kept })).toStrictEqual([
+    expect(items(key, kept)).toStrictEqual([
       { category: "tool", value: "tool:yarting", label: "Yarting" },
     ]);
-    expect(poolFor("tool", key, { ...context("MOT"), pools: excluded })).toEqual([]);
+    expect(items(key, excluded)).toEqual([]);
   }
   expect(poolFor("tool", "anyMusicalInstrument", { ...context("FRHoF"), pools: kept })).toMatchObject([
     { item: { name: "Yarting", source: "FRHoF" } },

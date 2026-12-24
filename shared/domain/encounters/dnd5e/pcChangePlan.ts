@@ -1,14 +1,14 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcInventoryRow, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcOriginKind, isPcOriginText, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
+  pcAnswersPick,  isPcOriginKind, isPcOriginText, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
 import { pcOwnOriginText } from "./pcAcquire/originText.js";
 import {
-  PC_AWARD_MARK, isPcPriorMarkOf, pcPickedSpeedMark, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
+  PC_AWARD_MARK, isPcPriorMarkOf, pcPickedSpeedMark, pcTypedSpeedMark, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
 } from "./pcAcquire/marks.js";
 import { releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
@@ -23,14 +23,15 @@ import { pcUpgradeAnswers, pcWithoutUpgradeRanks, type PcUpgradeAnswer } from ".
 import { pcTraitsThroughLevel } from "./pcAcquire/traits.js";
 import { PC_BRANCH_CHOICE, pcAskedAnswers, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
 import { detachRemovedClasses, relinkFeaturePreferences, withoutFeature } from "./pcAcquire/refresh.js";
-import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
+import { pcOtherGrants, sameBackground, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory, pcPickLabelIdentity } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
-import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
+import { asiFeatId, asiFeatLevel, pcTotalLevel } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
+import { pcConstitutionChange, pcConstitutionWithItems, pcItemHitPoints } from "./pcVitals.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
 // ─── Change plans ─────────────────────────────────────────────────────────────
@@ -96,6 +97,8 @@ interface Draft {
   goneDetails: PcCatalogOptionDetail[];
   /** Of those, the ones a feature's pick held, with its marks: only a speed the pick gave is its to take. */
   gonePicks: Map<PcCatalogOptionDetail, readonly string[]>;
+  /** The speed modes a gone owner found typed on the sheet (`pcTypedSpeedMark`): the player's, so they stay. */
+  typedSpeeds: Set<string>;
   /** The answer the change sets: the new option is not a remaining answer, its acquire runs after the plan. */
   replaced?: Extract<PcChange, { kind: "subclass" | "species" | "background" }>;
   retakenBackground?: PcBuildOrigin;
@@ -105,6 +108,8 @@ interface Draft {
   keeps: PcChangeRemoval[];
   pending: PcChangeRemoval[];
   touched: Set<number>;
+  /** The improvement feats a moved level gives another character level, under their old ids until the build is settled. */
+  improvements: Map<PcFeatureId, number>;
 }
 
 /** The preparations a plan takes back while their spells stay in its build: a lowered limit's newest excess (Q69). */
@@ -149,7 +154,7 @@ export function resolveChangePlan(
   const { build } = input;
   const draft: Draft = {
     input, options, total: pcTotalLevel(build), classes: build.classes, build, scores: { ...input.entity.abilityScores }, hp: input.entity.hp,
-    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePicks: new Map(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
+    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePicks: new Map(), typedSpeeds: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(), improvements: new Map(),
   };
   switch (change.kind) {
     case "subclass": {
@@ -168,6 +173,11 @@ export function resolveChangePlan(
     case "background": {
       const old = build[change.kind];
       if (!old && !change.to) return refused(input);
+      const again = change.kind === "background" && old !== undefined && change.to !== undefined && sameBackground(old, change.to);
+      // The background held already keeps its answers, its open questions and what it gave. Its acquire then offers what the
+      // character lacks of it. Only custom parts make taking it again a change: back to the printed ones, asked anew.
+      // A typed one is the same with its book and page too: another text gives up the link of a hidden one.
+      if (again && !old.custom && (old.catalogId !== undefined || (old.book === change.to!.book && old.page === change.to!.page))) break;
       draft.replaced = change;
       const next = { ...build };
       delete next[change.kind];
@@ -175,8 +185,7 @@ export function resolveChangePlan(
         next[change.kind] = pcNewBuildOrigin(change.to);
         // An explicit reset of all marks distinguishes taking the same background anew from
         // editing its custom parts. The build and scores already have the old grants removed.
-        if (change.kind === "background" && old && (old.catalogId !== undefined
-          ? old.catalogId === change.to.catalogId : change.to.catalogId === undefined && same(old.name, change.to.name))) {
+        if (again) {
           draft.retakenBackground = old;
           next.background = { ...pcNewBuildOrigin(change.to), applied: [] };
         }
@@ -251,6 +260,7 @@ export function resolveChangePlan(
       draft.touched.add(change.level);
       records.filter(entry => entry.level > change.level && (entry.classId === record.classId || entry.classId === change.toClassId))
         .forEach(entry => draft.touched.add(entry.level));
+      moveImprovements(draft, change.level);
       break;
     }
   }
@@ -277,24 +287,15 @@ function loseHitPoints(draft: Draft, hp: { value: number } | undefined) {
 }
 
 /**
- * `hp`, a maximum that counts the levels of `after` at the Constitution score `from`, once that score is `to`. A level with
- * recorded hit points follows its die and gives at least 1. One `before` already held without them moves by the whole
- * difference of the modifiers. One that arrives without them, gives them up to be asked again, or still owes its roll
- * is not in `hp`, so it moves nothing. The rest of the maximum stays as it was.
+ * `hp`, a maximum that counts the levels of `after` at the own Constitution score `from`, once that score is `to`
+ * (`pcConstitutionChange`), with what the items in `rows` make of both: an item that sets 19 leaves nothing to gain from
+ * 14 to 16. The rest of the maximum stays as it was.
  */
-export function pcConstitutionHitPoints(hp: number, before: PcBuild, after: PcBuild, from: number, to: number): number {
-  const [held, next] = [modifier(from), modifier(to)];
-  if (held === next) return hp;
-  const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp: gain }) => gain ? [[level, gain.value] as const] : []));
-  const [was, now] = [dice(before), dice(after)];
-  const heldLevels = pcTotalLevel(before);
-  const owed = new Set(before.levels?.flatMap(({ level, rollOwed }) => rollOwed ? [level] : []));
-  let moved = hp;
-  for (let level = 1; level <= pcTotalLevel(after); level++) {
-    const die = now.get(level);
-    if (die !== undefined) moved += Math.max(1, die + next) - Math.max(1, die + held);
-    else if (level <= heldLevels && !was.has(level) && !owed.has(level)) moved += next - held;
-  }
+export function pcConstitutionHitPoints(
+  hp: number, before: PcBuild, after: PcBuild, from: number, to: number, rows: readonly PcInventoryRow[],
+): number {
+  const items = (own: number) => pcItemHitPoints(after, own, pcConstitutionWithItems(after, own, rows));
+  const moved = hp + pcConstitutionChange(before, after, from, to) + items(to) - items(from);
   return Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], moved));
 }
 
@@ -309,6 +310,106 @@ function classLevelOf(build: PcBuild, entry: PcClass, level: number): number | u
   const records = (build.levels ?? []).filter(record => record.classId === entry.id);
   const at = records.findIndex(record => record.level === level);
   return at < 0 ? undefined : at + 1;
+}
+
+/** The class features a feat is taken in place of: the improvement, and the boon of level 19. */
+const IMPROVEMENT = /^(ability score improvement|epic boon)$/i;
+
+/** Whether the class's records give such a feature at this class level; undefined when they cannot be read. */
+function givesImprovement(draft: Draft, classId: PcClassId, level: number): boolean | undefined {
+  const id = draft.input.build.classes.find(entry => entry.id === classId)?.origin.catalogId;
+  const option = id === undefined ? undefined : draft.options.get(id);
+  return option?.references.some(reference => reference.relation === "progression" && reference.level === level
+    && IMPROVEMENT.test(reference.option.name.trim()));
+}
+
+/** The class and class level a character level's record stands for. */
+function standsFor(build: PcBuild, level: number): { classId: PcClassId; level: number } | undefined {
+  const record = build.levels?.find(row => row.level === level);
+  return record && { classId: record.classId, level: build.levels!.filter(row => row.classId === record.classId && row.level <= level).length };
+}
+
+/**
+ * Where the feats taken for an improvement (`asiFeatId`) stand once `after` gave a level of `before` to another class: a
+ * feat belongs to its class level, so to the record that holds that one now. `left` is the feat whose class level is gone.
+ */
+function improvementPlaces(before: PcBuild, after: PcBuild): { places: Map<PcFeatureId, number>; left?: PcFeature } {
+  const places = new Map<PcFeatureId, number>();
+  let left: PcFeature | undefined;
+  for (const feature of before.features) {
+    const level = asiFeatLevel(feature.id);
+    const was = level === undefined ? undefined : standsFor(before, level);
+    if (!was) continue;
+    const to = atClassLevel(after, was.classId, was.level);
+    if (to === undefined) left = feature;
+    else places.set(feature.id, to);
+  }
+  return { places, left };
+}
+
+/** The level a feat held at `level` keeps: its own, or where another feat stands there now, the one that made free. */
+function freeImprovementLevel(places: ReadonlyMap<PcFeatureId, number>, level: number): number {
+  for (let at = level; ;) {
+    const arrived = [...places].find(([, to]) => to === at);
+    if (!arrived) return at;
+    at = asiFeatLevel(arrived[0])!;
+  }
+}
+
+/**
+ * The levels the feat without its class level can stand on: the one that holds the class level the change added, which may
+ * be later than the moved record, then the moved record. The first makes a change and its way back end where they began.
+ */
+function leftImprovementLevels(after: PcBuild, movedLevel: number): number[] {
+  const classId = standsFor(after, movedLevel)?.classId;
+  const added = after.levels?.reduce((last, row) => row.classId === classId ? Math.max(last, row.level) : last, movedLevel) ?? movedLevel;
+  return added === movedLevel ? [movedLevel] : [added, movedLevel];
+}
+
+/**
+ * The improvement feats follow their class level. The one whose class level is gone takes the improvement the changed
+ * level brings its new class (`leftImprovementLevels`) while no other feat holds it, else it goes. Where the records cannot
+ * say, or never gave its class level an improvement, it stays and is listed.
+ */
+function moveImprovements(draft: Draft, movedLevel: number) {
+  const { build } = draft.input;
+  const { places, left } = improvementPlaces(build, draft.build);
+  if (left) {
+    const level = asiFeatLevel(left.id)!;
+    const was = standsFor(build, level)!;
+    const taken = new Set(places.values());
+    const gives = leftImprovementLevels(draft.build, movedLevel).map(to => {
+      const now = standsFor(draft.build, to)!;
+      return { to, gives: !taken.has(to) && givesImprovement(draft, now.classId, now.level) };
+    });
+    const open = gives.find(row => row.gives);
+    if (open) places.set(left.id, open.to);
+    else {
+      if (gives.every(row => row.gives === false) && givesImprovement(draft, was.classId, was.level)) dropOrHold(draft, left);
+      else hold(draft, left, "unattributed");
+      if (!draft.goneFeatures.has(left.id)) places.set(left.id, freeImprovementLevel(places, level));
+    }
+  }
+  // The stamp of the level goes along, on the feat and on what is held for it. One the player placed elsewhere stays.
+  const stamps = new Map<PcFeatureId, number>();
+  for (const [id, to] of places) {
+    const level = asiFeatLevel(id)!;
+    if (level === to) continue;
+    draft.improvements.set(id, to);
+    const held = heldFor(build, id);
+    for (const feature of build.features) if (held.has(feature.id) && feature.acquiredAtLevel === level) stamps.set(feature.id, to);
+  }
+  if (stamps.size) draft.build = { ...draft.build, features: draft.build.features.map(feature =>
+    stamps.has(feature.id) ? { ...feature, acquiredAtLevel: stamps.get(feature.id) } : feature) };
+}
+
+/** A feature with the ones held for its picks and awards, and for theirs. */
+function heldFor(build: PcBuild, id: PcFeatureId): Set<PcFeatureId> {
+  const held = new Set([id]);
+  for (const owner of held) for (const { id: child, from, source } of build.features) {
+    if (from?.ref === `feature:${owner}` || source.applied?.includes(`${PC_AWARD_MARK}feature:${owner}`)) held.add(child);
+  }
+  return held;
 }
 
 /** Lowering a class invalidates only answers the catalog places above its new level.
@@ -365,7 +466,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   for (const feature of draft.input.build.features) {
     const ref = feature.from?.ref;
     const linked = ref === `class:${classId}` || ref === `subclass:${classId}`;
-    if (feature.classId !== classId && !linked) continue;
+    // An improvement's feat goes by the level it stands on, also one the player gave this class.
+    if ((feature.classId !== classId && !linked) || asiFeatLevel(feature.id) !== undefined) continue;
     const owner = ref === `subclass:${classId}` ? subclass : option;
     // Moving an earlier record can leave a still-earned grant or pick stamped on the last level.
     // Use that record only when neither a progression grant nor an owning choice identifies the feature.
@@ -382,6 +484,11 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   // A feature that stays gives up the answers asked above its class's new level (C6c-4 R2).
   if (level > 0) draft.build = { ...draft.build, features: draft.build.features.map(feature => {
     const held = feature.classId === classId && feature.source.catalogId !== undefined ? draft.options.get(feature.source.catalogId) : undefined;
+    // The questions of a feature hidden from the viewer cannot be read here: the save drops the answers above the level.
+    if (feature.classId === classId && feature.source.catalogId === undefined && draft.input.catalogStates?.[`feature:${feature.id}`] !== undefined
+      && !draft.goneFeatures.has(feature.id) && feature.choices.some(answer => answer.key.startsWith(PC_BRANCH_CHOICE))) {
+      draft.pending.push({ what: "feature", id: feature.id, label: `${feature.name}: any benefits chosen above level ${level}` });
+    }
     const choices = held ? pcAskedAnswers(held, feature.choices, level) : feature.choices;
     return choices === feature.choices ? feature : { ...feature, choices };
   }) };
@@ -542,18 +649,20 @@ export function pcWithoutLostFeaturePicks(stored: PcBuild, next: PcBuild, option
 
 /** The features `pcWithoutLostFeaturePicks` settles; those held for their own picks follow them. */
 export function pcLostFeaturePicks(stored: PcBuild, next: PcBuild, options?: ReadonlyMap<number, PcCatalogOptionDetail>): PcFeature[] {
-  const names = (parent: PcFeature, choice: string, id: number | undefined) => id !== undefined
-    && parent.choices.some(answer => answer.key === choice && answer.selections.some(pick => pick.catalogId === id));
+  const names = (parent: PcFeature, choice: string, answers: ReturnType<typeof pcAnswersPick>) =>
+    parent.choices.some(answer => answer.key === choice && answer.selections.some(answers));
   const selects = (parent: PcFeature, { groupId, alternativeId }: { groupId: string; alternativeId: string }) =>
     parent.choices.some(answer => answer.key === `${PC_BRANCH_CHOICE}${groupId}` && answer.selections[0]?.key === alternativeId);
-  return next.features.filter(({ from, source }) => {
+  return next.features.filter(feature => {
+    const { from } = feature;
     if (!from?.ref.startsWith("feature:")) return false;
     const was = stored.features.find(feature => `feature:${feature.id}` === from.ref);
     const now = next.features.find(feature => `feature:${feature.id}` === from.ref);
     if (!was || !now || now.source.catalogId !== was.source.catalogId) return true;
     const branch = options?.get(was.source.catalogId ?? 0)?.choices.find(choice => choice.key === from.choice)?.branch;
     if (branch && selects(was, branch) && !selects(now, branch)) return true;
-    return names(was, from.choice, source.catalogId) && !names(now, from.choice, source.catalogId);
+    const answers = pcAnswersPick(stored, feature);
+    return names(was, from.choice, answers) && !names(now, from.choice, answers);
   });
 }
 
@@ -688,9 +797,11 @@ function resultingDecision(draft: Draft, after: PcBuild, decision: string): stri
     return pcFeatureDecisionLevel(before, feature, draft.options, choice?.level) === at;
   });
   if (!owners.length) return fallback;
-  const kept = owners.find(feature => !draft.goneFeatures.has(feature.id));
-  if (!kept) return undefined;
+  const held = owners.find(feature => !draft.goneFeatures.has(feature.id));
+  if (!held) return undefined;
   if (at === undefined) return decision;
+  // As the change leaves it: the feat of a moved improvement has its new level.
+  const kept = after.features.find(feature => feature.id === held.id) ?? held;
   const next = pcFeatureDecisionLevel(after, kept, draft.options, choice?.level);
   return choice?.level !== undefined && next === undefined ? undefined : placed(next);
 }
@@ -734,6 +845,22 @@ function settleNotes(draft: Draft): Map<PcFeatureId, PcFeatureId> {
   return moves;
 }
 
+/** Adds the improvement feats that change levels to the moves, and lists them as the outside picks are. */
+function settleImprovements(draft: Draft, moves: Map<PcFeatureId, PcFeatureId>) {
+  const feats = [...draft.improvements].flatMap(([id, level]) => {
+    const feat = draft.build.features.find(feature => feature.id === id);
+    return feat && !draft.goneFeatures.has(id) ? [{ feat, level, next: asiFeatId(level) as PcFeatureId, listed: isHeld(draft, feat) }] : [];
+  });
+  for (const { feat, next } of feats) moves.set(feat.id, next);
+  // One id can be another feat's old one, so the rows are renamed in one pass before any is added.
+  const follow = (rows: PcChangeRemoval[]) => rows.map(row => {
+    const moved = row.what === "feature" ? feats.find(({ feat, listed }) => listed && feat.id === row.id) : undefined;
+    return moved ? { ...row, id: moved.next } : row;
+  });
+  [draft.keeps, draft.pending] = [follow(draft.keeps), follow(draft.pending)];
+  for (const { feat, level, next, listed } of feats) if (!listed) draft.keeps.push({ what: "feature", id: next, label: `${feat.name} · Level ${level}` });
+}
+
 /** Rename simultaneously, after previewing removals under the original ids. Never overwrite a held copy. */
 function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeatureId>): PcBuild | undefined {
   const notes = build.customNotes ?? [];
@@ -741,12 +868,27 @@ function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeat
   if (!moves.size) return build;
   // The features held for a moved pick's own picks follow it.
   const refs = new Map<string, PcFeatureId>([...moves].map(([from, to]) => [`feature:${from}`, to]));
+  // A copy kept from a feature that went is not the one's that takes its id.
+  const stale = new Set<string>([...moves.values()].filter(id => !moves.has(id)).map(id => `feature:${id}`));
   const features = build.features.map(feature => {
     const id = moves.get(feature.id);
-    const parent = feature.from && refs.get(feature.from.ref);
-    return id || parent ? {
-      ...feature, ...(id && { id }), ...(feature.from && parent && { from: { ...feature.from, ref: `feature:${parent}` as const } }),
-    } : feature;
+    const ref = feature.from?.ref;
+    const parent = ref && refs.get(ref);
+    const applied = feature.source.applied?.flatMap(mark => {
+      if (!mark.startsWith(PC_AWARD_MARK)) return [mark];
+      const owner = mark.slice(PC_AWARD_MARK.length);
+      const next = refs.get(owner);
+      return next ? [`${PC_AWARD_MARK}feature:${next}`] : stale.has(owner) ? [] : [mark];
+    });
+    const awards = String(applied) !== String(feature.source.applied);
+    const lost = ref !== undefined && stale.has(ref);
+    if (!id && !parent && !awards && !lost) return feature;
+    const next = {
+      ...feature, ...(id && { id }), ...(awards && { source: withApplied(feature.source, applied ?? []) }),
+      ...(feature.from && parent && { from: { ...feature.from, ref: `feature:${parent}` as const } }),
+    };
+    if (lost) delete next.from;
+    return next;
   });
   if (new Set(features.map(row => row.id)).size !== features.length) return undefined;
   const relink = <T extends { featureId?: PcFeatureId }>(row: T): T => {
@@ -762,25 +904,44 @@ function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeat
 }
 
 /**
- * `stored` with its outside picks under the ids the levels of `next`, a save of it, give them, so the save compares each
- * with itself. The move is read from the stored note: the same class level's record in `next`, whose note and feature
- * must stand there. Nothing the save says of a child's link counts.
+ * `stored` with its outside picks and improvement feats under the ids the levels of `next`, a save of it, give them, so the
+ * save compares each with itself. A pick's move is read from the stored note: the same class level's record in `next`, whose
+ * note and feature must stand there. A feat's is read from its class level the same way. Nothing the save says of a child's
+ * link counts.
  */
 export function pcWithMovedOutsidePicks(stored: PcBuild, next: PcBuild): PcBuild {
   const moves = new Map<PcFeatureId, PcFeatureId>();
+  /** Whether `next` holds the stored feature under this id. A link hidden from the sender is missing from what they send back. */
+  const stands = (id: PcFeatureId, pick: PcFeature) => next.features.some(feature =>
+    feature.id === id && (feature.source.catalogId === undefined || feature.source.catalogId === pick.source.catalogId));
+  const { places, left } = improvementPlaces(stored, next);
+  const leftAt = left && asiFeatLevel(left.id)!;
+  let leftTo: number | undefined;
+  if (left && leftAt !== undefined) {
+    // The change plan puts a feat without its class level on one of `leftImprovementLevels`, or keeps it at its own or the
+    // freed level.
+    const taken = new Set(places.values());
+    const moved = next.levels?.filter(row => stored.levels?.some(old => old.level === row.level && old.classId !== row.classId)) ?? [];
+    leftTo = [freeImprovementLevel(places, leftAt), ...moved.length === 1 ? leftImprovementLevels(next, moved[0].level) : []]
+      .find(level => !taken.has(level) && stands(asiFeatId(level) as PcFeatureId, left));
+    if (leftTo !== undefined) places.set(left.id, leftTo);
+  }
+  for (const [from, level] of places) {
+    const to = asiFeatId(level) as PcFeatureId;
+    if (to !== from && stands(to, stored.features.find(feature => feature.id === from)!)) moves.set(from, to);
+  }
   for (const { kind, decision } of stored.customNotes ?? []) {
     const [, at, rest] = (kind === "outsideList" && /^level:(\d+)(:.+)$/.exec(decision)) || [];
     const record = at === undefined ? undefined : stored.levels?.find(row => row.level === Number(at));
     if (!record) continue;
     const rank = stored.levels!.filter(row => row.classId === record.classId && row.level <= record.level).length;
-    const level = atClassLevel(next, record.classId, rank);
+    // A decision of the feat left over goes where that one went.
+    const level = atClassLevel(next, record.classId, rank) ?? (record.level === leftAt ? leftTo : undefined);
     const placed = `level:${level}${rest}`;
     if (level === undefined || level === record.level || !next.customNotes?.some(note => note.kind === kind && note.decision === placed)) continue;
     const [from, to] = [outsideFeatureId(decision), outsideFeatureId(placed)];
     const pick = stored.features.find(feature => feature.id === from);
-    const now = next.features.find(feature => feature.id === to);
-    // A link hidden from the sender is missing from what they send back.
-    if (pick && now && (now.source.catalogId === undefined || now.source.catalogId === pick.source.catalogId)) moves.set(from, to);
+    if (pick && stands(to, pick)) moves.set(from, to);
   }
   // A pick still standing at its old id did not move, unless another one took that id.
   for (let count = -1; count !== moves.size;) {
@@ -819,6 +980,7 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
   if (origin.catalogId !== undefined) draft.goneOptions.push({ id: origin.catalogId, scope, heldAsFeature: false });
   if (option) {
     draft.goneDetails.push(option);
+    holdTypedSpeeds(draft, origin, option);
     const fixed = grantedCopies(draft, option, scope);
     if (origin.custom?.feat !== undefined) {
       for (const reference of option.references) if (reference.option.kind === "feat") fixed.delete(reference.option.id);
@@ -940,6 +1102,10 @@ function hold(draft: Draft, feature: PcFeature, kept: PcChangeRemoval["kept"]) {
   touchFeatureLevel(draft, feature);
 }
 
+function holdTypedSpeeds(draft: Draft, origin: PcOrigin, option: PcCatalogOptionDetail) {
+  for (const mode of Object.keys(option.metadata.speeds ?? {})) if (origin.applied?.includes(pcTypedSpeedMark(mode))) draft.typedSpeeds.add(mode);
+}
+
 /** A feature goes with what it brought, unless the player wrote it or changed its text. */
 function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   if (draft.goneFeatures.has(feature.id) || isHeld(draft, feature)) return;
@@ -953,9 +1119,67 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), { name: feature.name, answers: feature.choices });
   if (!option) return;
   draft.goneDetails.push(option);
+  holdTypedSpeeds(draft, feature.source, option);
   if (feature.from?.ref.startsWith("feature:")) draft.gonePicks.set(option, feature.source.applied ?? []);
   if (depth < DEPTH) dropCopies(draft, option, grantedCopies(draft, option, feature.classId), feature.classId, depth + 1);
 }
+
+const EXPERTISE = "expertise.";
+
+/** What a training mark (`pcTrainingMark`) names. `identity` is the mark of its proficiency, without `expertise.`. */
+type TrainingMark = { identity: string } & (
+  | { kind: "skill"; skill: PcSkill; expertise: boolean }
+  | { kind: "save"; ability: PcAbility }
+  | { kind: "list"; list: keyof PcBuild["training"]; expertise: boolean });
+
+/** Takes a training mark apart; undefined for one that names nothing a build holds. Only skills and tools have Expertise. */
+function readTrainingMark(mark: string): TrainingMark | undefined {
+  const expertise = mark.startsWith(EXPERTISE);
+  const identity = expertise ? mark.slice(EXPERTISE.length) : mark;
+  const [category, ...rest] = identity.split(":");
+  const key = rest.join(":");
+  if (category === "skill") {
+    const skill = pcSkillOf(key);
+    return skill && { kind: "skill", identity, skill, expertise };
+  }
+  if (expertise && category !== "tool") return undefined;
+  if (category === "save") {
+    const ability = pcSaveOf(key);
+    return ability && { kind: "save", identity, ability };
+  }
+  return Object.hasOwn(PC_TRAINING_LISTS, category)
+    ? { kind: "list", identity, list: PC_TRAINING_LISTS[category as keyof typeof PC_TRAINING_LISTS], expertise } : undefined;
+}
+
+/** Whether an answer that goes gave a value, and whether one that stays gives it. */
+interface GrantsLeft { gone: boolean; stays: boolean }
+
+/**
+ * The rank a skill held at proficiency or Expertise keeps when answers go: the one rule for a change plan and for a direct
+ * removal, save or Update. Each caller reads for itself which answers give what.
+ * - Expertise no answer gives, gone or staying, was set by hand and stays, however many proficiencies remain (15-R11).
+ * - When the last proficiency goes, the skill returns to the rank its grant raised (`prior`), or none. Expertise an answer
+ *   gives needs a proficiency, so it goes too (02, Q58).
+ * - Otherwise it is at Expertise only while an answer still gives that, else proficient.
+ * `upgraded`: a pick that raised the skill stays while its last other proficiency goes. It gives the proficiency then, and no Expertise.
+ */
+function skillRankLeft(
+  rank: "proficient" | "expertise", proficiency: GrantsLeft, expertise: GrantsLeft, upgraded: boolean, prior: PcRank | undefined,
+): { rank: PcRank; proficient: boolean; byHand: boolean } {
+  const proficient = proficiency.stays || !proficiency.gone || upgraded;
+  const byHand = rank === "expertise" && !expertise.gone && !expertise.stays;
+  const left = byHand ? rank : !proficient ? prior ?? "none" : rank === "expertise" && expertise.stays && !upgraded ? "expertise" : "proficient";
+  return { rank: left, proficient, byHand };
+}
+
+/**
+ * The rank a save held at proficiency or Expertise keeps when a grant of it goes. A grant gives proficiency only, so
+ * Expertise was set by hand and stays. Otherwise the rank the grant raised comes back (15-R9), or none.
+ */
+const saveRankLeft = (rank: "proficient" | "expertise", stays: boolean, prior: PcRank | undefined): PcRank =>
+  stays || rank === "expertise" ? rank : prior ?? "none";
+
+const isTrained = (rank: PcRank | undefined): rank is "proficient" | "expertise" => rank === "proficient" || rank === "expertise";
 
 /** Only the grants of the answers that go are candidates for removal. */
 function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
@@ -981,22 +1205,12 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   };
   others?.tools.forEach(tool => add("tools", tool));
   /** A `claim.` mark's training (Q39): an owner keeps it apart from its answers. */
-  const claim = (identity: string) => {
-    const rank = identity.startsWith("expertise.");
-    const [category, ...rest] = (rank ? identity.slice("expertise.".length) : identity).split(":");
-    const key = rest.join(":");
-    if (category === "skill") {
-      const skill = pcSkillOf(key);
-      if (skill) (rank ? expertise : skills).add(skill);
-    } else if (category === "save") {
-      const ability = pcSaveOf(key);
-      if (ability) saves.add(ability);
-    } else if (rank) {
-      if (category === "tool") toolExpertise.add(`tool:${key}`);
-    } else if (Object.hasOwn(PC_TRAINING_LISTS, category)) {
-      const list = PC_TRAINING_LISTS[category as Exclude<PcTrainingCategory, "skill" | "save">];
-      lists.set(list, (lists.get(list) ?? new Set()).add(`${category}:${key}`));
-    }
+  const claim = (mark: string) => {
+    const read = readTrainingMark(mark);
+    if (read?.kind === "skill") (read.expertise ? expertise : skills).add(read.skill);
+    else if (read?.kind === "save") saves.add(read.ability);
+    else if (read?.expertise) toolExpertise.add(read.identity);
+    else if (read) lists.set(read.list, (lists.get(read.list) ?? new Set()).add(read.identity));
   };
   let incomplete = false;
   /** The origins read: their `rank.` marks give back the rank a removed grant raised (15-R9). */
@@ -1103,22 +1317,20 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   const lowered: PcUpgradeAnswer[] = [];
   for (const skill of new Set([...gone.skills, ...gone.expertise])) {
     const rank = skills[skill]?.rank;
-    if (rank !== "proficient" && rank !== "expertise") continue;
+    if (!isTrained(rank)) continue;
+    const proficiency = { gone: gone.skills.has(skill), stays: stays.skills.has(skill) };
+    const expertise = { gone: gone.expertise.has(skill), stays: stays.expertise.has(skill) };
     // A staying upgrade pick gives the proficiency once its other source goes.
-    const picks = stays.incomplete || stays.skills.has(skill) || !gone.skills.has(skill) ? [] : stays.upgraded.filter(entry => entry.skill === skill);
+    const picks = stays.incomplete || proficiency.stays || !proficiency.gone ? [] : stays.upgraded.filter(entry => entry.skill === skill);
     lowered.push(...picks);
-    const proficient = stays.skills.has(skill) || !gone.skills.has(skill) || picks.length > 0;
-    // Expertise that no leaving or remaining answer gives was set by hand and stays, however many proficiencies remain
-    // (15-R11). Otherwise, when the last proficiency goes, the skill returns to the half rank its grant raised, or none.
-    // Expertise an answer gives needs a proficiency too (02).
-    const manual = rank === "expertise" && !stays.expertise.has(skill) && !gone.expertise.has(skill);
-    const next = stays.incomplete || manual ? rank : !proficient ? priorRanks.get(`skill:${skill}`) ?? "none"
-      : rank === "expertise" && stays.expertise.has(skill) && !picks.length ? "expertise" : "proficient";
+    const { rank: left, proficient, byHand } = skillRankLeft(rank, proficiency, expertise, picks.length > 0, priorRanks.get(`skill:${skill}`));
+    // A missing detail keeps the submitted rank. The locked sheet settles the actual loss.
+    const next = stays.incomplete ? rank : left;
     if (rank !== next) skills[skill] = { ...skills[skill], rank: next };
-    if (rank === "expertise" && (next !== rank || (unknown && !manual && (!proficient || !stays.expertise.has(skill))))) {
+    if (rank === "expertise" && (next !== rank || (unknown && !byHand && (!proficient || !expertise.stays)))) {
       record(`${titleCase(skill)} Expertise`, false);
     }
-    record(titleCase(skill), next !== "none", proficient || manual);
+    record(titleCase(skill), next !== "none", proficient || byHand);
   }
   for (const [list, values] of gone.lists) {
     training[list] = training[list].filter(value => {
@@ -1141,12 +1353,11 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   const saves = { ...build.saves };
   for (const ability of gone.saves) {
     const rank = saves[ability]?.rank;
-    if (rank !== "proficient" && rank !== "expertise") continue;
-    // A missing detail keeps the submitted rank. The locked sheet settles the actual loss.
-    // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
-    const stay = stays.saves.has(ability) || rank === "expertise";
-    record(`${ability.toUpperCase()} saving throws`, stay);
-    if (!stay && !stays.incomplete) saves[ability] = { ...saves[ability], rank: priorRanks.get(`save:${ability}`) ?? "none" };
+    if (!isTrained(rank)) continue;
+    const next = saveRankLeft(rank, stays.saves.has(ability), priorRanks.get(`save:${ability}`));
+    record(`${ability.toUpperCase()} saving throws`, next === rank);
+    // As for a skill, a missing detail keeps the submitted rank.
+    if (next !== rank && !stays.incomplete) saves[ability] = { ...saves[ability], rank: next };
   }
   // Ownership marks are the server's: no mark moves here. A value another answer claimed was never marked `prior.`
   // on it (`pcUnownedLines`), so that answer keeps it now and takes it when it goes (02-R2).
@@ -1171,39 +1382,36 @@ export function pcWithoutReleasedTraining(
   if (!claims) return build;
   let next = build;
   const releasing = new Set(released);
-  for (const identity of releasing) {
-    if (claims.has(identity)) continue;
-    const expertise = identity.startsWith("expertise.");
-    const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
-    const key = rest.join(":");
-    if (category === "skill") {
-      const skill = pcSkillOf(key);
-      const rank = skill && next.skills[skill]?.rank;
-      if (!skill || (expertise ? rank !== "expertise" : rank !== "proficient" && rank !== "expertise")) continue;
-      // A skill whose last proficiency goes loses any Expertise a grant gives, released with it or still claimed by
-      // another owner: that Expertise needs the proficiency (02, Q58), as a change plan reads it. Expertise no grant gives
-      // (set by hand) stays (15-R11). Otherwise the half rank the grant raised comes back.
-      const granted = releasing.has(`expertise.skill:${skill}`) || claims.has(`expertise.skill:${skill}`);
-      // An upgrade pick of this skill gives the proficiency once nothing else does, and no longer Expertise.
-      const picks = expertise ? [] : upgraded.filter(entry => entry.skill === skill);
-      const kept = expertise || picks.length ? "proficient" : rank === "expertise" && !granted ? "expertise" : priorRanks.get(identity) ?? "none";
+  const grants = (mark: string): GrantsLeft => ({ gone: releasing.has(mark), stays: claims.has(mark) });
+  for (const mark of releasing) {
+    const read = claims.has(mark) ? undefined : readTrainingMark(mark);
+    if (!read) continue;
+    const { identity } = read;
+    if (read.kind === "skill") {
+      const { skill } = read;
+      const rank = next.skills[skill]?.rank;
+      if (!isTrained(rank)) continue;
+      const proficiency = grants(identity);
+      const expertise = grants(`${EXPERTISE}${identity}`);
+      // An upgrade pick of this skill gives the proficiency once nothing else does. Its stored rank says it gave the Expertise.
+      const picks = proficiency.gone && !proficiency.stays ? upgraded.filter(entry => entry.skill === skill) : [];
+      const left = skillRankLeft(rank, proficiency, { ...expertise, stays: expertise.stays || picks.length > 0 }, picks.length > 0, priorRanks.get(identity));
       next = pcWithoutUpgradeRanks(next, picks);
-      if (kept === "expertise") continue;
-      next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
-    } else if (category === "save") {
-      const ability = ABILITY_KEYS.find(entry => entry === key);
-      // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
-      if (!ability || next.saves[ability]?.rank !== "proficient") continue;
-      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: priorRanks.get(identity) ?? "none" } } };
-    } else if (category === "tool" && expertise) {
-      const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== `tool:${key}`);
+      if (left.rank !== rank) next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: left.rank } } };
+    } else if (read.kind === "save") {
+      const { ability } = read;
+      const rank = next.saves[ability]?.rank;
+      if (!isTrained(rank)) continue;
+      const left = saveRankLeft(rank, false, priorRanks.get(identity));
+      if (left !== rank) next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: left } } };
+    } else if (read.expertise) {
+      const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== identity);
       // A tool the build does not hold at Expertise leaves the build as it was: the caller reads "unchanged" as "not held" (02-R21).
       if (left.length === (next.toolExpertise ?? []).length) continue;
       next = { ...next, toolExpertise: left };
       if (left.length === 0) delete next.toolExpertise;
     } else {
-      const list = ({ tool: "tools", weapon: "weapons", armor: "armor", language: "languages" } as const)[category as "tool"];
-      if (!list) continue;
+      const { list } = read;
       const kept = next.training[list].filter(name => pcHeldIdentity(list, name) !== identity);
       if (kept.length === next.training[list].length) continue;
       next = { ...next, training: { ...next.training, [list]: kept } };
@@ -1227,24 +1435,24 @@ export function pcWithRestoredTraining(build: PcBuild, stored: PcBuild, identiti
   const order: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
   const below = (a: PcRank | undefined, b: PcRank | undefined) => order.indexOf(a ?? "none") < order.indexOf(b ?? "none");
   let next = build;
-  for (const identity of new Set(identities)) {
-    const expertise = identity.startsWith("expertise.");
-    const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
-    const key = rest.join(":");
-    if (category === "skill") {
-      const skill = pcSkillOf(key);
-      if (skill && below(next.skills[skill]?.rank, stored.skills[skill]?.rank)) next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: stored.skills[skill]!.rank } } };
-    } else if (category === "save") {
-      const ability = ABILITY_KEYS.find(entry => entry === key);
-      if (ability && below(next.saves[ability]?.rank, stored.saves[ability]?.rank)) next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: stored.saves[ability]!.rank } } };
-    } else if (category === "tool" && expertise) {
-      const held = (stored.toolExpertise ?? []).find(name => pcHeldIdentity("tools", name) === `tool:${key}`);
-      if (held !== undefined && !(next.toolExpertise ?? []).some(name => pcHeldIdentity("tools", name) === `tool:${key}`)
-        && next.training.tools.some(name => pcHeldIdentity("tools", name) === `tool:${key}`)) next = { ...next, toolExpertise: [...next.toolExpertise ?? [], held] };
+  for (const mark of new Set(identities)) {
+    const read = readTrainingMark(mark);
+    if (!read) continue;
+    const { identity } = read;
+    if (read.kind === "skill") {
+      const { skill } = read;
+      if (below(next.skills[skill]?.rank, stored.skills[skill]?.rank)) next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: stored.skills[skill]!.rank } } };
+    } else if (read.kind === "save") {
+      const { ability } = read;
+      if (below(next.saves[ability]?.rank, stored.saves[ability]?.rank)) next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: stored.saves[ability]!.rank } } };
+    } else if (read.expertise) {
+      const held = (stored.toolExpertise ?? []).find(name => pcHeldIdentity("tools", name) === identity);
+      if (held !== undefined && !(next.toolExpertise ?? []).some(name => pcHeldIdentity("tools", name) === identity)
+        && next.training.tools.some(name => pcHeldIdentity("tools", name) === identity)) next = { ...next, toolExpertise: [...next.toolExpertise ?? [], held] };
     } else {
-      const list = ({ tool: "tools", weapon: "weapons", armor: "armor", language: "languages" } as const)[category as "tool"];
-      const held = list && stored.training[list].find(name => pcHeldIdentity(list, name) === identity);
-      if (list && held !== undefined && !next.training[list].some(name => pcHeldIdentity(list, name) === identity)) {
+      const { list } = read;
+      const held = stored.training[list].find(name => pcHeldIdentity(list, name) === identity);
+      if (held !== undefined && !next.training[list].some(name => pcHeldIdentity(list, name) === identity)) {
         next = { ...next, training: { ...next.training, [list]: [...next.training[list], held] } };
       }
     }
@@ -1363,7 +1571,8 @@ function subtractMarks(
   // A stored answer names its own points, as the save releases them, though the option no longer asks it (B-R8). So does a
   // fixed increase its maximum cut short.
   const cut = ABILITY_KEYS.flatMap(ability => {
-    const [mark, amount] = [`fixed.${ability}`, pcCappedPoints(marks, ability)];
+    const mark = `fixed.${ability}`;
+    const amount = pcCappedPoints(marks, mark);
     return amount !== undefined && marks.includes(mark) ? [{ mark, ability, amount }] : [];
   });
   const answered = new Map(option && aboveLevel === undefined
@@ -1387,7 +1596,8 @@ function subtractMarks(
     const score = draft.scores[increase.ability];
     const floor = Math.min(draft.input.build.originScores?.base[increase.ability] ?? 1, score);
     draft.scores[increase.ability] = Math.min(30, Math.max(1, floor, score - increase.amount));
-    draft.increases.push({ what: "abilityIncrease", id: mark, label: `${name}: ${increase.label}` });
+    // One that met its maximum whole gave nothing to take off.
+    if (increase.amount !== 0) draft.increases.push({ what: "abilityIncrease", id: mark, label: `${name}: ${increase.label}` });
   }
   return aboveLevel !== undefined && left.length !== marks.length ? left : undefined;
 }
@@ -1402,6 +1612,7 @@ function settle(draft: Draft): ChangePlan {
   const { input } = draft;
   const before = input.build;
   const moves = settleNotes(draft);
+  settleImprovements(draft, moves);
   const features = draft.build.features.filter(feature => !draft.goneFeatures.has(feature.id));
   const stillHeld = (gone: GoneOption, linked: Scope) => gone.heldAsFeature && features.some(feature =>
     feature.source.catalogId === gone.id && (linked === undefined || inScope(feature, linked)));
@@ -1528,7 +1739,7 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
       if (given && !given.includes(pcPickedSpeedMark(mode, distance))) continue;
       if (current === undefined || seen.has(`speed:${mode}`)) continue;
       seen.add(`speed:${mode}`);
-      const goes = current === distance && remaining && !remaining.has(mode.toLowerCase()) && mode !== "walk";
+      const goes = current === distance && remaining && !remaining.has(mode.toLowerCase()) && mode !== "walk" && !draft.typedSpeeds.has(mode);
       if (goes) delete speeds[mode];
       (goes ? removes : draft.keeps).push({ what: "speed", id: mode, label: `${titleCase(mode)} speed ${current} ft.` });
     }
@@ -1541,6 +1752,16 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
     const label = `${titleCase(mode)} speed equal to walking speed`;
     if (!remainingModes.has(mode)) removes.push({ what: "speed", id: mode, label });
     else if (walkingOwners(draft.input.build, mode) > walkingOwners(build, mode)) draft.keeps.push({ what: "speed", id: mode, label });
+  }
+  // A bonus to speed goes with the answer that gave it. One whose feature goes has that feature's own line.
+  for (const feature of draft.input.build.features) {
+    const held = build.features.find(entry => entry.id === feature.id);
+    if (!held) continue;
+    const left = speedBonuses(build, held);
+    for (const [mode, amount] of speedBonuses(build, feature)) {
+      if (left.has(mode)) continue;
+      removes.push({ what: "speed", id: `${feature.id}:${mode}`, label: `${titleCase(mode)} speed +${amount} ft.` });
+    }
   }
   const lost = pcAcceptedTraits(draft.input.build, build);
   const stillGranted = pcAcceptedTraits(build);
@@ -1581,6 +1802,12 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
   }
   return { speeds, removes };
 }
+
+/** The bonuses to speed one feature gives with its answers, by mode. */
+const speedBonuses = (build: PcBuild, feature: PcFeature) => new Map((pcGrantedEffects({
+  ...build, classes: [], species: undefined, background: undefined, features: [feature],
+}).speedBonus ?? [])
+  .flatMap(({ amount, modes }) => modes.map(mode => [mode, amount] as const)));
 
 /** How many of the build's owners hold an accepted speed of this mode equal to the walking speed. */
 function walkingOwners(build: PcBuild, mode: string): number {

@@ -5,6 +5,8 @@ import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
+import { pcSelectedBranches } from 'shared/domain/encounters/dnd5e/pcAcquire/branches.js';
+import { pcDisplacedFeatures } from 'shared/domain/encounters/dnd5e/pcAcquire/replacements.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { asToken } from '../../support/http.js';
@@ -218,6 +220,21 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
     sheet = await take([{ option: feature, featureId: owner }], [[feature, [printed('replaces-ranger-s-companion', "Ranger's Companion")]]]);
     expect(companion(sheet)).toEqual(["Ranger's Companion"]);
   });
+
+  test('Edit choices goes back to the printed companion once the replacement is hidden (C15-1-R5)', async () => {
+    const { named, level, take, featureOf, hide, read, save, owner: player, gm } = await world(RANGER);
+    const feature = await named('subclassFeature', 'Beast Master', 'PHB');
+    const sheet = await level(await named('class', 'Ranger', 'PHB'), 3, await named('subclass', 'Beast Master', 'PHB'));
+    const { id } = featureOf(sheet, 'Beast Master');
+    await take([{ option: feature, featureId: id }], [[feature, [replacement('replaces-ranger-s-companion', 'Primal Companion')]]]);
+    await hide((await named('subclassFeature', 'Primal Companion', 'TCE')).id);
+    const back = [printed('replaces-ranger-s-companion', "Ranger's Companion")];
+    for (const token of [player.token, gm.token]) {
+      const { build, revisions } = await read();
+      await save({ expectedRevision: revisions.build, build: { ...build, features: build.features.map(entry => entry.id === id ? { ...entry, choices: back } : entry) } }, token).expect(200);
+      expect(featureOf(await read(), 'Beast Master').choices).toMatchObject([{ key: 'branch.replaces-ranger-s-companion', selections: [{ key: 'printed' }] }]);
+    }
+  });
 });
 
 // TCE p. 15 and EFA p. 15: one armor model, which Perfected Armor's benefits depend on.
@@ -321,6 +338,32 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     sheet = await choose('guardian', 'Guardian');
     expect([parts(sheet), spent(sheet, 'Defensive Field')]).toEqual([['Defensive Field', 'Guardian', 'Thunder Gauntlets'], 1]);
   });
+
+  // TCE p. 15 and EFA p. 15, Arcane Armor: "the arcane armor lacks this requirement for you".
+  test.each(['TCE', 'EFA'] as const)('%s: an Armorer is not slowed by armor above their Strength until the level that gave Arcane Armor is undone', async book => {
+    const { named, level, take, featureOf, undo, options, save, read, hide, gm, http, replaceInventory } = await world(ARTIFICER(book));
+    const [artificer, armorer, model] = [await named('class', 'Artificer', book), await named('subclass', 'Armorer', book), await named('subclassFeature', 'Armor Model', book)];
+    const wear = async (name: string, strength: number, value: number) => {
+      const { body } = await asToken(http.post('/api/dnd5e/items'), gm.token).send({ name, category: 'heavy armor', source: 'HB', rarity: 'none', requiresAttunement: false, aliases: [],
+        details: { armorClass: value, strength, effects: [{ kind: 'armorClass', mode: 'base', value, dexCap: 0 }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+      await replaceInventory([{ name, quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
+      return read();
+    };
+    let sheet = await level(artificer, 3, armorer);
+    await save({ expectedRevision: sheet.revisions.build, build: sheet.build, entity: { speeds: { walk: 30 }, abilityScores: { ...sheet.entity.abilityScores, str: 8 } } }).expect(200);
+    expect((await wear('Plate Armor', 15, 18)).calculated.speeds).toEqual({ walk: 30 });
+    sheet = await wear('Chain Mail', 13, 16);
+    expect(sheet.calculated.speeds).toEqual({ walk: 30 });
+    // Powered Steps of the 2020 Infiltrator adds its 5 feet to the whole speed.
+    if (book === 'TCE') sheet = await take([{ option: model, featureId: featureOf(sheet, 'Armor Model').id }], [[model, [group('armor-model', 'infiltrator', 'Infiltrator')]]]);
+    expect(sheet.calculated.speeds).toEqual({ walk: book === 'TCE' ? 35 : 30 });
+    // The player reads the speed a hidden Arcane Armor gives, as the GM does.
+    const arcane = await named('subclassFeature', 'Arcane Armor', book);
+    await hide(arcane.id);
+    expect((await read()).calculated.speeds).toEqual(sheet.calculated.speeds);
+    await hide(arcane.id, false);
+    expect((await undo(3, [...options.values()])).calculated.speeds).toEqual({ walk: 20 });
+  });
 });
 
 // Characters saved from the catalog as the importer built it before these questions: every entry granted, nothing asked.
@@ -415,6 +458,49 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
     expect([made.strikes(sheet), made.removed]).toEqual([['Blessed Strikes'], ['Divine Strike']]);
   });
 
+  test('Undo keeps a copy given by hand ahead of the level that asks (C6c-1-R7)', async () => {
+    const made = await world(CLERIC);
+    const [cleric, life, blessed] = [await made.named('class', 'Cleric', 'PHB'), await made.named('subclass', 'Life Domain', 'PHB'), await made.named('subclassFeature', 'Blessed Strikes', 'TCE')];
+    let sheet = await made.level(cleric, 5, life);
+    const hand = { id: 'by-hand' as PcBuild['features'][number]['id'], name: blessed.name, source: { name: blessed.name, catalogId: blessed.id }, category: 'class' as const,
+      acquiredAtLevel: 5, choices: [], paragraphs: ['Ahead of time.'] };
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [...sheet.build.features, hand] } }).expect(200);
+    await made.level(cleric, 8);
+    sheet = await made.take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    const strikes = (from: PcSheet) => from.build.features.filter(feature => /Strikes?$/.test(feature.name)).map(feature => [feature.id, feature.from]);
+    expect(strikes(sheet)).toEqual([['by-hand', undefined]]);
+    sheet = await made.undo(8, [...made.options.values()]);
+    expect(strikes(sheet)).toEqual([['by-hand', undefined]]);
+  });
+
+  test('changing from an armor model held by hand names it and takes it (C6c-1-R8)', async () => {
+    const made = await world(ARTIFICER('EFA'), ARMOR);
+    const { named, level, take, held, featureOf } = made;
+    let sheet = await level(await named('class', 'Artificer', 'EFA'), 3, await named('subclass', 'Armorer', 'EFA'));
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(feature => !['Dreadnaught', 'Infiltrator'].includes(feature.name)) } }).expect(200);
+    await made.reimport();
+    sheet = await made.read();
+    const model = await named('subclassFeature', 'Armor Model', 'EFA');
+    sheet = await take([{ option: model, featureId: featureOf(sheet, 'Armor Model').id }],
+      [[model, [picks('armor-model', ['new-1', 'Infiltrator', { catalogId: (await named('subclassFeature', 'Infiltrator', 'EFA')).id }])]]]);
+    expect([names(held(sheet), 'Dreadnaught', 'Guardian', 'Infiltrator'), made.removed]).toEqual([['Infiltrator'], ['Guardian']]);
+  });
+
+  test('holding both sides, no removal is announced when the answered one is hidden (C6c-1-R6)', async () => {
+    const made = await world(CLERIC, LIFE);
+    await made.level(await made.named('class', 'Cleric', 'PHB'), 8, await made.named('subclass', 'Life Domain', 'PHB'));
+    await made.reimport();
+    const [life, blessed] = [await made.named('subclass', 'Life Domain', 'PHB'), await made.named('subclassFeature', 'Blessed Strikes', 'TCE')];
+    await made.take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    await made.hide(blessed.id);
+    const shown = await made.detail(life.id, made.owner.token);
+    made.options.set(life.id, shown);
+    const { build } = await made.read(made.owner.token);
+    const owner = `subclass:${ID}` as const;
+    const selected = pcSelectedBranches(shown, build.classes[0].subclass!.choices ?? []);
+    expect(pcDisplacedFeatures(build, owner, shown, selected, [])).toEqual([]);
+  });
+
   test('a printed feature with the player\'s own text stays beside the replacement', async () => {
     const made = await striker(sheet => ({ ...sheet.build, features: sheet.build.features.map(feature => feature.name === 'Divine Strike'
       ? { ...feature, paragraphs: ['Radiant only, by table ruling.'], sourceParagraphs: feature.paragraphs } : feature) }));
@@ -465,6 +551,17 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
     await hide(blessed.id);
     const shown = await detail(life.id, owner.token);
     options.set(life.id, shown);
+    // No field of the player's read names the hidden side (C6c-1-R5).
+    expect(JSON.stringify(shown)).not.toContain('Blessed Strikes');
+    expect(shown.metadata.groups?.find(entry => entry.id === 'replaces-divine-strike')).toMatchObject({ label: 'Divine Strike',
+      alternatives: [{ id: 'printed', label: 'Divine Strike' }, { id: 'replacement', label: 'Its replacement' }] });
+    const strike = await named('subclassFeature', 'Divine Strike', 'PHB');
+    await hide(blessed.id, false);
+    await hide(strike.id);
+    const other = await detail(life.id, owner.token);
+    expect(JSON.stringify({ metadata: other.metadata, choices: other.choices })).not.toContain('Divine Strike');
+    await hide(strike.id, false);
+    await hide(blessed.id);
     let sheet = await read();
     const asked = pcAcquireChoices(shown, { build: sheet.build, entity: sheet.entity, classId: ID, characterLevel: 8 });
     expect(asked.map(choice => [choice.label, 'values' in choice ? choice.values : []])).toEqual([['Divine Strike or its replacement', [{ value: 'printed', label: 'Divine Strike' }]]]);

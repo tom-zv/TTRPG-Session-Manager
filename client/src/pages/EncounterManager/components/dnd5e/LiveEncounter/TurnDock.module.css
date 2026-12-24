@@ -257,55 +257,6 @@
   content: "▾ ";
 }
 
-.saveDialog {
-  width: 48rem;
-}
-
-.checks {
-  display: grid;
-  gap: var(--spacing-sm);
-  overflow-wrap: anywhere;
-}
-
-.line,
-.saveFooter {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) 0;
-  border-bottom: 1px solid var(--border-color);
-  font-size: var(--fs-sm);
-}
-
-.line > span,
-.line > strong {
-  flex: 1 1 12rem;
-}
-
-/* The answers of one check stay together, under its name where both do not fit in one line. */
-.choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.line small {
-  color: var(--text-secondary);
-}
-
-.line button[aria-pressed="true"] {
-  color: var(--text-on-accent);
-  background: var(--accent-primary);
-}
-
-.saveFooter {
-  position: sticky;
-  bottom: 0;
-  justify-content: flex-end;
-  background: var(--surface-popover);
-}
-
 /* Below 520px the arrow and Up next leave the layout; Up next stays in the accessibility tree and in the Current turn title. */
 @container (max-width: 519px) {
   .turnBar .turnArrow { display: none; }
@@ -407,22 +358,31 @@
 }
 
 .turnDock[data-player] .nextTurnButton {
-  grid-area: 2 / 1;
-  justify-self: start;
+  flex: 0 1 auto;
   width: auto;
+  min-width: 0;
   min-height: var(--control-h-lg);
   padding: 0 9px;
-  margin-left: 10px;
-  align-self: center;
   font-size: var(--fs-sm);
-  z-index: 1;
+  overflow-wrap: anywhere;
 }
 
-.turnDock[data-player]:has(.nextTurnButton) .orientation {
-  padding-left: 108px;
+/* A long name wraps inside the End button, so the row stays one line and keeps its gap. */
+.turnDock[data-player] .orientation:has(.nextTurnButton) {
+  flex-wrap: nowrap;
+}
+
+.turnDock[data-player] .nextTurnButton ~ button {
+  flex: none;
+  white-space: nowrap;
 }
 
 @media (max-width: 820px) {
+  .turnDock[data-player] .nextTurnButton {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+
   .desktopRound {
     display: none;
   }
@@ -538,6 +498,18 @@
 
 .orientation button[aria-pressed] {
   min-width: 105px;
+}
+
+/* 07-player-board: with several characters both give room to the End button that names one. */
+@media (max-width: 820px) {
+  .orientation button[aria-haspopup] {
+    padding-inline: 5px;
+  }
+
+  .orientation button[aria-haspopup] ~ button[aria-pressed] {
+    min-width: 0;
+    padding-inline: 6px;
+  }
 }
 
 .orientation button[aria-pressed="true"] {

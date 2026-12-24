@@ -4,7 +4,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
-import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
+import { departedNotice, DraftRecovery, NOT_SENT_NOTICE, RecoveryButton } from "./DraftRecovery.js";
 import { HpEditor, preventRepeatedEnter, targetCount, targetName, type HpAction } from "./HpEditor.js";
 import { MemberShortcuts, memberSets } from "./MemberShortcuts.js";
 import { EffectBoard, pickedName } from "./Effects/useEffectPicker.js";
@@ -222,7 +222,7 @@ function RosterEditor({ targets, action }: { targets: CombatTargets; action: "gr
           : stale ? "Board changed. Review targets before applying."
           : "Action failed. Review before retrying."}</span>
         {draft.unconfirmed ? <DraftRecovery targets={targets} />
-          : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
+          : <RecoveryButton onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</RecoveryButton>}
       </>}
       <div className={styles.recipients}>
         {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}

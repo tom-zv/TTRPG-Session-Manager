@@ -2,17 +2,17 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { FeaturesTab } from "./FeaturesTab.js";
 import { BuildView } from "../build/BuildView.js";
 import { openDecisions } from "../build/buildStatus.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_SPELLS, createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, reprojectSheet, withFinishedOrigin } from "../testSupport/fixtures.js";
-import { acquireAsServer } from "../testSupport/realShapes.js";
+import { acquireAsServer, acquiredAsServer } from "../testSupport/realShapes.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 import { removeFeature } from "./buildChanges.js";
@@ -336,5 +336,219 @@ describe("a lineage picked inside a lineage", () => {
   test("stored only as a label it is offered at Origin as an open line, and the skills it replaces are not asked", () => {
     const { decisions } = openDecisions(held(lineage(swim)), emptyCaster.entity, known);
     expect(decisions.filter(decision => "source" in decision && [elf.name, descent.name].includes(decision.source)).map(decision => [decision.kind, decision.stop, decision.label])).toEqual([["line", "origin", swim.name]]);
+  });
+});
+
+describe("a lineage answered on a saved species", () => {
+  const spell = (name: string) => ({ name, source: "PHB", mode: "innate" as const, spellGrant: { groupId: "legacy", daily: { uses: 1, per: "spell" as const, recovery: "long" as const } } });
+  const target = (id: number, name: string, metadata: PcCatalogOptionDetail["metadata"], choices: PcCatalogOptionDetail["choices"] = []) =>
+    option(id, name, { kind: "lineage", level: undefined, metadata, choices });
+  const ask = (...targets: PcCatalogOptionDetail[]) => ({ kind: "lineage" as const, key: "lineage", label: "Lineage", count: 1, options: targets });
+  const spellGroups = [{ id: "legacy", label: "Legacy", ability: "cha" as const }];
+  const winged = target(962, "Winged", { speeds: { fly: 30 }, replacesParentGrants: ["species-spells"] });
+  const hellfire = target(963, "Hellfire", { replacesParentGrants: ["species-spells"], spellGroups, spellSuggestions: [spell("Burning Hands"), spell("darkness")] });
+  const finding = target(964, "Mark of Finding", { replacesParentGrants: ["skill-intimidation", "resource-endurance", "ability-con", "skill-1"] });
+  const keeping = target(965, "Mark of Keeping", { replacesParentGrants: ["skill-intimidation"], proficiencies: [{ kind: "skill", value: "intimidation", label: "Intimidation" }] });
+  const plain = target(966, "Plain", {});
+  const enduring = target(968, "Enduring", { replacesParentGrants: ["resource-endurance"],
+    resources: [{ key: "endurance-again", label: "Relentless Endurance", capacity: { kind: "fixed", amount: 2 }, recovery: [{ on: "long", kind: "all" }] }] });
+  const deep = target(967, "Descent", {}, [ask(winged, plain)]);
+  const kin = option(961, "Tiefling", { kind: "species", level: undefined, metadata: {
+    abilityIncreases: [{ ability: "con", amount: 1 }], proficiencies: [{ kind: "skill", value: "intimidation", label: "Intimidation" }], spellGroups, spellSuggestions: [spell("Hellish Rebuke"), spell("Darkness")],
+    resources: [{ key: "endurance", label: "Relentless Endurance", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] }],
+  }, choices: [ask(winged, hellfire, finding, keeping, plain, deep, enduring),
+    { kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "stealth", label: "Stealth" }] }] });
+  const known = { options: new Map([cleric, order, kin, winged, hellfire, finding, keeping, plain, deep, enduring].map(entry => [entry.id, entry])), failed: new Set<number>() };
+  const root = [{ optionId: kin.id }];
+  const drafted = (to: PcCatalogOptionDetail) => ({ lineage: { picks: [{ key: `${to.id}`, label: to.name, catalogId: to.id }], dirty: true } });
+  const linked: PcBuild = { ...base, species: pcBuildOrigin(kin) };
+  const saved = (drafts: AcquireAnswers["choices"][string] = {}) => {
+    const { requests } = previewAcquire({ build: linked, entity: emptyCaster.entity, previous: base }, root,
+      { ticks: { [`${kin.id}|${kin.id}:abilityIncrease:fixed.con`]: true }, choices: { [kin.id]: { "skill-1": { picks: [{ key: "arcana", label: "Arcana" }], dirty: true }, ...drafts } } }, known);
+    return acquiredAsServer(linked, emptyCaster.entity, requests, known.options, base);
+  };
+  const answer = (to: PcCatalogOptionDetail, build = saved().build) =>
+    previewAcquire({ build, entity: { ...emptyCaster.entity, ...saved().entity }, previous: build }, root, { ticks: {}, choices: { [kin.id]: drafted(to) } }, known);
+
+  test.each([
+    [winged, ["Hellish Rebuke", "Darkness"]],
+    // What the lineage gives again is not named, though its record writes the spell's name its own way.
+    [enduring, []],
+    [hellfire, ["Hellish Rebuke"]],
+    [finding, ["Relentless Endurance", "Intimidation proficiency", "Arcana proficiency", "Constitution −1"]],
+    [keeping, []],
+    [plain, []],
+  ])("$name names what it takes from the species", (lineage, removes) => {
+    expect(answer(lineage).nodes.map(node => [node.option.name, [...node.removes].sort()])).toEqual([["Tiefling", removes.toSorted()], [lineage.name, []]]);
+  });
+
+  test("what the player holds of their own is not named, nor is anything while no lineage is answered", () => {
+    const { build } = saved();
+    const mine = { ...build, spellSources: [...build.spellSources, { ...build.spellSources[0], id: "mine" as PcBuild["spellSources"][number]["id"], origin: { name: "Mine" },
+      spells: [{ id: "own" as PcBuild["spellSources"][number]["spells"][number]["id"], name: "Fly", level: 3, availability: "learned" as const }] }] };
+    expect(answer(winged, mine).nodes[0].removes).toEqual(["Hellish Rebuke", "Darkness"]);
+    expect(previewAcquire({ build, entity: emptyCaster.entity, previous: build }, root, NO_ANSWERS, known).nodes.flatMap(node => node.removes)).toEqual([]);
+  });
+
+  test("the Origin stop says so under the question before it is saved", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ options: [...known.options.values()] });
+    renderSheet(<PcCatalogAdapterContext.Provider value={adapter}><BuildView onClose={() => {}} layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: reprojectSheet(emptyCaster, { build: saved().build }) });
+    await user.click(within(await screen.findByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Origin/ }));
+    await user.click(await screen.findByRole("button", { name: /Lineage/ }));
+    await user.click(await screen.findByRole("button", { name: /^Winged/ }));
+    expect(await screen.findByText("Saving removes: Hellish Rebuke, Darkness.")).toBeVisible();
+  });
+
+  test("a trait answered inside a held lineage names it on that question", () => {
+    const { build } = saved(drafted(deep));
+    const held = build.features.find(feature => feature.name === deep.name)!;
+    const asked = { optionId: deep.id, featureId: held.id };
+    const { nodes } = previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [asked], { ticks: {}, choices: { [`${deep.id}@${held.id}`]: drafted(winged) } }, known);
+    expect(nodes.map(node => [node.option.name, node.removes])).toEqual([["Descent", ["Hellish Rebuke", "Darkness"]], ["Winged", []]]);
+  });
+});
+
+// ─── A repeatable option picked more than once in one question ────────────────
+
+const blast = option(921, "Agonizing Blast", { kind: "optionalFeature", level: undefined, families: ["EI"], metadata: { repeatable: true }, choices: [
+  { kind: "skill", key: "for", label: "Blast skill", count: 1, values: [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }] },
+] });
+const caster = option(920, "Warlock", { kind: "class", level: undefined, choices: [
+  { kind: "optionalFeature", key: "invocations", label: "Invocations", count: 3, level: 1, filter: { families: ["EI"] } },
+] });
+const invoking = { options: new Map([caster, blast].map(entry => [entry.id, entry])), failed: new Set<number>() };
+const fresh: PcBuild = { ...base, classes: [{ ...base.classes[0], origin: pcBuildOrigin(caster) }] };
+const root = `${caster.id}@${ID}`;
+const copy = (at: number) => ({ key: at === 1 ? `new-${blast.id}` : `new-${blast.id}-${at}`, label: blast.name, catalogId: blast.id });
+const blastNode = (at: number) => `${root}>${caster.id}:feature:choice.invocations.${blast.id}${at === 1 ? "" : `#new-${blast.id}-${at}`}`;
+const taking = (...copies: number[]): AcquireAnswers => ({ ticks: {}, choices: {
+  [root]: { invocations: { picks: copies.map(copy), dirty: true } },
+  [blastNode(1)]: { for: { picks: [{ key: "arcana", label: "Arcana" }], dirty: true } },
+  [blastNode(2)]: { for: { picks: [{ key: "history", label: "History" }], dirty: true } },
+} });
+const skillsOf = (build: PcBuild) => build.features.map(feature => feature.choices[0]?.selections[0].label);
+const twice = () => {
+  const { requests } = previewAcquire({ build: fresh, entity: emptyCaster.entity }, [{ optionId: caster.id, classId: ID }], taking(1, 2), invoking);
+  return acquireAsServer(fresh, emptyCaster.entity, requests, invoking.options);
+};
+
+describe("a repeatable option picked twice in one question", () => {
+  test("each copy has its own answer, and removing the first leaves the second's", () => {
+    const read = (...copies: number[]) =>
+      previewAcquire({ build: fresh, entity: emptyCaster.entity }, [{ optionId: caster.id, classId: ID }], taking(...copies), invoking);
+    const both = read(1, 2);
+    expect([both.invalid, skillsOf(both.build)]).toEqual([false, ["Arcana", "History"]]);
+    expect(both.requests.map(request => request.optionId)).toEqual([caster.id, blast.id, caster.id, blast.id]);
+    expect(skillsOf(twice())).toEqual(["Arcana", "History"]);
+    expect(skillsOf(read(2).build)).toEqual(["History"]);
+  });
+
+  test.each([["a full question", 2], ["a question with an open pick", 3]])("the finished level removes the first copy of %s with its own button and keeps the second", async (_name, count) => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ options: [{ ...caster, choices: [{ ...caster.choices[0], count } as PcCatalogOptionDetail["choices"][number]] }, blast] });
+    adapter.useEligible = ({ ids }) => {
+      const rows = !ids || ids.includes(blast.id) ? [blast] : [];
+      return { status: "ready", retry: () => {}, data: { rows, total: rows.length, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, repeatableIds: rows.map(row => row.id) } };
+    };
+    const held = twice();
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={adapter}><BuildView onClose={() => {}} layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: reprojectSheet(emptyCaster, { build: withFinishedOrigin(held) }) });
+    await user.click(within(await screen.findByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Level 1/ }));
+    await user.click(await screen.findByRole("button", { name: /Invocations/ }));
+    await user.click(await screen.findByRole("button", { name: "Remove Agonizing Blast · Arcana" }));
+    expect(screen.getByRole("checkbox", { name: "Agonizing Blast" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Take another Agonizing Blast" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [{ build, acquire }] = recorder.saves;
+    const [, second] = held.classes[0].origin.choices![0].selections;
+    expect(acquire).toEqual([{ optionId: caster.id, classId: ID, selections: [{ key: "invocations", selections: [second] }], keys: [] }]);
+    // A full answer gives up its feature in the build itself. The server does it for the other (pcItemPlans.int.test.ts).
+    expect(build.features.map(feature => feature.id)).toEqual((count === 2 ? held.features.slice(1) : held.features).map(feature => feature.id));
+  });
+});
+
+// ─── A picked option that asks which known cantrip it is on ───────────────────
+
+const onCantrip = option(922, "Agonizing Blast", { kind: "optionalFeature", level: undefined, families: ["EI"], metadata: { repeatable: true }, choices: [
+  { kind: "spell", key: "cantrip", label: "Choose Warlock cantrips", count: 1, filter: { levels: [0], classes: ["Warlock"], known: true } },
+] });
+const cantripCatalog = { options: new Map([caster, onCantrip].map(entry => [entry.id, entry])), failed: new Set<number>() };
+/** The Warlock with the two Warlock cantrips it knows, its invocations question saved with `picks`. */
+function invoker(picks: number, patch: Partial<PcBuild> = {}): PcBuild {
+  const known = [[101, "Eldritch Blast"], [107, "Chill Touch"]].map(([spellId, name]) =>
+    ({ id: `known-${spellId}` as PcSpellId, spellId: spellId as number, name: name as string, level: 0, availability: "learned" as const }));
+  const build: PcBuild = { ...fresh, spellSources: [{ id: "cantrips" as PcSpellSourceId, classId: ID, origin: pcCatalogOrigin(caster), spells: known }], ...patch };
+  if (picks === 0) return build;
+  const answers: AcquireAnswers = { ticks: {}, choices: { [root]: { invocations: { picks: Array.from({ length: picks }, (_, at) => copyOf(at + 1)), dirty: true } } } };
+  const { requests } = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: caster.id, classId: ID }], answers, cantripCatalog);
+  return acquireAsServer(build, emptyCaster.entity, requests, cantripCatalog.options);
+}
+const copyOf = (at: number) => ({ ...copy(at), catalogId: onCantrip.id, key: at === 1 ? `new-${onCantrip.id}` : `new-${onCantrip.id}-${at}` });
+const cantripsOf = (build: PcBuild) => build.features.map(feature => feature.choices[0]?.selections[0]?.label);
+const openLabels = (build: PcBuild) => openDecisions(build, emptyCaster.entity, cantripCatalog).decisions
+  .flatMap(decision => "source" in decision && decision.source === onCantrip.name ? [decision.label] : []);
+
+describe("a cantrip a picked option is on, at a finished stop", () => {
+  const render = (build: PcBuild) => {
+    const { adapter } = createFakeCatalog({ options: [...cantripCatalog.options.values()], spells: [...CATALOG_SPELLS, spellSummary(107, "Chill Touch", 0, ["Warlock"])] });
+    adapter.useEligible = () => ({ status: "ready", retry: () => {}, data: {
+      rows: [onCantrip], total: 1, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, repeatableIds: [onCantrip.id],
+    } });
+    return renderSheet(<PcCatalogAdapterContext.Provider value={adapter}><BuildView onClose={() => {}} layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: reprojectSheet(emptyCaster, { build: withFinishedOrigin(build) }) });
+  };
+  type User = ReturnType<typeof userEvent.setup>;
+  const openLevel = async (user: User) =>
+    user.click(within(await screen.findByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Level 1/ }));
+  const answer = async (user: User, row: string, cantrip: string) => {
+    await user.click(await screen.findByRole("button", { name: row }));
+    await user.click(await screen.findByRole("checkbox", { name: new RegExp(`^${cantrip}`) }));
+  };
+
+  test("a held pick that was saved without one is open, and is answered there", async () => {
+    const user = userEvent.setup();
+    const held = invoker(1);
+    expect(openLabels(held)).toEqual(["Choose Warlock cantrips"]);
+    const { recorder } = render(held);
+    await openLevel(user);
+    await answer(user, "Choose Warlock cantrips", "Eldritch Blast");
+    await user.click(screen.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [{ build, acquire }] = recorder.saves;
+    expect(acquire).toMatchObject([{ optionId: onCantrip.id, featureId: held.features[0].id, selections: [{ key: "cantrip", selections: [{ spellId: 101 }] }] }]);
+    const saved = acquireAsServer(build, emptyCaster.entity, acquire!, cantripCatalog.options);
+    expect([cantripsOf(saved), openLabels(saved)]).toEqual([["Eldritch Blast"], []]);
+  });
+
+  test("picks made there ask it before Save, once per copy", async () => {
+    const user = userEvent.setup();
+    const { recorder } = render(invoker(0));
+    await openLevel(user);
+    await user.click(await screen.findByRole("button", { name: /Invocations/ }));
+    await user.click(await screen.findByRole("checkbox", { name: "Agonizing Blast" }));
+    await user.click(screen.getByRole("button", { name: "Take another Agonizing Blast" }));
+    await answer(user, "Choose Warlock cantrips (1 of 2)", "Eldritch Blast");
+    await answer(user, "Choose Warlock cantrips (2 of 2)", "Chill Touch");
+    await user.click(screen.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [{ build, acquire }] = recorder.saves;
+    const saved = acquireAsServer(build, emptyCaster.entity, acquire!, cantripCatalog.options);
+    expect([cantripsOf(saved), openLabels(saved)]).toEqual([["Eldritch Blast", "Chill Touch"], []]);
+  });
+
+  test("two held copies that ask it are numbered over all rows of the stop", async () => {
+    const user = userEvent.setup();
+    const held = invoker(2);
+    const { recorder } = render(held);
+    await openLevel(user);
+    expect((await screen.findAllByRole("button", { name: /^Choose Warlock cantrips/ })).map(row => row.getAttribute("aria-label") ?? row.textContent))
+      .toEqual([expect.stringContaining("(1 of 2)"), expect.stringContaining("(2 of 2)")]);
+    await answer(user, "Choose Warlock cantrips (2 of 2)", "Chill Touch");
+    await user.click(screen.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toMatchObject([{ featureId: held.features[1].id, selections: [{ key: "cantrip", selections: [{ spellId: 107 }] }] }]);
   });
 });

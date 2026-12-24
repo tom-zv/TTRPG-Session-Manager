@@ -40,7 +40,7 @@ export async function prepareReversal(
   if (!isGm && !isCurrentMember) return { ok: false, reason: "forbidden" } as const;
 
   const run = await actionModel.currentRun(state.id, transaction);
-  if (!run || run.runId !== expected.runId || expected.encounterId !== state.id || expected.version !== state.version) {
+  if (!run || run.runId !== expected.runId || expected.encounterId !== state.id || (isGm && expected.version !== state.version)) {
     return { ok: false, reason: "stale" } as const;
   }
   const history = await actionModel.listAfter(run, 0, transaction);

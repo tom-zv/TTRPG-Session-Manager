@@ -31,8 +31,8 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
+import { onlyPrivateSince } from "./history/privateWork.js";
 import { prepareReversal } from "./history/commitReversal.js";
-import { isPrivateRestore } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterBefore } from "./history/boardAt.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -563,17 +563,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
-    /** Whether every version since then touched the GM's private schedule alone. A player who is not told about it
-     * must not be refused over it either. */
+    /** Whether the board is the one of that version, apart from private work of the GM. */
     private async unchangedSince(version: number | undefined) {
         const passed = this.state.version - (version ?? NaN);
         if (version === undefined || passed === 0) return passed === 0;
         if (!(passed > 0 && passed <= (this.state.schedule?.edits ?? 0)) || !this.transaction) return false;
         const run = await this.actionStore?.currentRun(this.state.id, this.transaction);
         const since = run ? await actionModel.listAfter(run, version, this.transaction) : [];
-        // A version this run has no record of may have been anything.
-        return since.length === passed && since.every(({ appliedEvents }) => appliedEvents.length > 0 &&
-            appliedEvents.every(event => event.type === "schedule" || (event.type === "restoreCombat" && isPrivateRestore(event.values))));
+        return onlyPrivateSince(version, this.state.version, since);
     }
 
     /** A player's request says nothing about reminders and is never refused over one. */

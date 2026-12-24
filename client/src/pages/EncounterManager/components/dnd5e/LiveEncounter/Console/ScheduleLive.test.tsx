@@ -10,6 +10,7 @@ import { resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { replayTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { HistoryEntry } from "shared/DTO/encounterHistory.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
@@ -69,7 +70,7 @@ function advanced(board: DnD5eEncounterState) {
   return { due, after: { ...after, version: board.version + 1, schedule: recordDue(scheduleOf(board), { due }) } as DnD5eEncounterState };
 }
 
-async function open(board: DnD5eEncounterState, { gm = true, width = 1440 } = {}) {
+async function open(board: DnD5eEncounterState, { gm = true, width = 1440, entries = () => [] }: { gm?: boolean; width?: number; entries?: (version: number) => HistoryEntry[] } = {}) {
   installLayoutApis();
   installMatchMedia(width);
   let shown = board;
@@ -81,7 +82,7 @@ async function open(board: DnD5eEncounterState, { gm = true, width = 1440 } = {}
       source: "MM", hp: 10, ac: 15, speeds: { walk: 30 }, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } })) })),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
     http.get("/api/dnd5e/encounters/7/history", () =>
-      json({ encounterId: 7, version: shown.version, phase: "running", runId: "fight", entries: [], nextCursor: null })),
+      json({ encounterId: 7, version: shown.version, phase: "running", runId: "fight", entries: entries(shown.version), nextCursor: null })),
     http.get("/api/dnd5e/encounters/library/notes/:id", () => json({ revision: 1, text: "" })),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(shown) }));
@@ -185,6 +186,26 @@ test("one reminder alone is settled with the turn, and a turn that passes nothin
   expect(screen.queryByRole("region", { name: "Before advancing" })).toBeNull();
 });
 
+test("a player's open Undo stands through the GM's reminder and ends with a hit", async () => {
+  const board = fight({ acting: 1 });
+  const { show, user } = await open(board, { gm: false, entries: version => [{
+    operationId: "own", version: 2, summary: "Turn advanced", source: "player", actorUserId: 2, round: 1, createdAt: "", isEffective: true, affected: [], results: [], reversal: null,
+    correction: { ok: true, preview: { encounterId: 7, runId: "fight", version, kind: "undo", anchorOperationId: "own", targets: [{ operationId: "own", expectedLastReversalId: null }] }, review: true, outcomes: [] },
+  }] });
+  await user.click(button(/^Activity/));
+  await user.click(await screen.findByRole("button", { name: /^Review Undo · Ended the turn/ }));
+  const reminded = reminders(board, plan({ count: 10 }));
+  await show(reminded);
+  expect(button("Undo action")).toBeEnabled();
+  expect(screen.queryByText(/Activity changed/)).toBeNull();
+  const struck = structuredClone(reminded);
+  struck.entityStates[3].currentHp -= 2;
+  struck.version++;
+  await show(struck);
+  expect(await screen.findByText(/Activity changed/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Undo action" })).toBeNull();
+});
+
 test("after a player ends their turn only the GM hears of the reminder, and Done clears that one", async () => {
   const board = reminders(fight({ acting: 1 }), plan({ count: 15, repeat: true }));
   const { due } = advanced(board);
@@ -235,12 +256,12 @@ test.each([["desktop", 1440], ["phone", 390]])("a player's open save review stay
   const edited = withCommands(board, { type: "edit", id: 2, revision: 1, plan: plan({ text: "ZZ edited", round: 4 }) }, { type: "stop", id: 2, revision: 2 });
   await show(edited);
   expect(dialog().textContent).toBe(before);
-  await user.click(within(dialog()).getByRole("button", { name: "Fail" }));
+  await user.click(within(dialog()).getByRole("button", { name: /^Fail/ }));
   const chosen = dialog().textContent;
   const again = reminders(edited, plan({ text: "ZZ another", round: 2 }));
   await show(again);
   expect(dialog().textContent).toBe(chosen);
-  await user.click(within(dialog()).getByRole("button", { name: "Resolve and advance" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Apply & end turn" }));
   expect(requests()).toMatchObject([{ baseVersion: again.version, requestedEvents: [{ type: "advanceTurn" }] }]);
   expect(requests()[0].requestedEvents[0].values).not.toHaveProperty("reminders");
   turn(advanced(again).due);

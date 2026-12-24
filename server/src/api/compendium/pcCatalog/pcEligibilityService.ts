@@ -13,7 +13,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { editionOf } from "src/imports/5etools/convert/pcChoicePools.js";
 import { dnd5ePool, withReadSnapshot, type SqlExecutor } from "src/db.js";
-import { eligibilityCandidates, readEligibilityLinks } from "./pcCatalogModel.js";
+import { eligibilityCandidates, readEligibilityLinks, readSubclassLenders } from "./pcCatalogModel.js";
 import { findAssignablePcOption, projectPcCatalogIdentity } from "./pcCatalogOptionModel.js";
 import type { PcEligibilityLinkRow } from "./types.js";
 
@@ -68,14 +68,14 @@ function fits(choice: PcCatalogChoice, row: PcCatalogOptionIdentity) {
     && (!sources?.length || sources.includes(row.source));
 }
 
-async function classOwner(executor: SqlExecutor, campaignId: number, classes: PcEligibilityClass[], owner: string) {
+async function classOwner(executor: SqlExecutor, classes: PcEligibilityClass[], owner: string) {
   const { kind, id } = parsePcOriginRef(owner);
   const entry = classes.find(entry => entry.id === id);
   const optionId = kind === "class" ? entry?.catalogId : kind === "subclass" ? entry?.subclassId : undefined;
   if (!entry || !optionId) throw unavailable();
   const { catalogId } = entry;
   const lenders = kind === "subclass" && catalogId !== undefined
-    ? (await readEligibilityLinks(executor, campaignId, [catalogId])).get(catalogId)?.lender_ids ?? [] : [];
+    ? await readSubclassLenders(executor, catalogId) : [];
   const matches = (option: PcCatalogOptionDetail) => option.id === optionId && option.kind === kind
     && (kind !== "subclass" || !option.parent || catalogId === undefined || pcTakesSubclass(catalogId, lenders, option.parent.id));
   return { classId: entry.id, optionId, matches };
@@ -102,12 +102,12 @@ async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choic
   const grants = pcProgressionGrantIds(option, definition);
   const bound = { owner, option, definition, grants };
   if (option.kind === "class" || option.kind === "subclass") {
-    const link = await classOwner(executor, campaignId, classes, owner);
+    const link = await classOwner(executor, classes, owner);
     if (from || !link.matches(option)) throw unavailable();
     return { ...bound, award: definition.level ? { classId: link.classId, level: definition.level } : undefined };
   }
   if (from) {
-    const link = await classOwner(executor, campaignId, classes, from.owner);
+    const link = await classOwner(executor, classes, from.owner);
     const parent = await findAssignablePcOption({ campaignId, optionId: link.optionId }, executor);
     if (!parent || !link.matches(parent)) throw unavailable();
     const level = nestedLevel(parent, option, from.key);
@@ -210,6 +210,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
       if (page.total <= offset || page.rows.length >= limit) continue;
       page.rows.push({ ...summary, parent: row.parent ? projectPcCatalogIdentity(row.parent) : undefined });
       if (unmet) page.unmetIds.push(row.id);
+      if (row.repeatable) (page.repeatableIds ??= []).push(row.id);
       if (otherTakes.has(row.id) || taken(summary, row.repeatable ?? false)) (page.takenIds ??= []).push(row.id);
     }
     return page;

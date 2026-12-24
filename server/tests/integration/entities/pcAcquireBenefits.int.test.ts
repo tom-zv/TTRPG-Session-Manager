@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcOpenSubstitutes, pcSubstitutesForReview } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
@@ -53,7 +54,7 @@ describe('accepted defenses and senses (03)', () => {
     const perception = { kind: 'skill' as const, value: 'perception', label: 'Perception' };
     const kin = mode === 'partial' ? await create({ kind: 'species', name: 'Watch Kin', description: 'Alert.', metadata: { proficiencies: [perception] } }) : undefined;
     const scout = await create({ kind: 'background', name: 'Scout', description: 'Night watch.', metadata: {
-      senses: { darkvision: 60 }, defenses: [{ category: 'resistances', value: 'fire' }], proficiencies: kin ? [perception] : [],
+      senses: { darkvision: 60 }, defenses: [{ category: 'resistances', value: 'fire' }], proficiencies: [...kin ? [perception] : [], { kind: 'tool', value: 'lute', label: 'Lute' }],
     }, choices: mode === 'traits only' ? [] : [{ kind: 'skill', key: 'training', label: 'Training', count: 1, values: [
       { value: 'skill:stealth', label: 'Stealth', category: 'skill' }, { value: 'skill:arcana', label: 'Arcana', category: 'skill' },
     ] }] });
@@ -68,10 +69,14 @@ describe('accepted defenses and senses (03)', () => {
     const marks = (sheet: PcSheet) => sheet.build.background?.applied?.filter(mark => mark.startsWith('trait.'));
     expect(marks(held)).toHaveLength(2);
     expect(held.build.skills.stealth?.rank ?? 'none').toBe(selections.length ? 'proficient' : 'none');
-    const plan = resolveChangePlan(held, { kind: 'background', to: pcBuildOrigin(scout) }, catalog);
+    // Its answers go only where a custom part is given up with it (C15-2 c).
+    const custom = { ...held, build: { ...held.build, background: { ...held.build.background!, custom: { tools: ['Drum'] } } } };
+    await save({ expectedRevision: held.revisions.build, build: custom.build }, owner.token).expect(200);
+    const customized = await read();
+    const plan = resolveChangePlan(customized, { kind: 'background', to: pcBuildOrigin(scout) }, catalog);
     const { keys } = take(scout, plan.build);
-    expect(keys).toEqual([`${scout.id}:sense:darkvision.60`, `${scout.id}:defense:resistances.fire.1`]);
-    const saved = (await save({ expectedRevision: held.revisions.build, build: plan.build, entity: plan.entity,
+    expect(keys).toEqual(expect.arrayContaining([`${scout.id}:sense:darkvision.60`, `${scout.id}:defense:resistances.fire.1`]));
+    const saved = (await save({ expectedRevision: customized.revisions.build, build: plan.build, entity: plan.entity,
       acquire: [{ optionId: scout.id, keys }] }, owner.token).expect(200)).body as PcSheet;
     for (const sheet of [saved, await read()]) {
       expect(marks(sheet)).toEqual(marks(held));
@@ -1196,6 +1201,65 @@ describe('initiative and movement from accepted owners through the real save (08
     const removed = (await made.save({ expectedRevision: typed.revisions.build, build: { ...typed.build, features: [] } }, made.owner.token).expect(200)).body as PcSheet;
     expect(removed.calculated.initiative.total).toBe(2);
     expect((await made.read(made.gm.token)).calculated.initiative.total).toBe(2);
+  });
+
+  test('a climb speed typed at the record\'s value stays when its feature goes, one the feature gave goes with its last owner (C15-2 h)', async () => {
+    const made = await setup();
+    const [climber, spider] = await Promise.all((['species', 'background'] as const).map(async kind =>
+      made.detail((await made.create({ kind, name: `Climber ${kind}`, description: 'Climbs.', metadata: { speeds: { climb: 30 } } })).id)));
+    const options = new Map([climber, spider].map(option => [option.id, option]));
+    const add = async (option: PcCatalogOptionDetail) => {
+      const sheet = await made.read();
+      const build = { ...sheet.build, [option.kind]: pcBuildOrigin(option) };
+      await made.save({ expectedRevision: sheet.revisions.build, build, acquire: [take(option, sheet, build)] }).expect(200);
+    };
+    const drop = async (option: PcCatalogOptionDetail) => {
+      const sheet = await made.read();
+      const plan = resolveChangePlan(sheet, { kind: option.kind as 'species' | 'background' }, options);
+      await made.save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity }).expect(200);
+      const after = await made.read();
+      expect(after.entity.speeds).toEqual(plan.entity.speeds);
+      return after.entity.speeds;
+    };
+    await add(climber);
+    expect((await made.read()).entity.speeds).toEqual({ walk: 30, climb: 30 });
+    await add(spider);
+    expect(await drop(climber)).toEqual({ walk: 30, climb: 30 });
+    expect(await drop(spider)).toEqual({ walk: 30 });
+
+    const typed = await made.read();
+    await made.save({ expectedRevision: typed.revisions.build, build: typed.build, entity: { speeds: { walk: 30, climb: 30 } } }).expect(200);
+    await add(climber);
+    await add(spider);
+    expect(await drop(climber)).toEqual({ walk: 30, climb: 30 });
+    expect(await drop(spider)).toEqual({ walk: 30, climb: 30 });
+  });
+
+  test('the stat block shows the sheet\'s Initiative where Dexterity alone says less, and a creature made of the character does not (C14-1-R4)', async () => {
+    const made = await setup();
+    const path = `/api/dnd5e/entities/${made.id}`;
+    const line = async () => ((await asToken(made.http.get(`${path}?campaignId=${made.campaign.id}`), made.gm.token).expect(200)).body as { entity: DnD5eEntityDetails }).entity.printedDetails;
+    const put = (data: object) => asToken(made.http.put(`${path}?campaignId=${made.campaign.id}`), made.gm.token).send({ data }).expect(200);
+    expect(await line()).toBeUndefined();
+    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { initiative: 'proficiency' } })).id);
+    const first = await made.read();
+    const plain = (await made.save({ expectedRevision: first.revisions.build, build: first.build }).expect(200)).body as PcSheet;
+    expect(await line()).toBeUndefined();
+    const taken = (await made.save({ expectedRevision: plain.revisions.build, build: plain.build, acquire: [take(alert, plain)] }).expect(200)).body as PcSheet;
+    expect([await line(), taken.calculated.initiative.total]).toEqual([{ initiative: '+4' }, 4]);
+    // Nothing changed, nothing written.
+    const again = (await made.save({ expectedRevision: taken.revisions.build, build: taken.build }).expect(200)).body as PcSheet;
+    expect(again.revisions).toEqual(taken.revisions);
+    const typed = (await made.save({ expectedRevision: again.revisions.build, build: { ...again.build, initiative: { ...again.build.initiative, adjustment: 1 } } }).expect(200)).body as PcSheet;
+    expect([await line(), typed.calculated.initiative.total]).toEqual([{ initiative: '+5' }, 5]);
+    // The Compendium editor's save writes it too.
+    await put({ abilityScores: { ...typed.entity.abilityScores, dex: 18 } });
+    expect(await line()).toEqual({ initiative: '+7' });
+    await put({ role: 'npc', printedDetails: { initiative: '+7' } });
+    expect(await line()).toBeUndefined();
+    // The save that makes it a character again writes the sheet's line, from the scores it saves.
+    await put({ role: 'pc', abilityScores: { ...typed.entity.abilityScores, dex: 14 } });
+    expect(await line()).toEqual({ initiative: '+5' });
   });
 
   test('08-R5: taking only a new walk on a held species keeps its accepted flight; the explicit refresh then reconciles revision and marks', async () => {

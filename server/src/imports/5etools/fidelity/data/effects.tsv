@@ -1146,6 +1146,12 @@ S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	d25190	own
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	dc36bb	own
 @named:baleful talon|bmt
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	dd7b3d	own
+@named:barrier tattoo (large)|tce
+S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"when":"noArmor"}	#entries	1	4df1ae	own
+@named:barrier tattoo (medium)|tce
+S	{"kind":"armorClass","mode":"base","value":15,"dexCap":2,"when":"noArmor"}	#entries	1	e0aec7	own
+@named:barrier tattoo (small)|tce
+S	{"kind":"armorClass","mode":"base","value":12,"when":"noArmor"}	#entries	1	0160ac	own
 @named:battering shield|egw
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	89500e	own
 S	{"kind":"armorClass","mode":"bonus","value":2,"requires":"equipped"}	#baseAc	1	89500e	own
@@ -1280,6 +1286,10 @@ B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	fb8da3	own	["cold"
 B	{"kind":"spell","name":"heroism","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	4d9457	own	{"charges":{"1":["heroism"] | worn, 1 charge DC13	attuned counts as worn or held
 @named:bracelet of rock magic|tftyp
 B	{"kind":"defense","mode":"conditionImmune","value":"petrified"}	#conditionImmune	1	b71b39	own	Petrification immunity while worn and attuned	attuned counts as worn or held
+@named:bracers of asmodeus|coa
+B	{"kind":"armorClass","mode":"bonus","value":2,"when":"noArmorOrShield"}	#bonusAc	1	ce1b85	own	+2 | +2 while worn, without armor or shield	attuned counts as worn or held
+@named:bracers of defense|xdmg
+B	{"kind":"armorClass","mode":"bonus","value":2,"when":"noArmorOrShield"}	#bonusAc	1	2ad399	own	+2 | +2 while worn, without armor or shield	attuned counts as worn or held
 @named:brass dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	ac75d0	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	ac75d0	own
@@ -1948,6 +1958,8 @@ S	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	bbabbd	own
 B	{"kind":"abilityScore","ability":"str","mode":"set","value":18}	#ability	1	f3219c	own	{"static":{"str":18 | Str set 18 worn	attuned counts as worn or held
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	#baseAc	1	f3219c	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	f3219c	own
+@named:pride silk outfit|egw
+S	{"kind":"armorClass","mode":"base","value":11,"when":"noArmor"}	#entries	1	1745b9	own
 @named:psionic rod of the honed mind|au
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
@@ -2086,6 +2098,7 @@ B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	8bdcf9	own	["cold"
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	0c3a73	own	+1 | worn	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	0c3a73	own	+1 | worn	attuned counts as worn or held
 @named:robe of the archmagi|xdmg
+B	{"kind":"armorClass","mode":"base","value":15,"when":"noArmor"}	#entries	1	1c72c6	own	15 + Dex while worn, without armor	attuned counts as worn or held
 B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	1c72c6	own	+2 | +2	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	1c72c6	own	+2 | +2	attuned counts as worn or held
 @named:rod of alertness|xdmg
@@ -2175,6 +2188,8 @@ B	{"kind":"spell","name":"spare the dying","cost":{"kind":"atWill"}}	#attachedSp
 S	{"kind":"armorClass","mode":"bonus","value":2,"requires":"equipped"}	#baseAc	1	8b5578	own
 B	{"kind":"defense","mode":"resist","value":"psychic"}	#resist	1	8b5578	own	["psychic","thunder"] | psychic+thunder ONLY while wielding shie	attuned counts as worn or held
 B	{"kind":"defense","mode":"resist","value":"thunder"}	#resist	1	8b5578	own	["psychic","thunder"] | psychic+thunder ONLY while wielding shie	attuned counts as worn or held
+@named:scarab of protection|xdmg
+S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	18695d	own
 @named:scimitar of speed|xdmg
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	bee306	own
 @named:scorpion armor|toa

@@ -208,3 +208,12 @@ test("a creature that returns after a Compendium edit nobody was told about is r
   await waitFor(() => expect(result.current.encounter?.entities.map(row => row.name)).toEqual(["Wraith", "Tame Mimic", "Tame Mimic"]));
   expect(reads()).toBeGreaterThan(before);
 });
+
+test("a board that hides a creature counts at once, before the details of another on it are in", async () => {
+  const { result, queryClient } = await heldBoard();
+  const before = result.current.losses;
+  act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(12), { encounterState: state(3, { version: 3,
+    entityStates: [entity({ instanceId: 0, templateId: 7, hidden: true }), entity({ instanceId: 1, templateId: 9 })] }) }); });
+  await waitFor(() => expect(result.current.encounter).toBeNull());
+  expect(result.current.losses).toBeGreaterThan(before);
+});

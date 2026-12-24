@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
+import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { pinnedData, pinnedWorld, picks } from '../../support/pinnedPcCatalog.js';
 
@@ -80,6 +81,24 @@ describe.skipIf(!existsSync(pinnedData))('Genie Magic lists its spells', () => {
     const { after } = await made.unchanged();
     expect(made.names(after)).not.toContain('Sleep');
     expect(made.names(after)).toHaveLength(16);
+  });
+
+  test('hidden after it was taken, the player\'s sheet still offers the use the server accepts, and names nothing hidden (C6c-8-R3)', async () => {
+    const made = await world();
+    const taken = await made.take();
+    const { id } = await made.option();
+    await made.hide(id);
+    const seen = await made.read(made.owner.token);
+    expect(JSON.stringify(seen)).not.toContain(`"catalogId":${id}`);
+    const paid = (sheet: PcSheet) => { const { freeUsePoolId, castLevel, withSlot, prepared } = made.spell(sheet, 'Grease'); return { freeUsePoolId, castLevel, withSlot, prepared }; };
+    expect(paid(seen)).toEqual(paid(taken));
+    // What the client works out itself from the sheet it was given.
+    expect(calculatePcSheet(seen.entity, seen.build, seen.play, seen.inventory.items).spells).toEqual(seen.calculated.spells);
+    // Sent back unchanged, the stored owner keeps its own marks.
+    const stored = await made.stored();
+    await made.save({ expectedRevision: seen.revisions.build, build: seen.build }, made.owner.token).expect(200);
+    expect((await made.stored())!.build).toEqual(stored!.build);
+    expect((await made.cast('Grease')).status).toBe(200);
   });
 
   test('the feat\'s copy has no Ritual casting, a Wizard\'s own copy keeps it', async () => {

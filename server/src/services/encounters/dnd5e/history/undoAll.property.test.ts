@@ -3,10 +3,9 @@ import { describe, expect, test, vi } from "vitest";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
-import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { combatProfile } from "../../../../../tests/fixtures/encounters.js";
-import { BOARDS, gm, halves, newTally, play, reachFailures, RUN_ID } from "../propertyHarness.testSupport.js";
+import { BOARDS, gm, halves, newTally, play, reachFailures, RUN_ID, withoutWatermarks } from "../propertyHarness.testSupport.js";
 import { STEP_KINDS } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -14,17 +13,6 @@ import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdr
 
 // Old combat holds returns to reserve that a new request may no longer make.
 recordOlderWithdrawals();
-
-/** Allocation counters only grow, so undo is expected to leave them ahead of the start. */
-function withoutWatermarks(state: DnD5eEncounterState) {
-  const { version, nextInstanceId, turnGeneration, roster, effects, ...rest } = structuredClone(state);
-  void version; void nextInstanceId; void turnGeneration;
-  const { nextGroupId, lastCopyNumber, ...board } = roster ?? {} as NonNullable<typeof roster>;
-  void nextGroupId; void lastCopyNumber;
-  const { nextId, ...slice } = effects ?? {} as NonNullable<typeof effects>;
-  void nextId;
-  return { ...rest, roster: board, effects: slice };
-}
 
 vi.mock("src/api/campaigns/campaignModel.js", async original => ({
   ...await original<object>(), getEncounterPartyIds: async () => [],

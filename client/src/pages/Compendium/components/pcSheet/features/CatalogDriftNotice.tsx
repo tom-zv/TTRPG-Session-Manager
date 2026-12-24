@@ -5,7 +5,9 @@ import { parsePcOriginRef, pcBuildOrigins, pcFamilyPickIds } from "shared/domain
 import { pcHeldFeatSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { PC_SPELL_USE_MARK } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
-import { PC_REPLACED_FIELD, pcLineageChain, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { PC_REPLACED_FIELD, pcLineageChain, pcSelectedLineages, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { pcCounterName, pcLostBenefits, pcLostCounters } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
+import { pcObsoleteGrantMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
@@ -133,6 +135,17 @@ function ownerAttacks(attacks: readonly PcCalculatedAttack[]): Map<string, strin
   return lines;
 }
 
+/**
+ * What the server took besides what the review showed (`expected`, the sheet as the review worked it out) and what its reply
+ * names. A dropped answer names its picks ("… was removed: Dwarvish, Elvish."), so the training of one is not said twice.
+ */
+function goneUnsaid(before: PcSheet, expected: PcBuild, after: PcSheet, messages: readonly string[]): string[] {
+  const plain = (name: string) => name.replace(/ (?:language|expertise|proficiency(?: and expertise)?|[+−-]\d+)$/, "").trim().toLowerCase();
+  const shown = new Set(pcLostBenefits(before, { build: expected, entity: before.entity }));
+  const said = new Set(messages.flatMap(message => [message, ...message.replace(/\.$/, "").split(": ").at(-1)!.split(", ")]).map(plain));
+  return pcLostBenefits(before, after).filter(name => !shown.has(name) && !said.has(plain(name)));
+}
+
 function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Difference[] {
   const before = sheet.build;
   const changes: Difference[] = [];
@@ -162,16 +175,18 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
     const now = text(after);
     if (was.join("\n") !== now.join("\n")) changes.push({ label: "Rules text", before: was, after: now });
   }
+  // A free cast's counter is labelled with its option, which can have several: the spell says which one (C14-2-R9).
+  const counter = (pool: PcBuild["pools"][number]) => pcCounterName(after, pool);
   // The counters whose stored uses or recovery the update changes. What a rule changes on the others is named below.
   const named = { uses: new Set<string>(), recovery: new Set<string>() };
   for (const pool of after.pools) {
     const was = before.pools.find(entry => entry.id === pool.id);
     if (!was || was === pool) continue;
     const limit = (entry: typeof pool) => entry.scaling ? scalingText(entry.scaling, after.classes) : `${entry.capacity}`;
-    add(`${pool.label} uses`, limit(was), limit(pool));
+    add(`${counter(pool)} uses`, limit(was), limit(pool));
     if (limit(was) !== limit(pool)) named.uses.add(pool.id);
     if (JSON.stringify(was.recovery) !== JSON.stringify(pool.recovery)) {
-      changes.push({ label: `${pool.label} recovery`, before: "yours", after: "the Compendium's" });
+      changes.push({ label: `${counter(pool)} recovery`, before: "yours", after: "the Compendium's" });
       named.recovery.add(pool.id);
     }
   }
@@ -182,6 +197,9 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   for (const feature of before.features) {
     if (!after.features.some(entry => entry.id === feature.id)) add(feature.name, "On the sheet", "Removed");
   }
+  const spells = new Set(after.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+  for (const spell of before.spellSources.flatMap(source => source.spells)) if (!spells.has(spell.id)) add(spell.name, "On the sheet", "Removed");
+  for (const { name } of pcLostCounters(before, after)) add(name, "On the sheet", "Removed");
   // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7; attacks per action;
   // bonuses to saves and skills).
   const effects = (build: PcBuild) => {
@@ -203,7 +221,9 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   };
   const [was, now] = [effects(before), effects(after)];
   // A pool rule leaves the stored counter alone, so what it changes shows only in the calculated one.
-  for (const { id: poolId, label } of after.pools) {
+  for (const pool of after.pools) {
+    const { id: poolId } = pool;
+    const label = counter(pool);
     const [held, next] = [was.pools.get(poolId), now.pools.get(poolId)];
     if (!held || !next || !before.pools.some(pool => pool.id === poolId)) continue;
     if (!named.uses.has(poolId)) add(`${label} uses`, `${held.capacity}`, `${next.capacity}`);
@@ -228,17 +248,25 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
 /**
  * Whether an update of the species or a lineage takes species benefits its lineage replaces and has not taken yet: the
  * server's own test on the same details. What goes depends on the other owners' claims, so only the server names it.
+ * `unknown` when a detail cannot be read, or an answered lineage has no link here (one hidden from the player): the
+ * server may take something or nothing (C13-R5).
  */
-function useLineageTakes(catalog: PcCatalogAdapter, build: PcBuild, option: PcCatalogOptionDetail | undefined): { takes: boolean; loading: boolean } {
+function useLineageTakes(catalog: PcCatalogAdapter, build: PcBuild, option: PcCatalogOptionDetail | undefined): { takes: boolean; unknown: boolean; loading: boolean } {
   const speciesId = option?.kind === "species" || option?.kind === "lineage" ? build.species?.catalogId : undefined;
   const read = catalog.useDetails(speciesId === undefined ? [] : [speciesId]);
   const species = speciesId === undefined ? undefined : read.options.get(speciesId);
   const ids = species ? pcSpeciesLineageIds(species, build) : [];
   const lineages = catalog.useDetails(ids);
   const chain = species && pcLineageChain(species, ids, lineages.options);
+  const key = species?.choices.find(choice => choice.kind === "lineage")?.key;
+  const last = species && key !== undefined ? pcSelectedLineages(build, species.id, key).at(-1) : undefined;
+  const unlinked = (last ? last.feature?.choices : build.species?.choices)
+    ?.some(answer => answer.key === key && answer.selections[0] && answer.selections[0].catalogId === undefined) ?? false;
+  const unknown = speciesId !== undefined && (!chain?.known || unlinked);
   const taken = new Set((build.species?.applied ?? []).flatMap(mark => replacedMark(mark)?.id ?? []));
   return {
-    takes: !!chain?.known && chain.details.some(lineage => lineage.metadata.replacesParentGrants?.some(id => !taken.has(id))),
+    unknown,
+    takes: !unknown && !!chain && chain.details.some(lineage => lineage.metadata.replacesParentGrants?.some(id => !taken.has(id))),
     loading: read.loading || lineages.loading,
   };
 }
@@ -275,7 +303,13 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
   /** After the update: the answers it dropped, what the lineage took from the species, and lost rules whose keeping was refused, with the build they came from. */
-  const [done, setDone] = useState<{ name: string; dropped: string[]; taken: string[]; unkept: LostRule[]; before: PcBuild }>();
+  const [answered, setDone] = useState<{ name: string; dropped: string[]; taken: string[]; gone?: string[]; unkept: LostRule[]; before: PcBuild }>();
+  /** An update sent without an answer: the sheet as it was, to list what went if the next read shows it saved (C13-R6). */
+  const [unanswered, setUnanswered] = useState<{ sheet: PcSheet; name: string; unkept: LostRule[] }>();
+  const landed = unanswered && sheet.revisions.build > unanswered.sheet.revisions.build && !driftedOrigins(sheet).some(entry => entry.ref === drift.ref);
+  const done = answered ?? (landed ? {
+    name: unanswered.name, dropped: [], taken: [], gone: pcLostBenefits(unanswered.sheet, sheet), unkept: unanswered.unkept, before: unanswered.sheet.build,
+  } : undefined);
 
   const keepNow = async (rules: LostRule[], before: PcBuild, expected: number, build: PcBuild) => {
     const saved = await command.submit(() => adapter.saveBuild({ expectedRevision: expected, build: keepRules(build, rules, before) }), {
@@ -299,6 +333,12 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
             <>
               <p>The lineage replaced these benefits of the species:</p>
               <ul>{done.taken.map((message, index) => <li key={index}>{message}</li>)}</ul>
+            </>
+          )}
+          {!!done.gone?.length && (
+            <>
+              <p>{sheet.entity.name} no longer has:</p>
+              <ul>{done.gone.map(name => <li key={name}>{name}</li>)}</ul>
             </>
           )}
           {done.unkept.length > 0 && <p>{done.unkept.map(rule => rule.label).join(", ")} could not be kept.</p>}
@@ -327,7 +367,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
       </div>
     );
   }
-  const updated = refreshPcOrigin(sheet.build, drift.ref, option);
+  const updated = refreshPcOrigin(sheet.build, drift.ref, option, undefined, slotFeats.options);
   // An origin held from before its text was kept gets it with the update.
   const refreshed = updated && (drift.ref === "species" || drift.ref === "background")
     ? pcSettledOriginTexts(sheet.build, updated, new Map([[option.id, option]]), { newId: () => "preview-feature-text" as PcFeatureId, updated: drift.ref })
@@ -339,6 +379,8 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   // Picks the update turns into outright grants: the feature stays, the answer goes (the server reports the same).
   const regranted = pcPicksNowGranted(sheet.build, drift.ref, option);
   const lost = lostRules(sheet.entity, sheet.build, refreshed);
+  // Training the option gave and no longer has. Whether another owner still gives it only the server knows.
+  const untaught = pcObsoleteGrantMarks(pcBuildOrigins(sheet.build).find(entry => entry.ref === drift.ref)?.origin, option).length > 0;
   const plan = resolveAcquirePlan(option, {
     build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
     ...(kind === "class" || kind === "subclass" ? { classId: localId as PcClassId } : {}),
@@ -365,13 +407,15 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
       { kind: "refreshOrigin", originRef: drift.ref, ...(keys.length > 0 ? { keys } : {}), expected: { build: sheet.revisions.build } },
       { describe: () => `${option.name} updated from the Compendium.` },
     );
+    setUnanswered(outcome?.kind === "failed" ? { sheet, name: option.name, unkept: kept } : undefined);
     if (outcome?.kind !== "ok") return;
     // Rules the player keeps are saved only once the update is in: a refused update keeps nothing.
     const unkept = kept.length > 0 && !await keepNow(kept, before, outcome.sheet.revisions.build, outcome.sheet.build) ? kept : [];
     const issues = outcome.sheet.refreshIssues ?? [];
     const taken = issues.filter(issue => issue.field === PC_REPLACED_FIELD).map(issue => issue.message);
     const dropped = issues.filter(issue => issue.field !== PC_REPLACED_FIELD).map(issue => issue.message);
-    if (issues.length > 0 || unkept.length > 0) setDone({ name: option.name, dropped, taken, unkept, before });
+    const gone = goneUnsaid(sheet, refreshed, outcome.sheet, issues.map(issue => issue.message));
+    if (issues.length > 0 || gone.length > 0 || unkept.length > 0) setDone({ name: option.name, dropped, taken, gone, unkept, before });
     else onClose();
   };
 
@@ -391,8 +435,10 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
             </li>
           ))}
         </ul>
-      ) : !lineage.takes && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
+      ) : !lineage.takes && !lineage.unknown && !untaught && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
       {lineage.takes && <p>The lineage replaces benefits of the species. Update takes those the character still has and lists them.</p>}
+      {lineage.unknown && <p>A lineage can replace benefits of the species. If this update takes any, it lists them.</p>}
+      {untaught && <p>The Compendium no longer gives some of this training. Update takes what nothing else gives, and lists it.</p>}
       <p className={styles.muted}>Your own text and the answers that still fit are kept.</p>
       {regranted.length > 0 && (
         <ul className={styles.changes} aria-label="Answers that reopen">

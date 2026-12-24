@@ -350,6 +350,39 @@
   cursor: default;
 }
 
+/* Another copy of a repeatable option, and the line that takes one more, under the option's own row. */
+.rowCopy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h);
+  padding-left: var(--control-h);
+}
+
+.copyRemove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h);
+  min-height: var(--control-h);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.another {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--control-h);
+  padding-left: var(--control-h);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
 /* The row's main press reads it: the whole line opens it in place. */
 .rowMain {
   display: flex;
@@ -421,11 +454,20 @@ button.rowMain {
   .chosenChip,
   .segment,
   .rowMain,
-  .rowCheck {
+  .rowCheck,
+  .rowCopy,
+  .copyRemove,
+  .another {
     min-height: var(--control-h-lg);
   }
 
-  .rowCheck {
+  .rowCheck,
+  .copyRemove {
     min-width: var(--control-h-lg);
+  }
+
+  .rowCopy,
+  .another {
+    padding-left: var(--control-h-lg);
   }
 }

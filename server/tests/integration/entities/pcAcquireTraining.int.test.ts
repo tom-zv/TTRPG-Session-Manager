@@ -419,10 +419,11 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
     expect(resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
       selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines.some(line => line.label === 'Flute')).toBe(false);
 
-    // Taking the same background anew through the change plan releases its Lute; declining it this time leaves it out.
-    const retake = resolveChangePlan(reloaded, { kind: 'background', to: { name: minstrel.name, catalogId: minstrel.id } }, new Map([[minstrel.id, minstrel]]));
-    expect(retake.build.training.tools).toEqual([]);
-    await save({ expectedRevision: reloaded.revisions.build, build: retake.build, entity: retake.entity, acquire: [{ optionId: minstrel.id, keys: [] }] }, owner.token).expect(200);
+    // Choosing it again keeps its Lute (C15-2 c). A request that gives the Lute up too takes it anew; declining it leaves it out.
+    const again = resolveChangePlan(reloaded, { kind: 'background', to: { name: minstrel.name, catalogId: minstrel.id } }, new Map([[minstrel.id, minstrel]]));
+    expect([again.build, again.removes]).toEqual([reloaded.build, []]);
+    const retake = { ...reloaded.build, background: { ...reloaded.build.background!, applied: [] }, training: { ...reloaded.build.training, tools: [] } };
+    await save({ expectedRevision: reloaded.revisions.build, build: retake, entity: { abilityScores: reloaded.entity.abilityScores }, acquire: [{ optionId: minstrel.id, keys: [] }] }, owner.token).expect(200);
     const after = await read();
     expect(after.build.training.tools).toEqual([]);
     expect((await stored())?.build.background?.applied).toEqual(['prior.training:tool.lute']);
@@ -460,9 +461,9 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
       acquire: [{ optionId: athlete.id, keys: [`${athlete.id}:abilityIncrease:fixed.str`] }] }, owner.token).expect(200)).body as PcSheet;
     expect(taken.entity.abilityScores.str).toBe(first.entity.abilityScores.str + 2);
     expect((await stored())?.build.background?.applied).toEqual(['fixed.str']);
-    const retake = resolveChangePlan(taken, { kind: 'background', to: { name: athlete.name, catalogId: athlete.id } }, new Map([[athlete.id, athlete]]));
-    expect(retake.entity.abilityScores.str).toBe(first.entity.abilityScores.str);
-    await save({ expectedRevision: taken.revisions.build, build: retake.build, entity: retake.entity, acquire: [{ optionId: athlete.id, keys: [] }] }, owner.token).expect(200);
+    // The screens keep the increase when the background is chosen again (C15-2 c). This request gives it up.
+    const retake = { ...taken.build, background: { ...taken.build.background!, applied: [] } };
+    await save({ expectedRevision: taken.revisions.build, build: retake, entity: { abilityScores: first.entity.abilityScores }, acquire: [{ optionId: athlete.id, keys: [] }] }, owner.token).expect(200);
     expect((await read()).entity.abilityScores.str).toBe(first.entity.abilityScores.str);
     expect((await stored())?.build.background?.applied ?? []).toEqual([]);
   });
@@ -1438,6 +1439,38 @@ describe('a substitute added to a row a character already took (C14-3-R1)', () =
       const left = (await save({ expectedRevision: updated.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: soldier.id, keys: [] }] }, owner.token).expect(200)).body as PcSheet;
       expect(left.build.training.languages).toEqual(['Dwarvish']);
     });
+});
+
+describe('a pick of a value the character knew counts as a source (C14-3-R14)', () => {
+  test('Update asks the substitute, and the language stays when the updated owner goes', async () => {
+    const { id, save, read, create, detail, edit, command, owner } = await setup();
+    const giant = { kind: 'language' as const, value: 'giant', label: 'Giant' };
+    const value = (key: string, label: string): PcCatalogValue => ({ value: `language:${key}`, label, category: 'language' });
+    const human = await detail((await create({ kind: 'species', name: 'Human', description: 'Versatile.',
+      choices: [{ kind: 'proficiency', key: 'tongue', label: 'A language', count: 1, values: [value('giant', 'Giant'), value('orc', 'Orc')] }] })).id);
+    const kin = await detail((await create({ kind: 'background', name: 'Giant Kin', description: 'Of the hills.', metadata: { proficiencies: [giant] } })).id);
+    const first = await read();
+    let sheet = (await save({ expectedRevision: 0, build: { ...first.build, training: { ...first.build.training, languages: ['Giant'] } } }, owner.token).expect(200)).body as PcSheet;
+    const selections = [{ key: 'tongue', selections: [{ key: 'language:giant', label: 'Giant' }] }];
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, species: pcBuildOrigin(human) }, acquire: [{ optionId: human.id, selections, keys: [] }] }, owner.token).expect(200);
+    sheet = await read();
+    expect(sheet.build.species).toMatchObject({ choices: selections, applied: ['prior.training:choice.tongue.language:giant'] });
+    // Taken before the marks existed.
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: pcBuildOrigin(kin) } }, owner.token).expect(200);
+    sheet = await read();
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?',
+      [JSON.stringify({ ...sheet.build, background: { ...sheet.build.background!, applied: undefined } }), id]);
+
+    await edit(kin.id, { metadata: { proficiencies: [{ ...giant, grantId: 'kin-giant' }] }, choices: [{ kind: 'proficiency', key: 'instead', label: 'A language instead', count: 1,
+      substituteFor: 'kin-giant', values: [{ ...value('orc', 'Orc'), eligibility: 'untrained' }] }] });
+    await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: sheet.revisions.build } }).expect(200);
+    sheet = await read();
+    const current = await detail(kin.id);
+    expect(pcOpenSubstitutes(current, { build: sheet.build, characterLevel: 1 })).toEqual(['instead']);
+    const plan = resolveChangePlan(sheet, { kind: 'background' }, new Map([human, current].map(option => [option.id, option])));
+    await save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity }, owner.token).expect(200);
+    expect((await read()).build.training.languages).toEqual(['Giant']);
+  });
 });
 
 describe('a substitute added to fixed 2014 grants, for a character saved before the import (C14-6)', () => {

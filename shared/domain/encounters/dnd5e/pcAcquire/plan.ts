@@ -1,8 +1,9 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeature, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
+import { pcMayRepeat } from "../pcRepeats.js";
 import { pcWalkingMark } from "../pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, type PcTrainingCategory,
@@ -10,9 +11,9 @@ import {
 } from "../pcTraining.js";
 import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
-  pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
+  pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickDetail, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
+import { PC_AWARD_MARK, pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers, pcUpgradeAnswers, type PcUpgradeAnswer } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered, pcSlotFeatSpells } from "./casting.js";
 import { pcReplacesClassFeature } from "./classReplacements.js";
@@ -23,7 +24,7 @@ import {
 } from "./branches.js";
 import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
-import { pcAbilityAward } from "./scores.js";
+import { pcAbilityAward, pcFittingPoints, pcWastingPlacements } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
@@ -97,6 +98,9 @@ export function pcTrainingClaims(
   return { identities, certain, incomplete, upgraded: pcUpgradeAnswers(build, options) };
 }
 
+/** The source that gave a held copy: the owner of the choice it answers, or the one whose printed grant it is. */
+const copyOwner = ({ from, source }: PcFeature) => from?.ref ?? source.applied?.find(mark => mark.startsWith(PC_AWARD_MARK))?.slice(PC_AWARD_MARK.length);
+
 /**
  * What an option adds to a build, in the order it is applied. A line the build already satisfies is
  * marked `alreadyPresent`, so levelling up is the same call with the next class level.
@@ -130,20 +134,33 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const grantClass = isPcOriginKind(option.kind) ? entry?.id : held?.classId;
   const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
+  // A repeatable feat a species or background prints is its own copy, as a feat picked for one is: the Human's Magic
+  // Initiate does not stand in for the Acolyte's. A copy without a known source counts for either. Any other feat is held
+  // once, so the Human's Tough is the Farmer's too.
+  const ownFeats = option.kind === "species" || option.kind === "background";
+  const countOf = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean }) => ownFeats && target.kind === "feat" && pcMayRepeat(target)
+    ? build.features.filter(feature => feature.source.catalogId === target.id && (copyOwner(feature) ?? owner) === owner).length
+    : heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass));
+  /** The other origin's printed copy of a feat that cannot repeat: it stands in for this one's pick of it. */
+  const printedByOther = (target: { id: number; kind: PcCatalogKind; once?: boolean }) => ownFeats && target.kind === "feat" && target.once === true
+    && build.features.some(feature => {
+      const giver = feature.source.catalogId === target.id && !feature.from ? copyOwner(feature) : undefined;
+      return giver !== undefined && giver !== owner && (giver === "species" || giver === "background");
+    });
   const seen = new Map<number, number>();
   const pairTargets = new Set<number>();
-  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, choice?: string) => {
+  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean; once?: boolean }, level: number | undefined, choice?: string, copy = 1) => {
     // A pick is released by its owner and choice. Another answer's copy cannot satisfy it.
     let detail: string;
     let present: boolean;
     if (choice !== undefined) {
-      detail = `choice.${choice}.${target.id}`;
-      present = build.features.some(feature => feature.source.catalogId === target.id
-        && feature.from?.choice === choice && feature.from.ref === owner);
+      detail = pcPickDetail(choice, target.id, copy);
+      present = build.features.filter(feature => feature.source.catalogId === target.id
+        && feature.from?.choice === choice && feature.from.ref === owner).length >= copy || printedByOther(target);
       // A printed feature or its replacement, or an armor model: a copy held from before it was a choice counts, so
       // none is added twice. So does the other pair's copy of an improvement both share.
       const definition = option.choices.find(entry => entry.key === choice);
-      if (!present && definition && pcAdoptsHeld(option, definition)) {
+      if (!present && copy === 1 && definition && pcAdoptsHeld(option, definition)) {
         present = pairTargets.has(target.id) || !!pcHeldCopy(build.features, target.id, pcGrantClassId(option.kind, target.kind, grantClass))
           || (isPcPrintedPairChoice(option, definition) && build.features.some(feature => feature.source.catalogId === target.id && feature.from?.ref === owner));
         pairTargets.add(target.id);
@@ -152,7 +169,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       const nth = (seen.get(target.id) ?? 0) + 1;
       seen.set(target.id, nth);
       detail = nth > 1 ? `${target.id}.${nth}` : String(target.id);
-      present = heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass)) >= nth;
+      present = countOf(target) >= nth;
     }
     add("feature", detail, target.name, {
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
@@ -160,9 +177,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   };
   /** A feature's pick of another one the choice lists and shows, or takes by family. Its level is the choice's, else the parent's own. */
-  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean }) => {
+  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean }, copy?: number) => {
     if (target.hidden || target.id === option.id || !pcPickIsFeature(option.kind, target.kind)) return;
-    addFeature(target, choice.level ?? held?.level ?? option.level, choice.key);
+    addFeature(target, choice.level ?? held?.level ?? option.level, choice.key, copy);
   };
   if (!isPcOriginKind(option.kind)) {
     add("feature", String(option.id), option.name, {
@@ -293,7 +310,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     }
   }
 
-  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number, capped = false) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
+  const increaseLabel = (ability: PcAbility, amount: number, mark: string) => amount === 0 && entity && !applied.includes(mark)
+    ? `${ability.toUpperCase()} stays at ${entity.abilityScores[ability]}` : `${ability.toUpperCase()} ${signed(amount)}`;
+  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number, capped = false) => add("abilityIncrease", mark, increaseLabel(ability, amount, mark), {
     apply: { kind: "abilityIncrease", ability, amount, mark, ...(capped ? { capped } : {}) }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
   const ignored = context.answered ? undefined : pcIgnoredIncreases(option, build, context.options, applied);
@@ -304,10 +323,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const mark = `fixed.${ability}`;
     if (ignored?.fixed(mark)) continue;
     // A held increase is the points it gave. One not held yet gives what fits under its maximum, and is left out at it.
-    const amount = applied.includes(mark) ? pcCappedPoints(applied, ability) ?? printed
+    const amount = applied.includes(mark) ? pcCappedPoints(applied, mark) ?? printed
       : context.answered || !entity ? printed
         : fixed.reduce((sum, increase) => sum + (increase.ceiling
-          ? Math.min(increase.amount, Math.max(0, increase.ceiling - entity.abilityScores[ability] - sum)) : increase.amount), 0);
+          ? pcFittingPoints(entity.abilityScores[ability] + sum, increase.amount, increase.ceiling) : increase.amount), 0);
     if (printed === 0 || amount === 0) continue;
     addIncrease(ability, amount, mark, undefined, amount !== printed);
   }
@@ -533,7 +552,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           distribution.length === picks.length && distribution.every((weight, i) => weight === picks[i].weight && (context.answered || weight === answer?.distribution?.[i]))
           && (context.answered || answer?.distribution?.length === distribution.length)) : undefined;
         const linked = choice.kind === "ability" && choice.linkedSave;
-        const amount = (i: number) => weights?.[i] ?? ("amount" in choice ? choice.amount : undefined) ?? 1;
+        const printed = (i: number) => weights?.[i] ?? ("amount" in choice ? choice.amount : undefined) ?? 1;
+        // With no placement that fits, the maximum wastes a point of the ones that waste the fewest. It forbids nothing.
+        const wasting = weights && entity && choice.kind === "weightedAbility" && pcWastingPlacements(choice, weights, entity.abilityScores)
+          .some(placed => placed.every((ability, i) => ability === abilities[i]));
+        const amount = (i: number, mark: string) => applied.includes(mark) ? pcCappedPoints(applied, mark) ?? printed(i)
+          : wasting && !context.answered && choice.ceiling ? pcFittingPoints(entity.abilityScores[abilities[i]!], printed(i), choice.ceiling) : printed(i);
         // Judge the whole distribution before making either line. A stale or malformed answer leaves one open choice.
         const complete = choice.kind === "weightedAbility" ? !!weights
           : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined);
@@ -545,12 +569,13 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           && abilities.every((ability, i) => ability && choice.values.some(value => value.value === picks[i].key)
             && (context.answered || applied.includes(at(ability)) || (
               !(linked === "untrained" && holds("save", ability))
-              && (!entity || !choice.ceiling || entity.abilityScores[ability] + amount(i) <= choice.ceiling)
+              && (!entity || !choice.ceiling || wasting || entity.abilityScores[ability] + printed(i) <= choice.ceiling)
             )));
         if (!legal) picks = [];
         else abilities.forEach((ability, i) => {
           if (!ability) return;
-          addIncrease(ability, amount(i), at(ability), choice.level);
+          const given = amount(i, at(ability));
+          addIncrease(ability, given, at(ability), choice.level, given !== printed(i));
           if (linked) addSave(ability, at(ability), choice.level);
         });
         break;
@@ -564,16 +589,19 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         break;
       default:
         kind = "feature";
-        picks.forEach(pick => {
+        picks.forEach((pick, at) => {
           if (pick.catalogId === undefined) return;
+          const copy = picks.slice(0, at + 1).filter(other => other.catalogId === pick.catalogId).length;
           const target = "options" in choice ? choice.options.find(offer => offer.id === pick.catalogId) : undefined;
           if (isPcOriginKind(option.kind)) {
-            addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
-          } else if (target) addFeaturePick(choice, target);
+            const picked = context.options?.get(pick.catalogId);
+            addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature"),
+              once: picked !== undefined && !pcMayRepeat({ name: picked.name, repeatable: picked.metadata.repeatable }) }, choice.level, choice.key, copy);
+          } else if (target) addFeaturePick(choice, target, copy);
           else if (choice.kind === "feat" || choice.kind === "optionalFeature") {
             // A family choice lists nothing: the pick's own detail, read as a player, proves that it can be seen and still fits.
             const picked = context.options?.get(pick.catalogId);
-            if (picked && pcFitsFamily(choice, picked)) addFeaturePick(choice, { ...picked, hidden: picked.placement?.hidden === true });
+            if (picked && pcFitsFamily(choice, picked)) addFeaturePick(choice, { ...picked, hidden: picked.placement?.hidden === true }, copy);
           }
         });
     }

@@ -55,20 +55,32 @@ export const Compendium: React.FC = () => {
   // An open build editor with unsaved changes: leaving its entity, view or section asks first, in
   // the editor, whether by a control here or by a link or Back/Forward (see useCompendiumUrl).
   const leaveGuard = useRef<LeaveGuard | null>(null);
-  const mayLeaveSheet = leaveThrough(leaveGuard);
   const [buildGuarded, setBuildGuarded] = useState(false);
-  // The browser keeps the editor's draft while another page or section is shown, when no editor is
-  // mounted to ask; a link to another entity from there asks here.
+  // The browser keeps the editor's draft while no editor is mounted to ask: another page or section is
+  // shown, or the sheet is loading or its read failed. A link to another entity, or a control beside
+  // the sheet, asks here.
   const [keptDraft, setKeptDraft] = useState<KeptDraft | null>(null);
   const kept = useKeptDraftGuard(keptDraft);
   const {
     section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, {
-    guarded: buildGuarded, kept: keptDraft !== null, mayLeave: leaveThrough(leaveGuard, kept.guard),
+    guarded: buildGuarded, kept: keptDraft !== null,
+    // The editor can mount under a control's dialog; Back then asks in that dialog, not in both.
+    mayLeave: leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard),
   });
+  const entitiesActive = isActive && section === "entities";
+  // From another section the draft stays as it is, so only a control used beside the sheet asks.
+  const withdrawLeave = useRef<ReturnType<LeaveGuard>>(undefined);
+  const mayLeaveSheet: LeaveGuard = (onLeave, onStay) => {
+    withdrawLeave.current = leaveThrough(leaveGuard, entitiesActive ? kept.guard : undefined)(onLeave, onStay);
+  };
+  // Back or Forward can leave the sheet's page or section under a control's question, which then asks about nothing.
+  useEffect(() => {
+    if (!entitiesActive) withdrawLeave.current?.();
+  }, [entitiesActive]);
   const sheetNavigation = {
-    tab: sheetTab, feature: sheetFeature, onTabChange: changeSheetTab, leaveGuard, onBuildGuardedChange: setBuildGuarded,
+    tab: sheetTab, feature: sheetFeature, onTabChange: changeSheetTab, leaveGuard, mayLeave: mayLeaveSheet, onBuildGuardedChange: setBuildGuarded,
     onDraftKept: setKeptDraft,
   };
   const { isLoading: authLoading } = useAuth();
@@ -85,7 +97,6 @@ export const Compendium: React.FC = () => {
     select("options", null);
     select("effects", null);
   });
-  const entitiesActive = isActive && section === "entities";
   const visits = useSectionVisits(isActive ? section : null, viewer !== null && !viewer.isGm);
   const isNarrow = useMediaQuery(NARROW_BROWSER_QUERY);
   // A player's own sheet fills the page up to the mobile width, wider than where the other browsers

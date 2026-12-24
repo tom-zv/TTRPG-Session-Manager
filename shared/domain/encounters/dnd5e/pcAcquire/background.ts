@@ -24,12 +24,12 @@ export function pcSamePlacements(a: PcOriginCustom["abilities"], b: PcOriginCust
 
 /**
  * The skills and tools a build's other held sources give, besides its background (p4e-R3): what a background's
- * part may not take away when it goes. A class, subclass or species keeps no answers to its choices, only the
- * skills and tools they gave, so each such choice is kept as its list and count: as many of its values stay
- * held as it asks. A substitute counts only by its stored answer.
+ * part may not take away when it goes. What a stored answer picked is the owner's own. A class, subclass or species
+ * taken before answers were stored has none, so what a choice still leaves open is kept as its list and count: as
+ * many of its other values stay held as it asks. A substitute counts only by its stored answer.
  */
 export interface PcOtherGrants {
-  /** Given outright by another held option, picked in a choice a held feature keeps, or taken as a substitute. */
+  /** Given outright by another held option, or picked in a stored answer of one. */
   skills: ReadonlySet<PcSkill>;
   tools: readonly string[];
   choices: readonly { skills?: readonly PcSkill[]; tools?: readonly string[]; count: number }[];
@@ -71,19 +71,25 @@ export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCat
     }
   };
   const asked = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, classId?: PcClassId) => {
-    // A substitute is seldom asked, so its list says nothing about what was given. Its stored answer was.
-    origin.choices?.filter(answer => option.choices.some(choice => choice.key === answer.key && isPcSubstituteChoice(choice))).forEach(answer => picked(option, answer));
+    origin.choices?.forEach(answer => picked(option, answer));
     for (const choice of pcAcquireChoices(option, { build, classId, characterLevel })) {
-      if (isPcSubstituteChoice(choice)) continue;
+      // A substitute is seldom asked, so its list says nothing about what was given. Its stored answer was.
+      if (isPcSubstituteChoice(choice) || (choice.kind !== "skill" && choice.kind !== "proficiency")) continue;
+      const taken = origin.choices?.find(answer => answer.key === choice.key)?.selections ?? [];
+      const count = choice.count - taken.length;
+      if (count <= 0) continue;
+      const open = (value: { value: string }) => !taken.some(pick => pick.key === value.value);
       if (choice.kind === "skill") {
-        const values = choice.values.length > 0 ? choice.values.flatMap(value => skillOf(value.value) ?? skillOf(value.label) ?? []) : Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
-        choices.push({ skills: values, count: choice.count });
-      } else if (choice.kind === "proficiency") {
+        const values = choice.values.length > 0 ? choice.values.filter(open).flatMap(value => skillOf(value.value) ?? skillOf(value.label) ?? [])
+          : (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).filter(skill => open({ value: skill }));
+        choices.push({ skills: values, count });
+      } else {
         // A mixed pick (Skilled) can keep a skill or a tool; each value counts in its own destination.
-        const offered = choice.values.flatMap(value => valueCategory(choice, value) === "skill" ? skillOf(value.value) ?? [] : []);
-        const instruments = choice.values.flatMap(value => valueCategory(choice, value) === "tool" ? [value.label] : []);
+        const values = choice.values.filter(open);
+        const offered = values.flatMap(value => valueCategory(choice, value) === "skill" ? skillOf(value.value) ?? [] : []);
+        const instruments = values.flatMap(value => valueCategory(choice, value) === "tool" ? [value.label] : []);
         if (offered.length > 0 || instruments.length > 0) {
-          choices.push({ ...(offered.length ? { skills: offered } : {}), ...(instruments.length ? { tools: instruments } : {}), count: choice.count });
+          choices.push({ ...(offered.length ? { skills: offered } : {}), ...(instruments.length ? { tools: instruments } : {}), count });
         }
       }
     }

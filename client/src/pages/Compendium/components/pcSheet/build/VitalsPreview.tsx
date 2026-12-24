@@ -1,16 +1,36 @@
-import type { PcBuild, PcBuildSave, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcItemModifier, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
-import { pcAdjustedMaximum, pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { itemAbilityScore } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
 import styles from "./VitalsPreview.module.css";
 
 const signed = (value: number) => value > 0 ? `+${value}` : String(value);
 
-/** Attribute the shared totals in owner order, including its grouping of repeated hidden grants. */
+/**
+ * The hit points each item that counts adds to `build` through Constitution, over the own score the sheet holds: what a
+ * save owes is measured there (`pcSettledMaximum`), so a score it changes is no item's doing.
+ */
+function itemContributions(build: PcBuild, sheet: PcSheet, hp: Map<string, number>) {
+  const { con } = sheet.entity.abilityScores;
+  const counting = sheet.calculated.itemModifiers.filter(({ effect, overruled }) => effect.kind === "abilityScore" && effect.ability === "con" && !overruled)
+    // A set score comes first, then the bonuses, as they are worked out.
+    .sort((a, b) => Number(isBonus(a)) - Number(isBonus(b))).map(modifier => ({ ...modifier }));
+  let prior = 0;
+  counting.forEach(({ item }, i) => {
+    const total = pcItemHitPoints(build, con, itemAbilityScore(counting.slice(0, i + 1), "con", con));
+    hp.set(item, (hp.get(item) ?? 0) + total - prior);
+    prior = total;
+  });
+}
+
+const isBonus = ({ effect }: PcItemModifier) => effect.kind === "abilityScore" && effect.mode === "bonus";
+
+/** Attribute the shared totals in owner order, including its grouping of repeated hidden grants, then the items. */
 function contributions(build: PcBuild, sheet: PcSheet) {
   const owners = pcEffectOwners(build).filter(({ origin }) =>
     origin.applied?.some(mark => mark.startsWith("effect.hp=") || mark.startsWith("effect.armorBonus=")));
@@ -27,6 +47,7 @@ function contributions(build: PcBuild, sheet: PcSheet) {
     priorHp = bonus;
     priorAc = armor;
   });
+  itemContributions(build, sheet, hp);
   return { hp, ac };
 }
 
@@ -43,12 +64,11 @@ function changes(before: Map<string, number>, after: Map<string, number>) {
   });
 }
 
-function previewMaximum(sheet: PcSheet, build: PcBuild, base = sheet.entity.hp, typed = false) {
-  const stored = sheet.build.hpCredit ?? 0;
-  const credit = pcHitPointBonus(build);
-  const owed = pcOwedHitPoints(credit, stored);
-  const confirmedMaximum = isBound(sheet.context) ? { maximum: sheet.entity.hp, credit: stored }
-    : { maximum: typed ? base : pcAdjustedMaximum(base, owed), credit };
+function previewMaximum(sheet: PcSheet, build: PcBuild, con: number, base = sheet.entity.hp, typed = false) {
+  const bound = isBound(sheet.context);
+  const { owed, ...confirmedMaximum } = pcSettledMaximum(build, sheet.inventory.items, {
+    base: bound ? sheet.entity.hp : base, credit: sheet.build.hpCredit, held: sheet.entity.abilityScores.con, con, typed, bound,
+  });
   return { owed, confirmedMaximum };
 }
 
@@ -97,7 +117,7 @@ export function previewVitals(
   sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, base?: number, typed = false, unread = false,
 ) {
   const { build } = preview;
-  const { owed, confirmedMaximum } = previewMaximum(sheet, build, base, typed);
+  const { owed, confirmedMaximum } = previewMaximum(sheet, build, preview.entity.abilityScores.con, base, typed);
   const { maximum } = confirmedMaximum;
   const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, build, sheet.play, sheet.inventory.items);
   const before = contributions(sheet.build, sheet);

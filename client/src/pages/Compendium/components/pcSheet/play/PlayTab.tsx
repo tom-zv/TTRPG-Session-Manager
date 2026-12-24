@@ -1,7 +1,8 @@
-import { useContext, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { FiChevronRight, FiPlus } from "react-icons/fi";
-import type { PcFeatureId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PcCalculatedSheet, PcFeatureId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { acquiredFeatures, actionEntries, isNamedReaction } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { shownInView } from "shared/domain/users/playViews.js";
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
@@ -16,16 +17,18 @@ import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import {
   AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, StickySaves, formatModifier, type SkillView,
 } from "./AbilitiesAndSkills.js";
-import { acquiredFeatures } from "./AcquiredNames.js";
 import { ActionList, ChooseActions, renderedPoolOwners } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
 import { RecoveryOffers } from "./RecoveryOffers.js";
 import { PlayChooser } from "./PlayChooser.js";
-import { actionEntries, limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
+import type { ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
+import { PlayViewContext, PlayViewMenu } from "./PlayViewMenu.js";
 import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { chargeCounter, poolCounter } from "./ResourceCounter.js";
 import { useCatalogCastingTime } from "./SpellActionPreview.js";
+import { RevealReactionsContext } from "./revealReactions.js";
 import { PlayVitals } from "./VitalsStrip.js";
 import styles from "./PlayTab.module.css";
 
@@ -201,6 +204,8 @@ function useHiddenEntries<T extends { shown: boolean }>(entries: T[], noun: stri
   const hidden = entries.filter(entry => !entry.shown).length;
   const offered = hidden > 0 && !context.capabilities.editBuild;
   return {
+    showAll: offered && showAll,
+    fold: () => setShowAll(false),
     visible: offered && showAll ? entries : entries.filter(entry => entry.shown),
     toggle: offered && (
       <Button size="sm" variant="ghost" className={styles.headingLink} aria-pressed={showAll} aria-label={`Show ${hidden} more ${noun}`} onClick={() => setShowAll(value => !value)}>
@@ -210,26 +215,64 @@ function useHiddenEntries<T extends { shown: boolean }>(entries: T[], noun: stri
   };
 }
 
-const damageItems = (entries: DamageModifier[] | undefined) =>
-  (entries ?? []).map(entry => entry.conditionNote ? `${entry.damageType} (${entry.conditionNote})` : entry.damageType);
+/**
+ * In an encounter reader the hidden reactions stay one press away on their own, without the other hidden actions.
+ * It is a look for as long as the tab is open: it changes no choice of the player or the GM.
+ */
+function useReactionLook(entries: ActionEntry[], enabled: boolean) {
+  const [all, setAll] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = useContext(RevealReactionsContext);
+  // Passive: the reader restores its last position first.
+  useEffect(() => {
+    if (!shown) return;
+    setAll(true);
+    shown();
+    const group = ref.current;
+    const host = group?.closest<HTMLElement>('[role="region"]');
+    if (!group) return;
+    const saves = host?.querySelector<HTMLElement>("[data-sticky-saves]");
+    // The saves stay in view below whatever else does, such as the tabs.
+    const covered = saves ? (parseFloat(getComputedStyle(saves).top) || 0) + saves.offsetHeight : 0;
+    if (host) host.scrollTop += group.getBoundingClientRect().top - host.getBoundingClientRect().top - covered - 6;
+    group.focus({ preventScroll: true });
+  }, [shown]);
+  const reactions = entries.filter(isNamedReaction);
+  return {
+    ref, all, count: reactions.length,
+    toggle: () => setAll(value => !value),
+    fold: () => setAll(false),
+    offered: enabled && reactions.length > 0,
+    hidden: reactions.some(entry => !entry.shown),
+    entries: enabled && all ? entries.map(entry => isNamedReaction(entry) ? { ...entry, shown: true } : entry) : entries,
+  };
+}
+
+/** The character's own defenses and those of runes, infusions and items, each named once. */
+function defenseItems(entries: PcCalculatedSheet["defenses"]["resist"]): string[] {
+  const named = new Map<string, string>();
+  for (const { value, note } of entries) {
+    const text = note ? `${value} (${note})` : value;
+    const key = text.trim().toLowerCase();
+    if (!named.has(key)) named.set(key, text);
+  }
+  return [...named.values()];
+}
 
 type FactRow = { label: string; values: string[]; tone?: "warning" };
 
 function defenseRows(sheet: PcSheet): FactRow[] {
   const { entity, calculated } = sheet;
+  const { defenses } = calculated;
   // The speeds the character moves at now (items, Unarmored Movement, a speed equal to the walk); Details edits the base.
   const speeds = Object.entries(calculated.speeds).filter(([mode, value]) => mode !== "walk" && value !== undefined && value > 0)
     .map(([mode, value]) => `${mode} ${value} ft`);
   return [
     { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(entity.senses ?? [])] },
-    { label: "Resistances", values: damageItems(entity.resistances) },
-    { label: "Vulnerabilities", values: damageItems(entity.vulnerabilities), tone: "warning" },
-    { label: "Immunities", values: damageItems(entity.immunities) },
-    {
-      label: "Condition immunities",
-      values: (entity.conditionImmunities ?? [])
-        .map(entry => entry.conditionNote ? `${entry.conditionName} (${entry.conditionNote})` : entry.conditionName),
-    },
+    { label: "Resistances", values: defenseItems(defenses.resist) },
+    { label: "Vulnerabilities", values: defenseItems(defenses.vulnerable), tone: "warning" },
+    { label: "Immunities", values: defenseItems(defenses.immune) },
+    { label: "Condition immunities", values: defenseItems(defenses.conditionImmune) },
     { label: "Other speeds", values: speeds },
   ];
 }
@@ -290,8 +333,20 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const compact = variant === "quick" || layout === "compact";
   const canEdit = context.capabilities.editBuild;
 
-  const actionChoices = actionEntries(sheet, features, useCatalogCastingTime());
-  const shownActions = useHiddenEntries(actionChoices, "actions");
+  const playerActions = actionEntries(sheet, features, useCatalogCastingTime());
+  const view = useContext(PlayViewContext)?.view;
+  const actionChoices = view ? playerActions.map(entry => ({ ...entry, shown: shownInView(view, entry) })) : playerActions;
+  const look = useReactionLook(actionChoices, variant === "quick" && !canEdit);
+  const shownActions = useHiddenEntries(look.entries, "actions");
+  const reactionGroup = look.offered ? {
+    ref: look.ref,
+    toggle: look.hidden && !shownActions.showAll && (
+      <button type="button" className={styles.moreReactions} aria-expanded={look.all} onClick={look.toggle}
+        aria-label={look.all ? "Show fewer reactions" : `Show all ${look.count} reactions`}>
+        {look.all ? "Show fewer" : `All ${look.count}`}
+      </button>
+    ),
+  } : undefined;
   // The GM reader counts a shared pool once: on the first drawn action row that carries it, else under Limited uses.
   const poolOwners = gm ? renderedPoolOwners(sheet, shownActions.visible) : undefined;
   const limitedChoices = limitedEntries(sheet, variant === "quick" && !gm ? undefined : poolsInActions(actionChoices));
@@ -324,9 +379,10 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
     <SheetSection
       title="Actions"
       className={className}
-      aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
+      aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} />
+        <PlayViewMenu entries={playerActions} onChange={() => { look.fold(); shownActions.fold(); }} /></span>}
     >
-      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} />)}
+      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} />)}
     </SheetSection>
   );
   const limitedModule = (className?: string, jump?: ReactNode) => (

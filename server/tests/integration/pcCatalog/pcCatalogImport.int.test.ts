@@ -432,7 +432,9 @@ describe("prerequisite rules on re-import", () => {
     const prior = await rows();
     expect(prior.every(row => row.rules === null && row.official_rules === null)).toBe(true);
 
-    expect(await importRows()).toMatchObject({ inserted: 0, updated: ruled.size - 2, unchanged: prior.length - ruled.size, skipped: 2, failed: [] });
+    // Of the two skipped, only the edited one is named: the deleted one is not on any list.
+    expect(await importRows()).toMatchObject({ inserted: 0, updated: ruled.size - 2, unchanged: prior.length - ruled.size, skipped: 2, failed: [],
+      edited: [{ name: "Alert", source: expect.any(String) as string }] });
     const after = await rows();
     expect(after.map(row => row.id)).toEqual(prior.map(row => row.id));
     expect(after.find(row => row.id === placed)).toMatchObject({ is_hidden: 1, rules: blast.rules, locally_edited: 0 });
@@ -828,7 +830,10 @@ describe("Ability Score Improvement as one option per source", () => {
     const fixtures = withImprovements();
 
     // The import neither fails nor touches the old rows; the classes it may write move to the shared option.
-    expect(await cli([], fixtures)).toContain("Inserted: 1; updated: 1; unchanged: 17; skipped: 1; failed: 0.");
+    const printed = await cli([], fixtures);
+    expect(printed).toContain("Inserted: 1; updated: 1; unchanged: 17; skipped: 1; failed: 0.");
+    // A row a GM edited is named (D-import F4).
+    expect(printed).toContain("  Warlock (XPHB): skipped, a GM edited it");
     const shared = await option(SHARED);
     expect(shared.level).toBeNull();
     expect(await liveImprovementKeys()).toEqual([asiKey("fighter", 4), asiKey("fighter", 6), asiKey("warlock", 4), SHARED]);

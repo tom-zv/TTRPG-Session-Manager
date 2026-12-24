@@ -10,6 +10,7 @@ import {
   ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections, calcMod,
   formatAc, formatCr, formatCreatureSummary, formatHp, formatInitiative, formatSignedNumber, formatSignedValue, formatSpeedLine,
 } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
+import { reactionsShown, useWantedReactions } from "../../Shared/Reactions/reactionDesk.js";
 import styles from "./CreatureReader.module.css";
 import cardStyles from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.module.css";
 
@@ -24,6 +25,7 @@ const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency B
 export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
+  const revealing = useWantedReactions(entity.instanceId) && !pc;
   return (
     <div className={styles.reference}>
       <header className={styles.head}>
@@ -41,7 +43,7 @@ export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
       <InspectionConditions />
-      {!pc && <StatBlock entity={entity} />}
+      {!pc && <StatBlock entity={entity} revealing={revealing} />}
     </div>
   );
 }
@@ -67,7 +69,7 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
   </div>;
 }
 
-function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps?: boolean }) {
+function StatBlock({ entity, jumps = true, revealing = false }: { entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
@@ -82,7 +84,7 @@ function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps
 
   return (
     <>
-      {jumps && <Jumps sections={[...ordered, { key: "details", title: "Details" }]} />}
+      {jumps && <Jumps sections={[...ordered, { key: "details", title: "Details" }]} revealing={revealing} />}
       {entity.printedDetails?.abilities ? <div><b>Abilities:</b> {entity.printedDetails.abilities}</div> : <table aria-label="Abilities and saves">
         <thead><tr><th />{abilities.map(({ key }) => <th scope="col" key={key}>{ABILITY_LABELS[key]}</th>)}</tr></thead>
         <tbody>
@@ -106,7 +108,7 @@ function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps
   );
 }
 
-function Jumps({ sections }: { sections: { key: string; title: string }[] }) {
+function Jumps({ sections, revealing }: { sections: { key: string; title: string }[]; revealing: boolean }) {
   const nav = useRef<HTMLElement>(null);
   // Reserve the bar before the parent restores a position near the end of a long reference.
   const [width, setWidth] = useState(300);
@@ -135,6 +137,17 @@ function Jumps({ sections }: { sections: { key: string; title: string }[] }) {
     const target = Array.from(host.querySelectorAll<HTMLElement>("[data-entry]")).find(node => node.dataset.entry === key);
     if (target) host.scrollTop += target.getBoundingClientRect().top - host.getBoundingClientRect().top - bar.offsetHeight;
   }
+
+  // Passive: the reader restores its last position first.
+  useEffect(() => {
+    if (!revealing) return;
+    reactionsShown();
+    jump("reaction");
+    const section = nav.current?.closest('[role="region"]')?.querySelector<HTMLElement>('[data-entry="reaction"]');
+    if (!section) return;
+    section.tabIndex = -1;
+    section.focus({ preventScroll: true });
+  }, [revealing]);
 
   const direct = width >= 420 ? primary : ["trait", "action"];
   const more = sections.filter(section => !direct.includes(section.key));

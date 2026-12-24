@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type {
-  PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcInventoryRow, PcManualPoolId, PcSpellId, PcSpellSourceId,
+  PcArmorId, PcAttackId, PcBuild, PcClass, PcClassId, PcFeature, PcInventoryRow, PcManualPoolId, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
@@ -144,6 +144,24 @@ describe("granted spell rights", () => {
     build.pools = [pool];
     expect(reconcilePcPlayState(build, play).spent).toEqual({});
   });
+});
+
+test("two free-cast counters of one name say which spells they pay for, and keep their IDs, spent uses and stored names", () => {
+  const source = { name: "Tiefling", catalogId: 4 };
+  const pool = (id: string, label = "Tiefling") => ({ id: id as PcManualPoolId, source, label, capacity: 1, recovery: [{ on: "long" as const, kind: "all" as const }] });
+  const spell = (name: string, poolId: string) => ({ id: name as PcSpellId, name, level: 1, availability: "alwaysPrepared" as const, freeUsePoolId: poolId as PcManualPoolId });
+  const build: PcBuild = {
+    ...initialPcBuild(entity),
+    pools: [pool("spell-use-group-a"), pool("spell-use-group-b"), pool("spell-use-group-c", "Fey Touched"), pool("typed")],
+    spellSources: [{ id: "legacy" as PcSpellSourceId, origin: source, ability: "cha", spells: [
+      spell("Burning Hands", "spell-use-group-a"), spell("Darkness", "spell-use-group-b"), spell("Misty Step", "spell-use-group-c"), spell("Bless", "spell-use-group-c"),
+    ] }],
+  };
+  const labels = (of: PcBuild) => calculatePcSheet(entity, of, { ...initialPcPlayState(), spent: { ["spell-use-group-b" as PcManualPoolId]: 1 } }).pools.map(({ id, label, current }) => [id, label, current]);
+  expect(labels(build)).toEqual([
+    ["spell-use-group-a", "Tiefling: Burning Hands", 1], ["spell-use-group-b", "Tiefling: Darkness", 0], ["spell-use-group-c", "Fey Touched", 1], ["typed", "Tiefling", 1],
+  ]);
+  expect(labels({ ...build, pools: build.pools.slice(1) })[0]).toEqual(["spell-use-group-b", "Tiefling", 0]);
 });
 
 describe("PC sheet projection", () => {
@@ -823,6 +841,25 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
         ["Duergar Raider", undefined, 15], ["Dwarfish", undefined, 15],
       ])("a species %s from %s", (name, book, walk) => {
         expect(at(10, build([], { species: { name, ...(book ? { book } : {}) } }), [heavy(15)], { walk: 25 })).toEqual({ walk });
+      });
+
+      describe("the Armorer's Arcane Armor", () => {
+        const artificer = "artificer" as PcClassId;
+        const armorer = (book?: string, { level = 3, subclass = "Armorer", feature = book, classId = artificer }: { level?: number; subclass?: string; feature?: string; classId?: PcClassId } = {}) => {
+          const of = (name: string, from = book) => ({ name, ...(from ? { book: from } : {}) });
+          const arcane = { ...owner("arcane", []), name: "Arcane Armor", source: of("Arcane Armor", feature), classId };
+          return build([arcane], { classes: [{ id: artificer, origin: of("Artificer"), subclass: of(subclass), level, hitDie: 8 }] });
+        };
+        test.each([["TCE", 8], ["TCE", 12], ["EFA", 8], ["EFA", 12], [undefined, 8]])("of %s at Strength %i slows in no armor", (book, str) => {
+          expect([heavy(13), heavy(15)].map(armor => at(str, armorer(book), [armor]))).toEqual([{ walk: 30 }, { walk: 30 }]);
+        });
+        test.each([
+          ["Artificer 2", armorer("TCE", { level: 2 })], ["another subclass", armorer("TCE", { subclass: "Artillerist" })],
+          ["a homebrew feature of the name", armorer("TCE", { feature: "HB" })], ["another class's feature", armorer("TCE", { classId: "fighter" as PcClassId })],
+          ["the Armorer without the feature", { ...armorer("TCE"), features: [] }],
+        ])("%s is slowed", (_, of) => {
+          expect(at(12, of, [heavy(13)])).toEqual({ walk: 20 });
+        });
       });
 
       test.each([["Hill", 15], ["Hill Dwarf", 25], ["Mountain Dwarf", 25], ["Duergar", 25], ["Sea Dwarf", 15]])(

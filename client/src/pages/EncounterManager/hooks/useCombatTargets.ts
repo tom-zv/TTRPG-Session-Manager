@@ -81,6 +81,11 @@ type Draft = Selection & {
   basis?: string;
   /** Whether a player's entry answers a table prompt (true) or a roll (false). Absent before the first answer came. */
   table?: boolean;
+  /**
+   * The amount was begun before the question it now stands under, so Apply waits. `kept`: it is still whole, and the
+   * next edit or a press settles it. `cleared`: its beginning is gone, so only a press says that the rest is whole.
+   */
+  unchecked?: "kept" | "cleared";
   /** Temporary HP chosen from a heal, which it can go back to. */
   fromHeal?: boolean;
   /** Choosing a source, with the text searched for. */
@@ -89,7 +94,7 @@ type Draft = Selection & {
   /** Whose own amount or choice could not be kept, because the hit changed or an action may have applied. Apply waits until it is made again. */
   again?: number[];
   /** The amount of the hit is what one target alone was given, with the hit as it was. It is nobody else's: whoever joins them brings that hit back. */
-  single?: { input: string; was: Pick<Draft, "input" | "damage" | "again"> };
+  single?: { input: string; was: Pick<Draft, "input" | "damage" | "again" | "unchecked"> };
   effect?: Editor;
   /** Everyone an effect was offered for, in the order they came, so whoever is skipped can still be applied to. */
   listed?: number[];
@@ -147,7 +152,7 @@ type Options = {
   /** Server states read this visit; a failed send waits for a later one before another decision. */
   syncs?: number;
   /** Read the board again after a send without an answer. Never sends anything. */
-  recheck?: () => Promise<void> | void;
+  recheck?: () => Promise<unknown> | void;
   /** The last such read did not finish, so nothing was learned from it. */
   readFailed?: boolean;
   /** Bring the Activity log into view, where a hit that may have applied shows up. */
@@ -210,17 +215,18 @@ function guarded(before: Draft, after: Draft, decided?: number): Draft {
 /**
  * With one recipient left at the table there is no field, share or adjustment for each. What the player gave that one
  * becomes the amount of the hit. It is empty, so that Apply waits, for one who was skipped or is still asked about.
+ * An amount of their own was given whole. What the hit still had to be asked about stays with the hit.
  */
 function alone(draft: Draft): Draft {
-  const { damage, input, table, ids: [id, ...others], left = [], again } = draft;
+  const { damage, input, table, ids: [id, ...others], left = [], again, unchecked } = draft;
   const answer = damage?.answers?.[id], share = damage?.shares?.[id] ?? "full";
   if (!table || id === undefined || others.length || left.length || !answer && share === "full" && !again?.includes(id)) return draft;
   const typed = parseAmount(input, true);
   const amount = share === "zero" || again?.includes(id) ? undefined
     : answer ? answer.settledAmount : typed === null ? undefined : portionShare(typed, share);
   const single = amount === typed ? input : String(amount ?? "");
-  return { ...draft, input: single, single: { input: single, was: { input, damage, again } }, damage: { ...damage, answers: {}, shares: {} },
-    again: undefined, before: undefined, basis: undefined };
+  return { ...draft, input: single, single: { input: single, was: { input, damage, again, unchecked } }, damage: { ...damage, answers: {}, shares: {} },
+    again: undefined, before: undefined, basis: undefined, ...(answer && { unchecked: undefined }) };
 }
 /** The same list when it holds everyone already, so that a draft with nothing new to it stays the same draft. */
 const joined = (some: number[] | undefined, more: number[]) =>
@@ -705,24 +711,29 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     show: (patch: Pick<Draft, "before" | "basis" | "search">) => change(({ again }) =>
       patch.before ? { ...patch, before: { ...patch.before, again } } : patch),
     /**
-     * The first answer for these targets came, or another kind of answer. A roll and an amount agreed at the table are
-     * different things, so an entry made for the other one goes. So does one from before any answer, if it is a table's.
+     * The first answer for these targets came, or another kind of answer. The player can be in the middle of typing, so
+     * what they typed is never left in part: either it stays whole, or Apply waits for a press on what follows.
+     * Before any answer an amount had no kind, and stays. A roll and an amount agreed at the table are different things,
+     * so an entry made for the other one goes.
      */
     settleMode: (table: boolean) => change(latest => {
       if (latest.table === table) return undefined;
+      if (latest.table === undefined) return { table, single: undefined, ...(table && latest.input !== "" && { unchecked: "kept" }) };
       // The adjustment was of the other kind of answer.
-      const ended = latest.table !== undefined && { before: undefined, basis: undefined };
+      const ended = { before: undefined, basis: undefined };
       const { shares, answers } = latest.damage ?? {};
-      const entry = latest.input !== "" || Object.keys(answers ?? {}).length > 0;
-      if (!entry || latest.table === undefined && !table) return { table, single: undefined, ...ended };
-      const next: Draft = { ...latest, ...ended, dirty: true, blocked: false, table, input: "", single: undefined };
+      if (latest.input === "" && !Object.keys(answers ?? {}).length) return { table, single: undefined, ...ended };
+      const next: Draft = { ...latest, ...ended, dirty: true, blocked: false, table, input: "", single: undefined,
+        ...(latest.input !== "" && { unchecked: "cleared" }) };
       // An amount agreed for the one who is left is the amount of the hit. Beside others they are asked again.
       const last = table ? alone(next) : next;
-      if (last !== next) return last;
+      if (last !== next) return last.input === "" ? last : { ...last, unchecked: undefined };
       // Shares were chosen by the player for whom they are for, whatever the amount. So was an amount from the table
       // for one of several, which counts beside a roll too.
       return { ...next, damage: { ...shares && { shares }, ...!table && { answers: Object.fromEntries(ownAmounts(latest).map(id => [id, answers![id]])) } } };
     }),
+    /** The player says that the amount in the field is the whole answer to the question above it. */
+    confirmAmount: () => change(() => ({ unchecked: undefined })),
     rememberFacts: (reviewedFacts: Record<number, string>) => change(() => ({ reviewedFacts })),
     /**
      * The player lost what the drafts rested on: what was not sent goes at once, also behind a send without an answer.
@@ -752,7 +763,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** Another roll or another source. What was answered on the old one goes. An amount agreed at the table does not depend on who hit. */
     restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table">>) => change(latest => {
       const { answers = {}, ...damage } = { ...latest.damage, ...patch.damage };
-      return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined }),
+      return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined, ...(latest.unchecked === "kept" && { unchecked: undefined }) }),
         ...(patch.source && latest.link?.moved && { link: { ...latest.link, moved: undefined } }), damage: { ...damage, answers: patch.input !== undefined ? {}
         : Object.fromEntries(Object.entries(answers).filter(([, { hit }]) => hit.mode === "settled")) } };
     }),

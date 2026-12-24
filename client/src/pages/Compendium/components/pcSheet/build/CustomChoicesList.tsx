@@ -5,7 +5,7 @@ import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { pcAdjustedMaximum, pcHitPointBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcAdjustedMaximum, pcMaximumBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { useConstitutionVitals, useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
 import { VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
@@ -155,7 +155,7 @@ function DeriveHitPoints({ mark, total, onClose }: { mark: CustomMark; total: nu
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
   const bound = isBound(adapter.context);
-  const credit = pcHitPointBonus(sheet.build);
+  const credit = pcMaximumBonus(sheet.build, sheet.entity.abilityScores.con, sheet.inventory.items);
   const maximum = pcAdjustedMaximum(total, credit);
   return (
     <MarkDialog
@@ -163,7 +163,7 @@ function DeriveHitPoints({ mark, total, onClose }: { mark: CustomMark; total: nu
       message={(
         <div className={styles.dialogBody}>
           {bound ? <p>The encounter controls hit points. Derive maximum HP after the encounter.</p>
-            : <p>Maximum HP {sheet.entity.hp} → {maximum} ({total} recorded{credit > 0 && ` + ${credit} from benefits`}).</p>}
+            : <p>Maximum HP {sheet.entity.hp} → {maximum} ({total} recorded{credit !== 0 && ` ${credit > 0 ? "+" : "−"} ${Math.abs(credit)} from benefits`}).</p>}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </div>

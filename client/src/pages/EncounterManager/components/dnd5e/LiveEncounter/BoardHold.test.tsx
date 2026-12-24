@@ -554,7 +554,10 @@ test.each(seats)("a hit ready to send is not sent while the board is held (%s)",
 });
 
 test("the old board leaves when the activity shows that another run is on", async () => {
+  snapshot = { ...snapshot, currentTurn: 0 };
   await open("player on a phone");
+  // Another run than the first one read. The turn can be ended once that is known.
+  await waitFor(() => expect(button(/^End .*turn$/i)).toBeEnabled(), { timeout: 4000 });
   runId = "00000000-0000-4000-8000-000000000002";
   events(add(troll));
   await waiting();

@@ -147,9 +147,17 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   const viewer = { userId, isGm };
   const held = !complete && last && encounterState && encounterDetails && !refused && last.scope === scope &&
     !takesAway(last, encounterState, lastTemplates ?? last.templates, viewer) ? last : undefined;
+  // A board without one before it counts too: nobody compared what came between.
+  const [losses, setLosses] = useState(0);
   if (complete && encounterState && templates && !refused) {
-    if (last?.encounter !== complete || last.scope !== scope) setLast({ scope, state: encounterState, templates, encounter: complete });
-  } else if (last && !held) setLast(undefined);
+    if (last?.encounter !== complete || last.scope !== scope) {
+      if (last?.scope !== scope || takesAway(last, encounterState, templates, viewer)) setLosses(losses + 1);
+      setLast({ scope, state: encounterState, templates, encounter: complete });
+    }
+  } else if (last && !held) {
+    setLosses(losses + 1);
+    setLast(undefined);
+  }
 
   const failed = !complete && entityTemplatesError;
   const retry = useCallback(() => { void readTemplates(); }, [readTemplates]);
@@ -159,6 +167,8 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   return {
     encounter: complete ?? held?.encounter ?? null,
     hold,
+    /** How often a newer board took something away from this viewer. Whatever was read for an earlier count may name it. */
+    losses,
     /** Present once the details could not be read, whether or not a board is still shown. Reads only them again. */
     retryDetails: failed ? retry : undefined,
     isLoading: !held && ((!encounterDetails && (summariesLoading || (!encounterSummaries && !summariesError))) ||

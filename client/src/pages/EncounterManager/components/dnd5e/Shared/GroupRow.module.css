@@ -345,6 +345,7 @@
 }
 
 .tiles [data-reaction] {
+  display: inline-flex;
   grid-column: 4;
   grid-row: 1;
   inline-size: 22px;

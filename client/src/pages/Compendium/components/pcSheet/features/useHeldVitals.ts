@@ -45,7 +45,7 @@ export function useHeldVitals(feature: PcFeature, option: PcCatalogOptionDetail 
   return useMemo(() => {
     if (!option || !result || Object.keys(result.errors).length > 0) return undefined;
     const next = answeredScores(sheet, feature, option, result.choices, result.requests);
-    const hp = pcConstitutionHitPoints(sheet.entity.hp, sheet.build, next.build, sheet.entity.abilityScores.con, next.entity.abilityScores.con);
+    const hp = pcConstitutionHitPoints(sheet.entity.hp, sheet.build, next.build, sheet.entity.abilityScores.con, next.entity.abilityScores.con, sheet.inventory.items);
     if (hp === sheet.entity.hp) return undefined;
     const vitals = constitutionVitals(sheet, next, NO_ANSWERS, hp);
     // A feature held for an answer that goes can give points back, which only the save reads.

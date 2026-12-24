@@ -68,6 +68,8 @@ export interface FiveEToolsImportResult {
   unchanged: number;
   skipped: number;
   failed: number;
+  /** Set when a failure stopped the run (no --continue-on-error); later records were not attempted. */
+  stoppedAt?: string;
   results: FiveEToolsImportItemResult[];
 }
 
@@ -142,7 +144,10 @@ export async function import5eToolsEntities(
         error: error instanceof Error ? error.message : String(error),
       });
 
-      if (!options.continueOnError) throw error;
+      if (!options.continueOnError) {
+        summary.stoppedAt = `${label.name}|${label.source ?? ""}`;
+        break;
+      }
     }
   }
 

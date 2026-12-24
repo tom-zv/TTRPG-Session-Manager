@@ -3,7 +3,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import {
-  arrayChoices, assignScore, backgroundIncreases, finalScores, heldIncreases, NO_INCREASES, pointBuyLeft, readScores, scoresIssue, switchMethod, type ScoresDraft,
+  arrayChoices, assignScore, backgroundIncreases, finalScores, heldIncreases, NO_INCREASES, pointBuyLeft, readScores, scoresIssue, switchMethod, editScores, mergeScores, type ScoresDraft,
 } from "./scores.js";
 
 const six = (str: number, dex: number, con: number, int: number, wis: number, cha: number) => ({ str, dex, con, int, wis, cha });
@@ -124,5 +124,64 @@ describe("reading a character", () => {
     const options = new Map([[12, acolyte]]);
     expect(heldIncreases(held, options).increases).toEqual({ ...NO_INCREASES, int: 2 });
     expect(backgroundIncreases(held, options)).toEqual({ ...NO_INCREASES, int: 2 });
+  });
+});
+
+describe("scores edited at the stop, as the saved ones move under them", () => {
+  const manual = (...values: Parameters<typeof six>): ScoresDraft => ({ method: "manual", base: six(...values) });
+  const array = (base: ScoresDraft["base"]): ScoresDraft => ({ method: "array", base });
+  const saved = manual(10, 10, 10, 10, 10, 10);
+  const typed = (from: ScoresDraft, ability: "str" | "wis" | "cha", value: number) => editScores(undefined, from, assignScore(from, ability, value), from);
+
+  test("an untouched score follows the saved one, and a typed one stays", () => {
+    expect(mergeScores(typed(saved, "wis", 13), manual(10, 10, 10, 10, 10, 14)))
+      .toEqual({ draft: manual(10, 10, 10, 10, 13, 14), moved: [] });
+  });
+
+  test("a typed score that moved too stands, and is named", () => {
+    expect(mergeScores(typed(saved, "cha", 15), manual(10, 10, 10, 10, 10, 14)))
+      .toEqual({ draft: manual(10, 10, 10, 10, 10, 15), moved: ["cha"] });
+  });
+
+  test("a score typed back to what it was is still this view's", () => {
+    const edit = typed(saved, "cha", 12);
+    const back = editScores(edit, { method: edit.method, base: edit.base }, assignScore(edit, "cha", 10), saved);
+    expect(mergeScores(back, manual(10, 10, 10, 10, 10, 14)).draft).toEqual(saved);
+  });
+
+  test("an edit after a move keeps following the saved scores", () => {
+    const edit = typed(saved, "wis", 13);
+    const next = manual(10, 10, 10, 10, 10, 14);
+    const shown = mergeScores(edit, next).draft;
+    const again = editScores(edit, shown, assignScore(shown, "str", 12), next);
+    expect(mergeScores(again, manual(10, 8, 10, 10, 10, 14)).draft).toEqual(manual(12, 8, 10, 10, 13, 14));
+  });
+
+  test("a score that was only followed goes back with the saved one", () => {
+    const edit = typed(saved, "wis", 13);
+    const next = manual(10, 10, 10, 10, 10, 14);
+    const shown = mergeScores(edit, next).draft;
+    const again = editScores(edit, shown, assignScore(shown, "str", 12), next);
+    expect(mergeScores(again, saved)).toEqual({ draft: manual(12, 10, 10, 10, 13, 10), moved: [] });
+  });
+
+  test("an array placement that still fits is merged, and one that repeats a value stays as drafted and says what moved", () => {
+    const edit = typed(array({}), "str", 15);
+    expect(mergeScores(edit, array({ dex: 14 }))).toEqual({ draft: array({ str: 15, dex: 14 }), moved: [] });
+    expect(mergeScores(edit, array({ dex: 15 }))).toEqual({ draft: array({ str: 15 }), moved: ["dex"] });
+  });
+
+  test("a point buy over budget once merged stays as drafted", () => {
+    const start: ScoresDraft = { method: "pointBuy", base: six(8, 8, 8, 8, 8, 8) };
+    const edit = editScores(undefined, start, { method: "pointBuy", base: six(15, 15, 8, 8, 8, 8) }, start);
+    const next: ScoresDraft = { method: "pointBuy", base: six(8, 8, 15, 15, 8, 8) };
+    expect(mergeScores(edit, next)).toEqual({ draft: { method: "pointBuy", base: edit.base }, moved: ["con", "int"] });
+  });
+
+  test("another method on either side is not merged", () => {
+    const next = array(six(15, 14, 13, 12, 10, 8));
+    expect(mergeScores(typed(saved, "wis", 13), next)).toMatchObject({ draft: manual(10, 10, 10, 10, 13, 10), method: "array" });
+    const switched = editScores(undefined, next, switchMethod(next, "manual"), next);
+    expect(mergeScores(switched, saved)).toMatchObject({ draft: { method: "manual", base: next.base }, moved: ["str", "dex", "con", "int", "cha"] });
   });
 });

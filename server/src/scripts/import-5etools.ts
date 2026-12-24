@@ -46,9 +46,13 @@ ${COMMON_USAGE}
   async run(options, context) {
     for (const step of options.steps) {
       console.log(`\n== ${step} ==`);
-      const ok = await COMMANDS[step].run({ ...options }, context);
+      const stopped = `The ${step} step failed; later steps were not run.`;
+      const ok = await COMMANDS[step].run({ ...options }, context).catch((error: unknown) => {
+        console.error(stopped);
+        throw error;
+      });
       if (!ok) {
-        console.error(`The ${step} step failed; later steps were not run.`);
+        console.error(stopped);
         return false;
       }
     }

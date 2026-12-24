@@ -22,7 +22,8 @@ interface ImportOptions {
   force?: boolean;
 }
 
-type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped";
+/** `edited`: skipped because the GM edited the option. Other skips are rows the mode leaves alone or the GM deleted. */
+type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped" | "edited";
 
 function isRetryable(error: unknown, retryDuplicate: boolean): boolean {
   return typeof error === "object" && error !== null && "code" in error
@@ -146,13 +147,13 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
     }
     await updatePcCatalogImport(connection, id, official, upstream, revision, deleted);
     if (!prior) return "inserted";
-    if (kept && !force) return "skipped";
+    if (kept && !force) return prior.locally_edited && !prior.deleted ? "edited" : "skipped";
     return changed ? "updated" : "unchanged";
   }), mode !== "insert");
 }
 
 export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options: ImportOptions) {
-  const result = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, failed: [] as Array<{ key: string; message: string }> };
+  const result = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, edited: [] as Array<{ name: string; source: string }>, failed: [] as Array<{ key: string; message: string }> };
   if (plan.invalid.length && !options.continueOnError) return result;
 
   // A conflicting row waits until the rest of the plan is written, then gets one more try.
@@ -161,7 +162,8 @@ export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options:
     for (const row of rows) {
       try {
         const status = await writeRow(row, options);
-        result[status] += 1;
+        result[status === "edited" ? "skipped" : status] += 1;
+        if (status === "edited") result.edited.push({ name: row.name, source: row.source });
       } catch (error) {
         if (error instanceof LinkConflict && rows !== deferred) {
           deferred.push(row);

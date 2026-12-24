@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import type { HistoryAction, HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { Consequences, HistoryAction, HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
+import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { getAction } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { useHistoryAction, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { useBoardHeld } from "../../Shared/BoardHold.js";
 import type { Reopened } from "../../../../hooks/useCombatTargets.js";
 import type { ReopenedInput } from "../../Shared/reopenDraft.js";
-import { creditOf, entryTitle, hpResults, refusalText, reopenedOf } from "./activityText.js";
+import { creditOf, entryTitle, hpResults, isAdvance, refusalText, reopenedOf, turnOutcome } from "./activityText.js";
 
 export type CorrectionKind = HistoryPreview["kind"];
 /** Everything that a reversal says about itself while and after it is sent. */
 type Sent = { preview: HistoryPreview; title: string; credit?: string; excluded?: boolean;
+  /** Whose turn it is after it, when that changes. `advance`: the action ended a turn. */
+  turn?: string; advance?: boolean;
   /** It was meant to open as a draft, which only a plain answer does. */
   unopened?: true };
 type Line = Sent & {
@@ -27,6 +30,8 @@ type Line = Sent & {
 /** Something that needs no request, such as a review that ran out. */
 type Note = { status: "note"; text: string; warn: boolean; at: number; /** The undone action it is about. */ operationId?: string };
 export type OpenReview = { entry: HistoryEntry; kind: CorrectionKind; version: number; from: "bar" | "row" | "line"; input?: ReopenedInput };
+/** What is sent, and what it was said to change. */
+export type Reviewed = { preview: HistoryPreview } & Partial<Pick<Consequences, "outcomes">>;
 /** Where an undone action opens as a draft again. Each answers why it cannot. */
 export type Reopening = {
   /** The board can take a draft now, and in which run. */
@@ -47,14 +52,14 @@ const together = ({ targets }: HistoryPreview, { correction }: HistoryEntry) => 
  * an untouched first action means that nothing happened, and a restored one that all of them were. An undone one can
  * have been undone alone since.
  */
-function fateOf({ preview }: Sent, { entry, lastReversalId }: HistoryAction): "none" | "landed" | "overtaken" {
+export function fateOf({ preview }: Pick<Sent, "preview">, { entry, lastReversalId }: Pick<HistoryAction, "entry" | "lastReversalId">): "none" | "landed" | "overtaken" {
   if (lastReversalId === preview.targets.find(({ operationId }) => operationId === preview.anchorOperationId)?.expectedLastReversalId) return "none";
   return entry.isEffective === wanted(preview.kind) && (entry.isEffective || together(preview, entry)) ? "landed" : "overtaken";
 }
 
 /** A correction that holds for the board on screen and does no more than the button says. */
 export const isImmediate = ({ correction }: HistoryEntry) => !!correction?.ok && correction.review === false && correction.preview.targets.length === 1;
-export const movesTurn = ({ correction }: HistoryEntry) => !!correction?.ok && !!correction.outcomes?.some(({ kind }) => kind === "turn");
+export const movesTurn = ({ correction }: HistoryEntry) => !!correction?.ok && !!turnOutcome(correction.outcomes);
 
 /**
  * The GM's reversals, wherever they are pressed: at most one at a time, each about the exact actions its button named.
@@ -88,7 +93,8 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
   const read = useHistoryAction(scope, subject);
   const about = read.data;
   // A read can see the reversal arrive long after its answer was given up on, or something else happen to the action.
-  if (line && line.status !== "note" && line.status !== "sending" && line.status !== "done" && !line.answered && about) {
+  // One from before the request tells nothing about it.
+  if (line && line.status !== "note" && line.status !== "sending" && line.status !== "done" && !line.answered && about && about.version >= line.preview.version) {
     const fate = fateOf(line, about);
     // One that was overtaken is over, once the action is what it would have made of it.
     if (fate === "landed") setLine(line.overtaken ? undefined : { ...line, status: "done", why: undefined, at: about.version });
@@ -150,14 +156,16 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
       say({ status: "refused", overtaken: true });
       return "refused";
     }
-    // What stands in the way of undoing the first action alone says nothing about a rewind, which takes the later ones along.
-    const correction = sent.preview.kind === "rewind" ? undefined : read.entry.correction;
+    // What stands in the way of undoing the first action alone says nothing about a rewind, which takes the later ones along,
+    // nor about a group that this action has left since.
+    const alone = sent.preview.kind === "rewind" || sent.preview.targets.length > 1 && fate !== "none";
+    const correction = alone ? undefined : read.entry.correction;
     say({ status: "refused", why: correction && !correction.ok ? refusalText(correction, rows?.find(row => row.operationId === correction.blockerId))
       : answered ? "The board changed first. Press again." : "No answer came. Press again." });
     return "refused";
   }
 
-  async function send(entry: HistoryEntry, preview: HistoryPreview, input?: ReopenedInput): Promise<Result> {
+  async function send(entry: HistoryEntry, { preview, outcomes }: Reviewed, input?: ReopenedInput): Promise<Result> {
     if (!ready || flight.current) return "refused";
     // Nothing is undone for a draft that has no place.
     const full = input && (reopening ? reopening.noRoom(input) : "The board cannot take a draft now.");
@@ -171,6 +179,7 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
     const events = hpResults(entry).flatMap(({ event }) => event ?? []);
     const sent: Sent = { preview, title: preview.targets.length > 1 ? `${preview.targets.length} actions` : entryTitle(entry),
       ...(events.length === 1 && preview.targets.length === 1 && events[0].correctedFrom && { credit: creditOf(events[0]) }),
+      turn: turnOutcome(outcomes)?.turn, advance: preview.targets.length === 1 && isAdvance(entry),
       excluded: events.length > 0 && events.every(event => event.isVoided), ...(input && { unopened: true }) };
     setLine({ ...sent, status: "sending", at: now() });
     let applied = false;
@@ -203,7 +212,7 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
   /** One press: at once when that is all it does, otherwise its review. Answers whether it was sent. */
   function press(entry: HistoryEntry, kind: CorrectionKind, from: OpenReview["from"], input?: ReopenedInput): "review" | Promise<Result> | undefined {
     if (!ready || flight.current) return undefined;
-    if (kind !== "rewind" && isImmediate(entry) && entry.correction?.ok) return send(entry, entry.correction.preview, input);
+    if (kind !== "rewind" && isImmediate(entry) && entry.correction?.ok) return send(entry, entry.correction, input);
     setReview({ entry, kind, version: version!, from, input });
     return "review";
   }
@@ -233,13 +242,13 @@ export type Corrections = ReturnType<typeof useCorrections>;
 /** The one line about the last correction. */
 export function lineText(line: NonNullable<Corrections["line"]>): string {
   if (line.status === "note") return line.text;
-  const { preview, title, credit, excluded, why, unopened, overtaken } = line;
+  const { preview, title, credit, excluded, why, unopened, overtaken, turn, advance } = line;
   const redo = preview.kind === "redo";
   if (overtaken && preview.targets.length > 1) return `No answer · ${title}. Activity shows which of them stand.`;
   if (overtaken) return `No answer · ${title}. It ${redo ? "is undone" : "stands"} after another correction.`;
   switch (line.status) {
     case "sending": return `${redo ? "Restoring" : "Undoing"} · ${title}…`;
-    case "done": return [`${redo ? "Restored" : "Undone"} · ${title}`, credit && `Credit to ${credit}`, redo && excluded && "Still excluded from stats",
+    case "done": return [redo ? "Restored" : "Undone", !(advance && turn) && title, turn && `${redo ? "" : "Back on "}${possessive(turn)} turn`, credit && `Credit to ${credit}`, redo && excluded && "Still excluded from stats",
       unopened && "Not opened to edit, because no answer came"].filter(Boolean).join(" · ");
     case "refused": return [`Not ${redo ? "restored" : "undone"} · ${title}.`, why].filter(Boolean).join(" ");
     case "checking": return `No answer · ${title}. Checking whether it was ${redo ? "restored" : "undone"}…`;

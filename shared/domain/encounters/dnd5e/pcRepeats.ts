@@ -6,6 +6,13 @@ export type PcHeldOption = { id: number; name: string } & Partial<Pick<PcCatalog
 /** Between a record and its named form in an option's name ("Magic Initiate – Cleric"), as the importer writes it. */
 export const PC_NAMED_FORM_SEPARATOR = " – ";
 
+/**
+ * Whether a feat may be held more than once. A named form's own record does not say whether its feat repeats
+ * ("Magic Initiate – Cleric" does), so it counts as one that can.
+ */
+export const pcMayRepeat = ({ name, repeatable }: { name: string; repeatable?: boolean }): boolean =>
+  repeatable === true || name.includes(PC_NAMED_FORM_SEPARATOR);
+
 /** Options, fighting styles and feats: what "Already taken" is about. */
 const isPickable = (kind: PcCatalogKind) => kind === "feat" || kind === "optionalFeature";
 

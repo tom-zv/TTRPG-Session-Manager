@@ -15,6 +15,8 @@ export interface SaveAnswer {
   filled?: true;
   /** It was answered, and the check has changed since. The answer is gone. */
   changed?: true;
+  /** The signature that lost answer was given to. */
+  was?: string;
 }
 /** By `SaveRow.key`. */
 export type SaveAnswers = Readonly<Record<string, SaveAnswer>>;
@@ -47,7 +49,7 @@ export function matchAnswers(answers: SaveAnswers, rows: SaveRow[], unsure?: Rea
     else {
       same = false;
       if (unsure?.has(key)) continue;
-      if (row) next[key] = { signature: row.signature, changed: true };
+      if (row) next[key] = { signature: row.signature, changed: true, was: answer.was ?? answer.signature };
       else if (isGiven(answer)) lost.push(key);
     }
   }

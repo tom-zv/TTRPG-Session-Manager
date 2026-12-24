@@ -2,7 +2,7 @@ import type { PcBuild, PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.
 import { usePcSheetAdapter } from "../adapter.js";
 import { FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
-import { featuresInAttacks } from "./playEntries.js";
+import { featuresInAttacks } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 

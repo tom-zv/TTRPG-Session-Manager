@@ -12,7 +12,7 @@ const router = express.Router({ mergeParams: true });
 // another campaign answers 404 like a missing one. Changes, the summaries and the details are GM
 // only: they include unstarted encounters and GM notes. Players read encounters through
 // /api/campaigns/:id/current-encounter and /encounter-history, and the board through its socket.
-// The damage preview, activity and ended stats check a player's access themselves.
+// The damage preview, reactions, activity and ended stats check a player's access themselves.
 router.use(userAuth());
 
 // POST /encounters - Insert a new encounter (body: { campaignId, data })
@@ -37,6 +37,10 @@ router.get("/:id/opening-hp", requireGm, encounterController.getOpeningHp);
 // one. sourceId is an instance ID or "none"; targetIds are comma-separated. 409 once combat, the
 // source or a target is no longer available.
 router.get("/:id/damage-preview", encounterController.getDamagePreview);
+
+// GET /encounters/:id/reactions?campaignId= - EncounterReactions: the named reactions of the characters whose
+// sheet the viewer may read. A GM on any board, a player on their campaign's current one.
+router.get("/:id/reactions", encounterController.getReactions);
 
 // Activity follows board access, including the selected running fight for players.
 // ?undone=hide leaves out undone actions and the rows of their reversals, ?undone=show keeps them. Either adds

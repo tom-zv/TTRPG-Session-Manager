@@ -16,6 +16,8 @@ import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
 import type { SlotId, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { useTurnReview } from "./Menus/useTurnReview.js";
+import { ReactionUpdates } from "../../../api/dnd5e/encounters/query/useReactions.js";
+import { NamedReactionsContext, type NamedReactionsBoard } from "./Reactions/NamedReactions.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
@@ -49,6 +51,12 @@ type EntityListProps = {
   guardedDamageTargetId?: number;
   selectedEntityId?: number;
   onSelectEntity?: (entityId: number) => void;
+  /** Opens this combatant's reader, whatever is pinned. It then shows its reactions by itself. */
+  onOpenReactions?: (instanceId: number) => void;
+  /** Whether that reader can be opened now. Defaults to every one. */
+  canOpenReactions?: (instanceId: number) => boolean;
+  /** False while the board is kept behind another page. */
+  boardActive?: boolean;
   isPinned?: boolean;
   onTogglePin?: () => void;
   topAdornment?: React.ReactNode;
@@ -90,6 +98,9 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   guardedDamageTargetId,
   selectedEntityId,
   onSelectEntity,
+  onOpenReactions,
+  canOpenReactions,
+  boardActive = true,
   isPinned,
   onTogglePin,
   topAdornment,
@@ -153,7 +164,16 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
     (row?.querySelector<HTMLElement>("[data-roster-target]") ?? row)?.focus({ preventScroll: true });
   }, []);
 
+  const { id: encounterId, campaignId } = encounter ?? {};
+  const running = mode === "live" && encounter?.phase === "running";
+  const drafting = !!targets?.draft;
+  const reactions = React.useMemo((): NamedReactionsBoard | undefined => running && encounterId !== undefined && campaignId !== undefined
+    ? { encounterId, campaignId, gm: gmView, open: onOpenReactions, canOpen: canOpenReactions, drafting, away: !boardActive } : undefined,
+  [running, encounterId, campaignId, gmView, onOpenReactions, canOpenReactions, drafting, boardActive]);
+
   return (
+    <NamedReactionsContext.Provider value={reactions}>
+    {reactions && <ReactionUpdates />}
     <div className={styles.entityList}>
       {topAdornment && <div className={styles.entityListTopAdornment}>{topAdornment}</div>}
       {orderedEntities.length === 0 && !bottomAdornment ? (
@@ -249,6 +269,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
       )}
       {dialog}
     </div>
+    </NamedReactionsContext.Provider>
   );
 };
 

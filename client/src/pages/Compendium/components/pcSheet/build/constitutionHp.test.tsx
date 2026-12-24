@@ -184,6 +184,47 @@ describe("an increase taken where a level sits at its floor of 1", () => {
   });
 });
 
+describe("wearing an item that sets Constitution to 19", () => {
+  // 31 at CON 15, and two more on each of three levels.
+  const wearer = () => {
+    const base = tamsin();
+    return withGrantedLevel(reprojectSheet(base, {
+      entity: { ...base.entity, templateId: 5200, hp: 37 },
+      build: { ...base.build, hpCredit: 6 },
+      inventory: [{
+        rowId: "amulet", name: "Amulet of Health", quantity: 1, equipped: true,
+        rules: { effects: [{ kind: "abilityScore", ability: "con", mode: "set", value: 19 }] },
+      }],
+    }), 4);
+  };
+
+  test.each([
+    ["the average", undefined, { hp: 46 }],
+    ["a typed total", "48", { hp: 48 }],
+  ])("a level with an increase and %s adds the roll and +4, and Undo returns 37", async (_, typed, sent) => {
+    const user = userEvent.setup();
+    const sheet = wearer();
+    const { recorder } = renderSheet(catalogued(<Build />), { sheet, saveBuild: serverSave });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const track = within(await screen.findByRole("navigation", { name: "Build track" }));
+    await user.click(track.getByRole("button", { name: /^Level 4/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+    await user.click(stop.getByRole("button", { name: /^Hit points/ }));
+    await user.click(stop.getByRole("radio", { name: typed ? "Type a total" : /^Average/ }));
+    if (typed) await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), typed);
+    expect((await stop.findAllByText(/Max HP 37 → 48/))[0]).toBeVisible();
+    expect(stop.getAllByText(/Amulet of Health \+2/)[0]).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    // At CON 16 the amulet gives one a level: four of the 48 leave with it.
+    expect(save).toMatchObject({ entity: sent, confirmedMaximum: { maximum: 48, credit: 4 } });
+    expect(save.build.levels?.at(-1)?.hp?.value).toBe(7);
+    const saved = after(sheet, save);
+    expect(undone(saved, { kind: "removeLevels", fromLevel: 4 })).toMatchObject({ hp: 37, abilityScores: { con: 15 } });
+  });
+});
+
 function RemoveFirstImprovement() {
   const { sheet } = usePcSheetAdapter();
   const feature = sheet.build.features.find(entry => entry.source.catalogId === improvement.id);

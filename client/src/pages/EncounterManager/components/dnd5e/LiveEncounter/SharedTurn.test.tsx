@@ -148,7 +148,7 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   expect(screen.getByRole("button", { name: "Follow turn" })).toBeVisible();
   expect(screen.getByText(turnLabel("Up next", "Hidden combatant"))).toBeVisible();
   expect(screen.queryByText(/Seren|Lookout|Scouts|Scout [4578]/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "End shared turn" })).toBeNull();
   expect(screen.getByRole("button", { name: /Scout 1/, pressed: true })).toBeVisible();
   // Both visible members act together, so a heal starts without a source and nobody is guessed.
   expect(screen.queryByRole("button", { name: /Acting as:/ })).toBeNull();
@@ -174,7 +174,7 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
 
 test("the desktop player loses and regains the whole grant independently of source and pin", async () => {
   const { user, queryClient } = board(fight(), false);
-  const button = () => screen.queryByRole("button", { name: "End My Turn" });
+  const button = () => screen.queryByRole("button", { name: "End shared turn" });
   await waitFor(() => expect(button()).toBeEnabled());
   await user.keyboard("jp");
   expect(inspector().getByText("Scout 2")).toBeVisible();
@@ -187,7 +187,7 @@ test("the desktop player loses and regains the whole grant independently of sour
   control([2, 3], 4);
   await waitFor(() => expect(button()).toBeNull());
   control([2], 5);
-  await user.click(await screen.findByRole("button", { name: "End My Turn" }));
+  await user.click(await screen.findByRole("button", { name: "End shared turn" }));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "advanceTurn", values: {
     token: { runId: fightId, slotId: "group:1", turnGeneration: 10 },
     controllers: Array(3).fill({ controllerRevision: 5, controllerUserIds: [2] }),
@@ -277,7 +277,7 @@ test.each(["dock", "shortcut"])("the %s rejects a turn rendered before an insert
 
 test.each([403, 500])("a player can end their turn after a failed activity refresh (%i) only while they still have access", async status => {
   const { user } = board(fight(), false);
-  const end = () => screen.queryByRole("button", { name: "End My Turn" });
+  const end = () => screen.queryByRole("button", { name: "End shared turn" });
   await waitFor(() => expect(end()).toBeEnabled());
   let reads = 0;
   server.use(http.get("/api/dnd5e/encounters/7/history", () => {
@@ -304,7 +304,7 @@ test("a failed first read is not repeated on its own, and Retry loading turn bri
     return apiError(500, "Unavailable");
   }, { once: true }));
   await user.click(await screen.findByRole("button", { name: "Retry loading turn" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "End My Turn" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "End shared turn" })).toBeEnabled());
   expect(reads).toBe(1);
 });
 
@@ -313,10 +313,10 @@ const hitRow = (summary: string, version: number, name: string) => ({
   affected: [{ instanceId: 0, name }], isEffective: true, results: [], reversal: null, correction: null,
 });
 
-test.each([1440, 390])("a join left behind by a dropped connection and a lost end of turn both leave End My Turn usable at %ipx", async width => {
+test.each([1440, 390])("a join left behind by a dropped connection and a lost end of turn both leave End shared turn usable at %ipx", async width => {
   const snapshot = fight();
   const { user } = board(snapshot, false, width);
-  const end = () => screen.queryByRole("button", { name: "End My Turn" });
+  const end = () => screen.queryByRole("button", { name: "End shared turn" });
   await waitFor(() => expect(end()).toBeEnabled());
   const templates = Promise.withResolvers<void>();
   let reads = 0;
@@ -369,7 +369,9 @@ test.each([true, false])("a reconnect over a Reset and Start shows no activity o
   await screen.findByText("Loading activity…");
   expect(document.body).not.toHaveTextContent(/Old hit/);
   held.resolve();
-  expect(await screen.findByText("No activity yet")).toBeVisible();
+  // A player's Activity belongs to the fight it was opened in.
+  if (!isGm) await user.click(await screen.findByRole("button", { name: "Activity" }));
+  expect(await screen.findByText(/^No activity yet/)).toBeVisible();
 });
 
 test("a live Reset and Start drop the old fight's activity for the GM before the new page loads", async () => {

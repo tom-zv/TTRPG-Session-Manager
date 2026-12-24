@@ -3,6 +3,8 @@ import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { forecastReminders } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
@@ -298,4 +300,71 @@ test("Undo and Redo of an extra turn restore its occurrence, clocks and reaction
   await fresh.send(advance(fresh.state, "success"));
   expect(acting(fresh.state)).toEqual([1, "actor:2"]);
   expect(occurrence(fresh.state)).toBeGreaterThan(at8.roster.schedule.occurrence!.id);
+});
+
+test("Undo of a turn takes back what was answered with it and nothing answered before, also into and out of a shared turn", async () => {
+  const { gm, host, player, connect, stored, advance, correct, acting } = await twoTurnTable([22, 17, 8], 12);
+  const command = (values: Extract<DnD5eEncounterEvent, { type: "effect" }>["values"]) => gm.send({ type: "effect", values });
+  const save = (boundary: "start" | "end") => ({ ability: "con" as const, dc: { kind: "fixed" as const, value: 15 }, anchor: "target" as const, boundary,
+    onSuccess: "endRecipient" as const, onFailure: "continue" as const });
+  await gm.send({ type: "roster", values: { expectedVersion: gm.state.version, command: { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 } } });
+  await command({ type: "apply", source: 0, targets: [{ instanceId: 1 }], concentration: "replace", preset: { name: "Ward", concentration: true } });
+  await command({ type: "apply", source: 1, targets: [{ instanceId: 2 }], preset: { name: "Dread", saves: [save("start")] } });
+  for (const name of ["Passed", "Failed", "Later"]) {
+    await command({ type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name, saves: [save("end")] } });
+  }
+  // One check of the hits is answered by its own action, the other one with the turn.
+  await gm.send(damage(0, 4));
+  await gm.send(damage(0, 6));
+  const [earlier] = gm.state.effects!.pending;
+  await command({ type: "resolve", pendingId: earlier.id, revision: earlier.revision, outcome: "success" });
+  await gm.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Gate", round: 1, repeat: false, count: 20, side: "end" } } });
+
+  const names = (state = gm.state) => state.effects!.applications.map(app => app.snapshot.name);
+  const before = await stored();
+  const asked = pendingForTurn(before);
+  expect(asked).toHaveLength(4);
+  const outcomes: Record<string, "success" | "failure" | undefined> = { Passed: "success", Failed: "failure", Later: undefined, Ward: "failure" };
+  const request = advance();
+  await gm.send({ ...request, values: { ...request.values, defer: true,
+    reminders: forecastReminders(before).map(({ reminderId, round, revision }) => ({ reminderId, round, revision, done: true as const })),
+    resolutions: asked.flatMap(({ id, revision, applicationId }) => {
+      const outcome = outcomes[before.effects!.applications.find(app => app.id === applicationId)!.snapshot.name];
+      return outcome ? [{ pendingId: id, revision, outcome }] : [];
+    }) } });
+  const turn = gm.state.version;
+  const after = await stored();
+  expect(acting(after)).toEqual([1, "group:1"]);
+  expect(names(after)).toEqual(["Dread", "Failed", "Later"]);
+  expect(after.entityStates[0].isConcentrating).toBe(false);
+  expect(after.effects!.pending.map(({ instanceId, status }) => [instanceId, status])).toEqual([[0, "deferred"], [2, "due"]]);
+  expect(after.schedule!.due).toMatchObject([{ text: "Gate", settled: true }]);
+
+  expect(await correct(turn)).toBe("undo");
+  const undone = await stored();
+  expect(reversible(undone)).toEqual(reversible(before));
+  expect(pendingForTurn(undone).map(row => [row.applicationId, row.recipientId, row.turn])).toEqual(asked.map(row => [row.applicationId, row.recipientId, row.turn]));
+  expect(await correct(turn)).toBe("redo");
+  expect(reversible(await stored())).toEqual(reversible(after));
+
+  // The shared turn ends with a check left over, and comes back whole on a server that restarted.
+  const controllers = [0, 1].map(() => ({ controllerUserIds: [player.user.id], controllerRevision: 1 }));
+  const leave = advance(gm.state, "failure");
+  await gm.send({ ...leave, values: { ...leave.values, controllers } });
+  const left = gm.state.version;
+  const extra = await stored();
+  expect(acting(extra)).toEqual([1, "extra:0"]);
+  await closeSocketServers();
+  const fresh = await (await connect())(host);
+  await fresh.send({ type: "history", values: await offered(host, left) });
+  expect(reversible(await stored())).toEqual(reversible(after));
+  await fresh.send({ type: "history", values: await offered(host, left) });
+  expect(reversible(await stored())).toEqual(reversible(extra));
+
+  async function offered(account: typeof host, version: number) {
+    const page = (await asToken(createHttpAgent().get(`/api/dnd5e/encounters/${gm.state.id}/history`), account.token).expect(200)).body as EncounterHistory;
+    const { correction } = page.entries.find(entry => entry.version === version)!;
+    if (!correction?.ok) throw new Error(`No correction for version ${version}`);
+    return correction.preview;
+  }
 });

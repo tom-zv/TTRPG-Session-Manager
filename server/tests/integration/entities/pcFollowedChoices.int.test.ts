@@ -90,6 +90,13 @@ describe('Magic Connoisseur', () => {
     await saved(...await alone(connoisseur.id, 'initiate-ability', ['int', 'Intelligence']));
     const { after } = await unchanged();
     expect([source(after, initiate.id)?.ability, source(after, connoisseur.id)?.ability]).toEqual(['int', 'int']);
+
+    // Both in one save, as Edit choices on the Magic Initiate sends them: the build still has the follower's old answer.
+    const [requests, sent] = await alone(initiate.id, 'spellcasting-ability', ['cha', 'Charisma']);
+    const follower = after.build.features.find(entry => entry.source.catalogId === connoisseur.id)!;
+    const both = await saved([...requests, { optionId: connoisseur.id, featureId: follower.id, selections: [picks('initiate-ability', ['cha', 'Charisma'])], keys: [] }], sent);
+    expect([source(both, initiate.id)?.ability, source(both, connoisseur.id)?.ability]).toEqual(['cha', 'cha']);
+    expect(both.build.features.find(entry => entry.id === follower.id)!.choices.find(answer => answer.key === 'initiate-ability')?.selections[0].key).toBe('cha');
   });
 
   test('with two Magic Initiates the player picks which one it follows', async () => {

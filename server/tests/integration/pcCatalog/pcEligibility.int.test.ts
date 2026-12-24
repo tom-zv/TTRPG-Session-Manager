@@ -276,6 +276,24 @@ test("a free discipline excludes grants and other slots' held or pending picks e
   }
 });
 
+test("the edition filter reads the book of an option that stores no edition, and lists homebrew without one under both", async () => {
+  const { preview, list } = await setup();
+  const none = (name: string, source: string) => option(name, { edition: null, source });
+  const adept = await none("Adept of the Cauldron", "tce");
+  const mark = await none("Dragonmark of the Forge", "EFA");
+  const house = await none("House Gift", "homebrew");
+  const older = await option("Older Gift", { edition: "2014", source: "PHB" });
+  const newer = await option("Reprinted Gift", { edition: "2024", source: "TCE" });
+  for (const read of [
+    (query: object) => list({ kind: "feat", ...query }),
+    (query: object) => preview({ kind: "feat", ...query }),
+  ]) {
+    expect(ids(await read({ edition: "2024" }))).toEqual([mark, house, newer]);
+    expect(ids(await read({ edition: "2014" }))).toEqual([adept, house, older]);
+    expect(await read({ edition: "2024", limit: 1, offset: 2 })).toMatchObject({ total: 3, rows: [{ id: newer }] });
+  }
+});
+
 test("a family choice lists the award edition's printing of a same-named option and keeps every other one", async () => {
   const { preview } = await setup();
   const metamagic = (name: string, edition: PcCatalogEdition | null, extra: Parameters<typeof option>[1] = {}) => option(name, {

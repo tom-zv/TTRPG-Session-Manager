@@ -1,5 +1,6 @@
 import { isPlainObject, mergeSettings, resolveSettings, validateSettingsPatch, type ResolvedSettings } from "../encounters/settings.js";
 import { ENCOUNTER_SETTINGS, type EncounterSettingsPatch } from "../encounters/dnd5e/settings.js";
+import { mergePlayViews, validatePlayViewsPatch, type PlayViews, type PlayViewsPatch } from "./playViews.js";
 
 /** Default encounter settings per game system, applied to newly created encounters. */
 const ENCOUNTER_DEFAULT_SCHEMAS = { dnd5e: ENCOUNTER_SETTINGS };
@@ -24,14 +25,17 @@ export interface UserPreferences {
   [key: string]: unknown;
   encounterDefaults?: EncounterDefaults;
   feedback?: Partial<CombatFeedback>;
+  /** GM accounts only. */
+  playViews?: PlayViews;
 }
 
-export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback">;
+export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback"> & { playViews?: PlayViewsPatch };
 
 export function validatePreferencesPatch(value: unknown): UserPreferencesPatch {
   if (!isPlainObject(value)) throw new Error("Preferences must be an object");
   for (const key of Object.keys(value)) {
     if (key === "feedback") validateSettingsPatch(FEEDBACK_SETTINGS, { feedback: value.feedback });
+    else if (key === "playViews") validatePlayViewsPatch(value.playViews);
     else if (key !== "encounterDefaults") throw new Error(`Unsupported preference "${key}"`);
   }
   if (!Object.hasOwn(value, "encounterDefaults")) return value as UserPreferencesPatch;
@@ -46,6 +50,7 @@ export function validatePreferencesPatch(value: unknown): UserPreferencesPatch {
 /** Stores only what the user set; defaults are resolved when an encounter is created. */
 export function mergeUserPreferences(current: UserPreferences, patch: UserPreferencesPatch): UserPreferences {
   const merged = { ...current };
+  if (patch.playViews) merged.playViews = mergePlayViews(current.playViews, patch.playViews);
   if (patch.feedback) merged.feedback = { ...current.feedback, ...patch.feedback };
   if (patch.encounterDefaults) {
     const defaults = { ...current.encounterDefaults };

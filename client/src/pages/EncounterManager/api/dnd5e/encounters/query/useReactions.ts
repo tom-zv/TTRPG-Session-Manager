@@ -1,0 +1,85 @@
+import { useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { EncounterReactions, PcReaction } from "shared/DTO/pcSheets/reactions.js";
+import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { USER_KEYS } from "src/api/query/keys.js";
+import { inSession } from "src/api/campaignsApi.js";
+import { isFreshRead } from "src/api/query/useCampaignQueries.js";
+import { requestJson } from "src/api/request.js";
+import { preferenceSession } from "src/api/userPreferencesApi.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import { getSocket } from "src/services/SocketService/socket.js";
+import { EncounterApiError, encounterError } from "../../../encounterApi.js";
+import { ENCOUNTER_KEYS } from "./keys.js";
+
+export type ReactionBoard = { campaignId: number; encounterId: number };
+
+const LOST_ACCESS = [401, 403, 404];
+
+async function getReactions({ campaignId, encounterId }: ReactionBoard, sessionToken: string, signal: AbortSignal): Promise<EncounterReactions> {
+  try {
+    return await inSession(sessionToken, () => requestJson<EncounterReactions>(
+      `/api/dnd5e/encounters/${encounterId}/reactions?campaignId=${campaignId}`, "Could not load the reactions", { signal },
+      encounterError,
+    ));
+  } catch (error) {
+    // A refusal takes back what was read before. Any other failure says nothing about access.
+    if (error instanceof EncounterApiError && LOST_ACCESS.includes(error.status)) return { characters: [] };
+    throw error;
+  }
+}
+
+/**
+ * The named reactions of one character, undefined until an answer for this sign-in names it. `current` is false
+ * while they are read again or could not be: the names may stay, but nothing may be said about what is left.
+ */
+export function usePcReactions(board: ReactionBoard, entityId: number): { reactions: readonly PcReaction[] | undefined; current: boolean } {
+  const { currentUser, sessionToken } = useAuth();
+  const session = currentUser && sessionToken ? preferenceSession(currentUser, sessionToken).scope : 0;
+  const queryFn = ({ signal }: { signal: AbortSignal }) => getReactions(board, sessionToken!, signal);
+  const query = useQuery({
+    queryKey: ENCOUNTER_KEYS.reactionsForSession(session, currentUser?.id ?? 0, board.campaignId, board.encounterId),
+    queryFn,
+    enabled: session !== 0,
+    // Private names leave the cache with the board, and a board opened again asks again.
+    gcTime: 0,
+  });
+  return {
+    reactions: query.data?.characters.find(character => character.entityId === entityId)?.reactions,
+    current: isFreshRead(query),
+  };
+}
+
+/**
+ * Keeps the named reactions of the mounted board in step with its socket. The board's own join asks for them again,
+ * and so does a session that was checked again, as a read refused before that check would otherwise stay empty.
+ */
+export function ReactionUpdates() {
+  const client = useQueryClient();
+  const { currentUser } = useAuth();
+  const checked = useRef(currentUser);
+  useEffect(() => {
+    if (checked.current === currentUser) return;
+    const again = checked.current?.id === currentUser?.id;
+    checked.current = currentUser;
+    if (!again || !currentUser) return;
+    void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactions() });
+    void client.invalidateQueries({ queryKey: USER_KEYS.preferences(currentUser.id) });
+  }, [client, currentUser]);
+  useEffect(() => {
+    const socket = getSocket("/encounter");
+    const queryKey = ENCOUNTER_KEYS.reactions();
+    const changed = () => { void client.invalidateQueries({ queryKey }); };
+    const lost = () => {
+      void client.cancelQueries({ queryKey });
+      void client.invalidateQueries({ queryKey, refetchType: "none" });
+    };
+    socket.on(EncounterSocketEvents.REACTIONS_CHANGED, changed);
+    socket.on("disconnect", lost);
+    return () => {
+      socket.off(EncounterSocketEvents.REACTIONS_CHANGED, changed);
+      socket.off("disconnect", lost);
+    };
+  }, [client]);
+  return null;
+}

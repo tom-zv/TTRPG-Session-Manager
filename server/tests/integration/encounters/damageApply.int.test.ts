@@ -1,10 +1,12 @@
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { describe, expect, test } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
-import type { EncounterHistory, HistoryAction } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, HistoryAction, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -450,7 +452,7 @@ describe("Damage a turn asked for", () => {
       return scriptedEncounterClient(await server.connect("/encounter", account.token), t.id, account.user.username);
     }
     const credits = async () => (await t.stats()).events.map(row => [row.sourceName, row.targetName, row.rawAmount]);
-    return { ...t, app, link, hit, open, skip, restart, credits };
+    return { ...t, app, link, hit, open, skip, restart, credits, run };
   }
 
   test("is refused whole once a second tab has answered for one of two, and goes through for the other on its own", async () => {
@@ -501,6 +503,79 @@ describe("Damage a turn asked for", () => {
     expect(await t.credits()).toEqual([["Scout", "Guard", 6], ["Scout", "Orin", 3]]);
     await fresh.send(damage(GUARD, 1));
     expect(await t.hp()).toEqual([40, 40, 31, 40, 37]);
+  });
+
+  test("1582 · every turn is settled once by its own link through a lost reply, a restart, a missed turn and a buried caster, and a rewind takes it all back", async () => {
+    const t = await burned();
+    const state = async () => (await snapshots.getSnapshot(t.id))!;
+    const opening = { hp: await t.hp(), credits: await t.credits() };
+    // The second one has the same name and words, and another caster.
+    await t.gm.send({ type: "effect", values: { type: "apply", source: HOUND, targets: [{ instanceId: GUARD }],
+      preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } } });
+    const first = t.gm.state.version;
+    // Another tab answers for one of two. Its reply is lost and it asks again, also after a restart.
+    const held = await t.hit({ [GUARD]: {}, [ORIN]: { share: "half" } });
+    const request = t.request(await t.hit({ [GUARD]: {} }, 4));
+    expect(await t.submit(await t.join(t.host), request)).toEqual({ success: true });
+    await t.settled();
+    const gm = await t.restart();
+    expect(await t.submit(gm, request)).toEqual({ success: false, error: expect.stringMatching(noLonger) });
+    expect(await t.submit(gm, t.request(held))).toEqual({ success: false, error: expect.stringMatching(noLonger) });
+    expect(await t.open()).toEqual([ORIN]);
+
+    const advance = async () => {
+      const [acting] = currentSlot(rosterState(gm.state))!.memberIds;
+      const controllers = acting === MIRA ? { controllerUserIds: [t.member.user.id], controllerRevision: 1 } : { controllerUserIds: [], controllerRevision: 0 };
+      await gm.send(turnRequest(gm.state, t.run, [controllers]));
+    };
+    // A whole round goes by with Orin still owed the first time.
+    for (let turn = 0; turn < 5; turn++) await advance();
+    const owed = async () => (await state()).effects!.dueDamage!.map(({ id, applicationId }) => ({ applicationId, dueId: id }));
+    const [missed, hounds, again] = await owed();
+    expect(missed).toEqual(t.link);
+    const openOf = async (link: typeof missed) => {
+      const board = await state();
+      return linkedDamage(board.effects, board, link)?.open.map(row => row.instanceId);
+    };
+    const openings = async () => [await openOf(missed), await openOf(hounds), await openOf(again)];
+    expect(await openings()).toEqual([[ORIN], [GUARD], [GUARD, ORIN]]);
+
+    await gm.send({ type: "moveToGrave", values: { targetId: SCOUT } });
+    const settle = async (link: typeof missed, source: number, amount: number, answers: Record<number, Answer>) =>
+      t.submit(gm, t.request({ ...await t.review(t.host, source, plainRoll(amount), answers), link } as DamageRequest));
+    expect(await settle(missed, SCOUT, 6, { [ORIN]: { share: "half" } })).toEqual({ success: true });
+    expect(await settle(again, SCOUT, 5, { [GUARD]: { share: "zero" }, [ORIN]: {} })).toEqual({ success: true });
+    // An ordinary hit of the same caster answers no turn.
+    expect(await t.submit(gm, t.request(await t.review(t.host, HOUND, plainRoll(2), { [GUARD]: {} })))).toEqual({ success: true });
+    expect(await openings()).toEqual([[], [GUARD], [GUARD]]);
+    const [, , recipientOfAgain] = await owed();
+    const ember = (await state()).effects!.applications.find(app => app.id === recipientOfAgain.applicationId)!;
+    await gm.send({ type: "effect", values: { type: "noDamage", dueId: again.dueId!, recipientIds: ember.recipients.filter(row => row.instanceId === GUARD).map(row => row.id) } });
+    await gm.send(hidden(HOUND, true));
+    expect(await settle(hounds, HOUND, 7, { [GUARD]: {} })).toEqual({ success: true });
+    expect(await openings()).toEqual([[], [], []]);
+
+    const credits = [["Scout", "Guard", 4], ["Scout", "Orin", 3], ["Scout", "Orin", 5], ["Hound", "Guard", 2], ["Hound", "Guard", 7]];
+    const end = { hp: await t.hp(), credits: await t.credits(), effects: (await state()).effects!.settlements };
+    expect(end.credits).toEqual(credits);
+    // 2 temporary HP took the first of it.
+    expect(end.hp).toEqual([40, 40, opening.hp[GUARD] - 11, 40, 32]);
+    // Players read nothing of a hidden source, nor of what a turn asked for.
+    expect(JSON.stringify(await t.activity(t.member))).not.toMatch(/Hound|settle|due|No damage this time/i);
+
+    const entry = (await t.activity(t.host)).entries.find(row => row.version === first + 1)!;
+    const group = async (kind: "rewind" | "redo") => {
+      const plan = (await asToken(t.http.get(`/api/dnd5e/encounters/${t.id}/history/${entry.operationId}/rewind-preview`).query({ kind }), t.host.token).expect(200)).body as RewindPreview;
+      if (!plan.ok) throw new Error(plan.reason);
+      await gm.send({ type: "history", values: plan.preview });
+    };
+    await group("rewind");
+    expect({ hp: await t.hp(), credits: await t.credits() }).toEqual(opening);
+    expect(await t.open()).toEqual([GUARD, ORIN]);
+    expect((await state()).effects!.dueDamage).toHaveLength(1);
+    await group("redo");
+    expect({ hp: await t.hp(), credits: await t.credits(), effects: (await state()).effects!.settlements }).toEqual(end);
+    expect(gm.state).toEqual(await state());
   });
 
   test("leaves a chosen zero owed, and refuses a hit that reaches nobody", async () => {

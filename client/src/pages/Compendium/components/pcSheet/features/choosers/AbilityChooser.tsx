@@ -1,6 +1,7 @@
 import { useId, useRef } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import { pcWastingPlacements } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { fillAll, movableSlot, nextSlot, pressAbility } from "./abilityPlacement.js";
 import { pressPick, type ChoiceDraft } from "./draft.js";
@@ -49,6 +50,10 @@ export function AbilityChooser({ definition, draft, onChange, scores, anyAbility
   const amount = plain?.amount;
 
   const emit = (next: ChoiceDraft) => onChange({ ...next, dirty: true });
+  // No placement fits whole: these waste the fewest points, and only they can be made past the maximum. The server
+  // judges a customized background's increases as one that must fit.
+  const wasting = weightedDefinition && !anyAbility ? pcWastingPlacements(weightedDefinition, weights, scores ?? {}) : [];
+  const wastes = (placement: readonly string[]) => wasting.some(best => placement.every((ability, index) => !ability || best[index] === ability));
   const place = (ability: PcAbility) => {
     if (plain) {
       const pick = { key: ability, label: labels.get(ability) ?? NAMES[ability] };
@@ -104,9 +109,11 @@ export function AbilityChooser({ definition, draft, onChange, scores, anyAbility
           const name = labels.get(ability) ?? NAMES[ability];
           const score = scores?.[ability];
           const increase = movedWeight ?? nextWeight ?? amount ?? 1;
-          const over = definition.ceiling !== undefined && score !== undefined && score + increase > definition.ceiling;
+          const over = definition.ceiling !== undefined && score !== undefined && score + increase > definition.ceiling
+            && !(!isPlaced && wastes(pressAbility(weights, placed, ability, lastPlaced.current)));
           const blocked = !isPlaced && (unlisted || over || (full && !weighted && plain?.count !== 1));
-          const becomes = score !== undefined && weight !== undefined ? Math.min(30, score + weight) : undefined;
+          const maximum = definition.ceiling !== undefined && wastes(placed) ? definition.ceiling : 30;
+          const becomes = score !== undefined && weight !== undefined ? Math.max(score, Math.min(maximum, score + weight)) : undefined;
           // The weight is in the name; so is the score, and what it becomes.
           const label = `${name}${weight ? `, ${signed(weight)}` : ""}${score !== undefined ? `, score ${score}${becomes !== undefined ? ` becomes ${becomes}` : ""}` : ""}`;
           return (

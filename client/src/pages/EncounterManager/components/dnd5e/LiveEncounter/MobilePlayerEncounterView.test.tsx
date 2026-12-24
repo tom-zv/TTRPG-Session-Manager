@@ -314,7 +314,7 @@ test("an ended fight offers the summary and history but never opens a private sh
   expect(screen.getByRole("button", { name: "Past fights" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^My Sheet/i })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Activity" }));
-  await screen.findByText("No activity yet");
+  await screen.findByText("No activity yet.");
   expect(screen.queryByRole("button", { name: /Undo|Redo|Rewind|End My Turn/ })).toBeNull();
   await waitFor(() => expect(currentUrl()).toBe(route));
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
@@ -372,18 +372,19 @@ test.each(["Board", "My Sheet"])("%s reviews and defers only controlled checks",
     await user.click(sheet);
     await screen.findByRole("tab", { name: "Play" });
   }
-  await user.click(screen.getByText(/^2 pending/));
+  await user.click(screen.getByRole("button", { name: "2 pending saves" }));
   expect(document.body).not.toHaveTextContent(/Invisible foe|check #3|check #4/);
-  await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
   await user.keyboard("{Escape}");
-  const end = screen.getByRole("button", { name: /^End .*turn$/i });
+  const end = screen.getByRole("button", { name: /^End .*turn/i });
   await waitFor(() => expect(end).toBeEnabled());
   await user.click(end);
-  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Unanswered saves stay pending.");
+  expect(screen.getByRole("button", { name: "End turn · defer 2" })).toBeEnabled();
   expect(screen.getByRole("dialog")).not.toHaveTextContent(/Invisible foe|All fail/);
-  await user.click(screen.getAllByRole("button", { name: "Pass" })[1]);
-  await user.dblClick(screen.getByRole("button", { name: "Resolve, defer rest and advance" }));
+  await user.click(screen.getAllByRole("button", { name: /^Pass/ })[1]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 to apply · 0 for later");
+  await user.dblClick(screen.getByRole("button", { name: "Apply & end turn" }));
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     baseVersion: 41, requestedEvents: [{ type: "advanceTurn", values: {
       pendingIds: due.filter(p => p.instanceId === 3).map(p => String(p.id)), defer: true,
@@ -394,7 +395,7 @@ test.each(["Board", "My Sheet"])("%s reviews and defers only controlled checks",
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(view === "Board" ? 0 : 1);
 });
 
-test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answer from %s", async view => {
+test.each(["Board", "My Sheet"])("Back and Forward close the review opened from %s, whose answer waits for the next time", async view => {
   const user = userEvent.setup();
   withSaves();
   renderPlayer("/compendium");
@@ -404,11 +405,11 @@ test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answ
     await user.click(await sheetButton());
     await screen.findByRole("tab", { name: "Play" });
   }
-  const end = () => screen.getByRole("button", { name: /^End .*turn$/i });
+  const end = () => screen.getByRole("button", { name: /^End .*turn/i });
   await waitFor(() => expect(end()).toBeEnabled());
   await user.click(end());
-  await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
-  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 2");
+  await user.click(screen.getAllByRole("button", { name: /^Pass/ })[0]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 to apply");
 
   const distance = view === "My Sheet" ? 2 : 1;
   await go(-distance);
@@ -419,7 +420,7 @@ test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answ
   if (view === "My Sheet") await screen.findByRole("tab", { name: "Play" });
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(end());
-  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 to apply · 0 for later");
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
@@ -434,30 +435,29 @@ test("a competing resolution keeps only valid choices, then losing control retir
   await user.click(await sheetButton());
   await screen.findByRole("tabpanel", { name: "Spells" });
   expect(screen.getByRole("region", { name: /^My Sheet/i }).scrollTop).toBe(140);
-  await user.click(screen.getByText(/^2 pending/));
-  await user.click(screen.getByRole("button", { name: "Resolve saves" }));
-  for (const choice of screen.getAllByRole("button", { name: "Fail" })) await user.click(choice);
+  await user.click(screen.getByRole("button", { name: "2 pending saves" }));
+  for (const choice of screen.getAllByRole("button", { name: /^Fail/ })) await user.click(choice);
   const updated = { ...board, version: 42 };
   projectBoard(updated, resolveSaves(board.effects!, [
     { pendingId: board.effects!.pending[0].id, revision: 1, outcome: "dismiss" },
   ])!.state);
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
-  expect(await screen.findByRole("alert")).toHaveTextContent(/1 resolved/);
-  expect(screen.getByRole("button", { name: "Save results" })).toBeDisabled();
-  expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(1);
+  expect(await screen.findByText("One answer went with its save. Nothing was sent for it.")).toBeVisible();
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 1 selected");
+  expect(screen.getAllByRole("button", { name: /^Fail/, pressed: true })).toHaveLength(1);
   server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [
     { ...pc, controllerUserIds: [], controllerRevision: 1 }, goblin, hidden,
   ] })));
   act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
   await waitFor(() => expect(currentUrl()).toBe(route));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByRole("button", { name: /My Sheet|End My Turn/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /My Sheet|End .*turn|pending/i })).toBeNull();
   expect(document.body).not.toHaveTextContent(/Pact Magic|check #|pending/i);
   await waitFor(() => expect(screen.getByRole("heading", { name: "Ford" })).toHaveFocus());
   await waitFor(() => expect(goblinRow()).toBeVisible());
 });
 
-test("a hit beside an open list of saves leaves it open, and beside open answers leaves those, with nothing of a hidden creature", async () => {
+test("a hit beside open answers counts one more save and leaves the answers, with nothing of a hidden creature", async () => {
   const user = userEvent.setup();
   const board = withSaves();
   const held = changeEffects(board.effects!, board, { type: "apply", source: 3, preset: { name: "Focus", concentration: true }, targets: [{ instanceId: 3 }] })!;
@@ -469,40 +469,34 @@ test("a hit beside an open list of saves leaves it open, and beside open answers
     projectBoard(next, effects);
     act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: next }); });
   };
-  const list = (await screen.findByText(/^2 pending/)).closest("details")!;
-  await user.click(screen.getByText(/^2 pending/));
-  expect(list.open).toBe(true);
   // One hit on the player's own caster, and one on the hidden one, which only the GM hears of.
   const one = afterDamage(afterDamage(board.effects!, 3, 4, false), 5, 4, false);
   show(one, 42);
-  expect(await screen.findByText(/^3 pending/)).toBeVisible();
-  expect(list).toBeInTheDocument();
-  expect(list.open).toBe(true);
-  expect(list).toHaveTextContent(/Concentration/);
-  await user.click(screen.getByRole("button", { name: "Resolve saves" }));
+  await user.click(await screen.findByRole("button", { name: "3 pending saves" }));
   const dialog = screen.getByRole("dialog");
-  await user.click(within(dialog).getAllByRole("button", { name: "Pass" })[1]);
+  expect(dialog).toHaveTextContent(/Concentration/);
+  await user.click(within(dialog).getAllByRole("button", { name: /^Pass/ })[1]);
   show(afterDamage(one, 3, 6, false), 43);
   await waitFor(() => expect(dialog).toHaveTextContent("1 of 4 selected"));
-  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeDisabled();
-  await user.click(within(dialog).getByRole("button", { name: "Review changes" }));
-  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeEnabled();
+  expect(dialog).toHaveTextContent(`New save for ${pc.name}. Other answers kept.`);
+  expect(within(dialog).getByRole("button", { name: "Apply selected" })).toBeEnabled();
   expect(document.body.innerHTML).not.toMatch(/Invisible foe|Lure/);
 });
 
-test("a player's answers to a turn the GM ended are not sent, and one line says whose turn it was", async () => {
+test("a turn the GM ended closes its review, sends nothing and keeps the answer to a save that still waits", async () => {
   const user = userEvent.setup();
   withSaves();
   renderPlayer();
   await sheetButton();
-  const end = screen.getByRole("button", { name: /^End .*turn$/i });
+  const end = screen.getByRole("button", { name: /^End .*turn/i });
   await waitFor(() => expect(end).toBeEnabled());
   await user.click(end);
-  await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
+  await user.click(screen.getAllByRole("button", { name: /^Pass/ })[0]);
   act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "42", version: 42, createdAt: encounter.createdAt,
     appliedEvents: [{ type: "nextTurn", values: {} }] }));
-  expect(await screen.findByText(`${possessive(pc.name)} turn moved on. Your marked saves were not sent.`)).toBeVisible();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(screen.getByRole("button", { name: "2 pending saves" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 2 selected");
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
@@ -534,18 +528,19 @@ test("a board update that removes control before any watch refusal still says wh
   expect(await screen.findByText(`${pc.name}’s sheet is unavailable.`)).toBeVisible();
 });
 
-test.each(["Board", "My Sheet"])("%s discards older activity in flight when visibility changes, then retires an open correction on disconnect", async view => {
+test.each(["Board", "My Sheet"])("%s discards older activity in flight when visibility changes, and keeps the read rows without corrections while disconnected", async view => {
   const user = userEvent.setup();
   const reading = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
   const preview = { encounterId: 7, version: 41, runId: "live", kind: "undo", anchorOperationId: "hit",
     targets: [{ operationId: "hit", expectedLastReversalId: null }] };
   const page = { encounterId: 7, version: 41, phase: "running", runId: "live" };
-  const entry = { operationId: "hit", version: 40, source: "player", round: 1, affected: [], isEffective: true,
-    correction: { ok: true, preview } };
+  const entry = { operationId: "hit", version: 40, source: "player", round: 1, affected: [], results: [], isEffective: true,
+    correction: { ok: true, preview, review: true, outcomes: [] } };
   let changed = false;
   server.use(http.get("/api/dnd5e/encounters/7/history", async ({ request }) => {
-    if (new URL(request.url).searchParams.has("beforeVersion")) {
+    const query = new URL(request.url).searchParams;
+    if (query.has("beforeVersion") && query.get("limit") !== "1") {
       reading.resolve();
       await held.promise;
       return json({ ...page, entries: [{ ...entry, operationId: "old", summary: "Old archer" }], nextCursor: null });
@@ -565,21 +560,54 @@ test.each(["Board", "My Sheet"])("%s discards older activity in flight when visi
   changed = true;
   act(() => socket().serverEmit("encounter:templateUpdated", { templateId: goblin.templateId }));
   await act(async () => held.resolve());
-  await user.click(await screen.findByRole("button", { name: /Undo #40 Public hit/ }));
+  await user.click(await screen.findByRole("button", { name: /^Review Undo · Public hit/ }));
   expect(document.body).not.toHaveTextContent(/Old archer|Prior hit|Rewind/);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Unavailable" }));
-  await user.click(screen.getByRole("button", { name: "Confirm undo" }));
-  await screen.findByText(/Correction refused/);
+  await user.click(screen.getByRole("button", { name: "Undo action" }));
+  await screen.findByText("Correction unavailable.");
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     requestedEvents: [{ type: "history", values: preview }],
   }]]);
   act(() => socket().serverDisconnect());
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await screen.findByText("Out of date. Reconnecting…");
+  expect(screen.getByRole("dialog", { name: "Activity" })).toHaveTextContent("Public hit");
+  expect(screen.queryByRole("button", { name: /^Review Undo/ })).toBeNull();
   act(() => socket().serverConnect());
-  await screen.findByRole("button", { name: "Activity" });
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Review Undo/ })).toHaveAttribute("aria-disabled", "false"));
   expect(socket().emitsOf("encounter:request")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Stats & Log" })).toBeNull();
+});
+
+test("on a phone an open review stands beside a private change of the GM, sends what it showed, and ends with a hit", async () => {
+  const user = userEvent.setup();
+  let version = 41;
+  const shown = (id: string) => ({ encounterId: 7, version, runId: "live", kind: "undo", anchorOperationId: id, targets: [{ operationId: id, expectedLastReversalId: null }] });
+  const row = (id: string, at: number, summary: string) => ({ operationId: id, version: at, summary, source: "player", round: 1, affected: [], results: [], isEffective: true,
+    correction: { ok: true, preview: shown(id), review: true, outcomes: [] } });
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version, phase: "running", runId: "live", nextCursor: null,
+    entries: [row("turn", 40, "Turn advanced"), row("hit", 39, "Prior hit")] })));
+  const operation = (event: object) => act(() => {
+    version++;
+    socket().serverEmit("encounter:operation", { encounterId: 7, version, operationId: `op-${version}`, createdAt: "", appliedEvents: [event] });
+  });
+  renderPlayer();
+  await user.click(await screen.findByRole("button", { name: "Activity" }));
+  await user.click(await screen.findByRole("button", { name: /^Review Undo · Ended the turn/ }));
+  const review = shown("turn");
+  const dialog = screen.getByRole("dialog", { name: "Undo action?" });
+  const text = dialog.textContent;
+  operation({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Private", round: 4, repeat: false, count: null, side: "start" } } });
+  expect(dialog.textContent).toBe(text);
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  await user.click(screen.getByRole("button", { name: "Undo action" }));
+  await waitFor(() => expect(socket().emitsOf("encounter:request")).toMatchObject([[{ requestedEvents: [{ type: "history", values: review }] }]]));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Undo action?" })).toBeNull());
+
+  await user.click(await screen.findByRole("button", { name: /^Review Undo · Prior hit/ }));
+  operation({ type: "damage", values: { targetId: 4, amount: 1 } });
+  expect(await screen.findByText(/Activity changed/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Undo action" })).toBeNull();
+  expect(socket().emitsOf("encounter:request")).toHaveLength(1);
 });
 
 test.each(["live", "remounted"])("returning control restores My Sheet on the %s board after the watch emptied My Characters", async mode => {
@@ -625,7 +653,7 @@ test.each(["live", "remounted"])("returning control restores My Sheet on the %s 
   revision++;
   if (mode === "remounted") await go(-1);
   else signal();
-  await screen.findByRole("button", { name: /^End .*turn$/i });
+  await screen.findByRole("button", { name: /^End .*turn/i });
   expect(await sheetButton()).toBeVisible();
   expect(currentUrl()).toBe(route);
   expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull();
@@ -639,7 +667,7 @@ test("a fast return to another owned turn ignores the second click but accepts f
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
   socket().autoAck("encounter:request", () => ({ success: true }));
   renderPlayer();
-  const end = await screen.findByRole("button", { name: /^End .*turn$/i });
+  const end = await screen.findByRole("button", { name: /^End .*turn/i });
   await waitFor(() => expect(end).toBeEnabled());
   fireEvent.click(end, { detail: 1 });
   act(() => socket().serverEmit("encounter:operation", {
@@ -665,20 +693,18 @@ test("changing the concentration rule retires a failure before a phone player ca
   const { queryClient } = renderPlayer();
   await user.click(await sheetButton());
   await screen.findByRole("tab", { name: "Play" });
-  await user.click(screen.getByText(/^1 pending/));
-  await user.click(screen.getByRole("button", { name: "Resolve saves" }));
-  await user.click(screen.getByRole("button", { name: "Fail" }));
+  await user.click(screen.getByRole("button", { name: "1 pending save" }));
+  await user.click(screen.getByRole("button", { name: /^Fail/ }));
   const updated = structuredClone(board);
   updated.version++;
   updated.settings = { ...updated.settings, automation: { ...updated.settings.automation, concentrationLoss: false } };
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
-  await screen.findByRole("alert");
   const dialog = screen.getByRole("dialog");
-  expect(dialog).toHaveTextContent("A failure does not end concentration");
-  await user.click(within(dialog).getByRole("button", { name: "Review changes" }));
-  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeDisabled();
-  await user.click(within(dialog).getByRole("button", { name: "Fail" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save results" }));
+  await waitFor(() => expect(dialog).toHaveTextContent("A failure does not end concentration"));
+  expect(dialog).toHaveTextContent(`Concentration changed. Check ${possessive(pc.name)} result again.`);
+  expect(within(dialog).getByRole("button", { name: "Apply selected" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: /^Fail/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Apply selected" }));
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     baseVersion: 42, requestedEvents: [{ type: "effect", values: { resolutions: [{ outcome: "failure" }] } }],
   }]]);
@@ -725,7 +751,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
       alertOperation(42, "nextTurn");
     }
     if (type === "nextTurn") await screen.findByText(turnLabel("Current turn", "Goblin"));
-    else await screen.findByRole("button", { name: /^End .*turn$/i });
+    else await screen.findByRole("button", { name: /^End .*turn/i });
     expect(vibrate).not.toHaveBeenCalledWith(100);
   } finally {
     vi.unstubAllGlobals();
@@ -1276,7 +1302,7 @@ describe("several controlled characters", () => {
     await screen.findByRole("button", { name: /^My Sheet/ });
     act(() => socket().serverDisconnect());
     await screen.findByText("Reconnecting… Changes paused.");
-    expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^End .*turn/i })).toBeNull();
   });
 
   test("End Turn names the acting character", async () => {
@@ -1636,7 +1662,7 @@ describe("P18 fix round 2 · several controlled characters through real entries"
     await user.click(screen.getAllByRole("button", { name: /Goblin/ })[0]);
     expect(screen.queryAllByRole("button", { name: /^Reaction/ })).toEqual([]);
     expect(screen.queryAllByRole("checkbox", { name: /^Select / })).toEqual([]);
-    expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^End .*turn/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Find me/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).toBeNull();
@@ -1751,4 +1777,55 @@ describe("a press belongs to the board state it was made on", () => {
     await user.click(apply());
     await waitFor(() => expect(kinds()).toEqual(["setCharges"]));
   });
+});
+
+test.each([390, 1440].flatMap(width => ["2 pending saves", "End"].flatMap(opener => [false, true].map(back => ({ width, opener, back })))))(
+  "saves opened by $opener close with a change of page made without a connection, and keep the answer (returned $back, $width)", async ({ width, opener, back }) => {
+    installMatchMedia(width);
+    const user = userEvent.setup();
+    withSaves();
+    renderPlayer();
+    const launch = async () => user.click(await screen.findByRole("button", { name: opener === "End" ? /^End .*turn/i : opener }));
+    await waitFor(() => expect(screen.getByRole("button", { name: opener === "End" ? /^End .*turn/i : opener })).toBeEnabled(), { timeout: 4000 });
+    await launch();
+    await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /^Pass/ })[0]);
+    act(() => socket().serverDisconnect());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await go("/compendium");
+    if (back) await go(route);
+    act(() => socket().serverConnect());
+    await act(async () => { await new Promise(done => setTimeout(done, 100)); });
+    expect(currentUrl()).toBe(back ? route : "/compendium");
+    expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+    if (!back) await go(route);
+    await waitFor(() => expect(screen.getByRole("button", { name: opener === "End" ? /^End .*turn/i : opener })).toBeEnabled(), { timeout: 4000 });
+    await launch();
+    expect(within(screen.getByRole("dialog")).getAllByRole("button", { pressed: true })).toHaveLength(1);
+  });
+
+test.each([390, 1366])("the Encounter tab returns to the same board, with the marked save, the typed roll and no open dialog or sheet (%i)", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  withSaves();
+  renderPlayer();
+  await user.click(await sheetButton());
+  await waitFor(() => expect(currentUrl()).toBe(`${route}?sheet=3`));
+  const saves = () => screen.findByRole("button", { name: "2 pending saves" });
+  await user.click(await saves());
+  const rows = () => within(screen.getByRole("dialog")).getAllByRole("group");
+  await user.click(within(rows()[0]).getByRole("button", { name: /^Fail/ }));
+  await user.click(within(rows()[1]).getByRole("button", { name: /^Roll entry/ }));
+  await user.type(within(rows()[1]).getByRole("textbox"), "19");
+  const joins = socket().emitsOf("encounter:join").length;
+  await go("/compendium");
+  // The tab's own address. It names no campaign and no sheet.
+  await go("/encounter-manager");
+  await waitFor(() => expect(currentUrl()).toBe(route));
+  expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+  await user.click(await saves());
+  expect(within(screen.getByRole("dialog")).getAllByRole("button", { pressed: true }).map(one => one.textContent)).toEqual(["Fail", "Pass"]);
+  if (!within(rows()[1]).queryByRole("textbox")) await user.click(within(rows()[1]).getByRole("button", { name: /^Roll entry/ }));
+  expect(within(rows()[1]).getByRole("textbox")).toHaveValue("19");
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins);
+  expect(socket().emitsOf("encounter:leave")).toHaveLength(0);
 });

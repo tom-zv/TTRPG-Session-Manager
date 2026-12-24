@@ -3,26 +3,31 @@ import type { UserPreferencesResponse } from "shared/DTO/users/types.js";
 import { USER_KEYS } from "./query/keys.js";
 import { overlappingWrites } from "./query/overlappingWrites.js";
 import type { UserPreferences, UserPreferencesPatch } from "shared/domain/users/preferences.js";
-import { requestJson } from "./request.js";
+import { readFailure, requestJson } from "./request.js";
 
 const beginWrite = overlappingWrites();
 
 type PreferenceSession = {
   token: string;
+  isGm: boolean;
   scope: number;
   queryKey: readonly unknown[];
 };
 
-// AuthProvider supplies a fresh user object on sign-in. Keep the token out of query keys.
-const sessions = new WeakMap<{ id: number }, PreferenceSession>();
+/** The last session of each account. Keep the token out of query keys. */
+const sessions = new Map<number, PreferenceSession>();
 let nextScope = 0;
 
-export function preferenceSession(currentUser: { id: number }, sessionToken: string): PreferenceSession {
-  const existing = sessions.get(currentUser);
-  if (existing?.token === sessionToken) return existing;
+/**
+ * One session per account and token, so checking a session again keeps what is under way in it. A new sign-in
+ * brings a new token. A changed role starts anew too, as the server answers another role differently.
+ */
+export function preferenceSession({ id, isGm = false }: { id: number; isGm?: boolean }, sessionToken: string): PreferenceSession {
+  const existing = sessions.get(id);
+  if (existing?.token === sessionToken && existing.isGm === isGm) return existing;
   const scope = ++nextScope;
-  const session = { token: sessionToken, scope, queryKey: [...USER_KEYS.preferences(currentUser.id), scope] };
-  sessions.set(currentUser, session);
+  const session = { token: sessionToken, isGm, scope, queryKey: [...USER_KEYS.preferences(id), scope] };
+  sessions.set(id, session);
   return session;
 }
 
@@ -32,10 +37,18 @@ function checkSession({ token }: PreferenceSession) {
   }
 }
 
+/** The server answered that nothing was saved. Any other failure of a save leaves that unknown. */
+export class PreferencesRefusedError extends Error {}
+
+const preferencesError = async (response: Response, fallback: string): Promise<Error> => {
+  const { message } = await readFailure(response, fallback);
+  return response.status < 500 ? new PreferencesRefusedError(message) : new Error(message);
+};
+
 async function preferencesRequest(session: PreferenceSession, init: RequestInit, fallback: string): Promise<UserPreferences> {
   checkSession(session);
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` };
-  const data = await requestJson<UserPreferencesResponse>("/api/users/me/preferences", fallback, { ...init, headers });
+  const data = await requestJson<UserPreferencesResponse>("/api/users/me/preferences", fallback, { ...init, headers }, preferencesError);
   checkSession(session);
   return data.preferences;
 }

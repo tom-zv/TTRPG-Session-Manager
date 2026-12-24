@@ -7,7 +7,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import { pcDerivedSize, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcDerivedSize, pcMaximumBonus, pcRebasedCredit, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
@@ -16,7 +16,7 @@ import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/
 import { readEntity, updateEntity } from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityUpdateDB } from "../compendium/entities/dnd5e/types.js";
 import {
-  lockPcSheetRow, readPcCurrentHp, readPcSheetRow, samePcJson, storePcBuild, storePcBuildRevision, storePcCurrentHp, storePcPlay,
+  lockPcSheetRow, readPcCurrentHp, readPcSheetRow, samePcJson, storePcBuild, storePcBuildRevision, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 
 // ─── Stat-block fields owned by the build ────────────────────────────────────
@@ -86,9 +86,14 @@ function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, k
   return { ...Object.fromEntries(keys.filter(key => notable(totals[key])).map(key => [key, statText(totals[key])])), ...custom };
 }
 
-/** The stat-block values a build writes through (custom legacy skill/save keys are kept). */
-export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet) {
+/**
+ * The stat-block values a build writes through (custom legacy skill/save keys are kept). A stat block has no field for
+ * Initiative: a total other than the Dexterity modifier it shows is its printed line, as a creature's is (C14-1-R4).
+ */
+export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet, { dex }: Pick<DnD5eEntityDetails["abilityScores"], "dex">) {
   const size = pcDerivedSize(build, calculated.level);
+  const initiative = statText(calculated.initiative);
+  const shown = statText({ ...calculated.initiative, overrideText: undefined, total: Math.floor((dex - 10) / 2) });
   return {
     languages: [...build.training.languages],
     ...(build.story.alignment !== undefined ? { alignment: build.story.alignment } : {}),
@@ -97,28 +102,75 @@ export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet)
     ac: calculated.ac.total,
     ...(size !== undefined ? { size } : {}),
     passivePerception: calculated.passivePerception.total,
+    // A typed total that reads as HTML is refused on a printed line.
+    printedDetails: initiative === shown || /<[a-z/!]/i.test(initiative) ? null : { initiative },
   } satisfies UpdateEntityRequest;
+}
+
+/** The sheet row and current HP after a write settled the maximum HP. */
+export interface SettledVitals {
+  row: PcSheetRow;
+  currentHp: number | null;
+}
+
+/**
+ * Books the whole owed HP bonus when an inventory write changed what items add to it (the bonus of the rows `before` and
+ * `after` differs), as `settleMaxHp` does: a full character stays full and a lower maximum clamps. Any other write settles
+ * nothing, so an unrelated Gear edit never moves HP. While an encounter holds the character the amount stays owed.
+ */
+async function settleItemHitPoints(
+  connection: PoolConnection, entityId: number, { hp, abilityScores: { con } }: DnD5eEntityDetails,
+  before: readonly PcInventoryRow[], after: readonly PcInventoryRow[],
+): Promise<(SettledVitals & { hp: number }) | undefined> {
+  const row = await lockPcSheetRow(connection, entityId);
+  const { build } = row;
+  if (!build || pcMaximumBonus(build, con, before) === pcMaximumBonus(build, con, after) || await readLivePc(connection, entityId, row)) return;
+  const { maximum, credit } = pcSettledMaximum(build, after, { base: hp, credit: build.hpCredit, held: con, con });
+  if (credit === (build.hpCredit ?? 0)) return;
+  const moved = maximum !== hp;
+  if (row.buildRevision >= PC_LIMITS.revision || (moved && (row.playRevision >= PC_LIMITS.revision || row.carryRevision >= PC_LIMITS.revision))) {
+    throw revisionLimit();
+  }
+  const credited: PcBuild = { ...build, hpCredit: credit };
+  if (credit === 0) delete credited.hpCredit;
+  const settled: PcSheetRow = {
+    ...row, build: credited, buildRevision: row.buildRevision + 1,
+    playRevision: row.playRevision + Number(moved), carryRevision: row.carryRevision + Number(moved),
+  };
+  await storePcBuild(connection, entityId, credited, settled.buildRevision);
+  const stored = await readPcCurrentHp(connection, entityId);
+  const currentHp = stored === hp && maximum > hp ? maximum : clampPcCurrentHp(stored, maximum);
+  if (currentHp !== stored) await storePcCurrentHp(connection, entityId, currentHp);
+  if (moved) await storePcPlay(connection, entityId, null, { play: settled.playRevision, carry: settled.carryRevision });
+  return { row: settled, currentHp, hp: maximum };
 }
 
 /**
  * After an inventory write under the entity's lock: brings the stat-block totals that worn items change
- * up to date. The build is the same, so its revision is too. Before a first build the stat block is the
- * GM's own. `rows` carry their `rules`.
+ * up to date, without a build revision, and settles maximum HP when the write changed what items add to it, which has
+ * revisions of its own (the answer, for a caller that holds the row from before). Before a first build the stat block is
+ * the GM's own. The rows `before` and `after` the write carry the `rules` of one read, so nothing but the write differs.
  */
-export async function syncPcStatBlock(connection: PoolConnection, entityId: number, rows: readonly PcInventoryRow[]): Promise<void> {
+export async function syncPcStatBlock(
+  connection: PoolConnection, entityId: number, before: readonly PcInventoryRow[], rows: readonly PcInventoryRow[],
+): Promise<SettledVitals | undefined> {
   const { build, play } = await readPcSheetRow(connection, entityId);
   if (!build) return;
   const stored = await readEntity(connection, entityId);
   if (!stored || stored.role !== "pc") return;
   const entity = dnd5eEntityDbToDomain(stored);
-  const { ac, skills, saves, passivePerception, size } =
-    pcStatBlockFields(build, calculatePcSheet(entity, build, play ?? initialPcPlayState(), rows));
+  const { con } = entity.abilityScores;
+  const settled = pcMaximumBonus(build, con, before) === pcMaximumBonus(build, con, rows)
+    ? undefined : await settleItemHitPoints(connection, entityId, entity, before, rows);
+  const { ac, skills, saves, passivePerception, size, printedDetails } =
+    pcStatBlockFields(build, calculatePcSheet(entity, build, play ?? initialPcPlayState(), rows), entity.abilityScores);
   const current = {
     ac: entity.ac, skills: entity.skills ?? {}, saves: entity.saves ?? {}, passivePerception: entity.passivePerception,
-    size: size === undefined ? undefined : entity.size,
+    size: size === undefined ? undefined : entity.size, printedDetails: entity.printedDetails ?? null, hp: entity.hp,
   };
-  const next = { ac, skills, saves, passivePerception, size };
+  const next = { ac, skills, saves, passivePerception, size, printedDetails, hp: settled?.hp ?? entity.hp };
   if (!samePcJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
+  return settled;
 }
 
 function sameTotal(text: string, modifier: PcCalculatedModifier): boolean {
@@ -172,15 +224,24 @@ export interface PcTemplateWrite {
  * - With or without a build, a change to any template field a build save may replace
  *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
  * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
- * NPCs and role changes keep the legacy behaviour unchanged.
+ * NPCs and role changes keep the legacy behaviour, except that a change back to PC writes the sheet's Initiative line.
  * `loadRows` reads the carried rows with their `rules`, only for a character with a build.
  */
 export async function syncPcBuildWithTemplateWrite(
   connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB, loadRows: () => Promise<readonly PcInventoryRow[]>,
 ): Promise<PcTemplateWrite> {
   const stored = await readEntity(connection, entityId);
-  if (!stored || stored.role !== "pc") return { data, finish: () => Promise.resolve() };
+  if (!stored || (stored.role !== "pc" && data.role !== "pc")) return { data, finish: () => Promise.resolve() };
   const row = await lockPcSheetRow(connection, entityId);
+  if (stored.role !== "pc") {
+    // Back to a player character: this save writes the sheet's Initiative line again.
+    if (!row.build) return { data, finish: () => Promise.resolve() };
+    const entity = dnd5eEntityDbToDomain(stored);
+    const next = { ...entity, abilityScores: data.ability_scores ?? entity.abilityScores };
+    const calculated = calculatePcSheet(next, row.build, row.play ?? initialPcPlayState(), await loadRows());
+    const { printedDetails } = pcStatBlockFields(row.build, calculated, next.abilityScores);
+    return { data: { ...data, printed_details: printedDetails }, finish: () => Promise.resolve() };
+  }
   const demoting = data.role !== undefined && data.role !== "pc";
   if ((demoting || (data.hp !== undefined && data.hp !== stored.hp)) && await readLivePc(connection, entityId, row)) {
     throw new ConflictError(demoting ? "End the live encounter before changing the character's role."
@@ -213,6 +274,12 @@ export async function syncPcBuildWithTemplateWrite(
       edited.passivePerceptionOverride = data.passive_perception;
     }
 
+    // A typed Constitution moves no HP: the credit follows what it takes from the items' part.
+    const { con } = before.abilityScores;
+    const credit = pcRebasedCredit(edited, con, data.ability_scores?.con ?? con, rows, edited.hpCredit);
+    if (credit === 0) delete edited.hpCredit;
+    else edited.hpCredit = credit;
+
     const next: DnD5eEntityDetails = {
       ...before,
       abilityScores: data.ability_scores ?? before.abilityScores,
@@ -227,7 +294,7 @@ export async function syncPcBuildWithTemplateWrite(
       throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
     }
     if (!samePcJson(normalized, row.build)) build = normalized;
-    const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play, rows));
+    const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play, rows), next.abilityScores);
     synced = {
       ...data,
       languages: fields.languages,
@@ -237,6 +304,7 @@ export async function syncPcBuildWithTemplateWrite(
       ac: fields.ac,
       ...(fields.size !== undefined ? { size: fields.size } : {}),
       passive_perception: fields.passivePerception,
+      printed_details: fields.printedDetails,
     };
   }
 

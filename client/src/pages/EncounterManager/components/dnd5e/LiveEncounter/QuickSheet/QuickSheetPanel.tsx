@@ -11,15 +11,29 @@ import { GearTab } from "src/pages/Compendium/components/pcSheet/gear/GearTab.js
 import { useCompendiumPcCatalog } from "src/pages/Compendium/components/pcSheet/host/compendiumBindings.js";
 import { SpellsTab } from "src/pages/Compendium/components/pcSheet/spells/SpellsTab.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
+import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
 import { CreatureReader } from "../CreatureReader/CreatureReader.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./quickSheetBindings.js";
 import type { QuickSheetDock } from "./useQuickSheetDock.js";
+import { CharacterEditorContext } from "src/pages/Compendium/components/pcSheet/features/characterEditor.js";
+import { RevealReactionsContext } from "src/pages/Compendium/components/pcSheet/play/revealReactions.js";
+import { PlayViewContext } from "src/pages/Compendium/components/pcSheet/play/PlayViewMenu.js";
+import { usePlayView } from "src/api/query/usePlayViews.js";
+import { reactionsLeft } from "src/pages/Compendium/components/pcSheet/play/reactionLeft.js";
+import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
+import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { reactionsShown, usePublishReactionsLeft, useWantedReactions } from "../../Shared/Reactions/reactionDesk.js";
 import styles from "./QuickSheetPanel.module.css";
 
-export type SheetPlace = { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> };
+export type SheetPlace = {
+  tab: PcSheetTab;
+  offsets: Partial<Record<PcSheetTab, number>>;
+  /** The feature the GM left for its editor, opened again once when they come back. */
+  leftAt?: PcFeatureId;
+};
 
 export type QuickSheetPanelProps = {
   onAccessLost?: (instanceId: number) => void;
@@ -102,9 +116,19 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   const navigation = playerPlaces ?? places;
   // Tab and focus belong to the open instance: another PC, even a copy of the same template, starts from its own place.
   const [nav, setNav] = useState<{ id: number; tab: PcSheetTab; target?: PcSheetFocus }>(
-    () => ({ id: entity.instanceId, tab: navigation?.get(entity.instanceId)?.tab ?? "play" }));
+    () => {
+      const place = navigation?.get(entity.instanceId);
+      return { id: entity.instanceId, tab: place?.tab ?? "play", target: place?.leftAt ? { featureId: place.leftAt } : undefined };
+    });
   if (nav.id !== entity.instanceId) setNav({ id: entity.instanceId, tab: navigation?.get(entity.instanceId)?.tab ?? "play" });
   const { tab, target } = nav;
+  const revealing = useWantedReactions(entity.instanceId) && showSheet;
+  if (revealing && tab !== "play") setNav({ id: entity.instanceId, tab: "play" });
+  const playView = usePlayView(entity.templateId);
+  const { resolve } = useSpellResolver({ enabled: showSheet });
+  const freshSheet = binding.fresh && showSheet && !boardOffline ? binding.adapter?.sheet : undefined;
+  usePublishReactionsLeft(entity.templateId, useMemo(
+    () => freshSheet && reactionsLeft(freshSheet, spell => resolve(catalogSpellRef(spell))?.castingTime), [freshSheet, resolve]));
   const viewer = useMemo(() => ({ userId, campaignId, isGm }), [userId, campaignId, isGm]);
   const catalog = useCompendiumPcCatalog(useMountedViewerScope(viewer));
   useLayoutEffect(() => {
@@ -119,6 +143,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   // the user has moved elsewhere meanwhile.
   const focus = useRef<"initial" | "follow" | "done">("initial");
   useEffect(() => {
+    if (revealing) focus.current = "done";
     if (restored || focus.current === "done") return;
     const panel = panelRef.current;
     const heading = panel?.querySelector<HTMLElement>("h2");
@@ -183,6 +208,16 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
     body = (
       <PcSheetAdapterContext.Provider value={binding.adapter}>
         <CatalogSpellPreviews>
+          <CharacterEditorContext.Provider value={places ? {
+            name, paused: !binding.ready || boardOffline,
+            hrefOf: id => `/compendium?entity=${entity.templateId}&tab=features&feature=${encodeURIComponent(id)}`,
+            onLeave: id => {
+              const place = places.get(entity.instanceId);
+              if (place) place.leftAt = id;
+            },
+          } : undefined}>
+          <PlayViewContext.Provider value={places ? playView : undefined}>
+          <RevealReactionsContext.Provider value={revealing ? reactionsShown : undefined}>
           <PcSheetFrame
             key={entity.templateId}
             variant="quick"
@@ -208,6 +243,9 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
             footer={playerPlaces ? <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.playerFullSheet} aria-label="Open in Compendium">
               Open in Compendium <span aria-hidden="true">↗</span></Link> : undefined}
           />
+          </RevealReactionsContext.Provider>
+          </PlayViewContext.Provider>
+          </CharacterEditorContext.Provider>
         </CatalogSpellPreviews>
       </PcSheetAdapterContext.Provider>
     );

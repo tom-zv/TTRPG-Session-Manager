@@ -175,7 +175,8 @@ describe("campaign selection", () => {
 
     expect(await (await encounterPage()).findByRole("status")).toHaveTextContent("Waiting for the GM to start an encounter.");
     expect((await encounterPage()).getByRole("heading", { name: "Brine" })).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`);
+    // The board mounts beside the redirect, so it can show before the address changes.
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect(summaryRequests).toEqual([]);
   });
 

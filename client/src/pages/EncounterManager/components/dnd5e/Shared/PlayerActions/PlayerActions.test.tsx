@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -433,6 +433,7 @@ test("a roll typed for a calculated character never becomes a concealed target's
   await waitFor(() => expect(amountField()).toHaveValue(""));
   expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   fireEvent.change(amountField(), { target: { value: "3" } });
+  await user.click(screen.getByRole("button", { name: "Use 3" }));
   await apply(user);
   expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
   expect(requests()).toHaveLength(1);
@@ -458,6 +459,7 @@ test("an agreed amount typed the moment the old roll clears is kept", async () =
   // Outside act, so React schedules its effects as it does in a browser.
   screen.getByRole("button", { name: "Remove Seren from targets" }).click();
   await waitFor(() => typed);
+  await user.click(await screen.findByRole("button", { name: "Use 3" }));
   await apply(user);
   expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
 });
@@ -584,7 +586,7 @@ test("4 temporary HP absorbs 4 of a 6 hit, and only a character the player runs 
   expect(within(row("Goblin")).queryByRole("button", { name: /^Reaction/ })).toBeNull();
 });
 
-test("a roll typed before the first read answers never becomes an agreed amount when that answer is table-only", async () => {
+test("a roll typed before the first read answers never becomes an agreed amount unseen when that answer is table-only", async () => {
   const release = holdReads();
   const user = await board(false);
   await start(user, "Seren", "Damage");
@@ -595,7 +597,7 @@ test("a roll typed before the first read answers never becomes an agreed amount 
   await act(async () => release());
   // The first answer to arrive is the table prompt, and the 8 was typed before anyone saw it.
   await screen.findByRole("textbox", { name: "Amount agreed at the table" });
-  await waitFor(() => expect(amountField()).toHaveValue(""));
+  expect(amountField()).toHaveValue("8");
   expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   await user.keyboard("{Enter}");
   expect(requests()).toHaveLength(0);
@@ -614,6 +616,194 @@ test("a roll typed before the first answer still counts when that answer is calc
   expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
   await apply(user);
   expect(last()).toMatchObject({ values: { mode: "rolled", expression: "6" } });
+});
+
+/** Types 12 and lets the answer about the defenses through at one place: before a digit, after both, or after an early press on Apply. */
+async function typeTwelve(user: ReturnType<typeof userEvent.setup>, release: () => void, answered: number) {
+  const answer = async () => {
+    expect(await screen.findByText("Checking defenses…")).toBeVisible();
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  };
+  for (const [place, digit] of ["1", "2", ""].entries()) {
+    if (place === answered) await answer();
+    if (digit) await user.keyboard(digit);
+  }
+  if (answered < 3) return;
+  await user.click(applyButton());
+  await user.keyboard("{Enter}");
+  await answer();
+}
+const settledAmounts = () => (last() as unknown as { values: { recipients: { settledAmount?: number }[] } }).values.recipients.map(entry => entry.settledAmount);
+
+describe.each([["one target", 1], ["two targets", 2]] as const)("12 typed for %s while the first answer is on its way", (_, count) => {
+  test.each([["before the digits", 0], ["between them", 1], ["after them", 2], ["after a press on Apply", 3]] as const)(
+    "is sent whole as an agreed amount, with the answer %s", async (_, answered) => {
+      const user = await board(false), release = holdReads();
+      await start(user, "Goblin", "Damage");
+      if (count === 2) await user.click(row("Ogre"));
+      amountField().focus();
+      await typeTwelve(user, release, answered);
+      await screen.findByRole("textbox", { name: "Amount agreed at the table" });
+      expect(amountField()).toHaveValue("12");
+      expect(requests()).toHaveLength(0);
+      // After the last digit nobody has seen the amount under this question yet.
+      const unseen = answered > 1;
+      await waitFor(() => expect(applyButton().hasAttribute("disabled")).toBe(unseen));
+      if (unseen) await user.click(await screen.findByRole("button", { name: "Use 12" }));
+      expect(screen.queryByText(/The question changed/)).toBeNull();
+      await apply(user);
+      expect(settledAmounts()).toEqual(Array(count).fill(12));
+      expect(requests()).toHaveLength(1);
+    });
+  test.each([0, 1, 2, 3])("is a roll at once where the defenses are known (answer at %s)", async answered => {
+    own = [SEREN, HALE];
+    const user = await board(false), release = holdReads();
+    await start(user, "Seren", "Damage");
+    if (count === 2) await user.click(row("Hale"));
+    amountField().focus();
+    await typeTwelve(user, release, answered);
+    expect(requests()).toHaveLength(0);
+    await apply(user);
+    expect(screen.queryByText(/The question changed/)).toBeNull();
+    expect(last()).toMatchObject({ values: { mode: "rolled", expression: "12" } });
+  });
+});
+
+test("a press on Apply as the question changes sends nothing that was typed before it", async () => {
+  const user = await board(false), release = holdReads();
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("12");
+  // Runs right after the commit that shows the new question, before that render's effects.
+  const pressed = new Promise<void>(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!screen.queryByRole("textbox", { name: "Amount agreed at the table" })) return;
+      observer.disconnect();
+      applyButton().click();
+      resolve();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  release();
+  await waitFor(() => pressed);
+  expect(await screen.findByRole("button", { name: "Use 12" })).toBeVisible();
+  expect(requests()).toHaveLength(0);
+});
+
+/** The first 1 of 12 is typed for a roll, or for the table, when the defenses can no longer or now be read. */
+test.each([["a roll", [GOBLIN], []], ["the table", [], [GOBLIN]]] as const)(
+  "a 12 begun for %s is never cut to a 2 when the other question comes between its digits", async (_, before, after) => {
+    own = [...before];
+    const user = await board(false);
+    await start(user, "Goblin", "Damage");
+    await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+    await user.keyboard("1");
+    own = [...after];
+    deliver(42, elsewhere);
+    await waitFor(() => expect(amountField()).toHaveValue(""));
+    await user.keyboard("2");
+    expect(amountField()).toHaveValue("2");
+    await user.click(await screen.findByRole("button", { name: "Use updated defenses" }));
+    amountField().focus();
+    await user.keyboard("{Enter}");
+    expect(applyButton()).toBeDisabled();
+    // More digits do not make up for the one that went.
+    await user.keyboard("3");
+    expect(applyButton()).toBeDisabled();
+    await user.keyboard("{Backspace}{Backspace}12");
+    expect(requests()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Use 12" }));
+    await apply(user);
+    expect(last()).toMatchObject({ values: after.length ? { mode: "rolled", expression: "12" } : { mode: "settled", recipients: [{ settledAmount: 12 }] } });
+  });
+
+test("12 typed for the only one left, who had half of the roll, is not cut either when it becomes the table's", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.click(row("Goblin"));
+  await user.click(await screen.findByRole("button", { name: /Adjust damage/ }));
+  await user.click(share("Goblin", "Half"));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  const release = holdReads();
+  await user.click(row("Seren"));
+  amountField().focus();
+  await user.keyboard("1");
+  await act(async () => release());
+  await screen.findByRole("textbox", { name: "Amount agreed at the table" });
+  await waitFor(() => expect(amountField()).toHaveValue(""));
+  amountField().focus();
+  await user.keyboard("2");
+  expect(await screen.findByRole("button", { name: "Use 2" })).toBeVisible();
+  expect(applyButton()).toBeDisabled();
+});
+
+test("a second answer of the other kind clears an amount that was still to be looked at, and what follows waits too", async () => {
+  const user = await board(false), release = holdReads();
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("1");
+  await act(async () => release());
+  expect(await screen.findByRole("button", { name: "Use 1" })).toBeVisible();
+  own = [GOBLIN];
+  deliver(42, elsewhere);
+  await waitFor(() => expect(amountField()).toHaveValue(""));
+  await user.keyboard("2");
+  expect(await screen.findByRole("button", { name: "Use 2" })).toBeVisible();
+  expect(applyButton()).toBeDisabled();
+});
+
+test("an amount set aside before its first answer comes back whole and waits for a look", async () => {
+  const user = await board(true), release = holdReads();
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("12{Escape}");
+  await act(async () => release());
+  await user.click(await screen.findByRole("button", { name: /^Resume/ }));
+  await user.click(await screen.findByRole("button", { name: "Use 12" }));
+  expect(amountField()).toHaveFocus();
+  await apply(user);
+  expect(settledAmounts()).toEqual([12]);
+});
+
+/** Types the 1 of 12 for the Goblin, and has the first read refused. */
+async function refusedRead(status: number) {
+  const user = await board(false), release = holdReads();
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, async () => {
+    await held;
+    return apiError(status, "No");
+  }, { once: true }));
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("1");
+  await act(async () => release());
+  return user;
+}
+
+test("an amount whose first read is refused for access goes whole with its form", async () => {
+  const user = await refusedRead(403);
+  await waitFor(() => expect(queryAmount()).toBeNull());
+  await user.keyboard("2{Enter}");
+  expect(requests()).toHaveLength(0);
+});
+
+test("an amount whose first read failed stays whole until another read answers, and then waits for a look", async () => {
+  const user = await refusedRead(400);
+  const again = await screen.findByRole("button", { name: "Refresh defenses" });
+  amountField().focus();
+  await user.keyboard("2");
+  expect(applyButton()).toBeDisabled();
+  await user.click(again);
+  await user.click(await screen.findByRole("button", { name: "Use 12" }));
+  await apply(user);
+  expect(settledAmounts()).toEqual([12]);
+});
+
+test("healing typed while the board is busy is sent as typed, without a question", async () => {
+  const user = await board(false);
+  holdReads();
+  await start(user, "Goblin", "Heal");
+  await user.keyboard("1");
+  deliver(42, elsewhere);
+  await user.keyboard("2");
+  await apply(user);
+  expect(JSON.stringify(last())).toMatch(/"amount":12\b/);
 });
 
 /** Seren and the Goblin hit for 16, with the final amount for Seren open in Adjust. */
@@ -890,9 +1080,7 @@ test.each([true, false])("1617 · a player's hit whose reply was lost is read ag
   expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
   expect(requests()).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Open Activity" }));
-  // The phone's drawer and the desktop console both show the log where the hit would be.
-  expect(phone ? await screen.findByRole("dialog", { name: "Activity" })
-    : screen.getByRole("region", { name: "Activity" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Activity" })).toBeVisible();
 });
 
 test("1617 · a reaction mark whose reply was lost keeps the server's state after the rejoin, and a stale-version refusal frees the control", async () => {
@@ -999,6 +1187,7 @@ test("a player's exact HP waits for a look after anything in play changed, and a
   deliver(42, { type: "damage", values: { targetId: SEREN, amount: 3, source: { kind: "unknown" } } });
   expect(await screen.findByText(/Board changed. Review before applying/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Use current board" }));
+  expect(document.body).not.toHaveFocus();
   expect(screen.getByRole("textbox", { name: "Current HP" })).toHaveValue("0");
   await user.click(screen.getByRole("button", { name: "Review" }));
   expect(requests()).toHaveLength(0);

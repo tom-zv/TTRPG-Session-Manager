@@ -593,16 +593,72 @@
   }
 }
 
+/* 07-player-board #receipt: over the end of the board, with nothing under it moved. */
 .notice {
-  margin: 0;
-  padding: var(--spacing-xs) var(--spacing-xs);
-  font-size: var(--fs-sm);
-  background: var(--bg-secondary);
-  border-block: 1px solid var(--border-color);
+  position: absolute;
+  inset: auto 8px 8px;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 450px;
+  min-height: 50px;
+  margin-inline: auto;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid #4a8175;
+  border-radius: 8px;
+  background: #1c3c3a;
+  color: #cef5e9;
+  box-shadow: 0 7px 30px #09121f88;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  pointer-events: none;
 }
 
-.notice:empty {
-  display: none;
+/* The status stays for screen readers, which announce what appears in it. */
+.notice[data-empty] {
+  width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.notice p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.notice button {
+  flex: none;
+  min-width: var(--control-h-lg);
+  min-height: var(--control-h-lg);
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.notice button:hover {
+  background: #ffffff1a;
+}
+
+.notice button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.notice .dismiss {
+  font-size: var(--fs-num);
+  font-weight: 400;
 }
 
 .summary {

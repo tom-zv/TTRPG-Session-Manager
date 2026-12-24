@@ -208,6 +208,7 @@ async function loseEffect(from: "Suggested" | "Library") {
   act(() => socket().serverConnect());
   await waitFor(() => expect(screen.queryByText(/^Reconnecting/)).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Review again" }));
+  await waitFor(() => expect(document.body).not.toHaveFocus());
   return { user, first: first as { requestedEvents: object[] } };
 }
 const sentAgain = async (first: { requestedEvents: object[] }) => {

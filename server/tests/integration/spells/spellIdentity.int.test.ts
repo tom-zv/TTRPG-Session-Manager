@@ -295,7 +295,10 @@ describe('importing again', () => {
     expect(await lists(imported.id)).toEqual([fighter]);
     await rename(await read(imported.id), { name: 'Bead of Fire' });
     const taken = (await rename(await read(own.id), { name: 'Fireball' })).spell;
-    await expect(importSpells([upstream()], { force: true })).rejects.toThrow(clash);
+    // The run stops there and names the spell. The one after it is not attempted.
+    const stopped = await importSpells([upstream(), upstream('Spark')], { force: true });
+    expect(stopped).toMatchObject({ failed: 1, stoppedAt: 'Fireball|XPHB' });
+    expect(stopped.results).toEqual([expect.objectContaining({ name: 'Fireball', status: 'failed', error: expect.stringMatching(clash) })]);
     expect(await read(own.id)).toEqual(taken);
     expect((await read(imported.id)).name).toBe('Bead of Fire');
   });

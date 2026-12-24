@@ -6,16 +6,17 @@ import { pcPriorRanks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js"
 import { pcTrainingClaims } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula, withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
+import type { PcChange, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcBuild, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcAcquiredTrim, pcPlanUnprepared, pcWithoutReleasedTraining, resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcAcquiredTrim, pcPlanUnprepared, pcWithMovedOutsidePicks, pcWithoutReleasedTraining, resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { PC_SPELL_POOL } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { changeAcquisitions, NO_ANSWERS, type AcquireAnswers } from "../features/acquireDraft.js";
 import { fitsFamilyChoice } from "../features/choosers/fits.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
-import { heldItems, type AnsweredChoice } from "./buildStatus.js";
+import { asiLinesOf, heldItems, type AnsweredChoice } from "./buildStatus.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
@@ -29,6 +30,20 @@ export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePla
     spells.length ? `No longer prepared: ${spells.map(spell => spell.name).join(", ")}.` : "",
     pools.length ? `Spent uses removed: ${pools.map(pool => pool.label).join(", ")}.` : "",
   ].filter(Boolean).join(" ");
+}
+
+/** What each removed row is, where another row has its name (a Signature Spell, its free cast and its spellbook entry). */
+export function removalNotes(rows: readonly PcChangeRemoval[], build: PcBuild): (string | undefined)[] {
+  const note = ({ what, id }: PcChangeRemoval) => {
+    if (what === "feature") return "Feature";
+    if (what === "spellSource") return "Spell list";
+    if (what === "pool") return id?.startsWith(PC_SPELL_POOL) ? "Free cast" : "Uses";
+    if (what !== "spell") return undefined;
+    const source = build.spellSources.find(entry => entry.spells.some(spell => spell.id === id));
+    const spell = source?.spells.find(entry => entry.id === id);
+    return spell && (spell.inSpellbook && spell.availability !== "alwaysPrepared" ? "In the spellbook" : `Granted by ${source!.origin.name}`);
+  };
+  return rows.map(row => rows.some(other => other !== row && other.label === row.label) ? note(row) : undefined);
 }
 
 /** Keep only the intended replacement in state. A new sheet (including a 409) always gets a new plan and revision. */
@@ -46,15 +61,20 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   const items = change && planned ? changeAcquisitions(sheet, planned, change, details.options) : [];
   // What the save releases of the plan's build before it acquires anything, a stored answer the option no longer asks included.
   const released = useReleasedIncreases(sheet, { build: planned?.build ?? sheet.build, sent: planned?.entity.abilityScores });
+  // What a moved level gave another id is held already: the preview compares it with itself, as the save does.
+  const stored = useMemo(() => planned ? pcWithMovedOutsidePicks(sheet.build, planned.build) : sheet.build, [planned, sheet.build]);
   const base = {
     build: released.build, entity: { ...sheet.entity, ...planned?.entity, abilityScores: released.scores },
-    stored: sheet.build, previous: change?.kind === "class" ? sheet.build : undefined,
+    stored, previous: change?.kind === "class" ? stored : undefined,
     // The change preview draws no package question, so a substitute grant stays open for the stop that does.
     defaults: false,
   };
-  const { preview, refresh } = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true });
+  // An improvement the change gives stays open on its level, as a level taken there asks it: taken as a class feature, it would count as answered.
+  const first = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true }).preview;
+  const given = useMemo(() => ({ ...NO_ANSWERS, ticks: Object.fromEntries(asiLinesOf(first.nodes).map(({ view }) => [view.id, false])) }), [first.nodes]);
+  const { preview, refresh } = useAcquirePreview(catalog, base, items, given, { takeIncreases: true });
   const saved = useSavedVitals(sheet, { ...released, unread: released.unread || !!planned?.pending.some(row => row.what === "feature") }, preview, answers, { hp: planned?.entity.hp });
-  const loading = details.loading || preview.loading || saved.loading;
+  const loading = details.loading || first.loading || preview.loading || saved.loading;
   const undo = change?.kind === "removeLevels";
   // A level change shows and confirms the trim of the build its save stores, after the acquisitions it sends (19-R3).
   const levels = undo || change?.kind === "class";

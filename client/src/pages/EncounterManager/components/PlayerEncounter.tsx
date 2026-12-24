@@ -25,12 +25,16 @@ export const PlayerEncounter: React.FC = () => {
   const route = parseEncounterPath(pathname);
   const { selected, urlUnavailable } = useCampaignSelection();
 
-  if (route?.campaignId === null && selected) return <Navigate replace to={encounterPaths.campaign(selected.id)} />;
-  if (route && urlUnavailable) return <div className="page-container"><CampaignUnavailable /></div>;
+  const redirect = route?.campaignId === null && selected;
+  if (route && urlUnavailable && !redirect) return <div className="page-container"><CampaignUnavailable /></div>;
   if (!selected) return <div className="page-container"><CampaignChooser isGm={false} /></div>;
 
-  // Keyed by campaign: nothing of another campaign's answer or board survives a switch.
-  return <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} active={route !== null} />;
+  return <>
+    {/* The Encounter tab names no campaign. The board stays mounted beside the redirect, with what was marked on it. */}
+    {redirect && <Navigate replace to={encounterPaths.campaign(selected.id)} />}
+    {/* Keyed by campaign: nothing of another campaign's answer or board survives a switch. */}
+    <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} active={route !== null} />
+  </>;
 };
 
 const pastPath = (campaignId: number, fight: Pick<PastEncounterDTO, "id" | "runId">) =>

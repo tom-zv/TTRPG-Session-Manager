@@ -3,7 +3,7 @@ import type {
   PcOptionalRecovery, PcRecoveryOfferView, PcRecoveryRule, PcRestKind, PcVitals,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { poolCapacity } from "./pcClassRules.js";
+import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
 import { pcFeatureDice } from "./pcFeatureDice.js";
 import { projectItemEffects } from "./pcItemEffects.js";
 import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed } from "./pcSheet.js";
@@ -79,7 +79,8 @@ export function recoveryOffers(
     if (!recovery) continue;
     const { allowance, pool, rule } = recovery;
     if (poolCapacity(allowance, context) !== 1 || pcPoolSpent(play.spent, allowance.id)) continue;
-    const restores = amount(recovery, pcPoolUsed(play.spent, { ...pool, capacity: poolCapacity(pool, context) }));
+    const restores = poolUnlimited(pool, context) ? 0
+      : amount(recovery, pcPoolUsed(play.spent, { ...pool, capacity: poolCapacity(pool, context) }));
     if (restores || (rule.healsLevelPlusDie && vitals.currentHp < vitals.maxHp)) {
       offers.push({ poolId: pool.id, allowanceId: allowance.id, restores });
     }

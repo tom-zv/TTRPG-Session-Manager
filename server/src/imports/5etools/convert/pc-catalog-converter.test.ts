@@ -2717,7 +2717,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(309);
+    expect(records).toHaveLength(310);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -4489,10 +4489,11 @@ describe("the 2014 substitute for a fixed skill or tool held twice (C14-6)", () 
     expect(Object.keys(all).sort()).toEqual(["Clan Crafter|SCAG", "Rogue|PHB", "Soldier|PHB"]);
     expect(all["Soldier|PHB"]).toEqual([
       ["", "skill-athletics", expect.arrayContaining(["skill:arcana"])],
-      ["", "tool-vehicles-land", ["tool:lute", "tool:thieves-tools"]],
+      ["", "tool-vehicles-land", ["tool:lute", "tool:thieves-tools", "tool:vehicles-water"]],
     ]);
     expect(all["Soldier|PHB"][0][2]).not.toContain("skill:athletics");
-    expect(all["Rogue|PHB"]).toEqual([["starting", "starting-tool-thieves-tools", ["tool:lute"]], ["multiclass", "multiclass-tool-thieves-tools", ["tool:lute"]]]);
+    expect(all["Rogue|PHB"]).toEqual([["starting", "starting-tool-thieves-tools", ["tool:lute", "tool:vehicles-land", "tool:vehicles-water"]],
+      ["multiclass", "multiclass-tool-thieves-tools", ["tool:lute", "tool:vehicles-land", "tool:vehicles-water"]]]);
     // Its own printed language substitute stays the only one for Dwarvish.
     expect(all["Clan Crafter|SCAG"].map(([, grant]) => grant)).toEqual(["clan-crafter-dwarvish", "skill-history"]);
   });

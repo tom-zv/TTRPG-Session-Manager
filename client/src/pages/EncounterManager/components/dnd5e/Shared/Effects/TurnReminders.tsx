@@ -68,7 +68,8 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
 
   const lines = isGm ? [...recent] : [];
   const { stored } = saves;
-  if (stored.length) lines.push({
+  // A player has the count beside the round.
+  if (isGm && stored.length) lines.push({
     summary: stored.length === 1 ? "1 save pending" : `${stored.length} saves pending`,
     detail: stored.map(({ label }) => label).join(" • "),
   });

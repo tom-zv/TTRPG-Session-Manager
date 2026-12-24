@@ -204,7 +204,10 @@ test('an imported monster with an unknown condition, size or damage type fails u
   const term = (kind: string, code: string) => asToken(http.post(`/api/dnd5e/vocabulary/${kind}/${code}`), token).send({ label: code });
   const frosty = { ...goblin, name: 'Frost Goblin', conditionImmune: ['frostbitten'] };
 
-  await expect(import5eToolsEntities([frosty])).rejects.toThrow(/frostbitten/);
+  // The run stops there and names the creature. The one after it is not attempted.
+  const stopped = await import5eToolsEntities([frosty, goblin]);
+  expect(stopped).toMatchObject({ total: 2, inserted: 0, failed: 1, stoppedAt: 'Frost Goblin|MM' });
+  expect(stopped.results).toEqual([expect.objectContaining({ name: 'Frost Goblin', status: 'failed', error: expect.stringContaining('frostbitten') })]);
   const tolerated = await import5eToolsEntities([frosty], { continueOnError: true });
   expect(tolerated).toMatchObject({ inserted: 0, failed: 1 });
   expect(tolerated.results[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('condition "frostbitten"') });

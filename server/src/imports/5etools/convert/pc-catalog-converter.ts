@@ -711,7 +711,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
     if (kind === "save" && !phase && resilientSave(raw, context.row)) continue;
     const entries = asArray(raw[field] ?? raw[alternate]);
     if (kind === "tool" && !phase && Object.hasOwn(TOOL_PACKAGES, context.row.key)) {
-      proficiencies.push(...toolPackages(entries, TOOL_PACKAGES[context.row.key], context));
+      proficiencies.push(...toolPackages(pairedKinds(entries), TOOL_PACKAGES[context.row.key], context));
       continue;
     }
     // Upstream lists alternatives as separate entries ("artisan's tools or a musical instrument"): one pick over their union.
@@ -860,7 +860,26 @@ const TOOL_PACKAGES: Readonly<Record<string, { groupId: string; label: string; r
       ["Vadalis", ["herbalism kit", "vehicles (land)"]],
     ],
   },
+  // "Two from among one type of gaming set, one type of musical instrument, and thieves' tools" (SCAG p153).
+  "background:urban bounty hunter|scag": {
+    groupId: "tools", label: "Your two tool proficiencies",
+    rows: [
+      ["Gaming set and musical instrument", ["anyGamingSet", "anyMusicalInstrument"]],
+      ["Gaming set and thieves' tools", ["anyGamingSet", "thieves' tools"]],
+      ["Musical instrument and thieves' tools", ["anyMusicalInstrument", "thieves' tools"]],
+    ],
+  },
 };
+
+/** "Choose two" of the listed kinds, as each pair of them: a package takes one of a kind, never two of one. */
+function pairedKinds(entries: unknown[]): unknown[] {
+  return entries.flatMap(entry => {
+    const choose = isRecord(entry) && isRecord(entry.choose) ? entry.choose : undefined;
+    if (!choose || integer(choose.count) !== 2) return [entry];
+    const kinds = strings(choose.from).map(name => toolCategory(name) ? [toolCategory(name)!, 1] : [name, true]);
+    return kinds.flatMap((first, at) => kinds.slice(at + 1).map(second => Object.fromEntries([first, second])));
+  });
+}
 
 function toolPackages(entries: unknown[], packages: (typeof TOOL_PACKAGES)[string], context: NormalizeContext): PcCatalogProficiency[] {
   const keysOf = (entry: unknown) => isRecord(entry) ? Object.keys(entry).sort().join("|") : "";
@@ -1106,7 +1125,9 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
 const picksSkills = (key: string): boolean => [...FEATURE_BENEFITS[key]?.picks ?? [], ...FEATURE_BENEFITS[key]?.instead ?? []]
   .some(({ from }) => from.some(pool => pool === "anySkill" || (typeof pool === "object" && "skills" in pool)));
 
-const TOOL_POOLS = { anyArtisansTool: "artisan's tools", anyGamingSet: "gaming sets", anyTool: "tools", anyWeapon: "weapons" } as const;
+const TOOL_POOLS = {
+  anyArtisansTool: "artisan's tools", anyGamingSet: "gaming sets", anyTool: "tools", anyHandbookTool: "tools", anyWeapon: "weapons",
+} as const;
 
 /** The typed values of one reviewed pool, in the option's edition. A list the edition lacks is reported. */
 function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[] {
@@ -1123,7 +1144,9 @@ function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[]
       : pool.saves.map(ability => ({ category: "save", value: `save:${ability}`, label: ABILITY_NAMES[ability] }));
   }
   const values = pool === "anyLanguage" ? poolFor("language", "any", context)
-    : pool === "anyWeapon" ? poolFor("weapon", "any", context) : poolFor("tool", pool === "anyTool" ? "any" : pool, context);
+    : pool === "anyWeapon" ? poolFor("weapon", "any", context)
+    : pool === "anyHandbookTool" ? poolFor("tool", "any", context)?.filter(value => context.pools.handbookTools.has(value.value))
+    : poolFor("tool", pool === "anyTool" ? "any" : pool, context);
   if (!values?.length) context.unsupported(`No ${pool === "anyLanguage" ? "languages" : TOOL_POOLS[pool]} to choose from in this edition.`);
   return values ?? [];
 }

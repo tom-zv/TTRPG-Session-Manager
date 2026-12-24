@@ -249,17 +249,33 @@ describe("exclusive packages (14b)", () => {
   });
 
   test("Other proficiencies leaves the house question asked, and the drafted house sets the quota (14b-R5)", () => {
-    const question = pcBranchChoices(houseAgent)[0];
-    expect(pcChoiceReplacedByCustom(houseAgent, question, { tools: [] })).toBe(false);
-    const custom: PcBuild = { ...start(houseAgent), background: { ...start(houseAgent).background!, custom: { tools: ["Forgery Kit", "Lute"] } } };
-    expect(pcAcquireChoices(houseAgent, { build: custom, characterLevel: 1 }).map(choice => choice.key)).toEqual(["branch.house"]);
     const lyrandar = option(221, "background", "Wide Agent", { ...houseAgent, id: 221, metadata: { ...houseAgent.metadata,
       groups: [{ id: "house", label: "Your house", alternatives: [...houseAgent.metadata.groups![0].alternatives, { id: "lyrandar", label: "Lyrandar" }] }],
       proficiencies: [...houseAgent.metadata.proficiencies!, ...["a", "b", "c"].map(value => ({ kind: "tool" as const, value, label: value, branch: { groupId: "house", alternativeId: "lyrandar" } }))] } });
     const two = { tools: ["Forgery Kit", "Lute"] };
+    expect(pcChoiceReplacedByCustom(lyrandar, pcBranchChoices(lyrandar)[0], { tools: [] })).toBe(false);
+    const custom: PcBuild = { ...start(lyrandar), background: { ...start(lyrandar).background!, custom: two } };
+    expect(pcAcquireChoices(lyrandar, { build: custom, characterLevel: 1 }).map(choice => choice.key)).toEqual(["branch.house"]);
     expect(pcCustomPartIssue(two, undefined, lyrandar)).toMatchObject({ part: "tools" });
     expect(pcCustomPartIssue(two, undefined, lyrandar, [pick("branch.house", "cannith")])).toBeUndefined();
     expect(pcCustomPartIssue(two, undefined, lyrandar, [pick("branch.house", "cannith"), pick("branch.house", "lyrandar")])).toBeUndefined();
+  });
+
+  // SCAG p153: two from among a gaming set, a musical instrument and thieves' tools. Every pair is two tools.
+  test("Other proficiencies stands in for a pair question whose every answer gives as many tools, and only while it is on", () => {
+    const of = (alternativeId: string) => ({ branch: { groupId: "tools", alternativeId } });
+    const picked = (alternativeId: string, name: string): PcCatalogChoice => ({ kind: "proficiency", key: `tool-${alternativeId}-${name}`, label: "Choose tool proficiencies", count: 1,
+      values: [{ value: `tool:${name}`, label: name, category: "tool" }], ...of(alternativeId) });
+    const hunter = option(230, "background", "Urban Bounty Hunter", {
+      metadata: { groups: [{ id: "tools", label: "Your two tool proficiencies", alternatives: [{ id: "both", label: "Gaming set and instrument" }, { id: "dice", label: "Gaming set and thieves' tools" }] }],
+        proficiencies: [{ kind: "tool", value: "thieves' tools", label: "Thieves' Tools", ...of("dice") }] },
+      choices: [picked("both", "dice-set"), picked("both", "lute"), picked("dice", "dice-set")],
+    });
+    const asked = (custom?: NonNullable<PcBuild["background"]>["custom"]) => pcAcquireChoices(hunter, { characterLevel: 1,
+      build: { ...start(hunter), background: { ...start(hunter).background!, ...(custom ? { custom } : {}) } } }).map(choice => choice.key);
+    expect([asked(), asked({ skills: ["arcana"] }), asked({ tools: ["Lute", "Drum"] })]).toEqual([["branch.tools"], ["branch.tools"], []]);
+    expect(pcCustomPartIssue({ tools: ["Lute"] }, undefined, hunter)).toMatchObject({ part: "tools" });
+    expect(pcCustomPartIssue({ tools: ["Lute", "Drum"] }, undefined, hunter)).toBeUndefined();
   });
 
   test("Other proficiencies takes only what the house owns: a tool held before it and one learned beside an unanswered pick stay (14b-R5)", () => {

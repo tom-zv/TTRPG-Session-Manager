@@ -174,6 +174,7 @@ async function addPartyMember(campaignId: number, entityId: number): Promise<Cam
   if (role === null) throw new NotFoundError("Character not found");
   if (role !== "pc") throw new ValidationError("Only player characters join a party");
   await campaignModel.addPartyMember(campaignId, entityId);
+  notifyPcSheetChanged(entityId);
   return campaignModel.getParty(campaignId);
 }
 

@@ -19,7 +19,18 @@ export const ENCOUNTER_KEYS = {
   /** The GM's lists, with and without what was undone. */
   historyRows: (userId: number, campaignId: number, encounterId: number, undone: "hide" | "show") =>
     [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), undone] as const,
+  /** A player's list of originals. `losses`: see `useComposedDnD5eEncounter`. */
+  originals: (userId: number, campaignId: number, encounterId: number, whose: "all" | "mine", losses: number) =>
+    [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), "originals", whose, losses] as const,
+  /** One of them, read by its place. */
+  original: (userId: number, campaignId: number, encounterId: number, place: { operationId: string; version: number; runId: string } | undefined, losses: number) =>
+    [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), "original", place, losses] as const,
   action: (userId: number, campaignId: number, encounterId: number, operationId: string) =>
     [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), "action", operationId] as const,
+  /** Prefix of every read of named reactions, whoever read them. */
+  reactions: () => [...ENCOUNTER_KEYS.all, 'reactions'] as const,
+  /** The named reactions of one fight as one sign-in may read them. */
+  reactionsForSession: (session: number, userId: number, campaignId: number, encounterId: number) =>
+    [...ENCOUNTER_KEYS.reactions(), session, userId, campaignId, encounterId] as const,
   statsForUser: (encounterId: number, userId: number, system?: SystemType) => [...ENCOUNTER_KEYS.stats(encounterId, system), userId] as const,
 };

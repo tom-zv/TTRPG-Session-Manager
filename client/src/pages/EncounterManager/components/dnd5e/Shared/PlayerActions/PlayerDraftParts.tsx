@@ -3,6 +3,7 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { RecoveryButton } from "../DraftRecovery.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import { memberLabel, pickedName, type Board } from "../Effects/useEffectPicker.js";
 import { targetCount } from "../HpEditor.js";
@@ -75,8 +76,8 @@ export function PlayerBar({ board, onResume, onClear }: { board: Board; onResume
 export function LostTargets({ targets }: { targets: CombatTargets }) {
   return targets.missing.map((_, index) => <div key={index} className={styles.missing}>
     Unavailable target
-    <button type="button" aria-label="Remove unavailable target" disabled={targets.draft?.pending}
-      onClick={once(() => targets.removeLost(index))}>Remove</button>
+    <RecoveryButton aria-label="Remove unavailable target" disabled={targets.draft?.pending}
+      onClick={once(() => targets.removeLost(index))}>Remove</RecoveryButton>
   </div>);
 }
 

@@ -69,6 +69,8 @@ function taggedVariant<T extends string>(key: string, variants: Record<T, Check>
 const flag = choices(true, false);
 const confirmed = choices(true);
 const amount = integer();
+/** Negative when an item lowers Constitution. */
+const credit = integer(-PC_LIMITS.amount);
 const positive = integer(1);
 const label = text(PC_LIMITS.label, true);
 const shortText = text(PC_LIMITS.label);
@@ -308,7 +310,7 @@ const build = object<PcBuild>({
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
   passivePerceptionOverride: optional(derivedOr(combatTotal)),
-  hpCredit: optional(amount), sizeOverride: optional(derivedOr(choices(...PLAYER_CHARACTER_SIZES))),
+  hpCredit: optional(credit), sizeOverride: optional(derivedOr(choices(...PLAYER_CHARACTER_SIZES))),
   armor: object({
     options: list(object({
       id, label, base: combatTotal, ability: optional(ability), maximumAbilityBonus: optional(combatBonus),
@@ -381,7 +383,7 @@ const acquire = list(object<PcAcquireRequest>({
 }), 100);
 
 const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
-  maximum: integer(...PLAYER_CHARACTER_LIMITS.hp), credit: amount,
+  maximum: integer(...PLAYER_CHARACTER_LIMITS.hp), credit,
 });
 
 /**

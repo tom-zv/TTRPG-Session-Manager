@@ -40,6 +40,17 @@ export const BOARDS = [
  * machine stretches past the 5 s limit. A single number as `path` starts at that run of the sequence. */
 export const halves = (runs: number) => [0, runs / 2].map(first => ({ path: `${first}`, numRuns: runs / 2 }));
 
+/** Allocation counters only grow, so undo is expected to leave them ahead of the start. */
+export function withoutWatermarks(state: DnD5eEncounterState) {
+  const { version, nextInstanceId, turnGeneration, roster, effects, ...rest } = structuredClone(state);
+  void version; void nextInstanceId; void turnGeneration;
+  const { nextGroupId, lastCopyNumber, ...board } = roster ?? {} as NonNullable<typeof roster>;
+  void nextGroupId; void lastCopyNumber;
+  const { nextId, ...slice } = effects ?? {} as NonNullable<typeof effects>;
+  void nextId;
+  return { ...rest, roster: board, effects: slice };
+}
+
 /** The text and numbers planted in a combatant that players must never be shown. */
 export const MARKER_NAMES = ["ZZ-hidden-name", "ZZ-private-label", "ZZ-condition", "ZZ-template-103",
   "ZZ-reserve-name", "ZZ-reserve-label", "ZZ-template-104"];

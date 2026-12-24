@@ -1,7 +1,7 @@
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId,
   PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting, spellcastingSlots } from "./pcClassRules.js";
@@ -144,6 +144,20 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
     label: list ? source.name : spell.name, capacity: daily?.uses ?? 1,
     recovery: [...(daily?.recovery === "short" ? [{ on: "short", kind: "all" } as const] : []), { on: "long", kind: "all" }],
   };
+}
+
+/**
+ * A list's counter is stored under its source's name. Where one source has several (a species with two daily spells),
+ * each also names the spells it pays for. Told from the held spells, so the stored counter and its spent uses stay as they are.
+ */
+export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label"> & { id: PcPoolId }>(pools: T[], build: Pick<PcBuild, "spellSources">): T[] {
+  const lists = pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL));
+  return pools.map(pool => {
+    if (!lists.includes(pool) || lists.filter(entry => entry.label === pool.label).length < 2) return pool;
+    const spells = new Set(build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === pool.id).map(spell => spell.name)));
+    spells.delete(pool.label);
+    return spells.size > 0 ? { ...pool, label: `${pool.label}: ${[...spells].join(", ")}` } : pool;
+  });
 }
 
 /** An older option's Ki is paid from the Focus Points of a Monk that has those instead. */

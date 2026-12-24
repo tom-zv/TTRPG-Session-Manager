@@ -147,6 +147,24 @@ describe("Item effects in the item editor", () => {
     expect(writes[0].details.effects).toEqual([]);
   });
 
+  test("editing the bonus of Bracers of Defense keeps the condition it counts under", async () => {
+    const user = userEvent.setup();
+    const bonus = { kind: "armorClass", mode: "bonus", value: 2, when: "noArmorOrShield" } as const;
+    const bracers: Item = { ...runeBlade, details: { ...runeBlade.details, effects: [bonus] } };
+    const writes = serveItem(bracers);
+    renderItem(bracers);
+    const fields = await startEditing("Rune Blade");
+
+    await user.click(fields.getByRole("button", { name: /^Edit Effect, \+2 to Armor Class without armor or a shield/ }));
+    const editor = within(screen.getByRole("dialog", { name: /^Edit Effect/ }));
+    await user.clear(editor.getByRole("textbox", { name: "Bonus" }));
+    await user.type(editor.getByRole("textbox", { name: "Bonus" }), "3");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.effects).toEqual([{ ...bonus, value: 3 }]);
+  });
+
   test("editing a spell's cost keeps the save DC and attack bonus its item prints", async () => {
     const user = userEvent.setup();
     const fireball = { kind: "spell", name: "Fireball", source: "XPHB", saveDc: 15, attackBonus: 5, cost: { kind: "charges", amount: 3 } } as const;

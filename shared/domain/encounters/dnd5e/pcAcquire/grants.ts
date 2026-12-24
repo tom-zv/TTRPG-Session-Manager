@@ -1,8 +1,9 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeatureChoiceSelection, PcFeatureId, PcOriginRef, PcSpell } from "shared/DTO/pcSheets/types.js";
-import { PC_SPELL_POOL, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
-import { parsePcOriginRef, pcOriginAt, pcTrainingOwners, replaceWhere, updateOwnerOrigin } from "./origins.js";
-import { pcReplacedCopy } from "./casting.js";
+import { pcHoldsFeatSpellSlot } from "../pcFeatSpellSlot.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
+import { parsePcOriginRef, pcAnswersPick, pcOriginAt, pcTrainingOwners, replaceWhere, same, updateOwnerOrigin } from "./origins.js";
+import { pcCastsSpells, pcReplacedCopy, pcSlotFeats, pcSlotFeatSpells, spellLine } from "./casting.js";
 import { withoutPoolLinks } from "./pools.js";
 
 // ─── Picks and grants ─────────────────────────────────────────────────────────
@@ -28,7 +29,8 @@ export function pcWithoutLostPicks(previous: PcBuild, next: PcBuild): PcBuild {
   for (const feature of previous.features) {
     const { from } = feature;
     if (!from || (held.has(feature.id) && held.get(feature.id) === feature.source.catalogId) || !same(from.ref)) continue;
-    drop(from.ref, (choice, selection) => choice === from.choice && selection.catalogId !== undefined && selection.catalogId === feature.source.catalogId);
+    const answers = pcAnswersPick(previous, feature);
+    drop(from.ref, (choice, selection) => choice === from.choice && answers(selection));
   }
   // Releasing one local copy reopens only the pick that created it. A manual copy of
   // the same compendium spell on that very source cannot answer the choice.
@@ -122,6 +124,27 @@ export function pcPicksNowGranted(build: PcBuild, ref: PcOriginRef, option: PcCa
   });
 }
 
+/**
+ * `build` without the slot table of a mark no longer held, once another one pays for the slot (`featSpellSlot`): the spells
+ * the owner marked that no held feat of the family offers. With no such feat held the table stays, and so does a spell the
+ * player wrote into the list. `options`: every held feat the option reads (`pcHeldFeatSources`).
+ */
+export function pcWithoutOldSlotTable(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcBuild {
+  const context = { build, options, characterLevel: 1 };
+  if (!pcSlotFeats(option, context).length) return build;
+  const offered = pcSlotFeatSpells(option, context);
+  const lines = new Set(offered.map(({ detail, spell, offer }) => spellLine(`${option.id}:spell:${detail}`, { ...spell, ...offer })));
+  // A spell of the feat's own, and one offered under another line, is not the old table's.
+  const names = [...offered.map(({ spell }) => spell.name), ...(option.metadata.spellSuggestions ?? []).map(({ name }) => name)];
+  const name = new Map(build.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell.name] as const)));
+  const old = pcSpellMarks(pcOriginAt(build, ref)).filter(({ id, line, choice, mark }) => mark.startsWith(PC_SPELL_MARK) && !choice && !lines.has(line)
+    && !names.some(known => same(known, name.get(id) ?? "")));
+  if (!old.length) return build;
+  const [ids, marks] = [new Set(old.map(({ id }) => id)), new Set(old.map(({ mark }) => mark))];
+  return updateOwnerOrigin({ ...build, spellSources: build.spellSources.map(source => source.spells.some(spell => ids.has(spell.id))
+    ? { ...source, spells: source.spells.filter(spell => !ids.has(spell.id)) } : source) }, ref, origin => ({ ...origin, applied: origin.applied?.filter(mark => !marks.has(mark)) }));
+}
+
 /** `build` with those picks' answers removed from the owner (reopening the choice) and each pick's feature kept as the grant. */
 export function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: readonly PcPickNowGranted[]): PcBuild {
   if (picks.length === 0) return build;
@@ -156,10 +179,20 @@ export function pcReconcileSpellGrants(
   const removed = new Set(prior.keys());
   const spells = new Map(next.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
   const total = Math.max(1, next.classes.reduce((sum, entry) => sum + entry.level, 0));
+  // A feat's table joins the list of Spellcasting or Pact Magic, so it goes with the last one of those (D-b3-4).
+  const listGone = before !== null && pcCastsSpells(before) && !pcCastsSpells(next);
   let build = next;
+  /** The owners whose table goes: a list of theirs that this empties goes too. */
+  const tables = new Set<string>(listGone ? owners.filter(owner => pcHoldsFeatSpellSlot(owner.origin)).map(owner => owner.ref) : []);
   for (const { ref, origin, selections, classId } of owners) {
+    const tableGone = tables.has(ref);
     const entry = next.classes.find(candidate => candidate.id === classId);
     const lost = new Set<string>();
+    // The class's level records. When only its last ones went, a spell one of them wrote goes also where an older record
+    // names it (C9-2 N2). Its mark's level alone does not tell: a level moved to another class shifts the records.
+    const records = (of: PcBuild | null) => of?.levels?.filter(row => row.classId === classId) ?? [];
+    const [held, rows] = [records(before), records(next)];
+    const undone = held.length > rows.length && rows.every((row, index) => row.level === held[index].level && String(row.spells) === String(held[index].spells)) ? rows.length : Infinity;
     const replaced = new Set(acquired?.ref === ref ? pcReplacedCopy(acquired.option, next, ref) : []);
     for (const grant of pcSpellMarks(origin)) {
       const spell = spells.get(grant.id);
@@ -170,10 +203,16 @@ export function pcReconcileSpellGrants(
       const was = prior.get(grant.id);
       const moved = spell?.binding && was?.classId !== undefined && (was.classId !== classId
         || before?.classes.find(old => old.id === classId)?.origin.catalogId !== entry?.origin.catalogId);
-      const fits = spell && reached && !moved && !replaced.has(grant.id)
+      // A written spell deleted by hand leaves its mark, so the level does not claim a copy the player writes later.
+      if (!spell && grant.line === "level" && was && grant.level <= Math.min(undone, rows.length)) {
+        if (!before!.spellSources.some(source => source.spells.some(old => old.id === grant.id))) removed.delete(grant.id);
+        continue;
+      }
+      const fits = spell && reached && !moved && !replaced.has(grant.id) && !(tableGone && !grant.choice)
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
-        && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
+        && (!record || (rows.some(row => row.spells.includes(spell.spellId!))
+          && !(grant.level > undone && held.slice(undone).some(row => row.spells.includes(spell.spellId!)))))
         && (grant.line !== "fixed" || (entry && pcFixedSpell(entry, spell)))
         && (!grant.branch || selections.some(answer => pcSpellKey(answer.key, answer.selections[0]?.key) === grant.branch))
         && (!grant.choice || selections.some(answer => pcSpellKey(answer.key) === grant.choice
@@ -199,6 +238,7 @@ export function pcReconcileSpellGrants(
       for (const spell of granted) removed.add(spell.id);
     }
     const kept = source.spells.filter(spell => !removed.has(spell.id));
+    if (!kept.length && source.spells.length && source.featureId && tables.has(`feature:${source.featureId}`)) return [];
     const lostOrigin = !source.classId && !source.featureId && source.origin.catalogId !== undefined
       && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
       && !owners.some(owner => owner.origin.catalogId === source.origin.catalogId);

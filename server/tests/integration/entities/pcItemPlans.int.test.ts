@@ -56,8 +56,13 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
     const choices: Record<string, object> = {};
     const run = () => previewAcquire({ build, entity: sheet.entity, previous: sheet.build }, asked, { ticks: {}, choices }, { options, failed: new Set() });
     for (let step = 0; step < 4; step += 1) {
+      const seen = new Map<number, number>();
       for (const node of run().nodes) {
-        const given = answers.find(([option]) => option.id === node.option.id)?.[1] ?? [];
+        // An option listed twice answers its copies in turn.
+        const own = answers.filter(([option]) => option.id === node.option.id);
+        const copy = seen.get(node.option.id) ?? 0;
+        seen.set(node.option.id, copy + 1);
+        const given = (own[copy] ?? own[0])?.[1] ?? [];
         choices[node.id] = Object.fromEntries(given.map(({ key, selections }) => [key, selections[0]?.key !== 'manual' ? { picks: selections, dirty: true }
           : { picks: [], text: selections[0].label, dirty: true }]));
       }
@@ -238,5 +243,76 @@ describe.skipIf(!existsSync(join(pinnedData, 'optionalfeatures.json')))('the 201
     const build = { ...sheet.build, features: [...sheet.build.features, second] };
     const node = { id: `${infusion.id}@${ID}@${first.id}`, option: options.get(infusion.id)! };
     expect([...takenAnswers(build, node, { kind: 'proficiency', key: 'branch.replicated-item' }) ?? []]).toEqual(['bag-of-holding']);
+  });
+
+  test('is learned twice in one question, each copy with its own item, and each goes alone', async () => {
+    const all = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] }).optionalfeature;
+    const made = await world({ classFile: pinnedClasses(['artificer', 'TCE']),
+      optionalFeatures: all.filter(({ name, source }) => ['Replicate Magic Item', 'Enhanced Defense'].includes(name) && source === 'TCE') });
+    const { named, level, take, save, read, unchanged, undo, options } = made;
+    const [artificer, infusion, defense] = [named('Artificer'), named('Replicate Magic Item'), named('Enhanced Defense')];
+    const question = artificer.choices.find(choice => choice.kind === 'optionalFeature' && choice.filter.families.includes('AI'))!;
+    const pick = (key: string, option = infusion): [string, string, { catalogId: number }] => [key, option.name, { catalogId: option.id }];
+    const item = (id: string): PcFeatureChoice[] => [picks('branch.replicated-item', [id, id])];
+    const stored = (sheet: PcSheet) => sheet.build.classes[0].origin.choices!.find(answer => answer.key === question.key)?.selections ?? [];
+    const items = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.source.catalogId === infusion.id).map(feature => feature.choices[0]?.selections[0].label);
+
+    // A character from before: one copy, and picks still open.
+    let sheet = await level(artificer, 2, [[artificer, [picks(question.key, pick('a'))]], [infusion, item('bag-of-holding')]]);
+    expect(items(sheet)).toEqual(['Bag of holding']);
+    const first = stored(sheet)[0];
+    sheet = await take([{ option: artificer }], [[artificer, [{ key: question.key, selections: [first, { key: `new-${infusion.id}-2`, label: infusion.name, catalogId: infusion.id }] }]],
+      [infusion, item('alchemy-jug')]]);
+    expect([items(sheet), stored(sheet).map(entry => entry.key)]).toEqual([['Bag of holding', 'Alchemy jug'], ['pick-1', 'pick-2']]);
+    expect((await unchanged()).after).toEqual(sheet);
+
+    // An option not printed as repeatable is refused, and so is a copy too many.
+    const send = (selections: object[]) => save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [{ optionId: artificer.id, classId: ID, keys: [], selections: [{ key: question.key, selections }] }] });
+    const copy = (option: PcCatalogOptionDetail, key: string) => ({ key, label: option.name, catalogId: option.id });
+    expect(JSON.stringify((await send([copy(defense, 'a'), copy(defense, 'b')]).expect(400)).body)).toContain('A selection is repeated.');
+    expect(JSON.stringify((await send(['a', 'b', 'c', 'd', 'e'].map(key => copy(infusion, key))).expect(400)).body)).toContain('Choose at most 4.');
+
+    // Removing the first copy keeps the second with its item, and a copy added by hand is not one of them.
+    const kept = sheet.build.features.filter(feature => feature.source.catalogId === infusion.id)[1];
+    const manual = { ...kept, id: 'by-hand' as FeatureId, choices: item('bag-of-holding') };
+    delete manual.from;
+    delete manual.classId;
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [...sheet.build.features, manual] } }).expect(200);
+    sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [{ optionId: artificer.id, classId: ID, keys: [], selections: [{ key: question.key, selections: [stored(sheet)[1]] }] }] }).expect(200);
+    sheet = await read();
+    expect(sheet.build.features.filter(feature => feature.source.catalogId === infusion.id).map(feature => feature.id)).toEqual([kept.id, 'by-hand']);
+    expect([items(sheet), stored(sheet).map(entry => entry.key)]).toEqual([['Alchemy jug', 'Bag of holding'], ['pick-2']]);
+
+    // Undo of the level takes the picked copy, not the one added by hand.
+    sheet = await undo(2, [...options.values()]);
+    expect([sheet.build.features.filter(feature => feature.source.catalogId === infusion.id).map(feature => feature.id), stored(sheet)]).toEqual([['by-hand'], []]);
+  });
+
+  test('both copies taken in one save and removed from Features leave the pick of the other', async () => {
+    const all = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] }).optionalfeature;
+    const { named, level, save, read, undo, options, command } = await world({ classFile: pinnedClasses(['artificer', 'TCE']),
+      optionalFeatures: all.filter(({ name, source }) => name === 'Replicate Magic Item' && source === 'TCE') });
+    const [artificer, infusion] = [named('Artificer'), named('Replicate Magic Item')];
+    const question = artificer.choices.find(choice => choice.kind === 'optionalFeature' && choice.filter.families.includes('AI'))!;
+    const link = (key: string): [string, string, { catalogId: number }] => [key, infusion.name, { catalogId: infusion.id }];
+    const copies = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.source.catalogId === infusion.id);
+    const keys = (sheet: PcSheet) => sheet.build.classes[0].origin.choices!.find(answer => answer.key === question.key)?.selections.map(entry => entry.key);
+    let sheet = await level(artificer, 2, [[artificer, [picks(question.key, link(`new-${infusion.id}`), link(`new-${infusion.id}-2`))]],
+      [infusion, [picks('branch.replicated-item', ['bag-of-holding', 'x'])]], [infusion, [picks('branch.replicated-item', ['alchemy-jug', 'x'])]]]);
+    expect(copies(sheet).map(feature => feature.choices[0].selections[0].label)).toEqual(['Bag of holding', 'Alchemy jug']);
+    expect(keys(sheet)).toEqual(['pick-1', 'pick-2']);
+    await command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200);
+    const { revisions, build } = await read();
+    expect(build).toEqual(sheet.build);
+    sheet = { ...sheet, revisions };
+    const undone = sheet;
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.id !== copies(sheet)[0].id) } }).expect(200);
+    sheet = await read();
+    expect([copies(sheet).map(feature => feature.choices[0].selections[0].label), keys(sheet)]).toEqual([['Alchemy jug'], ['pick-2']]);
+    await save({ expectedRevision: sheet.revisions.build, build: undone.build }).expect(200);
+    expect(copies(await undo(2, [...options.values()]))).toEqual([]);
   });
 });

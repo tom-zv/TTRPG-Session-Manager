@@ -5,6 +5,7 @@ import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PC_FEAT_DICE } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
+import { Link } from "react-router-dom";
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
@@ -29,6 +30,7 @@ import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { currentCharacterLevel, isRedactedCatalogFeature, useBuildSave } from "./buildChanges.js";
 import { featureEntries, featureSourceName, groupFeatures, sortedFeatures, type FeatureEntry, type FeatureSort, type FeatureView } from "./featureGroups.js";
 import { FeaturePlacementForm } from "./FeaturePlacementForm.js";
+import { CharacterEditorContext } from "./characterEditor.js";
 import { useFeatureEditing } from "./FeatureEditing.js";
 import styles from "./FeaturesTab.module.css";
 
@@ -111,9 +113,28 @@ function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
         </div>
       </header>
       {isLegacy(feature) ? <LegacyRules feature={feature} /> : <FeatureDetail full feature={feature} editChoices={choices} configureUses={uses} />}
+      <EditElsewhere feature={feature} />
       {onOpenParent && <div><Button size="sm" className={styles.featureControl} onClick={onOpenParent}>Open source feature</Button></div>}
       {panel}
     </article>
+  );
+}
+
+/** The way to the character's own editor. Only a feature of the build can be edited, not a stat block's or a projected one. */
+function EditElsewhere({ feature }: { feature: PcFeature }) {
+  const { sheet } = usePcSheetAdapter();
+  const editor = useContext(CharacterEditorContext);
+  if (!editor || !sheet.build.features.some(entry => entry.id === feature.id)) return null;
+  return (
+    <p className={styles.editElsewhere}>
+      Timing changes on {editor.name}&apos;s sheet apply to everyone who uses this character.{" "}
+      {editor.paused
+        ? <span aria-disabled="true" role="link">Edit in Compendium <span aria-hidden="true">↗</span></span>
+        : <Link to={editor.hrefOf(feature.id)} onClick={event => {
+          // Another tab or window leaves the board where it is.
+          if (!event.ctrlKey && !event.metaKey && !event.shiftKey) editor.onLeave(feature.id);
+        }}>Edit in Compendium <span aria-hidden="true">↗</span></Link>}
+    </p>
   );
 }
 

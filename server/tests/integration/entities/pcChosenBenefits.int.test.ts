@@ -308,10 +308,22 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-wizard.json')))("Poten
     expect(state(await undo(10, [...options.values()]))).toEqual([30, false, alone]);
   });
 
+  test('Edit choices clears "not carried" and answers the second benefit in one save (C15-1-R4)', async () => {
+    const { choose, featureOf, read, save } = await stone();
+    await choose([answer('stone-benefit', 'not-carried')]);
+    const sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.map(entry => entry.name !== "Transmuter's Stone" ? entry
+      : { ...entry, choices: [answer('stone-second-benefit', 'speed')] }) } }).expect(200);
+    expect(featureOf(await read(), "Transmuter's Stone").choices.map(choice => choice.key)).toEqual(['branch.stone-second-benefit']);
+  });
+
   test.each([['speed', 40, false], ['tremorsense', 30, true]] as const)('%s goes with Wizard level 10, by Undo and by a build edit', async (second, walk, senses) => {
     const { named, level, carry, state, asked, read, save, gm, undo, options, feature, wizard } = await stone();
     const lowered = [30, false, alone];
     expect(state(await carry(second))).toEqual([walk, senses, both]);
+    // The preview names the benefit, or the feature when it cannot read its questions (C6c-4-R7).
+    const plan = resolveChangePlan(await read(), { kind: 'removeLevels', fromLevel: 10 }, options);
+    expect(plan.removes.map(row => row.label)).toContain(second === 'speed' ? 'Walk speed +10 ft.' : 'Tremorsense 30 ft.');
     expect(state(await undo(10, [...options.values()]))).toEqual(lowered);
     expect([state(await read()), await asked()]).toEqual([lowered, ['branch.stone-benefit']]);
     await level(wizard, 10);

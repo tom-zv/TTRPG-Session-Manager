@@ -998,7 +998,8 @@ describe("archive and Drive link", () => {
     renderShell("/encounter-manager");
     expect(await screen.findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
     expect(await within(await encounterPage().findByRole("button", { name: /Bram/, pressed: true })).findByText("33")).toBeInTheDocument();
-    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+    // The board mounts beside the redirect, so it can show before the address changes.
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
     expect(navBar().getByRole("link", { name: /Ashes Drive folder/ })).toHaveAttribute("href", driveUrl);
 
     const socket = fakeSocket("/encounter");

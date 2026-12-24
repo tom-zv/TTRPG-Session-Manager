@@ -13,7 +13,7 @@ import { PC_ITEM_PICK_MARK, pcItemPickMark } from "../pcItemPicks.js";
 import { pcPoolRuleMark } from "../pcPoolRules.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, PC_RESTING_MARK, pcEffectMark, pcFixedSpeedMark, pcSpeedBonusMark, pcWalkingMark } from "../pcSheet.js";
 import { pcRollBonusMark } from "../pcRollBonuses.js";
-import { pcFixedIdentity, pcHeldIdentity, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
+import { pcFixedIdentity, pcHeldIdentity, pcSaveOf, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
 import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
 
 // ─── Training ownership ───────────────────────────────────────────────────────
@@ -46,18 +46,20 @@ export const PC_SUBCLASS_MARK = "subclass.";
 export const PC_REPLACED_MARK = "replaced.";
 
 /**
- * Beside a `fixed.<ability>` mark whose increase met its maximum: `capped.<ability>=<points>`, the points it really gave.
- * Without one the increase gave its full printed amount.
+ * Beside an increase's mark that met its maximum, the points it really gave: `capped.<ability>=<points>` for a
+ * `fixed.<ability>`, `capped.choice.<key>.<ability>=<points>` for a chosen one. Without one the increase gave its full
+ * printed amount.
  */
 export const PC_CAPPED_MARK = "capped.";
-export const pcCappedMark = (ability: PcAbility, points: number): string => `${PC_CAPPED_MARK}${ability}=${points}`;
-/** Whether `mark` is the capped mark that goes with `increase`, a `fixed.<ability>` mark. */
+const cappedPrefix = (increase: string) => `${PC_CAPPED_MARK}${increase.replace(/^fixed\./, "")}=`;
+export const pcCappedMark = (increase: string, points: number): string => `${cappedPrefix(increase)}${points}`;
+/** Whether `mark` is the capped mark that goes with `increase`, a `fixed.` or `choice.` mark. */
 export const isPcCappedMarkOf = (mark: string, increase: string): boolean =>
-  increase.startsWith("fixed.") && mark.startsWith(`${PC_CAPPED_MARK}${increase.slice("fixed.".length)}=`);
+  /^(fixed|choice)\./.test(increase) && mark.startsWith(cappedPrefix(increase));
 
-/** The points a held `fixed.<ability>` increase gave when its maximum cut it short. Undefined: its full printed amount. */
-export function pcCappedPoints(marks: readonly string[] | undefined, ability: PcAbility): number | undefined {
-  const mark = marks?.find(entry => isPcCappedMarkOf(entry, `fixed.${ability}`));
+/** The points a held increase gave when its maximum cut it short, by its mark. Undefined: its full printed amount. */
+export function pcCappedPoints(marks: readonly string[] | undefined, increase: string): number | undefined {
+  const mark = marks?.find(entry => isPcCappedMarkOf(entry, increase));
   const points = mark === undefined ? NaN : Number(mark.slice(mark.indexOf("=") + 1));
   return Number.isInteger(points) ? points : undefined;
 }
@@ -367,6 +369,9 @@ export function pcWithOwnMarks(build: PcBuild, ref: PcOriginRef, lines: readonly
   return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...new Set([...entry.applied ?? [], ...add])] }));
 }
 
+/** The `prior.` mark of a climb, swim or fly speed the sheet showed already, typed there, when its owner came (`…:speed:<mode>`). */
+export const pcTypedSpeedMark = (mode: string): string => `${PC_PRIOR_MARK}speed:${mode}`;
+
 /** Whether a `prior.` mark names a line of one of these choices' answers (`…:choice.<key>.…`). */
 export const isPcPriorMarkOf = (mark: string, choiceKeys: Iterable<string>): boolean =>
   mark.startsWith(PC_PRIOR_MARK) && [...choiceKeys].some(key => mark.includes(`:choice.${key}.`));
@@ -456,20 +461,22 @@ export function pcWithReleasedLines<T extends PcOrigin>(origin: T, { lines, mark
   };
   const choices = origin.choices?.flatMap(answer => {
     const selections = answer.selections.filter(pick => {
-      const gone = lines.some(line => ofPick(line.key, answer, pick));
+      // An increase is no training line: its released mark says it went.
+      const gone = lines.some(line => ofPick(line.key, answer, pick)) || marks.has(`choice.${answer.key}.${pcSaveOf(pick.key)}`);
       const typed = typedDetail(answer.key, pick.label || pick.key);
       if (gone) reopened.push(`choice.${answer.key}.${pick.key}`, ...typed !== undefined ? [typed] : []);
       return !gone;
     });
     if (selections.length === answer.selections.length) return [answer];
-    return selections.length > 0 ? [{ ...answer, selections }] : [];
+    const weights = answer.distribution && selections.flatMap(pick => pick.weight ?? []);
+    return selections.length > 0 ? [{ ...answer, selections, ...(weights?.length ? { distribution: weights } : {}) }] : [];
   });
   const kept = (origin.applied ?? []).filter(mark => !releasedMark(mark));
   const ofReopened = (key: string) => reopened.some(detail => ofDetail(key, detail));
   const declined = lines.filter(line => !ofReopened(line.key));
   // A reopened pick's own `prior.` marks go with it.
   const given = new Set(lines.map(line => `${PC_OWN_MARK}${pcLineMark(line.key)}`));
-  const stale = (mark: string) => marks.has(mark) || given.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
+  const stale = (mark: string) => marks.has(mark) || [...marks].some(gone => isPcCappedMarkOf(mark, gone)) || given.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
   const claims = retained.filter(line => ofReopened(line.key)).flatMap(line => pcTrainingMark(line.apply) ?? []);
   const applied = [...new Set([
     ...kept.filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`), ...claims.map(identity => `${PC_CLAIM_MARK}${identity}`),

@@ -119,6 +119,28 @@ test("Only the sole controller of every visible active member may end a shared t
   expect(turnAccess({ ...grouped, phase: "ended" }, viewer, mine)).toBeNull();
 });
 
+test("A buried or parked member of a shared turn leaves it with whoever runs the rest, and a turn with nobody in play is nobody's", () => {
+  const trio = normalizeDnD5eEncounterState(state());
+  const last = trio.entityStates.at(-1)!;
+  trio.entityStates.push({ ...structuredClone(last), instanceId: last.instanceId + 1, templateId: 109 });
+  const memberIds = trio.entityStates.map(row => row.instanceId);
+  const grouped = applyRosterChange(normalizeDnD5eEncounterState(trio), { type: "group", name: "Trio", rollerId: memberIds[0], memberIds })!;
+  const viewer = { userId: 2, isGm: false };
+  const mine = () => ({ controllerUserIds: [2], controllerRevision: 3 });
+  const away = (id: number, where: "inGrave" | "inReserve" | "hidden") =>
+    ({ ...grouped, entityStates: grouped.entityStates.map(row => row.instanceId === id ? { ...row, [where]: true } : row) });
+  const [, , third] = memberIds;
+  const others = (id: number) => id === grouped.entityStates.find(row => row.instanceId === third)!.templateId ? { controllerUserIds: [3], controllerRevision: 4 } : mine();
+  expect(turnAccess(grouped, viewer, others)?.eligible).toBe(false);
+  for (const where of ["inGrave", "inReserve"] as const) expect(turnAccess(away(third, where), viewer, others)?.eligible).toBe(true);
+  expect(turnAccess(away(third, "hidden"), viewer, others)?.eligible).toBe(false);
+  expect(turnAccess(away(third, "hidden"), viewer, mine)?.eligible).toBe(false);
+  for (const where of ["inGrave", "inReserve"] as const) {
+    const nobody = { ...grouped, entityStates: grouped.entityStates.map(row => ({ ...row, [where]: true })) };
+    expect(turnAccess(nobody, viewer, mine)?.eligible ?? false).toBe(false);
+  }
+});
+
 test("A player sees only the ability of a preset whose source creature's name is not theirs to know; the GM and other names are unchanged.", () => {
   const roster = new Map([
     [1, { hidden: false, name: "Carrion Crawler" }],

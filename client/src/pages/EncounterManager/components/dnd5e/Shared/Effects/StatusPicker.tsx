@@ -3,7 +3,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { targetCount } from "../HpEditor.js";
-import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
+import { departedNotice, DraftRecovery, NOT_SENT_NOTICE, RecoveryButton } from "../DraftRecovery.js";
 import { LostTargets, once } from "../PlayerActions/PlayerDraftParts.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { EffectList } from "./EffectList.js";
@@ -116,10 +116,10 @@ export function StatusPicker({ board, targets, aside }: Props) {
         : draft.unconfirmed ? NO_ANSWER_NOTICE
         : draft.unsent ? NOT_SENT_NOTICE
         : draft.failed ? "Action failed. Review before retrying." : "Board changed. Review before applying."}{" "}
-      {draft.unconfirmed && (slots || !missing.length) ? <DraftRecovery targets={targets} /> : <button type="button" onClick={once(() => {
+      {draft.unconfirmed && (slots || !missing.length) ? <DraftRecovery targets={targets} /> : <RecoveryButton onClick={once(() => {
         if (replacing) setEditor({ ...editor, pick: { ...pick!, concentration: undefined } });
         targets.review();
-      })}>{missing.length && !slots ? "Remove unavailable" : "Use current board"}</button>}
+      })}>{missing.length && !slots ? "Remove unavailable" : "Use current board"}</RecoveryButton>}
     </div>}
     {choosing && <EffectRecipients board={board} targets={targets} />}
     <div hidden={choosing}>

@@ -22,6 +22,13 @@ test("a stale query cannot read a replacement login, even for the same account",
   expect(seen).toEqual(["Bearer new"]);
 });
 
+test("a session is one per account, token and role, however often it is checked", () => {
+  const scope = (id: number, token: string, isGm = false) => preferenceSession({ id, isGm }, token).scope;
+  const first = scope(41, "a");
+  expect(scope(41, "a")).toBe(first);
+  expect(new Set([first, scope(42, "a"), scope(41, "a", true), scope(41, "b")]).size).toBe(4);
+});
+
 test.each(["GET", "PATCH"])("an in-flight %s cannot populate preferences after a session switch", async method => {
   const client = new QueryClient();
   const session = preferenceSession({ id: 1 }, "opening");

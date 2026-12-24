@@ -35,19 +35,6 @@
   min-width: 0;
 }
 
-/* On the 12px inset of the Reminders line that takes this place when nothing is due. */
-.pending {
-  padding: 0 12px;
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
-}
-
-.pending summary {
-  cursor: pointer;
-  line-height: var(--control-h-lg);
-  color: var(--accent-text);
-}
-
 .identity {
   display: flex;
   align-items: center;
@@ -177,6 +164,11 @@
 
 .endSlot:empty {
   display: none;
+}
+
+.noticeAnchor {
+  position: relative;
+  flex: none;
 }
 
 .navigation {

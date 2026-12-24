@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { resolveCombatFeedback, validatePreferencesPatch, mergeUserPreferences, type UserPreferences, type UserPreferencesPatch } from './preferences.js';
+import { playViewOf, shownInView } from './playViews.js';
 
 test("Preferences accept only sparse encounter defaults for DnD5e and reject unsupported namespaces, systems, nested settings and malformed containers.", () => {
   for (const value of [{}, { encounterDefaults: {} }, { encounterDefaults: { dnd5e: {} } },
@@ -44,4 +45,27 @@ test("feedback rejects malformed, unknown and inherited setting names even along
     expect(() => validatePreferencesPatch({ feedback })).toThrow();
   }
   expect(() => validatePreferencesPatch({ feedback: { sound: true }, userId: 7 })).toThrow();
+});
+
+test("a GM's Play choices merge per character and entry, and null gives an entry or a whole character back to the player", () => {
+  const current: UserPreferences = { theme: "dark", playViews: { 7: { ward: false, "spell:a:shield": true }, 8: { parry: false } } };
+  const before = structuredClone(current);
+  const merge = (playViews: unknown) => mergeUserPreferences(current, validatePreferencesPatch({ playViews })).playViews;
+  expect(merge({ 7: { ward: true } })).toEqual({ 7: { ward: true, "spell:a:shield": true }, 8: { parry: false } });
+  expect(merge({ 7: { ward: null, "spell:b:shield": false } })).toEqual({ 7: { "spell:a:shield": true, "spell:b:shield": false }, 8: { parry: false } });
+  expect(merge({ 8: { parry: null } })).toEqual({ 7: current.playViews![7] });
+  expect(merge({ 7: null, 9: { dodge: false } })).toEqual({ 8: { parry: false }, 9: { dodge: false } });
+  expect(mergeUserPreferences(current, { feedback: { sound: true } }).playViews).toEqual(current.playViews);
+  expect(current).toEqual(before);
+});
+
+test("Play choices refuse keys that would not last or could not be stored", () => {
+  for (const playViews of [null, [], { neris: {} }, { 0: {} }, { 7: [] }, { 7: true }, { 7: { ward: "hide" } }, { 7: { "": true } },
+    { 7: { ["x".repeat(301)]: true } }, { 7: { "legacy:action:0": false } }, { 7: JSON.parse('{"__proto__":true}') as unknown }]) {
+    expect(() => validatePreferencesPatch({ playViews })).toThrow();
+  }
+  // The longest real key: two IDs at their own limit.
+  expect(() => validatePreferencesPatch({ playViews: { 7: { [`spell:${"a".repeat(128)}:${"b".repeat(128)}`]: false } } })).not.toThrow();
+  // A positional key that was stored anyway is not applied: inserting an action would have moved it to another one.
+  expect(shownInView(playViewOf({ 7: { "legacy:action:0": false, gone: true } }, 7), { key: "legacy:action:0", shown: true })).toBe(true);
 });

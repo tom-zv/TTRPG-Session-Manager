@@ -69,8 +69,9 @@ async function world(records: PinnedRecords, className: string, earlier?: Parame
   const post = ({ sheet, base, final }: Awaited<ReturnType<typeof preview>>) => made.save({
     expectedRevision: sheet.revisions.build, build: base.build, acquire: final.requests.filter(request => request.keys.length > 0 || request.selections),
   });
+  let written = 0;
   const book = (names: string[]): PcSpell[] => names.map(name => ({
-    id: `book-${spells[name]}` as PcSpellId, spellId: spells[name], name, level: levels[name], availability: 'preparable', inSpellbook: true }));
+    id: `book-${spells[name]}-${written += 1}` as PcSpellId, spellId: spells[name], name, level: levels[name], availability: 'preparable', inSpellbook: true }));
   /**
    * Levels the class, writing these spells in its book in the same save: named on the level's record as the Level stop's own
    * picks (`listed`), or beside it as the Spells editor writes them.
@@ -245,6 +246,58 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-wizard.json')))('spell
     expect(held.build.spellSources[0].spells.filter(spell => spell.name === 'Counterspell')).toMatchObject([{ availability: 'alwaysPrepared' }]);
     expect(await no(await level(18, {}, ['Counterspell'], true))).toContain('This spell is not available for this class level.');
     await ok(await level(18, {}, ['Fly'], true));
+  });
+
+  test('a book spell written again after its level goes with the level that wrote it, and stays when the player wrote it (C9-2-N2)', async () => {
+    const { level, ok, list, read, save, undo, klass, spells } = await world(wizard('XPHB'), 'Wizard');
+    await list('Fly', 'Web');
+    await ok(await level(17));
+    const byHand = async (change: (rows: PcSpell[]) => PcSpell[]) => {
+      const { build, revisions: { build: expectedRevision } } = await read();
+      await save({ expectedRevision, build: { ...build, spellSources: build.spellSources.map(source => source.classId === ID ? { ...source, spells: change(source.spells) } : source) } }).expect(200);
+      return read();
+    };
+    const without = (name: string) => (rows: PcSpell[]) => rows.filter(row => row.name !== name);
+    await ok(await level(18, {}, ['Fly'], true));
+    expect(bookNames(await byHand(without('Fly')))).toEqual([]);
+    expect(bookNames(await ok(await level(19, {}, ['Fly'], true)))).toEqual(['Fly']);
+    // The older record names it too.
+    expect(bookNames(await undo(19, [klass]))).toEqual([]);
+
+    const own: PcSpell = { id: 'by-hand' as PcSpellId, spellId: spells.Fly, name: 'Fly', level: 3, availability: 'preparable', inSpellbook: true };
+    expect(bookNames(await byHand(rows => [...rows, own]))).toEqual(['Fly']);
+    expect(bookNames(await undo(18, [klass]))).toEqual(['Fly']);
+  });
+
+  test('Undo takes the last level\'s book spell only, after an earlier level moved to another class (C15-2-R1)', async () => {
+    const { level, ok, list, read, save, change, undo, klass } = await world(wizard('XPHB'), 'Wizard');
+    const written = ['Magic Missile', 'Shield', 'Web', 'Misty Step', 'Fly'];
+    await list(...written);
+    for (const [index, name] of written.entries()) await ok(await level(index + 1, {}, [name], true));
+    const { build, revisions: { build: expectedRevision } } = await read();
+    await save({ expectedRevision, build: { ...build, classes: [...build.classes, { id: CLERIC, origin: { name: 'Cleric' }, level: 1, hitDie: 8 }],
+      levels: [...build.levels!, { level: 6, classId: CLERIC, spells: [] }] } }).expect(200);
+    const moved = await change({ kind: 'class', level: 3, toClassId: CLERIC }, [klass]);
+    expect([moved.build.classes.map(entry => entry.level), bookNames(moved)]).toEqual([[4, 2], ['Magic Missile', 'Shield', 'Misty Step', 'Fly']]);
+    const undone = await undo(5, [klass]);
+    expect([undone.build.classes.map(entry => entry.level), bookNames(undone)]).toEqual([[3, 1], ['Magic Missile', 'Shield', 'Misty Step']]);
+  });
+
+  test('Change class on a level keeps the book spell the next one wrote, though both levels name it, and Undo of that one takes it', async () => {
+    const { level, ok, list, read, save, change, undo, klass } = await world(wizard('XPHB'), 'Wizard');
+    await list('Shield');
+    await ok(await level(1));
+    await ok(await level(2, {}, ['Shield'], true));
+    const first = await read();
+    // Deleted by hand, and written again at the next level: both records name it.
+    await save({ expectedRevision: first.revisions.build, build: { ...first.build, spellSources: first.build.spellSources.map(source => ({ ...source, spells: [] })) } }).expect(200);
+    await ok(await level(3, {}, ['Shield'], true));
+    const { build, revisions: { build: expectedRevision } } = await read();
+    await save({ expectedRevision, build: { ...build, classes: [...build.classes, { id: CLERIC, origin: { name: 'Cleric' }, level: 1, hitDie: 8 }],
+      levels: [...build.levels!, { level: 4, classId: CLERIC, spells: [] }] } }).expect(200);
+    const moved = await change({ kind: 'class', level: 2, toClassId: CLERIC }, [klass]);
+    expect([moved.build.classes.map(entry => entry.level), bookNames(moved)]).toEqual([[2, 2], ['Shield']]);
+    expect(bookNames(await undo(3, [klass]))).toEqual([]);
   });
 
   test('Wren 20 casts each Signature Spell once without a slot between rests, and Undo to 19 takes them back', async () => {

@@ -16,6 +16,38 @@ export function pcAbilityAward(option: PcCatalogOptionDetail, key: string): Extr
   return undefined;
 }
 
+/** The points of an increase that fit under its maximum. A score raised past it by hand stays. */
+export const pcFittingPoints = (score: number, points: number, ceiling: number): number => Math.min(points, Math.max(0, ceiling - score));
+
+/**
+ * The placements of one distribution that waste the fewest points, in the order of its weights, when none of them fits
+ * whole under the choice's maximum: the maximum then wastes the point, it does not forbid the answer. Empty while one
+ * fits, so an ability with room is never passed over.
+ */
+export function pcWastingPlacements(
+  { values, ceiling }: Pick<Extract<PcCatalogChoice, { kind: "weightedAbility" }>, "values" | "ceiling">, weights: readonly number[],
+  scores: Partial<PcAcquireEntity["abilityScores"]>,
+): PcAbility[][] {
+  if (ceiling === undefined) return [];
+  const abilities = values.flatMap(value => abilityOf(value.value) ?? []);
+  let least = Infinity;
+  let found: PcAbility[][] = [];
+  const place = (placed: PcAbility[], wasted: number) => {
+    if (wasted > least) return;
+    if (placed.length === weights.length) {
+      if (wasted < least) [least, found] = [wasted, []];
+      found.push(placed);
+      return;
+    }
+    const weight = weights[placed.length];
+    for (const ability of abilities) {
+      if (!placed.includes(ability)) place([...placed, ability], wasted + weight - pcFittingPoints(scores[ability] ?? 0, weight, ceiling));
+    }
+  };
+  place([], 0);
+  return least > 0 ? found : [];
+}
+
 /**
  * A save's per-ability decrease of the scores it sends below the held ones (`held − sent`), which the releases of that
  * save consume: points the request lowered already are not taken again, and each point of the decrease counts once,
@@ -56,7 +88,8 @@ export function pcAnsweredIncreases(origin: PcOrigin, answers: readonly PcFeatur
     return answer.selections.flatMap(pick => {
       const ability = pcSaveOf(pick.key);
       const mark = `choice.${answer.key}.${ability}`;
-      return ability && origin.applied?.includes(mark) ? [{ mark, ability, amount: pickedAmount(pick, definition) }] : [];
+      return ability && origin.applied?.includes(mark)
+        ? [{ mark, ability, amount: pcCappedPoints(origin.applied, mark) ?? pickedAmount(pick, definition) }] : [];
     });
   });
 }
@@ -152,7 +185,7 @@ export function pcAbilityIssue(
     const over = scores && choice.ceiling && answer.selections.some(pick => {
       const ability = pcSaveOf(pick.key);
       const taken = lines.filter(line => line.apply?.kind === "abilityIncrease" && line.apply.ability === ability && selected.has(line.key) && !line.alreadyPresent);
-      return ability && taken.some(line => required.includes(line.key))
+      return ability && taken.some(line => required.includes(line.key) && line.apply?.kind === "abilityIncrease" && line.apply.amount > 0)
         && taken.reduce((sum, { apply }) => sum + (apply?.kind === "abilityIncrease" ? apply.amount : 0), scores[ability]) > choice.ceiling!;
     });
     if (over || !required.length || required.some(key => !lines.some(line => line.key === key && line.apply))) {
@@ -179,7 +212,7 @@ function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { m
     if (fixed) {
       const ability = abilityOf(fixed[1]);
       // The points a maximum left of it are recorded, whatever the option says now.
-      const capped = ability && pcCappedPoints(marks, ability);
+      const capped = ability && pcCappedPoints(marks, mark);
       if (ability && capped !== undefined) return [{ mark, ability, amount: capped }];
       // Less what a lineage replaced and what another alternative holds (14b).
       const replaced = new Set(marks.flatMap(entry => replacedMark(entry)?.id ?? []));
@@ -193,6 +226,8 @@ function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { m
     const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
     const ability = abilityOf(picked?.[2]);
     if (!picked || !ability || !choice || (choice.kind !== "weightedAbility" && (choice.kind !== "ability" || isCastingAbilityChoice(choice)))) return [];
+    const capped = pcCappedPoints(marks, mark);
+    if (capped !== undefined) return [{ mark, ability, amount: capped }];
     if (choice.kind !== "weightedAbility") return [{ mark, ability, amount: "amount" in choice ? choice.amount ?? 1 : 1 }];
     const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
     const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];

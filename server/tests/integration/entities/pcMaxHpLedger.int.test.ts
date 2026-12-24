@@ -1302,6 +1302,27 @@ describe('one origin gives the ability increases', () => {
     await settled(made, drilled);
   });
 
+  test('with Strength and Dexterity at 20 a 2024 Soldier can still be answered, and a later background gives back only what it added', async () => {
+    const { made, add, sheet, choose } = await table('2024', { str: 20, dex: 20, con: 13 }, 25);
+    const [soldier, sailor] = [await add(soldierInput), await add({ ...soldierInput, name: 'Sailor' })];
+    const answer = (weights: Partial<Record<PcAbility, number>>): PcFeatureChoice[] => [{ key: 'ability-1', distribution: Object.values(weights),
+      selections: Object.entries(weights).map(([key, weight]) => ({ key, label: key.toUpperCase(), weight })) }];
+    const full = (shown: PcSheet) => [shown.entity.abilityScores.dex, read(shown)];
+    const drilled = await choose(sheet, 'background', soldier, answer({ str: 1, dex: 1, con: 1 }));
+    expect(full(drilled)).toEqual([20, { str: 20, con: 14, hp: 28 }]);
+    await settled(made, drilled);
+    const sailing = await choose(drilled, 'background', sailor, answer({ con: 2, dex: 1 }));
+    expect(full(sailing)).toEqual([20, { str: 20, con: 15, hp: 28 }]);
+    // Strength has no room, but Constitution does: the point is not wasted there.
+    const wasteful = answer({ str: 2, con: 1 });
+    const keys = ['str', 'con'].map(ability => `${soldier.id}:abilityIncrease:choice.ability-1.${ability}`);
+    const plan = resolveChangePlan(sailing, { kind: 'background', to: pcBuildOrigin(soldier) }, new Map([[sailor.id, sailor], [soldier.id, soldier]]));
+    expect(plan.removes.filter(row => row.what === 'abilityIncrease').map(row => row.label)).toEqual(['Sailor: CON +2']);
+    await made.save({ expectedRevision: sailing.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: soldier.id, keys, selections: wasteful }] }).expect(400);
+    const bare = await made.ok({ expectedRevision: sailing.revisions.build, build: plan.build, entity: plan.entity });
+    expect(full(bare)).toEqual([20, { str: 20, con: 13, hp: 25 }]);
+  });
+
   test('an unchanged save keeps a background\'s marks in their stored order: a capped one between two increases writes nothing', async () => {
     const { made, add, sheet, choose } = await table('2024', { str: 19, con: 13 }, 25);
     const veteran = await add({ kind: 'background', name: 'Veteran', edition: '2024', description: 'Scarred.',

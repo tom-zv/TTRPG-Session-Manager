@@ -4,17 +4,17 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  isPcBuildOriginRef, isPcOriginKind, isPcOriginText, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom,
+  isPcBuildOriginRef, isPcOriginKind, isPcOriginText, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcPickDetail, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom, pcPickedLine,
   pcTrainingOwnerIds, pcTrainingOwners,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPriorRanks, pcTrainingMark, pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { isPcBranchChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcBranchChoices, pcAskedAnswers, pcRepeatedNames, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { PC_LINEAGE_DEPTH, pcSelectedLineages, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { PC_LINEAGE_DEPTH, pcLineageChain, pcSelectedLineages, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
-import { pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_INITIATE_ABILITY, pcAbilityFollowers, pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
-  pcAcquireChoices, pcGrantedPackages, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
+  pcAcquireChoices, pcGrantedPackages, pcInitiateAbilities, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAcquireEntity } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
@@ -22,7 +22,8 @@ import { pcAddedScaling } from "shared/domain/encounters/dnd5e/pcAcquire/pools.j
 import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcFollowedPackages, pcFollowedPicks, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
-import { pcDisplacedFeatures, pcPickedSpeedOwnerIds, pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcDisplacedFeatures, pcGivenUpCopies, pcPickedSpeedOwnerIds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import type { PcChange } from "shared/DTO/pcSheets/changePlan.js";
 import { pcReplacesClassFeature } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -30,14 +31,14 @@ import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/appl
 import { poolCapacity, poolUnlimited } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcAwaitsAbility, pcHeldPoolRule, pcPoolRuleMark, pcRuledPools } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { isPcMasteryChoice, pcMasteryOwnerIds, pcMasteryTaken } from "shared/domain/encounters/dnd5e/pcMastery.js";
-import { pcHoldsTraining, pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcHoldsTraining, type PcTrainingCategory, pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import {
   calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import type { AcquirePreviewBase } from "./useAcquirePreview.js";
 import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
-import type { Pick } from "./choosers/draft.js";
+import { isNewCopy, type Pick } from "./choosers/draft.js";
 import { UNLIMITED_USES } from "../play/counterText.js";
 import { castingText, scalingText } from "./rulesText.js";
 
@@ -111,7 +112,7 @@ export type AcquireNode = {
   errors: Record<string, string>;
   /** Training substitutes the character answered whose trigger is gone (policy 1): kept as picked and flagged for review. */
   review: string[];
-  /** The held features the answers given here take off the character. */
+  /** The held features the answers given here take off the character, and what a lineage answered here takes from its species. */
   removes: string[];
 };
 
@@ -166,6 +167,17 @@ function batches(lines: PcAcquireLine[]): PcAcquireLine[][] {
     (groups[copy] ??= []).push(line);
   }
   return groups;
+}
+
+/**
+ * What a picked feature's node is named by: its line, and for another copy of a repeatable option its pick. The line counts the
+ * copies, so taking the first one off would give its answers to the next.
+ */
+function copyKey(optionId: number, key: string, target: number, answers: readonly PcFeatureChoice[]): string {
+  const line = pcPickedLine(optionId, key, target);
+  const pick = line && answers.find(answer => answer.key === line.choice)?.selections.filter(({ catalogId }) => catalogId === target)[line.copy - 1];
+  if (!pick || (line.copy === 1 && !isNewCopy(pick))) return key;
+  return `${optionId}:feature:${pcPickDetail(line.choice, target)}#${pick.key}`;
 }
 
 const MAX_DEPTH = 6;
@@ -241,6 +253,7 @@ function planAcquire(
   // What the sheet holds saved: its answers are replayed, never an answer only drafted here.
   const savedBuild = stored ?? base.build;
   let build = stored ? previewLinks(base.build, stored, catalog) : base.build;
+  const start = build;
   let entity: PcAcquireEntity = base.entity;
   const characterLevel = characterLevelOf(build);
   const nodes: AcquireNode[] = [];
@@ -326,6 +339,43 @@ function planAcquire(
     return changed ? chain.map(row => row.id) : undefined;
   };
 
+  const lostTraining: { node: string; label: string; category: PcTrainingCategory; key: string }[] = [];
+
+  /**
+   * Names what a lineage answered here takes from the species the character holds saved (a Tiefling's Infernal Legacy, the
+   * two skills of a Half-Elf), on the question that asks it: the species' own, or that of a lineage held in it. What the
+   * lineage or another owner gives again is not named, and nothing is while an owner cannot be read.
+   */
+  const noteLineageLosses = () => {
+    const species = build.species?.catalogId === undefined ? undefined : catalog.options.get(build.species.catalogId);
+    const node = nodes.find(entry => entry.depth === 0 && entry.given.some(answer => entry.reached.some(choice => choice.kind === "lineage" && choice.key === answer.key)));
+    if (node && build.species?.catalogId !== undefined) needed.add(build.species.catalogId);
+    if (!node || !species || savedBuild.species?.catalogId !== species.id) return;
+    const ids = pcSpeciesLineageIds(species, build);
+    const chain = pcLineageChain(species, ids, catalog.options);
+    if (!chain.known || pcSpeciesLineageIds(species, savedBuild).join() === ids.join()) return;
+    const settled = pcWithLineageReplacement({ build, entity }, species, chain.details);
+    const own = pcTrainingClaims(savedBuild, catalog.options, owner => owner.ref === "species").certain;
+    if (own.size > 0) for (const ownerId of pcTrainingOwnerIds(settled.build)) {
+      needed.add(ownerId);
+      if (!catalog.options.has(ownerId) && !catalog.failed.has(ownerId)) loading = true;
+    }
+    const claims = pcTrainingClaims(settled.build, catalog.options);
+    const ranks = pcPriorRanks(pcTrainingOwners(savedBuild).map(owner => owner.origin));
+    const after = pcWithoutReleasedTraining(settled.build, own, claims.incomplete ? undefined : claims.identities, ranks, claims.upgraded);
+    const before = { ...settled.build, species: start.species, spellSources: start.spellSources, pools: start.pools.filter(pool => pool.source.catalogId === species.id) };
+    // A spell or counter given again is a new copy. It is matched by name, as the Compendium's name of a saved spell and the
+    // one a record writes differ in case.
+    const nameKey = (name: string) => name.trim().toLowerCase();
+    const had = new Set([...start.spellSources.flatMap(source => source.spells), ...start.pools].map(entry => entry.id as string));
+    const again = new Set([
+      ...settled.build.spellSources.flatMap(source => source.spells).filter(spell => !had.has(spell.id)).map(spell => nameKey(spell.name)),
+      ...settled.build.pools.filter(pool => !had.has(pool.id)).map(pool => nameKey(pool.label)),
+    ]);
+    const { issues } = pcLineageLosses({ build: before, entity: base.entity }, { build: after, entity: settled.entity });
+    node.removes = [...new Set([...node.removes, ...issues.map(issue => issue.message).filter(name => !again.has(nameKey(name)))])];
+  };
+
   const visit = (item: AcquireItem, id: string, depth: number, unsure?: UnsureTraining) => {
     needed.add(item.optionId);
     const option = catalog.options.get(item.optionId);
@@ -397,6 +447,15 @@ function planAcquire(
       if (feature?.choices.find(answer => answer.key === key)?.selections[0]?.key === alternative.key) delete typed[key];
       else typed[key] = { picks: [alternative], dirty: true, fallback: true };
     }
+    // The casting ability of the feat it follows, once that one's answer moved. With several to follow the player chooses.
+    if (item.following && feature) {
+      const question = option.choices.find(choice => choice.key === PC_INITIATE_ABILITY);
+      const abilities = question && pcInitiateAbilities(option, { build, featureId, characterLevel, options: catalog.options, selections: feature.choices });
+      const held = feature.choices.find(answer => answer.key === PC_INITIATE_ABILITY)?.selections[0]?.key;
+      const value = question?.kind === "ability" && held !== undefined && abilities?.size === 1 && !abilities.has(held)
+        ? question.values.find(entry => abilities.has(entry.value)) : undefined;
+      if (value) typed[PC_INITIATE_ABILITY] = { picks: [{ key: value.value, label: value.label }], dirty: true, fallback: true };
+    }
     const reachedWith = (drafted?: PcFeatureChoice[], lineages?: readonly number[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages, taking: !taken },
       pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages })).choices
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
@@ -432,8 +491,29 @@ function planAcquire(
     const asked = reached.filter(choice => !item.only && !followed.has(choice.key)).filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
     let dropped: UnsureTraining | undefined;
     const featuresBefore = build.features;
+    /** Notes the training picks of the features gone from `held` that the build after them no longer holds. */
+    const noteLost = (held: PcBuild, next: PcBuild) => {
+      for (const gone of held.features.filter(entry => !next.features.some(kept => kept.id === entry.id))) {
+        for (const pick of gone.choices.flatMap(answer => answer.selections)) {
+          const { category, key } = pickedTraining(pick.key);
+          if (pcHoldsTraining(held, category, key) && !pcHoldsTraining(next, category, key)) lostTraining.push({ node: id, label: pick.label, category, key });
+        }
+      }
+    };
+    // A copy of a repeatable option given up here goes before the answer that keeps the others is read.
+    const givenUp = owner && !item.answered ? pcGivenUpCopies(build, owner, given) : [];
+    if (givenUp.length > 0) {
+      const going = givenUp.flatMap(gone => [gone, ...pcPickedFrom(build, gone.id).gone]);
+      for (const goneId of [...going.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, going)]) if (goneId !== undefined) needed.add(goneId);
+      const held = build;
+      ({ build, entity } = pcWithoutPickedFeatures({ build, entity }, givenUp, catalog.options));
+      const settled = withoutGoneTraining(held, build);
+      ({ build } = settled);
+      noteLost(held, build);
+      dropped = settled.unsure;
+    }
     if (feature && selections) {
-      build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
+      build = { ...build, features: build.features.map(entry => entry.id === feature.id ? { ...entry, choices: selections } : entry) };
       // A class feature's pick given anew gives up the feature held for the old one, as an origin's does below.
       if (owner && !item.answered && (option.metadata.groups || option.choices.some(choice => pcAdoptsHeld(option, choice))
         || build.features.some(entry => entry.from?.ref === owner))) {
@@ -445,6 +525,7 @@ function planAcquire(
         ({ build, entity } = pcWithoutDisplacedBranches({ build, entity }, owner, option, selected, { answers: given, options: catalog.options }));
         const settled = withoutGoneTraining(held, build);
         ({ build } = settled);
+        noteLost(held, build);
         dropped = settled.unsure;
       }
     }
@@ -459,8 +540,9 @@ function planAcquire(
       for (const gone of pcDisplacedFeatures(pcWithOriginAnswers(build, owner, originAnswers), owner, option, selected, originAnswers)) {
         if (gone.source.catalogId !== undefined) needed.add(gone.source.catalogId);
       }
-      ({ build, entity } = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(build, owner, originAnswers), entity }, owner, option, selected,
-        { answers: originAnswers, options: catalog.options }));
+      const held = pcWithOriginAnswers(build, owner, originAnswers);
+      ({ build, entity } = pcWithoutDisplacedBranches({ build: held, entity }, owner, option, selected, { answers: originAnswers, options: catalog.options }));
+      noteLost(held, withoutGoneTraining(held, build).build);
     }
 
     const saved = feature ? savedBuild.features.find(entry => entry.id === feature.id && entry.source.catalogId === option.id)?.choices
@@ -644,7 +726,7 @@ function planAcquire(
         if (view) view.grantedFeature = granted;
         // A feat's or optional feature's pick can follow no class. Naming one would find an older copy the class holds.
         const ownClass = granted.classId === undefined && granted.from?.ref.startsWith("feature:") ? undefined : classId;
-        visit({ optionId: apply.optionId, ...(ownClass ? { classId: ownClass } : {}) }, `${id}>${key}`, depth + 1, dropped ?? unsure);
+        visit({ optionId: apply.optionId, ...(ownClass ? { classId: ownClass } : {}) }, `${id}>${copyKey(option.id, key, apply.optionId, planned)}`, depth + 1, dropped ?? unsure);
       }
     }
     // A subclass's lines take the class features it replaces.
@@ -658,8 +740,28 @@ function planAcquire(
       const follower: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true };
       visit(follower, acquireItemId(follower), 0);
     }
+    // A held feat that casts with this one's ability takes the new one, and nothing else of its plan.
+    const casters = new Set(nodes.flatMap(({ option: { id, kind }, given, reached }) => kind === "feat"
+      && given.some(answer => reached.some(choice => choice.kind === "ability" && choice.key === answer.key)) ? [id] : []));
+    if (!casters.size) continue;
+    for (const { source: { catalogId }, category } of build.features) {
+      if (catalogId === undefined || category !== "feat") continue;
+      needed.add(catalogId);
+      if (!catalog.options.has(catalogId) && !catalog.failed.has(catalogId)) loading = true;
+    }
+    for (const { id: featureId, classId, source } of pcAbilityFollowers(casters, build, catalog.options)) {
+      if (featureId === item.featureId || catalog.options.get(source.catalogId!)?.placement?.hidden) continue;
+      const follower: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true, only: [] };
+      visit(follower, acquireItemId(follower), 0);
+    }
   }
   settledLater.forEach(settle => settle());
+  noteLineageLosses();
+  // What went with a displaced pick is named beside it, unless the new picks give it again.
+  for (const { node: id, label, category, key } of lostTraining) {
+    const node = nodes.find(entry => entry.id === id);
+    if (node && !node.removes.includes(label) && !pcHoldsTraining(build, category, key)) node.removes = [...node.removes, label];
+  }
   // Each award also leaves out what the stop's other awards pick, in both directions; a kind picked twice is flagged on both.
   for (const node of nodes) {
     const elsewhere = (key: string) => new Set(masteryGiven.filter(entry => entry.node !== node.id || entry.key !== key).flatMap(entry => entry.values));
@@ -682,6 +784,12 @@ function planAcquire(
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),
   } };
+}
+
+/** The training a stored pick names: its typed value, or a skill by its bare key. */
+function pickedTraining(value: string): { category: PcTrainingCategory; key: string } {
+  const typed = /^(skill|tool|language|weapon|armor|save):(.+)$/.exec(value);
+  return typed ? { category: typed[1] as PcTrainingCategory, key: typed[2] } : { category: "skill", key: value };
 }
 
 /** The mark an origin keeps for a typed answer: `choice.<key>.<text>`, beside the increases it marked as applied. */

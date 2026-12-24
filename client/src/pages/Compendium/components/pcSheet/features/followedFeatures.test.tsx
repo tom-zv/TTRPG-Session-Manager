@@ -119,3 +119,41 @@ test("answering with a copy held from before links it and its follower, and adds
   expect(environments(build)).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
   expect(build.features).toHaveLength(chosen.features.length);
 });
+
+// Adept of the Red Robes casts with the ability of Initiate of High Sorcery.
+const mental = [{ value: "wis", label: "Wisdom" }, { value: "int", label: "Intelligence" }];
+const caster = (id: number, name: string, key: string, spell: string, patch: Partial<PcCatalogOptionDetail> = {}) => option(id, name, undefined, { kind: "feat",
+  metadata: { spellGroups: [{ id: "own", label: "Own", abilityChoiceKey: key }], spellSuggestions: [{ name: spell, source: "PHB", mode: "innate", spellGrant: { groupId: "own" } }] },
+  choices: [{ key, label: "Spellcasting ability", kind: "ability", context: "spellcasting", count: 1, values: mental }], ...patch });
+const sorcery = caster(30, "Initiate of High Sorcery", "spellcasting-ability", "Detect Magic");
+const robes = caster(31, "Adept of the Red Robes", "initiate-ability", "Jump", { references: [{ relation: "mention", option: sorcery }] });
+const sorcery2 = caster(32, "Other Sorcery", "spellcasting-ability", "Light");
+
+/** A character with these feats, each taken with an ability, whose own copies of the spells are read by name. */
+function casting(...feats: [PcCatalogOptionDetail, string][]) {
+  const read = new Map([...options, ...feats.map(([feat]) => [feat.id, feat] as const)]);
+  const holding: PcBuild = { ...base, features: feats.map(([feat]) => ({ id: `f${feat.id}` as PcFeatureId, name: feat.name, category: "feat" as const, source: { name: feat.name, catalogId: feat.id }, choices: [], paragraphs: [] })) };
+  const choices = Object.fromEntries(feats.map(([feat, ability]) => [`${feat.id}@f${feat.id}`,
+    { [feat.choices[0].key]: { picks: [{ key: ability, label: mental.find(entry => entry.value === ability)!.label }], dirty: true } }]));
+  const { requests } = previewAcquire({ build: holding, entity: emptyCaster.entity }, feats.map(([feat]) => ({ optionId: feat.id, featureId: `f${feat.id}` as PcFeatureId })),
+    { ticks: {}, choices }, { options: read, failed: new Set() });
+  return { read, build: acquireAsServer(holding, emptyCaster.entity, requests, read) };
+}
+const abilities = (build: PcBuild) => Object.fromEntries(build.spellSources.map(source => [source.origin.name, source.ability]));
+
+test("changing the ability of a feat another one casts with sends the follower's too, and adds back nothing the player removed", async () => {
+  const { read, build } = casting([sorcery, "wis"], [robes, "wis"]);
+  expect(abilities(build)).toEqual({ "Initiate of High Sorcery": "wis", "Adept of the Red Robes": "wis" });
+  const without = { ...build, spellSources: build.spellSources.map(source => source.origin.name === robes.name ? { ...source, spells: [] } : source) };
+  const saved = await edit(without, sorcery.name, /^Intelligence/, read);
+  expect(saved.acquire?.map(({ optionId, keys, selections }) => [optionId, keys, selections?.map(answer => [answer.key, answer.selections[0].key])]))
+    .toEqual([[sorcery.id, [], [["spellcasting-ability", "int"]]], [robes.id, [], [["initiate-ability", "int"]]]]);
+  expect(abilities(saved.build)).toEqual({ "Initiate of High Sorcery": "int", "Adept of the Red Robes": "int" });
+  expect(saved.build.spellSources.find(source => source.origin.name === robes.name)?.spells).toEqual([]);
+});
+
+test("a follower keeps its ability while another feat it can follow still gives it, or it follows none that changed", async () => {
+  const both = { ...robes, references: [...robes.references, { relation: "mention" as const, option: sorcery2 }] };
+  const two = casting([sorcery, "wis"], [sorcery2, "wis"], [both, "wis"]);
+  expect((await edit(two.build, sorcery.name, /^Intelligence/, two.read)).acquire?.map(request => request.optionId)).toEqual([sorcery.id]);
+});

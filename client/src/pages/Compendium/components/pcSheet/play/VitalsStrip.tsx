@@ -17,12 +17,15 @@ import styles from "./VitalsStrip.module.css";
 const hpLabel = (current: number, max: number, temp: number) =>
   `${current} / ${max}${temp > 0 ? ` +${temp} temp` : ""}`;
 
+/** What the total comes from: the manual value, the chosen formula, the worn armor or the armor option. */
 function acLabel(sheet: PcSheet): string {
-  const { ac } = sheet.calculated;
+  const { ac, itemModifiers } = sheet.calculated;
   if (ac.manual !== undefined) return "Manual";
   const selected = ac.formulas.find(entry => entry.id === ac.selectedId);
-  if (selected) return selected.eligible ? selected.label : "Fallback";
-  return ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
+  if (selected && !selected.eligible) return "Fallback";
+  // With an eligible formula, only a better base that is no armor (a robe) counts.
+  const worn = itemModifiers.find(({ effect, overruled }) => effect.kind === "armorClass" && effect.mode === "base" && !overruled);
+  return worn?.item ?? selected?.label ?? ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
 }
 
 /** Health band for the HP bar: above half, half to a quarter, a quarter or less. */

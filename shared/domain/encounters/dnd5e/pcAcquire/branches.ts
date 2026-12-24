@@ -32,6 +32,13 @@ export const isPcSubstituteChoice = (choice: PcCatalogChoice) => choice.kind ===
 export const isPcToolChoice = (choice: PcCatalogChoice) => isToolValues(choice)
   || (choice.kind === "manual" && (choice.training ? choice.training.kind === "tool" : /tool|instrument|gaming|kit/i.test(choice.key)));
 
+/** The skills or tools the matching grants and choices of an option give together. */
+const trainingCount = (option: PcCatalogOptionDetail, kind: "skill" | "tool", member: (entry: Branched) => boolean) =>
+  (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind && member(entry)).length
+  // A substitute for a fixed grant is that grant taken another way, not one more.
+  + option.choices.filter(choice => member(choice) && !isPcSubstituteChoice(choice) && (kind === "skill" ? choice.kind === "skill" : isPcToolChoice(choice)))
+    .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
+
 /**
  * As many skills and tools as a background grants, fixed and chosen: what Other proficiencies replaces, so
  * its custom lists hold as many (two skills and one tool for a typed background, which has no entry).
@@ -40,14 +47,9 @@ export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefine
   if (!option) return { skills: 2, tools: 1 };
   // Only one alternative of a group is held (14b-R5): the selected one counts, else the largest while none is chosen.
   const selected = pcSelectedBranches(option, answers);
-  const count = (kind: "skill" | "tool", member: (entry: Branched) => boolean) =>
-    (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind && member(entry)).length
-    // A substitute for a fixed grant is that grant taken another way, not one more.
-    + option.choices.filter(choice => member(choice) && !isPcSubstituteChoice(choice) && (kind === "skill" ? choice.kind === "skill" : isPcToolChoice(choice)))
-      .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
-  const total = (kind: "skill" | "tool") => count(kind, entry => entry.branch === undefined)
+  const total = (kind: "skill" | "tool") => trainingCount(option, kind, entry => entry.branch === undefined)
     + (option.metadata.groups ?? []).reduce((sum, group) => {
-      const of = (alternativeId: string) => count(kind, entry => entry.branch?.groupId === group.id && entry.branch.alternativeId === alternativeId);
+      const of = (alternativeId: string) => trainingCount(option, kind, entry => entry.branch?.groupId === group.id && entry.branch.alternativeId === alternativeId);
       const picked = selected.get(group.id);
       return sum + (picked !== undefined ? of(picked) : Math.max(0, ...group.alternatives.map(alternative => of(alternative.id))));
     }, 0);
@@ -210,8 +212,9 @@ export const pcAdoptsHeld = (option: PcCatalogOptionDetail, choice: PcCatalogCho
 
 /**
  * Whether a background's custom parts stand in for everything each alternative of a group holds (14b-R6): Another feat
- * for a feat package. Its question is not asked and none of it is planned. A group of skills or tools (House Agent's
- * houses) is still asked under Other proficiencies: the package chosen sets the custom quotas (14b-R5).
+ * for a feat package. Its question is not asked and none of it is planned. A group whose alternatives give different
+ * numbers of skills or tools (House Agent's houses) is still asked under Other proficiencies: the package chosen sets the
+ * custom quotas (14b-R5). One that always gives as many (Urban Bounty Hunter's pairs) decides nothing there.
  */
 function groupReplacedByCustom(option: PcCatalogOptionDetail, groupId: string, custom: PcOriginCustom | undefined): boolean {
   if (!custom) return false;
@@ -221,7 +224,9 @@ function groupReplacedByCustom(option: PcCatalogOptionDetail, groupId: string, c
   const increases = (metadata.abilityIncreases ?? []).filter(inGroup);
   const choices = option.choices.filter(inGroup);
   if ([...metadata.defenses ?? [], ...metadata.spellGroups ?? []].some(inGroup)) return false;
-  if (proficiencies.some(({ kind }) => kind === "skill" || kind === "tool") || choices.some(choice => choice.kind === "skill" || isPcToolChoice(choice))) return false;
+  const alternatives = metadata.groups?.find(group => group.id === groupId)?.alternatives ?? [];
+  if ((["skill", "tool"] as const).some(kind => new Set(alternatives.map(({ id }) =>
+    trainingCount(option, kind, entry => inGroup(entry) && entry.branch?.alternativeId === id))).size > 1)) return false;
   if (proficiencies.length + increases.length + choices.length === 0) return false;
   return proficiencies.every(({ kind }) => (kind === "skill" && custom.skills !== undefined) || (kind === "tool" && custom.tools !== undefined))
     && (increases.length === 0 || custom.abilities !== undefined)

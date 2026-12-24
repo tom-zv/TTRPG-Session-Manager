@@ -728,6 +728,7 @@ test.each(["timeout", "disconnect", "refusal"])("a hit that ends in a %s keeps i
   expect(button("Apply")).toBeDisabled();
   if (!refused) return;
   await user.click(button("Use current board"));
+  expect(document.body).not.toHaveFocus();
   expect(amount()).toHaveValue("5");
   await ready();
   await user.click(button("Apply"));
@@ -767,6 +768,7 @@ test("1617 · a hit whose reply was lost reads the board again, shows Activity a
 
   // Reviewing again is not applying again: Apply stays a separate gesture, and it sends a new request.
   await user.click(button("Review again"));
+  expect(document.body).not.toHaveFocus();
   expect(amount()).toHaveValue("5");
   expect(requests()).toHaveLength(1);
   await ready();

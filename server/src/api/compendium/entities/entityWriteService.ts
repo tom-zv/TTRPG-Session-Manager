@@ -139,13 +139,15 @@ async function writeNames<R>(
 
 /**
  * The printed lines a row keeps after an app edit. A request that leaves them out keeps those whose
- * number did not change. A player character has none.
+ * number did not change. A player character has only the Initiative line its sheet writes with this save
+ * (`syncPcBuildWithTemplateWrite`), and keeps none when it becomes another role.
  */
 async function printedAfterUpdate(connection: PoolConnection, id: number, data: DnD5eEntityUpdateDB): Promise<PrintedDetails | null | undefined> {
   const stored = await dnd5eModel.readEntity(connection, id);
   if (!stored?.printed_details && !data.printed_details) return data.printed_details;
   if (!stored || (data.role ?? stored.role) === "pc") return null;
   const before = dnd5eEntityDbToDomain(stored);
+  if (stored.role === "pc" && (!data.printed_details || data.printed_details.initiative === before.printedDetails?.initiative)) return null;
   const sent = data.printed_details === undefined ? before.printedDetails : data.printed_details;
   return printedAfterEdit(before, {
     ac: data.ac ?? before.ac,

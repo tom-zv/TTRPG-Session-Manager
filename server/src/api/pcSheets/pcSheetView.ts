@@ -9,6 +9,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
+import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isPcOriginText, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcAsideOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
@@ -216,6 +217,7 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     seen.add(catalogId);
   }
   const scope = { ...links, vitalGroups };
+  const hidden = (catalogId: number) => !links.options.has(catalogId);
   // The local book copy is a second route to the same catalog link as its subclass answer.
   const awards = new Set(build.classes.flatMap(entry => pcSpellMarks(entry.subclass).filter(mark => mark.line === "book").map(mark => mark.id)));
   return {
@@ -226,7 +228,7 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     ...(build.species ? { species: redactBuildOrigin(build.species, scope) } : {}),
     ...(build.background ? { background: redactBuildOrigin(build.background, scope) } : {}),
     features: build.features.map(feature => ({
-      ...feature, source: redactFeatureOrigin(feature.source, scope),
+      ...feature, source: redactFeatureOrigin(pcWithLocalPayments(feature.source, build, hidden), scope),
       choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
     })),
     spellSources: build.spellSources.map(source => ({
