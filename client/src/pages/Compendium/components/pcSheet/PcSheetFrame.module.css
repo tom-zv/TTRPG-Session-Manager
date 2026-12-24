@@ -207,64 +207,6 @@
   margin: 0;
 }
 
-.vital {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 0;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-}
-
-.vital dt {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.vital dd {
-  margin: 0;
-}
-
-.vitalValue {
-  font-size: var(--fs-lg);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--fw-semibold);
-}
-
-.hpVital {
-  --hp-tone: var(--success);
-
-  position: relative;
-  padding: 0;
-  border-color: color-mix(in srgb, var(--hp-tone) 35%, var(--border-subtle));
-  background: color-mix(in srgb, var(--hp-tone) 7%, var(--bg-primary));
-}
-
-.hpVital[data-health="wounded"] {
-  --hp-tone: var(--warning);
-}
-
-.hpVital[data-health="critical"] {
-  --hp-tone: var(--danger);
-}
-
-.hpVital dt {
-  padding: var(--spacing-xs) var(--spacing-sm) 0;
-}
-
-.hpStatic {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  width: 100%;
-  padding: 0 var(--spacing-sm) var(--spacing-sm);
-  text-align: left;
-}
-
 .statusRow {
   display: flex;
   flex-wrap: wrap;
@@ -499,17 +441,9 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.sheet[data-layout="compact"] .hpVital {
-  grid-column: 1 / -1;
-}
-
 /* The GM reads beside the board, where HP changes: one line of vitals leaves the pane to the actions. */
 .sheet[data-gm-reader="true"] .vitals {
   grid-template-columns: minmax(0, 1fr) max-content;
-}
-
-.sheet[data-gm-reader="true"] .hpVital {
-  grid-column: auto;
 }
 
 .sheet[data-gm-reader="true"] .header > .reason {

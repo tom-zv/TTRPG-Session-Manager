@@ -4,6 +4,7 @@ import type {
   PcBuild, PcBuildOrigin, PcCatalogState, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoiceSelection, PcOrigin,
   PcOriginRef, PcRevisions, PcSheet, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -12,12 +13,14 @@ import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { isPcLeftOut, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { isPcUnsentMark, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf, pcTurnedDownOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { isPcMissingLine, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
 import { readPcCatalogOption, readPcCatalogOptionStates, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
@@ -116,9 +119,9 @@ function redactOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin, scope);
 }
 
-/** An origin without what it left out as unavailable (`pcLeftOutMark`), which no viewer is sent. */
-function withoutLeftOut<T extends PcOrigin>(origin: T): T {
-  const applied = origin.applied?.filter(mark => !isPcLeftOut(mark));
+/** An origin without what it left out as unavailable and what the player turned down, which no viewer is sent as marks. */
+function withoutUnsent<T extends PcOrigin>(origin: T): T {
+  const applied = origin.applied?.filter(mark => !isPcUnsentMark(mark));
   if (!applied || applied.length === origin.applied?.length) return origin;
   const next: T = { ...origin, applied };
   if (applied.length === 0) delete next.applied;
@@ -132,7 +135,7 @@ function withoutLeftOut<T extends PcOrigin>(origin: T): T {
  * hidden from the viewer, which would say what it gives.
  */
 function redactFeatureOrigin(origin: PcOrigin, scope: RedactionScope, unseen: ReadonlySet<string>): PcOrigin {
-  const shown = withoutLeftOut(redactOrigin(origin, scope));
+  const shown = withoutUnsent(redactOrigin(origin, scope));
   const applied = shown.applied?.filter(mark => {
     if (unseen.has(mark)) return false;
     const subclass = pcSubclassMarkOf(mark);
@@ -154,7 +157,7 @@ function redactBuildOrigin(origin: PcBuildOrigin, scope: RedactionScope): PcBuil
   if (!scope.options.has(origin.catalogId)) return { ...hiddenOrigin(origin, scope), choices };
   const applied = origin.applied?.filter(mark => {
     const aside = pcAsideOf(mark);
-    return (!aside || scope.options.has(aside.id)) && !isPcLeftOut(mark);
+    return (!aside || scope.options.has(aside.id)) && !isPcUnsentMark(mark);
   });
   if (!applied || applied.length === origin.applied?.length) return { ...origin, choices };
   const shown: PcBuildOrigin = { ...origin, choices, applied };
@@ -256,6 +259,33 @@ async function leftOutClassFeatures(
     const klass = await read(origin.catalogId, viewer.isGm);
     const ids = klass ? pcReplacedReferences(klass, hidden) : [];
     if (ids.length) found[id] = ids;
+  }
+  return Object.keys(found).length ? found : undefined;
+}
+
+/**
+ * The turned-down lines (`pcTurnedDownMark`) of the origins that read `changed`, of those this viewer's review lists: worked
+ * out from the sheet and the records the viewer reads, so a hidden target's key is never sent.
+ */
+async function turnedDownLines(
+  connection: PoolConnection, { build, entity, leftOutClassFeatures: leftOut, catalogStates: states }: PcSheet, stored: PcBuild | null, viewer: PcSheetViewer,
+): Promise<PcSheet["turnedDownLines"]> {
+  const read = async (optionId: number) => {
+    const option = await readPcCatalogOption({ campaignId: viewer.campaignId, optionId, includeHidden: viewer.isGm }, connection);
+    return option && !viewer.isGm ? playerOptionRecord(connection, viewer.campaignId, option) : option;
+  };
+  const found: NonNullable<PcSheet["turnedDownLines"]> = {};
+  for (const { ref, origin } of stored ? pcBuildOrigins(stored) : []) {
+    const down = new Set((origin.applied ?? []).flatMap(mark => pcTurnedDownOf(mark) ?? []));
+    const option = down.size && states?.[ref] === "changed" ? await read(origin.catalogId!) : null;
+    if (!option) continue;
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of pcReviewOptionIds(option, ref, build)) {
+      const detail = await read(id);
+      if (detail) options.set(id, detail);
+    }
+    const keys = pcReviewLines(option, ref, { build, entity, options, leftOut }).flatMap(line => isPcMissingLine(option, line) && down.has(line.key) ? [line.key] : []);
+    if (keys.length) found[ref] = keys;
   }
   return Object.keys(found).length ? found : undefined;
 }
@@ -365,12 +395,14 @@ export async function project(
   }
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
-  return {
+  const shown: PcSheet = {
     ...sheet,
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
     ...(states ? { catalogStates: states } : {}),
     ...(leftOut ? { leftOutClassFeatures: leftOut } : {}),
   };
+  const turnedDown = await turnedDownLines(connection, shown, row.build, viewer);
+  return turnedDown ? { ...shown, turnedDownLines: turnedDown } : shown;
 }
 
 /** A 409 carrying the latest scoped sheet, projected from the locked (unchanged) state. */

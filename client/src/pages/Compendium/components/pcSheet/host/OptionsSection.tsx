@@ -1,12 +1,12 @@
-import { useContext, useEffect, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ItemViewer } from "../../../api/query/itemKeys.js";
+import { ITEM_KEYS, type ItemViewer } from "../../../api/query/itemKeys.js";
 import { PC_CATALOG_KEYS } from "../../../api/query/pcSheetKeys.js";
 import { ReferenceVisit } from "../../../hooks/ReferenceVisit.js";
 import { useMountedViewerScope } from "../../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../../browser/BrowserLayout.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { OptionLibrary } from "../features/OptionLibrary.js";
+import { OptionLibrary, type OptionLibraryView } from "../features/OptionLibrary.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 
 function OptionsLayout({ selectedId, toolbar, list, detail, showingDetail, close }: {
@@ -31,6 +31,12 @@ function OptionsLayout({ selectedId, toolbar, list, detail, showingDetail, close
   );
 }
 
+/**
+ * The list as this viewer left it. The section unmounts whenever another one is shown, so the search,
+ * filters and page wait here for the way back; another account or campaign starts afresh.
+ */
+let lastView: { scope: string; view: OptionLibraryView } | null = null;
+
 export function OptionsSection({ viewer, selectedId, onSelect }: {
   viewer: ItemViewer;
   selectedId: number | null;
@@ -39,12 +45,16 @@ export function OptionsSection({ viewer, selectedId, onSelect }: {
   const scope = useMountedViewerScope(viewer);
   const catalog = useCompendiumPcCatalog(scope);
   useResetCatalogAfterVisit(viewer);
+  const viewScope = ITEM_KEYS.scopeSegment(viewer);
+  const [initialView] = useState(() => lastView?.scope === viewScope ? lastView.view : undefined);
   return (
     <PcCatalogAdapterContext.Provider value={catalog}>
       <OptionLibrary
         mode="library"
         selectedId={selectedId}
         onSelect={onSelect}
+        initialView={initialView}
+        onViewChange={view => { lastView = { scope: viewScope, view }; }}
         renderLayout={parts => <OptionsLayout {...parts} selectedId={selectedId} />}
       />
     </PcCatalogAdapterContext.Provider>

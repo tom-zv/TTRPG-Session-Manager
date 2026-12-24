@@ -101,23 +101,38 @@ export async function setCampaignEntityHidden(db: Queryable, id: number, campaig
   );
 }
 
-/** Replaces an entity's availability, library default (when given) and campaign rows. */
-export async function replaceEntityCampaigns(
-  db: Queryable,
-  id: number,
-  availability: "all" | "listed",
-  rows: Array<{ campaignId: number; hidden: boolean }>,
-  libraryHidden?: boolean
-): Promise<void> {
-  if (libraryHidden === undefined) {
-    await db.execute("UPDATE core.entities SET availability = ? WHERE id = ?", [availability, id]);
-  } else {
-    await db.execute("UPDATE core.entities SET availability = ?, is_hidden = ? WHERE id = ?", [availability, libraryHidden, id]);
-  }
-  await db.execute("DELETE FROM core.entity_campaigns WHERE entity_id = ?", [id]);
+async function insertEntityCampaigns(db: Queryable, id: number, rows: Array<{ campaignId: number; hidden: boolean }>): Promise<void> {
   if (rows.length === 0) return;
   await db.query(
     "INSERT INTO core.entity_campaigns (entity_id, campaign_id, is_hidden) VALUES ?",
     [rows.map(row => [id, row.campaignId, row.hidden])]
   );
+}
+
+/**
+ * A new entity's availability, library default and first campaign rows. It has none to replace, and
+ * deleting none would lock the end of the table: two characters created at once would then block
+ * each other's insert, and one of them would fail.
+ */
+export async function placeNewEntity(
+  db: Queryable,
+  id: number,
+  availability: "all" | "listed",
+  rows: Array<{ campaignId: number; hidden: boolean }>,
+  libraryHidden: boolean
+): Promise<void> {
+  await db.execute("UPDATE core.entities SET availability = ?, is_hidden = ? WHERE id = ?", [availability, libraryHidden, id]);
+  await insertEntityCampaigns(db, id, rows);
+}
+
+/** Replaces an entity's availability and campaign rows. */
+export async function replaceEntityCampaigns(
+  db: Queryable,
+  id: number,
+  availability: "all" | "listed",
+  rows: Array<{ campaignId: number; hidden: boolean }>
+): Promise<void> {
+  await db.execute("UPDATE core.entities SET availability = ? WHERE id = ?", [availability, id]);
+  await db.execute("DELETE FROM core.entity_campaigns WHERE entity_id = ?", [id]);
+  await insertEntityCampaigns(db, id, rows);
 }

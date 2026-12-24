@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin, pcWithOriginAnswers } from "./origins.js";
 import { pcAcquireChoices } from "./choices.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -8,7 +8,7 @@ import { refreshPcOrigin } from "./refresh.js";
 import { pcWithoutDisplacedBranches } from "./replacements.js";
 import { applyAcquireLines } from "./apply.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "../pcSheet.js";
-import { entity, option, ward, strike, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
+import { entity, option, ward, strike, runeguard, ID, classOf, withClass, acquire, fresh, gains, runes } from "./fixtures.testSupport.js";
 
 describe("other options", () => {
   test("a species raises scores once, only when ticked, and sets its speed and senses", () => {
@@ -21,6 +21,34 @@ describe("other options", () => {
     const once = acquire(dwarf, build);
     expect(once.entity).toMatchObject({ speeds: { walk: 25 }, senses: ["darkvision 60 ft."], abilityScores: { con: 14 } });
     expect(acquire(dwarf, once.build, { entity: once.entity })).toEqual(once);
+  });
+
+  test("a class feature that comes after its class's counter takes it, unless one of its name has it", () => {
+    const links = (build: PcBuild) => build.features.map(({ name, poolIds }) => [name, poolIds ?? []]);
+    const without = acquire(runeguard, withClass(), { classId: ID }, key => key !== "10:feature:11").build;
+    expect([without.pools.map(pool => pool.label), links(without)]).toEqual([["Rune Charges"], [["Stone Ward", []]]]);
+    const { id } = without.pools[0];
+    const { build } = acquire(runeguard, without, { classId: ID });
+    expect([build.pools, links(build)]).toEqual([without.pools, [["Stone Ward", []], ["Rune Charge", [id]]]]);
+
+    const again = option(14, "classFeature", "Rune Charge", { level: 3 });
+    const later = { ...runeguard, references: [...runeguard.references, gains(3, again)] };
+    expect(links(acquire(later, build, { classId: ID, options: new Map([[again.id, again]]) }).build)).toEqual([["Stone Ward", []], ["Rune Charge", [id]], ["Rune Charge", []]]);
+  });
+
+  test("a counter two classes fill together goes to the later feature of the second class too", () => {
+    const table = { kind: "table" as const, by: "classLevel" as const, acrossClasses: true as const, table: [1, 1, 1, 2] };
+    const shared = (id: number, name: string, feature: PcCatalogOptionDetail) => option(id, "class", name, { references: [gains(1, feature)],
+      metadata: { resources: [{ key: "rune-charge", label: "Rune Charge", capacity: table, recovery: [] }] } });
+    const other = option(15, "classFeature", "Rune Charge", { level: 1 });
+    const [first, second] = [shared(10, "Runeguard", runes), shared(20, "Runepriest", other)];
+    const PRIEST = "priest" as PcClassId;
+    const both = withClass(classOf(), { classes: [classOf(), classOf({ id: PRIEST, origin: { name: "Runepriest", catalogId: 20, choices: [] } })] });
+    const options = new Map([[other.id, other]]);
+    const held = acquire(second, acquire(first, both, { classId: ID }).build, { classId: PRIEST, options }, key => !key.includes(":feature:")).build;
+    expect([held.pools.length, held.features.length]).toEqual([1, 1]);
+    const { build } = acquire(second, held, { classId: PRIEST, options });
+    expect(build.features.map(({ classId, poolIds }) => [classId, poolIds])).toEqual([[ID, [held.pools[0].id]], [PRIEST, [held.pools[0].id]]]);
   });
 
   test("a feat adds itself with its spells and uses, under its own spell source", () => {

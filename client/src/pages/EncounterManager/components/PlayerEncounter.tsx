@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FiX } from "react-icons/fi";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
@@ -9,6 +10,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { QUICK_SHEET_PARAM } from "./dnd5e/LiveEncounter/QuickSheet/useQuickSheetRoute.js";
 import { CampaignStatsView } from "./Stats/CampaignStatsView.js";
+import { formatEndDate } from "./shared/endDate.js";
 import styles from "./PlayerEncounter.module.css";
 
 /**
@@ -153,7 +155,7 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
       campaignId={campaign.id}
       encounterId={encounter.id}
       isGm={false}
-      playerBoard={{ details: encounter, history: true, runId: encounter.runId }}
+      playerBoard={{ details: encounter, history: true, runId: encounter.runId, endedAt: encounter.endedAt }}
     />
   );
 };
@@ -176,6 +178,7 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
   const [search, setSearch] = useState("");
   const place = useRef({ id: 0, top: 0 });
   const list = useRef<HTMLDivElement>(null);
+  const launcher = useRef<HTMLButtonElement>(null);
   const listId = `past-fights-${campaign.id}`;
   const rows = history.data?.filter(row => row.name.toLowerCase().includes(search.trim().toLowerCase()));
   const ready = isFreshRead(history) && history.isFetchedAfterMount;
@@ -191,6 +194,10 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
     }
     navigate({ ...location, search: params.toString() }, { state: location.state, replace: open });
   };
+  // Two rows that read alike, by name and date, get their numbers.
+  const readsAs = (row: PastEncounterDTO) => `${row.name.trim()}\n${formatEndDate(row.endedAt) ?? ""}`;
+  const reads = new Map<string, number>();
+  for (const row of history.data ?? []) reads.set(readsAs(row), (reads.get(readsAs(row)) ?? 0) + 1);
   useLayoutEffect(() => {
     if (!open || !ready || !list.current || list.current.contains(document.activeElement)) return;
     const target = list.current.querySelector<HTMLElement>(`[data-fight="${place.current.id}"]`);
@@ -209,13 +216,18 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
       ) : current.data === null && latest && !open && (
         <Link className={styles.backLink} to={pastPath(campaign.id, latest)}>Latest · {latest.name}</Link>
       )}
-      <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} aria-expanded={open}
+      <button ref={launcher} type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} aria-expanded={open}
         aria-controls={listId} onClick={toggle}>Past fights</button>
       {open && (
         <div id={listId} role="group" aria-label="Past fights" tabIndex={-1} className={styles.list} ref={list}>
-          {params.has("removed") && <p role="status">This encounter is not one of {campaign.name}&apos;s past fights.</p>}
+          <div className={styles.head}>
+            <h2>Past fights</h2>
+            <button type="button" className={styles.close} aria-label="Close past fights"
+              onClick={() => { launcher.current?.focus(); toggle(); }}><FiX aria-hidden="true" /></button>
+          </div>
+          {params.has("removed") && <p role="status" className={styles.removed}>That fight is no longer in Past fights.</p>}
           <button type="button" className="btn btn-secondary" onClick={onOpenStats}>Campaign Stats</button>
-          <input type="search" aria-label="Search past fights" placeholder="Search past fights" value={search}
+          <input type="search" aria-label="Search past fights" placeholder="Search by name" value={search}
             onChange={event => setSearch(event.target.value)} />
           {history.isError ? <div role="alert">Could not load past fights.
             <button type="button" onClick={() => void history.refetch()}>Retry</button>
@@ -223,17 +235,27 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
             <p>No fight in {campaign.name} has ended yet.</p>
           ) : !rows?.length ? <p>No matching fights.</p> : (
             <ul>
-              {rows.map(encounter => (
-                <li key={encounter.id}>
-                  <Link data-fight={encounter.id} to={pastPath(campaign.id, encounter)}
-                    aria-current={encounter.id === viewingId ? "page" : undefined}
-                    onClick={() => { place.current = { id: encounter.id, top: list.current?.scrollTop ?? 0 }; }}>
-                    {encounter.name}
-                    <small>#{encounter.id} {encounter.endedAt && <time dateTime={encounter.endedAt}>{new Date(encounter.endedAt).toLocaleDateString()}</time>}
-                      {isFreshRead(current) && current.data?.id === encounter.id && " · Current"}</small>
-                  </Link>
-                </li>
-              ))}
+              {rows.map(encounter => {
+                const date = formatEndDate(encounter.endedAt);
+                const number = reads.get(readsAs(encounter))! > 1 ? `#${encounter.id}` : undefined;
+                return (
+                  <li key={encounter.id}>
+                    <Link data-fight={encounter.id} to={pastPath(campaign.id, encounter)}
+                      aria-current={encounter.id === viewingId ? "page" : undefined}
+                      onClick={() => { place.current = { id: encounter.id, top: list.current?.scrollTop ?? 0 }; }}>
+                      <span className={styles.fight}>
+                        {encounter.name}
+                        {(date || number) && <small>
+                          {date && <>Ended <time dateTime={encounter.endedAt!}>{date}</time></>}
+                          {date && number && " · "}{number}
+                        </small>}
+                      </span>
+                      {isFreshRead(current) && current.data?.id === encounter.id ? <span className={styles.badge}>Current</span>
+                        : encounter.id === viewingId && <span className={styles.badge}>Viewing</span>}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

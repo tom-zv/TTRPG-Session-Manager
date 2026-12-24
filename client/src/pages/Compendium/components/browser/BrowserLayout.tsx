@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { useReaderScroll } from "../../hooks/useReaderMemory.js";
 import { BrowserChromeProvider, useChromeState, useCondenseOnScroll } from "./BrowserChrome.js";
 import type { SelectVia } from "./BrowserList.js";
 import styles from "./Browser.module.css";
@@ -54,6 +55,7 @@ export function useBrowserDetail({ selectedId, keepOpen = false }: BrowserDetail
   return {
     isNarrow,
     dialogOpen,
+    detailPane,
     setDetailPane,
     /** After a row is chosen: on narrow screens a tap opens its details; arrow keys only move. */
     onRowSelected: (id: number, via: SelectVia) => {
@@ -86,7 +88,7 @@ type BrowserLayoutProps = {
 };
 
 export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
-  detailState: { isNarrow, dialogOpen, close, setDetailPane },
+  detailState: { isNarrow, dialogOpen, close, detailPane, setDetailPane },
   toolbar,
   list,
   detail,
@@ -102,6 +104,10 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
   // reading a long sheet leaves the filters alone.
   const chrome = useChromeState();
   useCondenseOnScroll(root, chrome.setMode);
+  // Back returns to the line being read. A flush detail (a character sheet) keeps its own scroll boxes.
+  const isActive = useContext(BrowserActiveContext);
+  const dialogBody = useRef<HTMLSpanElement>(null);
+  useReaderScroll(isActive && !flushDetail ? detailLabel : null, detailPane, dialogBody, isNarrow && dialogOpen && hasSelection);
 
   // Dialog returns focus to whatever was focused when it opened, which is the list after a tap or
   // Enter. A dialog opened by a link had nothing focused; land on the list then too. Runs before
@@ -124,6 +130,7 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
         {isNarrow ? (
           <Dialog isOpen={dialogOpen && hasSelection} onClose={closeDialog} title={dialogTitle}>
             {detail}
+            <span ref={dialogBody} hidden />
           </Dialog>
         ) : (
           detailSlot && createPortal(

@@ -643,7 +643,7 @@ test.each(["live", "remounted"])("returning control restores My Sheet on the %s 
   await waitFor(() => expect(screen.queryByLabelText("Select Goblin")).toBeNull());
   if (mode === "remounted") {
     await go(`${route}/${past.id}?run=`);
-    await screen.findByText(/This is a past fight/);
+    await screen.findByText("Past fight");
     // A roster change while away means the first composition uses the new templates.
     current.entityStates.pop();
     current.initiativeOrder.pop();
@@ -1065,6 +1065,8 @@ test.each([390, 1440])("at %ipx an open card and the Grave follow a disguise, it
   expect(screen.queryByRole("img", { name: /token/ })).toBeNull();
 
   identity("Mimic", false);
+  // The stat block draws its entries from the first time it opens.
+  await user.click(await screen.findByText("Stat block"));
   await waitFor(() => expect(text()).toMatch(/Adhesive/));
   expect(document.querySelector('img[src="/images/mimic.png"]')).not.toBeNull();
   expect(text()).not.toMatch(/Only the GM sees the details/);

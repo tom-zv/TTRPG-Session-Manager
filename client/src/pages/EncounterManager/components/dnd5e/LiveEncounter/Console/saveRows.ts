@@ -120,7 +120,8 @@ export function saveTexts(prompts: PendingEffect[], reader: SaveReader): Map<num
       const owner = turnOwner?.(turn.slotId);
       const own = owner?.memberIds.includes(instanceId) || turn.slotId === `actor:${instanceId}` || turn.slotId === `extra:${instanceId}`;
       const edge = save.boundary === "start" ? "Start" : "End", kind = isExtraTurn(turn.slotId) ? "extra turn" : "turn";
-      when = `${edge} of ${own ? kind : owner ? `${possessive(owner.name)} ${kind}` : `another ${kind}`}`;
+      // Of a turn the viewer is not shown, that it is an extra one is not told either.
+      when = `${edge} of ${own ? kind : owner ? `${possessive(owner.name)} ${kind}` : "another turn"}`;
     }
     const shown = member && modifier?.(member, prompt);
     const check = `${save.ability.toUpperCase()} ${shown ? `${shown} vs ` : ""}${save.dc === null ? "manual DC" : `DC ${save.dc}`}`;

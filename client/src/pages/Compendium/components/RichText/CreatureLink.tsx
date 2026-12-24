@@ -38,6 +38,7 @@ export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, ch
   const query = creatureQuery(queryClient, viewer, visit, creature.templateId);
   return (
     <ReferencePreview
+      inText
       label={creature.name}
       closeLabel="Close creature preview"
       prefetch={() => void queryClient.prefetchQuery(query)}

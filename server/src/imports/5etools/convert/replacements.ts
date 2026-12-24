@@ -4,11 +4,11 @@ import type { SpellEntry } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySpellcastingDB } from "src/api/compendium/entities/dnd5e/types.js";
 import { formatReferenceTag, parseInlineTags, type ReferenceToken } from "shared/domain/dnd5e/richText.js";
 import { asArray, asString, isRecord } from "./primitives.js";
-import type { PcCatalogImportPlan } from "./pc-catalog-converter.js";
+import { mentionedPcOptionKeys, type PcCatalogImportPlan, type PcOptionPrinting } from "./pc-catalog-converter.js";
 import type { FiveEToolsEntityImportPayload } from "./types.js";
 import type { SourceFilter } from "./source-filter.js";
 import { RULE_TAGS, type RuleRecord } from "./rules-converter.js";
-import type { CreatureLookup, RuleLookup, TextLinks } from "./text-renderer.js";
+import type { CreatureLookup, OptionLookup, RuleLookup, TextLinks } from "./text-renderer.js";
 
 // A reference to a record the import leaves out moves to the record upstream says replaces it. Only a
 // `reprintedAs` chain counts: a namesake in another book is no proof. The printed words stay as the
@@ -180,6 +180,59 @@ export function buildCreatureLookup(records: readonly unknown[], filter: SourceF
     const revised = source ? [] : [...REVISED_BOOKS].map(book => byKey.get(recordKey(name, book))).filter(record => record !== undefined).filter(keeps);
     const target = revised.length === 1 ? revised[0] : printing(name, source || "MM");
     return target && { name: asString(target.name) ?? "", source: sourceOf(target) };
+  };
+}
+
+const PARENTHESIZED = /^(.+) \(([^()]+)\)$/;
+
+/**
+ * The class, subclass, feature, feat, species or background a mention opens. A named book is that printing, or
+ * the kept one its reprints lead to; mentionedPcOptionKeys says what a mention without one means. The link names the
+ * option by kind, name and book, so one that shares all three with another (the Channel Divinity a Cleric gets at
+ * level 2 and a Paladin at 3) stays words. A run over single books links what a whole import keeps, as for rules.
+ */
+export function buildOptionLookup(printings: readonly PcOptionPrinting[]): OptionLookup {
+  const byKey = new Map(printings.map(printing => [printing.key, printing]));
+  const grouped = (keyOf: (printing: PcOptionPrinting) => string | undefined) => {
+    const groups = new Map<string, PcOptionPrinting[]>();
+    for (const printing of printings) {
+      const key = printing.kept ? keyOf(printing) : undefined;
+      if (key !== undefined) groups.set(key, [...groups.get(key) ?? [], printing]);
+    }
+    return (key: string) => {
+      const fits = groups.get(key) ?? [];
+      return fits.length === 1 ? fits[0] : undefined;
+    };
+  };
+  const stored = ({ kind, name, source }: PcOptionPrinting) => `${kind}|${recordKey(name, source)}`;
+  const named = grouped(stored);
+  // One book's subclass is listed for the 2014 class and for the 2024 one. Only the first says what replaces it, and an
+  // import that leaves out the 2014 class stores the second.
+  const withoutClassBook = (key: string) => key.split("|").filter((_part, at) => at !== 2).join("|");
+  const sameSubclass = ({ kind, key }: PcOptionPrinting) => kind !== "subclass" ? []
+    : printings.filter(other => other.kind === "subclass" && withoutClassBook(other.key) === withoutClassBook(key));
+  const subclass = grouped(printing => printing.kind === "subclass" ? withoutClassBook(printing.key) : undefined);
+  const lineage = grouped(({ kind, species, name, source }) => kind === "lineage" && species ? recordKey(`${species} (${name})`, source) : undefined);
+  const keeps = (printing: PcOptionPrinting) => printing.kept;
+  const reprints = (printing: PcOptionPrinting) => [printing, ...sameSubclass(printing)]
+    .flatMap(({ reprints: keys }) => keys).flatMap(key => byKey.get(key) ?? []);
+  const find = (tag: string, body: string): Array<PcOptionPrinting | undefined> => {
+    const keys = mentionedPcOptionKeys(tag, body, REVISED_BOOKS);
+    const printing = keys.flatMap((key, at) => {
+      const found = byKey.get(key);
+      return found && (found.kept || at === keys.length - 1) ? [found] : [];
+    })[0];
+    if (printing) {
+      if (printing.kept) return [printing];
+      return [followReprints(printing, reprints, keeps), printing.kind === "subclass" ? subclass(withoutClassBook(printing.key)) : undefined];
+    }
+    // {@race dwarf (hill)}: a species and one of its lineages.
+    const [name = "", source = ""] = body.split("|").map(part => part.trim());
+    return tag === "race" && PARENTHESIZED.test(name) ? [lineage(recordKey(name, source || "PHB"))] : [];
+  };
+  return (tag, body) => {
+    const fit = find(tag, body).flatMap(target => target && named(stored(target)) || [])[0];
+    return fit && { key: fit.key, kind: fit.kind, name: fit.name, source: fit.source };
   };
 }
 

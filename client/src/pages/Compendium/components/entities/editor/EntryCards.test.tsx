@@ -919,19 +919,19 @@ describe("the recognised numbers of an action", () => {
     const user = userEvent.setup();
     serveCatalog();
     const sheet = await startEditing(user, shambler);
-    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/^The board can use/)).not.toBeInTheDocument();
 
     act(() => clawText(sheet).focus());
-    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 1d10+3 slashing");
+    expect(clawText(sheet)).toHaveAccessibleDescription("The board can use: Attack +5 · Damage 1d10+3 slashing");
     leaveEntries(sheet);
-    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/^The board can use/)).not.toBeInTheDocument();
     expect(toolbar().getByText(/^Editing/)).not.toHaveTextContent("·");
 
     // Before any blur: a changed die, then a condition that takes the damage but leaves the bonus.
     await fill(user, clawText(sheet), RUST_CLAW.replace("1d10", "2d10"));
-    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 2d10+3 slashing");
+    expect(clawText(sheet)).toHaveAccessibleDescription("The board can use: Attack +5 · Damage 2d10+3 slashing");
     await user.type(clawText(sheet), " If the target is prone, it takes an extra 3 (1d6) slashing damage.", { skipClick: true });
-    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5");
+    expect(clawText(sheet)).toHaveAccessibleDescription("The board can use: Attack +5");
     await fill(user, clawText(sheet), "It swipes.");
     act(() => (clawText(sheet) as HTMLTextAreaElement).select());
     await user.keyboard("It swipes.");
@@ -939,7 +939,7 @@ describe("the recognised numbers of an action", () => {
 
     await user.keyboard("{Escape}");
     expect(clawText(sheet)).toHaveValue(RUST_CLAW);
-    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 1d10+3 slashing");
+    expect(clawText(sheet)).toHaveAccessibleDescription("The board can use: Attack +5 · Damage 1d10+3 slashing");
   });
 
   test("is offered for an added action, not for a trait", async () => {
@@ -955,7 +955,7 @@ describe("the recognised numbers of an action", () => {
     await fill(user, sheet.getByRole("textbox", { name: "Name of new entry, Actions" }), "Spore Burst");
     await fill(user, sheet.getByRole("textbox", { name: "Text of new entry, Actions" }), "Constitution Saving Throw: DC 13, each creature in a 15-foot Emanation originating from the shambler. Failure: 14 (4d6) Poison damage. Success: Half damage.");
     expect(sheet.getByRole("textbox", { name: "Text of Spore Burst, Actions" }))
-      .toHaveAccessibleDescription("Recognised: Save DC 13 Con 4d6 poison, half on a success");
+      .toHaveAccessibleDescription("The board can use: Save DC 13 Con 4d6 poison, half on a success");
   });
 
   test("reads restored text that was never applied", async () => {
@@ -969,7 +969,7 @@ describe("the recognised numbers of an action", () => {
     await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
     const resumed = within(await screen.findByRole("article", { name: "Shambler" }));
     act(() => clawText(resumed).focus());
-    expect(clawText(resumed)).toHaveAccessibleDescription("Recognised: Attack +7 · Damage 1d10+3 slashing");
+    expect(clawText(resumed)).toHaveAccessibleDescription("The board can use: Attack +7 · Damage 1d10+3 slashing");
   });
 
   test("reads the applied text on return, and gives way to the reference menu", async () => {
@@ -981,10 +981,10 @@ describe("the recognised numbers of an action", () => {
     act(() => clawText(sheet).blur());
 
     act(() => clawText(sheet).focus());
-    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +7 · Damage 1d10+3 slashing");
+    expect(clawText(sheet)).toHaveAccessibleDescription("The board can use: Attack +7 · Damage 1d10+3 slashing");
     await user.type(clawText(sheet), " {{", { skipClick: true });
     expect(sheet.getByRole("listbox", { name: "References" })).toBeInTheDocument();
-    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/^The board can use/)).not.toBeInTheDocument();
   });
 
   test("gives way to the field's error", async () => {
@@ -999,6 +999,6 @@ describe("the recognised numbers of an action", () => {
 
     act(() => clawText(sheet).focus());
     expect(clawText(sheet)).toHaveAccessibleDescription("Text: Use valid Unicode text.");
-    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/^The board can use/)).not.toBeInTheDocument();
   });
 });

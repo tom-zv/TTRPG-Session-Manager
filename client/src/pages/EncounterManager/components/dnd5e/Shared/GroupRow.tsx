@@ -6,8 +6,6 @@ import { EntityReaction } from "./Reactions/NamedReactions.js";
 import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./DnD5eEntityRow/vitalStatus.js";
 import { FiEyeOff, FiShield } from "react-icons/fi";
 import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
-// Keep roster styles before the menus and trays, independent of the mark shared with Compendium.
-import "./DnD5eEntityRow/DnD5eEntityRow.module.css";
 import { EditableField } from "src/components/FormControls/index.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";

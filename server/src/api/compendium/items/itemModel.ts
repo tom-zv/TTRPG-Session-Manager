@@ -74,7 +74,8 @@ const fromItems = (viewer: ItemViewer) => `FROM dnd5e.items i ${SCOPE}
 // For counts, which need no base item.
 const COUNT_FROM = `FROM dnd5e.items i ${SCOPE} ${ITEM_JOINS}`;
 
-const ORDER = "ORDER BY i.name, i.source, i.id";
+const ORDER_COLUMNS = "i.name, i.source, i.id";
+const ORDER = `ORDER BY ${ORDER_COLUMNS}`;
 
 // mysql2 returns DECIMAL columns as strings.
 const decimal = (value: unknown) => (value === null || value === undefined ? null : Number(value));
@@ -192,10 +193,12 @@ export async function fetchItemPage(
     `SELECT COUNT(*) AS total ${COUNT_FROM} WHERE ${where}`,
     [scopeValue(viewer), ...values]
   );
+  // The item whose name was typed comes before the names that only contain it: Longsword before +1 Longsword.
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT ${SUMMARY_COLUMNS} ${fromItems(viewer)} WHERE ${where} ${ORDER} LIMIT ? OFFSET ?`,
+    `SELECT ${SUMMARY_COLUMNS} ${fromItems(viewer)} WHERE ${where}
+     ORDER BY ${filter.q ? "i.name = ? DESC, " : ""}${ORDER_COLUMNS} LIMIT ? OFFSET ?`,
     // MySQL takes OFFSET only with a LIMIT; the largest id also bounds the row count.
-    [scopeValue(viewer), ...values, filter.limit ?? ITEM_ID_MAX, filter.offset]
+    [scopeValue(viewer), ...values, ...(filter.q ? [filter.q] : []), filter.limit ?? ITEM_ID_MAX, filter.offset]
   );
   return { rows: await withAliases(db, rows.map(mapSummaryRow)), total: Number(count.total) };
 }

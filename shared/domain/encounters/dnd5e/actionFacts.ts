@@ -356,7 +356,7 @@ function leftoverRisk(text: string, shown: string, claimed: ActionDamage[]): boo
   return changesDamage(rest) || changesDamage(shown);
 }
 
-/** The facts, with every span in the text as given: a rule or creature mention is read as the words it shows. */
+/** The facts, with every span in the text as given: a rule, creature or option mention is read as the words it shows. */
 export function readActionFacts({ name, text }: { name: string; text: string }): ActionFacts {
   const mentions: Array<{ end: number; removed: number }> = [];
   let removed = 0;

@@ -6,7 +6,7 @@ import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.
 import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignMemberDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
-import { USER_KEYS } from "src/api/query/keys.js";
+import { CAMPAIGN_KEYS, USER_KEYS } from "src/api/query/keys.js";
 import {
   useAddCampaignMember,
   useAddCampaignPartyMember,
@@ -15,11 +15,14 @@ import {
   useCampaignParty,
   useCampaigns,
   useCreateCampaign,
+  useReadWhileShown,
   useRemoveCampaignMember,
   useRemoveCampaignPartyMember,
   useRestoreCampaign,
   useUpdateCampaign,
+  WAITING_READ_MS,
 } from "src/api/query/useCampaignQueries.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { useDnD5eEntitySummaries } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { CreateButton } from "src/components/CreateButton/CreateButton.js";
@@ -49,6 +52,10 @@ const useFocusOnClose = (open: boolean, focus: () => void) => {
 export const Campaigns: React.FC = () => {
   const isActive = useLocation().pathname === "/campaigns";
   const { data: campaigns, error, isLoading } = useCampaigns();
+  const userId = useAuth().currentUser?.id ?? 0;
+  // Players register, join and create characters while this page is hidden, or while the GM waits here for them.
+  useReadWhileShown(isActive, [CAMPAIGN_KEYS.list(userId), CAMPAIGN_KEYS.parties(userId)]);
+  useReadWhileShown(isActive, [USER_KEYS.list(), CAMPAIGN_KEYS.rosters(userId)], WAITING_READ_MS);
   const active = campaigns?.filter((campaign) => !campaign.archived) ?? [];
   const archived = campaigns?.filter((campaign) => campaign.archived) ?? [];
   const [creating, setCreating] = useState(false);
@@ -89,7 +96,8 @@ export const Campaigns: React.FC = () => {
         </div>
       )}
 
-      {error ? <p role="alert" className={styles.error}>{errorMessage(error)}</p>
+      {/* A later read that failed keeps the cards, and what is being typed in one. */}
+      {error && !campaigns ? <p role="alert" className={styles.error}>{errorMessage(error)}</p>
         : isLoading ? (
           <div className={styles.list} aria-busy="true" aria-label="Loading campaigns">
             {[0, 1].map((i) => <span key={i} className={`skeleton ${styles.skeletonCard}`} />)}
@@ -399,7 +407,7 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
                 className={styles.removeButton}
                 onClick={() => remove.mutate(member.entityId)}
                 disabled={remove.isPending}
-                aria-label={`Remove ${member.name} from the ${campaign.name} party`}
+                aria-label={`Remove ${member.name} from the party of ${campaign.name}`}
               >
                 <FiX aria-hidden="true" />
               </button>
@@ -410,7 +418,7 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
           <FiPlus className={styles.addIcon} aria-hidden="true" />
           {/* Picking a character adds it at once; the value stays empty so the control resets. */}
           <select
-            aria-label={`Add character to the ${campaign.name} party`}
+            aria-label={`Add character to the party of ${campaign.name}`}
             value=""
             onChange={(e) => { if (e.target.value) add.mutate(Number(e.target.value)); }}
             disabled={add.isPending || candidates.length === 0}

@@ -6,7 +6,7 @@ import { pcHeldPoolRule, pcRenamedPoolRule } from "../pcPoolRules.js";
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import {
-  abilityOf, CLASS_KINDS, isPcOriginText, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
+  abilityOf, CLASS_KINDS, isPcOriginText, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcIsAcquiredText, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
   pcTrainingOwners, pcWithoutPickLink, replaceWhere,
   updateOwnerOrigin,
 } from "./origins.js";
@@ -36,13 +36,15 @@ const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrig
   return pcWithBranchEffects(pcWithOptionMarks({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: answers }, option), option, answers);
 };
 
-/** The player's own text stays in `paragraphs`, beside the new acquired text. */
+/** The player's own text stays in `paragraphs`, beside the new acquired text, unless the option now says the same. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
   const acquired = pcCatalogParagraphs(option);
+  const { sourceParagraphs, ...held } = feature;
+  const own = sourceParagraphs !== undefined && !pcIsAcquiredText(feature.paragraphs, acquired);
   return {
-    ...feature, choices, source: pcWithBranchEffects(pcWithFeatureMarks(refreshedOrigin(option, feature.source), option), option, choices),
+    ...held, choices, source: pcWithBranchEffects(pcWithFeatureMarks(refreshedOrigin(option, feature.source), option), option, choices),
     name: feature.name === feature.source.name ? option.name : feature.name,
-    ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
+    ...(own ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
   };
 }
 

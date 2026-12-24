@@ -1,4 +1,4 @@
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcClass, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSourceId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcSpellMark } from "../pcSpellGrants.js";
 import { pcEffectMark, pcOptionResource, pcRestingPools, pcWalkingMark } from "../pcSheet.js";
@@ -16,7 +16,7 @@ import { resolveAcquirePlan } from "./plan.js";
 import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcPickedSpeedMark, pcTrainingMark, pcHasBranchEffects, pcWithBranchEffects, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
 import { pcPlainMark } from "../pcBranchMarks.js";
 import { pcReconcileTraits, recordTrait } from "./traits.js";
-import { joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
+import { isPoolOf, joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
 import { pcResourceGrant, pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
 import { pcDisplacedBranchKeys, pcWithLineageReplacement } from "./replacements.js";
 import { pcReconcileSpellGrants } from "./grants.js";
@@ -107,6 +107,11 @@ export function applyAcquireLines(
     }] };
     return id;
   };
+
+  /** The held feature a class resource belongs to, by its name: Rages to Rage. */
+  const granted = new Set(option.references.map(reference => reference.option.id));
+  const namesake = ({ label }: PcCatalogResource) => build.features.find(({ classId: follows, source: { catalogId, name } }) => catalogId !== undefined
+    && follows === classId && granted.has(catalogId) && (same(name, label) || same(`${name}s`, label)));
 
   const rankMarks: string[] = [];
   for (const { key, apply, alreadyPresent } of lines) {
@@ -222,6 +227,12 @@ export function applyAcquireLines(
           choices: isOwner ? selections : [], paragraphs: pcCatalogParagraphs(detail),
         }] };
         if (isOwner) owner = `feature:${id}`;
+        // One that comes after its class's counter, as an update adds it, takes that counter all the same.
+        const counters = isOwner || ownerFeature(build, owner) ? [] : (option.metadata.resources ?? []).filter(resource => namesake(resource)?.id === id)
+          .flatMap(resource => build.pools.filter(pool => isPoolOf(pool, option, resource, classId)));
+        if (counters.length > 0) {
+          build = { ...build, features: replaceWhere(build.features, feature => feature.id === id, feature => ({ ...feature, poolIds: counters.map(pool => pool.id) })) };
+        }
         break;
       }
       case "spellSource":
@@ -261,11 +272,7 @@ export function applyAcquireLines(
           source: pcCatalogOrigin(option), resourceKey: resource.key, recovery: resource.recovery,
         };
         build = { ...build, pools: manual ? build.pools.map(pool => pool === manual ? restored : pool) : [...build.pools, restored] };
-        // A class resource belongs to the feature it is named after: Rages to Rage.
-        const granted = new Set(option.references.map(reference => reference.option.id));
-        const feature = ownerFeature(build, owner) ?? build.features.find(candidate => candidate.source.catalogId !== undefined
-          && candidate.classId === classId && granted.has(candidate.source.catalogId)
-          && (same(candidate.source.name, resource.label) || same(`${candidate.source.name}s`, resource.label)));
+        const feature = ownerFeature(build, owner) ?? namesake(resource);
         build = { ...build, features: replaceWhere(build.features, candidate => candidate === feature && !candidate.poolIds?.includes(id),
           candidate => ({ ...candidate, poolIds: [...candidate.poolIds ?? [], id] })) };
       }

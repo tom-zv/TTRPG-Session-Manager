@@ -6,6 +6,8 @@ import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
 import { AmountField } from "./AmountField.js";
 import { parseAmount } from "./amount.js";
 import { DamageFields } from "./DamageFields.js";
+import { PrintedFields } from "./PrintedFields.js";
+import { printedEdits } from "./printedDamage.js";
 import { DraftRecovery, lostNotice, NOT_SENT_NOTICE } from "./DraftRecovery.js";
 import { effectSkips, HitOrigin, linkEnded, recordedHit } from "./LinkedHit.js";
 import { reopenedNoun, ReopenedNotes } from "./ReopenedNotes.js";
@@ -55,12 +57,15 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
   // Only the GM enters or leaves a view. What happens on the board changes what it shows, never where the keyboard is.
   const before = action === "damage" ? draft?.before : undefined;
   const view = searching ? "source" : before ? "adjust" : "form";
+  // A printed action keeps a field for each damage type until one amount is typed instead of them.
+  const printed = draft?.printed?.fields.length && !draft.damage?.resolved ? draft.printed : undefined;
+  const byType = !!printed;
   useLayoutEffect(() => {
     if (view === "form") {
       field.current?.focus({ preventScroll: true });
       field.current?.select();
     } else if (view === "adjust") form.current?.querySelector<HTMLElement>("[data-done]")?.focus({ preventScroll: true });
-  }, [view, action]);
+  }, [view, action, byType]);
   // The effect view this hit was begun in gives the keyboard back to its opener after it is gone. This comes right after that.
   const linked = !!draft?.link;
   useEffect(() => {
@@ -191,7 +196,12 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
   }
 
   return (
-    <form ref={form} className={styles.hp} aria-label="Action targets" onKeyDown={event => {
+    <form ref={form} className={styles.hp} aria-label="Action targets" onClickCapture={event => {
+      // A printed number is often double-clicked, and the second press lands on whatever this form put there.
+      if (!draft.printed || event.detail < 2 || !(event.target as Element).closest("button, summary")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }} onKeyDown={event => {
       preventRepeatedEnter(event);
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // Escape leaves the innermost view first.
@@ -242,28 +252,38 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
             onClick={() => { if (action !== kind) targets.switchTo(kind); }}>{titles[kind]}</button>)}
         </div>}
         {help[action] && <p className={styles.help}>{help[action]}</p>}
-        {(credited || !exact && !sourceOption) && gm && <div className={styles.source}>
-          <span>Source</span>
+        {(credited || !exact && !sourceOption) && gm && <div className={`${styles.source} ${draft.printed ? styles.from : ""}`}>
+          <span>Source{draft.printed && " ·"}</span>
           <button type="button" aria-label={`Source · ${sourceOption?.label ?? "Unavailable"}`} disabled={draft.pending} onClick={() => targets.show({ search: "" })}>
             {sourceOption?.label ?? "Unavailable"}<span aria-hidden="true">⌄</span>
           </button>
+          {draft.printed && <span>· {[draft.printed.name, draft.printed.condition,
+            draft.printed.save && `DC ${draft.printed.save.dc} ${draft.printed.save.ability.toUpperCase()}`].filter(Boolean).join(" · ")}</span>}
         </div>}
         {draft.reopened && <ReopenedNotes targets={targets} noun={reopenedNoun(action)} credited={credited} />}
         {draft.link && <HitOrigin targets={targets} />}
         {lostSource}
         {credited && !draft.link && actionSource.kind === "unknown" && <p className={styles.note}>Choose an attacker or leave unattributed.</p>}
-        <label className={styles.amount}>
+        {printed ? <>
+          <PrintedFields ref={field} printed={printed} disabled={!!draft.pending} change={next => {
+            const { input, parts, remainder } = printedEdits(next);
+            restart({ printed: next, input, damage: { parts, remainder } });
+          }} />
+          {amount === null && <p className={styles.warning}>Enter a valid whole amount.</p>}
+        </> : <label className={styles.amount}>
           <span>{damage ? draft.damage?.resolved ? "Already-resolved damage" : "Rolled damage" : amountLabels[action]}</span>
           <AmountField brief aria-label="Target amount" ref={field} amount={amount} placeholder="Amount or expression" value={draft.input}
             disabled={draft.pending}
             // A shortcut key still held from opening the editor is no amount.
             onKeyDown={event => { if (event.repeat && /^[a-z]$/i.test(event.key)) event.preventDefault(); }}
-            onChange={event => damage ? restart({ input: event.target.value }) : enter(event.target.value)} />
-        </label>
+            onChange={event => damage ? restart({ input: event.target.value, ...(draft.printed && { printed: { ...draft.printed, fields: [] } }) })
+              : enter(event.target.value)} />
+        </label>}
         {defensesChanged}
         {unkept}
       </>}
       {(hit || before) && !searching && <DamageFields targets={targets} hit={hit} before={before} setBefore={edits => targets.show({ before: edits })}
+        byType={byType} save={draft.printed?.save}
         notes={<>{lostSource}{defensesChanged}{unkept}{checkingDefenses}{recovery}</>} />}
       {view === "form" && <>
         {checkingDefenses}

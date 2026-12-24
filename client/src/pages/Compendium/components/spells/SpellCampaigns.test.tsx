@@ -273,12 +273,12 @@ describe("Spells in a campaign", () => {
     renderAs(player, `/compendium?spell=${bolt.id}`, [ashes, brine]);
 
     const inAshes = await card("Lightning Bolt");
-    expect(await within(inAshes).findByRole("button", { name: "the streak" })).toBeVisible();
+    expect(await within(inAshes).findByRole("link", { name: "the streak" })).toBeVisible();
     expect(await listed()).toEqual([expect.stringMatching(/^Fireball/), expect.stringMatching(/^Lightning Bolt/)]);
 
     await openCampaign(brine);
     const inBrine = await card("Lightning Bolt");
-    await waitFor(() => expect(within(inBrine).queryByRole("button", { name: "the streak" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(inBrine).queryByRole("link", { name: "the streak" })).not.toBeInTheDocument());
     expect(within(inBrine).getByText("Stronger than the streak in rain.")).toBeVisible();
     await waitFor(async () => expect(await listed()).toEqual([expect.stringMatching(/^Lightning Bolt/)]));
     expect(catalog.requests.every(request => request.campaignId !== null)).toBe(true);
@@ -335,7 +335,7 @@ describe("Spells in a campaign", () => {
     const page = await card("Lightning Bolt");
     let releaseAshes = () => {};
     catalog.holdDetail.set(ashes.id, new Promise<void>(resolve => { releaseAshes = resolve; }));
-    await user.click(await within(page).findByRole("button", { name: "the streak" }));
+    await user.click(await within(page).findByRole("link", { name: "the streak" }));
     await waitFor(() => expect(catalog.requests.some(request => request.method === "DETAIL" && request.path.endsWith(`/${fireball.id}`))).toBe(true));
     expect(await within(await card("Fireball")).findByLabelText("Loading spell")).toBeVisible();
 

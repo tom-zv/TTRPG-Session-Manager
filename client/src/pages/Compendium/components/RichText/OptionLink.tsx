@@ -26,6 +26,7 @@ export const OptionLink: React.FC<OptionLinkProps> = ({ viewer, option, children
   const visit = useContext(ReferenceVisit);
   return (
     <ReferencePreview
+      inText
       label={option.name}
       closeLabel="Close option preview"
       prefetch={() => void queryClient.prefetchQuery(optionPreviewQuery(viewer, visit, option.id))}

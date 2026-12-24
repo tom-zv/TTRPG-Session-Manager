@@ -628,7 +628,7 @@ creature	tag	disease	limit	5	5	47
 creature	tag	b	limit	3	0	50
 creature	tag	table	limit	2	2	47
 creature	tag	subclassFeature	limit	2	2	47
-creature	tag	feat	limit	1	1	47
+creature	tag	feat	shown	1	1	60
 creature	tag	footnote	limit	1	0	50
 creature	tag	dcYourSpellSave	shown	1	1	48
 creature	tag	actSaveFailBy	shown	1	1	48

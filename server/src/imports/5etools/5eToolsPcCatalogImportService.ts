@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
+import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { registerOfficialSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { linkImportedSpellLists } from "src/api/compendium/spells/spellModel.js";
 import { isAtOrBelow, lockIncomingLinks } from "src/api/compendium/pcCatalog/pcCatalogModel.js";
@@ -70,13 +72,42 @@ async function overwriteOption(connection: PoolConnection, { id, locally_edited 
 const withoutRules = ({ content: { prerequisiteRules: _rules, ...content }, ...option }: PcCatalogOfficial | PcCatalogStoredOption) =>
   plain({ ...option, content });
 
+const withoutColumns = ({ tableColumns: _columns, ...metadata }: PcCatalogMetadata) => metadata;
+
+/** The option as a character sees it: its texts as the words they show, without the class table's display columns. */
+function inWords<T extends PcCatalogOfficial | PcCatalogStoredOption>(option: T): T {
+  const spoken = <S extends { text: string }>(section: S): S => ({ ...section, text: stripInlineTags(section.text) });
+  const { sections, prerequisites, metadata } = option.content;
+  return { ...option, content: {
+    ...option.content, metadata: withoutColumns(metadata), sections: sections.map(spoken), ...(prerequisites ? { prerequisites: prerequisites.map(spoken) } : {}),
+  } };
+}
+
 /**
- * Whether the official version changed only in its server-only prerequisite rules, as on the first
- * import after rules were added. The live option may hold repairs that did not mark it edited (a
- * renamed spell suggestion), which a full overwrite would undo.
+ * Whether the official version changed only in its server-only prerequisite rules, in the links of its texts
+ * or in its table columns, as on the first import after any of them was added. The live option may hold repairs
+ * that did not mark it edited (a renamed spell suggestion), which a full overwrite would undo.
  */
-const rulesOnlyChange = (prior: PcCatalogOfficial | null, official: PcCatalogOfficial) =>
-  prior !== null && isDeepStrictEqual(withoutRules(prior), withoutRules(official));
+const onlyUnseenChange = (prior: PcCatalogOfficial, official: PcCatalogOfficial) =>
+  isDeepStrictEqual(withoutRules(inWords(prior)), withoutRules(inWords(official)));
+
+/**
+ * The live option with the official links and table columns. A text that is no longer the old official one (a repaired
+ * rename) stays as it is.
+ */
+function withOfficialDisplay(stored: PcCatalogStoredOption, prior: PcCatalogOfficial, official: PcCatalogOfficial): PcCatalogStoredOption {
+  const linked = (key: "sections" | "prerequisites") => {
+    const [live, before, now] = [stored, prior, official].map(({ content }) => content[key]);
+    if (!live || !before || !now || live.length !== before.length) return live;
+    return live.map((section, at) => section.text === before[at].text ? { ...section, text: now[at].text } : section);
+  };
+  const prerequisites = linked("prerequisites");
+  const { tableColumns } = official.content.metadata;
+  return { ...stored, content: {
+    ...stored.content, sections: linked("sections") ?? [], ...(prerequisites ? { prerequisites } : {}),
+    metadata: { ...withoutColumns(stored.content.metadata), ...(tableColumns ? { tableColumns } : {}) },
+  } };
+}
 
 /**
  * The live option with each pending link resolved to the row the official version resolves its key
@@ -101,18 +132,26 @@ function resolvePendingLinks(stored: PcCatalogStoredOption, option: PcCatalogSto
 }
 
 /**
- * Keeps the live option and gives it the official rules. When it differs from the official one, the
- * rules move to the positions their guards' targets hold in its links, or it gets none when those
+ * Keeps the live option and gives it the official links, table columns and rules. When it differs from the
+ * official one, the rules move to the positions their guards' targets hold in its links, or it gets none when those
  * do not match (carryPcPrerequisiteRules). Its pending links count as the targets the official
  * version resolves them to, so a target imported since does not withhold the rules.
+ * New links or columns alone keep the revision: a sheet that holds the option has nothing to update.
  */
-async function attachPrerequisiteRules(connection: PoolConnection, id: number, official: PcCatalogOfficial): Promise<boolean> {
+async function attachRulesAndDisplay(
+  connection: PoolConnection, id: number, prior: PcCatalogOfficial, official: PcCatalogOfficial,
+): Promise<boolean> {
   const stored = await lockStoredPcCatalogOption(connection, id);
-  const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
-  const live = resolvePendingLinks(stored, option);
-  const next = isDeepStrictEqual(withoutRules(live), withoutRules(option)) ? option : carryPcPrerequisiteRules(option, live);
+  const linked = withOfficialDisplay(stored, prior, official);
+  let next = linked;
+  if (!isDeepStrictEqual(prior.content.prerequisiteRules, official.content.prerequisiteRules)) {
+    const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
+    const live = resolvePendingLinks(linked, option);
+    next = isDeepStrictEqual(withoutRules(live), withoutRules(option)) ? option : carryPcPrerequisiteRules(option, live);
+  }
   if (isDeepStrictEqual(plain(stored), plain(next))) return false;
-  await updatePcCatalogOption(connection, id, next, { edited: false });
+  const revised = !isDeepStrictEqual(plain(inWords(stored)), plain(inWords(next)));
+  await updatePcCatalogOption(connection, id, next, { edited: false, revised });
   return true;
 }
 
@@ -140,8 +179,8 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
     } else {
       id = prior.id;
       if (kept ? force : !isDeepStrictEqual(prior.official, official)) {
-        changed = !kept && rulesOnlyChange(prior.official, official)
-          ? await attachPrerequisiteRules(connection, id, official)
+        changed = !kept && prior.official && onlyUnseenChange(prior.official, official)
+          ? await attachRulesAndDisplay(connection, id, prior.official, official)
           : await overwriteOption(connection, prior, official);
       }
     }

@@ -441,6 +441,12 @@ export interface PcCatalogItemPick {
   resistances?: string[];
 }
 
+/** A column of the printed class table that no rule holds: its heading and the words at class levels 1 to 20. */
+export interface PcCatalogTableColumn {
+  label: string;
+  cells: string[];
+}
+
 export interface PcCatalogMetadata {
   hitDie?: PcCatalogDice;
   /** Full dice at each class level, starting with level one. */
@@ -545,6 +551,11 @@ export interface PcCatalogMetadata {
   /** Printed as repeatable (D2): a second copy is judged by its target, not marked "Already taken" itself. */
   repeatable?: true;
   resources?: PcCatalogResource[];
+  /**
+   * A class or subclass: printed table columns the rules above do not hold. Shown on its page only. No sheet copies or
+   * compares them, and an import that changes nothing else keeps the option's `revision`.
+   */
+  tableColumns?: PcCatalogTableColumn[];
   /** Changes to counters, kept as marks on the option (`pcPoolRules.ts`). */
   poolRules?: PcCatalogPoolRule[];
   primaryAbilities?: PcAbility[];
@@ -581,6 +592,11 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
   authoring?: PcCatalogOptionAuthoring;
   /** A background that prints a feat players of the campaign cannot take: not imported, or hidden from them. Says no more about it. */
   unavailableFeat?: true;
+  /**
+   * A player's record only, of an option that grants spells: its pairs of packages where one names a spell and the other
+   * gives a different one if it is known already. Always sent, for a reader to tell them without the name.
+   */
+  spellPairs?: { groupId: string; named: string; other: string }[];
   /** Rises whenever the option's rules, text or links change. */
   revision?: number;
   /** GM only: the option this one was duplicated from. */

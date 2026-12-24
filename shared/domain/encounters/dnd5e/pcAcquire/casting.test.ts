@@ -94,6 +94,18 @@ describe("a grant with a substitute: \"if you already know it, a different cantr
     expect(asked(wizard([]))).toContain(key);
   });
 
+  test("the same grant opens no question by a player's record that does not name the spell", () => {
+    const later = { name: "Summon Beast", source: "xphb", mode: "prepared" as const, level: 6, spellGrant: { groupId: "spells-1", levelBasis: "classLevel" as const } };
+    const record = { ...illusion, metadata: { ...illusion.metadata, spellSuggestions: [later] }, spellPairs: [{ groupId: "granted-cantrip", named: "named", other: "other" }] };
+    const beasts = [{ ...spell("s", "Summon Beast"), level: 2 }, { ...spell("f", "Summon Fey"), level: 3 }];
+    const asks = (build: PcBuild) => pcAcquireChoices(record, context(build)).map(choice => choice.key);
+    expect(asks(wizard([spell("a"), ...beasts], ["a", "s", "f"]))).not.toContain(key);
+    expect(pcGivenCopy(record, wizard([spell("a"), ...beasts], ["a", "s", "f"]), owner)).toEqual(["a"]);
+    // The school's other grants are not that copy.
+    expect(asks(wizard(beasts, ["s", "f"]))).toContain(key);
+    expect(asks(wizard([spell("a")]))).toContain(key);
+  });
+
   const answered = (build: PcBuild, alternative: string): PcBuild => ({ ...build, classes: build.classes.map(entry => ({
     ...entry, subclass: { ...entry.subclass!, choices: [{ key, selections: [{ key: alternative, label: alternative }] }] },
   })) });

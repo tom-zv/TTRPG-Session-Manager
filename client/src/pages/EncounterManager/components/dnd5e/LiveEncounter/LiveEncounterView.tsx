@@ -52,6 +52,7 @@ import { DnD5eEntityCard, PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eE
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
+import { BoardLabel, FinalRosterLabel, GmEndedStrip, PlayerEndedStrip } from "./EndedBoard.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { useLocate } from "./useLocate.js";
@@ -401,12 +402,15 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
           <div className={layoutStyles.encounterTitle}>
             {onExit && !gmBoard && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
             {gmBoard && <HeaderShield />}
-            <h1 title={controller.unavailable ? undefined : name} ref={headingRef} tabIndex={-1}>
-              {(controller.unavailable ? undefined : name) ||
-                (hasDataError
-                  ? "Error Loading Encounter"
-                  : "Loading Encounter...")}
-            </h1>
+            <div className={isPlayerBoard ? styles.name : styles.plainName}>
+              {isPlayerBoard && phase === "ended" && !encounterEnded && !controller.unavailable && <BoardLabel past={isHistory} />}
+              <h1 title={controller.unavailable ? undefined : name} ref={headingRef} tabIndex={-1}>
+                {(controller.unavailable ? undefined : name) ||
+                  (hasDataError
+                    ? "Error Loading Encounter"
+                    : "Loading Encounter...")}
+              </h1>
+            </div>
             {prepShown && <PrepRename key={encounterId} campaignId={campaignId} encounterId={encounterId} name={name ?? ""}
               disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })} />}
             {prepShown && <span className={styles.prepChip}><FiLock aria-hidden="true" /> Preparation · GM only</span>}
@@ -519,12 +523,9 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
           </p>
         )}
 
-        {phase === "ended" && !encounterEnded && (
-          <div className={`${styles.liveMessageStatus} ${styles.endedBanner}`}>
-            <span role="status">
-              Combat has ended. Final round {encounter?.currentRound}.{isGm ? " Final board locked. Activity, GM notes and statistics are available." : isHistory ? " This is a past fight; nothing here can be changed." : ""}
-            </span>
-          </div>
+        {phase === "ended" && !encounterEnded && !controller.unavailable && (
+          gmBoard ? <GmEndedStrip round={encounter?.currentRound} />
+            : isPlayerBoard && <PlayerEndedStrip controller={controller} />
         )}
 
         {isHistory && phase !== undefined && phase !== "ended" && (
@@ -587,6 +588,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                     {gmBoard && turnDock}
                     {targets && <TargetBar targets={targets} running={isRunning} />}
                     <DnD5eEntityList
+                      topAdornment={isPlayerBoard && phase === "ended" ? <FinalRosterLabel /> : undefined}
                       playerRows={isPlayerBoard ? controller.setPlayerRows : undefined}
                       targets={targets}
                       nominateSource={gmBoard && isRunning ? id => setSourceOverride({ scope: sourceScope, key: String(id) }) : undefined}
@@ -692,7 +694,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                               {!isHistory && isRunning && <OpenMySheet board={effectBoard} controller={controller} member={selectedEntity} />}
                             </>
                             : gmBoard && selectedEntity
-                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity} />
+                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity}
+                              onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined} />
                             : <DnD5eEntityCard
                               entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
                                 ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }

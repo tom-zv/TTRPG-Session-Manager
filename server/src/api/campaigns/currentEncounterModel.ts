@@ -31,11 +31,6 @@ async function getCurrentEncounterId(campaignId: number, db: SqlExecutor = coreP
   return readCurrentEncounterId(campaignId, db, false);
 }
 
-/** Read the committed selection and hold it until the command's transaction finishes. */
-async function lockCurrentEncounterId(campaignId: number, transaction: SqlExecutor): Promise<number | null> {
-  return readCurrentEncounterId(campaignId, transaction, true);
-}
-
 async function readCurrentEncounterId(campaignId: number, executor: SqlExecutor, lock: boolean): Promise<number | null> {
   const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT encounter_id FROM core.campaign_current_encounters WHERE campaign_id = ?${lock ? " FOR UPDATE" : ""}`,
@@ -87,7 +82,6 @@ async function clearIfCurrent(executor: SqlExecutor, encounterId: number): Promi
 
 export default {
   getCurrentEncounterId,
-  lockCurrentEncounterId,
   setCurrentEncounter,
   clearIfCurrent,
 };

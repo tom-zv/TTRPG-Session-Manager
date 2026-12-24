@@ -582,7 +582,9 @@ function planAcquire(
       doubled: pcDoubledSkills(build, catalog.options) };
     const ownLine = `${option.id}:feature:${option.id}`;
     const owningClassId = (featureId ? feature?.classId : undefined) ?? classId;
-    const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine && (item.only?.includes(line.key) ?? true)).map((line): AcquireLineView => {
+    const unseen = new Set(base.withoutHidden && depth > 0 ? option.references.flatMap(({ option: target }) => target.hidden ? [target.id] : []) : []);
+    const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine && (item.only?.includes(line.key) ?? true)
+      && !(line.apply?.kind === "feature" && unseen.has(line.apply.optionId))).map((line): AcquireLineView => {
       const view = { id: `${id}|${line.key}`, line };
       const entry = build.classes.find(candidate => candidate.id === classId);
       if (line.kind === "hitDie" && fresh) {
@@ -928,6 +930,28 @@ function givenBack(build: PcBuild, classId: PcClassId, to: number | undefined, o
       && (feature.level ?? 1) <= entry.level ? [`${option.id}:feature:${target.id}`] : [];
   });
   return only.length ? [{ optionId: option.id, classId, only }] : [];
+}
+
+/**
+ * What an Update of a held origin also adds, as the preview of a save reads it: the `keys` picked of its own plan, then
+ * what the features they add bring. `ticks` are the answers so far; a feature's own choices stay open.
+ */
+export function updateAdditions(ref: PcOriginRef, option: PcCatalogOptionDetail, build: PcBuild, keys: readonly string[], ticks: Readonly<Record<string, boolean>> = {}): {
+  items: AcquireItem[]; answers: AcquireAnswers;
+} {
+  if (keys.length === 0) return { items: [], answers: NO_ANSWERS };
+  const { kind, id } = parsePcOriginRef(ref);
+  const classId = kind === "class" || kind === "subclass" ? id as PcClassId : build.features.find(entry => kind === "feature" && entry.id === id)?.classId;
+  const item: AcquireItem = { optionId: option.id, ...(classId ? { classId } : {}), ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}), only: keys };
+  return { items: [item], answers: { ...NO_ANSWERS, ticks: { ...ticks, ...Object.fromEntries(keys.map(key => [`${acquireItemId(item)}|${key}`, true])) } } };
+}
+
+/** The picked `keys` and the preview's requests as `refreshOrigin` takes them: the origin's own first lines, then the rest in a save's order. */
+export function updateCommandLines(option: PcCatalogOptionDetail, keys: readonly string[], requests: readonly PcAcquireRequest[]): { keys?: string[]; acquire?: PcAcquireRequest[] } {
+  const acquire = requests.slice(1);
+  const later = new Set(acquire.filter(({ optionId }) => optionId === option.id).flatMap(request => request.keys));
+  const own = keys.filter(key => !later.has(key));
+  return { ...(own.length ? { keys: own } : {}), ...(acquire.length ? { acquire } : {}) };
 }
 
 export const acquireItemId = ({ optionId, classId, featureId }: AcquireItem) => [optionId, classId, featureId].filter(Boolean).join("@");

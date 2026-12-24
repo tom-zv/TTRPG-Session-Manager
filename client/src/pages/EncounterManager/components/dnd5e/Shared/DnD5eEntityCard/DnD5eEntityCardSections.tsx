@@ -14,7 +14,6 @@ import {
   buildEntityInfoLines,
   buildEntitySections,
   calcMod,
-  cardText,
   EntityCardEntry,
   EntityCardSection,
   entryParts,
@@ -31,7 +30,6 @@ import {
   titleCase,
 } from "./DnD5eEntityCard.utils.js";
 import styles from "./DnD5eEntityCard.module.css";
-import { importedAsWords } from "shared/domain/dnd5e/richText.js";
 // Monster text keeps its reference tags ({@spell}, {@item}, …); they render as links with a preview.
 import { RichText, type ItemTokenRenderer, type ReferenceTokenRenderer, type SpellTokenRenderer } from "src/pages/Compendium/components/RichText/RichText.js";
 import { useReferenceLinks } from "src/pages/Compendium/components/RichText/ReferenceLinks.js";
@@ -42,9 +40,6 @@ import { useItemLinks } from "src/pages/Compendium/components/items/ItemLink.js"
 export const ItemLinks = createContext<ItemTokenRenderer | undefined>(undefined);
 // Likewise their option, creature and condition links.
 const ReferenceLinks = createContext<ReferenceTokenRenderer | undefined>(undefined);
-// A stored text as its host prints it: a card in a fight writes out the mentions an import wrote.
-const PrintedText = createContext((text: string) => importedAsWords(text, { creatures: false }));
-const asStored = (text: string) => text;
 // How spell mentions and spell lists render. Without a renderer they are plain text, as the
 // Compendium's edit mode needs, where a click on the text means edit.
 export const SpellLinks = createContext<SpellTokenRenderer | undefined>(renderSpellLink);
@@ -132,11 +127,9 @@ export const EntityInfoBlock: React.FC<EntitySectionProps> = ({ entity }) => (
 type EntityEntrySectionsProps = EntitySectionProps & {
   /** Show only entries of these kinds, e.g. ["spellcasting"]; sections left empty are dropped. */
   kinds?: readonly EntityCardEntry["kind"][];
-  /** Link the rules, conditions and creatures the import marked, as the Compendium does. */
-  ruleLinks?: boolean;
 };
 
-export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity, kinds, ruleLinks }) => {
+export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity, kinds }) => {
   const sections = useMemo(() => {
     const all = buildEntitySections(entity);
     if (!kinds) return all;
@@ -144,33 +137,37 @@ export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity
       .map(section => ({ ...section, entries: section.entries.filter(entry => kinds.includes(entry.kind)) }))
       .filter(section => section.entries.length > 0);
   }, [entity, kinds]);
-  return <EntrySections entity={entity} sections={sections} ruleLinks={ruleLinks} />;
+  return <EntrySections entity={entity} sections={sections} />;
 };
 
 type TextDecorator = (text: string) => React.ReactNode;
 const DecorateText = createContext<TextDecorator | undefined>(undefined);
+/**
+ * Rewrites one action before its text is split, with the decorator that reads the rewriting back.
+ * Null leaves the action to the sections' own decorator.
+ */
+export type ActionAnnotator = (name: string, description: string) => { text: string; decorate: TextDecorator } | null;
+const AnnotateAction = createContext<ActionAnnotator | undefined>(undefined);
 
-export function EntrySections({ entity, sections, decorate, ruleLinks = false }: EntitySectionProps & {
+export function EntrySections({ entity, sections, decorate, annotate }: EntitySectionProps & {
   sections: EntityCardSection[];
   decorate?: TextDecorator;
-  ruleLinks?: boolean;
+  annotate?: ActionAnnotator;
 }) {
-  const { origin } = entity;
-  const printed = useMemo(() => (ruleLinks ? asStored : (text: string) => cardText({ origin }, text)), [ruleLinks, origin]);
-  const texts = sectionTexts(entity, sections).map(printed);
+  const texts = sectionTexts(entity, sections);
   const renderItem = useItemLinks(texts);
-  const renderReference = useReferenceLinks(texts, { rules: ruleLinks });
+  const renderReference = useReferenceLinks(texts);
 
   return (
     <ItemLinks.Provider value={renderItem}>
       <ReferenceLinks.Provider value={renderReference}>
-        <PrintedText.Provider value={printed}>
-          <DecorateText.Provider value={decorate}>
+        <DecorateText.Provider value={decorate}>
+          <AnnotateAction.Provider value={annotate}>
             {sections.map((section) => (
               <EntrySection key={section.key} section={section} entity={entity} />
             ))}
-          </DecorateText.Provider>
-        </PrintedText.Provider>
+          </AnnotateAction.Provider>
+        </DecorateText.Provider>
       </ReferenceLinks.Provider>
     </ItemLinks.Provider>
   );
@@ -280,7 +277,18 @@ const EntryRenderer: React.FC<EntryRendererProps> = ({ entry }) => {
     return <SpellcastingEntry spellcasting={entry.spellcasting} />;
   }
 
+  if (entry.kind === "action") return <ActionEntry name={entry.name} description={entry.description} />;
   return <TextEntry name={entry.name} description={entry.description} />;
+};
+
+const ActionEntry = ({ name, description }: { name: string; description: string }) => {
+  const annotate = useContext(AnnotateAction);
+  const decorate = useContext(DecorateText);
+  if (!annotate) return <TextEntry name={name} description={description} />;
+  const annotated = annotate(name, description);
+  return <DecorateText.Provider value={annotated?.decorate ?? decorate}>
+    <TextEntry name={name} description={annotated?.text ?? description} />
+  </DecorateText.Provider>;
 };
 
 /** Renders an entry's formatted name, e.g. as the button that opens its editor. */
@@ -395,8 +403,7 @@ const SpellListLine: React.FC<SpellListLineProps> = ({ label, spells }) => {
 };
 
 /** `block` is the source of a list or a table; everything else is running text. */
-const MonsterText: React.FC<{ text: string; block?: boolean; className?: string }> = ({ text: stored, block = false, className }) => {
-  const text = useContext(PrintedText)(stored);
+const MonsterText: React.FC<{ text: string; block?: boolean; className?: string }> = ({ text, block = false, className }) => {
   const renderItem = useContext(ItemLinks);
   const renderReference = useContext(ReferenceLinks);
   const renderSpell = useContext(SpellLinks);

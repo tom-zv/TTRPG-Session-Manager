@@ -3,6 +3,7 @@ import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
 import { parseAmount } from "../components/dnd5e/Shared/amount.js";
+import { printedEdits, rollPrinted, type PrintedDraft, type PrintedHit } from "../components/dnd5e/Shared/printedDamage.js";
 import type { ReopenedInput } from "../components/dnd5e/Shared/reopenDraft.js";
 import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type Vitals, type VitalsChoice, type VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -56,6 +57,8 @@ type Draft = Selection & {
   action: Action;
   seen: BoardSeen;
   input: string;
+  /** The creature action it was opened from, as it read then, with its amounts by damage type. */
+  printed?: PrintedDraft;
   onAccepted?: () => void;
   roller?: number;
   source?: CombatEventSource;
@@ -469,6 +472,21 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   }
 
   /**
+   * Opens the damage a creature action prints, rolled, for the board selection and credited to that creature, whoever
+   * is on turn or nominated. A queued next source stays queued, and nobody is guarded against hitting themselves.
+   */
+  function beginPrinted(creatureId: number, hit: PrintedHit) {
+    if (draft || reserved) return;
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    arriving.current = true;
+    const printed = rollPrinted(hit);
+    const { input, parts, remainder } = printedEdits(printed);
+    setDraft({ opening: ++openings.current, action: "damage", input, printed, damage: { parts, remainder }, dirty: true,
+      turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(), source: { kind: "combatant", instanceId: creatureId },
+      roller: selected[0], seen, ids: [...selected], anchor: selected.at(-1) });
+  }
+
+  /**
    * Opens the hit of an effect for everyone it is still owed by, or brings back the one already begun for that turn.
    * An open draft is set aside for it. Answers false when there is no room for that.
    */
@@ -607,7 +625,8 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
         return false;
       }
       setHeld(park(draft, effect));
-      parked.current = true;
+      // A hit opened from a creature's text gives the keyboard back to the number that was pressed.
+      parked.current = !draft.printed;
     }
     setDraft(undefined);
     return true;
@@ -684,7 +703,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** The missing recipients, as they were when the targets were last chosen. */
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
-    toggle, replace, begin, submit,
+    toggle, replace, begin, beginPrinted, submit,
     /** A new amount starts over: only a recipient who was left out stays out. */
     enter: (input: string) => change(({ choices = {}, ids, left = [] }) => ({
       dirty: true, blocked: false, input, typed: hpNow(), lapsed: undefined, again: undefined,
@@ -761,7 +780,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       ...(patch.damage?.answers && patch.damage.rulings && { damage: { ...patch.damage, rulings: undefined } }),
     }), decided),
     /** Another roll or another source. What was answered on the old one goes. An amount agreed at the table does not depend on who hit. */
-    restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table">>) => change(latest => {
+    restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table" | "printed">>) => change(latest => {
       const { answers = {}, ...damage } = { ...latest.damage, ...patch.damage };
       return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined, ...(latest.unchecked === "kept" && { unchecked: undefined }) }),
         ...(patch.source && latest.link?.moved && { link: { ...latest.link, moved: undefined } }), damage: { ...damage, answers: patch.input !== undefined ? {}

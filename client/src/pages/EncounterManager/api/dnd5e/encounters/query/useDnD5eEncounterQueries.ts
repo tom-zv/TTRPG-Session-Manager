@@ -5,10 +5,7 @@ import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { followLostCampaign } from 'src/api/query/useCampaignQueries.js';
 import { cachedEntityTemplates } from '../../../../services/dnd5e/entityTemplateCache.js';
 import { loadEntityTemplates } from '../../../../services/dnd5e/entityTemplateLoader.js';
-import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { DnD5eEncounterState } from 'shared/domain/encounters/dnd5e/encounter.js';
-
-export type EncounterEntityTemplatesById = Record<number, DnD5eEntityDetails>;
 
 /**
  * One campaign's encounter summaries (encounter details + entity summaries). Keyed by account and

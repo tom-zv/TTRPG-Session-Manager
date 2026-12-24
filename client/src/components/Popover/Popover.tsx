@@ -29,7 +29,7 @@ export const isDetached = (anchor: PopoverAnchor) => anchor instanceof Element &
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
 /** An open overlay whose trigger is inside this panel, e.g. a rules preview. It is portaled elsewhere. */
-const nestedOverlay = (panel: HTMLElement | null): HTMLElement | undefined => {
+export const nestedOverlay = (panel: HTMLElement | null): HTMLElement | undefined => {
   for (const trigger of panel?.querySelectorAll('[aria-expanded="true"][aria-controls]') ?? []) {
     const overlay = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
     if (overlay && !panel?.contains(overlay)) return overlay;

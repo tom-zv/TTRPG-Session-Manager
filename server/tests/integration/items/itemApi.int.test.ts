@@ -188,13 +188,13 @@ describe('item index', () => {
     expect(await search()).toMatchObject({ total: 0, items: [], facets: { sources: [] } });
   });
 
-  test('a search finds generated specifics by name and items by alias; the specifics filter reveals or excludes them', async () => {
+  test('a search finds generated specifics by name, after the items of exactly that name, and items by alias; the specifics filter reveals or excludes them', async () => {
     const { player, list } = await setup();
     const longswords = await list(player.token, '?q=LONGSWORD');
     expect(longswords.items.map(label)).toEqual([
-      '+1 Longsword|DMG', '+1 Longsword|XDMG', 'Keen +1 Longsword|HB', 'Longsword|PHB', 'Longsword|XPHB',
+      'Longsword|PHB', 'Longsword|XPHB', '+1 Longsword|DMG', '+1 Longsword|XDMG', 'Keen +1 Longsword|HB',
     ]);
-    const plusOne = longswords.items[0];
+    const plusOne = longswords.items[2];
     expect(plusOne.family).toMatchObject({ name: '+1 Weapon', source: 'DMG' });
     expect(plusOne.base).toMatchObject({ name: 'Longsword', source: 'PHB' });
 

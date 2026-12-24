@@ -1,7 +1,7 @@
 import { corePool, withTransaction } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { isInScope, lockEntityScope, replaceEntityCampaigns, type EntityViewer } from "./entityScopeModel.js";
+import { isInScope, lockEntityScope, placeNewEntity, type EntityViewer } from "./entityScopeModel.js";
 import type { DnD5eEntityUpdateDB, DnD5eEntityWriteDB } from "./dnd5e/types.js";
 import type { PoolConnection } from "mysql2/promise";
 import dnd5eModel from "./dnd5e/dnd5eEntityModel.js";
@@ -53,7 +53,7 @@ async function insertEntity<T extends SystemType>(
       }
     }
     const entityId = await insertCoreEntity(connection, coreData);
-    await replaceEntityCampaigns(
+    await placeNewEntity(
       connection,
       entityId,
       placement.campaignIds === null ? "all" : "listed",
@@ -251,7 +251,7 @@ async function duplicateEntity<T extends SystemType>(
     write.source = source;
     write.image_url = original.image_url;
     const entityId = await insertCoreEntity(connection, write);
-    await replaceEntityCampaigns(
+    await placeNewEntity(
       connection,
       entityId,
       viewer.campaignId === null ? "all" : "listed",
@@ -284,7 +284,7 @@ async function insertPartyCharacter<T extends SystemType>(
   await connection.beginTransaction();
   try {
     const entityId = await insertCoreEntity(connection, extractCoreEntityFields(data));
-    await replaceEntityCampaigns(connection, entityId, "listed", [{ campaignId: scope.campaignId, hidden: true }], true);
+    await placeNewEntity(connection, entityId, "listed", [{ campaignId: scope.campaignId, hidden: true }], true);
     switch (system) {
       case "dnd5e":
         await dnd5eModel.insertEntity(connection, entityId, data);

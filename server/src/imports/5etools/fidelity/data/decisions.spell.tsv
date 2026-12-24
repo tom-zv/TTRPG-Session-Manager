@@ -106,7 +106,7 @@ spell	tag	quickref	shown	49	20	58
 spell	tag	filter	limit	46	17	47
 spell	tag	i	shown	33	33	48
 spell	tag	sense	shown	29	18	58
-spell	tag	race	limit	24	10	47
+spell	tag	race	shown	24	10	60
 spell	tag	b	shown	23	23	48
 spell	tag	chance	shown	19	10	48
 spell	tag	scaledice	shown	14	7	48
@@ -114,9 +114,9 @@ spell	tag	item	shown	13	7	49
 spell	tag	dc	shown	11	8	48
 spell	tag	hazard	shown	10	10	58
 spell	tag	book	limit	7	5	47
-spell	tag	classFeature	limit	6	5	47
+spell	tag	classFeature	shown	6	5	60
 spell	tag	hit	limit	5	0	50
-spell	tag	class	limit	3	3	47
+spell	tag	class	shown	3	3	60
 spell	tag	d20	limit	2	0	50
 spell	tag	adventure	limit	1	1	47
 spell	tag	note	limit	1	0	50

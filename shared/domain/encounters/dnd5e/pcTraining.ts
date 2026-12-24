@@ -93,13 +93,6 @@ export function pcTypedTraining(value: Pick<PcCatalogValue, "value" | "category"
 export const pcFixedIdentity = (proficiency: Pick<PcCatalogProficiency, "kind" | "value" | "label">): string =>
   pcTrainingIdentity(proficiency.kind, proficiency.value || proficiency.label);
 
-/** The identity of a finite value of a choice: its own typed ID, else the choice's destination and the value. */
-export function pcValueIdentity(value: Pick<PcCatalogValue, "value" | "category" | "label">, fallback?: PcTrainingCategory): string | undefined {
-  const typed = pcTypedTraining(value);
-  if (typed) return pcTrainingIdentity(typed.category, typed.key);
-  return fallback ? pcTrainingIdentity(fallback, value.value || value.label) : undefined;
-}
-
 /**
  * The identity a typed pick's label names when it is not the one its key names. The sheet's list holds the label, so a
  * pick stored under an ID the label does not spell (an older catalog's `tool:anyartisanstool`, "Any Artisans Tool") is

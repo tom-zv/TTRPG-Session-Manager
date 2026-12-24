@@ -1,7 +1,7 @@
 import { RelatedEffects } from "../../effects/RelatedEffects.js";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
+  type PcCatalogKind, type PcCatalogOptionDetail,
   type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -20,6 +20,8 @@ import { useOptionEditUrl } from "../../../hooks/useCompendiumUrl.js";
 import { BrowserListStatus } from "../../browser/BrowserListStatus.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
 import { OptionEditorPane, OptionUnsavedBar } from "../../options/editor/OptionEditing.js";
+import { choiceLabel, choiceSummary, keyFacts } from "../../options/reader/optionFacts.js";
+import { OptionReader } from "../../options/reader/OptionReader.js";
 import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { OriginBadge } from "../../provenance/OriginBadge.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
@@ -35,7 +37,6 @@ import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { EMPTY_OPTION_FILTERS, OptionFilters, activeOptionFilterCount, type OptionFilterState } from "./OptionFilters.js";
 import { formatOptionMeta, sanitizeQueryForKind } from "./optionKindConfig.js";
 import browserStyles from "../../browser/Browser.module.css";
-import { familyName } from "./familyNames.js";
 import styles from "./FeaturesTab.module.css";
 import previewStyles from "./OptionPreview.module.css";
 
@@ -44,6 +45,8 @@ export { PARENT_FILTER_KINDS } from "./OptionFilters.js";
 
 /** Filters a picker fixes, e.g. `{ kind: "subclass", parentId }` for step 10's build editor. */
 export type PcOptionFilter = Partial<Pick<PcCatalogQuery, "kind" | "parentId" | "family" | "source" | "level" | "edition">>;
+
+export type OptionLibraryView = { filters: OptionFilterState; offset: number };
 
 export type OptionLibraryProps = {
   /** `assign`: inside a sheet's Features → Browse. `library`: without a character (no sheet adapter needed). */
@@ -63,6 +66,9 @@ export type OptionLibraryProps = {
   /** The Compendium owns the URL selection and layout of its standalone library. */
   selectedId?: number | null;
   onSelect?: (id: number | null) => void;
+  /** The search, filters and page to start from, and each change of them, for a host that unmounts the library between visits. */
+  initialView?: OptionLibraryView;
+  onViewChange?: (view: OptionLibraryView) => void;
   /** `toolbar` (search and filters) sits above `list`, which scrolls on its own. */
   renderLayout?: (parts: { toolbar: ReactNode; list: ReactNode; detail: ReactNode; showingDetail: boolean; close: () => void }) => ReactNode;
 };
@@ -89,59 +95,6 @@ function moveRowFocus(event: KeyboardEvent<HTMLUListElement>) {
   event.preventDefault();
   const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, at + step));
   rows[next]?.focus();
-}
-
-function choiceSummary(choice: PcCatalogChoice): string {
-  switch (choice.kind) {
-    case "ability":
-    case "skill":
-    case "proficiency":
-      return `Choose ${choice.count} of ${choice.values.map(value => value.label).join(", ")}`;
-    case "expertise":
-      return `Expertise in ${choice.count} of ${choice.values.map(value => value.label).join(", ")} you are proficient in`;
-    case "weightedAbility":
-      return `Increase ${choice.values.map(value => value.label).join(", ")} by ${choice.distributions.map(entry => entry.map(weight => `+${weight}`).join("/")).join(" or ")}`;
-    case "lineage":
-    case "variant":
-    case "catalog":
-      return `Choose ${choice.count}: ${choice.options.map(option => option.name).join(", ") || "none visible"}`;
-    case "feat":
-    case "optionalFeature":
-      return choice.kind === "feat" && !choice.filter.families.length ? `Choose ${choice.count} of any feat`
-        : `Choose ${choice.count} from ${[...new Set(choice.filter.families.map(familyName))].join(", ")}`;
-    case "spell":
-      return `Choose ${choice.count} spell${choice.count === 1 ? "" : "s"}${choice.filter.levels ? ` of level ${choice.filter.levels.join(", ")}` : ""}${choice.filter.classes ? ` from the ${choice.filter.classes.join(", ")} list` : ""}`;
-    case "manual":
-      return choice.text;
-  }
-}
-
-/** A class's multiclass training is asked for separately from its starting training, under the same words. */
-const choiceLabel = (choice: PcCatalogChoice) => "context" in choice && choice.context === "multiclass" ? `${choice.label} (multiclassing)` : choice.label;
-
-const ABILITY_WORDS: Record<string, string> = {
-  str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
-};
-
-/** The facts a player compares options by, read from the option's rules: a class's Hit Die, saves and so on. */
-function keyFacts({ metadata }: PcCatalogOptionDetail): { label: string; value: string }[] {
-  const upper = (values: readonly string[]) => values.map(value => value.toUpperCase()).join(", ");
-  const facts: { label: string; value: string }[] = [];
-  if (metadata.hitDie) facts.push({ label: "Hit Die", value: `${metadata.hitDie.count === 1 ? "" : metadata.hitDie.count}d${metadata.hitDie.faces}` });
-  if (metadata.primaryAbilities?.length) facts.push({ label: "Primary ability", value: upper(metadata.primaryAbilities) });
-  if (metadata.savingThrows?.length) facts.push({ label: "Saving throws", value: upper(metadata.savingThrows) });
-  const casting = metadata.spellcasting?.progression === "none" ? undefined : metadata.spellcasting?.ability ?? metadata.spellcastingAbility;
-  if (casting) facts.push({ label: "Spellcasting", value: casting.toUpperCase() });
-  if (metadata.subclassEntryLevel !== undefined) facts.push({ label: "Subclass", value: `Level ${metadata.subclassEntryLevel}` });
-  const increases = (metadata.abilityIncreases ?? []).flatMap(({ ability, amount }) => {
-    const name = ABILITY_WORDS[ability.trim().toLowerCase().slice(0, 3)];
-    return name && amount !== 0 ? [`${name} ${amount > 0 ? "+" : "−"}${Math.abs(amount)}`] : [];
-  });
-  if (increases.length > 0) facts.push({ label: "Ability increase", value: increases.join(", ") });
-  if (metadata.sizes?.length) facts.push({ label: "Size", value: metadata.sizes.join(" or ") });
-  const speeds = Object.entries(metadata.speeds ?? {}).filter(([mode]) => !Object.hasOwn(metadata.speedBranches ?? {}, mode));
-  if (speeds.length > 0) facts.push({ label: "Speed", value: speeds.map(([mode, feet]) => `${mode === "walk" ? "" : `${mode} `}${feet} ft.`).join(", ") });
-  return facts;
 }
 
 /**
@@ -411,7 +364,9 @@ function DetailPane({ inCompendium, catalog, id, row, fixedKind, pane, setPane, 
   const hidden = row?.placement?.hidden ?? detail.placement?.hidden ?? false;
   return (
     <div className={styles.detailWrap}>
-      <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={reference => onOpen(reference.id)} />
+      {inCompendium && !onPick
+        ? <OptionReader detail={detail} catalog={catalog} />
+        : <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={reference => onOpen(reference.id)} />}
       {inCompendium && !onPick && <RelatedEffects kind="option" id={detail.id} name={detail.name} />}
       <div className={styles.actions}>
         {onPick ? (
@@ -444,12 +399,15 @@ function OptionUsage({ useUsage, id }: { useUsage: NonNullable<PcCatalogLifecycl
  */
 export function OptionLibrary({
   mode, layout = "medium", filter = {}, onPick, pickLabel = "Select", onAcquired,
-  selectedId, onSelect, renderLayout,
+  selectedId, onSelect, renderLayout, initialView, onViewChange,
 }: OptionLibraryProps) {
   const catalog = usePcCatalogAdapter();
   const sheetAdapter = useContext(PcSheetAdapterContext);
-  const [filters, setFilters] = useState<OptionFilterState>(EMPTY_OPTION_FILTERS);
-  const [offset, setOffset] = useState(0);
+  const [{ filters, offset }, setView] = useState<OptionLibraryView>(initialView ?? { filters: EMPTY_OPTION_FILTERS, offset: 0 });
+  const changeView = (next: OptionLibraryView) => {
+    setView(next);
+    onViewChange?.(next);
+  };
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [localSelected, setLocalSelected] = useState<number | null>(null);
   const selected = selectedId === undefined ? localSelected : selectedId;
@@ -503,6 +461,16 @@ export function OptionLibrary({
     query.parentId = filter.parentId;
   }
   const page = catalog?.useSearch(query, { enabled: !!catalog });
+  // A kept parent may have been hidden from this player since: its name shows again once it is read again.
+  const keptParent = !catalog?.canAuthor && initialView?.filters.parent?.id === filters.parent?.id ? filters.parent : undefined;
+  const parentRead = catalog?.useDetail(keptParent?.id ?? null);
+  const parentUnread = keptParent !== undefined && !parentRead?.data;
+  // Refused reads settle without data.
+  if (parentUnread && parentRead && parentRead.status !== "loading") setView({ filters: { ...filters, parent: undefined }, offset: 0 });
+  // A kept page can be past the end by now.
+  else if (offset > 0 && page?.status === "ready" && page.data?.rows.length === 0) {
+    setView({ filters, offset: Math.max(0, Math.floor((page.data.total - 1) / PAGE_SIZE) * PAGE_SIZE) });
+  }
   const libraryRef = useRef<HTMLDivElement>(null);
   /**
    * Compact layout swaps the list for the detail and back, removing the focused control. Focus then
@@ -590,10 +558,8 @@ export function OptionLibrary({
   const canAcquire = mode === "assign" && !!sheetAdapter?.context.capabilities.editBuild && !onPick;
   const acquiredOnPage = rows.filter(row => acquired.has(row.id)).length;
   const total = page.data?.total ?? 0;
-  const changeFilters = (next: OptionFilterState) => {
-    setFilters(next);
-    setOffset(0);
-  };
+  const changeFilters = (next: OptionFilterState) => changeView({ filters: next, offset: 0 });
+  const changeOffset = (next: number) => changeView({ filters, offset: next });
   const filtered = filters.q.trim() !== "" || activeOptionFilterCount(filters, false) > 0;
   const showingDetail = selected !== null || editing !== null;
   const back = () => {
@@ -617,7 +583,7 @@ export function OptionLibrary({
       >
         <OptionFilters
           catalog={catalog}
-          filters={filters}
+          filters={parentUnread ? { ...filters, parent: undefined } : filters}
           fixed={filter}
           onChange={changeFilters}
           unassignedOnly={sheet ? { value: unassignedOnly, onChange: setUnassignedOnly } : undefined}
@@ -669,9 +635,9 @@ export function OptionLibrary({
       )}
       {page.status === "ready" && total > PAGE_SIZE && (
         <nav className={`${styles.pager} ${styles.optionPager}`} aria-label="Option pages">
-          <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</Button>
+          <Button size="sm" disabled={offset === 0} onClick={() => changeOffset(Math.max(0, offset - PAGE_SIZE))}>Previous page</Button>
           <span className={styles.muted}>{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
-          <Button size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next page</Button>
+          <Button size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => changeOffset(offset + PAGE_SIZE)}>Next page</Button>
         </nav>
       )}
     </>

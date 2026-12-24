@@ -43,7 +43,8 @@ Usage:
   npm run import:5etools:spells -- --file <spells-xphb.json> [--classes <lookup.json>] [options]
 
 Without --file, imports every kept book in data/spells/index.json, with class lists from
-data/${CLASS_LOOKUP_FILE}. Also reads the item, rules and bestiary files its texts mention.
+data/${CLASS_LOOKUP_FILE}. Also reads the item, rules, bestiary, class, feat, species
+and background files its texts mention.
 
 Spells:
   --file <file>            Import one spell file.

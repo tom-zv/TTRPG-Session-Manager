@@ -473,13 +473,13 @@ describe("player actions and history", () => {
     expect(encounterPage().getByLabelText("Amount agreed at the table")).toHaveValue("12");
     await toggle();
     await user.click(await encounterPage().findByRole("link", { name: /Bridge of bones/ }));
-    await screen.findByText(/This is a past fight/);
+    await screen.findByText("Past fight");
     expect(screen.queryByLabelText("Amount agreed at the table")).toBeNull();
     expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
     await user.click(navBar().getByRole("button", { name: /^Campaign\b/ }));
     await user.click(screen.getByRole("menuitemradio", { name: /^Brine/ }));
     await screen.findByText(/Waiting for the GM/);
-    expect(screen.queryByText(/This is a past fight/)).toBeNull();
+    expect(screen.queryByText("Past fight")).toBeNull();
     expect(requests()).toEqual([]);
   });
 
@@ -853,7 +853,7 @@ describe("player actions and history", () => {
     states[ambush.id] = { ...states[ambush.id], phase: "ended" };
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
     await user.click(await encounterPage().findByRole("link", { name: new RegExp(ambush.name) }));
-    expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
+    expect(await encounterPage().findByText("Past fight")).toBeInTheDocument();
     await waitFor(checkGrave);
   });
 
@@ -915,7 +915,8 @@ describe("player actions and history", () => {
     history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
     installMatchMedia(1440);
     await openBoard();
-    expect(encounterPage().getByText(/Combat has ended/)).toBeInTheDocument();
+    expect(encounterPage().getByText("Final board")).toBeInTheDocument();
+    expect(encounterPage().getByText("Read-only")).toBeInTheDocument();
     await user.click(row("Bram"));
     expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
     // After End even the player's own values are fixed.
@@ -926,7 +927,7 @@ describe("player actions and history", () => {
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
     await user.click(await encounterPage().findByRole("link", { name: /Ambush at the ford/ }));
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
-    expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
+    expect(await encounterPage().findByText("Past fight")).toBeInTheDocument();
     // Nothing to change: no actions and no editable values, not even the player's own.
     await user.click(row("Bram"));
     expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
@@ -946,7 +947,7 @@ describe("player actions and history", () => {
     // Back in history, the Encounter tab leads to the current board.
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
     await user.click(await encounterPage().findByRole("link", { name: /Ambush at the ford/ }));
-    expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
+    expect(await encounterPage().findByText("Past fight")).toBeInTheDocument();
     await user.click(navBar().getByRole("link", { name: "Encounter" }));
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
     expect(await encounterPage().findByRole("heading", { name: "Bridge of bones" })).toBeInTheDocument();
@@ -980,14 +981,14 @@ describe("player actions and history", () => {
     current[ashes.id] = bridge;
     renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
-    expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
+    expect(await encounterPage().findByText("Past fight")).toBeInTheDocument();
 
     history[ashes.id] = [];
     act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
       encounterId: ambush.id, operationId: "reset", version: 5, createdAt: "2026-11-26T00:00:00.000Z",
       appliedEvents: [{ type: "resetEncounter", values: {} }],
     }));
-    expect(await encounterPage().findByText("This encounter is not one of Ashes's past fights.")).toBeInTheDocument();
+    expect(await encounterPage().findByText("That fight is no longer in Past fights.")).toBeInTheDocument();
     expect(encounterPage().queryByRole("button", { name: /Bram/ })).not.toBeInTheDocument();
   });
 });
@@ -1060,17 +1061,19 @@ test("1569 · waiting, same-name fights, retained search and a Start in the pick
   const menu = () => screen.getByRole("button", { name: "Past fights" });
   await user.click(menu());
   await user.type(await screen.findByRole("searchbox"), "FORD");
-  expect(await screen.findByRole("link", { name: /#101/ })).toBeVisible();
-  expect(screen.getByRole("link", { name: /#102/ }).querySelector("time")).toBeNull();
+  // The same name with another End reads differently, so neither row needs its number.
+  expect(await screen.findByRole("link", { name: /Ambush at the ford.*Ended 12 Dec 2026/ })).toBeVisible();
+  expect(screen.getAllByRole("link", { name: /^Ambush at the ford/ }).map(link => link.querySelector("time") !== null)).toEqual([true, false]);
   current[ashes.id] = bridge;
   history[ashes.id] = [recent];
   await signal(ashes.id);
   await user.click(await screen.findByRole("button", { name: "Dismiss" }));
-  await user.click(await screen.findByRole("link", { name: /#101/ }));
-  await screen.findByText(/This is a past fight/);
+  await user.click(await screen.findByRole("link", { name: /12 Dec 2026/ }));
+  await screen.findByText("Past fight");
   await user.click(menu());
   expect(screen.getByRole("searchbox")).toHaveValue("FORD");
-  await waitFor(() => expect(screen.getByRole("link", { name: /#101/ })).toHaveFocus());
+  expect(screen.getByRole("link", { name: /12 Dec 2026/ })).toHaveTextContent(/Viewing$/);
+  await waitFor(() => expect(screen.getByRole("link", { name: /12 Dec 2026/ })).toHaveFocus());
 });
 
 test("05-R3 · Reset during the first history read cannot restore the retired run", async () => {
@@ -1107,16 +1110,139 @@ test("1569 · a reused ID retires the open recap without showing the replacement
   current[ashes.id] = bridge;
   installMatchMedia(1440);
   renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
-  await screen.findByText(/This is a past fight/);
+  await screen.findByText("Past fight");
   expect(within(row("Bram")).getByText("16")).toBeVisible();
   const replacement = { ...original, runId: "new" };
   history[ashes.id] = [replacement];
   await signal(ashes.id);
-  await screen.findByText(/not one of Ashes/);
-  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  await screen.findByText("That fight is no longer in Past fights.");
+  expect(screen.queryByText("Past fight")).toBeNull();
   await screen.findByRole("heading", { name: bridge.name });
   await waitFor(() => expect(within(row("Bram")).getByText("24")).toBeVisible());
   expect(screen.getByRole("link", { name: /Ambush/ })).toHaveAttribute("href", expect.stringContaining("run=new"));
+});
+
+const strip = () => encounterPage().getByText("Read-only").closest('[role="status"]')!;
+const endedAt = "2026-12-12T12:00:00.000Z";
+
+test.each([1440, 360])("at %i px a final board and a past fight are labelled, dated and headed Final roster", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  history[ashes.id] = [{ ...ambush, runId: "fight", endedAt }];
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  current[ashes.id] = ambush;
+  renderShell(`/encounter-manager/${ashes.id}`);
+
+  expect(await screen.findByText("Final board")).toBeVisible();
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/));
+  expect(strip().querySelector("time")).toHaveAttribute("datetime", endedAt);
+  expect(encounterPage().getByText("Final roster")).toBeVisible();
+  expect(encounterPage().queryByText("Past fight")).toBeNull();
+  // Only the phone's footer carries Stats & Log. The desktop keeps it in the header.
+  const footer = within(encounterPage().getByRole("navigation", { name: "Encounter views" }));
+  expect(footer.getByRole("button", { name: "Activity" })).toBeVisible();
+  expect(footer.queryByRole("button", { name: "Stats & Log" }) !== null).toBe(width === 360);
+  expect(encounterPage().getByRole("button", { name: "Stats & Log" })).toBeVisible();
+
+  // The same fight opened on purpose is a past fight.
+  await user.click(screen.getByRole("button", { name: "Past fights" }));
+  await user.click(await screen.findByRole("link", { name: /Ambush at the ford/ }));
+  expect(await screen.findByText("Past fight")).toBeVisible();
+  expect(screen.queryByText("Final board")).toBeNull();
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/));
+});
+
+test("a fight without a known End date gives its round only, and still says that it ended", async () => {
+  installMatchMedia(1440);
+  history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  const { queryClient } = renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
+
+  await screen.findByText("Past fight");
+  // The strip's own read of the history has answered, so a date would be on it by now.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(strip()).toHaveTextContent(/^Combat has ended\. Round 5Read-only$/);
+  expect(screen.getByText("Combat has ended.")).toHaveClass("visually-hidden");
+  expect(strip().querySelector("time")).toBeNull();
+});
+
+/** Answers the history once, then hands each later read to `next`. */
+const laterHistory = (first: PastEncounterDTO, next: () => Response | Promise<Response>) => {
+  const reads = { count: 0 };
+  server.use(http.get("/api/campaigns/:id/encounter-history", () => ++reads.count === 1 ? json({ encounters: [first] }) : next()));
+  return reads;
+};
+
+test("an open past fight has its date with it, and no later history read of its own that could close it", async () => {
+  installMatchMedia(1440);
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  const reads = laterHistory({ ...ambush, runId: "fight", endedAt }, () => apiError(500, "Down"));
+  const { queryClient } = renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
+
+  await screen.findByText("Past fight");
+  expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/);
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(reads.count).toBe(1);
+  expect(screen.getByText("Past fight")).toBeVisible();
+});
+
+test("a final board shows no date from a history read before it, which may be of an earlier run", async () => {
+  installMatchMedia(1440);
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  current[ashes.id] = ambush;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reads = laterHistory({ ...ambush, runId: "older", endedAt: "2026-12-01T12:00:00.000Z" }, async () => {
+    await held;
+    return json({ encounters: [{ ...ambush, runId: "fight", endedAt }] });
+  });
+  renderShell(`/encounter-manager/${ashes.id}`);
+
+  await screen.findByText("Final board");
+  await waitFor(() => expect(reads.count).toBe(2));
+  expect(strip()).toHaveTextContent(/^Combat has ended\. Round 5Read-only$/);
+  await act(async () => { release(); await held; });
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/));
+});
+
+test("a final board whose history cannot be read again stays, with its round only", async () => {
+  installMatchMedia(1440);
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  current[ashes.id] = ambush;
+  const reads = laterHistory({ ...ambush, runId: "older", endedAt: "2026-12-01T12:00:00.000Z" }, () => apiError(500, "Down"));
+  const { queryClient } = renderShell(`/encounter-manager/${ashes.id}`);
+
+  await screen.findByText("Final board");
+  await waitFor(() => expect(reads.count).toBeGreaterThan(1));
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0), { timeout: 4000 });
+  expect(strip()).toHaveTextContent(/^Combat has ended\. Round 5Read-only$/);
+});
+
+test("the list dates each fight, numbers only rows that read alike, and closes back onto its launcher", async () => {
+  const user = userEvent.setup();
+  const named = (id: number, name: string, date: string | null) => ({ ...details(id, ashes.id, name), runId: `run-${id}`, endedAt: date });
+  history[ashes.id] = [
+    named(101, "Bridge Patrol", endedAt), named(102, "Bridge Patrol", endedAt),
+    named(103, "Bridge Patrol", "2026-12-05T12:00:00.000Z"), named(104, "Copper Mine", endedAt),
+    named(105, "Old Shrine", null), named(106, "Old Shrine", null),
+  ];
+  renderShell(`/encounter-manager/${ashes.id}?past=1`);
+
+  const list = within(await screen.findByRole("group", { name: "Past fights" }));
+  await list.findByRole("link", { name: /Copper Mine/ });
+  expect(list.getAllByRole("link").map(link => link.textContent)).toEqual([
+    "Bridge PatrolEnded 12 Dec 2026 · #101", "Bridge PatrolEnded 12 Dec 2026 · #102", "Bridge PatrolEnded 5 Dec 2026",
+    "Copper MineEnded 12 Dec 2026", "Old Shrine#105", "Old Shrine#106",
+  ]);
+  // The numbers stay while the list is searched.
+  await user.type(list.getByRole("searchbox"), "shrine");
+  expect(list.getAllByRole("link").map(link => link.textContent)).toEqual(["Old Shrine#105", "Old Shrine#106"]);
+  expect(list.getByRole("heading", { name: "Past fights" })).toBeVisible();
+
+  await user.click(list.getByRole("button", { name: "Close past fights" }));
+  expect(screen.queryByRole("group", { name: "Past fights" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Past fights" })).toHaveFocus();
+  expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
 });
 
 async function openPhoneRecap() {
@@ -1126,7 +1252,7 @@ async function openPhoneRecap() {
   states[ambush.id].phase = "ended";
   states[ambush.id].entityStates[0].currentHp = 16;
   renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
-  await screen.findByText(/This is a past fight/);
+  await screen.findByText("Past fight");
   expect(within(row("Bram")).getByText("16")).toBeVisible();
 
   return user;
@@ -1161,7 +1287,7 @@ test.each(["watch", "denied Stats", "denied history", "denied Campaign Stats"])(
   expect(navBar().getByRole("button", { name: "Campaign Brine" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Past fights" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  expect(screen.queryByText("Past fight")).toBeNull();
   expect(screen.queryByText("16")).toBeNull();
 });
 
@@ -1193,7 +1319,7 @@ test("1570 · Stats & Log open on a recap across Reset, Start and End shows noth
   run = "new";
   history[ashes.id] = [{ ...ambush, runId: "new", endedAt: null }];
   await signal(ashes.id);
-  await screen.findByText(/not one of Ashes/);
+  await screen.findByText("That fight is no longer in Past fights.");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText(/First Bram/)).toBeNull();
   seen.disconnect();
@@ -1206,11 +1332,11 @@ test("P10-UI1 · denied Stats after deletion returns a member to Past fights and
   current[ashes.id] = bridge;
   server.use(http.get(`/api/dnd5e/encounters/${ambush.id}/stats`, () => apiError(404, "Encounter not found")));
   await user.click(screen.getByRole("button", { name: "Stats & Log" }));
-  await screen.findByText(/not one of Ashes/);
+  await screen.findByText("That fight is no longer in Past fights.");
   await screen.findByRole("heading", { name: bridge.name });
   expect(screen.getByRole("searchbox", { name: "Search past fights" })).toBeVisible();
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  expect(screen.queryByText("Past fight")).toBeNull();
   expect(screen.queryByText("16")).toBeNull();
 });
 
@@ -1222,7 +1348,7 @@ test("P10-B15 · a stale recap link cannot join the same ID's replacement until 
   states[ambush.id].phase = "ended";
   states[ambush.id].entityStates[0].currentHp = 16;
   const recap = renderShell(stale);
-  await screen.findByText(/This is a past fight/);
+  await screen.findByText("Past fight");
   expect(within(row("Bram")).getByText("16")).toBeVisible();
   recap.unmount();
 
@@ -1233,7 +1359,7 @@ test("P10-B15 · a stale recap link cannot join the same ID's replacement until 
   const joins = () => fakeSocket("/encounter").emitsOf("encounter:join").length;
   const before = joins();
   renderShell(stale);
-  await screen.findByText(/not one of Ashes/);
+  await screen.findByText("That fight is no longer in Past fights.");
   await screen.findByText(/No fight in Ashes/);
   expect(await screen.findByRole("link", { name: /Current encounter/ })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Past fights" }));
@@ -1256,12 +1382,12 @@ test.each([["without a run", ""], ["with an empty run", "?run="], ["with the old
     const seen = new MutationObserver(() => titles.push(...screen.queryAllByRole("heading").map(heading => heading.textContent)));
     seen.observe(document.body, { subtree: true, childList: true, characterData: true });
     renderShell(`/encounter-manager/${ashes.id}/${ambush.id}${search}`);
-    expect(await screen.findByText("This encounter is not one of Ashes's past fights.")).toBeVisible();
+    expect(await screen.findByText("That fight is no longer in Past fights.")).toBeVisible();
     await screen.findByRole("heading", { name: bridge.name });
     seen.disconnect();
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}?past=1&removed=${ambush.id}`);
     expect(titles).not.toContain("Second try");
-    expect(screen.queryByText(/This is a past fight/)).toBeNull();
+    expect(screen.queryByText("Past fight")).toBeNull();
     const joined = fakeSocket("/encounter").emitsOf("encounter:join").map(([payload]) => (payload as { encounterId: number }).encounterId);
     expect(new Set(joined)).toEqual(new Set([bridge.id]));
     // The list is the way to it, by its own run.
@@ -1276,7 +1402,7 @@ test("a past link with an empty run still opens a fight from before runs were re
     encounterId: ambush.id, version: 4, phase: "ended", runId: null, entries: [], nextCursor: null,
   })));
   renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=`);
-  expect(await screen.findByText(/This is a past fight/)).toBeVisible();
+  expect(await screen.findByText("Past fight")).toBeVisible();
   expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${ambush.id}?run=`);
 });
 

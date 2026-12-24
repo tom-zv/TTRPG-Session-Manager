@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { importedAsWords } from "shared/domain/dnd5e/richText.js";
+import { pcIsAcquiredText, pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -28,20 +29,23 @@ import styles from "./FeatureEditor.module.css";
 type Category = PcFeature["category"];
 const CATEGORY_OPTIONS = (Object.keys(FEATURE_CATEGORY_LABELS) as Category[]).map(value => ({ value, label: FEATURE_CATEGORY_LABELS[value] }));
 
-/** The stored paragraph each untouched section came from, so it is saved back exactly as it was. */
-type RulesDraft = { sections: PcCatalogSectionInput[]; stored: Map<PcCatalogSectionInput, string> };
+/** The stored paragraph behind each section as it was opened: a section left or typed back as it was is saved exactly as stored. */
+type RulesDraft = { sections: PcCatalogSectionInput[]; stored: { opened: PcCatalogSectionInput; paragraph: string }[] };
 
-function rulesDraft(paragraphs: string[]): RulesDraft {
-  const stored = new Map(paragraphs.map((text): [PcCatalogSectionInput, string] => {
+/** `acquired` paragraphs show the links their import wrote as words. A paragraph the player wrote shows every tag. */
+function rulesDraft(paragraphs: string[], acquired: string[] = []): RulesDraft {
+  const stored = paragraphs.map(paragraph => {
+    const text = acquired.includes(paragraph) ? importedAsWords(paragraph) : paragraph;
     const runIn = splitRunIn(text);
-    return [runIn ? { title: runIn.title, text: runIn.body } : { text }, text];
-  }));
-  return { sections: [...stored.keys()], stored };
+    return { opened: runIn ? { title: runIn.title, text: runIn.body } : { text }, paragraph };
+  });
+  return { sections: stored.map(({ opened }) => opened), stored };
 }
 
 const rulesParagraphs = ({ sections, stored }: RulesDraft): string[] => sections.flatMap(section => {
-  const original = stored.get(section);
-  if (original !== undefined) return [original];
+  const original = stored.find(({ opened }) => opened === section)
+    ?? stored.find(({ opened }) => opened.title === section.title && opened.text === section.text);
+  if (original) return [original.paragraph];
   const title = section.title?.trim().replace(/\.$/, "");
   const text = section.text.trim();
   return title || text ? [pcSectionText({ title, text })] : [];
@@ -52,7 +56,7 @@ function withRules(feature: PcFeature, paragraphs: string[]): PcFeature {
   const { sourceParagraphs, ...rest } = feature;
   if (feature.source.catalogId === undefined && !isRedactedCatalogFeature(feature)) return { ...rest, paragraphs };
   const acquired = sourceParagraphs ?? feature.paragraphs;
-  return sameJson(paragraphs, acquired) ? { ...rest, paragraphs } : { ...rest, paragraphs, sourceParagraphs: acquired };
+  return pcIsAcquiredText(paragraphs, acquired) ? { ...rest, paragraphs: acquired } : { ...rest, paragraphs, sourceParagraphs: acquired };
 }
 
 type UsesDraft = { poolId?: PcManualPoolId; label?: string; opening?: ResourceConfig; value: ResourceDraft; error?: string };
@@ -92,7 +96,8 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
     timing: (feature.timing ?? "") as PcTiming | "",
   }));
   const [fields, setFields] = useState(opening.fields);
-  const [rules, setRules] = useState(() => rulesDraft(opening.paragraphs));
+  const linked = feature.source.catalogId !== undefined || isRedactedCatalogFeature(feature);
+  const [rules, setRules] = useState(() => rulesDraft(opening.paragraphs, linked ? feature.sourceParagraphs ?? opening.paragraphs : []));
   const [openingUses] = useState((): UsesDraft[] => {
     if (!feature.poolIds?.length) return [{ value: null }];
     return featureManualPools(sheet.build, feature).map(pool => {
@@ -113,7 +118,6 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
 
   const set = (patch: Partial<typeof fields>) => setFields(current => ({ ...current, ...patch }));
   const changed = (key: keyof typeof fields) => fields[key].trim() !== opening.fields[key];
-  const linked = feature.source.catalogId !== undefined || isRedactedCatalogFeature(feature);
   // Without a choice the list follows the character. A choice stays, so the form names the timing a save would replace.
   const [timingChoice, setTimingChoice] = useState<PcTiming | "">();
   const timingNow = feature.timing ?? "";
@@ -232,7 +236,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
             {sourceParagraphs && (
               <div className={styles.discard}>
                 <span className={styles.note}>This character uses custom text.</span>
-                <Button size="sm" variant="ghost" onClick={() => setRules(rulesDraft(sourceParagraphs))}>Restore original text</Button>
+                <Button size="sm" variant="ghost" onClick={() => setRules(rulesDraft(sourceParagraphs, sourceParagraphs))}>Restore original text</Button>
               </div>
             )}
             {rulesChanged && !sameJson(feature.paragraphs, opening.paragraphs) && (

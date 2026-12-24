@@ -530,7 +530,7 @@ describe('keyed feature benefits (15)', () => {
     const one = await classWith(declined, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } });
     const two = (await declined.save(levelTwo(one.one, one.klass, one.feature)).expect(200)).body as PcSheet;
     expect(ranks(two, 'wis')).toEqual(['none']);
-    expect((await declined.stored())?.build.features[0].source.applied).toEqual(['award.class:rune', 'prior.save:wis']);
+    expect((await declined.stored())?.build.features[0].source.applied).toEqual(['award.class:rune', 'prior.save:wis', `declined.${one.feature.id}:save:wis`]);
     await declined.save({ expectedRevision: two.revisions.build, build: { ...two.build, saves: { wis: { rank: 'proficient' } } } }, declined.owner.token).expect(200);
     expect(ranks(await undoTwo(declined, one.catalog), 'wis')).toEqual(['proficient']);
 

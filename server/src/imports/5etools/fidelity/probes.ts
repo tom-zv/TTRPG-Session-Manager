@@ -4,6 +4,7 @@
  * Long values are stored as hashes: a phrase is `<words>.<hash>`, a short value `#<hash>`.
  */
 import { parseInlineTags, parseRichTextBlocks, stripInlineTags, type InlineToken, type RichTextBlock } from "shared/domain/dnd5e/richText.js";
+import { KIND_BY_TAG } from "../convert/pc-catalog-converter.js";
 import { RULE_TAGS } from "../convert/rules-converter.js";
 import { xpForCr } from "shared/domain/encounters/dnd5e/combat/budgetRules.js";
 import { asRecord, records, str, type Json, type Kind } from "./corpus.js";
@@ -113,9 +114,10 @@ function occurrences(subject: View, fragments: string): number {
 const hasPhrase = (text: string, fragment: string) => phrases({ words: words(text), windows: new Map() } as unknown as View, fragment);
 const DEFAULT_SOURCES: Record<string, string> = { item: "dmg", creature: "mm" };
 export const effectiveSource = (tag: string, written: unknown): string => String(written || DEFAULT_SOURCES[tag] || "phb").toLowerCase();
-/** Whether a stored reference is what upstream writes as this tag: a rule is stored with its kind. */
+/** Whether a stored reference is what upstream writes as this tag: a rule and an option are stored with their kind. */
 const writtenAs = (token: InlineToken, tag: string): token is Exclude<InlineToken, { type: "text" }> =>
-  token.type === "rule" ? (RULE_TAGS[tag] ?? (tag === "quickref" ? "term" : undefined)) === token.kind : token.type === tag;
+  token.type === "rule" ? (RULE_TAGS[tag] ?? (tag === "quickref" ? "term" : undefined)) === token.kind
+    : token.type === "option" ? KIND_BY_TAG.get(tag) === token.kind : token.type === tag;
 const textBlocks = (subject: View): RichTextBlock[] => subject.parsed ??= subject.blocks.flatMap(block => block.split("\n\n").flatMap(parseRichTextBlocks));
 const tables = (subject: View) => textBlocks(subject).flatMap(block => block.type === "table" ? [block] : []);
 const cells = (row: readonly string[]) => hash(row.map(norm).join("|"));

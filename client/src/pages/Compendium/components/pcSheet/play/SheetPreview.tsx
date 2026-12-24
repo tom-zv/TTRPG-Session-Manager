@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
+import { nestedOverlay } from "src/components/Popover/Popover.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { ReferencePreview, useClosePreview } from "../../RichText/ReferencePreview.js";
@@ -134,14 +135,17 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
     if (mode !== "closed") place();
   }, [mode, place]);
 
-  useOutsidePress([panelRef, triggerRef], close, mode !== "closed");
+  // A preview opened from inside the panel takes a press in it and Escape first, as it does over a popover.
+  useOutsidePress([panelRef, triggerRef], target => {
+    if (!nestedOverlay(panelRef.current)?.contains(target)) close();
+  }, mode !== "closed");
 
   useEffect(() => {
     if (mode === "closed") return;
     window.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || nestedOverlay(panelRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       closeAndReturn();

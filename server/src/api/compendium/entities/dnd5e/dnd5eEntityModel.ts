@@ -14,7 +14,6 @@ import {
 } from "./types.js";
 import { RowDataPacket, PoolConnection, ExecuteValues, ResultSetHeader } from "mysql2/promise";
 import {
-  DnD5eEntityState,
   isSpellcastingDisplay,
   isSpellFrequency,
   type SpellEntry,
@@ -692,28 +691,6 @@ function prepareEntityFields(
   return { fields, values };
 }
 
-async function createDefaultEntityState(
-  templateId: number,
-  instanceId: number
-): Promise<DnD5eEntityState> {
-  const entity = await getEntityById(templateId);
-  return {
-    instanceId,
-    inGrave: false,
-    hidden: false,
-    templateId,
-    initiative: 0,
-    maxHp: entity.hp,
-    currentHp: entity.hp,
-    tempHp: 0,
-    isConcentrating: false,
-    deathSaveSuccesses: 0,
-    deathSaveFailures: 0,
-    reactionUsed: false,
-    conditions: null,
-  };
-}
-
 export default {
   saveCarriedHp,
   getCombatProfiles,
@@ -736,7 +713,6 @@ export default {
   setDerivedFrom,
   softDeleteEntity,
   insertEntity,
-  createDefaultEntityState,
 };
 
 /** The template facts the encounter engine needs; the full template stays out of encounter state. */

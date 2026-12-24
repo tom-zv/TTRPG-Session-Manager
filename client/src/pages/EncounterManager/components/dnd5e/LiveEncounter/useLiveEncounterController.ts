@@ -79,7 +79,7 @@ export type LiveEncounterProps = {
    * On the current board a player acts by the table policy (`mayAdjustHp`, `mayRunEntity`); a
    * `history` board is read-only.
    */
-  playerBoard?: { details: DnD5eEncounterDetails; history?: boolean; runId?: string | null };
+  playerBoard?: { details: DnD5eEncounterDetails; history?: boolean; runId?: string | null; endedAt?: string | null };
 };
 
 // Player copies already carry their public ordinals from encounter composition.
@@ -1044,7 +1044,7 @@ export function useLiveEncounterController({
 
   return {
     system, campaignId, encounterId, isGm, onExit, currentUser,
-    encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
+    encounter, actions, phase, isPlayerBoard, isHistory, pastEndedAt: playerBoard?.endedAt, isRunning, encounterEnded,
     /** The board is the last complete one while details of a newer one are missing. `BoardHoldProvider` tells the rest. */
     hold,
     /** Reads the missing details again, whether or not an old board is still shown. */

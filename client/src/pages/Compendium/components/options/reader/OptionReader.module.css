@@ -1,0 +1,258 @@
+/* An option's Compendium page, in the order its book prints it. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+  color: var(--text-primary);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  margin: 0;
+  font-size: var(--fs-2xl);
+  line-height: var(--lh-tight);
+}
+
+.meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0;
+}
+
+.fact dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.fact dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}
+
+/* Sizes are stored in lower case. */
+.value::first-letter {
+  text-transform: uppercase;
+}
+
+/* Prose keeps a readable measure; its tables scroll in their own box. */
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  max-width: 70ch;
+}
+
+/* A dialog greys its paragraphs. */
+.text p {
+  color: var(--text-primary);
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+}
+
+.mark {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-regular);
+}
+
+/* A label with its words beside it, and above them where the page is narrow. */
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0 var(--spacing-md);
+  padding-block: var(--spacing-xs);
+}
+
+.row + .row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.row dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.row dd {
+  max-width: 70ch;
+  margin: 0;
+  min-width: 0;
+}
+
+.line {
+  display: block;
+}
+
+.list,
+.names,
+.spells {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list {
+  display: grid;
+  gap: 2px;
+}
+
+.names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: 2px var(--spacing-md);
+}
+
+.spells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--spacing-md);
+}
+
+.toggle {
+  flex: 1;
+  justify-content: space-between;
+  min-height: var(--control-h);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--bg-hover);
+}
+
+.toggle svg {
+  transition: transform var(--transition-fast);
+}
+
+.toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+/* The level table scrolls both ways inside this box, so its header can stay in view. */
+.tableScroll {
+  max-height: min(75dvh, 46rem);
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.tableScroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* Separate borders: collapsed ones do not move with a sticky cell. */
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+
+.table th,
+.table td {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: center;
+  vertical-align: top;
+}
+
+.table td {
+  white-space: nowrap;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-weight: var(--fw-semibold);
+  vertical-align: bottom;
+}
+
+.table tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--bg-tertiary);
+}
+
+.table thead tr > :first-child {
+  z-index: 2;
+}
+
+.table abbr {
+  text-decoration: none;
+}
+
+.table .features {
+  min-width: 11rem;
+  text-align: start;
+  white-space: normal;
+}
+
+@container detail-pane (max-width: 30rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .list,
+  .names,
+  .spells {
+    gap: var(--spacing-sm) var(--spacing-md);
+  }
+
+  .toggle {
+    min-height: var(--control-h-lg);
+  }
+}

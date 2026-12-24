@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { PcCatalogCreateInput, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcFeatureId, PcOriginRef, PcSheet, PcSpellId } from 'shared/DTO/pcSheets/types.js';
+import { pcSiblingNamedSpells } from 'shared/domain/encounters/dnd5e/pcAcquire/casting.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { classRules, ID, setup } from '../../support/pcAcquireSetup.js';
@@ -484,15 +485,174 @@ describe('a save of an option with a fixed spell the campaign cannot use', () =>
     expect(own).toEqual(keys(await made.detail(target.id), build));
   });
 
-  test('a grant that gives a different spell when its own is known keeps that spell named; its other hidden spells go', async () => {
-    const made = await table();
-    const target = await made.option('feat', { metadata: {
-      groups: [{ id: 'spell-package', label: 'Package', alternatives: [{ id: 'named', label: 'Named' }, { id: 'other', label: 'Another' }] }],
-      spellGroups: [{ id: 'named', label: 'Named', ability: 'int', branch: { groupId: 'spell-package', alternativeId: 'named' } },
-        { id: 'other', label: 'Another', ability: 'int', branch: { groupId: 'spell-package', alternativeId: 'other' } }],
-      spellSuggestions: [{ name: HIDDEN, source: 'ironvale', mode: 'known', spellGrant: { groupId: 'named' } }, ...lines(['Lost Rune'], [VISIBLE])],
-    }, choices: [{ kind: 'spell', key: 'another', label: 'Another spell', count: 1, mode: 'known', filter: { levels: [1] },
-      branch: { groupId: 'spell-package', alternativeId: 'other' }, spellGrant: { groupId: 'other' } }] });
-    expect(target.metadata.spellSuggestions?.map(spell => spell.name)).toEqual([HIDDEN, VISIBLE]);
+  describe('a grant that gives a different spell when its own is known', () => {
+    const NEUTRAL = 'The spell this option names';
+    const KEY = 'branch.granted-rune';
+    const ASKED = 'other-known';
+    /** The shape of Illusionist and Light Bringer: the package that names the spell is labelled with it. */
+    const pair = {
+      metadata: {
+        groups: [{ id: 'granted-rune', label: `${HIDDEN}, or another rune if you know it`, alternatives: [{ id: 'named', label: HIDDEN }, { id: 'other', label: 'A different rune' }] }],
+        spellGroups: [{ id: 'named', label: HIDDEN, branch: { groupId: 'granted-rune', alternativeId: 'named' } },
+          { id: 'other', label: 'A different rune', branch: { groupId: 'granted-rune', alternativeId: 'other' } }],
+        spellSuggestions: [{ name: HIDDEN.toLowerCase(), source: 'ironvale', group: HIDDEN, mode: 'known' as const, spellGrant: { groupId: 'named' } }, ...lines(['Lost Rune'], [VISIBLE])],
+      },
+      choices: [{ kind: 'spell' as const, key: ASKED, label: `Choose a rune other than ${HIDDEN}`, count: 1, mode: 'known' as const, filter: { levels: [1] },
+        branch: { groupId: 'granted-rune', alternativeId: 'other' }, spellGrant: { groupId: 'other' } }],
+    };
+    const branch = (id: string): PcFeatureChoice => ({ key: KEY, selections: [{ key: id, label: id }] });
+    const pick = (spellId: number): PcFeatureChoice => ({ key: ASKED, selections: [{ key: 'pick', label: 'A rune', spellId }] });
+    type Taken = { target: PcCatalogOptionDetail; ref: PcOriginRef; answers: (sheet: PcSheet) => PcFeatureChoice[]; send: (selections: PcFeatureChoice[], token?: string) => Promise<Awaited<ReturnType<Table['save']>>> };
+
+    /** Takes the option, or answers it again once held, as the client sends it. */
+    const TAKEN: Record<string, (made: Table) => Promise<Taken>> = {
+      feat: async made => {
+        const target = await made.option('feat', pair);
+        const answers = (sheet: PcSheet) => sheet.build.features.find(feature => feature.id === FEAT)?.choices ?? [];
+        const send = async (selections: PcFeatureChoice[], token = made.owner.token) => {
+          const { build, revisions } = await made.read(token);
+          const feature = { id: FEAT, category: 'feat' as const, source: { name: target.name, catalogId: target.id }, name: target.name, choices: selections, paragraphs: [] };
+          const held = build.features.some(entry => entry.id === FEAT);
+          const next: PcBuild = { ...build, features: held ? build.features.map(entry => entry.id === FEAT ? { ...entry, choices: selections } : entry) : [feature] };
+          return made.save({ build: next, expectedRevision: revisions.build, acquire: [{ ...made.asks(target, next, 1, selections), featureId: FEAT,
+            keys: resolveAcquirePlan(target, { build: next, characterLevel: 1, featureId: FEAT, selections }).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) }] }, token);
+        };
+        return { target, ref: `feature:${FEAT}`, answers, send };
+      },
+      subclass: async made => {
+        const parent = await made.option('class', { metadata: classRules });
+        const target = await made.option('subclass', { parentId: parent.id, ...pair });
+        await made.save(made.levelTo(await made.read(), parent, 1)).expect(200);
+        const answers = (sheet: PcSheet) => sheet.build.classes[0].subclass?.choices ?? [];
+        const send = async (selections: PcFeatureChoice[], token = made.owner.token) => {
+          const { build, revisions } = await made.read(token);
+          const [entry] = build.classes;
+          const next: PcBuild = { ...build, classes: [{ ...entry, subclass: entry.subclass ?? pcBuildOrigin(target) }] };
+          return made.save({ build: next, expectedRevision: revisions.build, acquire: [{ ...made.asks(target, next, 1, selections) }] }, token);
+        };
+        return { target, ref: `subclass:${ID}`, answers, send };
+      },
+    };
+    const quietly = (value: unknown) => expect(JSON.stringify(value).toLowerCase()).not.toContain(HIDDEN.toLowerCase());
+
+    test('a player\'s record names it nowhere while hidden and keeps both packages; the GM\'s is complete', async () => {
+      const made = await table();
+      const target = await made.option('feat', pair);
+      quietly(target);
+      const { metadata, choices } = target;
+      expect(metadata.groups).toEqual([{ id: 'granted-rune', label: `${NEUTRAL}, or another rune if you know it`,
+        alternatives: [{ id: 'named', label: NEUTRAL }, { id: 'other', label: 'A different rune' }] }]);
+      expect(metadata.spellGroups?.map(({ id, label }) => [id, label])).toEqual([['named', NEUTRAL], ['other', 'A different rune']]);
+      expect(metadata.spellSuggestions?.map(spell => spell.name)).toEqual([VISIBLE]);
+      expect(choices.map(({ key, label }) => [key, label])).toEqual([[ASKED, 'Choose a rune other than the spell this option names']]);
+      const full = await made.detail(target.id);
+      expect([full.metadata.groups, full.metadata.spellGroups, full.choices]).toEqual([pair.metadata.groups, pair.metadata.spellGroups, pair.choices]);
+      expect(full.metadata.spellSuggestions).toEqual(pair.metadata.spellSuggestions);
+      // Shown, a player reads what the GM does. What the record says of the pair is the same either way.
+      await made.shown(true);
+      const shown = await made.detail(target.id, made.owner.token);
+      expect([shown.metadata.groups, shown.choices]).toEqual([pair.metadata.groups, pair.choices]);
+      expect(Object.keys(shown).sort()).toEqual(Object.keys(target).sort());
+      expect(shown.spellPairs).toEqual(target.spellPairs);
+    });
+
+    test('a neutral label stays, and the option\'s printed prose too', async () => {
+      const made = await table();
+      const label = 'Spell package 1';
+      const target = await made.option('feat', { ...pair, description: `You learn ${HIDDEN}.`, metadata: { ...pair.metadata,
+        groups: [{ id: 'granted-rune', label: 'Spell package', alternatives: [{ id: 'named', label }, { id: 'other', label: 'Spell package 2' }] }],
+        spellGroups: pair.metadata.spellGroups.map(group => group.id === 'named' ? { ...group, label } : group) } });
+      expect(target.metadata.groups).toEqual([{ id: 'granted-rune', label: 'Spell package', alternatives: [{ id: 'named', label }, { id: 'other', label: 'Spell package 2' }] }]);
+      expect(target.sections[0].text).toBe(`You learn ${HIDDEN}.`);
+      quietly({ ...target, sections: [] });
+    });
+
+    test.each(Object.keys(TAKEN).flatMap(way => (['player', 'GM'] as const).map(by => [way, by] as const)))(
+      'a %s taken by the %s on the named package: nothing says the name until shown, then Update brings the spell and the label', async (way, by) => {
+        const made = await table('hidden', by);
+        const token = by === 'GM' ? made.gm.token : made.owner.token;
+        const { target, ref, answers, send } = await TAKEN[way](made);
+        const saved = (await send([branch('named')], token)).body as PcSheet;
+        quietly(saved);
+        expect(answers(saved)).toEqual([{ key: KEY, selections: [{ key: 'named', label: NEUTRAL }] }]);
+        await made.quiet();
+        expect([made.names(saved), await made.openRows(target, ref), await made.states()]).toEqual([[VISIBLE], [], [[], []]]);
+        await made.shown(true);
+        expect(await made.states()).toEqual([[ref], [ref]]);
+        const updated = await made.update(ref, await made.openRows(target, ref), token);
+        expect(made.names(updated)).toEqual([HIDDEN, VISIBLE]);
+        expect([answers(updated)[0].selections[0].label, await made.states()]).toEqual([HIDDEN, [[], []]]);
+      });
+
+    test('the player can switch to a different spell, and Update offers nothing then', async () => {
+      const made = await table();
+      const { answers, send } = await TAKEN.feat(made);
+      const lone = await made.createSpell('Lone Rune');
+      expect((await send([branch('named')])).status).toBe(200);
+      const switched = await send([branch('other'), pick(lone)]);
+      expect([switched.status, made.names(switched.body as PcSheet)]).toEqual([200, ['Lone Rune', VISIBLE]]);
+      quietly(switched.body);
+      expect(answers(switched.body as PcSheet).map(answer => answer.selections[0].label)).toEqual(['A different rune', 'Lone Rune']);
+      await made.shown(true);
+      expect(await made.states()).toEqual([[], []]);
+    });
+
+    test.each(['player', 'GM'] as const)('the hidden spell sent by the %s as the different one is refused as any other hidden spell', async by => {
+      const made = await table();
+      const token = by === 'GM' ? made.gm.token : made.owner.token;
+      const { send } = await TAKEN.feat(made);
+      const hidden = ((await asToken(made.http.get(`/api/dnd5e/spells?campaignId=${made.campaign.id}`), made.gm.token).expect(200)).body.spells as { id: number; name: string }[])
+        .find(spell => spell.name === HIDDEN)!;
+      const secret = await made.createSpell('Other Secret', true);
+      const [named, any] = [await send([branch('other'), pick(hidden.id)], token), await send([branch('other'), pick(secret)], token)];
+      expect([named.status, any.status]).toEqual([400, 400]);
+      expect(named.body).toEqual(any.body);
+      quietly(named.body);
+    });
+
+    // To refuse a spell the player can see would say that it is the one named.
+    test('a printing the player can see of the hidden spell is taken as any other, and refused by name once the named one is shown', async () => {
+      const made = await table();
+      const { send } = await TAKEN.feat(made);
+      const reprint = await made.createSpell(HIDDEN, false, 1, false, 'REPRINT');
+      await made.shown(true);
+      const refused = await send([branch('other'), pick(reprint)]);
+      expect([refused.status, JSON.stringify(refused.body)]).toEqual([400, expect.stringContaining(`grants ${HIDDEN} in its other package`)]);
+      await made.shown(false);
+      const taken = await send([branch('other'), pick(reprint)]);
+      expect([taken.status, made.names(taken.body as PcSheet)]).toEqual([200, [HIDDEN, VISIBLE]]);
+    });
+
+    test('an answer Update drops while hidden does not name it', async () => {
+      const made = await table();
+      const { target, ref, send } = await TAKEN.feat(made);
+      const lone = await made.createSpell('Lone Rune');
+      expect((await send([branch('other'), pick(lone)])).status).toBe(200);
+      await made.edit(target.id, { choices: [{ ...pair.choices[0], filter: { levels: [2] } }] });
+      const updated = await made.update(ref, []);
+      expect(updated.refreshIssues?.map(issue => issue.message)).toEqual([expect.stringMatching(/^Choose a rune other than the spell this option names no longer fits/)]);
+      quietly(updated);
+    });
+
+    test('a name the sheet held before the spell was hidden stays', async () => {
+      const made = await table('hidden', 'GM');
+      const { answers, send } = await TAKEN.feat(made);
+      await made.shown(true);
+      expect((await send([branch('named')])).status).toBe(200);
+      await made.shown(false);
+      const sheet = await made.read(made.owner.token);
+      const saved = (await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, story: { ...sheet.build.story, notes: 'Later' } } }, made.owner.token).expect(200)).body as PcSheet;
+      expect([made.names(saved), answers(saved)[0].selections[0].label]).toEqual([[HIDDEN, VISIBLE], HIDDEN]);
+    });
+
+    test('two packages that only look like such a pair without their hidden spells are none', async () => {
+      const made = await table();
+      const { metadata, choices } = pair;
+      const target = await made.option('feat', { metadata: { ...metadata,
+        spellSuggestions: [{ ...metadata.spellSuggestions[0], name: VISIBLE }, { ...metadata.spellSuggestions[0], spellGrant: { groupId: 'other' } }] }, choices });
+      expect(target.metadata.spellSuggestions?.map(spell => spell.name)).toEqual([VISIBLE]);
+      expect(target.spellPairs).toEqual([]);
+      expect(pcSiblingNamedSpells(target, target.choices[0]).size).toBe(0);
+    });
   });
 });

@@ -16,6 +16,7 @@ export interface CampaignSelection {
   /** A GM's list also has the archived campaigns, which Compendium campaign lists still name. */
   allCampaigns: CampaignDTO[] | undefined;
   isLoading: boolean;
+  /** Why there is no list. A later read that failed keeps the list it had. */
   error: Error | null;
   /** The resolved campaign, or null while loading and when the account must choose or has none. */
   selected: CampaignDTO | null;
@@ -31,7 +32,8 @@ const CampaignSelectionContext = createContext<CampaignSelection | undefined>(un
 export const CampaignSelectionProvider: React.FC<{ userId: number; children: React.ReactNode }> = ({ userId, children }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { data: allCampaigns, isLoading, error } = useCampaigns();
+  const { data: allCampaigns, isLoading, error: readError } = useCampaigns();
+  const error = allCampaigns ? null : readError;
   // An archived campaign cannot be selected, so a stored or linked choice of it falls back like a
   // campaign the account cannot open.
   const campaigns = useMemo(() => allCampaigns?.filter((campaign) => !campaign.archived), [allCampaigns]);
@@ -49,10 +51,10 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     ? resolveCampaignSelection(campaigns.map((campaign) => campaign.id), urlId, storedId)
     : null;
 
-  // A campaign opened by a valid link becomes the account's last choice. Every choice is
-  // remembered for this account in this browser.
-  const urlChoice = resolution?.source === "url" ? resolution.selectedId : null;
-  if (urlChoice !== null && urlChoice !== storedId) setStoredId(urlChoice);
+  // A campaign opened by a valid link becomes the account's last choice, and so does the only one it can open: a
+  // second campaign must not take away the one in use. Every choice is remembered for this account in this browser.
+  const settled = resolution?.selectedId ?? null;
+  if (settled !== null && settled !== storedId) setStoredId(settled);
   useEffect(() => {
     if (storedId !== null) writeLastCampaign(userId, storedId);
   }, [storedId, userId]);

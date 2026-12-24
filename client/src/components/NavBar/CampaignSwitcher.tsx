@@ -3,7 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { BiChevronDown } from 'react-icons/bi';
 import { FiCheck, FiPlus, FiSettings } from 'react-icons/fi';
 import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
-import { useJoinableCampaigns, useJoinCampaign } from 'src/api/query/useCampaignQueries.js';
+import { CAMPAIGN_KEYS } from 'src/api/query/keys.js';
+import { useJoinableCampaigns, useJoinCampaign, useReadWhileShown } from 'src/api/query/useCampaignQueries.js';
+import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { useCampaignSelection } from 'src/app/contexts/CampaignSelectionContext.js';
 import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import styles from './CampaignSwitcher.module.css';
@@ -23,6 +25,9 @@ const CampaignSwitcher = ({ isGm }: { isGm: boolean }) => {
   const menuId = useId();
   const joinable = useJoinableCampaigns(open && !isGm);
   const join = useJoinCampaign();
+  const userId = useAuth().currentUser?.id ?? 0;
+  // The GM may have added this player to a campaign since the last read.
+  useReadWhileShown(open && !isGm, [CAMPAIGN_KEYS.list(userId)]);
 
   const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
 

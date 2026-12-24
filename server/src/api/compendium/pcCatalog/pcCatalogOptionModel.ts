@@ -356,14 +356,18 @@ export async function insertPcCatalogOption(
   return insertId;
 }
 
-/** Replaces the rules, text and links, and bumps the revision. `edited` marks an imported row as edited, or clears the mark. */
+/**
+ * Replaces the rules, text and links, and bumps the revision unless `revised` is false, for a change no reader
+ * of the words sees. `edited` marks an imported row as edited, or clears the mark.
+ */
 export async function updatePcCatalogOption(
-  connection: PoolConnection, id: number, option: PcCatalogStoredOption, { edited }: { edited: boolean },
+  connection: PoolConnection, id: number, option: PcCatalogStoredOption,
+  { edited, revised = true }: { edited: boolean; revised?: boolean },
 ): Promise<void> {
   await connection.execute(
     `UPDATE dnd5e.pc_catalog_options SET ${LIVE_COLUMNS.map(column => `${column} = ?`).join(", ")},
-       locally_edited = (import_key IS NOT NULL AND ?), revision = revision + 1 WHERE id = ?`,
-    [...liveValues(option), edited ? 1 : 0, id],
+       locally_edited = (import_key IS NOT NULL AND ?), revision = revision + ? WHERE id = ?`,
+    [...liveValues(option), edited ? 1 : 0, revised ? 1 : 0, id],
   );
   await connection.execute("DELETE FROM dnd5e.pc_catalog_relations WHERE option_id = ?", [id]);
   await insertLinks(connection, id, option.links);

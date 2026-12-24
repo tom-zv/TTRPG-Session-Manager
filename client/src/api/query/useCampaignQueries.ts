@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useEffectEvent } from "react";
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import type { CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import {
@@ -29,6 +30,28 @@ import { CAMPAIGN_KEYS } from "./keys.js";
 export async function readAgain(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
   await queryClient.cancelQueries(filters);
   await queryClient.invalidateQueries(filters);
+}
+
+/** How often a screen reads again while somebody waits on it for another person: a player to register, the GM to add one. */
+export const WAITING_READ_MS = 10_000;
+
+/**
+ * Reads the keys (each with everything under it) again whenever a part of the shell is shown. Pages stay mounted while
+ * hidden, so nothing else asks about what others changed meanwhile. With `everyMs`, also at that interval while it is shown.
+ */
+export function useReadWhileShown(shown: boolean, queryKeys: readonly QueryKey[], everyMs?: number): void {
+  const queryClient = useQueryClient();
+  const read = useEffectEvent(() => {
+    // A read already under way, such as the first one on mount, answers this too.
+    for (const queryKey of queryKeys) void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
+  });
+  useEffect(() => {
+    if (!shown) return;
+    read();
+    if (everyMs === undefined) return;
+    const timer = window.setInterval(() => read(), everyMs);
+    return () => window.clearInterval(timer);
+  }, [shown, everyMs]);
 }
 
 /** The last read succeeded and nothing newer is due, under way or waiting for the network. */

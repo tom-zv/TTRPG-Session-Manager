@@ -118,23 +118,40 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
 
+type SpellPairOption = Pick<PcCatalogOptionDetail, "metadata" | "choices" | "spellPairs">;
+
+/** What a package that names a spell is called where the spell's name is not said. */
+export const PC_NAMED_SPELL_LABEL = "The spell this option names";
+
 /**
- * The spells a package's spell choice never takes, by lower-case name (Q72). In a group of exactly two packages, where
- * the choice's package names no spell and the other names its spells and asks for none, the choice is that grant's
- * "if you already know it, a different spell" (Cold Caster's Ray of Frost, Light Bringer's Light): the named spell,
- * in any printing, is not offered there. Any other shape excludes nothing.
+ * The pairs of packages of a grant that reads "if you already know it, a different spell" (Q72): in a group of exactly two,
+ * one names its spells and asks for none (`named`), the other names none and asks (`other`: Cold Caster, Light Bringer).
+ * `names`: the named spells, by lower-case name. A player's record can lack a name, so it brings its pairs along (`spellPairs`).
  */
-export function pcSiblingNamedSpells(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, choice: PcCatalogChoice): ReadonlySet<string> {
+export function pcSpellPairs(option: SpellPairOption): { groupId: string; named: string; other: string; names: ReadonlySet<string> }[] {
+  const { groups = [], spellGroups = [], spellSuggestions = [] } = option.metadata;
+  const names = (groupId: string, alternativeId: string) => {
+    const packages = new Set(spellGroups.filter(({ branch }) => branch?.groupId === groupId && branch.alternativeId === alternativeId).map(entry => entry.id));
+    return new Set(spellSuggestions.filter(spell => spell.mode !== "expanded" && spell.spellGrant && packages.has(spell.spellGrant.groupId))
+      .map(spell => spell.name.toLowerCase()));
+  };
+  if (option.spellPairs) return option.spellPairs.map(pair => ({ ...pair, names: names(pair.groupId, pair.named) }));
+  const asks = (groupId: string, alternativeId: string) => option.choices.some(({ kind, branch }) =>
+    kind === "spell" && branch?.groupId === groupId && branch.alternativeId === alternativeId);
+  return groups.flatMap(({ id: groupId, alternatives }) => {
+    if (alternatives.length !== 2) return [];
+    const other = alternatives.find(entry => asks(groupId, entry.id));
+    const named = alternatives.find(entry => entry !== other)!;
+    if (!other || asks(groupId, named.id) || names(groupId, other.id).size > 0) return [];
+    const own = names(groupId, named.id);
+    return own.size > 0 ? [{ groupId, named: named.id, other: other.id, names: own }] : [];
+  });
+}
+
+/** The spells a package's spell choice never takes, by lower-case name: in any printing, those its pair's other package names. */
+export function pcSiblingNamedSpells(option: SpellPairOption, choice: PcCatalogChoice): ReadonlySet<string> {
   const branch = choice.kind === "spell" ? choice.branch : undefined;
-  const group = branch && option.metadata.groups?.find(entry => entry.id === branch.groupId);
-  if (!branch || group?.alternatives.length !== 2) return new Set();
-  const packages = (own: boolean) => new Set((option.metadata.spellGroups ?? [])
-    .filter(entry => entry.branch?.groupId === branch.groupId && (entry.branch.alternativeId === branch.alternativeId) === own).map(entry => entry.id));
-  const named = (ids: Set<string>) => (option.metadata.spellSuggestions ?? [])
-    .filter(spell => spell.mode !== "expanded" && spell.spellGrant && ids.has(spell.spellGrant.groupId));
-  const asks = option.choices.some(entry => entry.kind === "spell" && entry.branch?.groupId === branch.groupId && entry.branch.alternativeId !== branch.alternativeId);
-  if (asks || named(packages(true)).length > 0) return new Set();
-  return new Set(named(packages(false)).map(spell => spell.name.toLowerCase()));
+  return pcSpellPairs(option).find(pair => pair.groupId === branch?.groupId && pair.other === branch.alternativeId)?.names ?? new Set();
 }
 
 /**
@@ -151,38 +168,31 @@ export function pcSameListPicks(option: Pick<PcCatalogOptionDetail, "choices">, 
   return new Set(answers.flatMap(answer => answer.key !== key && listOf(answer.key) === list ? answer.selections.flatMap(pick => pick.spellId ?? []) : []));
 }
 
-/**
- * The two packages of a grant that reads "if you already know it, a different spell" (`pcSiblingNamedSpells`): the one
- * that names the spell and the one that asks for another. Undefined for any other shape.
- */
-export function pcSubstitutePackages(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">) {
-  for (const choice of option.choices) {
-    const names = pcSiblingNamedSpells(option, choice);
-    if (names.size === 0) continue;
-    const { groupId, alternativeId } = choice.branch!;
-    const named = option.metadata.groups!.find(group => group.id === groupId)!.alternatives.find(entry => entry.id !== alternativeId)!;
-    return { groupId, named: named.id, other: alternativeId, names };
-  }
-  return undefined;
-}
+/** The option's pair of packages (`pcSpellPairs`). Undefined for any other shape. */
+export const pcSubstitutePackages = (option: SpellPairOption) => pcSpellPairs(option).at(0);
 
 /**
  * The mark's package. A school's named cantrip is marked with none, as one granted before the grant had packages was:
  * which package is answered later never removes it (`pcReplacedCopy`).
  */
-export function pcGivenBranch(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, owner: PcOriginRef, branch: PcCatalogBranch | undefined) {
+export function pcGivenBranch(option: SpellPairOption, owner: PcOriginRef, branch: PcCatalogBranch | undefined) {
   if (!branch || !owner.startsWith("subclass:")) return branch;
   const packages = pcSubstitutePackages(option);
   return packages?.groupId === branch.groupId && packages.named === branch.alternativeId ? undefined : branch;
 }
 
 /** The local copies of the named cantrip a school gave: marked by no choice or package, and no level or award's pick. */
-export function pcGivenCopy(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, build: PcBuild, owner: PcOriginRef | undefined): PcSpellId[] {
+export function pcGivenCopy(option: SpellPairOption, build: PcBuild, owner: PcOriginRef | undefined): PcSpellId[] {
   const packages = owner?.startsWith("subclass:") ? pcSubstitutePackages(option) : undefined;
   if (!packages) return [];
+  // A player's record can lack the name: the copy is then the school's one grant it does not list, of a level the other package asks.
+  const asked = option.choices.flatMap(choice => choice.kind === "spell" && choice.branch?.groupId === packages.groupId ? choice.filter.levels ?? [] : []);
+  const listed = new Set((option.metadata.spellSuggestions ?? []).map(({ name }) => name.toLowerCase()));
+  const names = ({ name, level }: PcSpell) => packages.names.size > 0 ? packages.names.has(name.toLowerCase())
+    : !listed.has(name.toLowerCase()) && (asked.length === 0 || asked.includes(level));
   const ids = new Set(pcSpellMarks(pcOriginAt(build, owner!))
     .filter(mark => !mark.choice && !mark.branch && !["level", "fixed", "book"].includes(mark.line)).map(mark => mark.id));
-  return build.spellSources.flatMap(source => source.spells.flatMap(spell => ids.has(spell.id) && packages.names.has(spell.name.toLowerCase()) ? [spell.id] : []));
+  return build.spellSources.flatMap(source => source.spells.flatMap(spell => ids.has(spell.id) && names(spell) ? [spell.id] : []));
 }
 
 /** That copy once a pick of the substitute is held: besides the school going, the only thing that removes it. */
@@ -206,7 +216,7 @@ export function pcReplacedCopy(option: PcCatalogOptionDetail, build: PcBuild, ow
  * the same save takes that the build does not hold yet.
  */
 export function pcDefaultPackage(
-  option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, build: PcBuild, owner: PcOriginRef | undefined, also: readonly string[] = [],
+  option: SpellPairOption, build: PcBuild, owner: PcOriginRef | undefined, also: readonly string[] = [],
 ): { key: string; groupId: string; alternativeId: string; substitute: boolean } | undefined {
   const packages = pcSubstitutePackages(option);
   if (!packages) return undefined;

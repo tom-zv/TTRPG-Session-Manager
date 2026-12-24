@@ -6,7 +6,7 @@ import type {
 const METADATA_KEYS = [
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
   "subclassEntryLevel", "sizes", "speeds", "speedBranches", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
-  "spellcasting", "spellChanges", "repeatable", "resources", "poolRules", "primaryAbilities", "groups", "replacesParentGrants", "replacesClassFeatures", "defenses", "senseEffects",
+  "spellcasting", "spellChanges", "repeatable", "resources", "tableColumns", "poolRules", "primaryAbilities", "groups", "replacesParentGrants", "replacesClassFeatures", "defenses", "senseEffects",
   "walkingSpeeds", "speedRestrictions", "speedBonus", "saveSwaps", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "toolExpertise", "rollBonuses", "attunementLimit", "arcaneRecovery",
   "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "featureValues", "attacksByLevel", "attackBonus", "featSpellSlot", "spellUse", "itemPick", "pactWeaponAttacks", "slotConversion", "owes", "grantedPackages",
   "multiclassRequirements", "requiredSpecies",

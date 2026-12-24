@@ -1,11 +1,11 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcOriginRef, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { outsideFeatureId, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { pcBuildOrigin, pcOriginAt } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { dnd5ePool } from 'src/db.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
@@ -16,6 +16,7 @@ import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 // A class feature picked inside another class feature (Divine Order's Protector) is a feature of its own: saved once with
 // its text and training, and gone with its pick, its parent or its level.
 
+const CLASS = `class:${ID}` as const;
 const pick = (option: PcCatalogOptionDetail): PcFeatureChoice => ({ key: 'role', selections: [{ key: 'pick-1', label: option.name, catalogId: option.id }] });
 const named = (build: PcBuild, name: string) => build.features.filter(feature => feature.name === name);
 const withAnswer = (build: PcBuild, id: PcFeature['id'], choices: PcFeatureChoice[]): PcBuild =>
@@ -402,6 +403,155 @@ test.each([
 
   await save({ expectedRevision: switched.revisions.build, build: { ...switched.build, features: switched.build.features.filter(feature => feature.id !== parent.id) } }).expect(200);
   expect((await read()).build.training).toMatchObject({ weapons: shared ? ['Martial'] : [], armor: [] });
+});
+
+// ─── An Update that adds a feature with features of its own ───────────────────
+
+type UpdateDraft = {
+  previewAcquire: (base: object, items: object[], answers: object, catalog: { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> }) =>
+  { loading: boolean; needed: number[]; requests: PcAcquireRequest[]; nodes: { depth: number; lines: { state: string; line: { label: string } }[] }[] };
+  updateAdditions: (ref: PcOriginRef, option: PcCatalogOptionDetail, build: PcBuild, keys: readonly string[]) => { items: object[]; answers: object };
+  updateCommandLines: (option: PcCatalogOptionDetail, keys: readonly string[], requests: readonly PcAcquireRequest[]) => object;
+};
+
+/** A Runeguard 2 with the counter Outer Runes, whose class grants Outer Rune only since: Outer grants Inner, which has a counter and a spell and grants Deep, which trains. */
+async function runes() {
+  const made = await setup();
+  const { create, detail, edit, read, save, levelTo, command } = made;
+  const { option } = await made.runeguard();
+  const { metadata } = (await detail(option.id)).authoring!;
+  await edit(option.id, { metadata: { ...metadata, resources: [...metadata.resources ?? [], { key: 'outer', label: 'Outer Runes', capacity: { kind: 'fixed', amount: 2 }, recovery: [{ on: 'long', kind: 'all' }] }] } });
+  await made.createSpell('Rune Light');
+  const link = (optionId: number) => [{ relation: 'feature' as const, optionId }];
+  const deep = await create({ kind: 'classFeature', name: 'Deep Rune', description: 'Deep.', level: 1, metadata: { proficiencies: [{ kind: 'armor', value: 'heavy', label: 'Heavy' }] } });
+  const inner = await create({ kind: 'classFeature', name: 'Inner Rune', description: 'Inner.', level: 1, references: link(deep.id), metadata: {
+    resources: [{ key: 'inner', label: 'Inner Charges', capacity: { kind: 'formula', by: 'classLevel', factor: 1 }, recovery: [{ on: 'long', kind: 'all' }] }],
+    spellSuggestions: [{ name: 'Rune Light', source: 'ironvale', mode: 'known' }],
+  } });
+  const late = await create({ kind: 'classFeature', name: 'Late Rune', description: 'Late.', level: 3 });
+  const outer = await create({ kind: 'classFeature', name: 'Outer Rune', description: 'Outer.', level: 1, references: [...link(inner.id), ...link(late.id)] });
+  /** From now on the class grants Outer Rune. */
+  const grant = async () => {
+    const { references } = (await detail(option.id)).authoring!;
+    await edit(option.id, { references: [...references, { relation: 'progression', optionId: outer.id, level: 1 }] });
+  };
+  const start = async () => { await save(levelTo(await read(), await detail(option.id), 2)).expect(200); };
+  /** An Update of `ref` as its review sends it, taking the lines that add `names`; `named` is every line the review shows below them. */
+  const update = async (ref: PcOriginRef, names: string[], token = made.owner.token) => {
+    const { previewAcquire, updateAdditions, updateCommandLines } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as UpdateDraft;
+    const sheet = await read(token);
+    const origin = pcOriginAt(sheet.build, ref)!;
+    const target = await detail(origin.catalogId!, token);
+    const [kind, held] = ref.split(':');
+    const { lines } = resolveAcquirePlan(target, { build: sheet.build, entity: sheet.entity, characterLevel: 2, leftOut: sheet.leftOutClassFeatures,
+      ...(kind === 'class' ? { classId: held as PcClassId } : { featureId: held as PcFeature['id'] }) });
+    const keys = lines.filter(line => line.kind === 'feature' && !line.alreadyPresent && names.includes(line.label)).map(line => line.key);
+    const { items, answers } = updateAdditions(ref, target, sheet.build, keys);
+    const options = new Map([[target.id, target]]);
+    const preview = () => previewAcquire({ build: sheet.build, entity: sheet.entity, previous: sheet.build, defaults: false, withoutHidden: true, leftOut: sheet.leftOutClassFeatures }, items, answers, { options, failed: new Set() });
+    for (let step = 0; step < 6; step += 1) for (const id of preview().needed) if (!options.has(id)) options.set(id, await detail(id, token));
+    expect(preview().loading).toBe(false);
+    const body = { kind: 'refreshOrigin', originRef: ref, ...updateCommandLines(target, keys, preview().requests), expected: { build: sheet.revisions.build } };
+    const after = (await command(body, token).expect(200)).body as PcSheet;
+    return { after, body, named: preview().nodes.flatMap(node => node.depth > 0 ? node.lines.filter(view => view.state === 'add').map(view => view.line.label) : []) };
+  };
+  const offered = async () => Object.entries((await read()).catalogStates ?? {}).flatMap(([ref, state]) => state === 'changed' ? [ref] : []);
+  return { ...made, option, outer, inner, deep, late, grant, start, update, offered };
+}
+
+/** What a character holds, without the IDs each save makes anew. */
+function shape(build: PcBuild) {
+  const name = new Map(build.features.map(feature => [`feature:${feature.id}`, feature.name]));
+  return {
+    features: build.features.map(({ name: own, classId, level, acquiredAtLevel, source, poolIds }) => ({
+      own, classId, level, acquiredAtLevel, pools: poolIds?.length ?? 0,
+      marks: (source.applied ?? []).map(mark => mark.replace(/feature:[\w-]+/, ref => name.get(ref) ?? 'gone').replace(/(spell|pool)-[0-9a-f-]{36}/g, '$1')),
+    })).sort((a, b) => a.own.localeCompare(b.own)),
+    pools: build.pools.map(pool => [pool.label, pool.scaling]).sort(),
+    spells: build.spellSources.flatMap(source => source.spells.map(spell => spell.name)),
+    armor: build.training.armor,
+  };
+}
+
+describe('an Update that adds a feature which grants features itself', () => {
+  test.each(['player', 'GM'] as const)('brings them at any depth, once, as taking the class does (%s)', async viewer => {
+    const made = await runes();
+    await made.start();
+    await made.grant();
+    const token = viewer === 'GM' ? made.gm.token : made.owner.token;
+    const { after, named: shown } = await made.update(CLASS, ['Outer Rune'], token);
+    expect(shown).toEqual(expect.arrayContaining(['Inner Rune', 'Deep Rune', 'Inner Charges']));
+    expect(shown).not.toContain('Late Rune');
+    expect(after.build.features.map(feature => feature.name).sort()).toEqual(['Deep Rune', 'Inner Rune', 'Outer Rune', 'Rune Charge']);
+    expect(after.build.pools.filter(pool => pool.label === 'Inner Charges')).toHaveLength(1);
+    // The class held this counter before the feature it is named after.
+    expect(named(after.build, 'Outer Rune')[0].poolIds).toEqual(after.build.pools.flatMap(pool => pool.label === 'Outer Runes' ? [pool.id] : []));
+    expect(after.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(['Rune Light']);
+    expect([after.build.training.armor, await made.offered()]).toEqual([['Heavy'], []]);
+    const updated = shape((await made.stored())!.build);
+
+    // The same class taken now, by a save.
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, classes: [], features: [], pools: [], spellSources: [], levels: [], startingClassId: undefined } }).expect(200);
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as UpdateDraft;
+    const empty = await made.read();
+    const taken = made.levelTo(empty, await made.detail(made.option.id), 2);
+    const options = new Map(await Promise.all([made.option, made.outer, made.inner, made.deep].map(async ({ id }) => [id, await made.detail(id)] as const)));
+    const { requests } = previewAcquire({ build: taken.build, entity: empty.entity, previous: empty.build }, [{ optionId: made.option.id, classId: ID }], { ticks: {}, choices: {} }, { options, failed: new Set() });
+    await made.save({ ...taken, acquire: requests }).expect(200);
+    expect(updated).toEqual(shape((await made.stored())!.build));
+  });
+
+  test.each(['player', 'GM'] as const)('leaves out one hidden from the campaign, unnamed, and offers it on the feature that grants it once shown (%s)', async viewer => {
+    const made = await runes();
+    await made.start();
+    await made.grant();
+    await made.hide(made.inner.id);
+    const { after, named: shown, body } = await made.update(CLASS, ['Outer Rune'], viewer === 'GM' ? made.gm.token : made.owner.token);
+    expect([shown, JSON.stringify([after, body]).includes('Inner Rune'), JSON.stringify(after).includes('unavailable.')]).toEqual([[], false, false]);
+    expect(after.build.features.map(feature => feature.name).sort()).toEqual(['Outer Rune', 'Rune Charge']);
+    expect(await made.offered()).toEqual([]);
+    await made.hide(made.inner.id, false);
+    const ref = `feature:${named(after.build, 'Outer Rune')[0].id}` as const;
+    expect(await made.offered()).toEqual([ref]);
+
+    const second = await made.update(ref, ['Inner Rune']);
+    expect(second.after.build.features.map(feature => feature.name).sort()).toEqual(['Deep Rune', 'Inner Rune', 'Outer Rune', 'Rune Charge']);
+    expect([second.after.build.training.armor, await made.offered()]).toEqual([['Heavy'], []]);
+    expect(second.after.build.pools.find(pool => pool.label === 'Inner Charges')?.scaling).toMatchObject({ classId: ID });
+  });
+
+  test('takes one already held as it is, and gives one of a later level at that level', async () => {
+    const made = await runes();
+    await made.edit(made.option.id, { references: [...(await made.detail(made.option.id)).authoring!.references, { relation: 'progression', optionId: made.deep.id, level: 1 }] });
+    await made.start();
+    const before = named((await made.read()).build, 'Deep Rune');
+    expect(before).toHaveLength(1);
+    await made.grant();
+    const { after } = await made.update(CLASS, ['Outer Rune']);
+    expect(named(after.build, 'Deep Rune')).toEqual(before);
+    const ref = `feature:${named(after.build, 'Outer Rune')[0].id}` as const;
+    const raised = made.levelTo(after, await made.detail(made.option.id), 3);
+    await made.save({ ...raised, acquire: [...raised.acquire, { optionId: made.outer.id, featureId: ref.slice(8), keys: [`${made.outer.id}:feature:${made.late.id}`] }] }).expect(200);
+    expect(named((await made.read()).build, 'Late Rune')).toHaveLength(1);
+  });
+
+  test('does not bring back one deleted by hand under a feature held before, nor take a request for it', async () => {
+    const made = await runes();
+    await made.start();
+    await made.grant();
+    await made.update(CLASS, ['Outer Rune']);
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.name !== 'Deep Rune') } }).expect(200);
+    const extra = await made.create({ kind: 'classFeature', name: 'Extra Rune', description: 'Extra.', level: 1 });
+    await made.edit(made.option.id, { references: [...(await made.detail(made.option.id)).authoring!.references, { relation: 'progression', optionId: extra.id, level: 1 }] });
+    const { after, named: shown } = await made.update(CLASS, ['Extra Rune']);
+    expect([shown, after.build.features.map(feature => feature.name).sort()]).toEqual([[], ['Extra Rune', 'Inner Rune', 'Outer Rune', 'Rune Charge']]);
+    const refused = await made.command({ kind: 'refreshOrigin', originRef: CLASS, expected: { build: after.revisions.build },
+      acquire: [{ optionId: made.inner.id, classId: ID, keys: [`${made.inner.id}:feature:${made.deep.id}`] }] }).expect(400);
+    expect(refused.body.details).toEqual([{ path: 'acquire.0.optionId', message: 'This update does not add this feature.' }]);
+    expect((await made.read()).revisions.build).toBe(after.revisions.build);
+  });
 });
 
 // ─── A feat or option picked inside a feat or option ──────────────────────────

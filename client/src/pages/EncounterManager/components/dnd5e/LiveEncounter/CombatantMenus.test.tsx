@@ -614,6 +614,27 @@ test("a refused save keeps what was typed and offers the latest board separately
   expect(screen.getByRole("dialog", { name: "Actions for Lookout 4" })).toBeVisible();
 });
 
+test.each(["Edit combatant", "Group settings"])("%s: a save without an answer is not told as refused, and stays to be sent again", async form => {
+  const { user } = board();
+  await screen.findByText("Next: Seren");
+  socket().autoAck("encounter:request", () => ({ success: false, error: "No answer", unconfirmed: true }));
+  const group = form === "Group settings", title = group ? "Group settings for Scouts" : "Actions for Lookout 4";
+  await user.click(screen.getByRole("button", { name: group ? title : "More actions for Lookout 4" }));
+  const dialog = within(menu(title));
+  if (!group) await user.click(dialog.getByRole("button", { name: form }));
+  const name = () => dialog.getByLabelText(group ? "Name" : "Public name");
+  await user.clear(name());
+  await user.type(name(), "Chest");
+  await user.click(dialog.getByRole("button", { name: group ? "Save group" : "Save" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("No answer. It may have applied. Check the board before repeating it.");
+  expect(dialog.queryByText(/Nothing was saved/)).toBeNull();
+  expect(name()).toHaveValue("Chest");
+  // A later refusal is told as one.
+  socket().autoAck("encounter:request", () => ({ success: false, error: "The board changed" }));
+  await user.click(dialog.getByRole("button", { name: group ? "Save group" : "Save" }));
+  await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent(/othing was saved/));
+});
+
 test("Escape closes an open edit and returns focus to the row's ⋯", async () => {
   const { user } = board();
   await screen.findByText("Next: Seren");

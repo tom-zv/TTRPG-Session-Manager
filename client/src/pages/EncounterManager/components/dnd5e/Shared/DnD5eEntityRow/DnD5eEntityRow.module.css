@@ -126,7 +126,8 @@
 }
 
 .inlineNumberDisplay,
-.inlineNumberInput {
+/* The element name outweighs the shared field's input rule, which stays unlayered. */
+input.inlineNumberInput {
   min-height: unset;
   height: 24px;
   text-align: center;

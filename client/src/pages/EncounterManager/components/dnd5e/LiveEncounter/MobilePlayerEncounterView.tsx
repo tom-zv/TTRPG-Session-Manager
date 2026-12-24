@@ -1,6 +1,6 @@
 import { HeaderArt } from "./HeaderArt.js";
 import { boardReaction, LostUseNote } from "./boardReaction.js";
-import { FiActivity, FiBookOpen, FiList } from "react-icons/fi";
+import { FiActivity, FiBarChart2, FiBookOpen, FiList } from "react-icons/fi";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
@@ -41,6 +41,7 @@ import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import styles from "./MobilePlayerEncounterView.module.css";
 import { BoardHoldNotice } from "../Shared/BoardHold.js";
+import { BoardLabel, FinalRosterLabel, PlayerEndedStrip } from "./EndedBoard.js";
 
 type ViewProps = { controller: LiveEncounterController };
 const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
@@ -58,16 +59,20 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
   const {
     encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef,
     canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, nextEntityName,
-    reconnecting,
+    reconnecting, isHistory, phase,
   } = controller;
+  const ended = phase === "ended" && !encounterEnded && !controller.unavailable;
 
   return (
     <header className={styles.strip}>
-      <div className={styles.identity}>
-        <h1 ref={headingRef} tabIndex={-1}>
-          {(controller.unavailable ? undefined : encounter?.name)
-            || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
-        </h1>
+      <div className={styles.identity} data-ended={ended || undefined}>
+        <div className={styles.name}>
+          {ended && <BoardLabel past={isHistory} />}
+          <h1 ref={headingRef} tabIndex={-1}>
+            {(controller.unavailable ? undefined : encounter?.name)
+              || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
+          </h1>
+        </div>
         <HeaderArt />
         <SavesButton controller={controller} />
         {isRunning && encounter && !controller.unavailable && <span className={styles.round}>Round <b>{encounter.currentRound}</b></span>}
@@ -141,6 +146,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
     <MobileActions controller={controller} board={board} rows={rows} trigger={trigger}
       onResume={ids => { trigger.current = rowOf(ids[0]) ?? controller.headingRef.current; }}>
       <DnD5eEntityList
+        topAdornment={phase === "ended" ? <FinalRosterLabel /> : undefined}
         playerRows={controller.setPlayerRows}
         targets={board.targets}
         entities={visibleEntities}
@@ -385,6 +391,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
       <CauseDialog board={effectBoard} />
       <div className={styles.workspace}>
         <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
+        {controller.phase === "ended" && !encounterEnded && <PlayerEndedStrip controller={controller} />}
         <BoardHoldNotice />
         <PlayerSaves controller={controller} board={effectBoard} />
         {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
@@ -393,12 +400,6 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         <LostUseNote uses={controller.uses} className={styles.retiredNote} />
         {controller.saves.note && <p role="status" className={styles.retiredNote}>{controller.saves.note}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
-        {canViewStats && (
-          <div className={styles.summary}>
-            <span role="status">Combat has ended. Final round {controller.encounter?.currentRound}.{isHistory && " This is a past fight. Nothing here can be changed."}</span>
-            <Button onClick={openStats} aria-keyshortcuts="s">Stats &amp; Log</Button>
-          </div>
-        )}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
         <TurnAnnouncement controller={controller} />
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
@@ -410,7 +411,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         <div className={styles.noticeAnchor}>
           <PlayerActionNotice visible={visibleEntities} hpDisplayFor={controller.hpDisplayForEntity} scope={controller.boardScope} />
         </div>
-        {(showActivity || controller.controlsHeld || quickSheet.openable.length > 0 || panel) && (
+        {(showActivity || canViewStats || controller.controlsHeld || quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
             <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}><FiList aria-hidden="true" />Board</button>
             {(quickSheet.openable.length > 0 || panel) && <button
@@ -431,6 +432,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
               </> : <><FiBookOpen aria-hidden="true" />My Sheet</>}
             </button>}
             {(showActivity || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld} onClick={activity?.show}><FiActivity aria-hidden="true" />Activity</button>}
+            {canViewStats && <button type="button" aria-haspopup="dialog" aria-keyshortcuts="s" onClick={openStats}><FiBarChart2 aria-hidden="true" />Stats &amp; Log</button>}
             <PlayerPreferences controller={controller} phone />
           </nav>
         )}

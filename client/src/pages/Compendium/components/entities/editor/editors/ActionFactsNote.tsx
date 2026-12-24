@@ -12,7 +12,7 @@ function summary({ attack, hit, saves }: ActionFacts): string {
     ...(hit ? [`Damage ${said(hit)}`, ...hit.alternatives.map(other => `or ${said(other)} ${other.condition}`)] : []),
     ...saves.map(save => `Save DC ${save.dc} ${capital(save.ability)} ${said(save.damage)}, ${save.onSuccess} on a success`),
   ];
-  return found.length ? `Recognised: ${found.join(" · ")}` : "No numbers recognised";
+  return found.length ? `The board can use: ${found.join(" · ")}` : "No numbers recognised";
 }
 
 /** What the reader makes of an action's text as it stands in the open field. Display only. */

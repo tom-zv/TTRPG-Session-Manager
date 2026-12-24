@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
@@ -9,6 +9,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { Compendium } from "./Compendium.js";
+import { catalogOption } from "./pcSheet/testSupport/catalogFixtures.js";
 
 const summary = (id: number, name: string, level: number): SpellSummary => ({
   id,
@@ -163,6 +164,70 @@ describe("Compendium sections and URL", () => {
 
     await go("/compendium");
     expect(isCaught()).toBe(true);
+  });
+});
+
+describe("Back returns to the page as it was left", () => {
+  // jsdom does no layout, but keeps an assigned scrollTop: give every page room to hold one.
+  const tallPages = () => vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1000);
+  const scrollTo = (element: HTMLElement, top: number) => {
+    element.scrollTop = top;
+    fireEvent.scroll(element);
+  };
+  const readSpell = async () => {
+    const room = tallPages();
+    renderCompendium("/compendium?spell=7");
+    const pane = await screen.findByLabelText("Spell details");
+    await within(pane).findByText("Magic Missile description.");
+    scrollTo(pane, 200);
+    return { pane, room };
+  };
+
+  test("after a tab switch, at the line that was being read", async () => {
+    const user = userEvent.setup();
+    const { pane, room } = await readSpell();
+
+    await user.click(sectionTab("Items"));
+    await go(-1);
+
+    expect(sectionTab("Spells")).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(pane.scrollTop).toBe(200));
+    room.mockRestore();
+  });
+
+  test("after another page, at the line that was being read", async () => {
+    const { pane, room } = await readSpell();
+
+    await go("/notes");
+    // A browser forgets where a hidden box was.
+    pane.scrollTop = 0;
+    await go(-1);
+
+    await waitFor(() => expect(pane.scrollTop).toBe(200));
+    room.mockRestore();
+  });
+
+  test("with the spell list that was open, which a fresh visit finds closed", async () => {
+    const wizard = catalogOption({
+      id: 1, kind: "class", name: "Wizard", source: "XPHB", origin: "imported",
+      metadata: { spellcasting: { ability: "int", progression: "full", preparation: "prepared" } },
+    });
+    server.use(
+      http.get("/api/dnd5e/pc-options/:id", () => json(wizard)),
+      http.post("/api/dnd5e/items/resolve", () => json({ results: [] })),
+      http.post("/api/dnd5e/pc-options/resolve", () => json({ results: [] })),
+    );
+    const user = userEvent.setup();
+    renderCompendium("/compendium?option=1");
+    const toggle = () => screen.findByRole("button", { name: "Spell list" });
+    await user.click(await toggle());
+
+    await go("/compendium?spell=7");
+    await go(-1);
+    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+
+    await go("/compendium?option=1");
+    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
   });
 });
 

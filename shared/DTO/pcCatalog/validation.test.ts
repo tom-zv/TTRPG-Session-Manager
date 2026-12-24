@@ -289,6 +289,8 @@ describe("catalog effect limits and packages", () => {
     ["an unarmed rule nobody knows", { unarmedRules: ["kick"] }],
     ["an unarmed rule named twice", { unarmedRules: ["bite6", "bite6"] }],
     ["an overlong movement table", { unarmoredMovementByLevel: Array<number>(21).fill(10) }],
+    ["a table column without all its levels", { tableColumns: [{ label: "Rage Damage", cells: Array<string>(19).fill("+2") }] }],
+    ["a table column with an endless cell", { tableColumns: [{ label: "Rage Damage", cells: Array<string>(20).fill("+2".repeat(40)) }] }],
     ["a flat bonus without its number", { rollBonuses: [{ id: "might", value: "flat", to: ["saves"] }] }],
     ["a bonus id its mark could not carry", { rollBonuses: [{ id: "a:b", value: "cha", to: ["saves"] }] }],
     ["a bonus to no known number", { rollBonuses: [{ id: "might", value: "cha", to: ["save.luck"] }] }],

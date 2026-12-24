@@ -24,6 +24,7 @@ import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
+import { CompendiumLink } from "../RichText/CompendiumLink.js";
 import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
@@ -279,7 +280,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
           ? `Return to ${parkedSlot.campaignName} to continue this draft, or discard it.`
           : `Save or discard the unsaved changes to ${slotName(keptSlot)} before ${showingNew ? "starting another spell" : "editing this one"}.`}
         </p>
-        {!showingNew && <SpellDetail summary={selectedSummary} listed={listed} selectedId={selectedId} onSelect={onSelect} />}
+        {!showingNew && <SpellDetail summary={selectedSummary} listed={listed} selectedId={selectedId} />}
       </>
     );
   } else if (showingNew) {
@@ -292,7 +293,6 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         summary={selectedSummary}
         listed={listed}
         selectedId={selectedId}
-        onSelect={onSelect}
         isActive={isActive}
         actions={isGm ? {
           onEdit: spell => onEdit({ target: spell.id, from: null }),
@@ -498,26 +498,25 @@ type SpellDetailProps = {
   /** Whether the list has been read: without it the spell is read by its ID, with it a spell it lacks is not shown. */
   listed: boolean;
   selectedId: number | null;
-  onSelect: (id: number) => void;
   /** Whether the tab is shown: "Used by" is read again on each return to it. */
   isActive?: boolean;
   /** GM only. */
   actions?: SpellDetailActions;
 };
 
-const SpellDetail: React.FC<SpellDetailProps> = ({ summary, listed, selectedId, onSelect, isActive = true, actions }) => {
+const SpellDetail: React.FC<SpellDetailProps> = ({ summary, listed, selectedId, isActive = true, actions }) => {
   const { data: spell, error } = useSpell(summary ? summary.id : listed ? null : selectedId);
   const { resolve } = useSpellResolver();
 
-  // Spells named in the text select that spell in the browser.
+  // Spells named in the text link to that spell.
   const renderSpell: SpellTokenRenderer = (token, key) => {
     const target = resolve(token);
     const label = token.display ?? token.name;
     if (!target) return <React.Fragment key={key}>{label}</React.Fragment>;
     return (
-      <button key={key} type="button" className={styles.spellLink} onClick={() => onSelect(target.id)}>
+      <CompendiumLink key={key} section="spells" id={target.id} className={styles.spellLink}>
         {label}
-      </button>
+      </CompendiumLink>
     );
   };
 

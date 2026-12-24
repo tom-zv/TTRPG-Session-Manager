@@ -698,6 +698,107 @@
   font-weight: 600;
 }
 
+/* The amounts of a printed action, one field for each damage type. */
+.printed {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 8px 0 11px;
+}
+
+.typed {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.typed input,
+[data-gm-board][data-gm-board][data-gm-board] .hp .typed input {
+  flex: none;
+  width: 84px;
+  padding: 6px 10px;
+  font-size: var(--fs-head);
+  font-weight: 600;
+  background: #131d29;
+  border: 1px solid #526883;
+  border-radius: 6px;
+}
+
+.typed input[aria-invalid] {
+  border-color: #f3cb87;
+}
+
+.type {
+  flex: none;
+  font-weight: 600;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hp .tools button {
+  padding: 5px 10px;
+  background: #243345;
+  border: 1px solid #455b74;
+  border-radius: 6px;
+}
+
+.hp .tools button:enabled:hover {
+  background: #2f435b;
+}
+
+.hp .tools button[aria-pressed="true"] {
+  background: #304d70;
+  border-color: #78a9e9;
+}
+
+.typed small {
+  min-width: 0;
+  color: #b6c6dc;
+}
+
+.printed details {
+  font-size: var(--fs-sm);
+  color: #cbd6e4;
+}
+
+.printed summary {
+  cursor: pointer;
+  color: #abcdff;
+}
+
+.printed details p {
+  margin-top: 5px;
+  white-space: pre-line;
+}
+
+.hp .source.from {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  margin-bottom: 8px;
+}
+
+.hp .source.from > span {
+  font-size: var(--fs-md);
+}
+
+.hp .target .saved {
+  margin-inline-start: auto;
+  padding: 5px 10px;
+  background: #243345;
+  border: 1px solid #455b74;
+  border-radius: 6px;
+}
+
+.hp .target .saved[aria-pressed="true"] {
+  background: #304d70;
+  border-color: #78a9e9;
+}
+
 .hp .amount [role="status"] {
   color: #a1c5ff;
   font-size: var(--fs-md);

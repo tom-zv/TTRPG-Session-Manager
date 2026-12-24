@@ -24,10 +24,6 @@ export function getSystemDisplayName(name: SystemType): string {
   return SYSTEM_DISPLAY_NAMES[name];
 }
 
-export function getSupportedSystems(): SystemType[] {
-  return [...supportedSystems];
-}
-
 export type CoreEncounter = {
   id: number;
   system: SystemType;
@@ -94,7 +90,6 @@ export type EncounterStateBySystem<T extends SystemType> = T extends "dnd5e"
   : never;
 
 // Union types for generic components that don't need system-specific type resolution
-export type AnySystemEncounter = DnD5eEncounter;
 export type AnySystemEncounterDetails = DnD5eEncounterDetails;
 export type AnySystemEncounterSummary = DnD5eEncounterSummary;
 export type AnySystemEncounterState = DnD5eEncounterState;

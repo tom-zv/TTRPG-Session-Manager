@@ -68,7 +68,7 @@ export const LevelPartyDialog: React.FC<{
   };
 
   return (
-    <Dialog isOpen onClose={onClose} title={`Level up the ${campaign.name} party`} returnFocusRef={returnFocusRef}>
+    <Dialog isOpen onClose={onClose} title={`Level up the party of ${campaign.name}`} returnFocusRef={returnFocusRef}>
       <div className={styles.body}>
         {levels.isError ? <p role="alert" className={styles.error}>{errorMessage(levels.error)}</p>
           : !rows ? <p className={styles.muted} aria-busy="true">Loading levels…</p>

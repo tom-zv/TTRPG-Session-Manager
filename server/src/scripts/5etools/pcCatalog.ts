@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { buildPcCatalogImportPlan, type PcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
+import { buildPcCatalogImportPlan, readPcOptionPrintings, type PcCatalogImportPlan, type PcCatalogInputs } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { COMMON_USAGE, printExclusions, printList, type CommonOptions, type ImportCommand, type RunContext } from "./cli.js";
 import { isRecord } from "src/imports/5etools/convert/primitives.js";
-import { buildReplacementLookup, itemReplacementRecords, replaceOptionReferences, type Replacements } from "src/imports/5etools/convert/replacements.js";
+import { buildOptionLookup, buildReplacementLookup, itemReplacementRecords, replaceOptionReferences, type Replacements } from "src/imports/5etools/convert/replacements.js";
 import type { SourceFilter } from "src/imports/5etools/convert/source-filter.js";
+import type { TextLinks } from "src/imports/5etools/convert/text-renderer.js";
 import type { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
+import { readCreatureLookup } from "./links.js";
+import { readRuleLookup } from "./rules.js";
 import { readAllSpells } from "./spells.js";
 
 const INDEX = "class/index.json";
@@ -49,10 +52,18 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   ).digest("hex");
   console.log(`Source revision: ${mirror.revision ? "commit" : "input hash"} ${revision}`);
 
-  const plan = replaceOptionReferences(buildPcCatalogImportPlan({
+  const inputs: PcCatalogInputs = {
     races, backgrounds, feats, optionalFeatures, psionics, itemsBase, items,
     classFiles: classFiles.map((file, index) => ({ file, data: classes[index] })),
-  }, context.filter), await readReplacements(mirror, context.filter, itemsBase, items));
+  };
+  // Like the reference lookups below: a local folder that lacks a file leaves that kind's mentions as words.
+  const optional = <T>(read: Promise<T>) => mirror.revision ? read : read.catch(absent);
+  const [rule, creature] = await Promise.all([
+    optional(readRuleLookup(mirror, context.filter)), optional(readCreatureLookup(mirror, context.filter)),
+  ]);
+  const links: TextLinks = { rule, creature, option: buildOptionLookup(readPcOptionPrintings(inputs, context.filter)) };
+  const plan = replaceOptionReferences(buildPcCatalogImportPlan(inputs, context.filter, links),
+    await readReplacements(mirror, context.filter, itemsBase, items));
   printPlan(plan, options.verbose);
   if (options.dryRun) {
     console.log("Dry run: nothing was written.");

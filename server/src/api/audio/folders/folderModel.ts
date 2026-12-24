@@ -54,43 +54,6 @@ export async function createFolder(
 }
 
 /**
- * Creates multiple folders in the database using a single query
- * @param folders Array of folder data to insert (must be pre-sorted by caller)
- * @param connection Optional database connection for transactions
- * @returns Result with information about the inserted rows
- */
-export async function createFolders(
-  folders: FolderInsertData[],
-  connection?: PoolConnection
-): Promise<ResultSetHeader> {
-  if (folders.length === 0) {
-    return {
-      affectedRows: 0, 
-      insertId: 0, 
-      warningStatus: 0
-    } as ResultSetHeader;
-  }
-
-  const db = connection ?? audioPool;
-  
-  // Prepare the batch insert query
-  const query = `INSERT INTO folders 
-    (name, parent_id, folder_type) VALUES ?`;
-    
-  // Map folder objects to value arrays
-  const values = folders.map((folder) => [
-    folder.name,
-    folder.parent_id,
-    folder.type
-  ]);
-  
-  // Execute a single query with all values
-  const [result] = await db.query(query, [values]);
-  return result as ResultSetHeader;
-}
-
-
-/**
  * Generate a filesystem path based on folder hierarchy in database
  * @param id The ID of the folder to get the path for
  * @returns A relative path representing the folder structure
@@ -177,7 +140,6 @@ export default {
   getFolderPath,
   getFolderType,
   createFolder,
-  createFolders,
   updateFolder,
   deleteFolders,
 };

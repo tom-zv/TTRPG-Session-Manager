@@ -68,6 +68,14 @@ test("a creature an import linked counts as its words, and one somebody wrote as
   expect(filled("homebrew", WIDE_CARD_MIN_SECTION_CHARS - linked.length)).toBe(true);
 });
 
+test.each(["{@rule Difficult Terrain|XPHB|term|difficult}", "{@condition prone|XPHB|Prone}"])(
+  "an imported link such as %s does not widen a card", tag => {
+    const words = tag.slice(tag.lastIndexOf("|") + 1, -1);
+    const filled = (length: number) => fillsWideCard(entity({ actions: [{ name: "", description: tag + text(length), actionType: "action" }] }));
+    expect(filled(WIDE_CARD_MIN_SECTION_CHARS - words.length - 1)).toBe(false);
+    expect(filled(WIDE_CARD_MIN_SECTION_CHARS - words.length)).toBe(true);
+  });
+
 test("a card prints gear as its words and says nothing of the summoning spell; a page that links gear keeps the references", () => {
   const gear = "{@item Dagger|XPHB|Daggers} (2), {@item Shield|XPHB}";
   const guard = entity({ printedDetails: { gear, summonedBy: "{@spell Summon Beast|XPHB}" } });

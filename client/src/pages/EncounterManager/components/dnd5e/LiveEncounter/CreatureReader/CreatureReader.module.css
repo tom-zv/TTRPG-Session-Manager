@@ -179,6 +179,48 @@
   white-space: nowrap;
 }
 
+/* A number the GM can press. It stays inline, so the text wraps as it does without it. */
+.number {
+  color: #ffcf66;
+  border-bottom: 1px dotted #b9944a;
+  cursor: pointer;
+}
+
+.number:hover {
+  background: #ffcf6622;
+  border-bottom-style: solid;
+}
+
+.number:focus-visible {
+  outline: 2px solid var(--enc-blue);
+  outline-offset: 1px;
+}
+
+/* The last roll, kept at the foot of the reader. */
+.strip {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: block;
+  margin-top: var(--spacing-sm);
+  padding: 9px 16px;
+  color: #b4c3d4;
+  background: #131e2b;
+  border-top: 1px solid #374656;
+}
+
+.strip b {
+  color: #eff5ff;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.strip:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .jumps:not([hidden]) {
   position: sticky;
   top: 0;

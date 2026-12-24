@@ -178,11 +178,14 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
     const { entry } = undoing;
     if (entry.isEffective && entry.correction?.ok && entry.correction.preview.version === version) correct(entry, "bar");
   });
-  // Recovery of a turn belongs only in Activity. The server names the newest Undo that stands, and nothing older is offered for it.
+  // The bar names the newest action that stands, and its Undo is for that one alone. Recovery of a turn belongs only in Activity.
+  // The server names the newest Undo that stands, and nothing older is offered for it either.
   const last = first?.undone?.last;
-  const undo = writable ? entries?.find(row => row.isEffective && row.correction?.ok && !movesTurn(row)) : undefined;
+  const standing = entries?.find(row => row.isEffective && !row.reversal);
+  const afterTurn = !!standing && movesTurn(standing);
+  const undo = writable && standing?.correction?.ok && !afterTurn ? standing : undefined;
   const redo = writable && last?.correction?.ok && last.correction.preview.targets.length === 1 && !movesTurn(last) ? last : undefined;
-  const latest = entries?.[0];
+  const latest = standing ?? entries?.[0];
   const { line } = corrections;
   const fresh = line && (line.status === "sending" || line.status === "checking" || line.status === "unread" || version === undefined || version <= line.at);
   const summary = fresh ? lineText(line) : latest ? entryTitle(latest)
@@ -353,8 +356,8 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
             </>;
           })()}
           <div className={styles.barEnd}>
-            {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. */}
-            {!expanded && !undo && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
+            {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. After a turn there is none. */}
+            {!expanded && !undo && !afterTurn && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
             {!expanded && [undo, redo].map(entry => entry && (
               <button key={entry.operationId} type="button" title={entryTitle(entry)} disabled={!corrections.ready} data-bar={entry.isEffective ? "undo" : "redo"}
                 onClick={event => { if (event.detail < 2) correct(entry, "bar"); }}>{entry.isEffective ? "Undo" : "Redo"}</button>

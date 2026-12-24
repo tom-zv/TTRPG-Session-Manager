@@ -108,12 +108,12 @@ describe("campaign party", () => {
 
     await waitFor(() => expect(partyNames()).toEqual(["BBrambram-player", "CCoracora-player (not a player here)"]));
     // Only player characters outside the party are offered.
-    const picker = party().getByRole("combobox", { name: "Add character to the Ashes party" });
+    const picker = party().getByRole("combobox", { name: "Add character to the party of Ashes" });
     await waitFor(() => expect(within(picker).getAllByRole("option").map(option => option.textContent)).toEqual(["Add character", "Aria"]));
 
     await user.selectOptions(picker, "Aria");
     await waitFor(() => expect(partyNames()).toEqual(["AAriano player", "BBrambram-player", "CCoracora-player (not a player here)"]));
-    await user.click(party().getByRole("button", { name: "Remove Bram from the Ashes party" }));
+    await user.click(party().getByRole("button", { name: "Remove Bram from the party of Ashes" }));
     await waitFor(() => expect(partyNames()).toEqual(["AAriano player", "CCoracora-player (not a player here)"]));
     expect(partyWrites).toEqual(["PUT 101", "DELETE 100"]);
     // Bram's player is still on the roster.
@@ -250,7 +250,7 @@ describe("level party up", () => {
   const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
     await screen.findByRole("region", { name: "Ashes party" });
     await user.click(await party().findByRole("button", { name: "Level party up" }));
-    return within(screen.getByRole("dialog", { name: "Level up the Ashes party" }));
+    return within(screen.getByRole("dialog", { name: "Level up the party of Ashes" }));
   };
   const rowsOf = async (dialog: ReturnType<typeof within>) =>
     (await dialog.findAllByRole("row")).slice(1).map((item: HTMLElement) => [within(item).getByRole("rowheader"), ...within(item).getAllByRole("cell")].map(cell => cell.textContent));
@@ -331,7 +331,7 @@ describe("level party up", () => {
     const before = await rowsOf(dialog);
     await user.click(dialog.getByRole("button", { name: "Grant levels" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("The party could not be levelled.");
-    expect(screen.getByRole("dialog", { name: "Level up the Ashes party" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Level up the party of Ashes" })).toBeInTheDocument();
     expect(await rowsOf(dialog)).toEqual(before);
     expect(grants).toHaveLength(1);
     // The reconciliation read, since a failure can follow committed grants.
@@ -474,12 +474,12 @@ describe("level party up", () => {
     expect(dialog.getByRole("button", { name: "Grant levels" })).toBeDisabled();
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
-    await user.click(party().getByRole("button", { name: "Remove Bram from the Ashes party" }));
+    await user.click(party().getByRole("button", { name: "Remove Bram from the party of Ashes" }));
     await waitFor(() => {
-      expect(party().queryByRole("button", { name: "Remove Bram from the Ashes party" })).not.toBeInTheDocument();
-      expect(party().getByRole("button", { name: "Remove Cora from the Ashes party" })).toBeEnabled();
+      expect(party().queryByRole("button", { name: "Remove Bram from the party of Ashes" })).not.toBeInTheDocument();
+      expect(party().getByRole("button", { name: "Remove Cora from the party of Ashes" })).toBeEnabled();
     });
-    await user.click(party().getByRole("button", { name: "Remove Cora from the Ashes party" }));
+    await user.click(party().getByRole("button", { name: "Remove Cora from the party of Ashes" }));
     const button = await party().findByRole("button", { name: "Level party up" });
     await waitFor(() => expect(button).toBeDisabled());
     expect(button).toHaveAccessibleDescription("Add a character to the party first.");

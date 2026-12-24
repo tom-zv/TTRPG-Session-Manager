@@ -2,6 +2,7 @@ import React from "react";
 import {
   parseInlineTags,
   parseRichTextBlocks,
+  stripInlineTags,
   type InlineToken,
   type RichTextLine,
 } from "shared/domain/dnd5e/richText.js";
@@ -84,7 +85,7 @@ export const RichText: React.FC<RichTextProps> = ({ text, inline = false, render
 
 const Line: React.FC<Renderers & { line: RichTextLine }> = ({ line, ...renderers }) => (
   <>
-    {line.lead && <strong className={styles.lead}>{line.lead}</strong>}
+    {line.lead && <strong className={styles.lead}>{stripInlineTags(line.lead)}</strong>}
     {line.lead && line.text && " "}
     <InlineText text={line.text} {...renderers} />
   </>

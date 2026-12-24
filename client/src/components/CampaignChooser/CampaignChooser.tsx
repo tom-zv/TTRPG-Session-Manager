@@ -1,7 +1,10 @@
 import React from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import { parseEncounterPath } from "src/app/campaignSelection.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
-import { useJoinableCampaigns, useJoinCampaign } from "src/api/query/useCampaignQueries.js";
+import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
+import { useJoinableCampaigns, useJoinCampaign, useReadWhileShown, WAITING_READ_MS } from "src/api/query/useCampaignQueries.js";
 import styles from "./CampaignChooser.module.css";
 
 /**
@@ -11,6 +14,10 @@ import styles from "./CampaignChooser.module.css";
  */
 export const CampaignChooser: React.FC<{ isGm: boolean }> = ({ isGm }) => {
   const { campaigns, error, select } = useCampaignSelection();
+  const userId = useAuth().currentUser?.id ?? 0;
+  // A player waits here for the GM to create a campaign or add them to one.
+  const shown = parseEncounterPath(useLocation().pathname) !== null;
+  useReadWhileShown(shown && !isGm, [CAMPAIGN_KEYS.list(userId), CAMPAIGN_KEYS.joinable(userId)], WAITING_READ_MS);
 
   if (error) return <p role="alert" className={styles.notice}>Could not load campaigns: {error.message}</p>;
   if (!campaigns) return <p className={styles.notice}>Loading campaigns…</p>;

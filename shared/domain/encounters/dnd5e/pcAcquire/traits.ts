@@ -4,7 +4,7 @@ import { PC_REPLACED_MARK, TRAIT_MARK } from "./marks.js";
 import { pcOriginAt, pcTrainingOwners, same, updateOwnerOrigin } from "./origins.js";
 import { PC_BRANCH_CHOICE } from "./branches.js";
 import { pcMarkSelected } from "../pcBranchMarks.js";
-import { pcFixedSpeedMarks } from "../pcSheet.js";
+import { pcEffectMark, pcFixedSpeedMarks } from "../pcSheet.js";
 
 // ─── Accepted defenses and senses ─────────────────────────────────────────────
 // Each source records the actual grant, not a lookup into today's catalog. The first manual
@@ -225,4 +225,60 @@ export function pcReconcileTraits(
     entity = { ...entity, speeds };
   }
   return build === state.build && entity === state.entity ? state : { build, entity };
+}
+
+/** The walking speed of a character no owner gave one and nobody typed one for. */
+const DEFAULT_WALK = 30;
+
+/** The distances these marks say their owners gave for a speed. */
+function markedSpeeds(applied: readonly string[] = [], mode: string): number[] {
+  const walk = "speed.walk.";
+  if (mode === "walk") return applied.flatMap(mark => mark.startsWith(walk) ? [Number(mark.slice(walk.length))] : []);
+  const fixed = pcEffectMark("fixedSpeed", `${mode}:`);
+  return applied.flatMap(mark => mark.startsWith(fixed) ? [Number.parseInt(mark.slice(fixed.length), 10)]
+    : readTrait(mark).flatMap(grant => grant.kind === "speed" && grant.mode === mode ? [grant.distance] : []));
+}
+
+/**
+ * Whether the line of `ref`'s option would replace a value the player typed: one on the sheet that is not what the marks
+ * say an owner gave, or one `ref` gave that the player took off the sheet. A line that leaves the value as it is does not.
+ */
+export function pcReplacesTyped(
+  { build, entity }: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, { kind }: Pick<PcCatalogOptionDetail, "kind">, apply: PcBuildPatch,
+): boolean {
+  const own = pcOriginAt(build, ref);
+  const ownTraits = (own?.applied ?? []).flatMap(readTrait);
+  switch (apply.kind) {
+    // The ranks under proficiency are set by hand alone.
+    case "skill": return !apply.rank && build.skills[apply.skill]?.rank === "half";
+    case "save": return build.saves[apply.ability]?.rank === "half";
+    case "sense": {
+      if (apply.conditionNote) return false;
+      const range = (text: string | undefined) => Number(text && sensePattern(apply.sense).exec(text)?.[1]) || undefined;
+      const grants = (traits: AcceptedTrait[]) => traits.filter((grant): grant is Sense & { prior?: string } =>
+        grant.kind === "sense" && !grant.conditionNote && grant.sense === apply.sense);
+      const current = range(senseText(entity, apply.sense));
+      if (current === undefined) return grants(ownTraits).length > 0;
+      const entries = grants(pcAcceptedTraits(build));
+      const prior = entries[0]?.prior;
+      // What the owners made of a typed range is theirs. The typed range itself, where it is the better one, is not.
+      if (current !== range(prior) && current === range(bestSense(apply.sense, entries, prior))) return false;
+      return current !== range(bestSense(apply.sense, entries)) && (apply.mode === "add" || current < apply.distance);
+    }
+    case "speed": {
+      if ("relativeTo" in apply) return false;
+      const { mode, distance } = apply;
+      const given = pcTrainingOwners(build).flatMap(({ origin }) => markedSpeeds(origin.applied, mode));
+      // A species or lineage sets the walk itself, also to a lower one. A lineage's own follows its species'.
+      if (mode === "walk" && (kind === "species" || kind === "lineage")) {
+        const [walk = DEFAULT_WALK] = [...markedSpeeds(own?.applied, mode), ...(kind === "lineage" ? markedSpeeds(build.species?.applied, mode) : [])];
+        return (entity.speeds.walk ?? DEFAULT_WALK) !== walk;
+      }
+      const current = entity.speeds[mode] || undefined;
+      if (current === undefined) return markedSpeeds(own?.applied, mode).length > 0;
+      if (mode === "walk" && given.length === 0) given.push(DEFAULT_WALK);
+      return current < distance && !given.includes(current);
+    }
+    default: return false;
+  }
 }

@@ -91,6 +91,7 @@ async function open(board: DnD5eEncounterState, width = 390, { controls = [SEREN
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: templates(controls) })),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
     http.get("/api/dnd5e/encounters/7/history", async ({ request }) => {
       const query = new URL(request.url).searchParams;
       // Only Activity asks for originals. The board reads the run by the same route.

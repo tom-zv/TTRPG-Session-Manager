@@ -1,29 +1,29 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcCalculatedAttack, PcCalculatedModifier, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef, pcBuildOrigins, pcFamilyPickIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcHeldFeatSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
-import { PC_SPELL_USE_MARK } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
+import type { PcAcquireLine, PcBuild, PcCalculatedAttack, PcCalculatedModifier, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
+import { parsePcOriginRef, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { PC_REPLACED_FIELD, pcLineageChain, pcSelectedLineages, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { pcCounterName, pcLostBenefits, pcLostCounters } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { pcObsoleteGrantMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
-import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { isPcMissingLine, pcReviewLines, pcReviewOptionIds, pcUntickedLines } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { ABILITY_NAMES, ABILITY_ORDER, formatModifier, SKILL_ORDER, skillName } from "../play/AbilitiesAndSkills.js";
 import { FeatureParagraph } from "../play/FeaturePreview.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { useCommand } from "../useCommand.js";
 import { useSheetReread } from "../useSheetReread.js";
-import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
+import { keepRules, lostRules, NO_ANSWERS, updateAdditions, updateCommandLines, type LostRule } from "./acquireDraft.js";
 import { castingText, scalingText } from "./rulesText.js";
+import { useAcquirePreview } from "./useAcquirePreview.js";
 import styles from "./CatalogDriftNotice.module.css";
 
 /** Origins a player reviews: a pool or spell source follows the option that brought it. */
@@ -173,7 +173,8 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
     };
     const was = text(before);
     const now = text(after);
-    if (was.join("\n") !== now.join("\n")) changes.push({ label: "Rules text", before: was, after: now });
+    // Shown without links, so a text that only gained some reads the same.
+    if (stripInlineTags(was.join("\n")) !== stripInlineTags(now.join("\n"))) changes.push({ label: "Rules text", before: was, after: now });
   }
   // A free cast's counter is labelled with its option, which can have several: the spell says which one (C14-2-R9).
   const counter = (pool: PcBuild["pools"][number]) => pcCounterName(after, pool);
@@ -245,15 +246,19 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   return changes;
 }
 
+/** Whether one of these options has no answer yet. One that is only read again keeps the answer it had. */
+const isUnread = (ids: readonly number[], { options, failed }: PcCatalogDetails) => ids.some(id => !options.has(id) && !failed.has(id));
+
 /**
  * Whether an update of the species or a lineage takes species benefits its lineage replaces and has not taken yet: the
  * server's own test on the same details. What goes depends on the other owners' claims, so only the server names it.
  * `unknown` when a detail cannot be read, or an answered lineage has no link here (one hidden from the player): the
  * server may take something or nothing (C13-R5).
  */
-function useLineageTakes(catalog: PcCatalogAdapter, build: PcBuild, option: PcCatalogOptionDetail | undefined): { takes: boolean; unknown: boolean; loading: boolean } {
+function useLineageTakes(catalog: PcCatalogAdapter, build: PcBuild, option: PcCatalogOptionDetail | undefined): { takes: boolean; unknown: boolean; loading: boolean; unread: boolean } {
   const speciesId = option?.kind === "species" || option?.kind === "lineage" ? build.species?.catalogId : undefined;
-  const read = catalog.useDetails(speciesId === undefined ? [] : [speciesId]);
+  const speciesIds = speciesId === undefined ? [] : [speciesId];
+  const read = catalog.useDetails(speciesIds);
   const species = speciesId === undefined ? undefined : read.options.get(speciesId);
   const ids = species ? pcSpeciesLineageIds(species, build) : [];
   const lineages = catalog.useDetails(ids);
@@ -268,6 +273,7 @@ function useLineageTakes(catalog: PcCatalogAdapter, build: PcBuild, option: PcCa
     unknown,
     takes: !unknown && !!chain && chain.details.some(lineage => lineage.metadata.replacesParentGrants?.some(id => !taken.has(id))),
     loading: read.loading || lineages.loading,
+    unread: isUnread(speciesIds, read) || isUnread(ids, lineages),
   };
 }
 
@@ -281,6 +287,28 @@ function RulesText({ label, paragraphs }: { label: string; paragraphs: string[] 
   );
 }
 
+/**
+ * The sheet's build as the update of `ref` leaves it, and the lines it could also add. `read`: the other options its plan
+ * reads. Undefined when the entry no longer links the option.
+ */
+function reviewedUpdate(sheet: PcSheet, ref: PcOriginRef, option: PcCatalogOptionDetail, read: ReadonlyMap<number, PcCatalogOptionDetail>) {
+  // A feat with a slot for other held feats' spells offers their list from them.
+  const slotFeats = option.metadata.featSpellSlot ? read : new Map<number, PcCatalogOptionDetail>();
+  // A player's record says nothing of a granted spell the campaign cannot use: whether a held one stays only the save knows.
+  const unlisted = option.authoring ? [] : pcUnlistedSpells(sheet.build, ref, option, slotFeats);
+  const updated = refreshPcOrigin(sheet.build, ref, option, undefined, slotFeats, unlisted);
+  if (!updated) return undefined;
+  // An origin held from before its text was kept gets it with the update.
+  const refreshed = ref === "species" || ref === "background"
+    ? pcSettledOriginTexts(sheet.build, updated, new Map([[option.id, option]]), { newId: () => "preview-feature-text" as PcFeatureId, updated: ref })
+    : updated;
+  // Lines the update could also add. They start ticked, so an update read in haste loses nothing the character is due,
+  // except the ones the player turned down or typed another value for.
+  const extra = pcReviewLines(option, ref, { build: refreshed, entity: sheet.entity, options: read, leftOut: sheet.leftOutClassFeatures })
+    .filter(line => isPcMissingLine(option, line));
+  return { refreshed, unlisted, extra, unticked: pcUntickedLines(sheet, ref, option, extra) };
+}
+
 function DriftReview({ id, drift, catalog, onHold, onClose }: {
   id: string; drift: Drift; catalog: PcCatalogAdapter; onHold: () => void; onClose: () => void;
 }) {
@@ -290,16 +318,15 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   const catalogId = drift.origin.catalogId;
   const details = catalog.useDetails(catalogId === undefined ? [] : [catalogId]);
   const option: PcCatalogOptionDetail | undefined = catalogId === undefined ? undefined : details.options.get(catalogId);
-  // The options its family answers name, which it could still add as features of their own.
-  const feature = sheet.build.features.find(entry => `feature:${entry.id}` === drift.ref);
-  const picked = catalog.useDetails(option && feature ? pcFamilyPickIds(option, feature.choices) : []);
-  // A class's plan reads its subclass, which can take the place of a feature of the class.
-  const subclassId = option?.kind === "class"
-    ? sheet.build.classes.find(entry => `class:${entry.id}` === drift.ref)?.subclass?.catalogId : undefined;
-  const subclass = catalog.useDetails(subclassId === undefined ? [] : [subclassId]);
-  // A feat with a slot for other held feats' spells offers their list from them.
-  const slotFeats = catalog.useDetails(option?.metadata.featSpellSlot ? pcHeldFeatSources(option, sheet.build) : []);
+  const readIds = option ? pcReviewOptionIds(option, drift.ref, sheet.build) : [];
+  const read = catalog.useDetails(readIds);
   const lineage = useLineageTakes(catalog, sheet.build, option);
+  // The review opens on fresh records. From then on a record read again does not close it: the preview of a ticked line
+  // reads the option once more, and a review that closed for that would drop the preview and start over without end.
+  const loading = lineage.loading || read.loading;
+  const [opened, setOpened] = useState(false);
+  if (!opened && option && !loading) setOpened(true);
+  const reading = opened ? lineage.unread || isUnread(readIds, read) : loading;
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
   /** After the update: the answers it dropped, what the lineage took from the species, and lost rules whose keeping was refused, with the build they came from. */
@@ -317,6 +344,18 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     });
     return saved?.kind === "ok";
   };
+
+  const update = !done && option && !reading ? reviewedUpdate(sheet, drift.ref, option, read.options) : undefined;
+  const ticked = (line: PcAcquireLine) => ticks[line.key] ?? !update?.unticked.has(line.key);
+  const keys = (update?.extra ?? []).filter(ticked).map(line => line.key);
+  // What the added features bring is worked out and sent as a save does it. Their own choices stay open.
+  const additions = option && update ? updateAdditions(drift.ref, option, update.refreshed, keys, ticks) : { items: [], answers: NO_ANSWERS };
+  const { preview } = useAcquirePreview(catalog, { build: update?.refreshed ?? sheet.build, entity: sheet.entity, previous: sheet.build, defaults: false, withoutHidden: true },
+    additions.items, additions.answers);
+  const brought = preview.nodes.flatMap(node => {
+    const lines = node.depth > 0 ? node.lines.filter(view => view.state === "add") : [];
+    return lines.length > 0 ? [{ node, lines }] : [];
+  });
 
   if (done) {
     return (
@@ -360,53 +399,29 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     );
   }
 
-  if (!option || lineage.loading || slotFeats.loading) {
+  if (!option || reading) {
     return (
       <div id={id} className={styles.review} role="status">
-        {details.loading || lineage.loading || slotFeats.loading || catalogId === undefined ? "Reading the Compendium…" : "This option is not available to you now."}
+        {details.loading || reading || catalogId === undefined ? "Reading the Compendium…" : "This option is not available to you now."}
       </div>
     );
   }
-  // A player's record says nothing of a granted spell the campaign cannot use: whether a held one stays only the save knows.
-  const unlisted = option.authoring ? [] : pcUnlistedSpells(sheet.build, drift.ref, option, slotFeats.options);
-  const updated = refreshPcOrigin(sheet.build, drift.ref, option, undefined, slotFeats.options, unlisted);
-  // An origin held from before its text was kept gets it with the update.
-  const refreshed = updated && (drift.ref === "species" || drift.ref === "background")
-    ? pcSettledOriginTexts(sheet.build, updated, new Map([[option.id, option]]), { newId: () => "preview-feature-text" as PcFeatureId, updated: drift.ref })
-    : updated;
-  if (!refreshed) return <div id={id} className={styles.review} role="status">This entry no longer links the option.</div>;
+  if (!update) return <div id={id} className={styles.review} role="status">This entry no longer links the option.</div>;
 
-  const { kind, id: localId } = parsePcOriginRef(drift.ref);
+  const { refreshed, unlisted, extra } = update;
   const changes = differences(sheet, refreshed, drift.ref);
   // Picks the update turns into outright grants: the feature stays, the answer goes (the server reports the same).
   const regranted = pcPicksNowGranted(sheet.build, drift.ref, option);
   const lost = lostRules(sheet.entity, sheet.build, refreshed);
   // Training the option gave and no longer has. Whether another owner still gives it only the server knows.
   const untaught = pcObsoleteGrantMarks(pcBuildOrigins(sheet.build).find(entry => entry.ref === drift.ref)?.origin, option).length > 0;
-  const plan = resolveAcquirePlan(option, {
-    build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
-    ...(kind === "class" || kind === "subclass" ? { classId: localId as PcClassId } : {}),
-    ...(kind === "feature" ? { featureId: localId as PcFeatureId } : {}),
-    options: new Map([...picked.options, ...subclass.options, ...slotFeats.options]),
-    leftOut: sheet.leftOutClassFeatures,
-  });
-  // Lines the update could also add. They start unticked: the player may have left them out on purpose.
-  const extra = plan.lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked && line.key !== `${option.id}:feature:${option.id}`);
-
-  // A feat that gains a list its one use casts from (Genie Magic) holds none of it yet, so nothing was left out on
-  // purpose: its lines start ticked, this once.
-  const newList = option.metadata.spellUse !== undefined
-    && !pcBuildOrigins(sheet.build).find(entry => entry.ref === drift.ref)?.origin.applied?.some(mark => mark.startsWith(PC_SPELL_USE_MARK));
-  const ticked = (line: (typeof extra)[number]) => ticks[line.key] ?? (newList && (line.kind === "spell" || line.kind === "spellSource"));
-
   const confirm = async () => {
     const before = sheet.build;
     const kept = lost.filter(rule => keep[rule.label]);
-    const keys = extra.filter(ticked).map(line => line.key);
     // Stay on screen when the origin stops drifting, to report what the update dropped.
     onHold();
     const outcome = await command.submit(
-      { kind: "refreshOrigin", originRef: drift.ref, ...(keys.length > 0 ? { keys } : {}), expected: { build: sheet.revisions.build } },
+      { kind: "refreshOrigin", originRef: drift.ref, ...updateCommandLines(option, keys, preview.requests), expected: { build: sheet.revisions.build } },
       { describe: () => `${option.name} updated from the Compendium.` },
     );
     setUnanswered(outcome?.kind === "failed" ? { sheet, name: option.name, unkept: kept } : undefined);
@@ -465,9 +480,21 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
           ))}
         </fieldset>
       )}
+      {brought.map(({ node, lines }) => (
+        <fieldset key={node.id} className={styles.extra}>
+          <legend className={styles.changeLabel}>{node.option.name} also gives</legend>
+          {lines.map(({ id: lineId, line, ticked: on, detail, reason }) => (
+            <label key={lineId} className={styles.check}>
+              <input type="checkbox" checked={on} onChange={event => setTicks({ ...ticks, [lineId]: event.target.checked })} />
+              <span>{line.label}{line.kind !== "feature" && detail && ` (${detail})`}{reason && <span className={styles.muted}> {reason}</span>}</span>
+            </label>
+          ))}
+        </fieldset>
+      ))}
+      {preview.loading && <p role="status" className={styles.muted}>Reading the Compendium…</p>}
       <CommandNote command={command} />
       <div className={styles.actions}>
-        <Button size="sm" variant="primary" disabled={command.locked} loading={command.pending} onClick={() => void confirm()}>
+        <Button size="sm" variant="primary" disabled={command.locked || preview.loading} loading={command.pending} onClick={() => void confirm()}>
           Update {drift.origin.name}
         </Button>
         <Button size="sm" onClick={onClose}>Not now</Button>

@@ -321,7 +321,7 @@ export const EntitySheet: React.FC<{
         </SheetBody>
       ) : (showAllSections ? sections.length > 0 : hasSpellcasting) && (
         <SheetBody>
-          <EntityEntrySections entity={entity} kinds={showAllSections ? undefined : SPELLCASTING_ONLY} ruleLinks />
+          <EntityEntrySections entity={entity} kinds={showAllSections ? undefined : SPELLCASTING_ONLY} />
         </SheetBody>
       )}
 
@@ -330,7 +330,7 @@ export const EntitySheet: React.FC<{
           <summary>Traits and actions</summary>
           {featuresOpen && (
             <SheetBody>
-              <EntityEntrySections entity={entity} kinds={WITHOUT_SPELLCASTING} ruleLinks />
+              <EntityEntrySections entity={entity} kinds={WITHOUT_SPELLCASTING} />
             </SheetBody>
           )}
         </details>

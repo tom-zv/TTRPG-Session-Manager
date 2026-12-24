@@ -493,13 +493,19 @@ describe("Browsing items", () => {
     const family = await card("+1 Weapon");
     const specifics = await within(family).findByRole("region", { name: "Specific items" });
     const xphbRow = within(specifics).getByText("Longsword (XPHB)").closest("li")!;
-    await user.click(within(xphbRow).getByRole("button", { name: "+1 Longsword" }));
+    await user.click(within(xphbRow).getByRole("link", { name: "+1 Longsword" }));
 
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${plusOneXphb.id}`));
     const specific = await card("+1 Longsword");
-    expect(within(specific).getByRole("button", { name: "Longsword (XPHB)" })).toBeVisible();
-    await user.click(within(specific).getByRole("button", { name: "+1 Weapon (DMG)" }));
+    expect(within(specific).getByRole("link", { name: "Longsword (XPHB)" })).toBeVisible();
+    await user.click(within(specific).getByRole("link", { name: "+1 Weapon (DMG)" }));
     expect(await card("+1 Weapon")).toBeVisible();
+
+    // Each link in a page is a history entry of its own.
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${plusOneXphb.id}`));
+    await go(-1);
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${weaponFamily.id}`));
   });
 });
 
@@ -1029,8 +1035,8 @@ describe("Item catalog regressions", () => {
 
     const members = () => within(screen.getByRole("region", { name: "Items in this group" }));
     await within(await card(group.name)).findByRole("region", { name: "Items in this group" });
-    expect(members().getByRole("button", { name: weaponFamily.name })).toBeVisible();
-    await user.click(members().getByRole("button", { name: plusOnePhb.name }));
+    expect(members().getByRole("link", { name: weaponFamily.name })).toBeVisible();
+    await user.click(members().getByRole("link", { name: plusOnePhb.name }));
     expect(await card(plusOnePhb.name)).toBeVisible();
     await user.click(screen.getByRole("checkbox", { name: "Show specific variants" }));
     expect(await within(await itemList()).findByRole("option", { name: /^\+1 Longsword/ })).toBeVisible();
@@ -1053,9 +1059,9 @@ describe("Item catalog regressions", () => {
 
     pressRow(within(list).getByRole("option", { name: /^Equipment display/ }));
     await within(await card(group.name)).findByRole("region", { name: "Items in this group" });
-    expect(members().getByRole("button", { name: longswordPhb.name })).toBeVisible();
-    expect(members().queryByRole("button", { name: weaponFamily.name })).not.toBeInTheDocument();
-    expect(members().queryByRole("button", { name: plusOnePhb.name })).not.toBeInTheDocument();
+    expect(members().getByRole("link", { name: longswordPhb.name })).toBeVisible();
+    expect(members().queryByRole("link", { name: weaponFamily.name })).not.toBeInTheDocument();
+    expect(members().queryByRole("link", { name: plusOnePhb.name })).not.toBeInTheDocument();
   });
 
   // Each starts a write the server holds: a save from the editing sheet, or a confirmed delete.

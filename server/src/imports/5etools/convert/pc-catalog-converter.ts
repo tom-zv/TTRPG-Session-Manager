@@ -7,6 +7,7 @@ import {
   type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { PcPrerequisiteBranch, PcPrerequisiteClause } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
@@ -22,7 +23,7 @@ import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, typ
 import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type ChoicePools } from "./pcChoicePools.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { embeddedStatblocks, type EmbeddedStatblock } from "./embeddedStatblocks.js";
-import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBlocks, type RenderOptions, type TextLinks } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
@@ -36,6 +37,7 @@ import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { armorModels, optionalReplacements, subclassReplacements, worldSkipped, type PairLookup } from "./classPairs.js";
 import { printedUses } from "./printedUses.js";
 import { rageDamageEntries } from "./rageDamage.js";
+import { classTableColumns } from "./classTableColumns.js";
 import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, reviewedSpellbookPicks, spellSlots, writesInBook } from "./spellPayments.js";
 import { bonusDisciplines, PSIONIC_FAMILIES, psionicOption, psionicProgressions } from "./psionics.js";
 import { applyChoiceRules } from "./choiceRules.js";
@@ -143,7 +145,8 @@ const CLASS_KINDS = ["class", "subclass", "classFeature", "subclassFeature"] as 
  */
 const SHARED_CLASS_FEATURES: ReadonlySet<string> = new Set(["ability score improvement", "epic boon"]);
 const ASI_FEAT = "feat:ability score improvement|xphb";
-const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
+/** The kind of option an upstream tag names. */
+export const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
   ...PC_CATALOG_KINDS.map(kind => [kind.toLowerCase(), kind] as const),
   ["race", "species"], ["subrace", "lineage"], ["optfeature", "optionalFeature"],
 ]);
@@ -252,6 +255,14 @@ function parentOf(kind: PcCatalogKind, row: UpstreamRecord): Identity | undefine
   }
 }
 
+/** The option a `reprintedAs` entry names, or undefined for an item, a spell or a malformed entry. */
+function reprintTarget(row: InputRow, value: unknown): Identity | undefined {
+  const uid = text(isRecord(value) ? value.uid : value);
+  const tag = text(isRecord(value) ? value.tag : undefined)?.toLowerCase();
+  const kind = tag ? KIND_BY_TAG.get(tag) : row.identity.kind === "lineage" ? "species" : row.identity.kind;
+  return uid && kind ? decodeUid(kind, uid) : undefined;
+}
+
 function reprintProjection(row: InputRow): UpstreamRecord {
   const reprintedAs = asArray(row.raw.reprintedAs).flatMap(value => {
     const uid = text(isRecord(value) ? value.uid : value);
@@ -260,8 +271,7 @@ function reprintProjection(row: InputRow): UpstreamRecord {
       const [name, source] = uid.split("|").map(part => part.trim());
       return name ? [`${name}|${source || (tag === "item" ? "DMG" : "PHB")}`] : [];
     }
-    const kind = tag ? KIND_BY_TAG.get(tag.toLowerCase()) : row.identity.kind === "lineage" ? "species" : row.identity.kind;
-    const target = uid && kind ? decodeUid(kind, uid) : undefined;
+    const target = reprintTarget(row, value);
     return target ? [`${target.name}|${target.source}`] : [];
   });
   return { source: row.identity.source, reprintedAs };
@@ -457,11 +467,67 @@ function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: Source
   return variants;
 }
 
+/** One printed option: what a mention of it can open. */
+export interface PcOptionPrinting {
+  key: string;
+  kind: PcCatalogKind;
+  /** The name and book the option is stored under. */
+  name: string;
+  source: string;
+  /** Whether a whole import stores it. */
+  kept: boolean;
+  /** The keys of the options that replace it. */
+  reprints: string[];
+  /** The species a lineage is printed for. */
+  species?: string;
+}
+
+/**
+ * Every option the files print, for the lookup of mentions. Which of them an import stores also depends on what other
+ * options name (a feature of a left-out class, a subclass printed for two classes), so this converts them all; that
+ * takes about half a second.
+ */
+export function readPcOptionPrintings(inputs: PcCatalogInputs, filter: SourceFilter): PcOptionPrinting[] {
+  const { rows } = buildPcCatalogImportPlan(inputs, filter.wholeCatalog);
+  const kept = new Map(rows.map(row => [row.key, row]));
+  const printings = new Map<string, PcOptionPrinting>();
+  for (const input of readRows(inputs, { rows: [], counts: {} as PcCatalogImportPlan["counts"], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] })) {
+    const { key, kind, name, source } = input.identity;
+    if (printings.has(key)) continue;
+    printings.set(key, {
+      key, kind, name: displayName(name), source, kept: kept.has(key),
+      reprints: asArray(input.raw.reprintedAs).flatMap(value => reprintTarget(input, value)?.key ?? []),
+      ...(kind === "lineage" && input.parent ? { species: input.parent.name } : {}),
+    });
+  }
+  // The versions a record holds (Magic Initiate; Cleric) are options of their own.
+  for (const { key, kind, name, source } of rows) {
+    if (!printings.has(key)) printings.set(key, { key, kind, name, source, kept: true, reprints: [] });
+  }
+  return [...printings.values()];
+}
+
+/**
+ * The keys an option mention can mean, best first: `{@feat Alert}`, `{@classFeature Rage|Barbarian|XPHB|1}`. A name
+ * without its book is the revised printing, else the 2014 Player's Handbook's, which upstream means then. A class
+ * mention that goes on to a subclass (`{@class Cleric|PHB|War|War|PHB}`) means the subclass.
+ */
+export function mentionedPcOptionKeys(tag: string, body: string, revisedBooks: Iterable<string>): string[] {
+  const kind = KIND_BY_TAG.get(tag);
+  if (!kind) return [];
+  const [name = "", source = "", , subclass = "", subclassSource = ""] = body.split("|").map(part => part.trim());
+  const keysOf = (kind: PcCatalogKind, ...uids: string[]) => uids.flatMap(uid => decodeUid(kind, uid)?.key ?? []);
+  if (kind === "class" && subclass) return keysOf("subclass", [subclass, name, source, subclassSource].join("|"));
+  const bookless = ["class", "feat", "species", "background"].includes(kind) && !source;
+  return keysOf(kind, ...(bookless ? [...revisedBooks].map(book => `${name}|${book}`) : []), body);
+}
+
 /** The item lists finite training values come from, read once per import. */
 interface TrainingPools {
   tools: ChoicePools;
   weapons: WeaponPools;
   statblock: EmbeddedStatblock;
+  links: TextLinks;
 }
 
 type FeatureList = OptionList & { grantsAll: boolean };
@@ -471,6 +537,8 @@ type NormalizeContext = {
   pools: ChoicePools;
   weapons: WeaponPools;
   statblock: EmbeddedStatblock;
+  /** What the mentions of a section text open. */
+  links: TextLinks;
   /** The edition whose tool, language and weapon lists the option's choices use (pcChoicePools.editionOf). */
   poolEdition?: PcCatalogEdition;
   /** The option's rendered rules text, which names a literal "other" language. */
@@ -1932,7 +2000,7 @@ const CREATURE_TYPE_WORDS: Readonly<Record<string, string>> = {
 function creatureTypeSection(raw: UpstreamRecord, { row, unsupported }: NormalizeContext): void {
   const [type, ...others] = strings(raw.creatureTypes);
   if (row.kind !== "species" || !type || type === "humanoid" && !others.length) return;
-  if (row.content.sections.some(({ title, text }) => /creature type/i.test(`${title ?? ""} ${text}`))) return;
+  if (row.content.sections.some(({ title, text }) => /creature type/i.test(stripInlineTags(`${title ?? ""} ${text}`)))) return;
   const words = others.length ? undefined : CREATURE_TYPE_WORDS[type];
   if (words) row.content.sections.unshift({ title: "Creature Type", text: `You are ${words}.` });
   else unsupported("Unsupported creature type.");
@@ -2130,7 +2198,8 @@ const ENTRY_REFERENCE_FIELDS = [
   ["refOptionalfeature", "optionalFeature", "optionalfeature"], ["refFeat", "feat", "feat"],
 ] as const;
 
-// Section text keeps its spell and item links; a lead-in is printed as plain words.
+// Section text keeps its spell and item links, and the ones `NormalizeContext.links` finds; a lead-in is
+// printed as plain words. Everything this file reads out of a text reads the printed entries, never a section.
 const SECTION_TEXT_OPTIONS: RenderOptions = { ...DESCRIPTION_TEXT_OPTIONS, nested: true };
 const SECTION_LABEL_OPTIONS: RenderOptions = { nested: true };
 const NAMED_TEXT_TYPES = new Set(["statblock", "abilityDc", "abilityAttackMod"]);
@@ -2189,7 +2258,7 @@ function normalizeSections(entries: unknown, context: NormalizeContext): PcCatal
     }
     const warnings: string[] = [];
     const rendered = renderEntryBlocks(name && isRecord(processed) ? { ...processed, name: undefined } : processed, {
-      text: SECTION_TEXT_OPTIONS, label: SECTION_LABEL_OPTIONS, complete: true, statblock: context.statblock, warnings,
+      text: { ...SECTION_TEXT_OPTIONS, links: context.links }, label: SECTION_LABEL_OPTIONS, complete: true, statblock: context.statblock, warnings,
     });
     warnings.forEach(context.unsupported);
     return rendered ? [{ title, text: rendered, requires: requires.length ? [...new Set(requires)] : undefined }] : [];
@@ -2652,8 +2721,14 @@ function normalizeRow(
   }
   const unsupportedMessages = new Set<string>();
   let renderedParagraphs: string[] | undefined;
+  // An option's own name in its text opens nothing new.
+  const { option } = pools.links;
+  const links: TextLinks = option ? { ...pools.links, option: (tag, body) => {
+    const target = option(tag, body);
+    return target?.key === row.key ? undefined : target;
+  } } : pools.links;
   const context: NormalizeContext = {
-    row, pools: pools.tools, weapons: pools.weapons, statblock: pools.statblock, optionLists: [], styleLinks: [], supersededChoice: awards.superseded.get(identity.key),
+    row, pools: pools.tools, weapons: pools.weapons, statblock: pools.statblock, links, optionLists: [], styleLinks: [], supersededChoice: awards.superseded.get(identity.key),
     poolEdition: poolEditionOf(raw, identity.source),
     paragraphs: () => (renderedParagraphs ??= paragraphs(raw.entries)),
     itemLines: () => itemLines(raw.entries),
@@ -2787,6 +2862,10 @@ function normalizeRow(
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, row);
   calculatedEffects(context, raw);
+  if (row.kind === "class" || row.kind === "subclass") {
+    const tableColumns = classTableColumns(raw, row.kind, metadata, context.unsupported);
+    if (tableColumns) metadata.tableColumns = tableColumns;
+  }
   abilityChoices(raw, context);
   linkIncreasedAbility(raw, context);
   const mastery = masteryAwards(row.key, raw, awards.masteryKinds, awards.meleeMasteryKinds);
@@ -3218,7 +3297,10 @@ function sameProficiencySubstitutes({ content: { metadata, choices } }: PcCatalo
 
 const SAME_PROFICIENCY_KINDS = new Set<PcCatalogKind>(["background", "species", "lineage", "class"]);
 
-export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({})): PcCatalogImportPlan {
+/** `links`: what the mentions of the options' section texts open. Without them every mention is words. */
+export function buildPcCatalogImportPlan(
+  inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({}), links: TextLinks = {},
+): PcCatalogImportPlan {
   const counts = Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>;
   const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
   const raw = readRows(inputs, plan);
@@ -3260,7 +3342,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   }
   const firstInvalid = new Set(plan.invalid.map(issue => issue.label));
   const itemFiles = resolvedItemFiles([inputs.itemsBase, inputs.items]);
-  const pools: TrainingPools = { tools: toolPools(itemFiles, filter), weapons: weaponPools(itemFiles, filter), statblock: embeddedStatblocks(itemFiles) };
+  const pools: TrainingPools = { tools: toolPools(itemFiles, filter), weapons: weaponPools(itemFiles, filter), statblock: embeddedStatblocks(itemFiles), links };
 
   // When a 2014 base class is excluded (e.g. PHB) and 5etools provides a 2024-compatible twin
   // subclass on a kept class (same shortName, className, source), drop the orphaned 2014 copy.

@@ -122,6 +122,17 @@ test("the turn of somebody the viewer is not shown stays without a name, and so 
   expect(JSON.stringify(rows.map(({ label, rule }) => [label, rule]))).not.toMatch(/Captain|instanceId/);
 });
 
+test("a player is not told that somebody they are not shown takes an extra turn", () => {
+  const seen = people().filter(member => member.instanceId !== 0);
+  const [check] = pendingForTurn({ ...board, effects: roar });
+  const when = (owner?: { name: string; memberIds: number[] }) => {
+    const extra = { ...check, turn: { ...check.turn!, slotId: "extra:0" as const } };
+    return saveRows(roar, [extra], seen, false, () => true, true, seen, { userId: 2, isGm: false }, () => owner)[0].when;
+  };
+  expect(when()).toBe("End of another turn");
+  expect(when({ name: "Captain", memberIds: [0] })).toBe("End of Captain’s extra turn");
+});
+
 test("two checks that read alike do not hint at a caster the viewer is not shown", () => {
   const two = cast(roar, 1, [3]), seen = people().filter(member => member.instanceId !== 0);
   const rows = (members: DnD5eEntity[], isGm: boolean) => saveRows(two, [...pendingForTurn({ ...board, effects: roar }),

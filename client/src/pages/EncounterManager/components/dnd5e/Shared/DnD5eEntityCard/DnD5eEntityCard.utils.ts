@@ -408,29 +408,27 @@ const getOrdinalSuffix = (num: number): string => {
 export const WIDE_CARD_MIN_SECTION_CHARS = 500;
 
 /**
- * A text of the stat block as a card in a fight prints it: the mentions an import wrote are words. A
- * creature that somebody names in a hand-written block stays a link, and its tag looks the same, so the
- * block's origin tells them apart.
+ * A text as the card's width is measured: an imported mention counts as the words it shows, not as its
+ * longer tag. A creature or class feature named in a hand-written block counts as written.
  */
-export const cardText = ({ origin }: Pick<DnD5eEntityDetails, "origin">, text: string): string =>
-  importedAsWords(text, { creatures: origin === "imported" });
+const measuredText = ({ origin }: Pick<DnD5eEntityDetails, "origin">, text: string): string =>
+  importedAsWords(text, { records: origin === "imported" });
 
 /**
  * Characters of text across the stat block's sections: entry names, descriptions and spell names.
- * Imported mentions count as the words the card prints, not as their longer tags.
  */
 const entitySectionTextLength = (entity: DnD5eEntityDetails): number =>
   buildEntitySections(entity).reduce(
     (total, section) =>
       total +
       section.entries.reduce((sum, entry) => {
-        if (entry.kind !== "spellcasting") return sum + entry.name.length + cardText(entity, entry.description).length;
+        if (entry.kind !== "spellcasting") return sum + entry.name.length + measuredText(entity, entry.description).length;
         const { name, descriptions = [], levels = [], frequencyGroups = [] } = entry.spellcasting;
         const spells = [...levels, ...frequencyGroups].flatMap(group => group.spells);
         return (
           sum +
           name.length +
-          descriptions.reduce((length, text) => length + cardText(entity, text).length, 0) +
+          descriptions.reduce((length, text) => length + measuredText(entity, text).length, 0) +
           spells.reduce((length, spell) => length + spell.name.length + 2, 0)
         );
       }, 0),

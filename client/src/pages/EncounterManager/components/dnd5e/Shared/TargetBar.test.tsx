@@ -58,7 +58,7 @@ function deliver(version: number, event: DnD5eEncounterEvent) {
 }
 afterEach(() => resetFakeSockets());
 
-async function board(snapshot = fight()) {
+async function board(snapshot = fight(), details = [scout, seren]) {
   installLayoutApis();
   installMatchMedia(1440);
   liveVersion = snapshot.version;
@@ -66,7 +66,7 @@ async function board(snapshot = fight()) {
     previewHandler(() => Math.max(liveVersion, snapshot.version)),
     notesRead,
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
-    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: details })),
     http.get("/api/dnd5e/encounters/7/history", () => json({
       encounterId: 7, version: snapshot.version, phase: "running", runId: fightId, entries: [], nextCursor: null,
     })),
@@ -427,7 +427,7 @@ test.each(["{Enter}", "{Tab}"])("ending combat cancels a focused temp clear befo
   await user.keyboard("0");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
   deliver(2, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   await user.keyboard(key);
   expect(requests()).toHaveLength(0);
   expect(screen.queryByLabelText("Temporary HP: 9")).toBeNull();
@@ -443,7 +443,11 @@ test("End closes live actions and keeps inspection, statistics and explicit rese
   await user.click(button("Select group Scouts"));
   await user.click(button("Damage"));
   deliver(1, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  // The GM's strip says the End, names the board and says once what stays open.
+  const strip = (await screen.findByText(/Ended · Round/)).closest('[role="status"]');
+  expect(strip).toHaveTextContent(/^Ended · Round \d+Final boardActivity, GM notes and statistics stay open\.$/);
+  expect(screen.queryByText("Read-only")).toBeNull();
+  expect(screen.queryByText("Final roster")).toBeNull();
   await user.keyboard("dhea");
   for (const label of [/Temporary HP/, /HP amount/, /More actions for/, /Target amount/]) {
     expect(screen.queryAllByLabelText(label)).toHaveLength(0);
@@ -532,7 +536,7 @@ test("a late refusal after End cannot reopen a live draft or steal focus", async
   await user.keyboard("4{Enter}");
   expect(button("Apply")).toBeDisabled();
   deliver(1, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   button("Encounter").focus();
   await act(async () => answer(null, { success: false, error: "Combat ended" }));
   expect(button("Encounter")).toHaveFocus();
@@ -573,7 +577,7 @@ test("a changed phase on rejoin discards the previous selection and damage draft
   snapshot.version++;
   snapshot.phase = "ended";
   act(() => socket().serverConnect());
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   expect(screen.queryByLabelText("Target amount")).toBeNull();
   expect(screen.queryByLabelText("Board selection")).toBeNull();
   expect(screen.queryByLabelText("Select group Scouts")).toBeNull();
@@ -643,7 +647,7 @@ test("ending combat closes the picker and disarms its shortcut until reset", asy
   await user.keyboard("a");
   expect(picker()).toBeVisible();
   deliver(1, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   expect(picker()).toBeNull();
   await user.keyboard("a");
   expect(picker()).toBeNull();
@@ -1116,7 +1120,7 @@ test("Cancel keeps a damage draft, and a changed End review needs a fresh choice
   await user.click(button("End combat"));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "endCombat", values: { review: "11" } }] });
   deliver(1, { type: "endCombat", values: {} });
-  await screen.findByText(/Final board locked/);
+  await screen.findByText("Final board");
   expect(screen.queryByLabelText("Target amount")).toBeNull();
   expect(screen.getAllByRole("button", { name: /Stats & Log|Combat Summary/ })).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: /^Activity/ }));
@@ -1343,7 +1347,7 @@ test("a player's hit, another tab's edit and a turn behind an open End leave the
   await user.click(button("End combat"));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "endCombat", values: { review: "v2" } }] });
   deliver(4, { type: "endCombat", values: {} });
-  await screen.findByText(/Final board locked/);
+  await screen.findByText("Final board");
   expect(screen.queryByLabelText("Target amount")).toBeNull();
   expect(requests()).toHaveLength(2);
 });
@@ -1930,7 +1934,106 @@ test("the open Acting as list takes the keyboard once, and a change on the board
 test("on the ended board a combatant without an initiative shows a dash, and a rolled 0 stays 0", async () => {
   await board(wounded({ 0: { initiative: 0, initiativeEntered: false }, 8: { initiative: 0, initiativeEntered: true } }));
   deliver(1, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   const score = (id: number) => document.querySelector(`[data-entity-instance-id="${id}"] [class*="initiativeTabValue"]`)?.textContent;
   expect([score(0), score(8)]).toEqual(["—", "0"]);
+});
+
+const wyrm: DnD5eEntityDetails = { ...scout, actions: [
+  { actionType: "action", name: "Bite", description: "Melee Attack Roll: +9, reach 10 ft. Hit: 16 (2d10 + 5) Piercing damage plus 7 (2d6) Fire damage." },
+  { actionType: "action", name: "Ash Breath (Recharge 5-6)", description: "Each creature in a 30-foot cone must make a DC 17 Dexterity saving throw, taking 5 (1d8) fire damage and 9 (2d8) cold damage on a failed save, or half as much damage on a successful one." },
+] };
+
+test("a number of a read creature's action opens a hit credited to that creature, and Apply sends what the fields show", async () => {
+  // Every die shows the middle face: 6 on a d10, 4 on a d6.
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const user = await board({ ...fight(), currentTurn: 0 }, [wyrm, seren]);
+  await user.keyboard("{Alt>}");
+  await user.click(button("Lookout 8"));
+  await user.keyboard("{/Alt}");
+  await user.click(button("Lookout 4"));
+  await user.keyboard("{Control>}");
+  await user.click(button("Seren"));
+  await user.keyboard("{/Control}");
+  const bite = await inspector().findByRole("button", { name: "Roll and open Damage: Bite, 16 (2d10 + 5)" });
+  await user.click(bite);
+  expect(button("Source · Lookout 4")).toBeVisible();
+  expect(screen.getByRole("form", { name: "Action targets" })).toHaveTextContent("Source ·Lookout 4⌄· Bite");
+  expect(screen.getByLabelText("piercing damage")).toHaveValue("17");
+  expect(screen.getByLabelText("piercing damage")).toHaveFocus();
+  expect(screen.getByLabelText("fire damage")).toHaveValue("8");
+  await user.keyboard("{Escape}");
+  expect(bite).toHaveFocus();
+  expect(requests()).toEqual([]);
+  await user.click(button(/^Resume Damage/));
+  await user.click(button("Critical, double dice"));
+  expect(screen.getByLabelText("piercing damage")).toHaveValue("29");
+  await user.clear(screen.getByLabelText("piercing damage"));
+  // Without a layout every pointer press lands on the panel resize handle, so the focus is left where clear put it.
+  await user.keyboard("20");
+  await ready();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject(reviewed([0], "20+4+4+4+4", { kind: "combatant", instanceId: 4 }));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    portions: [{ amount: 20, damageType: "piercing" }, { amount: 16, damageType: "fire" }],
+  } }] });
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Action targets" })).toBeNull());
+  // The nomination was never this hit's source and still waits.
+  expect(button("Next source · Lookout 8 ×")).toBeVisible();
+});
+
+test("those marked as saved take half of each type, in the same shares Adjust shows", async () => {
+  const user = await board(fight(), [wyrm, seren]);
+  await user.click(button("Lookout 4"));
+  await user.keyboard("{Control>}");
+  await user.click(button("Seren"));
+  await user.keyboard("{/Control}");
+  await user.click(await inspector().findByRole("button", { name: "Open Damage and mark who saved: Ash Breath, DC 17" }));
+  expect(screen.getByRole("form", { name: "Action targets" })).toHaveTextContent("Ash Breath · DC 17 DEX");
+  expect(screen.queryByRole("button", { name: "Critical, double dice" })).toBeNull();
+  await user.click(button("Printed average"));
+  const saved = await screen.findByRole("button", { name: "Saved · half · Seren" });
+  expect(saved).toHaveAttribute("aria-pressed", "false");
+  await user.click(saved);
+  expect(screen.getByRole("form", { name: "Action targets" })).toHaveTextContent(/Seren.*6 damage/);
+  await user.click(button(/Adjust damage/));
+  expect(share("Seren", "Half")).toHaveAttribute("aria-pressed", "true");
+  await user.click(share("Seren", "Zero"));
+  await user.click(button("Done"));
+  expect(button("Saved · half · Seren")).toHaveAttribute("aria-pressed", "false");
+  await user.click(button("Saved · half · Seren"));
+  await ready();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
+    expression: "5+9", portions: [{ amount: 5, damageType: "fire" }, { amount: 9, damageType: "cold" }],
+    actionSource: { kind: "combatant", instanceId: 4 }, recipients: [{ recipient: { instanceId: 0 }, share: "half" }],
+  } }] });
+});
+
+test("one amount typed in place of a printed hit's fields stays the amount, whatever it reads", async () => {
+  const claw = { actionType: "action" as const, name: "Claw", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 Fire damage." };
+  const user = await board(fight(), [{ ...wyrm, actions: [claw] }, seren]);
+  await user.click(button("Lookout 4"));
+  await user.keyboard("{Control>}");
+  await user.click(button("Seren"));
+  await user.keyboard("{/Control}");
+  await user.click(await inspector().findByRole("button", { name: "Roll and open Damage: Claw, 7" }));
+  const resolve = async (choice: string) => {
+    await user.click(button("Damage options"));
+    await user.click(button(choice));
+  };
+  await resolve("Use already-resolved damage");
+  await resolve("Use rolled damage");
+  expect(screen.getByLabelText("fire damage")).toHaveValue("7");
+  await resolve("Use already-resolved damage");
+  await user.clear(screen.getByLabelText("Target amount"));
+  await user.keyboard("5");
+  await resolve("Use rolled damage");
+  await user.selectOptions(await screen.findByLabelText("Remaining type"), "slashing");
+  await user.clear(screen.getByLabelText("Target amount"));
+  await user.keyboard("72");
+  expect(screen.queryByLabelText("fire damage")).toBeNull();
+  await ready();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { portions: [{ amount: 72, damageType: "slashing" }] } }] });
 });

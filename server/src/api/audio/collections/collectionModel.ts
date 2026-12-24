@@ -72,15 +72,6 @@ export async function getCollectionById(type: string, collectionId: number): Pro
   return result as CollectionDB[];
 }
 
-/** Whether a collection of any type has the id. */
-export async function collectionExists(collectionId: number): Promise<boolean> {
-  const [rows] = await audioPool.execute<RowDataPacket[]>(
-    `SELECT id FROM collections WHERE id = ?`,
-    [collectionId]
-  );
-  return rows.length > 0;
-}
-
 export async function createCollection(type: string, name: string, description: string | null): Promise<number> {
   if (!['playlist', 'sfx', 'ambience'].includes(type)) {
     throw new Error(`Invalid collection type: ${type}`);
@@ -691,7 +682,6 @@ export default {
   getAllCollections,
   getAllCollectionsAllTypes,
   getCollectionById,
-  collectionExists,
   createCollection,
   updateCollection,
   deleteCollection,

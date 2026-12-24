@@ -1,5 +1,5 @@
 import type { PcBuild, PcBuildSave, PcItemModifier, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheet, pcWithDerivedFirstArmor } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
@@ -123,7 +123,9 @@ export function previewVitals(
   const { build } = preview;
   const { owed, confirmedMaximum } = previewMaximum(sheet, build, preview.entity.abilityScores.con, base, typed, gained);
   const { maximum } = confirmedMaximum;
-  const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, build, sheet.play, sheet.inventory.items);
+  // Before the first save (revision zero) the save may find that nobody typed the AC, and derives it from then on.
+  const shown = sheet.revisions.build === 0 ? pcWithDerivedFirstArmor(build, sheet.entity, sheet.inventory.items) : build;
+  const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, shown, sheet.play, sheet.inventory.items);
   const before = contributions(sheet.build, sheet);
   const after = contributions(build, sheet);
   const hpSources = changes(before.hp, after.hp);

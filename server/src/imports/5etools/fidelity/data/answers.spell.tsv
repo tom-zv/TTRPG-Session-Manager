@@ -239,7 +239,7 @@
 0226	S	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link
 0227	S	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link
 0228	S	d:tags:damage,save	damage force; save dexterity
-@Feral Prowl|WoW	30d32c14
+@Feral Prowl|WoW	af92a7a0
 0229	S	v:name	feral prowl
 0230	S	d:kind	level 2 transmutation
 0231	S	d:casting	bonus action
@@ -249,7 +249,7 @@
 0235	M				paraphrase; no passage of the book can be picked for it mechanically
 0236	M				paraphrase; no passage of the book can be picked for it mechanically
 0237	S	t:7.66bdb230+6.59fe822f~you shape shift	yes
-0238	B	r:classfeature:2.fb562338:xphb:2.fb562338~classfeature wild shape	link	words only	stays readable words: imports keep only spell and item links
+0238	S	r:classfeature:2.fb562338:xphb:2.fb562338~classfeature wild shape	link
 0239	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
 0240	S	d:tags:condition	condition invisible
 @Lay Waste|WoW	bbe3e0a2
@@ -266,7 +266,7 @@
 0251	S	t:6.176b6ed9+6.410bff5a~you then teleport	yes
 0252	S	r:variantrule:4.64db1512:xphb:1.17db1627~variantrule line	link
 0253	S	d:tags:damage,save	damage fire; save dexterity
-@Starfall|WoW	eaa1b9ed
+@Starfall|WoW	abb0c771
 0254	S	v:name	starfall
 0255	S	d:kind	level 4 evocation
 0256	S	d:casting	action
@@ -279,7 +279,7 @@
 0263	S	t:6.8b2b71d3+6.692cb155~you call down	yes
 0264	S	t:6.28e11ef1+6.8fbd9e4d~until the start	yes
 0265	S	r:variantrule:4.86dba81a:xphb:1.ad1ebfef~variantrule cylinder	link
-0266	B	r:class:1.8ea7321f:wow:1.8ea7321f~class druid	link	words only	stays readable words: imports keep only spell and item links
+0266	S	r:class:1.8ea7321f:wow:1.8ea7321f~class druid	link
 0267	S	d:tags:damage,save	damage radiant; save dexterity
 @Chaos Bolt|XGE	46324446
 0268	S	v:name	chaos bolt
@@ -728,7 +728,7 @@
 0691	S	h:0386ae30+ba3a873c~overgrowth enrichment	yes
 0692	S	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link
 0693	B	pin	as printed	with the record	not-kept-on-purpose
-@Reincarnate|XPHB	c0d89538
+@Reincarnate|XPHB	747e2182
 0694	S	v:name	reincarnate
 0695	S	d:kind	level 5 necromancy
 0696	S	d:classes	druid
@@ -753,16 +753,16 @@
 0715	S	tr:f134b816~8 human	yes
 0716	S	tr:b5847532~9 orc	yes
 0717	S	tr:aea4c674~10 tiefling	yes
-0718	B	r:race:1.73986025:xphb:1.73986025~race aasimar	link	words only	stays readable words: imports keep only spell and item links
-0719	B	r:race:1.f2ce8b65:xphb:1.f2ce8b65~race dragonborn	link	words only	stays readable words: imports keep only spell and item links
-0720	B	r:race:1.6eefea9b:xphb:1.6eefea9b~race dwarf	link	words only	stays readable words: imports keep only spell and item links
-0721	B	r:race:1.58884926:xphb:1.58884926~race elf	link	words only	stays readable words: imports keep only spell and item links
-0722	B	r:race:1.ce2b3857:xphb:1.ce2b3857~race gnome	link	words only	stays readable words: imports keep only spell and item links
-0723	B	r:race:1.fcb87f9b:xphb:1.fcb87f9b~race goliath	link	words only	stays readable words: imports keep only spell and item links
-0724	B	r:race:1.f8b77970:xphb:1.f8b77970~race halfling	link	words only	stays readable words: imports keep only spell and item links
-0725	B	r:race:1.714daa7a:xphb:1.714daa7a~race human	link	words only	stays readable words: imports keep only spell and item links
-0726	B	r:race:1.a01df6a5:xphb:1.a01df6a5~race orc	link	words only	stays readable words: imports keep only spell and item links
-0727	B	r:race:1.479c4ead:xphb:1.479c4ead~race tiefling	link	words only	stays readable words: imports keep only spell and item links
+0718	S	r:race:1.73986025:xphb:1.73986025~race aasimar	link
+0719	S	r:race:1.f2ce8b65:xphb:1.f2ce8b65~race dragonborn	link
+0720	S	r:race:1.6eefea9b:xphb:1.6eefea9b~race dwarf	link
+0721	S	r:race:1.58884926:xphb:1.58884926~race elf	link
+0722	S	r:race:1.ce2b3857:xphb:1.ce2b3857~race gnome	link
+0723	S	r:race:1.fcb87f9b:xphb:1.fcb87f9b~race goliath	link
+0724	S	r:race:1.f8b77970:xphb:1.f8b77970~race halfling	link
+0725	S	r:race:1.714daa7a:xphb:1.714daa7a~race human	link
+0726	S	r:race:1.a01df6a5:xphb:1.a01df6a5~race orc	link
+0727	S	r:race:1.479c4ead:xphb:1.479c4ead~race tiefling	link
 0728	B	pin	as printed	with the record	not-kept-on-purpose
 @Scrying|XPHB	dd31dacb
 0729	S	v:name	scrying

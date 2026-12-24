@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { itemSources } from "../../../../tests/fixtures/5eToolsItems.js";
 import { buildItemImportPlan } from "./item-converter.js";
+import { buildPcCatalogImportPlan } from "./pc-catalog-converter.js";
 import { transform5eToolsMonster } from "./monster-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 import { transform5eToolsSpell } from "./spell-converter.js";
@@ -47,6 +49,28 @@ test("an item links its description, reads its facts from the words, and a run w
   };
   expect(described(rule)).toBe("You can {@rule Dodge|XPHB|action}.");
   expect(described()).toBe("You can Dodge.");
+});
+
+test("an option links its sections, and its keys, guards, choices and metadata do not change", () => {
+  const plan = (links?: TextLinks) => buildPcCatalogImportPlan({
+    classFiles: [], races: { race: [], subrace: [] }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    feats: { feat: [
+      { name: "Rogue Step", source: "XPHB", prerequisite: [{ level: 4 }], entries: [
+        "Take the {@action Dodge} action.", { type: "entries", name: "{@condition Prone} Foes", entries: ["Beside {@feat Stout|XPHB} you {@action Hide}."] },
+        { type: "table", colLabels: ["d4", "Act"], rows: [["1", "{@action Dash}"]] },
+      ] },
+      { name: "Stout", source: "XPHB", entries: ["Sturdy."] },
+    ] },
+  } as never, createSourceFilter(), links).rows;
+  const [linked, words] = [plan({ rule }), plan()];
+  const texts = (rows: typeof linked) => rows.find(row => row.name === "Rogue Step")!.content.sections.map(section => section.text);
+  expect(texts(linked).join("\n")).toContain("Take the {@rule Dodge|XPHB|action} action.");
+  expect(texts(linked).join("\n")).toContain("| 1 | {@rule Dash|XPHB|action} |");
+  expect(texts(linked).join("\n")).toContain("you {@rule Hide|XPHB|action}.");
+  expect(texts(linked).map(stripInlineTags)).toEqual(texts(words).map(stripInlineTags));
+  const rest = (rows: typeof linked) => rows.map(({ content: { sections, ...content }, ...row }) =>
+    ({ ...row, content, sections: sections.map(({ text: _text, ...section }) => section) }));
+  expect(rest(linked)).toEqual(rest(words));
 });
 
 // Creature mentions stand in the same texts. Which creature they open is replacements.creature.test.ts.

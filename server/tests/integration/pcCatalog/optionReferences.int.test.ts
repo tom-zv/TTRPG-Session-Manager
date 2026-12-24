@@ -77,6 +77,61 @@ test('a batch resolves each reference to the one option the viewer may see', asy
   await send('post', `/pc-options/resolve?campaignId=${campaign.id}`, { refs: Array(101).fill({ name: 'A' }) }).expect(400);
 });
 
+test('a player is not led to the namesake of an option hidden from them, and deleted or foreign ones do not count', async () => {
+  const { send, gm, player, campaign, createOption } = await createCompendium();
+  const elsewhere = await createCampaign(gm.user, {});
+  const hide = (id: number) => send('put', `/pc-options/${id}/visibility`, { hidden: true }).expect(200);
+  const resolve = async (token: string, ...refs: object[]) => ((await send('post', `/pc-options/resolve?campaignId=${campaign.id}`, { refs }, token).expect(200))
+    .body as OptionResolveResult).results.map(result => result.option?.id ?? null);
+
+  // Named without a book: one hidden, one visible.
+  const hidden = await createOption('Rune Oath', { source: 'HB' });
+  const shown = await createOption('Rune Oath', { source: 'HB2' });
+  await hide(hidden.id);
+  const oath = [{ name: 'Rune Oath' }, { name: 'Rune Oath', source: 'HB' }, { name: 'Rune Oath', source: 'HB2' }, { name: 'No Such Oath' }];
+  expect(await resolve(player.token, ...oath)).toEqual([null, null, shown.id, null]);
+  expect(await resolve(gm.token, ...oath)).toEqual([null, hidden.id, shown.id, null]);
+
+  // A subclass is hidden with its class.
+  const guard = await createOption('Runeguard', runeguard);
+  const wall = await createOption('Rune Wall', { kind: 'subclass', parentId: guard.id });
+  await hide(guard.id);
+  expect(await resolve(player.token, { name: 'Rune Wall' })).toEqual([null]);
+  expect(await resolve(gm.token, { name: 'Rune Wall' })).toEqual([wall.id]);
+
+  // What another campaign lists, or the GM deleted, is no namesake here.
+  const here = await createOption('Rune Song');
+  const far = await createOption('Rune Song');
+  await send('put', `/pc-options/${far.id}/campaigns`, { campaignIds: [elsewhere.id] }).expect(200);
+  const gone = await createOption('Rune Song');
+  await send('delete', `/pc-options/${gone.id}?cascade=1`).expect(204);
+  expect(await resolve(player.token, { name: 'Rune Song' })).toEqual([here.id]);
+  expect(await resolve(gm.token, { name: 'Rune Song' })).toEqual([here.id]);
+});
+
+test('renaming an option repairs its imported mentions in all four families, and they still open', async () => {
+  const { send, player, campaign, createOption, createItem, createEntity } = await createCompendium();
+  const guard = await createOption('Runeguard', runeguard);
+  const text = 'Ask {@option Runeguard|HB|class|the guards} here.';
+  const feat = await createOption('Rune Adept', { description: text });
+  const item = await createItem('Rune Shield', { details: { description: text } });
+  const entity = await createEntity('Keeper', { traits: [{ name: 'Training', description: text }] });
+  const { spell } = (await send('post', '/spells', {
+    name: 'Rune Call', source: 'HB', level: 1, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: text,
+    classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+  }).expect(201)).body as { spell: { id: number } };
+
+  expect((await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200)).body)
+    .toMatchObject({ renamed: { options: 1, items: 1, entities: 1, spells: 1, total: 4 } });
+  const paths = [`/pc-options/${feat.id}`, `/items/${item.id}`, `/entities/${entity.templateId}`, `/spells/${spell.id}`];
+  for (const path of paths) {
+    expect(JSON.stringify((await send('get', path).expect(200)).body)).toContain('Ask {@option Glyphguard|HB|class|the guards} here.');
+  }
+  const { body } = await send('post', `/pc-options/resolve?campaignId=${campaign.id}`, { refs: [{ name: 'Glyphguard', source: 'HB', kind: 'class' }] }, player.token).expect(200);
+  expect((body as OptionResolveResult).results[0]!.option).toMatchObject({ id: guard.id });
+});
+
 test('renaming a creature repairs the {@creature} tags that mean it', async () => {
   const { send, createOption, createEntity } = await createCompendium();
   const wolf = await createEntity('Ash Wolf', { source: 'HB' });

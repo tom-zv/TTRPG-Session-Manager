@@ -21,7 +21,11 @@ beforeEach(() => {
   installMatchMedia(1280);
   installLayoutApis();
   dropOptionSlot();
-  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+  server.use(
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    // The page looks up the class's starting gear once a save closes the editor.
+    http.post("/api/dnd5e/items/resolve", () => json({ results: [] })),
+  );
 });
 
 function Host() {

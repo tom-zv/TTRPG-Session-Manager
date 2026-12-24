@@ -1279,7 +1279,7 @@
 1217	S	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link
 1218	S	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link
 1219	D	t:15.2a41c396~exalted +3 ac	yes	no	Expected book wording or units differ from or exceed raw evidence
-@named:judgment armor|wow	c8a15dea
+@named:judgment armor|wow	1a357888
 1220	S	v:name	judgment armor
 1221	S	d:cite	wow 110
 1222	S	v:category	heavy armor
@@ -1945,13 +1945,13 @@
 1856	M				summary of the container; no stored field holds it
 1857	S	t:6.bc037502+6.ad9e0151~a waterskin holds	yes
 1858	M				audit cross-check, not one stored fact
-@named:whistle-stick|oga	10ee4525
+@named:whistle-stick|oga	5b3778a7
 1859	S	v:name	whistle stick
 1860	S	d:cite	oga 4
 1861	M				summary of the header; no stored field holds it
 1862	M				summary of the rarity; no stored field holds it
 1863	S	t:6.87e49a72+6.1c82d3ef~the grung of	yes
-1864	B	r:race:1.3c3b0308:oga:1.3c3b0308~race grung	link	words only	stays readable words: imports keep only spell and item links
+1864	S	r:race:1.3c3b0308:oga:1.3c3b0308~race grung	link
 1865	B	r:book:3.71083f29:oga:3.71083f29~book one grung above	link	words only	the app has no link of this kind
 1866	B	r:language:2.d529dcb6:phb:2.d529dcb6~language thieves' cant	link	words only	the app has no link of this kind
 @named:witchlight vane|wbtw	80143582

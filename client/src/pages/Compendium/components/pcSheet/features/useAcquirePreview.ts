@@ -14,6 +14,8 @@ export type AcquirePreviewBase = {
   cantrips?: readonly { id: number; name: string; source?: string }[];
   /** False where nothing draws a package question: a grant with a substitute is then left unanswered. */
   defaults?: boolean;
+  /** Features the campaign's players cannot see, which only a GM's records list, are left out: the server marks them. */
+  withoutHidden?: boolean;
   /** `PcSheet.leftOutClassFeatures`; the hook takes the open sheet's. */
   leftOut?: PcSheet["leftOutClassFeatures"];
   /** `PcSheet.catalogStates`, which tells an origin hidden from the player; the hook takes the open sheet's. */

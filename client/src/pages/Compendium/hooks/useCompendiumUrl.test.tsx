@@ -292,3 +292,47 @@ describe("edit mode left before the address that opened it is shown", () => {
     await waitFor(() => expect(result.current.edits.entities).toEqual({ target: 1, from: null }));
   });
 });
+
+test("EU-R1: a tab chosen while a followed link waits is where Discard goes", async () => {
+  // The editor's guard: a second request replaces the first, whose answer is then "stay".
+  let waiting: { leave: () => void; stay?: () => void } | null = null;
+  const mayLeave = vi.fn<LeaveGuard>((leave, stay) => {
+    waiting?.stay?.();
+    waiting = { leave, stay };
+  });
+  const { result, rerender } = renderGuarded(mayLeave);
+  await act(async () => result.current.navigate("/compendium?spell=5"));
+  expect(mayLeave).toHaveBeenCalledTimes(1);
+
+  // The tab's click asks the same guard; its Discard runs what was rendered at the click.
+  const { showSection } = result.current.url;
+  act(() => mayLeave(() => showSection("items")));
+  rerender({ guarded: true });
+  await act(async () => waiting?.leave());
+  rerender({ guarded: false });
+
+  expect(result.current.url.section).toBe("items");
+  expect(result.current.address).toBe("/compendium?section=items");
+  expect(mayLeave).toHaveBeenCalledTimes(2);
+});
+
+test("EU-R2: a link to the address last shown, followed before the written one is shown, is followed", async () => {
+  window.history.replaceState(null, "", "/compendium?entity=1");
+  let open = () => {};
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  const Gate = () => {
+    if (useLocation().search.includes("entity=2")) use(gate);
+    return null;
+  };
+  const { result } = renderHook(() => ({ url: useCompendiumUrl(true), navigate: useNavigate() }), {
+    wrapper: ({ children }) => <BrowserRouter>{children}<Suspense><Gate /></Suspense></BrowserRouter>,
+  });
+  // A row chosen: the address is written, and its render is held back.
+  await act(async () => result.current.url.select("entities", 2));
+  // The link on the page still shown names that page's address: React Router replaces the entry.
+  await act(async () => result.current.navigate("/compendium?entity=1", { replace: true }));
+  await act(async () => open());
+
+  expect(result.current.url.selection.entities).toBe(1);
+  expect(window.location.search).toBe("?entity=1");
+});

@@ -131,11 +131,22 @@ export function pcLeftOutOf(mark: string): { level: number; id: number } | undef
   return { level, id };
 }
 
+/**
+ * A line of the owner's plan the player turned down: `declined.<line key>`. The save or Update that decided the line did not
+ * take it, or a save took it off the sheet by hand (`BuildResolver.turnedDownMarks`). A review of an Update starts it
+ * unticked. The mark goes once the line is held again. The server writes it, and only `PcSheet.turnedDownLines` tells of it.
+ */
+const PC_TURNED_DOWN_MARK = "declined.";
+export const pcTurnedDownMark = (key: string): string => PC_TURNED_DOWN_MARK + key;
+export const pcTurnedDownOf = (mark: string): string | undefined => mark.startsWith(PC_TURNED_DOWN_MARK) ? mark.slice(PC_TURNED_DOWN_MARK.length) : undefined;
+/** Marks no response carries. */
+export const isPcUnsentMark = (mark: string): boolean => isPcLeftOut(mark) || mark.startsWith(PC_TURNED_DOWN_MARK);
+
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK)
-  || mark.startsWith(PC_LEFT_OUT_MARK) || mark.startsWith(PC_IMPROVEMENT_MARK);
+  || isPcUnsentMark(mark) || mark.startsWith(PC_IMPROVEMENT_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;

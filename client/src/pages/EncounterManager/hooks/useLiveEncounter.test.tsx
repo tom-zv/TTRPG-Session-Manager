@@ -245,7 +245,7 @@ test("End, unlike a deletion, keeps the final roster on the GM's board", async (
   renderWithProviders(<EncounterManager />, {
     user: gm, campaigns: [testCampaign({ id: CAMPAIGN_ID })], route: `/encounter-manager/${CAMPAIGN_ID}/301`,
   });
-  expect(await screen.findByText(/Combat has ended/)).toBeInTheDocument();
+  expect(await screen.findByText(/Ended · Round/)).toBeInTheDocument();
   expect((await screen.findAllByText("Secret lookout")).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "Encounter" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "← Encounters" })).toBeInTheDocument();

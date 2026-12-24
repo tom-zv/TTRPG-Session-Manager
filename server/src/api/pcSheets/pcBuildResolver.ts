@@ -11,7 +11,7 @@ import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
-  pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
+  pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcIsAcquiredText, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
   pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers, selectionsOf, updateOwnerOrigin, pcReachedLevel,
   isPcOriginText, pcBuildOrigins, parsePcOriginRef,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -20,7 +20,7 @@ import {
   pcGrantMarks, pcUnownedLines, pcLineMark, pcTypedSpeedMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
   pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
   PC_OWN_MARK, PC_PRIOR_MARK, PC_SHARE_MARK, pcLineOwnership, pcWithOwnMarks, pcWithSoleGrants,
-  pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey, isPcLeftOut, pcLeftOutMark, pcLeftOutOf, pcLeftOutSpellMark, pcLeftOutSpellOf,
+  pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey, isPcLeftOut, pcLeftOutMark, pcLeftOutOf, pcLeftOutSpellMark, pcLeftOutSpellOf, pcTurnedDownMark,
 } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSettledOriginTexts, pcWithoutLostOriginTexts, type PcTextOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
@@ -30,7 +30,7 @@ import {
 import { pcFollowedPackages, pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
-  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
+  pcCastingListIds, pcClassSpellSources, PC_NAMED_SPELL_LABEL, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
   pcBookPickRows, pcSpellbookClass, pcSpellbookIds, pcSpellPickOwnerIds, spellLine,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcIgnoredIncreases, pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
@@ -61,6 +61,8 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
   pcFixedIdentity, pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, pcPickLabelIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
+import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
 import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
@@ -295,7 +297,7 @@ function withoutSourceText(feature: PcFeature): PcFeature {
  */
 function withFeatureText(feature: PcFeature, previous: PcFeature): PcFeature {
   const acquired = previous.sourceParagraphs ?? previous.paragraphs;
-  return feature.sourceParagraphs && !samePcJson(feature.paragraphs, acquired)
+  return feature.sourceParagraphs && !pcIsAcquiredText(feature.paragraphs, acquired)
     ? { ...feature, sourceParagraphs: acquired }
     : { ...withoutSourceText(feature), paragraphs: acquired };
 }
@@ -385,6 +387,7 @@ function withAsidePicks(
 export class BuildResolver {
   private readonly cache = new Map<number, Promise<PcCatalogOptionDetail | null>>();
   private readonly owned = new Map<number, Promise<PcCatalogOptionDetail | null>>();
+  private readonly records = new Map<PcCatalogOptionDetail, Promise<PcCatalogOptionDetail>>();
   private scope: LinkScope = { options: new Map(), spells: new Set() };
   /** Whether `scope` is the viewer's, read by a build save (`build`). */
   private scoped = false;
@@ -438,6 +441,19 @@ export class BuildResolver {
     if (!found) {
       found = readPcCatalogOption({ campaignId: this.viewer.campaignId, optionId, includeHidden: true }, this.connection);
       this.owned.set(optionId, found);
+    }
+    return found;
+  }
+
+  /**
+   * The option as a player reads it (`playerOptionRecord`), also for a GM: every text of it that a message says or the
+   * sheet stores comes from here. A spell it does not name is said nowhere.
+   */
+  private said(option: PcCatalogOptionDetail): Promise<PcCatalogOptionDetail> {
+    let found = this.records.get(option);
+    if (!found) {
+      found = playerOptionRecord(this.connection, this.viewer.campaignId, option);
+      this.records.set(option, found);
     }
     return found;
   }
@@ -888,7 +904,8 @@ export class BuildResolver {
               throw issue(`selections.${s}.spellId`, "The spell is not available for this class award.");
             }
           }
-          if (pcSiblingNamedSpells(owner, definition).has(found.spell.name.toLowerCase())) {
+          // A spell the campaign cannot use is not the reason given, in no other printing either: the refusal would name it.
+          if (pcSiblingNamedSpells(await this.said(owner), definition).has(found.spell.name.toLowerCase())) {
             throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
           }
           if (build && (definition.filter.known || definition.filter.inSpellbook)) {
@@ -961,7 +978,7 @@ export class BuildResolver {
       // With the answers this request gives: one of them can turn a question back on (`unless`). `whole`: they are the
       // owner's whole list (Edit choices), so a stored answer left out turns nothing off. The stored answer to this question
       // counts all the same: a replacement taken before it was hidden can still be given up for the printed side.
-      const definition = pcChoiceDefinition(detail, choice.key, [...choices, ...whole ? previous ? [previous] : [] : stored]);
+      const definition = pcChoiceDefinition(isPcBranchChoice(choice.key) ? await this.said(detail) : detail, choice.key, [...choices, ...whole ? previous ? [previous] : [] : stored]);
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
@@ -1118,9 +1135,12 @@ export class BuildResolver {
     for (const choice of stored) {
       // A package answer stays while its alternative does, even when the campaign hides that package's targets now (14b-R1).
       if (isPcBranchChoice(choice.key)) {
-        const group = (await this.branchDetail(detail)).metadata.groups?.find(entry => `branch.${entry.id}` === choice.key);
-        if (group?.alternatives.some(alternative => alternative.id === choice.selections[0]?.key)) {
-          choices.push(choice);
+        const group = (await this.said(await this.branchDetail(detail))).metadata.groups?.find(entry => `branch.${entry.id}` === choice.key);
+        const picked = group?.alternatives.find(alternative => alternative.id === choice.selections[0]?.key);
+        if (picked) {
+          // A label stored while the package's spell was not to be named is the option's own again once it can be.
+          choices.push(choice.selections[0].label === PC_NAMED_SPELL_LABEL && picked.label !== PC_NAMED_SPELL_LABEL
+            ? { ...choice, selections: [{ ...choice.selections[0], label: picked.label }] } : choice);
           continue;
         }
         dropped.push(choice);
@@ -1166,7 +1186,7 @@ export class BuildResolver {
       dropped.push({ ...choice, selections: gone });
       issues.push({
         field: `choices.${choice.key}`,
-        message: `${definition?.label ?? "A choice"} no longer fits and was removed: ${gone.map(selection => selection.label).join(", ") || "no selection"}.`,
+        message: `${(definition && pcChoiceDefinition(await this.said(detail), choice.key))?.label ?? "A choice"} no longer fits and was removed: ${gone.map(selection => selection.label).join(", ") || "no selection"}.`,
       });
     }
     return { choices, issues, dropped };
@@ -1624,7 +1644,7 @@ export class BuildResolver {
         }
         const choice = option.choices.find(choice => choice.key === spell.choice);
         if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
-          || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
+          || pcSiblingNamedSpells(await this.said(option), choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }
         spells.set(key, acquiredSpell(found));
@@ -1882,6 +1902,59 @@ export class BuildResolver {
       if (!taken.has(line) && !await this.grantSpell(option, spell)) marks.push(pcLeftOutSpellMark(line));
     }
     return { granted, marks };
+  }
+
+  /**
+   * `build` with the plan lines the player turned down recorded on their owners (`pcTurnedDownMark`): one missing after the
+   * save that linked its owner or reached its level, or after an Update of `updated`, and one a save took away by hand. One
+   * that was missing before and is not marked is due, and one the campaign cannot use has its own mark (`leftOutMarks`).
+   */
+  async turnedDownMarks(stored: PcBuild | null, { build, entity }: { build: PcBuild; entity: PcAcquireEntity }, updated?: PcOriginRef): Promise<PcBuild> {
+    const removedByHand = stored && !updated ? pcRemovedByHand(stored, build) : undefined;
+    let next = build;
+    for (const { ref, origin, classId } of pcTrainingOwners(build)) {
+      const option = origin.catalogId === undefined ? null : await this.option(origin.catalogId);
+      if (!option) continue;
+      const before = stored && pcOriginAt(stored, ref)?.catalogId === option.id ? stored : undefined;
+      const lines = pcReviewLines(option, ref, { build, entity, options: await this.reviewOptions(option, ref, build) });
+      const missing = lines.filter(line => isPcMissingLine(option, line));
+      let down: readonly PcAcquireLine[] = [];
+      if (ref === updated || !before) down = missing;
+      else if (!updated && missing.length > 0) {
+        const held = pcTrainingOwners(before).find(owner => owner.ref === ref);
+        const was = new Map(resolveAcquirePlan(option, {
+          build: before, ...held, characterLevel: Math.max(1, pcTotalLevel(before)), answered: true, options: await this.reviewOptions(option, ref, before),
+        }).lines.map(line => [line.key, line]));
+        const decided = this.decided(option, ref, classId, this.takenAnswers(option, ref));
+        const byHand = removedByHand?.(option, ref, missing.filter(({ key }) => was.get(key)?.alreadyPresent)) ?? [];
+        // A spell can come with a slot level, which its line does not carry.
+        down = missing.filter(line => decided(line) || (line.kind === "spell" && !was.has(line.key)) || byHand.includes(line));
+      }
+      const marks: string[] = [];
+      for (const { key, apply } of down) {
+        if (apply?.kind !== "spell" || await this.grantSpell(option, apply.spell)) marks.push(pcTurnedDownMark(key));
+      }
+      const present = new Set(lines.flatMap(line => line.alreadyPresent ? [pcTurnedDownMark(line.key)] : []));
+      const applied = origin.applied ?? [];
+      const all = [...new Set([...applied.filter(mark => !present.has(mark)), ...marks])];
+      if (samePcJson(all, applied)) continue;
+      next = updateOwnerOrigin(next, ref, current => {
+        const changed = { ...current, applied: all };
+        if (all.length === 0) delete (changed as PcOrigin).applied;
+        return changed;
+      });
+    }
+    return next;
+  }
+
+  /** The options `pcReviewLines` reads. A hidden subclass or lineage still takes the place of what it replaces. */
+  private async reviewOptions(option: PcCatalogOptionDetail, ref: PcOriginRef, build: PcBuild): Promise<Map<number, PcCatalogOptionDetail>> {
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of pcReviewOptionIds(option, ref, build)) {
+      const detail = await (option.kind === "class" || option.kind === "species" ? this.ownedDetail(id) : this.option(id));
+      if (detail) options.set(id, detail);
+    }
+    return options;
   }
 
   /**

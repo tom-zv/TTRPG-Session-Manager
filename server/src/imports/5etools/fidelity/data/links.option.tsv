@@ -1350,6 +1350,8 @@ B	link parent	storm	xge	broken		1	superseded subclass parent; a kept subclass st
 B	link parent	storm	xge	broken		1	superseded subclass parent; a kept subclass still lists the feature; only the way back is missing
 @subclassFeature:wings unfurled|monk|phb|ascendant dragon|ftd|6|ftd
 B	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent; a kept subclass still lists the feature; only the way back is missing
+@subclassFeature:winter walker|ranger|xphb|winter walker|frhof|3|frhof
+B	sections {@creature}	Crag Cat	SKT	wrong edition	Crag Cat|SKT	1	2024 text; only an older printing exists
 @subclassFeature:wizardly quill|wizard|phb|scribes|tce|2|tce
 B	link parent	scribes	tce	broken		1	superseded subclass parent; a kept subclass still lists the feature; only the way back is missing
 @subclassFeature:words of terror|bard|phb|whispers|xge|3|xge
@@ -1358,34 +1360,36 @@ B	link parent	whispers	xge	broken		1	superseded subclass parent; a kept subclass
 B	link parent	swarmkeeper	tce	broken		1	superseded subclass parent; a kept subclass still lists the feature; only the way back is missing
 @subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge
 B	link parent	zealot	xge	broken		1	reprinted; no kept namesake; a kept subclass still lists the feature; only the way back is missing
-=AAG	42	f1120842
-=ABH	79	74e09703
-=AI	21	8f50acf3
-=AU	495	9b86ef79
-=BGDIA	185	c28f9409
-=BGG	97	b81d3974
-=BMT	19	e14476b4
-=DSotDQ	89	e0108450
-=EFA	1152	96e49814
-=EGW	167	8eaf9893
-=ERLW	3	ae31e891
-=FRHoF	645	7cd20457
-=FTD	28	c26c8196
-=GGR	357	22cfc316
-=GoS	64	3a20e3dd
-=LFL	102	2b66845b
-=MOT	18	b671cece
-=MPMM	108	eea82ab1
+=AAG	67	5d1c4e6e
+=ABH	156	5aac0e1f
+=AI	32	82202412
+=AU	792	34bfd3be
+=BGDIA	214	5c73e1db
+=BGG	108	91384a4e
+=BMT	29	32b5ea61
+=DSotDQ	119	2b423877
+=EFA	1546	f5d9b673
+=EGW	221	af222860
+=ERLW	6	b2108528
+=FRHoF	1006	cf86fcb5
+=FTD	71	e22f25e4
+=GGR	392	8154c994
+=GoS	72	f89158a8
+=LFL	171	86ab62e3
+=LR	7	7ebeb0ec
+=MOT	25	7ccb0daf
+=MPMM	193	feb2687d
 =MTF	59	fe363540
-=PL	49	a0d4c261
-=RHW	391	4dd9036e
-=SatO	32	906b1ad8
-=SCAG	269	94d406e9
-=SCC	203	373eefe1
-=TCE	836	556f0571
-=ToA	5	0080d3b4
-=UATheMysticClass	160	a0fdcb6a
-=WBtW	31	298f9e29
-=WoW	1424	498bf79c
-=XGE	443	8a46f658
-=XPHB	2619	13b5bdf7
+=OGA	6	c52b6a19
+=PL	61	8bd6aa2e
+=RHW	677	7b5071b5
+=SatO	52	095abd3c
+=SCAG	336	7fd4a034
+=SCC	244	4dbe4218
+=TCE	1002	4f0ecb0b
+=ToA	7	1a525082
+=UATheMysticClass	366	e27b250a
+=WBtW	49	ea415d58
+=WoW	2036	7dd4435c
+=XGE	556	11480969
+=XPHB	4247	8c28556e

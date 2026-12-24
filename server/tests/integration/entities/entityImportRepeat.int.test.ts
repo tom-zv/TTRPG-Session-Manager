@@ -426,6 +426,14 @@ describe('creature import CLI', () => {
     await writeFile(path.join(data, 'items-base.json'), JSON.stringify({ baseitem: [], itemProperty: [rule], itemMastery: [rule] }));
     await writeFile(path.join(data, 'magicvariants.json'), JSON.stringify({ magicvariant: [] }));
   };
+  // The files its option mentions are looked up in.
+  const writeOptions = async (data: string, feats: object[] = []) => {
+    await mkdir(path.join(data, 'class'), { recursive: true });
+    await writeFile(path.join(data, 'class', 'index.json'), '{}');
+    for (const [file, list] of Object.entries({ races: 'race', backgrounds: 'background', feats: 'feat', optionalfeatures: 'optionalfeature', psionics: 'psionic' })) {
+      await writeFile(path.join(data, `${file}.json`), JSON.stringify({ [list]: list === 'feat' ? feats : [] }));
+    }
+  };
   // The smallest files its rule mentions are looked up in; two of the lists are in items-base.json.
   const rule = { name: 'Storm Rule', abbreviation: 'SR', source: 'XPHB', ability: 'str', entries: ['It storms.'] };
   const writeRules = async (data: string) => {
@@ -461,6 +469,13 @@ describe('creature import CLI', () => {
       expect(await revisions()).toEqual([]);
 
       await writeRules(data);
+      // Nor one without a file its option mentions are looked up in.
+      await writeOptions(data);
+      await rm(path.join(data, 'feats.json'));
+      await expect(cli(mirror)).rejects.toThrow('feats.json is not available');
+      expect(await revisions()).toEqual([]);
+
+      await writeOptions(data);
       expect(await cli(mirror)).toContain('Inserted: 3; updated: 0; unchanged: 0; skipped: 0; failed: 0.');
       expect(await revisions()).toEqual([REVISION]);
       expect(await cli(mirror)).toContain('Inserted: 0; updated: 0; unchanged: 3; skipped: 0; failed: 0.');
@@ -501,7 +516,7 @@ describe('creature import CLI', () => {
     try {
       const dragon: FiveEToolsMonster = {
         name: 'Adult Black Dragon', source: 'XMM', ac: [19], legendaryGroup: { name: 'Black Dragon', source: 'XMM' },
-        action: [{ name: 'Rend', entries: ['It rends with a {@item wand of wonder}.'] }], legendary: [{ name: 'Fear', entries: ['It frightens.'] }],
+        action: [{ name: 'Rend', entries: ['It rends with a {@item wand of wonder}, says a {@feat healer}.'] }], legendary: [{ name: 'Fear', entries: ['It frightens.'] }],
       };
       const bestiary = path.join(dir, REVISION, 'data', 'bestiary');
       const [file, groups] = [path.join(dir, 'own.json'), path.join(bestiary, 'legendarygroups.json')];
@@ -538,14 +553,15 @@ describe('creature import CLI', () => {
       const wand = { name: 'Wand of Wonder', source: 'DMG', reprintedAs: ['Wand of Wonder|XDMG'] };
       await writeLookups(data, [wand, { name: 'Wand of Wonder', source: 'XDMG' }]);
       await writeRules(data);
+      await writeOptions(data, [{ name: 'Healer', source: 'XPHB', entries: ['You heal.'] }]);
       const rend = async () => (await dump())['dnd5e.entity_actions'].find(row => row.name === 'Rend')?.description;
-      expect(await rend()).toBe('It rends with a {@item wand of wonder|DMG}.');
+      expect(await rend()).toBe('It rends with a {@item wand of wonder|DMG}, says a healer.');
       const other = 'f'.repeat(40);
       await cp(data, path.join(dir, other, 'data'), { recursive: true });
       for (const ref of [REVISION, other]) {
         const out = await cli(['--ref', ref, '--offline', '--cache-dir', dir]);
         expect(out).not.toContain('withheld from 1');
-        expect(await rend()).toBe('It rends with a {@item Wand of Wonder|XDMG|wand of wonder}.');
+        expect(await rend()).toBe('It rends with a {@item Wand of Wonder|XDMG|wand of wonder}, says a {@option Healer|XPHB|feat|healer}.');
         expect(await stored()).toEqual({ ...approved, regional: true });
       }
     } finally {

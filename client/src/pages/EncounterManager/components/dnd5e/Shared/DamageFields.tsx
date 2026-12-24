@@ -60,7 +60,7 @@ export type DamageDisplay = {
   blocked: boolean;
 };
 
-export function DamageFields({ targets, hit, before, setBefore, display, notes }: {
+export function DamageFields({ targets, hit, before, setBefore, display, notes, byType, save }: {
   targets: CombatTargets;
   /** Absent while nothing could be worked out. Adjusting then still offers its way back. */
   hit?: Hit;
@@ -69,6 +69,10 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes }
   display?: DamageDisplay;
   /** What stands in the way of the hit, shown while adjusting. */
   notes?: ReactNode;
+  /** The amount is already split by type in fields of its own, so no list of portions is offered. */
+  byType?: boolean;
+  /** A save the GM marks for each target; those who saved take what it says. */
+  save?: { onSuccess: "half" | "none" };
 }) {
   const draft = targets.draft!;
   const edits = draft.damage ?? {};
@@ -178,9 +182,17 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes }
     delete answers[id];
     edit({ answers, shares: { ...edits.shares, [id]: value } }, id);
   };
-  const questions = resolved ? display ? <strong>Already resolved · bypass defenses</strong>
+  const saved: Share = save?.onSuccess === "none" ? "zero" : "half";
+  const savedButton = (id: number, share: Share, review: DamageReview) => {
+    const pressed = share === saved && review.finalAmount === undefined;
+    return <button type="button" className={styles.saved} aria-pressed={pressed} aria-label={`Saved · ${save!.onSuccess} · ${name(id)}`}
+      onClick={() => single(id, pressed ? "full" : saved)}>
+      {pressed ? "✓ " : ""}Saved · {save!.onSuccess}
+    </button>;
+  };
+  const questions = byType && !groups.size ? null : resolved ? display ? <strong>Already resolved · bypass defenses</strong>
     : <p className={styles.help}>Skips defenses. Temporary HP still absorbs damage.</p> : <div className={styles.ask}>
-      {howMuch || <>{parts.map((part, i) => <div key={i} className={styles.part}>
+      {byType ? null : howMuch || <>{parts.map((part, i) => <div key={i} className={styles.part}>
         <input type="text" aria-label={`Portion ${i + 1}`} placeholder="Amount" value={part.input}
           onChange={event => edit({ parts: parts.map((p, j) => j === i ? { ...p, input: event.target.value } : p) })} />
         {typeField(i, part.damageType)}
@@ -259,11 +271,12 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes }
         {share !== "zero" && !resolved && (own || setFinal)}
       </div>;
     }
-    if (!before && rows.length > 1 && !table && !changed && !concentration && !(shown && m.tempHp) && review.finalAmount === undefined) return null;
+    if (!before && !save && rows.length > 1 && !table && !changed && !concentration && !(shown && m.tempHp) && review.finalAmount === undefined) return null;
     return <div key={id} className={styles.target}>
       <div className={styles.targetHead}>
         <strong>{name(id)}</strong>
-        {before ? segments : <span> · {share}</span>}
+        {before ? segments : save ? <>{share !== "full" && share !== saved && <span> · {share}</span>}{savedButton(id, share, review)}</>
+          : <span> · {share}</span>}
       </div>
       <small>
         {portions && `${portions} · `}
@@ -291,6 +304,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes }
           onChange={event => targets.restart({ damage: { resolved: event.target.checked } })} /> Already resolved</label>
       </details>}
       {!display?.common && questions}
+      {save && rows.length > 0 && <p className={styles.help}>Mark who saved. Everyone else takes full damage.</p>}
       {outcomes}
       {display ? (rows.length > 1 || !display.common) && <button type="button" ref={adjust} className={player.adjust} onClick={() => setBefore(edits)}>
         {targets.missing.length ? "Review targets" : `Adjust damage${rows.length > 1 ? " by target" : ""}`}</button> : <div className={styles.allocation}>
@@ -309,7 +323,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes }
         <button type="button" ref={done} data-done className={player.primary} disabled={display.blocked} onClick={() => setBefore(undefined)}>Done</button>
       </div>
     </> : <>
-      <p className={styles.help}>{draft.input} {resolved ? "already resolved" : "rolled · Choose shares before defenses"}</p>
+      <p className={styles.help}>{byType ? parseAmount(draft.input, true) : draft.input} {resolved ? "already resolved" : "rolled · Choose shares before defenses"}</p>
       {outcomes}
       {notes}
       <div className={styles.bottom}>

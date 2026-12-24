@@ -127,8 +127,6 @@ export type GlobalHandlerMap = {
   ) => void;
 }
 
-export type PartialGlobalHandlerMap = Partial<GlobalHandlerMap>;
-
 export type EntityHandlerMap = {
   [K in EntityEvent['type']]: (
     state: DnD5eEncounterState, 

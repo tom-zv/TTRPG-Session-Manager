@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider, useQueries } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogPoolRule } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcPoolId, PcInventoryRow, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
@@ -11,7 +12,7 @@ import { pcPoolRuleMark } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { detachRemovedClasses } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcBuildChange, PcCommandOutcome } from "../adapter.js";
-import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import {
@@ -1038,11 +1039,11 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(screen.queryByRole("region", { name: "Compendium changes" })).not.toBeInTheDocument();
   });
 
+  // Unread, an update adds all the character is due. What the player turned down stays off.
   test.each([
-    ["gains a list its one use casts offers the lines ticked", undefined, true],
-    // A mark of other levels: the list was held before, so a line may have been removed on purpose.
-    ["already had the list offers the lines unticked though its levels changed", ["effect.spellUse=wish-magic:1,11"], false],
-  ])("a feat that %s", async (_case, applied, ticked) => {
+    ["offers all it lacks ticked", [], ["grease", "sleep"], 3],
+    ["starts a line the player turned down unticked", ["sleep"], ["grease"], 2],
+  ])("a changed feat %s", async (_case, down, ticked, sent) => {
     const user = userEvent.setup();
     const runs: PcSheetCommand[] = [];
     const genie = catalogOption({ id: 990, kind: "feat", name: "Genie Magic", source: "FRHoF", origin: "imported", metadata: {
@@ -1050,11 +1051,13 @@ describe("Compendium drift (design §2 step 8)", () => {
       spellSuggestions: ["grease", "sleep"].map(name => ({ name, source: "xphb", mode: "known" as const, spellGrant: { groupId: "spells-1" } })),
     } });
     const catalog = createFakeCatalog({ options: [genie, ...runeguardCatalog()] });
-    const feature: PcFeature = { id: "genie" as PcFeatureId, name: "Genie Magic", source: { name: "Genie Magic", catalogId: 990, ...(applied ? { applied } : {}) }, category: "feat", choices: [], paragraphs: [] };
+    const feature: PcFeature = { id: "genie" as PcFeatureId, name: "Genie Magic", source: { name: "Genie Magic", catalogId: 990 }, category: "feat", choices: [], paragraphs: [] };
     const sheet = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, features: [...runeguardTamsin.build.features, feature] } });
+    const downKeys = resolveAcquirePlan(genie, { build: sheet.build, characterLevel: 3 }).lines.filter(line => down.includes(line.label)).map(line => line.key);
+    expect(downKeys).toHaveLength(down.length);
     renderSheet(
       <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
-      { sheet: { ...sheet, catalogStates: { [`feature:${feature.id}`]: "changed" as const } }, run: (command, current) => {
+      { sheet: { ...sheet, catalogStates: { [`feature:${feature.id}`]: "changed" as const }, turnedDownLines: { [`feature:${feature.id}`]: downKeys } }, run: (command, current) => {
         runs.push(command);
         return { kind: "ok", sheet: reprojectSheet(current, { revisions: { ...current.revisions, build: current.revisions.build + 1 } }) };
       } },
@@ -1063,10 +1066,81 @@ describe("Compendium drift (design §2 step 8)", () => {
     const review = within(await screen.findByRole("region", { name: "Update Genie Magic" }));
     const also = within(review.getByRole("group", { name: "Also add" }));
     expect(review.queryByText("Only details the sheet does not show changed.")).not.toBeInTheDocument();
-    for (const name of ["grease", "sleep"]) expect((also.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(ticked);
+    for (const name of ["grease", "sleep"]) expect((also.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(ticked.includes(name));
     await user.click(review.getByRole("button", { name: "Update Genie Magic" }));
     await waitFor(() => expect(runs).toHaveLength(1));
-    expect((runs[0] as { keys?: string[] }).keys?.length ?? 0).toBe(ticked ? 3 : 0);
+    const { keys } = runs[0] as { keys?: string[] };
+    expect(keys).toHaveLength(sent);
+    for (const key of downKeys) expect(keys).not.toContain(key);
+  });
+
+  test("a changed species starts a walking speed the player typed over unticked", async () => {
+    const user = userEvent.setup();
+    const strider = catalogOption({ id: 985, kind: "species", name: "Strider", source: "HB", origin: "homebrew", metadata: { speeds: { walk: 35, climb: 20 } } });
+    const species = { name: "Strider", catalogId: 985, choices: [], applied: ["speed.walk.30"] };
+    const { entity } = runeguardTamsin;
+    const sheet = reprojectSheet({ ...runeguardTamsin, entity: { ...entity, speeds: { walk: 40 } } }, { build: { ...runeguardTamsin.build, species } });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [strider, ...runeguardCatalog()] }).adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...sheet, catalogStates: { species: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const also = within(await screen.findByRole("group", { name: "Also add" }));
+    expect(also.getByRole("checkbox", { name: "Walk speed 35 ft." })).not.toBeChecked();
+    expect(also.getByRole("checkbox", { name: "Climb speed 20 ft." })).toBeChecked();
+  });
+
+  // The preview of a ticked line reads the option again, as the host does for each new reader of it.
+  test.each([
+    ["the species gave", 30, true],
+    ["the player typed", 40, false],
+  ])("a species' review stays open while its options are read again: a walking speed %s", async (_, walk, due) => {
+    const user = userEvent.setup();
+    const strider = catalogOption({ id: 985, kind: "species", name: "Strider", source: "HB", origin: "homebrew", metadata: { speeds: { walk: 35 } } });
+    const species = { name: "Strider", catalogId: 985, choices: [], applied: ["speed.walk.30"] };
+    const { entity } = runeguardTamsin;
+    const sheet = reprojectSheet({ ...runeguardTamsin, entity: { ...entity, speeds: { walk } } }, { build: { ...runeguardTamsin.build, species } });
+    const options = [strider, ...runeguardCatalog()];
+    let reads = 0;
+    const useDetails: PcCatalogAdapter["useDetails"] = ids => catalogDetailsFrom(ids, useQueries({ queries: ids.map(id => ({
+      queryKey: ["option", id], staleTime: 0,
+      queryFn: async () => {
+        // A review that keeps closing itself would read without end.
+        if (++reads > 50) throw new Error("read too often");
+        await new Promise(resolve => setTimeout(resolve, 1));
+        return options.find(option => option.id === id) ?? null;
+      },
+    })) }), () => {});
+    const { adapter } = createFakeCatalog({ options });
+    renderSheet(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <PcCatalogAdapterContext.Provider value={{ ...adapter, useDetails }}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>
+      </QueryClientProvider>,
+      { sheet: { ...sheet, catalogStates: { species: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const line = await screen.findByRole("checkbox", { name: "Walk speed 35 ft." });
+    if (!due) await user.click(line);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update Strider" })).toBeEnabled());
+    expect(line).toBeInTheDocument();
+    expect(line).toBeChecked();
+    expect(reads).toBeLessThan(10);
+  });
+
+  test("the GM's review leaves out a feature hidden from the players, which the save refuses", async () => {
+    const user = userEvent.setup();
+    const part = (id: number, name: string) => catalogOption({ id, kind: "classFeature", name, source: "HB", origin: "homebrew", level: 1 });
+    const [shown, hidden] = [part(981, "Outer Rune"), part(982, "Hidden Rune")];
+    const changed = { ...changedRuneguard, references: [...changedRuneguard.references,
+      { relation: "progression" as const, option: shown, level: 1 }, { relation: "progression" as const, option: { ...hidden, hidden: true as const }, level: 1 }] };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ gm: true, options: [changed, shown, hidden, ...runeguardCatalog().slice(1)] }).adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: driftSheet("changed") },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const also = within(await screen.findByRole("group", { name: "Also add" }));
+    expect(also.getByRole("checkbox", { name: "Outer Rune" })).toBeChecked();
+    expect(also.queryByRole("checkbox", { name: "Hidden Rune" })).not.toBeInTheDocument();
   });
 
   describe("a held granted spell the option's record no longer lists", () => {
@@ -1113,6 +1187,45 @@ describe("Compendium drift (design §2 step 8)", () => {
       expect(shown).not.toHaveTextContent("Checked on save");
       expect(within(shown).getByText(/Hidden Rune/).closest("li")).toBeInTheDocument();
     });
+  });
+
+  test("a feature the update adds comes with what it grants itself, at any depth, each named before and sent as a save sends it", async () => {
+    const user = userEvent.setup();
+    const runs: PcSheetCommand[] = [];
+    const part = (id: number, name: string, patch: Partial<PcCatalogOptionDetail> = {}) => catalogOption({ id, kind: "classFeature", name, source: "HB", origin: "homebrew", level: 1, ...patch });
+    const deep = part(983, "Deep Rune", { metadata: { proficiencies: [{ kind: "armor", value: "heavy", label: "Heavy" }] } });
+    const late = part(984, "Late Rune", { level: 9 });
+    const inner = part(982, "Inner Rune", { references: [{ relation: "feature", option: deep }],
+      metadata: { resources: [{ key: "inner", label: "Inner Charges", capacity: { kind: "formula", by: "classLevel", factor: 1 }, recovery: [{ on: "long", kind: "all" }] }] } });
+    const outer = part(981, "Outer Rune", { references: [{ relation: "feature", option: inner }, { relation: "feature", option: late }] });
+    const changed = { ...changedRuneguard, references: [...changedRuneguard.references, { relation: "progression" as const, option: outer, level: 1 }] };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [changed, outer, inner, deep, late, ...runeguardCatalog().slice(1)] }).adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: driftSheet("changed"), run: (command, current) => {
+        runs.push(command);
+        return { kind: "ok", sheet: reprojectSheet(current, { revisions: { ...current.revisions, build: current.revisions.build + 1 } }) };
+      } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Runeguard" }));
+    const also = within(review.getByRole("group", { name: "Also add" }));
+    expect(also.queryByRole("checkbox", { name: /Inner Rune/ })).not.toBeInTheDocument();
+    expect(also.getByRole("checkbox", { name: "Outer Rune" })).toBeChecked();
+    const brought = within(await review.findByRole("group", { name: "Outer Rune also gives" }));
+    expect(brought.getByRole("checkbox", { name: "Inner Rune" })).toBeChecked();
+    expect(within(review.getByRole("group", { name: "Inner Rune also gives" })).getAllByRole("checkbox").every(box => (box as HTMLInputElement).checked)).toBe(true);
+    expect(review.getByRole("checkbox", { name: /Inner Charges/ })).toBeChecked();
+    expect(within(review.getByRole("group", { name: "Deep Rune also gives" })).getByRole("checkbox", { name: /Heavy/ })).toBeChecked();
+    expect(review.queryByText(/Late Rune/)).not.toBeInTheDocument();
+
+    await user.click(review.getByRole("button", { name: "Update Runeguard" }));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    const classId = RUNE_IDS.classId;
+    expect(runs[0]).toEqual({ kind: "refreshOrigin", originRef: `class:${classId}`, expected: { build: 5 }, keys: [`${changed.id}:feature:981`], acquire: [
+      { optionId: 981, classId, keys: ["981:feature:982"] },
+      { optionId: 982, classId, keys: ["982:feature:983", "982:pool:inner"] },
+      { optionId: 983, classId, keys: ["983:training:armor.heavy"] },
+    ] });
   });
 
   test("keeping a lost rule saves nothing when the update is refused, and once when a retry goes through", async () => {

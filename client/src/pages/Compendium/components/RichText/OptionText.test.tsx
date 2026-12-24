@@ -1,3 +1,4 @@
+import type { RuleResolveRequest } from "shared/DTO/dnd5eLibrary/types.js";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -84,4 +85,22 @@ test.each([
 ])("%s shows the blocks of a kept copy", (_name, element) => {
   const { container } = renderSheet(element(), { sheet: nerisVoss, providers: signedIn() });
   expect(expectBlocks(container)).toBeInTheDocument();
+});
+
+test("a full feature looks its mentions up once, and links every paragraph and choice", async () => {
+  const asked: unknown[] = [];
+  server.use(http.post("/api/dnd5e/rules/resolve", async ({ request }) => {
+    const { refs } = await request.json() as RuleResolveRequest;
+    asked.push(refs.map(ref => ref.name));
+    return json({ results: refs.map(ref => ({ ref, rule: { ...ref, body: "Printed." } })) });
+  }));
+  const linked: PcFeature = {
+    ...feature,
+    paragraphs: ["Take the {@rule Dash|XPHB|action} action.", "| Way |\n| {@rule Difficult Terrain|XPHB|term} |"],
+    choices: [{ key: "k", selections: [{ key: "s", label: "Sure", paragraphs: ["While {@condition prone|XPHB|Prone}."] }] }],
+  };
+  renderSheet(<FeatureDetail full feature={linked} />, { sheet: nerisVoss, providers: signedIn() });
+  for (const name of ["Dash", "Difficult Terrain", "Prone"]) expect(await screen.findByRole("button", { name })).toBeVisible();
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toHaveLength(3);
 });

@@ -1,6 +1,6 @@
 import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React from "react";
-import type { Item, ItemLink, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
+import type { Item, ItemLink, ItemMember, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
 import { fitsReferenceTag, formatReferenceTag } from "shared/domain/dnd5e/richText.js";
 import { useItemMembers } from "../../api/query/useItemQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
@@ -9,6 +9,7 @@ import { RichText } from "../RichText/RichText.js";
 import { SpellLink, renderSpellLink } from "../spells/SpellLink.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
 import { useItemLinks } from "./ItemLink.js";
+import { CompendiumLink } from "../RichText/CompendiumLink.js";
 import { capitalize } from "src/utils/text.js";
 import {
   describeEffect,
@@ -124,8 +125,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
   const stats = statLines(item);
   // While editing the names are fields, so only the page looks their rules up.
   const renderReference = useReferenceLinks([details.description, ...(editing ? [] : stats.map(line => line.mentions))]);
-  const linkButton = (link: ItemLink) => (
-    <button type="button" className={styles.itemLink} onClick={() => onSelect(link.id)}>{formatItemLink(link)}</button>
+  const itemLink = (link: ItemLink) => (
+    <CompendiumLink section="items" id={link.id} className={styles.itemLink}>{formatItemLink(link)}</CompendiumLink>
   );
 
   // Registered categories and rarities read as their labels once the terms load.
@@ -190,13 +191,13 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
           {item.family && (
             <div>
               <dt>Variant of</dt>
-              <dd>{linkButton(item.family)}</dd>
+              <dd>{itemLink(item.family)}</dd>
             </div>
           )}
           {item.base && (
             <div>
               <dt>Base item</dt>
-              <dd>{linkButton(item.base)}</dd>
+              <dd>{itemLink(item.base)}</dd>
             </div>
           )}
         </dl>
@@ -244,7 +245,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
       )}
 
       {/* A new item has no members yet. */}
-      {item.id > 0 && <ItemMembers item={item} viewer={viewer} onSelect={onSelect} />}
+      {item.id > 0 && <ItemMembers item={item} viewer={viewer} onSelect={editing ? onSelect : undefined} />}
       {provenance}
       {!editing && <RelatedEffects kind="item" id={item.id} name={item.name} />}
       {footer}
@@ -252,7 +253,10 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
   );
 };
 
-const ItemMembers: React.FC<{ item: Item; viewer: ItemViewer; onSelect: (id: number) => void }> = ({ item, viewer, onSelect }) => {
+const memberName = ({ item, quantity }: ItemMember) => `${quantity !== undefined && quantity !== 1 ? `${quantity} × ` : ""}${item.name}`;
+
+/** The related items as links; `onSelect` (in the editor) selects in place instead. */
+const ItemMembers: React.FC<{ item: Item; viewer: ItemViewer; onSelect?: (id: number) => void }> = ({ item, viewer, onSelect }) => {
   const { data, error, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useItemMembers(viewer, item.id);
   const first = data?.pages[0];
 
@@ -273,10 +277,11 @@ const ItemMembers: React.FC<{ item: Item; viewer: ItemViewer; onSelect: (id: num
         <ul className={styles.members}>
           {members.map(member => (
             <li key={member.item.id}>
-              <button type="button" className={styles.itemLink} onClick={() => onSelect(member.item.id)}>
-                {member.quantity !== undefined && member.quantity !== 1 && `${member.quantity} × `}
-                {member.item.name}
-              </button>
+              {onSelect ? (
+                <button type="button" className={styles.itemLink} onClick={() => onSelect(member.item.id)}>{memberName(member)}</button>
+              ) : (
+                <CompendiumLink section="items" id={member.item.id} className={styles.itemLink}>{memberName(member)}</CompendiumLink>
+              )}
               <span className={styles.memberMeta}>
                 {member.item.base && first.relation === "specific" ? formatItemLink(member.item.base) : member.item.source}
               </span>

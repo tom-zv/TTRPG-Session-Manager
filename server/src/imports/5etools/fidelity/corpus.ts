@@ -2,8 +2,8 @@ import { isRecord } from "../convert/primitives.js";
 import { prepareBestiary } from "../convert/bestiary.js";
 import { transform5eToolsMonster } from "../convert/monster-converter.js";
 import { buildItemImportPlan } from "../convert/item-converter.js";
-import { buildPcCatalogImportPlan, type PcCatalogInputs } from "../convert/pc-catalog-converter.js";
-import { buildCreatureLookup, buildReplacementLookup, buildRuleLookup, itemReplacementRecords, replaceOptionReferences } from "../convert/replacements.js";
+import { buildPcCatalogImportPlan, readPcOptionPrintings, type PcCatalogInputs } from "../convert/pc-catalog-converter.js";
+import { buildCreatureLookup, buildOptionLookup, buildReplacementLookup, buildRuleLookup, itemReplacementRecords, replaceOptionReferences } from "../convert/replacements.js";
 import { readRuleRecords, RULE_FILES } from "../convert/rules-converter.js";
 import { createSourceFilter, type SourceFilter } from "../convert/source-filter.js";
 import { buildSpellClassLookup, transform5eToolsSpell } from "../convert/spell-converter.js";
@@ -81,6 +81,15 @@ export type Selection = "default" | "all";
 export const filterOf = (selection: Selection): SourceFilter =>
   selection === "all" ? createSourceFilter({ exclude: [], includeReprinted: true }) : createSourceFilter();
 
+export function optionInputs(files: Files): PcCatalogInputs {
+  const file = (name: string) => structuredClone(files.get(name));
+  return {
+    classFiles: indexed(files, "class").map(name => ({ file: name, data: file(name) })),
+    races: file("races.json"), backgrounds: file("backgrounds.json"), feats: file("feats.json"),
+    optionalFeatures: file("optionalfeatures.json"), psionics: file("psionics.json"), itemsBase: file("items-base.json"), items: file("items.json"),
+  };
+}
+
 export function convert(files: Files, kind: Kind, selection: Selection): Conversion {
   const filter = filterOf(selection);
   const result: Conversion = { rows: [], excluded: [], issues: [] };
@@ -93,6 +102,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
   });
   const linksOf = () => ({
     rule: buildRuleLookup(ruleRecords(files), filter),
+    option: buildOptionLookup(readPcOptionPrintings(optionInputs(files), filter)),
     creature: buildCreatureLookup(rawRecords(files, "creature").map(entry => entry.record), filter),
   });
   if (kind === "spell") {
@@ -135,12 +145,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
       result.rows.push({ id: row.importKey, raw: asRecord(wrapper.resolved ?? wrapper.record ?? upstream), out: { ...row, details, warnings: undefined } });
     }
   } else {
-    const inputs = {
-      classFiles: indexed(files, "class").map(name => ({ file: name, data: file(name) })),
-      races: file("races.json"), backgrounds: file("backgrounds.json"), feats: file("feats.json"),
-      optionalFeatures: file("optionalfeatures.json"), psionics: file("psionics.json"), itemsBase: file("items-base.json"), items: file("items.json"),
-    } as unknown as PcCatalogInputs;
-    const plan = replaceOptionReferences(buildPcCatalogImportPlan(inputs, filter), replacementsOf());
+    const plan = replaceOptionReferences(buildPcCatalogImportPlan(optionInputs(files), filter, linksOf()), replacementsOf());
     plan.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.message }));
     for (const list of ["invalid", "unresolved", "cyclic", "unsupported"] as const) {
       plan[list].forEach(entry => issue(entry.label, `${list}: ${entry.message}`));

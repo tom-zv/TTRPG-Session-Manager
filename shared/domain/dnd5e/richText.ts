@@ -105,28 +105,28 @@ export const inlineTokenText = (token: InlineToken): string =>
 // Plain text for search or any display that cannot render links.
 export const stripInlineTags = (text: string): string => parseInlineTags(text).map(inlineTokenText).join("");
 
-const IMPORTED_MENTION = /\{@(?:rule|condition|creature) [^{}]*\}/gi;
+const IMPORTED_MENTION = /\{@(?:rule|condition|creature|option) [^{}]*\}/gi;
 
 /** Whether a mention is one the import wrote: a rule, or a condition that names its book. */
-export const isImportedRule = (token: InlineToken): boolean =>
+const isImportedRule = (token: InlineToken): boolean =>
   token.type === "rule" || (token.type === "condition" && token.source !== undefined);
 
 interface AsWords {
-  /** Whether creature mentions are read as words too. A hand-written one looks like an imported one. */
-  creatures?: boolean;
+  /** Whether creature and option mentions are read as words too. A hand-written one looks like an imported one. */
+  records?: boolean;
   /** Learns of each mention written out, by its place in the given text. */
   onWords?: (at: number, tagLength: number, wordsLength: number) => void;
 }
 
 /**
- * The text with the rule, condition and creature mentions an import wrote as the words they show; every
- * other tag stays. For readers of a sentence, which would otherwise stop at the mention, and for hosts
+ * The text with the rule, condition, creature and option mentions an import wrote as the words they show; every
+ * other tag stays. For readers of a sentence, which would otherwise stop at the mention, and for places
  * that do not link them.
  */
-export function importedAsWords(text: string, { creatures = true, onWords }: AsWords = {}): string {
+export function importedAsWords(text: string, { records = true, onWords }: AsWords = {}): string {
   return text.replace(IMPORTED_MENTION, (tag, at: number) => {
     const [token] = parseInlineTags(tag);
-    if (!token || !(isImportedRule(token) || (creatures && token.type === "creature"))) return tag;
+    if (!token || !(isImportedRule(token) || (records && (token.type === "creature" || token.type === "option")))) return tag;
     const words = inlineTokenText(token);
     onWords?.(at, tag.length, words.length);
     return words;

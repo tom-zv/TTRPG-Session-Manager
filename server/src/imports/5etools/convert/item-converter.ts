@@ -670,7 +670,7 @@ function buildDetails(
   const description = renderSpellEntries(entries, warnings, state.replacements);
   // Effects are judged on the prose alone, without the footnotes, nested tables and lines added for the reader.
   const rules = renderEntryBlocks(entries, { text: DESCRIPTION_TEXT_OPTIONS, label: { keepTags: ["spell"] }, warnings: [] });
-  if (/\{@(?!(?:spell|item|creature|rule|condition)(?:\s|\}))/i.test(description)) unsupported("Description has unrendered inline markup.");
+  if (/\{@(?!(?:spell|item|creature|rule|condition|option)(?:\s|\}))/i.test(description)) unsupported("Description has unrendered inline markup.");
   const qualifiers: string[] = [];
   const properties = asArray(record.property).map(property => propertyName(state, record, property, unsupported, qualifiers));
   const mastery = asArray(record.mastery).map(value => masteryName(state, value, unsupported, qualifiers));

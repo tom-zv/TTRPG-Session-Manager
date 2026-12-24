@@ -69,6 +69,7 @@ beforeEach(() => {
   patches = [];
   server.use(
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get(`/api/campaigns/${campaign.id}/encounter-history`, () => json({ encounters: [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [aria, goblin] })),
     http.get("/api/dnd5e/encounters/:id/history", () => json({
       encounterId: encounter.id, version: snapshot.version, phase: snapshot.phase, runId: null, entries: [], nextCursor: null,
@@ -277,7 +278,7 @@ test("an open GM drawer updates after a committed hit and corrections refresh en
 
   snapshot.phase = "ended";
   broadcast(2, { type: "endCombat", values: {} });
-  await screen.findByText(/Combat has ended/);
+  await screen.findByText(/Ended · Round/);
   expect(screen.queryByRole("button", { name: /Add Entity|End combat|Next Turn/, hidden: true })).toBeNull();
   expect(screen.getByRole("button", { name: "Encounter", hidden: true })).toBeEnabled();
 

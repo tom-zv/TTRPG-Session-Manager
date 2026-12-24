@@ -1,5 +1,5 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
-import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
+import { importedAsWords, parseRichTextBlocks, stripInlineTags } from "../../../dnd5e/richText.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcSkill, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { PC_CAPPED_MARK } from "./marks.js";
@@ -50,6 +50,14 @@ export function pcSectionText({ title, text }: PcCatalogSection, bold = false): 
 /** The paragraphs a character keeps of an option it acquires. */
 export const pcCatalogParagraphs = (option: Pick<PcCatalogOptionDetail, "sections">): string[] =>
   option.sections.map(section => pcSectionText(section));
+
+/**
+ * Whether a feature's text is the one acquired from its option: each paragraph as it was acquired, as the feature editor
+ * shows it, or its bare words. A copy from before the import wrote links holds the words only.
+ */
+export const pcIsAcquiredText = (paragraphs: readonly string[], acquired: readonly string[]): boolean =>
+  paragraphs.length === acquired.length && paragraphs.every((text, at) =>
+    text === acquired[at] || text === importedAsWords(acquired[at]) || text === stripInlineTags(acquired[at]));
 
 export const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export const replaceWhere = <T>(list: T[], matches: (entry: T) => boolean, update: (entry: T) => T): T[] =>

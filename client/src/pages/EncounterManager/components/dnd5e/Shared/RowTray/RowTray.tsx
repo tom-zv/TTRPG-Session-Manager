@@ -205,19 +205,6 @@ export const RowTray: React.FC<RowTrayProps> = ({
   );
 };
 
-type RowTraySectionProps = {
-  title: React.ReactNode;
-  children: React.ReactNode;
-};
-
-/** A titled group inside a tray. */
-export const RowTraySection: React.FC<RowTraySectionProps> = ({ title, children }) => (
-  <section className={styles.section}>
-    <h3 className={styles.sectionTitle}>{title}</h3>
-    {children}
-  </section>
-);
-
 /** What the tray is about, over its name: "One combatant", "Whole group". */
 export const RowTrayHeader: React.FC<{ context: React.ReactNode; title: React.ReactNode }> = ({ context, title }) => (
   <header className={styles.head}>

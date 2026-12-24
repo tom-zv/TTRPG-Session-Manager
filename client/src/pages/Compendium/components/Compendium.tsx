@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { GiSparkles, GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
@@ -17,7 +17,8 @@ import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query
 import { EFFECT_KEYS } from "../api/query/useEffectQueries.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
-import { leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
+import { isFollowedRecordLink, leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
+import { ReaderMemory, useReaderMemory } from "../hooks/useReaderMemory.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
@@ -51,7 +52,9 @@ const COMPENDIUM_PATH = "/compendium";
 // (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog, except
 // a player's own character sheet, which fills the column.
 export const Compendium: React.FC = () => {
-  const isActive = useLocation().pathname === COMPENDIUM_PATH;
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const isActive = location.pathname === COMPENDIUM_PATH;
   // An open build editor with unsaved changes: leaving its entity, view or section asks first, in
   // the editor, whether by a control here or by a link or Back/Forward (see useCompendiumUrl).
   const leaveGuard = useRef<LeaveGuard | null>(null);
@@ -62,7 +65,7 @@ export const Compendium: React.FC = () => {
   const [keptDraft, setKeptDraft] = useState<KeptDraft | null>(null);
   const kept = useKeptDraftGuard(keptDraft);
   const {
-    section, selection, edits, showSection, select, editRecord, endEdit,
+    addressed, section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, {
     guarded: buildGuarded, kept: keptDraft !== null,
@@ -70,6 +73,15 @@ export const Compendium: React.FC = () => {
     mayLeave: leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard),
   });
   const entitiesActive = isActive && section === "entities";
+  const readerMemory = useReaderMemory({
+    key: location.key,
+    action: navigationType,
+    record: `${section}:${section === "entities" ? playerView : ""}:${selection[section] ?? ""}`,
+    addressed,
+    hasRecord: selection[section] !== null,
+    followed: isFollowedRecordLink(location.search, location.state, navigationType),
+    enabled: !edits[section] && !buildGuarded,
+  });
   // From another section the draft stays as it is, so only a control used beside the sheet asks.
   const withdrawLeave = useRef<ReturnType<LeaveGuard>>(undefined);
   const mayLeaveSheet: LeaveGuard = (onLeave, onStay) => {
@@ -168,7 +180,7 @@ export const Compendium: React.FC = () => {
     ],
   });
 
-  return (
+  const page = (
     <div className={styles.compendium} data-mobile-sheet={mobileSheet || undefined}>
       {kept.question}
       {/* The same Group in both layouts, so the column (and every browser's state) never remounts. The
@@ -366,6 +378,7 @@ export const Compendium: React.FC = () => {
       </Group>
     </div>
   );
+  return <ReaderMemory.Provider value={readerMemory}>{page}</ReaderMemory.Provider>;
 };
 
 const initialVisits = { spells: 0, entities: 0, items: 0, options: 0, effects: 0 } as const;

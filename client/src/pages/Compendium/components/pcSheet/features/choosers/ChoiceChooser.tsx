@@ -69,7 +69,7 @@ export type ChoiceChooserProps = {
    * a package's "a different spell" pick never offers the spell its other package names (`pcSiblingNamedSpells`).
    */
   owner?: {
-    references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[];
+    references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[]; spellPairs?: PcCatalogOptionDetail["spellPairs"];
     /** A school's book picks (design §6) read the list of the class the subclass belongs to, and its rank at the award. */
     id?: number; parent?: PcCatalogOptionDetail["parent"];
   };
@@ -221,7 +221,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} targets={targets} />;
       break;
     case "spell": {
-      const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();
+      const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices, spellPairs: owner.spellPairs }, definition) : new Set<string>();
       if (isPcBookChoice(definition)) {
         const offer = bookOffer(definition, build, holder, lenders, owner, [...draft.picks, ...saved ?? []]);
         body = !offer || offer.levels.length === 0 ? <p className={styles.muted}>{offer ? "No spell rank of this award is reached yet." : "Choose the class's school first."}</p> : (

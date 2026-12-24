@@ -5,7 +5,10 @@ import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/d
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
-import { EntrySections } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import { EntrySections, type ActionAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import type { PrintedHit } from "../../Shared/printedDamage.js";
+import { actionLabel, numberedAction } from "./actionNumbers.js";
+import { rollDie } from "../../Shared/dice.js";
 import {
   ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections, calcMod,
   formatAc, formatCr, formatCreatureSummary, formatHp, formatInitiative, formatSignedNumber, formatSignedValue, formatSpeedLine,
@@ -22,10 +25,16 @@ function emphasize(text: string) {
 const primary = ["trait", "action", "bonus action", "reaction"];
 const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency Bonus"]);
 
-export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
+/** `onOpenDamage` turns the numbers of the creature's actions into controls; only the GM's running board passes it. */
+export function CreatureReader({ entity, onOpenDamage }: { entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
   const revealing = useWantedReactions(entity.instanceId) && !pc;
+  const [rolled, setRolled] = useState<AttackRoll>();
+  const roll = (action: string, bonus: number) => setRolled(last => {
+    const die = rollDie(20);
+    return { action, die, bonus, total: die + bonus, ...(last?.action === action && { before: last.total }) };
+  });
   return (
     <div className={styles.reference}>
       <header className={styles.head}>
@@ -43,9 +52,21 @@ export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
       <InspectionConditions />
-      {!pc && <StatBlock entity={entity} revealing={revealing} />}
+      {!pc && <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onRoll={roll} />}
+      {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}
     </div>
   );
+}
+
+type AttackRoll = { action: string; die: number; bonus: number; total: number; before?: number };
+
+/** A roll of this reader alone. Nothing sends it. */
+function AttackResult({ action, die, bonus, total, before }: AttackRoll) {
+  return <>
+    {actionLabel(action)} to hit · <b>{total}</b> ({die} {bonus < 0 ? "−" : "+"} {Math.abs(bonus)})
+    {die === 20 && " · natural 20"}{die === 1 && " · natural 1"}
+    {before !== undefined && ` · before that ${before}`}
+  </>;
 }
 
 /** A template before it is on any board: its printed numbers, and no conditions. Its host words the source and the rating. */
@@ -69,7 +90,10 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
   </div>;
 }
 
-function StatBlock({ entity, jumps = true, revealing = false }: { entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean }) {
+function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onRoll }: {
+  entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
+  onOpenDamage?: (hit: PrintedHit) => void; onRoll?: (action: string, bonus: number) => void;
+}) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
@@ -81,6 +105,11 @@ function StatBlock({ entity, jumps = true, revealing = false }: { entity: DnD5eE
     const mod = calcMod(score);
     return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
   });
+
+  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description) => numberedAction(name, description, emphasize, (number, text) => {
+    if (number.kind === "attack") onRoll?.(name, number.bonus);
+    else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
+  }));
 
   return (
     <>
@@ -97,7 +126,7 @@ function StatBlock({ entity, jumps = true, revealing = false }: { entity: DnD5eE
       </table>}
       {info(false)}
       <SpellLookupStatus />
-      <EntrySections entity={entity} sections={ordered} decorate={emphasize} />
+      <EntrySections entity={entity} sections={ordered} decorate={emphasize} annotate={annotate} />
       <section data-entry="details">
         <h4 className={cardStyles.sectionTitle}>Details</h4>
         {entity.printedDetails?.hp && <div><b>Hit Points:</b> {formatHp(entity)}</div>}

@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
+import { RichText } from "../../RichText/RichText.js";
+import { useTextLinks } from "../../RichText/useTextLinks.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { ItemPick } from "./ItemPick.js";
 import { UseReaction, useNamedReaction } from "./ReactionUse.js";
@@ -44,11 +46,19 @@ export function splitRunIn(text: string): { title: string; body: string } | null
   return titled ? { title: match[1].trim(), body: match[2] } : null;
 }
 
+/** The links of one feature's paragraphs, looked up together. */
+const FeatureLinks = createContext<ReturnType<typeof useTextLinks> | undefined>(undefined);
+
+function WithFeatureLinks({ texts, children }: { texts: string[]; children: ReactNode }) {
+  return <FeatureLinks.Provider value={useTextLinks(texts)}>{children}</FeatureLinks.Provider>;
+}
+
 /** One kept paragraph of rules text, which may hold lists and tables. */
 export function FeatureParagraph({ text, linked }: { text: string; linked: boolean }) {
   const runIn = splitRunIn(text);
   const source = runIn ? pcSectionText({ title: runIn.title, text: runIn.body }, true) : text;
-  return <LinkedText block text={source} linked={linked} />;
+  const links = useContext(FeatureLinks);
+  return linked && links ? <RichText text={source} {...links} /> : <LinkedText block text={source} linked={linked} />;
 }
 
 /** Use for a feature that is a named reaction itself. One that only names a spell attack is cast from its row. */
@@ -85,7 +95,12 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
   ));
   const rules = feature.paragraphs.map((text, index) => <FeatureParagraph key={index} text={text} linked={linked} />);
 
-  return (
+  // Text without a mention needs none of the app's providers, as with LinkedText.
+  const mentions = linked
+    ? [...feature.choices.flatMap(choice => choice.selections.flatMap(selection => selection.paragraphs ?? [])), ...feature.paragraphs]
+      .filter(text => text.includes("{@"))
+    : [];
+  const detail = (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
       <FeatureUse feature={feature} />
@@ -120,6 +135,7 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
       )}
     </div>
   );
+  return mentions.length > 0 ? <WithFeatureLinks texts={mentions}>{detail}</WithFeatureLinks> : detail;
 }
 
 type FeaturePreviewProps = {

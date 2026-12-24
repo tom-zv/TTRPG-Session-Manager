@@ -487,7 +487,7 @@ const commandFields = {
   spendCharge: { rowId, amount: integer(1, PC_LIMITS.charges) }, setCharges: { rowId, current: integer(0, PC_LIMITS.charges) },
   endAttunement: { rowId, completedRest: confirmed },
   attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
-  refreshOrigin: { originRef, keys: optional(acquireKeys) },
+  refreshOrigin: { originRef, keys: optional(acquireKeys), acquire: optional(acquire) },
   settleMaxHp: {},
 } satisfies Record<PcSheetCommandKind, Record<string, Check>>;
 

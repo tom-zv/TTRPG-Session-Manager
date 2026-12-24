@@ -1,9 +1,9 @@
-import type { Pool, PoolConnection } from "mysql2/promise";
+import type { PoolConnection } from "mysql2/promise";
 import { isDeepStrictEqual } from "node:util";
 import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogChoiceInput, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput, PcCatalogKind,
-  PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
+  PcCatalogOptionAuthoring, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
@@ -19,8 +19,7 @@ import {
 } from "./pcCatalogOptionModel.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import * as model from "./pcCatalogModel.js";
-import { pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
-import { findGrantSpellIds } from "src/api/compendium/spells/grantSpells.js";
+import { playerOptionRecord } from "./playerOptionRecord.js";
 import type { PcCatalogIncomingLink } from "./types.js";
 
 const parentKinds: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
@@ -43,21 +42,7 @@ async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number 
 async function getOption(scope: PcCatalogVisibility, optionId: number, executor?: PoolConnection) {
   const option = await readPcCatalogOption({ ...scope, optionId }, executor);
   if (!option) throw notFound();
-  return scope.includeHidden ? option : withoutUnseenSpells(scope, option, executor);
-}
-
-/**
- * A player's record names only the granted spells the campaign can use: the save leaves the others out without a word, and
- * the sheet's preview would ask for each forever. The GM's stays complete, as the option editor saves it. The spell of a
- * grant that gives another one when it is already known stays named: the question between the two reads it.
- */
-async function withoutUnseenSpells(scope: PcCatalogVisibility, option: PcCatalogOptionDetail, executor: Pool | PoolConnection = dnd5ePool) {
-  const { spellSuggestions } = option.metadata;
-  if (!spellSuggestions?.length) return option;
-  const paired = new Set(option.choices.flatMap(choice => [...pcSiblingNamedSpells(option, choice)]));
-  const found = await findGrantSpellIds(executor, scope.campaignId, option, spellSuggestions);
-  const listed = spellSuggestions.filter(({ name }, index) => found[index] !== undefined || paired.has(name.toLowerCase()));
-  return { ...option, metadata: { ...option.metadata, spellSuggestions: listed } };
+  return scope.includeHidden ? option : playerOptionRecord(executor ?? dnd5ePool, scope.campaignId, option);
 }
 
 /**
@@ -438,18 +423,23 @@ async function getUsage(scope: PcCatalogVisibility, id: number): Promise<RecordU
   return withTransaction(dnd5ePool, connection => model.fetchOptionUsage(connection, scope, option));
 }
 
-/** Each ref resolves to the one visible option that fits its name, and its source and kind when given. */
+/**
+ * Each reference's one option of the campaign that has its name, and its source and kind when given.
+ * Matched before hiding, as for creatures: one that fits several is null for everyone, so a player is
+ * never led to a namesake of a hidden option, and cannot tell hidden from missing.
+ */
 async function resolveOptions(scope: PcCatalogVisibility, refs: OptionRef[]): Promise<OptionResolveResult> {
   const key = (text: string) => text.trim().toLowerCase();
-  const byName = new Map<string, PcCatalogOptionIdentity[]>();
-  for (const option of await model.fetchOptionsByName(scope, [...new Set(refs.map(ref => ref.name.trim()))])) {
-    byName.set(key(option.name), [...byName.get(key(option.name)) ?? [], option]);
+  const byName = new Map<string, Awaited<ReturnType<typeof model.fetchOptionsByName>>>();
+  for (const found of await model.fetchOptionsByName(scope, [...new Set(refs.map(ref => ref.name.trim()))])) {
+    byName.set(key(found.option.name), [...byName.get(key(found.option.name)) ?? [], found]);
   }
   return {
     results: refs.map(ref => {
-      const fitting = (byName.get(key(ref.name)) ?? []).filter(option =>
+      const fitting = (byName.get(key(ref.name)) ?? []).filter(({ option }) =>
         (!ref.source || key(option.source) === key(ref.source)) && (!ref.kind || option.kind === ref.kind));
-      return { ref, option: fitting.length === 1 ? fitting[0] : null };
+      const only = fitting.length === 1 ? fitting[0] : undefined;
+      return { ref, option: only?.visible ? only.option : null };
     }),
   };
 }

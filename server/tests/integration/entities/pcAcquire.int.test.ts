@@ -885,13 +885,13 @@ describe('P8-speed R1: walking speed marks on first link, lineage creation, manu
     const woodElf = await create({ kind: 'lineage', name: 'Wood Elf', description: 'Fleet.', metadata: { speeds: { walk: 35 } } });
 
     const start = await read();
-    // Link 25 ft. species on a 30 ft. character without acquire: stays 30 and unmarked.
+    // Link 25 ft. species on a 30 ft. character without acquire: stays 30, marked only as declined.
     const linked = (await save({
       expectedRevision: start.revisions.build,
       build: { ...start.build, species: pcBuildOrigin(dwarf) },
     }).expect(200)).body as PcSheet;
     expect(linked.entity.speeds.walk).toBe(30);
-    expect((await stored())?.build.species?.applied).toBeUndefined();
+    expect((await stored())?.build.species?.applied).toEqual([`declined.${dwarf.id}:speed:walk`]);
     expect(resolveAcquirePlan(dwarf, { build: linked.build, entity: linked.entity, characterLevel: 1 })
       .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBeUndefined();
 
@@ -904,7 +904,7 @@ describe('P8-speed R1: walking speed marks on first link, lineage creation, manu
     expect(acquiredSpecies.entity.speeds.walk).toBe(25);
     expect((await stored())?.build.species?.applied).toEqual(['speed.walk.25']);
 
-    // Add 35 ft. lineage on the 25 ft. character without acquiring walk: stays 25 and unmarked.
+    // Add 35 ft. lineage on the 25 ft. character without acquiring walk: stays 25, marked only as declined.
     const lineageLinked = (await save({
       expectedRevision: acquiredSpecies.revisions.build,
       build: acquiredSpecies.build,
@@ -912,7 +912,7 @@ describe('P8-speed R1: walking speed marks on first link, lineage creation, manu
     }).expect(200)).body as PcSheet;
     const lineageFeature = (await stored())?.build.features.find(feature => feature.source.catalogId === woodElf.id);
     expect(lineageLinked.entity.speeds.walk).toBe(25);
-    expect(lineageFeature?.source.applied).toBeUndefined();
+    expect(lineageFeature?.source.applied).toEqual([`declined.${woodElf.id}:speed:walk`]);
     expect(resolveAcquirePlan(woodElf, { build: lineageLinked.build, entity: lineageLinked.entity, featureId: lineageFeature!.id, characterLevel: 1 })
       .lines.find(line => line.kind === 'speed')?.alreadyPresent).toBeUndefined();
 

@@ -634,7 +634,7 @@ describe("PC option assignment lookup", () => {
     expect((await lookup(global, away.id))?.references).toEqual([]);
 
     expect(await lookup(acolyte.id)).toMatchObject({
-      sections: expect.arrayContaining([{ title: "Feat", text: "Magic Initiate (Cleric)" }]),
+      sections: expect.arrayContaining([{ title: "Feat", text: "{@option Magic Initiate|XPHB|feat} (Cleric)" }]),
       references: expect.arrayContaining([expect.objectContaining({ relation: "grant", option: expect.objectContaining({ id: variant.id }) })]),
     });
     expect((await lookup(base.id))?.choices).toMatchObject([{ kind: "variant", options: [{ id: variant.id }] }]);

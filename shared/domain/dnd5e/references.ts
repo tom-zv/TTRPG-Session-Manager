@@ -37,7 +37,10 @@ export interface OptionResolveRequest {
   refs: OptionRef[];
 }
 
-/** One entry per reference, in order. Null: hidden from this viewer, missing, or several options fit. */
+/**
+ * One entry per reference, in order. Null: hidden from this viewer, missing, or several options of the
+ * campaign fit, also when this viewer sees only one of them.
+ */
 export interface OptionResolveResult {
   results: Array<{ ref: OptionRef; option: PcCatalogOptionIdentity | null }>;
 }

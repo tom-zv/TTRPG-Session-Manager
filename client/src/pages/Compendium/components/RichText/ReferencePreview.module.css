@@ -24,6 +24,14 @@
   text-decoration-color: currentColor;
 }
 
+/* Over a host's `:where(button)` rules, as in the creature picker. */
+.trigger[data-mention] {
+  display: inline;
+  padding: 0;
+  border: 0;
+  white-space: inherit;
+}
+
 .trigger:focus-visible,
 .closeButton:focus-visible,
 .compendiumLink:focus-visible {

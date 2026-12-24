@@ -58,3 +58,4 @@
 57	the Monk's Unarmored Movement by level counts in the sheet's speed; the option page has no class table and its text points to that table
 58	opens the printed core rule (rules_glossary); a mention outside those rules stays words
 59	opens the stored creature; a name, spell note or a creature nothing proves stays words
+60	opens the stored class, subclass, feature, feat, species or background; one that nothing proves, or that shares kind, name and book with another, stays words

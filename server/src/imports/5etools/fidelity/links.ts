@@ -66,6 +66,9 @@ export function findPredecessors(files: Files): Predecessors {
     collect(kind, new Map(rawRecords(files, kind).filter(entry => ["spell", "item", "itemGroup", "baseitem", "magicvariant"].includes(entry.key))
       .map(entry => [low(entry.id), entry.record])), record => !!filter.reject(record));
   }
+  for (const [tag, key] of [["class", "class"], ["feat", "feat"], ["race", "race"], ["background", "background"], ["optfeature", "optionalfeature"]] as const) {
+    collect(tag, new Map(rawRecords(files, "option").filter(entry => entry.key === key).map(entry => [low(entry.id), entry.record])), record => !!filter.reject(record));
+  }
   collect("creature", new Map(rawRecords(files, "creature").map(entry => [low(entry.id), entry.record])), record => !!filter.reject(record));
   for (const [tag, rules] of groupBy(ruleRecords(files), rule => rule.tag)) {
     const byKey = new Map(rules.map(rule => [low(`${rule.code}|${rule.source}`), rule]));
@@ -130,8 +133,8 @@ export function findLinks(files: Files, corpus: Corpus): Link[] {
   const emit = (link: Omit<Link, "source" | "status" | "opens">, source: unknown, status: string, opens: string) =>
     links.push({ ...link, source: str(source), status, opens });
 
-  /** The app's own lookup: the records that fit and the one that opens. */
-  function find(kind: Kind, name: string, source: string): { open?: Target; fits: Target[] } {
+  /** The app's own lookup: the records that fit and the one that opens. An option mention says which kind of option it means. */
+  function find(kind: Kind, name: string, source: string, optionKind?: string): { open?: Target; fits: Target[] } {
     if (kind === "spell") {
       const resolved = resolveSpell(spellLookup, { name, ...(source ? { source } : {}) }) as { key?: string } | undefined | null;
       const open = resolved ? spellById.get(resolved.key ?? "") as unknown as Target & { key: string } | undefined : undefined;
@@ -139,7 +142,7 @@ export function findLinks(files: Files, corpus: Corpus): Link[] {
       const fits = (names.spell.get(low(name)) ?? []).filter(row => !source || low(row.source) === low(source));
       return { open: target, fits: fits.length ? fits : target ? [target] : [] };
     }
-    const inSource = (row: Target) => !source || low(row.source) === low(source);
+    const inSource = (row: Target) => (!source || low(row.source) === low(source)) && (!optionKind || row.out.kind === optionKind);
     if (kind === "item") {
       let fits = (itemByName.get(itemAliasKey(name)) ?? []).filter(inSource);
       if (!fits.length) fits = (itemByAlias.get(itemAliasKey(name)) ?? []).filter(inSource);
@@ -152,13 +155,13 @@ export function findLinks(files: Files, corpus: Corpus): Link[] {
 
   /** Whether a newer printing exists that the reader should have got. */
   const olderPrinting = (kind: Kind, recordBook: string, target: Target) => !is2024(target.source) && (
-    (names[kind].get(low(target.name)) ?? []).some(row => is2024(row.source))
+    (names[kind].get(low(target.name)) ?? []).some(row => row.out.kind === target.out.kind && is2024(row.source))
     || reprintOf(target.raw).some(uid => !!uid.split("|")[1] && is2024(uid.split("|")[1]))
     || is2024(recordBook));
 
   type From = { kind: Kind; record: string; book: string };
-  function byName(kind: Kind, from: From, field: string, name: string, source: string | undefined): void {
-    const { open, fits } = find(kind, name, source ?? "");
+  function byName(kind: Kind, from: From, field: string, name: string, source: string | undefined, optionKind?: string): void {
+    const { open, fits } = find(kind, name, source ?? "", optionKind);
     const link = { ...from, field, name };
     if (!fits.length) return void emit(link, source, "broken", "");
     if (fits.length > 1) return void emit(link, source, "ambiguous", open ? label(open) : "");
@@ -177,7 +180,7 @@ export function findLinks(files: Files, corpus: Corpus): Link[] {
       } else if (token.type === "condition") {
         const known = BUILT_IN_VOCABULARY.condition.some(name => low(name) === low(token.name));
         emit({ ...from, field: `${field} {@condition}`, name: token.name }, token.source, known ? "ok" : "broken", known ? token.name : "");
-      } else if (token.type !== "text") byName(token.type as Kind, from, `${field} {@${token.type}}`, token.name, token.source);
+      } else if (token.type !== "text") byName(token.type as Kind, from, `${field} {@${token.type}}`, token.name, token.source, token.type === "option" ? token.kind : undefined);
     }
   }
   /** Fields the reader prints as plain text, where a tag shows its braces. */

@@ -1,0 +1,76 @@
+/* 08-history .tag: the label over the name. */
+.label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.34;
+  color: #eac68d;
+}
+
+/* 08-history .label: over the final rows. */
+.rosterLabel {
+  display: block;
+  align-self: flex-start;
+  margin: 15px 14px 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.035em;
+  color: #afc1d8;
+}
+
+/* 08-history .meta. */
+.strip {
+  flex: none;
+  padding: 11px 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.34;
+  color: #c7d5e8;
+  background: #202e40;
+  border-bottom: 1px solid #354459;
+}
+
+/* 08-end .final header: the GM's form of the same line. */
+.strip[data-gm] {
+  margin-bottom: 6px;
+  padding: 10px 13px;
+  font-size: var(--fs-md);
+  line-height: 1.42;
+  font-weight: 600;
+  color: #f0f4fa;
+  background: #222f40;
+  border: 0;
+  border-radius: 7px;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.lock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strip[data-gm] .lock {
+  font-size: var(--fs-sm);
+  color: #b9c8da;
+}
+
+.lock svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.note {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: #b9c8da;
+}

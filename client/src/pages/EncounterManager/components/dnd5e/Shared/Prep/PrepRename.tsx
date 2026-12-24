@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
 import { Button } from "src/components/Button/Button.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
-import { renameEncounter } from "src/pages/EncounterManager/api/dnd5e/encounters/startApi.js";
+import { renameEncounter, StartReadError } from "src/pages/EncounterManager/api/dnd5e/encounters/startApi.js";
 import styles from "./PrepWorkspace.module.css";
 import { useBoardHeld } from "../BoardHold.js";
 
@@ -16,9 +16,9 @@ interface Props {
   onRenamed: (name: string) => void;
 }
 
-/** Sits beside the page title during setup. A refused rename keeps the typed name for another try. */
+/** Sits beside the page title during setup. A rename that was refused or got no answer keeps the typed name for another try. */
 export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed }: Props) {
-  const [renaming, setRenaming] = useState<{ text: string; status?: "saving" | "failed" }>();
+  const [renaming, setRenaming] = useState<{ text: string; status?: "saving" | "refused" | "unanswered" }>();
   const client = useQueryClient();
   const held = useBoardHeld();
   const trimmed = renaming?.text.trim() ?? "";
@@ -32,8 +32,11 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed 
       void refreshEncounterLists(client, campaignId);
       void client.invalidateQueries({ queryKey: [...ENCOUNTER_KEYS.all, "details"] });
       setRenaming(undefined);
-    } catch {
-      setRenaming({ text: renaming.text, status: "failed" });
+    } catch (error) {
+      const refused = error instanceof StartReadError;
+      // Without an answer it may be saved. Only the lists are read again: a failed read of the details closes this board.
+      if (!refused) void refreshEncounterLists(client, campaignId);
+      setRenaming({ text: renaming.text, status: refused ? "refused" : "unanswered" });
     }
   }
   if (!renaming) {
@@ -46,6 +49,7 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed 
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(undefined); } }} />
     <Button size="sm" variant="primary" type="submit" disabled={held || !trimmed || renaming.status === "saving"}>Save name</Button>
     <Button size="sm" onClick={() => setRenaming(undefined)}>Cancel</Button>
-    {renaming.status === "failed" && <span role="alert">Could not rename. The old name is kept.</span>}
+    {renaming.status === "refused" && <span role="alert">Could not rename. The old name is kept.</span>}
+    {renaming.status === "unanswered" && <span role="alert">No answer. The new name may have been saved. Save it again to be sure.</span>}
   </form>;
 }

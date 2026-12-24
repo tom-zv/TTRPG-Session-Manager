@@ -4,6 +4,7 @@ import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogSuggestion } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
@@ -1371,7 +1372,7 @@ describe('catalog spell filters and slot-level grants', () => {
   };
   const spellIds = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.spellId)).sort();
   const refused = async (made: Made, body: object) => {
-    const before = await made.read();
+    const before = { revisions: (await made.read()).revisions, build: (await made.stored())?.build };
     await made.save(body).expect(400);
     expect((await made.read()).revisions).toEqual(before.revisions);
     expect((await made.stored())?.build).toEqual(before.build);
@@ -1813,6 +1814,47 @@ describe('a granted cantrip already known gives another one (PHB p. 118, XPHB p.
       expect(await spells()).toEqual([minor, other]);
       await undoSchool([wizard, school]);
       expect(await spells()).toEqual([minor]);
+    });
+
+    test('hidden, a player reads its name in no record, answer or question, and Update brings it once shown', async () => {
+      const { load, start, join, save, read, command, spells, detail, http, gm, owner, campaign, minor } = await world();
+      const shown = (on: boolean) => asToken(http.put(`/api/dnd5e/spells/${minor}/visibility?campaignId=${campaign.id}`), gm.token).send({ scope: 'campaign', hidden: !on }).expect(200);
+      const quiet = (value: unknown) => expect(JSON.stringify(value).toLowerCase()).not.toContain('minor illusion');
+      const { wizard, school } = await load(true);
+      await start(wizard, []);
+      await shown(false);
+      const record = await detail(school.id, owner.token);
+      quiet(record);
+      expect(JSON.stringify(await detail(school.id)).toLowerCase()).toContain('minor illusion');
+      expect(pcAcquireChoices(record, { build: (await read()).build, characterLevel: level, classId: ID }).find(choice => choice.key === KEY))
+        .toMatchObject({ values: [{ value: 'spells-named-cantrip', label: 'The spell this option names' }, { value: 'spells-other-cantrip', label: 'A different Wizard cantrip' }] });
+      await save(await join(wizard, record, [answer(KEY, 'spells-named-cantrip')])).expect(200);
+      for (const token of [owner.token, gm.token]) {
+        const sheet = await read(token);
+        quiet(sheet);
+        expect(sheet.catalogStates?.[`subclass:${ID}`]).toBe('current');
+      }
+      expect(await spells()).toEqual([]);
+      await shown(true);
+      const sheet = await read(owner.token);
+      expect(sheet.catalogStates?.[`subclass:${ID}`]).toBe('changed');
+      const keys = resolveAcquirePlan(await detail(school.id, owner.token), { build: sheet.build, characterLevel: level, classId: ID }).lines
+        .filter(line => line.kind === 'spell' && line.apply && !line.alreadyPresent).map(line => line.key);
+      await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, keys, expected: { build: sheet.revisions.build } }).expect(200);
+      expect([await spells(), (await read()).build.classes[0].subclass?.choices?.[0].selections[0].label]).toEqual([[minor], 'Minor Illusion']);
+    });
+
+    test('a grant made before the packages opens no question for the player once the cantrip is hidden', async () => {
+      const { load, start, join, save, read, command, spells, detail, http, gm, owner, campaign, minor } = await world();
+      const before = await load(false);
+      await start(before.wizard, []);
+      await save(await join(before.wizard, before.school)).expect(200);
+      const { school } = await load(true);
+      await asToken(http.put(`/api/dnd5e/spells/${minor}/visibility?campaignId=${campaign.id}`), gm.token).send({ scope: 'campaign', hidden: true }).expect(200);
+      const asks = async () => pcAcquireChoices(await detail(school.id, owner.token), { build: (await read()).build, characterLevel: level, classId: ID }).map(choice => choice.key);
+      expect(await asks()).not.toContain(KEY);
+      await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await read()).revisions.build } }).expect(200);
+      expect([await spells(), await asks()]).toEqual([[minor], []]);
     });
 
     /** A grant made before the packages, beside the same cantrip picked separately. */

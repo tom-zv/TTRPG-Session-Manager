@@ -13,6 +13,7 @@ export const ConditionLink: React.FC<{ term: ConditionTerm; children: React.Reac
   const code = term.builtIn ? conditionCode(term.code) : undefined;
   return (
     <ReferencePreview
+      inText
       label={term.label}
       closeLabel="Close condition preview"
       prefetch={() => undefined}

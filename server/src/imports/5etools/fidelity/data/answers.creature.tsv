@@ -446,7 +446,7 @@
 0441	S	t:2.30024029+7.3764a7fd~light crossbow	yes
 0442	S	o::3704b547+30024029~energy drain light	yes
 0443	S	so:trait+action	yes
-@Burney the Barber|BGDIA	003ae12c
+@Burney the Barber|BGDIA	36d54e00
 0444	S	v:name	burney the barber
 0445	S	d:cite	bgdia 129
 0446	S	v:size	gargantuan
@@ -488,7 +488,7 @@
 0482	S	e:trait:4.2f071d4c~legendary resistance 3	yes
 0483	S	t:4.2f071d4c+12.4e978836~legendary resistance 3	yes
 0484	S	e:trait:1.5bbf3838~healer	yes
-0485	B	r:feat:1.5bbf3838:phb:1.5bbf3838~feat healer	link	words only	the app has no link of this kind
+0485	S	r:feat:1.5bbf3838:phb:1.5bbf3838~feat healer	link
 0486	M				cannot see link-target-left-out
 0487	M				cannot see link-target-left-out
 0488	S	t:1.5bbf3838+6.cd0f981f+6.bc6641f1~healer	yes

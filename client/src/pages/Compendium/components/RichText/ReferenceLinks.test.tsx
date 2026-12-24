@@ -18,8 +18,9 @@ import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SheetEditContext, type SheetEditApi } from "../sheetEditor/SheetEditContext.js";
 import { LiveSourceText } from "../sheetEditor/live/LiveSourceText.js";
 import { OptionPreview } from "../pcSheet/features/OptionLibrary.js";
+import { PlayerDetails } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { LinkedText } from "./LinkedText.js";
 
 // Mentions of options, creatures and conditions in rich text: what the `{` menu writes, and what a
@@ -331,47 +332,62 @@ describe("Printed rules", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  test("a creature card links the rules an import marked only where its host asks", async () => {
+  test("a creature card links what its text mentions, asking once however often the creature changes", async () => {
     const asked = serveRules([dodge]);
-    const entity = {
-      templateId: 9, name: "Owlbear", role: "creature", traits: [], abilityScores: {},
-      actions: [{ name: "Guard", actionType: "action", description: "Takes the {@rule Dodge|XPHB|action|dodge} action, or is {@condition prone|XPHB|Prone} or {@condition stunned}." }],
-    } as unknown as DnD5eEntityDetails;
-    const card = render(<EntityEntrySections entity={entity} />, player);
-    // A condition someone wrote by hand opens its reminder there, as before.
-    expect(await screen.findByRole("button", { name: "stunned" })).toBeVisible();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(card.container).toHaveTextContent("Takes the dodge action, or is Prone or stunned.");
-    expect(asked).toEqual([]);
-    card.unmount();
-
-    render(<EntityEntrySections entity={entity} ruleLinks />, player);
-    expect(await screen.findByRole("button", { name: "dodge" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Prone" })).toBeVisible();
+    const creatures = serve({ options: [runeguard], creatures: [owlbear] });
+    const card = (hp: number) => ({
+      templateId: 10, name: "Wild Hunt", role: "creature", origin: "imported", hp, traits: [], abilityScores: {},
+      legendaryHeader: ["With its {@creature Owlbear|MM|owlbears}."],
+      actions: [{ name: "Guard", actionType: "action", description:
+        "Takes the {@rule Dodge|XPHB|action|dodge} action, or is {@condition prone|XPHB|Prone} or {@condition stunned}, like {@option Runeguard|RUNE|class|a guard}." }],
+    }) as unknown as DnD5eEntityDetails;
+    const { rerender } = render(<EntityEntrySections entity={card(9)} />, player);
+    for (const name of ["owlbears", "dodge", "Prone", "stunned", "a guard"]) {
+      expect(await screen.findByRole("button", { name })).toBeVisible();
+    }
+    // A board update hands the card a new creature with the same text.
+    rerender(<EntityEntrySections entity={card(4)} />);
+    expect(screen.getByRole("button", { name: "dodge" })).toBeVisible();
+    expect(asked).toHaveLength(1);
+    expect(creatures).toEqual([["Owlbear|MM"]]);
   });
-});
 
-test("an imported creature card prints the creatures it names as words, a hand-written one links them", async () => {
-  const asked = serve({ creatures: [owlbear, { ...owlbear, templateId: 11, name: "Kobold" }] });
-  const card = (origin: DnD5eEntityDetails["origin"]) => ({
-    templateId: 10, name: "Wild Hunt", role: "creature", origin, traits: [], abilityScores: {},
-    legendaryHeader: ["With its {@creature Owlbear|MM|owlbears}."],
-    actions: [{ name: "Call", actionType: "action", description: "Calls {@creature Owlbear|MM|two owlbears}." }],
-  }) as unknown as DnD5eEntityDetails;
-  const imported = render(<><EntityEntrySections entity={card("imported")} /><LinkedText text="A {@creature Kobold|MM}." /></>, player);
-  expect(imported.container).toHaveTextContent("Calls two owlbears.");
-  // The text beside the card has its answer, and the card asked for nothing.
-  expect(await screen.findByRole("button", { name: "Kobold" })).toBeVisible();
-  expect(screen.getAllByRole("button")).toHaveLength(1);
-  expect(asked).toEqual([["Kobold|MM"]]);
-  imported.unmount();
+  test("a creature card shows a player only words for what they cannot see", async () => {
+    serve({ creatures: [owlbear] });
+    const entity = {
+      templateId: 10, name: "Wild Hunt", role: "creature", origin: "imported", traits: [], abilityScores: {},
+      actions: [{ name: "Call", actionType: "action", description:
+        "Calls {@creature Vex the Hidden|HB|the stranger}, {@option Runeguard|RUNE|class|the order} and {@creature Owlbear|MM}." }],
+    } as unknown as DnD5eEntityDetails;
+    const { container } = render(<EntityEntrySections entity={entity} />, player);
+    expect(await screen.findByRole("button", { name: "Owlbear" })).toBeVisible();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(container).toHaveTextContent("Calls the stranger, the order and Owlbear.");
+    expect(container.innerHTML).not.toMatch(/Vex|Runeguard|title=/);
+  });
 
-  const page = render(<EntityEntrySections entity={card("imported")} ruleLinks />, player);
-  expect(await screen.findByRole("button", { name: "two owlbears" })).toBeVisible();
-  page.unmount();
+  test("a player's stat block looks nothing up before it is opened", async () => {
+    const user = userEvent.setup();
+    const asked = serve({ creatures: [owlbear] });
+    const member = (instanceId: number, identity?: object) => ({
+      instanceId, templateId: 10, name: "Wild Hunt", role: "creature", origin: "imported", traits: [], abilityScores: {},
+      ac: 10, maxHp: 9, currentHp: 9, tempHp: 0, speeds: { walk: 30 }, conditions: [], identity,
+      actions: [{ name: "Call", actionType: "action", description: "Calls an {@creature Owlbear|MM}." }],
+    }) as unknown as DnD5eEntity;
+    const probe = <LinkedText text="A {@condition prone}." />;
+    const { rerender } = render(<><PlayerDetails member={member(1)} exact />{probe}</>, player);
+    await screen.findByRole("button", { name: "prone" });
+    expect(asked).toEqual([]);
 
-  render(<EntityEntrySections entity={card("homebrew")} />, player);
-  expect(await screen.findByRole("button", { name: "two owlbears" })).toBeVisible();
+    await user.click(screen.getByText("Stat block"));
+    expect(await screen.findByRole("button", { name: "Owlbear" })).toBeVisible();
+    expect(asked).toEqual([["Owlbear|MM"]]);
+    rerender(<><PlayerDetails member={member(1, { disguised: true, name: "Stranger" })} exact />{probe}</>);
+    expect(screen.queryByRole("button", { name: "Owlbear" })).not.toBeInTheDocument();
+    // Revealed again, the block is closed and draws nothing until it is opened.
+    rerender(<><PlayerDetails member={member(1)} exact />{probe}</>);
+    expect(screen.queryByText(/Calls an/)).not.toBeInTheDocument();
+  });
 });
 
 type Draft = { text: string };

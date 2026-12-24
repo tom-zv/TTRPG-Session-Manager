@@ -1666,6 +1666,33 @@ export const REAL_OPTIONS: PcRealOption[] = [
      4
     ]
    },
+   "tableColumns": [
+    {
+     "cells": [
+      "1d6",
+      "1d6",
+      "1d6",
+      "1d6",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d12",
+      "1d12",
+      "1d12",
+      "1d12",
+      "1d12",
+      "1d12"
+     ],
+     "label": "Bardic Die"
+    }
+   ],
    "primaryAbilities": [
     "cha"
    ],
@@ -2013,7 +2040,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "grantsSubclass": true
    }
   ],
-  "revision": 1
+  "revision": 1,
+  "spellPairs": []
  },
  {
   "id": 9022,
@@ -2075,6 +2103,33 @@ export const REAL_OPTIONS: PcRealOption[] = [
    "savingThrows": [
     "str",
     "dex"
+   ],
+   "tableColumns": [
+    {
+     "cells": [
+      "1d6",
+      "1d6",
+      "1d6",
+      "1d6",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d8",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d10",
+      "1d12",
+      "1d12",
+      "1d12",
+      "1d12"
+     ],
+     "label": "Martial Arts"
+    }
    ],
    "primaryAbilities": [
     "dex",
@@ -3652,7 +3707,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
     }
    }
   ],
-  "revision": 1
+  "revision": 1,
+  "spellPairs": []
  },
  {
   "id": 9037,
@@ -3803,7 +3859,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
     }
    }
   ],
-  "revision": 1
+  "revision": 1,
+  "spellPairs": []
  },
  {
   "id": 9038,
@@ -3938,7 +3995,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
     }
    }
   ],
-  "revision": 1
+  "revision": 1,
+  "spellPairs": []
  },
  {
   "id": 9039,
@@ -4912,6 +4970,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
  "highElfHeld": {
   "build": {
    "armor": {
+    "manual": null,
     "options": []
    },
    "pools": [],
@@ -5193,6 +5252,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
  "highElfHidden": {
   "build": {
    "armor": {
+    "manual": null,
     "options": []
    },
    "pools": [],
@@ -5459,6 +5519,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
  "humanBard": {
   "build": {
    "armor": {
+    "manual": null,
     "options": []
    },
    "pools": [],
@@ -6001,6 +6062,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
  "bountyHunterMonk": {
   "build": {
    "armor": {
+    "manual": null,
     "options": []
    },
    "pools": [],
@@ -6366,6 +6428,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
  "dragonbornRed": {
   "build": {
    "armor": {
+    "manual": null,
     "options": []
    },
    "pools": [

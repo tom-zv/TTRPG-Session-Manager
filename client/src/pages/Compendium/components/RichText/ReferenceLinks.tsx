@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo } from "react";
 import type { RuleRef } from "shared/DTO/dnd5eLibrary/types.js";
-import { isImportedRule, parseInlineTags } from "shared/domain/dnd5e/richText.js";
+import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
 import { builtInTerms, termsOfKind } from "../../api/query/libraryVocabulary.js";
 import { useVocabulary } from "../../api/query/useLibrary.js";
 import { useCreatureResolver } from "../../hooks/useCreatureResolver.js";
@@ -20,10 +20,8 @@ import styles from "./RecordPreview.module.css";
  * this viewer cannot see, or that fits nothing or several records, shows its authored text; a GM
  * also sees that it links to nothing. Each lookup is read only when the document has such a mention.
  * Disabled (inside a preview or while editing), every mention is plain text.
- * Without `rules`, the mentions an import wrote are plain text and a hand-written condition opens its
- * reminder: creature cards in a fight stay as they are.
  */
-export function useReferenceLinks(texts: ReadonlyArray<string | undefined>, options: { enabled?: boolean; rules?: boolean } = {}): ReferenceTokenRenderer {
+export function useReferenceLinks(texts: ReadonlyArray<string | undefined>, options: { enabled?: boolean } = {}): ReferenceTokenRenderer {
   const viewer = useItemViewer();
   const document = options.enabled === false ? "" : texts.filter(Boolean).join("\n\n");
   const tokens = useMemo(
@@ -38,14 +36,13 @@ export function useReferenceLinks(texts: ReadonlyArray<string | undefined>, opti
   const { data: vocabulary } = useVocabulary(viewer !== null && tokens.some(token => token.type === "condition"));
   const conditions = useMemo(() => (vocabulary ? termsOfKind(vocabulary, "condition") : builtInTerms("condition")), [vocabulary]);
   const enabled = options.enabled !== false;
-  const rules = options.rules !== false;
-  const ruleRefs = useMemo(() => (rules ? tokens.flatMap(token => ruleRef(token) ?? []) : []), [tokens, rules]);
+  const ruleRefs = useMemo(() => tokens.flatMap(token => ruleRef(token) ?? []), [tokens]);
   const resolveRule = useRuleResolver(ruleRefs);
 
   return useCallback<ReferenceTokenRenderer>((token, key) => {
     const text = token.display ?? token.name;
     const plain = <React.Fragment key={key}>{text}</React.Fragment>;
-    if (!enabled || !viewer || (!rules && isImportedRule(token))) return plain;
+    if (!enabled || !viewer) return plain;
     // Undefined while the lookup has not answered: plain text, without the GM's hint.
     let found: object | null | undefined;
     switch (token.type) {
@@ -64,7 +61,7 @@ export function useReferenceLinks(texts: ReadonlyArray<string | undefined>, opti
       case "condition": {
         const code = token.name.trim().toLowerCase();
         const term = conditions.find(entry => entry.code.toLowerCase() === code);
-        const printed = rules ? resolveRule(ruleRef(token)!) : {};
+        const printed = resolveRule(ruleRef(token)!);
         if (term) return <ConditionLink key={key} term={term} {...printed}>{text}</ConditionLink>;
         found = vocabulary ? null : undefined;
         break;
@@ -77,7 +74,7 @@ export function useReferenceLinks(texts: ReadonlyArray<string | undefined>, opti
     }
     if (found === undefined || !viewer.isGm) return plain;
     return <span key={key} className={styles.unresolved} title={`No single ${token.type} here fits "${token.name}". Players see plain text.`}>{text}</span>;
-  }, [enabled, viewer, resolveOption, resolveCreature, conditions, vocabulary, rules, resolveRule]);
+  }, [enabled, viewer, resolveOption, resolveCreature, conditions, vocabulary, resolveRule]);
 }
 
 /** The glossary entry a mention names, if it is one of a rule. */

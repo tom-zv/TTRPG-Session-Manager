@@ -465,7 +465,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const { token, controllers, resolutions, pendingIds } = advancing.values;
             const board = rosterState(this.state);
             const next = advanceTurn(board, turnRunId(this.state.id, run?.runId ?? null), token);
-            if (!next || !isDeepStrictEqual(controllers, access.controllers) ||
+            // The usual cause is two people ending the same turn: it moved on once, as both wanted.
+            if (!next) throw new Error("Turn changed already, so this did nothing. The board shows whose turn it is.");
+            if (!isDeepStrictEqual(controllers, access.controllers) ||
                 baseVersion === undefined || !Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion > board.version ||
                 (pendingIds.length && !await this.unchangedSince(baseVersion))) {
                 throw new Error("Turn changed. Refresh the encounter and try again.");

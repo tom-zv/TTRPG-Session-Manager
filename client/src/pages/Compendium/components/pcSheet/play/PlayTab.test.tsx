@@ -97,6 +97,17 @@ describe("Play on a wide sheet", () => {
       .toHaveTextContent("Damaging cantrips deal half damage on a miss or a successful save.");
   });
 
+  test("a rule or condition an import marked in a feature's text is words on the sheet", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, features: nerisVoss.build.features.map(feature =>
+      feature.name === "Potent Cantrip" ? { ...feature, paragraphs: ["Take the {@rule Dodge|XPHB|action} action while {@condition prone|XPHB|Prone}."] } : feature) } });
+    renderSheet(<PlayTab layout="wide" />, { sheet });
+    await user.click(within(region("Features")).getByRole("button", { name: "Potent Cantrip" }));
+    const preview = screen.getByRole("dialog", { name: "Potent Cantrip" });
+    expect(preview).toHaveTextContent("Take the Dodge action while Prone.");
+    expect(within(preview).queryByRole("button", { name: /Dodge|Prone/ })).not.toBeInTheDocument();
+  });
+
   test("from the keyboard, Enter pins a feature preview and Escape closes it and returns focus to the name", async () => {
     // jsdom's :focus-visible heuristic depends on earlier tests' events, so the focus peek itself is
     // not asserted; Enter pins whether or not a peek opened.

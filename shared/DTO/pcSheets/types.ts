@@ -775,6 +775,11 @@ export interface PcSheet {
    * `replacesClassFeatures`). Computed on each read, only of options the viewer can see.
    */
   leftOutClassFeatures?: Partial<Record<PcClassId, PcCatalogOptionId[]>>;
+  /**
+   * Per origin that reads `changed`, the keys of the plan lines the player turned down, which the review of its Update
+   * starts unticked. Computed on each read, only of lines this viewer's own record of the option offers.
+   */
+  turnedDownLines?: Partial<Record<PcOriginRef, string[]>>;
   /** Only in the answer to `refreshOrigin`: the choices that no longer fit and were dropped, and what a lineage took from its species. */
   refreshIssues?: PcFieldIssue[];
 }
@@ -945,9 +950,10 @@ export type PcSheetCommand =
   ))
   /**
    * Updates one origin to its option's current text and rules, with the pools and spell sources that
-   * came with it. Custom text stays. `keys` also adds those lines of the option's acquire plan.
+   * came with it. Custom text stays. `keys` also adds those lines of the option's acquire plan. `acquire` are the requests a
+   * save sends after them: what the features this update adds bring themselves, or another copy of one the option grants twice.
    */
-  | (PcExpected<"build"> & { kind: "refreshOrigin"; originRef: PcOriginRef; keys?: string[] })
+  | (PcExpected<"build"> & { kind: "refreshOrigin"; originRef: PcOriginRef; keys?: string[]; acquire?: PcAcquireRequest[] })
   | (PcExpected<"build" | "inventory"> & {
     kind: "attune"; rowId: PcInventoryRowId; completedRest: true; prerequisiteMet?: true;
   });

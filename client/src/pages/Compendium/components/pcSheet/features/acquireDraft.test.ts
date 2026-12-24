@@ -1043,6 +1043,28 @@ describe("a granted cantrip with a substitute starts on the package the rules gi
     expect(run([minor], "named").drafts[key].picks.map(pick => pick.key)).toEqual(["named"]);
   });
 
+  test("a player's record without the spell asks the same question, sends no spell line and leaves the switch open", () => {
+    const label = "The spell this option names";
+    const { groups, spellGroups } = feat.metadata;
+    const record: PcCatalogOptionDetail = { ...feat, spellPairs: [{ groupId: "granted-cantrip", named: "named", other: "other" }], metadata: {
+      groups: groups!.map(group => ({ ...group, alternatives: group.alternatives.map(entry => entry.id === "named" ? { ...entry, label } : entry) })),
+      spellGroups: spellGroups!.map(group => group.id === "named" ? { ...group, label } : group), spellSuggestions: [],
+    } };
+    const read = (picks?: { key: string; label: string }[], previous?: PcBuild) => previewAcquire(
+      { build: previous ?? holding([]), entity: emptyCaster.entity, previous }, [{ optionId: feat.id, featureId: previous?.features[0].id }],
+      { ticks: {}, choices: picks ? { [String(feat.id)]: { [key]: { picks, dirty: true } } } : {} }, { options: new Map([[feat.id, record]]), failed: new Set<number>() },
+    );
+    const { nodes: [node], requests, invalid } = read();
+    expect(node.drafts[key].picks).toEqual([{ key: "named", label }]);
+    expect([invalid, node.errors, node.lines.filter(view => view.line.kind === "spell")]).toEqual([false, {}, []]);
+    expect(JSON.stringify([requests, node]).toLowerCase()).not.toContain("minor illusion");
+    expect(read([{ key: "other", label: "A different cantrip" }]).nodes[0].choices.map(choice => choice.key)).toContain("other-known");
+    // Held and unanswered, the row reads the same.
+    const open: PcBuild = { ...holding([]), features: [{ id: "feature-gift" as PcFeatureId, category: "feat", name: feat.name, source: { name: feat.name, catalogId: feat.id }, paragraphs: [], choices: [] }] };
+    const asked = read(undefined, open).nodes[0];
+    expect([...asked.choices, ...asked.earlierChoices].find(choice => choice.key === key)).toMatchObject({ values: [{ value: "named", label }, { value: "other", label: "A different cantrip" }] });
+  });
+
   test("another owner's grant in the same save counts in either order, and a package switched by hand stays", () => {
     const teacher: PcCatalogOptionDetail = {
       id: 96, kind: "feat", name: "Illusion Lesson", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Lesson." }], references: [], choices: [],

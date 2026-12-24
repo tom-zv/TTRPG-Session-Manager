@@ -15,14 +15,14 @@ const SHIELD: Partial<ItemInput> = {
   name: 'Oak Shield', category: 'shield', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] },
 };
 
-async function setup() {
+async function setup(ac = 12) {
   const http = createHttpAgent();
   const gm = await createGm();
   const owner = await createPlayer();
   const campaign = await createCampaign(gm.user, { members: [owner.user] });
   const scope = `?campaignId=${campaign.id}`;
   const id = ((await asToken(http.post(`/api/dnd5e/entities/mine${scope}`), owner.token).send({
-    name: 'Lin', size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
+    name: 'Lin', size: 'medium', ac, hp: 20, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
 
   const entityUrl = `/api/dnd5e/entities/${id}`;
@@ -32,6 +32,12 @@ async function setup() {
     const expected = Object.fromEntries(expectedPcCommandDomains(body.kind).map(domain => [domain, revisions[domain]]));
     return (await asToken(http.post(`${entityUrl}/pc-sheet/commands${scope}`), owner.token).send({ ...body, expected })
       .expect(status)).body as PcSheet & PcSheetConflict;
+  };
+  /** The first save of the build, which says nothing about armor. */
+  const saveBuild = async () => {
+    const { build, revisions } = await read();
+    return (await asToken(http.put(`${entityUrl}/pc-sheet/build${scope}`), owner.token)
+      .send({ expectedRevision: revisions.build, build }).expect(200)).body as PcSheet;
   };
   /** Saves the build with a derived Armor Class. */
   const deriveAc = async () => {
@@ -54,7 +60,7 @@ async function setup() {
   const hideItem = (itemId: number, hidden: boolean) =>
     asToken(http.put(`/api/dnd5e/items/${itemId}/visibility`), gm.token).send({ scope: 'library', hidden }).expect(200);
   const deleteItem = (itemId: number) => asToken(http.delete(`/api/dnd5e/items/${itemId}`), gm.token).expect(204);
-  return { http, gm, read, command, deriveAc, carry, statBlock, editStatBlock, itemInput, createItem, hideItem, deleteItem };
+  return { http, gm, read, command, saveBuild, deriveAc, carry, statBlock, editStatBlock, itemInput, createItem, hideItem, deleteItem };
 }
 
 describe('worn items on the sheet and the stat block', () => {
@@ -105,6 +111,32 @@ describe('worn items on the sheet and the stat block', () => {
     await carry([{ name: 'Shield', quantity: 1, itemId: shield.id, equipped: true }]);
     expect((await read()).calculated.ac).toMatchObject({ total: 12, manual: 12 });
     expect((await statBlock()).ac).toBe(12);
+  });
+
+  test('a character still at the Armor Class its Dexterity gives follows the armor it puts on after its first build', async () => {
+    const { read, saveBuild, carry, statBlock, createItem } = await setup(12);
+    expect((await saveBuild()).calculated.ac.total).toBe(12);
+    const shield = await createItem(SHIELD);
+    await carry([{ name: 'Shield', quantity: 1, itemId: shield.id, equipped: true }]);
+    expect((await read()).calculated.ac.total).toBe(14);
+    expect((await statBlock()).ac).toBe(14);
+  });
+
+  test('a shield put on before the first build counts once that build is saved', async () => {
+    const { saveBuild, carry, statBlock, createItem } = await setup(12);
+    const shield = await createItem(SHIELD);
+    await carry([{ name: 'Shield', quantity: 1, itemId: shield.id, equipped: true }]);
+    expect((await saveBuild()).calculated.ac.total).toBe(14);
+    expect((await statBlock()).ac).toBe(14);
+  });
+
+  test.each([10, 15])('an Armor Class of %i typed before the first build stays, whatever is put on', async ac => {
+    const { read, saveBuild, carry, statBlock, createItem } = await setup(ac);
+    await saveBuild();
+    const shield = await createItem(SHIELD);
+    await carry([{ name: 'Shield', quantity: 1, itemId: shield.id, equipped: true }]);
+    expect((await read()).calculated.ac).toMatchObject({ total: ac, manual: ac });
+    expect((await statBlock()).ac).toBe(ac);
   });
 
   test('attuning applies the item, ending it stops it, and a GM save of the shown numbers pins none of them', async () => {

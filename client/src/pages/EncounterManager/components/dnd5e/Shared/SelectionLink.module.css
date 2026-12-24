@@ -39,16 +39,6 @@
   }
 }
 
-.sidepanelSelectionMarker {
-  --selection-marker-font-size: 2rem;
-  position: absolute;
-  left: 50%;
-  top: 0;
-  transform: translate(-50%, -50%);
-  z-index: 3;
-  pointer-events: none;
-}
-
 .linkedEntityCard {
   position: relative;
   border-color: color-mix(in srgb, var(--encounter-selected) 35%, var(--border-color) 65%);
@@ -82,12 +72,6 @@
   z-index: 1;
 }
 /*----------*/
-
-@media (max-width: 768px) {
-  .sidepanelSelectionMarker {
-    display: none;
-  }
-}
 
 /* Interactive row marker (button variant) */
 .selectionMarkerButton {

@@ -2,13 +2,17 @@ import React, { createContext, useCallback, useContext, useEffect, useId, useLay
 import { FiX } from "react-icons/fi";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
+import { ReaderMemory } from "../../hooks/useReaderMemory.js";
 import styles from "./ReferencePreview.module.css";
 
 const OPEN_DELAY = 250;
 const CLOSE_DELAY = 150;
 
-// Only one preview is open at a time, spell or item: opening one closes the previous.
-let closeActivePreview: (() => void) | null = null;
+// Only one preview is open at a time, spell or item: opening one closes the others, save those it opens
+// from. A preview is known by its close function; the outer ones come first.
+let openPreviews: Array<() => void> = [];
+/** The previews around a mention. */
+const Lineage = createContext<ReadonlyArray<() => void>>([]);
 
 type Mode = "closed" | "peek" | "pinned";
 
@@ -68,14 +72,18 @@ type ReferencePreviewProps = {
   preview: React.ReactNode;
   /** Prefer opening beside the anchor's row when horizontal space allows. */
   preferSide?: boolean;
+  /** A mention inside a sentence: it takes the room of its words, whatever its host does to buttons. */
+  inText?: boolean;
 };
 
 /**
  * A mention with a preview. Hover (after a short delay) or keyboard focus shows it; click,
  * Enter or a tap pins it until Escape, a click outside or its close button.
  */
-export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview, preferSide }) => {
+export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview, preferSide, inText }) => {
   const popoverId = useId();
+  const reader = useContext(ReaderMemory)?.store;
+  const lineage = useContext(Lineage);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const openTimer = useRef<number | undefined>(undefined);
@@ -120,17 +128,18 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
 
   useEffect(() => {
     if (mode === "closed") {
-      if (closeActivePreview === close) closeActivePreview = null;
+      openPreviews = openPreviews.filter(other => other !== close);
       return;
     }
-    if (closeActivePreview && closeActivePreview !== close) closeActivePreview();
-    closeActivePreview = close;
-  }, [mode, close]);
+    if (openPreviews.includes(close)) return;
+    openPreviews.filter(other => !lineage.includes(other)).forEach(other => other());
+    openPreviews = [...openPreviews.filter(other => lineage.includes(other)), close];
+  }, [mode, close, lineage]);
 
   useEffect(() => () => {
     clearTimers();
     releaseHover();
-    if (closeActivePreview === close) closeActivePreview = null;
+    openPreviews = openPreviews.filter(other => other !== close);
   }, [close, releaseHover]);
 
   useEffect(() => {
@@ -140,11 +149,20 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
     }
   }, [mode]);
 
+  const closeSoon = (waited = false) => {
+    closeTimer.current = window.setTimeout(() => {
+      // A preview opened from this one keeps it, and so does the mention inside that got the focus back.
+      const kept = openPreviews.at(-1) !== close
+        || (waited && document.getElementById(popoverId)?.contains(document.activeElement));
+      if (kept) closeSoon(true);
+      else close();
+    }, CLOSE_DELAY);
+  };
   const scheduleClose = () => {
     window.clearTimeout(openTimer.current);
     if (mode !== "peek") return;
     window.clearTimeout(closeTimer.current);
-    closeTimer.current = window.setTimeout(close, CLOSE_DELAY);
+    closeSoon();
   };
 
   const cancelClose = () => window.clearTimeout(closeTimer.current);
@@ -156,6 +174,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
         ref={triggerRef}
         type="button"
         className={styles.trigger}
+        data-mention={inText || undefined}
         aria-expanded={mode !== "closed"}
         aria-controls={mode !== "closed" ? popoverId : undefined}
         aria-haspopup="dialog"
@@ -174,7 +193,8 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
         }}
         onFocus={event => {
           prefetch();
-          if (mode === "closed" && event.currentTarget.matches(":focus-visible")) open("peek");
+          // Back puts the focus on the mention it left from: that is no request to read it again.
+          if (mode === "closed" && !reader?.restoringFocus() && event.currentTarget.matches(":focus-visible")) open("peek");
         }}
         onBlur={event => {
           const next = event.relatedTarget;
@@ -204,7 +224,13 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
         >
-          <div className={`${styles.preview} ${pinned ? styles.pinned : ""}`}>
+          <div
+            className={`${styles.preview} ${pinned ? styles.pinned : ""}`}
+            // Back from a link followed out of the preview returns to its mention.
+            onClickCapture={event => {
+              if (triggerRef.current && event.target instanceof Element && event.target.closest("a[href]")) reader?.follow(triggerRef.current);
+            }}
+          >
             {pinned && (
               <button
                 ref={closeButtonRef}
@@ -219,7 +245,9 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
                 <FiX aria-hidden="true" />
               </button>
             )}
-            <ClosePreview.Provider value={close}><KeepFocus.Provider value={keepFocus}>{preview}</KeepFocus.Provider></ClosePreview.Provider>
+            <ClosePreview.Provider value={close}><KeepFocus.Provider value={keepFocus}>
+              <Lineage.Provider value={[...lineage, close]}>{preview}</Lineage.Provider>
+            </KeepFocus.Provider></ClosePreview.Provider>
           </div>
         </Popover>
       )}

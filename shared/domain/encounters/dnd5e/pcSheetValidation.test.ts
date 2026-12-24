@@ -357,7 +357,7 @@ describe("PC sheet write decoding", () => {
     { kind: "cast", expected, sourceId: "book", spellId: "spell", payment: { kind: "slot", poolId: "slot:2" } },
     { kind: "setCharges", expected: { inventory: 5 }, rowId: "r-copy", current: 0 },
     { kind: "grantLevel", expected: { play: 2 }, level: 3 },
-    { kind: "refreshOrigin", expected: { build: 2 }, originRef: "class:a:b", keys: ["12:feature:4"] },
+    { kind: "refreshOrigin", expected: { build: 2 }, originRef: "class:a:b", keys: ["12:feature:4"], acquire: [{ optionId: 4, classId: "b", keys: ["4:feature:5"] }] },
     { kind: "settleMaxHp", expected: { build: 2, play: 3 } },
   ])("accepts a complete $kind command with its revisions", body => {
     expect(validatePcSheetCommand(body)).toEqual({ ok: true, value: body });
@@ -378,6 +378,7 @@ describe("PC sheet write decoding", () => {
     ["poolId", { kind: "spendPool", expected, poolId: "slot:10", amount: 1 }],
     ["rowId", { kind: "setCharges", expected, rowId: 7, current: 0 }],
     ["originRef", { kind: "refreshOrigin", expected, originRef: "item:wizard" }],
+    ["acquire.0.optionId", { kind: "refreshOrigin", expected, originRef: "species", acquire: [{ keys: [] }] }],
     ["coin", { kind: "addCoin", expected, coin: "silver", amount: 1 }],
     ["expected.play", { kind: "settleMaxHp", expected: { build: 0 } }],
     ["expected.build", { kind: "settleMaxHp", expected: { play: 0 } }],

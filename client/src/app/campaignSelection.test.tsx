@@ -1,13 +1,14 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { User } from "src/api/types.js";
 import { json, apiError } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { WAITING_READ_MS } from "src/api/query/useCampaignQueries.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
@@ -208,6 +209,88 @@ describe("campaign selection", () => {
     expect(currentUrl()).toBe("/compendium");
     expect(screen.getByText("Compendium section")).toBeInTheDocument();
   });
+  test("a player who opens the campaign menu finds the campaign the GM added them to meanwhile", async () => {
+    const user = userEvent.setup();
+    campaignsByUser[player.id] = [];
+    renderShell("/compendium", player);
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign No campaign"));
+
+    campaignsByUser[player.id] = [ashes, brine];
+    await user.click(switcher());
+    await user.click(await screen.findByRole("menuitemradio", { name: /^Brine\b/ }));
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
+  });
+
+  test("the only campaign stays current when the GM adds the player to a second one", async () => {
+    const user = userEvent.setup();
+    renderShell("/compendium", player);
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Brine"));
+
+    campaignsByUser[player.id] = [ashes, brine];
+    await user.click(switcher());
+    expect(await screen.findByRole("menuitemradio", { name: /^Ashes\b/ })).toBeInTheDocument();
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
+  });
+
+  test("a later read of the campaigns that fails keeps the menu and what the GM is typing", async () => {
+    const user = userEvent.setup();
+    renderShell("/campaigns", gm);
+    await user.click((await screen.findAllByRole("button", { name: /^Edit\b/ }))[0]);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), " and Embers");
+
+    let failed = 0;
+    server.use(http.get("/api/campaigns", () => { failed += 1; return apiError(500, "Database away"); }));
+    await go("/compendium");
+    await go("/campaigns");
+    await waitFor(() => expect(failed).toBeGreaterThan(0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ashes and Embers");
+    expect(switcher()).toBeEnabled();
+  });
+
+  test("a GM who returns to Campaigns can add a player who registered meanwhile", async () => {
+    const accounts = [{ id: 7, username: "nell", isGm: false }];
+    server.use(http.get("/api/users", () => json({ users: accounts })));
+    renderShell("/campaigns", gm);
+    const picker = () => within(screen.getByRole("combobox", { name: "Add player to Ashes" }));
+    await waitFor(() => expect(picker().getByRole("option", { name: "nell" })).toBeInTheDocument());
+
+    await go("/compendium");
+    accounts.push({ id: 8, username: "orin", isGm: false });
+    await go("/campaigns");
+    await waitFor(() => expect(picker().getByRole("option", { name: "orin" })).toBeInTheDocument());
+  });
+
+  describe("while somebody waits", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const waited = () => act(async () => { await vi.advanceTimersByTimeAsync(WAITING_READ_MS); });
+
+    test("a player waiting without a campaign lands on the one the GM adds them to", async () => {
+      campaignsByUser[player.id] = [];
+      server.use(http.get("/api/campaigns/joinable", () => json({ campaigns: [] })));
+      renderShell("/encounter-manager", player);
+      expect(await (await encounterPage()).findByText(/Waiting for your GM to create one/)).toBeInTheDocument();
+
+      campaignsByUser[player.id] = [brine];
+      await waited();
+      expect(await (await encounterPage()).findByRole("heading", { name: "Brine" })).toBeInTheDocument();
+      expect(switcher()).toHaveAccessibleName("Campaign Brine");
+    });
+
+    test("a GM can add a player who registers while Campaigns is open", async () => {
+      const accounts = [{ id: 7, username: "nell", isGm: false }];
+      server.use(http.get("/api/users", () => json({ users: accounts })));
+      renderShell("/campaigns", gm);
+      const picker = () => within(screen.getByRole("combobox", { name: "Add player to Ashes" }));
+      await waitFor(() => expect(picker().getByRole("option", { name: "nell" })).toBeInTheDocument());
+
+      accounts.push({ id: 8, username: "orin", isGm: false });
+      await waited();
+      await waitFor(() => expect(picker().getByRole("option", { name: "orin" })).toBeInTheDocument());
+    });
+  });
+
   test("a GM's archived campaign is never selected: the stored choice falls back and the menu omits it", async () => {
     const user = userEvent.setup();
     campaignsByUser[gm.id] = [{ ...ashes, archived: true }, brine];

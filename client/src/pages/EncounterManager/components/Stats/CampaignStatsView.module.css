@@ -1,16 +1,7 @@
-.view,
-.section {
+.view {
   display: grid;
   min-width: 0;
-  gap: var(--spacing-md);
-}
-
-.view {
   gap: var(--spacing-lg);
-}
-
-.section :is(h2, h3) {
-  margin: 0;
 }
 
 .toggle {

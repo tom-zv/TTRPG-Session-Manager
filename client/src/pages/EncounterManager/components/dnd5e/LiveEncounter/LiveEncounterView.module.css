@@ -101,14 +101,6 @@
   background: rgba(var(--encounter-selected-rgb), 0.2);
 }
 
-.endedBanner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem 1rem;
-}
-
 /* Holds the panel group and the quick sheet, which shares the inspector column or sits below the list. */
 .boardArea {
   position: relative;
@@ -504,6 +496,19 @@
 
 .liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader > div:first-of-type {
   min-width: 0;
+}
+
+/* The player's name, with the label of an ended board over it. The GM's name stays a plain item of the title row. */
+.name {
+  min-width: 0;
+}
+
+.name:has(> span) {
+  padding-block: 6px;
+}
+
+.plainName {
+  display: contents;
 }
 
 /* A long name takes two lines at most, and one without spaces breaks rather than push the round out. */

@@ -83,6 +83,20 @@ export function initialPcBuild(entity: DnD5eEntityDetails): PcBuild {
   };
 }
 
+/**
+ * The first build of a character whose stat block shows exactly the AC the rules give it, with or without what it wears.
+ * Nobody typed that number (a character made from its name alone has 10), so the build derives AC and follows the armor
+ * put on. Any other AC was typed and stays manual, and so does what the build itself says about armor.
+ */
+export function pcWithDerivedFirstArmor(build: PcBuild, entity: DnD5eEntityDetails, rows: readonly PcInventoryRow[]): PcBuild {
+  if (build.armor.manual !== undefined || build.armor.selectedId !== undefined) return build;
+  const plain = initialPcBuild(entity);
+  const derived = { ...plain, armor: { ...plain.armor, manual: null } };
+  // Gear put on before the first build left the stat block as it was.
+  const untyped = [rows, []].some(worn => calculatePcSheet(entity, derived, initialPcPlayState(), worn).ac.total === entity.ac);
+  return untyped ? { ...build, armor: { ...build.armor, manual: null } } : build;
+}
+
 export function initialPcPlayState(): PcPlayState {
   return {
     version: PC_SHEET_VERSION, xp: 0, inspired: false, tempHp: 0, conditions: [],

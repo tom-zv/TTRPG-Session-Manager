@@ -13,9 +13,13 @@ export const CAMPAIGN_KEYS = {
   automation: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'automation', campaignId] as const,
   /** A player's campaigns to join. */
   joinable: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'joinable'] as const,
-  members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'members', campaignId] as const,
+  /** Every campaign's roster this account read. */
+  rosters: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'members'] as const,
+  members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.rosters(userId), campaignId] as const,
+  /** Every campaign's party this account read. */
+  parties: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'party'] as const,
   /** The party's player characters (GM). Template, controller and roster changes invalidate it. */
-  party: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'party', campaignId] as const,
+  party: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.parties(userId), campaignId] as const,
   /** What the campaign's players are shown. Re-read on every change signal and after a (re)watch. */
   currentEncounter: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'currentEncounter', campaignId] as const,
   /**

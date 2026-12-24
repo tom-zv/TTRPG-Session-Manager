@@ -289,12 +289,14 @@ describe("O9: a choice of the class's first level is drawn once", () => {
   });
 });
 
-test.each(["default", "decline", "manual"])("a new class feature offers its AC once on the level save (%s)", async choice => {
+test.each(["default", "decline", "manual", "untyped"])("a new class feature offers its AC once on the level save (%s)", async choice => {
   const user = userEvent.setup();
   const sheet = classless(10);
   const { recorder } = renderLevelOne(reprojectSheet(sheet, {
-    entity: { ...sheet.entity, ac: 19, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
-    build: { ...sheet.build, armor: choice === "manual" ? { options: [] } : { options: [], manual: null } },
+    // Before the first save, an AC that is only what Dexterity gives counts as one nobody typed.
+    entity: { ...sheet.entity, ac: choice === "untyped" ? 12 : 19, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
+    ...(choice === "untyped" && { revisions: { build: 0, play: 0, inventory: 0 } }),
+    build: { ...sheet.build, armor: choice === "manual" || choice === "untyped" ? { options: [] } : { options: [], manual: null } },
   }), runeguardCatalog().map(option => option.id === runeSight.id
     ? { ...option, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } } : option));
   const stop = await pickRuneguard(user);
@@ -308,5 +310,5 @@ test.each(["default", "decline", "manual"])("a new class feature offers its AC o
     if (choice === "decline") await user.click(offer);
   }
   await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
-  expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" ? "formula:monk" : undefined);
+  expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" || choice === "untyped" ? "formula:monk" : undefined);
 });

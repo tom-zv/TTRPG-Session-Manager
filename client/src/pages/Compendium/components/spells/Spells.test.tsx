@@ -637,7 +637,7 @@ describe("The { reference menu in a spell's higher levels", () => {
     await waitFor(() => expect(library.writes).toHaveLength(1));
     expect(library.writes[0].body).toEqual(fireballInput({ higherLevels: `${withSpell} in a {@item Bag of Holding|DMG}` }));
     const section = within(within(await card("Fireball")).getByRole("heading", { name: "Using a Higher-Level Spell Slot" }).parentElement!);
-    expect(section.getByRole("button", { name: "Fireball" })).toBeVisible();
+    expect(section.getByRole("link", { name: "Fireball" })).toBeVisible();
     expect(await section.findByRole("button", { name: "Bag of Holding" })).toBeVisible();
   });
 

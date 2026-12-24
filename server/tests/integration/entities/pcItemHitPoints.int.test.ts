@@ -6,7 +6,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { DnD5eIdentifiedInventory, DnD5eInventoryItem } from 'shared/domain/encounters/dnd5e/inventory.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcCoveredLevels } from 'shared/domain/encounters/dnd5e/pcLevels.js';
+import { pcCoveredLevels, pcSettledLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { expectedPcCommandDomains } from 'shared/domain/encounters/dnd5e/pcResources.js';
 import type { PcBuild, PcBuildSave, PcClassId, PcLevelRecord, PcSheet, PcSheetCommand } from 'shared/DTO/pcSheets/types.js';
 import type { SocketAck } from 'shared/sockets/types.js';
@@ -278,6 +278,46 @@ test('while an encounter holds the character the amount stays owed, a typed scor
   expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
 });
 
+test('54 typed in the stat block over the 10 the amulet still owes stays 54, and taking it off gives 44', async () => {
+  const made = await setup();
+  const amulet = await createAmulet(made);
+  const [row] = await made.carry([{ name: 'Amulet', quantity: 1, itemId: amulet.id }]);
+  const encounter = await enter(made);
+  await made.command({ kind: 'attune', rowId: row.rowId, completedRest: true });
+  await encounter.end();
+  await made.editStatBlock({ hp: 54 });
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: 10 });
+  await made.save();
+  await made.command({ kind: 'settleMaxHp' });
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: 10 });
+  await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+  expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
+});
+
+// A level counts the amulet only once its roll is not owed, so the total is settled before the credit is worked out.
+test.each([
+  ['Details', []],
+  ['the stat block', [{ hp: 65 }]],
+  ['the stat block of an NPC', [{ role: 'npc' }, { hp: 65 }, { role: 'pc' }]],
+  ['the save that makes the NPC a character again', [{ role: 'npc' }, { role: 'pc', hp: 65 }]],
+] as const)('65 typed in %s over the amulet and an owed roll stays 65, and is 53 without the amulet', async (_, edits) => {
+  const made = await setup();
+  const { row } = await wearAmulet(made);
+  const { build } = await made.read();
+  await made.save({ build: { ...build, classes: [{ ...build.classes[0], level: 6 }], levels: [...build.levels!, { level: 6, classId: FIGHTER, spells: [], rollOwed: true }] } });
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: 10 });
+  if (edits.length === 0) {
+    const sheet = await made.read();
+    await made.save({ build: { ...sheet.build, levels: sheet.build.levels!.map(pcSettledLevel) }, entity: { hp: 65 }, typedMaximum: true });
+  }
+  for (const edit of edits) await made.editStatBlock(edit);
+  expect(await made.stored()).toMatchObject({ maximum: 65, credit: 12 });
+  await made.save();
+  expect(await made.stored()).toMatchObject({ maximum: 65, credit: 12 });
+  await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+  expect(await made.stored()).toMatchObject({ maximum: 53, credit: 0 });
+});
+
 test('in an encounter, scores typed at Origin owe nothing under the amulet and 5 without it, which the next Gear write that moves hit points books', async () => {
   const made = await setup();
   const { row, sheet } = await wearAmulet(made);
@@ -388,11 +428,21 @@ describe('Undo of a typed total after a Constitution that moved no hit points', 
     expect(await undo(npc)).toBe(43);
   });
 
-  test('typed in the stat block beside a new maximum, that maximum counts it: 67 undoes to 49', async () => {
+  test('typed beside a new maximum, that maximum is final for every level: 67 undoes to 52, from the stat block as from Details', async () => {
     const made = await setup();
     await totalOver(made, 3);
     await made.editStatBlock({ abilityScores: withCon(await made.read(), 16), hp: 67 });
-    expect(await undo(made)).toBe(49);
+    expect((await made.read()).build.levels?.some(({ rollOwed, covered }) => rollOwed || covered)).toBe(false);
+    // Only the undone level's own 12 + 3 go.
+    expect(await undo(made)).toBe(52);
+
+    const details = await setup();
+    await totalOver(details, 3);
+    const { build, entity } = await details.read();
+    await details.save({
+      build: { ...build, levels: build.levels!.map(pcSettledLevel) }, entity: { hp: 67, abilityScores: { ...entity.abilityScores, con: 16 } }, typedMaximum: true,
+    });
+    expect(await undo(details)).toBe(52);
   });
 
   test('typed in the stat block in one encounter and back in the next save, the total undoes to its start', async () => {

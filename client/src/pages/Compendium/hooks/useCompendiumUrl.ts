@@ -249,6 +249,10 @@ const OWN_WRITE = { compendiumWrite: true } as const;
 
 const isOwnWrite = (state: unknown) => typeof state === "object" && state !== null && "compendiumWrite" in state;
 
+/** Whether this history entry is a link followed to a record, not one the Compendium wrote itself. */
+export const isFollowedRecordLink = (search: string, state: unknown, type: NavigationType) =>
+  type === "PUSH" && !isOwnWrite(state) && (readLocation(new URLSearchParams(search))?.id ?? null) !== null;
+
 /**
  * The history entry of the last link followed to a character's sheet while `isActive`, or null. It
  * changes on every such link, even to the character already selected, and not on the Compendium's
@@ -294,7 +298,14 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   // on (edit mode opened and saved meanwhile). It is not adopted, or it would undo that; the effect
   // below replaces it. Back, Forward and a reload to the same entry are followed like any link.
   const [seenKey, setSeenKey] = useState<string | null>(urlKey);
-  if (urlKey !== null && urlKey !== seenKey) {
+  // The entry last seen while shown, null after the page was left. A link can arrive before the address
+  // written here has been shown, so that it names the address last seen: only its new entry tells.
+  const entry = isActive ? locationKey : null;
+  const [seenEntry, setSeenEntry] = useState(entry);
+  if (entry !== seenEntry) setSeenEntry(entry);
+  const linkedAgain = seenEntry !== null && entry !== seenEntry && !state.held
+    && navigationType !== "POP" && !isOwnWrite(locationState);
+  if (urlKey !== null && (urlKey !== seenKey || linkedAgain)) {
     setSeenKey(urlKey);
     const ownWrite = navigationType !== "POP" && isOwnWrite(locationState);
     const location = ownWrite ? null : readLocation(searchParams);
@@ -382,9 +393,12 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     }
   }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded, editing, navigate, entries]);
 
-  /** Moves to `next` as a new history entry, so Back returns to where this was. */
+  /**
+   * Moves to `next` as a new history entry, so Back returns to where this was. A followed link still
+   * waiting for the leave guard, or declined, is dropped: this is what was asked for last.
+   */
   const push = (next: CompendiumState) => {
-    setState(next);
+    setState({ ...next, held: null, declined: false });
     if (isActive) setSearchParams(params => writeLocation(params, currentLocation(next)), { state: OWN_WRITE });
   };
 
@@ -456,6 +470,8 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   };
 
   return {
+    /** The shown address names the state; false while one is still to be written, or a link is held. */
+    addressed: urlKey !== null && ownedParamsKey(writeLocation(searchParams, currentLocation(state))) === urlKey,
     section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit,
     playerView: state.playerView, changeEntityView,
     sheetTab: state.sheet.tab ?? ("play" as const), sheetFeature: state.sheet.feature, changeSheetTab,

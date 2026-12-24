@@ -9,8 +9,8 @@ import { buildReplacementLookup, replaceOptionReferences } from 'src/imports/5et
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { setup } from '../../support/pcAcquireSetup.js';
 
-// A character who holds a feature before the import moves its link: the update notice, then Update,
-// changes the link in the kept text and nothing else.
+// A character who holds a feature before the import moves its link: the words are the same, so nothing asks for an
+// update, and a refresh of the feature changes the link in the kept text and nothing else.
 
 const TRICKS = 'classFeature:tricks|druid|xphb|1|xphb';
 const printed = (): PcCatalogImportPlan => {
@@ -39,7 +39,7 @@ async function load(plan: PcCatalogImportPlan, revision: string) {
 }
 
 describe('an option whose link the import moved, held by a character', () => {
-  test('keeps picks, uses and text through the notice, and Update changes only the link', async () => {
+  test('raises no notice, and a refresh keeps picks and uses and changes only the link', async () => {
     const made = await setup();
     await load(printed(), 'first');
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options WHERE import_key = ?', [TRICKS]);
@@ -60,22 +60,17 @@ describe('an option whose link the import moved, held by a character', () => {
     expect(held.catalogStates?.[ref]).not.toBe('changed');
 
     expect((await load(moved(), 'second')).updated).toBe(1);
-    const noticed = await made.read();
-    expect(noticed.catalogStates?.[ref]).toBe('changed');
-    expect(noticed.build).toEqual(held.build);
+    const after = await made.read();
+    expect(after.catalogStates).toEqual(held.catalogStates);
+    expect(after.build).toEqual(held.build);
 
     await made.command({ kind: 'refreshOrigin', originRef: ref, expected: { build: held.revisions.build } }).expect(200);
     const updated = await made.read();
-    // The link, and the option revision the character now records: that is what clears the notice.
-    const seen = <T extends { source?: object }>(entry: T): T => ({ ...entry, source: { ...entry.source, catalogRevision: 2 } });
     const [feature] = held.build.features;
     expect(updated.build).toEqual({
-      ...held.build,
-      features: [{ ...seen(feature!), paragraphs: ['Carry an {@item Ink Pen|XPHB|ink pen} for your tricks.'] }],
-      pools: held.build.pools.map(seen),
+      ...held.build, features: [{ ...feature, paragraphs: ['Carry an {@item Ink Pen|XPHB|ink pen} for your tricks.'] }],
     });
     expect(updated.play).toEqual(held.play);
-    expect(updated.catalogStates?.[ref]).not.toBe('changed');
     expect((await load(moved(), 'second')).updated).toBe(0);
   });
 });

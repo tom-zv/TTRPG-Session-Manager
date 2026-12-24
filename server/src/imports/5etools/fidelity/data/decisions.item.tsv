@@ -611,7 +611,7 @@ item	tag	hazard	limit	12	12	58
 item	tag	itemProperty	shown	11	11	58
 item	tag	baseName	limit	10	0	50
 item	tag	link	limit	8	3	47
-item	tag	classFeature	limit	4	4	47
+item	tag	classFeature	shown	4	4	60
 item	tag	dmgType	shown	4	2	48
 item	tag	h	shown	3	1	48
 item	tag	deck	limit	3	3	47
@@ -619,7 +619,7 @@ item	tag	bonusWeaponAttack	limit	3	0	50
 item	tag	language	limit	2	2	47
 item	tag	itemMastery	shown	2	2	58
 item	tag	atk	shown	1	1	48
-item	tag	race	limit	1	1	47
+item	tag	race	shown	1	1	60
 item	tag	deity	limit	1	1	47
 item	tag	bonusWeaponDamage	used	1	1	51
 item	tag	bonusSavingThrow	used	1	1	51

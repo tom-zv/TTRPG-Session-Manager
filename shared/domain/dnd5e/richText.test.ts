@@ -71,7 +71,10 @@ test("importedAsWords writes out what an import linked and keeps every other tag
   expect(importedAsWords(text)).toBe("Dodges or Prone; {@condition prone}, {@spell Light|XPHB}, {@rule Dodge|XPHB}");
   const wolves = "two {@creature Wolf|XMM|wolves} fall {@condition prone|XPHB}";
   expect(importedAsWords(wolves)).toBe("two wolves fall prone");
-  expect(importedAsWords(wolves, { creatures: false })).toBe("two {@creature Wolf|XMM|wolves} fall prone");
+  expect(importedAsWords(wolves, { records: false })).toBe("two {@creature Wolf|XMM|wolves} fall prone");
+  const healer = "{@option Healer|XPHB|feat|a healer} can {@rule Help|XPHB|action}";
+  expect(importedAsWords(healer)).toBe("a healer can Help");
+  expect(importedAsWords(healer, { records: false })).toBe("{@option Healer|XPHB|feat|a healer} can Help");
 });
 
 test("a rule mention keeps its pipes in one table cell", () => {

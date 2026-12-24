@@ -11,13 +11,13 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
-  calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
+  calculatePcSheet, initialPcBuild, initialPcPlayState, pcWithDerivedFirstArmor, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { catalogCastingTimes, namedReactions, untimedSpells } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
 import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
-import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcBuildOriginRef, parsePcOriginRef, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
@@ -230,6 +230,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
+    state = { ...state, build: await resolver.turnedDownMarks(previous, state) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
       async final => {
@@ -352,9 +353,10 @@ async function storeBuild(
   // final build grants it again (catalog-vitals 02-R2).
   const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
   const settledArmor = pcWithoutLostArmorFormula(held, resolved);
-  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
-  const typed = confirmed.typedMaximum === true;
   const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
+  const armored = locked.row.build || requested.ac !== undefined ? settledArmor : pcWithDerivedFirstArmor(settledArmor, currentDomain, carried);
+  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, armored), { ...currentDomain, ...requested }, locked.row.build);
+  const typed = confirmed.typedMaximum === true;
   // A score typed without the maximum following it: what the levels a typed total counts hold of it stays as it was.
   const { constitution, scoresCount } = confirmed;
   const rebased = constitution === undefined || scoresCount || (typed && requested.hp !== undefined) ? normalized
@@ -539,13 +541,30 @@ async function refreshOrigin(
       const settled = await resolver.withoutLostFeaturePicks(build, state);
       if (settled !== state) state = { ...settled, build: await resolver.released(build, settled.build) };
     }
-    if (command.keys?.length) {
+    const adds = !!command.keys?.length || !!command.acquire?.length;
+    const picks = new FreePickTracker(build);
+    if (adds) {
       if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);
-      state = await resolver.acquire(state, {
-        optionId: option!.id, keys: command.keys,
-        ...(kind === "class" || kind === "subclass" ? { classId: id as PcClassId } : {}),
-        ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
-      }, "");
+      if (command.keys?.length) {
+        state = await resolver.acquire(state, {
+          optionId: option!.id, keys: command.keys,
+          ...(kind === "class" || kind === "subclass" ? { classId: id as PcClassId } : {}),
+          ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
+        }, "");
+        picks.see(state.build);
+      }
+      // What the added features grant themselves comes by the requests a save sends for it, and only for them: a feature
+      // held before gets nothing here.
+      const before = new Set<string>(build?.features.map(entry => `feature:${entry.id}`));
+      for (const [index, request] of (command.acquire ?? []).entries()) {
+        const target = await resolver.require(request.optionId, `acquire.${index}.optionId`);
+        const owner = pcAcquireOwner(target, { ...request, build: state.build });
+        if (owner !== command.originRef && (!owner?.startsWith("feature:") || before.has(owner))) {
+          throw new ValidationError("Invalid command.", [{ path: `acquire.${index}.optionId`, message: "This update does not add this feature." }]);
+        }
+        state = await resolver.acquire(state, request, `acquire.${index}`);
+        picks.see(state.build);
+      }
       // A feature the added lines granted records what the character held before it, as a save's does (C13d-R1).
       state = await resolver.settleOwners(state);
     }
@@ -559,10 +578,11 @@ async function refreshOrigin(
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
     state = { ...state, build: await resolver.slotFeats({ ...state, build: await resolver.soleGrants(state.build) }) };
-    await new FreePickTracker(build).refuse(resolver, state.build);
+    await picks.refuse(resolver, state.build, command.acquire);
     state = { ...state, build: await resolver.leftOutMarks(build, state.build, command.originRef) };
+    state = { ...state, build: await resolver.turnedDownMarks(build, state, command.originRef) };
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
-    const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},
+    const saved = await storeBuild(connection, entityId, viewer, locked, state.build, adds || state.entity !== original ? state.entity : {},
       { constitution: original.abilityScores.con });
     const issues = [...fitted?.issues ?? [], ...granted, ...taken?.issues ?? []];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a

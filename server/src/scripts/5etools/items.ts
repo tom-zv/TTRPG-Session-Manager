@@ -38,7 +38,7 @@ Usage:
   npm run import:5etools:items -- --file <items.json> --base <items-base.json> --variants <magicvariants.json> [options]
 
 Without --file, reads data/${MIRROR_FILES.join(", data/")} from one commit and records it, and the spell,
-rules and bestiary files for what the texts mention.
+rules, bestiary, class, feat, species and background files for what the texts mention.
 With --file, the three files must come from the same 5etools commit. Keep them out of git.
 
 Items:

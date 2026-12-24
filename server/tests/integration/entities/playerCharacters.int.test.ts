@@ -83,6 +83,21 @@ describe('a player creates their character', () => {
     expect(browse.entities.map(entity => entity.templateId)).not.toContain(thalia.templateId);
   });
 
+  test('players of one table creating their characters at the same moment all get one', async () => {
+    const { player, other, createMine, mine } = await setup();
+    const tokens = [player.token, other.token];
+
+    // Each round starts on an empty end of the table again, where two inserts can meet.
+    for (let round = 1; round <= 5; round += 1) {
+      const answers = await Promise.all(tokens.flatMap(token => [
+        createMine(token, input(`First ${round}`)), createMine(token, input(`Second ${round}`)),
+      ]));
+      expect(answers.map(answer => answer.status)).toEqual([201, 201, 201, 201]);
+    }
+    expect(await mine(player.token)).toHaveLength(10);
+    expect(await mine(other.token)).toHaveLength(10);
+  });
+
   test('invalid input is a 400 by field, and a campaign the player is not in is the campaign 404; nothing is created', async () => {
     const { player, outsider, createMine, mine, ashes } = await setup();
 

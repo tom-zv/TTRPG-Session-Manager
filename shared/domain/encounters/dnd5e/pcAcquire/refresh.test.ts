@@ -38,6 +38,15 @@ describe("refreshing an origin", () => {
     expect(refresh(feature)).toMatchObject({ name: "Runes", paragraphs: ["New rules."] });
   });
 
+  test("a custom text the option now says itself is no longer custom, links or not", () => {
+    const feature = acquire(runes, withClass(), { classId: ID }).build.features[0];
+    const custom: PcFeature = { ...feature, paragraphs: ["Take the Dodge action."], sourceParagraphs: feature.paragraphs };
+    const next = { ...runes, revision: 2, sections: [{ text: "Take the {@rule Dodge|XPHB|action} action." }] };
+    const refreshed = refreshPcOrigin(withClass(classOf(), { features: [custom] }), `feature:${custom.id}`, next)!.features[0];
+    expect(refreshed.paragraphs).toEqual(["Take the {@rule Dodge|XPHB|action} action."]);
+    expect(refreshed).not.toHaveProperty("sourceParagraphs");
+  });
+
   test("an older Fighter that casts through its subclass's name keeps casting", () => {
     const fighter = option(60, "class", "Fighter", { metadata: { hitDie: { count: 1, faces: 10 } } });
     const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60, choices: [] }, subclass: { name: "Eldritch Knight" } }));

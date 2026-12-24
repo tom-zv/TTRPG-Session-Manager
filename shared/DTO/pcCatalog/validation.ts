@@ -17,7 +17,7 @@ import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/refere
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import { pcSharedDailyListKey, pcSpellAllowanceKey } from "./spellGrants.js";
 import {
-  PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata,
+  PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata, type PcCatalogTableColumn,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
   type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
   type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput, PC_ROLL_BONUS_VALUES, type PcRollBonus, type PcCatalogPoolRule,
@@ -243,6 +243,9 @@ const metadata = object<PcCatalogMetadata>({
   spellChanges: optional(list(object({ text: paragraph, level: optional(integer(1, 20)) }), 1, PC_CATALOG_LIMITS.entries)),
   repeatable: optional(oneOf(true)),
   resources: optional(list(checkPcCatalogResource)),
+  tableColumns: optional(list(object<PcCatalogTableColumn>({
+    label: text(64), cells: list(text(64), PC_CATALOG_LIMITS.level, PC_CATALOG_LIMITS.level),
+  }), 1, 12)),
   poolRules: optional(list(checkPcPoolRule, 1, 4)),
   primaryAbilities: optional(list(ability)),
   multiclassRequirements: optional(list(abilityMinimums, 1)),

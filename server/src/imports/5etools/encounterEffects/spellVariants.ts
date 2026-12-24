@@ -43,10 +43,6 @@ export function whileConcentrating(): EffectRules {
 /** A grapple held by a creature ends when it dies or becomes incapacitated (the Grappled condition rule). */
 export const grappleEndings: EffectEnding[] = ["sourceDead", "sourceIncapacitated"];
 
-export function releasedWithGrappler(): EffectRules {
-  return { endsWhen: [...grappleEndings] };
-}
-
 /** Settles a spell's higher-slot dice for a fixed casting level (the spell's own when omitted): adds them to
     the printed base amounts in the same sentence and drops the clause. "each" raises every amount there. */
 export function diceAtLevel(text: string, level?: number): string {

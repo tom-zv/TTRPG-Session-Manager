@@ -22,6 +22,7 @@ type RuleLinkProps = {
 /** A mention of a printed rule (an action, a skill, a term…) with its whole text (see ReferencePreview). */
 export const RuleLink: React.FC<RuleLinkProps> = ({ kind, name, rule, failure, children }) => (
   <ReferencePreview
+    inText
     label={name}
     closeLabel="Close rule preview"
     prefetch={() => undefined}

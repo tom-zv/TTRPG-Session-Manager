@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
+import type { PcFeatureId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin, pcWithOriginAnswers } from "./origins.js";
 import { pcAcquireChoices } from "./choices.js";
 import { pcWithLineageReplacement } from "./replacements.js";
+import { pcReplacesTyped } from "./traits.js";
 import { entity, option, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
 describe("defenses and sense benefits", () => {
@@ -107,5 +109,48 @@ describe("defenses and sense benefits", () => {
     expect(acquire(keen, taken.build, { entity: taken.entity })).toEqual(taken);
     expect(fresh(stone, withClass()).find(line => line.kind === "sense")?.label).toContain("While wearing or carrying the rune");
     expect(acquire(stone, solo.build, { entity: solo.entity }).entity.senses).toEqual(["darkvision 60 ft."]);
+  });
+});
+
+describe("a line that would replace a value the player typed", () => {
+  const species = option(1710, "species", "Strider");
+  const lineage = option(1711, "lineage", "Swift");
+  const feat = option(1712, "feat", "Fleet");
+  /** Each owner with its marks, and the line of one of them over the sheet's own values. */
+  const replaces = (
+    from: typeof species, marks: { species?: string[]; lineage?: string[]; feat?: string[] }, held: Partial<typeof entity>, apply: Parameters<typeof pcReplacesTyped>[3],
+  ) => {
+    const feature = (of: typeof species, applied?: string[]) => ({
+      id: `feature-${of.id}` as PcFeatureId, name: of.name, category: "other" as const, choices: [], paragraphs: [], source: { ...pcBuildOrigin(of), ...(applied ? { applied } : {}) },
+    });
+    const build = withClass(classOf(), {
+      species: { ...pcBuildOrigin(species), ...(marks.species ? { applied: marks.species } : {}) }, features: [feature(lineage, marks.lineage), feature(feat, marks.feat)],
+    });
+    return pcReplacesTyped({ build, entity: { ...entity, ...held } }, from === species ? "species" : `feature:feature-${from.id}` as PcOriginRef, from, apply);
+  };
+  const speed = (mode: string, distance: number) => ({ kind: "speed" as const, mode, distance });
+  const sight = (distance: number, mode?: "add") => ({ kind: "sense" as const, sense: "darkvision", distance, ...(mode ? { mode } : {}) });
+  const seen = (distance: number, given: { mode?: "add"; prior?: string } = {}) => `trait.${JSON.stringify({ ...sight(distance), ...given })}`;
+
+  test.each([
+    ["the lineage's 35 under a slower species", species, { species: ["speed.walk.30"], lineage: ["speed.walk.35"] }, { speeds: { walk: 35 } }, speed("walk", 25), true],
+    ["the species' 30 under a lineage's first speed", lineage, { species: ["speed.walk.30"] }, { speeds: { walk: 30 } }, speed("walk", 35), false],
+    ["the species' 30 under a feat's 40", feat, { species: ["speed.walk.30"] }, { speeds: { walk: 30 } }, speed("walk", 40), false],
+    ["a typed 35 under a feat's 40", feat, { species: ["speed.walk.30"] }, { speeds: { walk: 35 } }, speed("walk", 40), true],
+    ["the default 30 under a species' first speed", species, {}, { speeds: { walk: 30 } }, speed("walk", 35), false],
+    ["a typed 40 under a species' first speed", species, {}, { speeds: { walk: 40 } }, speed("walk", 35), true],
+    ["a walk typed as 0 under a species' first speed", species, {}, { speeds: { walk: 0 } }, speed("walk", 35), true],
+    ["the default 30 under a feat's 40", feat, {}, { speeds: { walk: 30 } }, speed("walk", 40), false],
+    ["a 30 typed over the species' 25, under a feat's 40", feat, { species: ["speed.walk.25"] }, { speeds: { walk: 30 } }, speed("walk", 40), true],
+    ["the species' climb 20 under a feat's 30", feat, { species: ["effect.fixedSpeed=climb:20"] }, { speeds: { walk: 30, climb: 20 } }, speed("climb", 30), false],
+    ["a climb the species gave and the player took off, from a feat", feat, { species: ["effect.fixedSpeed=climb:20"] }, { speeds: { walk: 30 } }, speed("climb", 30), false],
+    ["the species' darkvision 60 under a feat's 120", feat, { species: [seen(60)] }, { senses: ["darkvision 60 ft."] }, sight(120), false],
+    ["a typed darkvision that is better already", feat, {}, { senses: ["Darkvision 150 ft."] }, sight(120), false],
+    ["a typed darkvision a feat adds to", feat, {}, { senses: ["Darkvision 60 ft."] }, sight(60, "add"), true],
+    ["a typed darkvision 60 the feat already raised to 90", feat, { feat: [seen(30, { mode: "add", prior: "Darkvision 60 ft." })] }, { senses: ["Darkvision 90 ft."] }, sight(60, "add"), false],
+    ["a typed darkvision better than the species' 60, under its 120", species, { species: [seen(60, { prior: "Darkvision 90 ft." })] }, { senses: ["Darkvision 90 ft."] }, sight(120), true],
+    ["a darkvision the species gave and the player took off", species, { species: [seen(60)] }, { senses: [] }, sight(120), true],
+  ])("%s", (_, from, marks, held, apply, expected) => {
+    expect(replaces(from, marks, held, apply)).toBe(expected);
   });
 });

@@ -1361,6 +1361,86 @@ describe('the server moves the maximum with every Constitution increase taken or
     });
   });
 
+  // Round 4, T1: a maximum typed in the Compendium stat block means what a typed maximum in Details means.
+  describe('a maximum typed in the stat block over what is owed', () => {
+    const edit = (made: Made, data: Partial<DnD5eEntityDetails>) =>
+      asToken(made.http.put(`/api/dnd5e/entities/${made.id}?campaignId=${made.campaign.id}`), made.gm.token).send({ data }).expect(200);
+    const books = async (made: Made) => {
+      const { maximum, credit = 0 } = await made.stored();
+      return [maximum, credit];
+    };
+    /** Maximum, credit and what is owed at once, then the maximum and credit after a build save and after "Settle max HP". */
+    const settledAs = async (made: Made) => {
+      const sheet = await made.read();
+      const first = [...await books(made), sheet.calculated.hp.owed];
+      const saved = await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, progressionNotes: 'Rests at the ford.' } });
+      const second = await books(made);
+      await made.settle(saved).expect(200);
+      return [first, second, await books(made)];
+    };
+    const stays = (maximum: number, credit = 0) => [[maximum, credit, 0], [maximum, credit], [maximum, credit]];
+    /** Level 5, CON 14, 44. +2 CON in an encounter that has ended: 5 owed. With `tough` 15 are. */
+    async function owing(withTough = false) {
+      const { made } = await levelled(14, 44, [10, 6, 6, 6, 6]);
+      const feat = await made.create({ kind: 'feat', name: 'Stone Heart', description: 'Harder.', metadata: { abilityIncreases: [{ ability: 'con', amount: 2 }] } });
+      const encounter = await enter(made);
+      let sheet = await addFeat(made, await made.read(), feat);
+      if (withTough) {
+        const tough = await made.create({ kind: 'feat', name: 'Tough', description: 'Hardy.', metadata: { hitPointBonus: { by: 'level', amount: 2 } } });
+        sheet = await made.ok({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [made.take(tough, sheet)] });
+      }
+      await encounter.end();
+      expect((await made.read()).calculated.hp.owed).toBe(withTough ? 15 : 5);
+      return made;
+    }
+
+    test.each([49, 40])('%i typed by the GM with 5 owed stays', async maximum => {
+      const made = await owing();
+      await edit(made, { hp: maximum });
+      expect(await settledAs(made)).toEqual(stays(maximum));
+    });
+
+    test('with Tough as well, 54 typed stays 54 with its 10 credited', async () => {
+      const made = await owing(true);
+      await edit(made, { hp: 54 });
+      expect(await settledAs(made)).toEqual(stays(54, 10));
+    });
+
+    test('typed beside a new Constitution, it holds both', async () => {
+      const made = await owing();
+      await edit(made, { hp: 50, abilityScores: { ...(await made.read()).entity.abilityScores, con: 18 } });
+      expect(await settledAs(made)).toEqual(stays(50));
+    });
+
+    test('sent back unchanged it is no edit: the 5 stay owed', async () => {
+      const made = await owing();
+      await edit(made, { hp: 44, ac: 15 });
+      expect((await made.read()).calculated.hp.owed).toBe(5);
+      expect((await made.settle(await made.read()).expect(200)).body).toMatchObject({ vitals: { maxHp: 49 } });
+    });
+
+    test.each([
+      ['while it is an NPC', [{ role: 'npc' }, { hp: 49 }, { role: 'pc' }]],
+      ['in the save that makes it an NPC', [{ role: 'npc', hp: 49 }, { role: 'pc' }]],
+      ['in the save that makes it a character again', [{ role: 'npc' }, { role: 'pc', hp: 49 }]],
+    ] as const)('typed %s, 49 stays', async (_, steps) => {
+      const made = await owing();
+      for (const step of steps) await edit(made, step);
+      expect(await settledAs(made)).toEqual(stays(49));
+    });
+
+    test.each([['as a character', false], ['as an NPC', true]])('it counts the level whose roll is owed, %s: no roll is asked again', async (_, npc) => {
+      const { made, sheet } = await levelled(14, 44, [10, 6, 6, 6, 6]);
+      const six: PcLevelRecord = { level: 6, classId: FIGHTER, spells: [], rollOwed: true };
+      await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, classes: [fighter(6)], levels: [...sheet.build.levels!, six] } });
+      if (npc) await edit(made, { role: 'npc' });
+      await edit(made, { hp: 52 });
+      if (npc) await edit(made, { role: 'pc' });
+      expect((await made.read()).build.levels?.[5]).toEqual({ level: 6, classId: FIGHTER, spells: [] });
+      expect(await settledAs(made)).toEqual(stays(52));
+    });
+  });
+
   test('B-R2: a level held without a roll and without the owed mark, as older records are, still moves with the modifier: 45, Undo 32', async () => {
     // Fighter 3 at CON 15 with 31, level 4 taken without its roll. A level held without a roll moves with the modifier,
     // because its hit points may be in the maximum already. The roll then adds its own + 3: one point over the 44 that

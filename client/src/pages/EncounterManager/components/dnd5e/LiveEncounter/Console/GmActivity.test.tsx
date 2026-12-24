@@ -166,9 +166,29 @@ test.each([["it asks for it", { review: true }], ["it cannot tell", { review: un
   expect(pressed(confirm)).toEqual(["undo hit"]);
 });
 
-test("the bar never takes back a turn, and opens the review of what needs one", async () => {
+test("the bar offers no Undo beside a turn, and nothing older in its place", async () => {
   fight.rows = [row("turn", 7, "Something else", { plan: { review: true, outcomes: [{ kind: "turn", instanceId: null, name: "", before: "a", after: "b" }] } }),
-    row("hit", 6, "Damage 9", { plan: { review: true, outcomes: [] } })];
+    row("hit", 6, "Damage 9")];
+  const { user, confirm } = open();
+  expect(await screen.findByText("Something else")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  // The older hit is taken back where it is named.
+  await expand(user);
+  await user.click(await button(/Damage 9/));
+  await user.click(await button("Undo"));
+  expect(await tray().findByText("Undone · Damage 9")).toBeVisible();
+  expect(pressed(confirm)).toEqual(["undo hit"]);
+});
+
+test("the bar's Undo stays off when the newest action cannot be undone", async () => {
+  fight.rows = [row("new", 7, "Damage 2", { refusal: { ok: false, reason: "handoff" } }), row("old", 6, "Damage 1")];
+  open();
+  expect(await screen.findByText("Damage 2")).toBeVisible();
+  expect(await button("Undo")).toBeDisabled();
+});
+
+test("the bar opens the review of what needs one, and leads back", async () => {
+  fight.rows = [row("hit", 6, "Damage 9", { plan: { review: true, outcomes: [] } })];
   const { user, confirm } = open();
   await user.click(await button("Undo"));
   expect(tray().getByRole("heading", { name: "Damage 9" })).toBeVisible();

@@ -38,14 +38,14 @@ const visiblePositions = `(SELECT JSON_ARRAYAGG(r.position)
   JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
   WHERE r.option_id = o.id)`;
 
-// stripInlineTags for text read inside a query: a tag becomes its display text, else its name. An option's
-// display text follows its kind. No "?" here, which query() would take for a placeholder.
+// stripInlineTags for text read inside a query: a tag becomes its display text, else its name. The
+// display text of an option or a rule follows its kind. No "?" here, which query() would take for a placeholder.
 const TRIMMED = " *([^{}|]*[^{}| ])";
 const TAG_SQL = [
-  `[{]@option [^{}|]*[|][^{}|]*[|][^{}|]*[|]${TRIMMED}[^{}]*[}]`, `[{]@option${TRIMMED}[^{}]*[}]`,
+  ...["option", "rule"].flatMap(tag => [`[{]@${tag} [^{}|]*[|][^{}|]*[|][^{}|]*[|]${TRIMMED}[^{}]*[}]`, `[{]@${tag}${TRIMMED}[^{}]*[}]`]),
   `[{]@[a-z0-9_]+ [^{}|]*[|][^{}|]*[|]${TRIMMED}[^{}]*[}]`, `[{]@[a-z0-9_]+${TRIMMED}[^{}]*[}]`,
 ].join("|");
-const plainTextSql = (text: string) => `REGEXP_REPLACE(${text}, '${TAG_SQL}', '$1$2$3$4')`;
+const plainTextSql = (text: string) => `REGEXP_REPLACE(${text}, '${TAG_SQL}', '$1$2$3$4$5$6')`;
 
 function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] }) {
   const conditions: string[] = [];
@@ -346,16 +346,22 @@ export async function setCampaignHidden(connection: PoolConnection, id: number, 
 
 // ─── References ──────────────────────────────────────────────────────────────
 
-/** Visible options with one of the names. The column ignores accents too, so the caller compares again. */
-export async function fetchOptionsByName(scope: PcCatalogVisibility, names: string[]): Promise<PcCatalogOptionIdentity[]> {
+/**
+ * The options available in the campaign with one of the names, each with whether the scope may see it.
+ * The column ignores accents too, so the caller compares again.
+ */
+export async function fetchOptionsByName(
+  scope: PcCatalogVisibility, names: string[],
+): Promise<Array<{ option: PcCatalogOptionIdentity; visible: boolean }>> {
   if (names.length === 0) return [];
-  const visibility = pcCatalogOptionVisibility("o", scope);
-  const [rows] = await dnd5ePool.query<PcCatalogListRow[]>(
-    `SELECT o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, o.edition, o.level, o.families
-     FROM dnd5e.pc_catalog_options o WHERE o.name IN (?) AND ${visibility.sql} ORDER BY o.id`,
-    [names, ...visibility.params],
+  const available = pcCatalogOptionVisibility("o", { ...scope, includeHidden: true });
+  const visible = pcCatalogOptionVisibility("o", scope);
+  const [rows] = await dnd5ePool.query<Array<PcCatalogListRow & { visible: number }>>(
+    `SELECT o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, o.edition, o.level, o.families, (${visible.sql}) AS visible
+     FROM dnd5e.pc_catalog_options o WHERE o.name IN (?) AND ${available.sql} ORDER BY o.id`,
+    [...visible.params, names, ...available.params],
   );
-  return rows.flatMap(({ id, ...row }) => id === null ? [] : [projectPcCatalogIdentity({ id, ...row })]);
+  return rows.flatMap(({ id, visible: seen, ...row }) => id === null ? [] : [{ option: projectPcCatalogIdentity({ id, ...row }), visible: seen === 1 }]);
 }
 
 /** The option's name now and in its official version (null for homebrew), without locking it. */

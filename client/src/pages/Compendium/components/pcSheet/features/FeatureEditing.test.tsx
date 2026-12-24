@@ -62,6 +62,74 @@ describe("Editing an acquired feature", () => {
     expect(catalog.calls.updates.length + catalog.calls.creates.length).toBe(0);
   });
 
+  test("a text written back to the words of the acquired one is the acquired text again, with its links", async () => {
+    const user = userEvent.setup();
+    const linked = ["You can {@rule Dodge|XPHB|action} here."];
+    const sheet = reprojectSheet(catalogNeris, { build: { ...catalogNeris.build, features: catalogNeris.build.features.map(entry =>
+      entry.id === acolyte.id ? { ...entry, paragraphs: ["My own rule."], sourceParagraphs: linked } : entry) } });
+    const { feature } = renderControls(sheet, acolyte.id, true);
+    const dialog = await open(user);
+    const text = dialog.getByRole("textbox", { name: "Section 1" });
+    await user.clear(text);
+    await user.type(text, "You can Dodge here.");
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    expect(feature()).toEqual({ ...acolyte, paragraphs: linked });
+  });
+
+  describe("a text with links from the import", () => {
+    const dodge = "Take the {@rule Dodge|XPHB|action} action while {@condition prone|XPHB|Prone}, or cast {@spell Light|XPHB}.";
+    const rage = "Rage. As {@option Rage|XPHB|classFeature|rage} says.";
+    const shown = "Take the Dodge action while Prone, or cast {@spell Light|XPHB}.";
+    const withText = (text: Partial<PcFeature>) => reprojectSheet(catalogNeris, { build: { ...catalogNeris.build,
+      features: catalogNeris.build.features.map(entry => entry.id === acolyte.id ? { ...entry, ...text } : entry) } });
+
+    test("shows words, and a save of another field keeps the links", async () => {
+      const user = userEvent.setup();
+      const { feature } = renderControls(withText({ paragraphs: [dodge, rage] }), acolyte.id, true);
+      const dialog = await open(user);
+      expect(dialog.getByRole("textbox", { name: "Section 1" })).toHaveValue(shown);
+      expect(dialog.getByRole("textbox", { name: "Section 2" })).toHaveValue("As rage says.");
+      await user.type(dialog.getByRole("textbox", { name: "Action note" }), "1 minute");
+      await user.click(dialog.getByRole("button", { name: "Save changes" }));
+      expect(feature()).toEqual({ ...acolyte, paragraphs: [dodge, rage], actionLabel: "1 minute" });
+    });
+
+    test("a changed section is custom, its neighbour keeps its links, and one typed back is no change", async () => {
+      const user = userEvent.setup();
+      const { feature } = renderControls(withText({ paragraphs: [dodge, rage] }), acolyte.id, true);
+      const dialog = await open(user);
+      const second = dialog.getByRole("textbox", { name: "Section 2" });
+      await user.type(second, "!");
+      expect(dialog.getByRole("button", { name: "Save changes" })).toBeEnabled();
+      await user.type(second, "{Backspace}");
+      expect(dialog.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      await user.type(second, " Twice.");
+      await user.click(dialog.getByRole("button", { name: "Save changes" }));
+      expect(feature()).toEqual({ ...acolyte, paragraphs: [dodge, "Rage. As rage says. Twice."], sourceParagraphs: [dodge, rage] });
+    });
+
+    test("custom text shows the tags its player wrote, and restoring shows words and saves the links", async () => {
+      const user = userEvent.setup();
+      const own = "Call {@creature Wolf|XMM}.";
+      const { feature } = renderControls(withText({ paragraphs: [own], sourceParagraphs: [dodge] }), acolyte.id, true);
+      const dialog = await open(user);
+      expect(dialog.getByRole("textbox", { name: "Section 1" })).toHaveValue(own);
+      await user.click(dialog.getByRole("button", { name: "Restore original text" }));
+      expect(dialog.getByRole("textbox", { name: "Section 1" })).toHaveValue(shown);
+      await user.click(dialog.getByRole("button", { name: "Save changes" }));
+      expect(feature()).toEqual({ ...acolyte, paragraphs: [dodge] });
+    });
+
+    test("custom text brought back to what the editor shows is the acquired text again", async () => {
+      const user = userEvent.setup();
+      const { feature } = renderControls(withText({ paragraphs: [`${shown} Mine.`], sourceParagraphs: [dodge] }), acolyte.id, true);
+      const dialog = await open(user);
+      await user.type(dialog.getByRole("textbox", { name: "Section 1" }), "{Backspace>6/}");
+      await user.click(dialog.getByRole("button", { name: "Save changes" }));
+      expect(feature()).toEqual({ ...acolyte, paragraphs: [dodge] });
+    });
+  });
+
   test("details, text and uses of a local feature save as one build change that keeps its pool", async () => {
     const user = userEvent.setup();
     const { recorder, saved, feature } = renderControls(nerisVoss, NERIS_IDS.magicalCunning);

@@ -100,15 +100,27 @@ export function PlayerDetails({ member, exact }: { member: DnD5eEntity; exact: b
   return <div className={styles.playerDetails}>
     {effects && <StatusBadges member={member} manage={effects} add={false} className={styles.effectLine} />}
     {exact && !member.identity?.disguised ? (
-      <details>
-        <summary>Stat block <FiChevronDown aria-hidden="true" /></summary>
-        {member.imageUrl && <img className={styles.tokenImage} src={member.imageUrl} alt={member.displayName ?? member.name} />}
-        <StatSummary entity={member} />
-        <AbilityGrid entity={member} />
-        <EntityInfoBlock entity={member} />
-        <SpellLookupStatus />
-        <EntityEntrySections entity={member} />
-      </details>
+      <PlayerStatBlock member={member} />
     ) : <p>Only the GM sees the details of this entity.</p>}
   </div>;
+}
+
+/** A closed stat block looks nothing up: its entries are drawn from the first time it opens. */
+function PlayerStatBlock({ member }: { member: DnD5eEntity }) {
+  const [open, setOpen] = React.useState(false);
+  const [readFor, setReadFor] = React.useState<number>();
+  return (
+    <details onToggle={event => {
+      setOpen(event.currentTarget.open);
+      if (event.currentTarget.open) setReadFor(member.instanceId);
+    }}>
+      <summary>Stat block <FiChevronDown aria-hidden="true" /></summary>
+      {member.imageUrl && <img className={styles.tokenImage} src={member.imageUrl} alt={member.displayName ?? member.name} />}
+      <StatSummary entity={member} />
+      <AbilityGrid entity={member} />
+      <EntityInfoBlock entity={member} />
+      <SpellLookupStatus />
+      {(open || readFor === member.instanceId) && <EntityEntrySections entity={member} />}
+    </details>
+  );
 }

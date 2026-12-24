@@ -1,7 +1,8 @@
 import { ABILITY_NAMES } from "./constants.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
+import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import type { RuleKind } from "shared/DTO/dnd5eLibrary/types.js";
-import { fitsReferenceTag, formatReferenceTag, formatTableRow } from "shared/domain/dnd5e/richText.js";
+import { fitsReferenceTag, formatReferenceTag, formatTableRow, type ReferenceToken } from "shared/domain/dnd5e/richText.js";
 
 /** The stored rule a tag ("condition", "action", …) with this body opens, or undefined when it stays words. */
 export type RuleLookup = (tag: string, body: string) => { kind: RuleKind; name: string; source: string } | undefined;
@@ -9,10 +10,14 @@ export type RuleLookup = (tag: string, body: string) => { kind: RuleKind; name: 
 /** The stored creature a mention opens, by the body of its tag, or undefined when it stays words. */
 export type CreatureLookup = (body: string) => { name: string; source: string } | undefined;
 
+/** The stored option a mention opens, by its tag ("feat", "classfeature", …) and body, or undefined when it stays words. */
+export type OptionLookup = (tag: string, body: string) => { key: string; kind: PcCatalogKind; name: string; source: string } | undefined;
+
 /** What the mentions of descriptive text open. A kind without a lookup stays words. */
 export interface TextLinks {
   rule?: RuleLookup;
   creature?: CreatureLookup;
+  option?: OptionLookup;
 }
 
 export interface RenderOptions {
@@ -20,7 +25,7 @@ export interface RenderOptions {
   keepTags?: readonly string[];
   // Tags around other tags resolve too. Only option text asks for it: stored spell and item text stays as it is.
   nested?: boolean;
-  // Rule, condition and creature tags become links to the printing these find, around the words they would
+  // Rule, condition, creature and option tags become links to the printing these find, around the words they would
   // read as. Only descriptive text asks for it: names, lead-ins, triggers and rule fields stay words.
   links?: TextLinks;
 }
@@ -299,17 +304,29 @@ function keepTag(tag: string, body: string): string {
 }
 
 // "{@action Dodge}" -> "{@rule Dodge|XPHB|action}"; "{@condition Prone|XPHB}" -> "{@condition prone|XPHB|Prone}",
-// as a condition is named by its vocabulary code; "{@creature goblin||goblins}" -> "{@creature Goblin Warrior|XMM|goblins}".
-function linkTag(tag: string, body: string, { rule, creature }: TextLinks): string | undefined {
-  const opened = tag.toLowerCase() === "creature" ? undefined : rule?.(tag.toLowerCase(), body);
-  const target = opened ?? (tag.toLowerCase() === "creature" ? creature?.(body) : undefined);
+// as a condition is named by its vocabulary code; "{@creature goblin||goblins}" -> "{@creature Goblin Warrior|XMM|goblins}";
+// "{@feat tough||Tough feat}" -> "{@option Tough|XPHB|feat|Tough feat}".
+function linkTag(tag: string, body: string, { rule, creature, option }: TextLinks): string | undefined {
+  const type = tag.toLowerCase();
+  const target = linkTarget(type, body, { rule, creature, option });
   const words = target && renderTag(tag, body);
   // Words that hold a kept tag, or a character of the format, cannot stand inside another tag.
   if (!target || !words || /\uE000/.test(words) || !fitsReferenceTag(words + target.name)) return undefined;
-  const name = opened?.kind === "condition" ? target.name.toLowerCase() : target.name;
-  const reference = { name, source: target.source, ...(words === name ? {} : { display: words }) };
-  if (!opened) return formatReferenceTag({ type: "creature", ...reference });
-  return formatReferenceTag(opened.kind === "condition" ? { type: "condition", ...reference } : { type: "rule", kind: opened.kind, ...reference });
+  return formatReferenceTag(words === target.name ? target : { ...target, display: words });
+}
+
+function linkTarget(tag: string, body: string, { rule, creature, option }: TextLinks): ReferenceToken | undefined {
+  if (tag === "creature") {
+    const target = creature?.(body);
+    return target && { type: "creature", ...target };
+  }
+  const opened = rule?.(tag, body);
+  if (opened) {
+    const { kind, name, source } = opened;
+    return kind === "condition" ? { type: "condition", name: name.toLowerCase(), source } : { type: "rule", kind, name, source };
+  }
+  const named = option?.(tag, body);
+  return named && { type: "option", kind: named.kind, name: named.name, source: named.source };
 }
 
 function renderTag(tag: string, body: string): string {

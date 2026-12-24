@@ -8,6 +8,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { pcDerivedSize, pcMaximumBonus, pcRebasedCredit, pcSettledMaximum, pcVitalEffects, pcWithRebasedCovered } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcSettledLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
@@ -214,13 +215,18 @@ const revisionLimit = () => new ConflictError("The revision limit has been reach
 
 /**
  * The build once the own Constitution goes from `held` to `con` in a stat block. That moves no HP, so the credit follows, and
- * the levels a typed total counts. A maximum typed with it (`typed`) is taken to count the new score for those levels.
+ * the levels a typed total counts. A maximum `typed` with it means what one typed in Details does: it holds the whole bonus at
+ * the new score and every roll still owed.
  */
-function withRebasedCredit(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[], typed: boolean): PcBuild {
-  const credit = pcRebasedCredit(build, held, con, rows, build.hpCredit);
-  const rebased: PcBuild = { ...typed ? build : pcWithRebasedCovered(build, held, con, rows), hpCredit: credit };
-  if (credit === 0) delete rebased.hpCredit;
-  return rebased;
+function withStatBlockVitals(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[], typed: number | undefined): PcBuild {
+  const settled: PcBuild = typed === undefined ? pcWithRebasedCovered(build, held, con, rows)
+    : { ...build, ...(build.levels ? { levels: build.levels.map(pcSettledLevel) } : {}) };
+  // An item counts for a level only once its roll is not owed, so a typed total reads the settled levels.
+  const credit = typed === undefined ? pcRebasedCredit(build, held, con, rows, build.hpCredit)
+    : pcSettledMaximum(settled, rows, { base: typed, credit: build.hpCredit, held, con, typed: true }).credit;
+  const credited: PcBuild = { ...settled, hpCredit: credit };
+  if (credit === 0) delete credited.hpCredit;
+  return credited;
 }
 
 /**
@@ -244,7 +250,7 @@ export interface PcTemplateWrite {
 }
 
 /**
- * A legacy template save (GM entity editor or PUT /mine/:id) of a PC, inside that save's
+ * A legacy template save (the GM's entity editor) of a PC, inside that save's
  * transaction after the template claim locked the core and D&D rows.
  * - With a build, overlapping fields it changes update the build, and the build's fields are
  *   written through to the same save (see adoptLegacyTotals for skills and saves).
@@ -252,7 +258,7 @@ export interface PcTemplateWrite {
  *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
  * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
  * A change back to PC writes the sheet's fields again: what the NPC showed is not an edit, only what this save changes is.
- * While it is an NPC, or becomes one, a build only follows a new Constitution with its HP credit and the levels a typed total counts.
+ * While it is an NPC, or becomes one, a build only follows a new Constitution and a new maximum HP (`withStatBlockVitals`).
  * `loadRows` reads the carried rows with their `rules`, only for a character with a build.
  */
 export async function syncPcBuildWithTemplateWrite(
@@ -260,14 +266,16 @@ export async function syncPcBuildWithTemplateWrite(
 ): Promise<PcTemplateWrite> {
   const stored = await readEntity(connection, entityId);
   const nextRole = data.role ?? stored?.role;
-  if (!stored || (stored.role !== "pc" && nextRole !== "pc" && (data.ability_scores?.con ?? stored.ability_scores.con) === stored.ability_scores.con)) {
+  const typedHp = data.hp !== undefined && data.hp !== stored?.hp ? data.hp : undefined;
+  if (!stored || (stored.role !== "pc" && nextRole !== "pc" && typedHp === undefined
+    && (data.ability_scores?.con ?? stored.ability_scores.con) === stored.ability_scores.con)) {
     return { data, finish: () => Promise.resolve() };
   }
   const row = await lockPcSheetRow(connection, entityId);
   const promoting = stored.role !== "pc" && data.role === "pc";
   if (promoting && !row.build) return { data, finish: () => Promise.resolve() };
   const demoting = stored.role === "pc" && data.role !== undefined && data.role !== "pc";
-  if (stored.role === "pc" && (demoting || (data.hp !== undefined && data.hp !== stored.hp)) && await readLivePc(connection, entityId, row)) {
+  if (stored.role === "pc" && (demoting || typedHp !== undefined) && await readLivePc(connection, entityId, row)) {
     throw new ConflictError(demoting ? "End the live encounter before changing the character's role."
       : "Change maximum HP on the live encounter board.");
   }
@@ -275,16 +283,15 @@ export async function syncPcBuildWithTemplateWrite(
   const before = dnd5eEntityDbToDomain(stored);
   const { con } = before.abilityScores;
   const nextCon = data.ability_scores?.con ?? con;
-  const typedHp = data.hp !== undefined && data.hp !== stored.hp;
   if (nextRole !== "pc") {
-    if (!row.build || nextCon === con) return { data, finish: () => Promise.resolve() };
-    const rebased = withRebasedCredit(row.build, con, nextCon, await loadRows(), typedHp);
+    if (!row.build || (nextCon === con && typedHp === undefined)) return { data, finish: () => Promise.resolve() };
+    const followed = withStatBlockVitals(row.build, con, nextCon, await loadRows(), typedHp);
     return {
       data,
       finish: async () => {
-        if (samePcJson(rebased, row.build)) return;
+        if (samePcJson(followed, row.build)) return;
         if (row.buildRevision >= PC_LIMITS.revision) throw revisionLimit();
-        await storePcBuild(connection, entityId, rebased, row.buildRevision + 1);
+        await storePcBuild(connection, entityId, followed, row.buildRevision + 1);
       },
     };
   }
@@ -317,8 +324,8 @@ export async function syncPcBuildWithTemplateWrite(
       if (typed) edited.passivePerceptionOverride = data.passive_perception;
     }
 
-    // A typed Constitution moves no HP: the credit follows what it takes from the items' part.
-    const credited = withRebasedCredit(edited, con, nextCon, rows, typedHp);
+    // A typed Constitution moves no HP: the credit follows what it takes from the items' part. A typed maximum holds what was owed.
+    const credited = withStatBlockVitals(edited, con, nextCon, rows, typedHp);
 
     const next: DnD5eEntityDetails = {
       ...before,

@@ -42,6 +42,83 @@
   box-shadow: var(--shadow-popover);
 }
 
+/* 08-history .head: the list's title and its close button. */
+.head {
+  /* Stays over the rows as the list scrolls. The offset undoes the list's own padding. */
+  position: sticky;
+  top: -0.5rem;
+  z-index: var(--z-raised);
+  background: var(--surface-popover);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: -0.5rem -0.75rem 0.5rem;
+  padding: 6px 9px 6px 15px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.head h2 {
+  margin: 0;
+  font: 600 var(--fs-num)/1.2 var(--enc-serif);
+}
+
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-h-lg);
+  min-height: var(--control-h-lg);
+  padding: 0;
+  color: #a4cfff;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: #729ede1c;
+}
+
+.close svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* 08-history .info: the notice for a fight that left the list. */
+.list .removed {
+  margin: -0.5rem -0.75rem 0.5rem;
+  padding: 10px 14px;
+  font-size: var(--fs-sm);
+  color: #efd4a3;
+  background: #343129;
+}
+
+.fight {
+  min-width: 0;
+}
+
+/* 08-history .item: the name over its End date. */
+.list a .fight {
+  font-size: var(--fs-lead);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.list .fight small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.badge {
+  align-self: center;
+  font-size: var(--fs-xs);
+  color: #a4cfff;
+}
+
 .list p {
   margin: 0.25rem 0;
 }
@@ -54,10 +131,6 @@
 
 .list li + li {
   margin-top: 0.35rem;
-}
-
-.list a[aria-current="page"] {
-  font-weight: 600;
 }
 
 .campaignBoard {
@@ -119,4 +192,9 @@
 
 .list small {
   color: var(--text-secondary);
+}
+
+/* 08-history .item[aria-current=page]: the fight on screen. */
+.list a[aria-current="page"] {
+  background: #243247;
 }
