@@ -115,3 +115,90 @@ export interface NoteReferencesResponseDTO {
   /** Notes that could not be read (vanished, unreadable or over the size limit). */
   skippedNotes: number;
 }
+
+/** What a backup of the vault leaves out: links are never followed, hidden names never read. */
+export interface NoteBackupExclusionsDTO {
+  /** Files and folders whose name starts with a dot. A hidden folder counts once. */
+  hidden: number;
+  symlinks: number;
+  /** The first of the symlinks, vault-relative. */
+  symlinkPaths: string[];
+  /** Sockets, pipes and other entries that are neither files nor folders. */
+  special: number;
+}
+
+export interface NoteBackupCheckDTO {
+  /** ISO time of the last check. */
+  checkedAt: string;
+  result: "verified" | "damaged";
+  /** Files of this backup whose stored bytes are missing or wrong. 0 when its file list is damaged. */
+  damagedFiles: number;
+  /** The first of those files, vault-relative. */
+  damagedPaths: string[];
+}
+
+export type NoteBackupReason = "manual" | "daily";
+
+export interface NoteBackupDTO {
+  /** Opaque. */
+  id: string;
+  /** ISO time at which the vault was as this backup holds it. */
+  takenAt: string;
+  /** Null when the backup's own file list is damaged, and then nothing else is known about it. */
+  contents: {
+    reason: NoteBackupReason;
+    files: number;
+    folders: number;
+    bytes: number;
+    excluded: NoteBackupExclusionsDTO;
+  } | null;
+  /** Null when it has no recorded check. */
+  check: NoteBackupCheckDTO | null;
+}
+
+export interface NoteBackupRunningDTO {
+  kind: "backup" | "daily" | "verify" | "recovery";
+  /** The backup being verified or recovered. */
+  backupId: string | null;
+  filesDone: number;
+  /** 0 until the files are counted. */
+  filesTotal: number;
+}
+
+/** Answer of `GET /api/notes/backups`. It never holds an absolute path of the server. */
+export interface NoteBackupsDTO {
+  /** The vault the backups belong to. Null when it is missing and no backup of it was found. */
+  vaultId: string | null;
+  /** False when the vault's folder is missing: its backups can still be verified and recovered. */
+  vaultAvailable: boolean;
+  location: "ready" | "unset" | "unusable";
+  /** Why the location cannot be used. */
+  locationProblem: string | null;
+  running: NoteBackupRunningDTO | null;
+  /** The last failure of the daily backup, until a backup succeeds. */
+  dailyFailure: { failedAt: string; message: string } | null;
+  /** Bytes all backups of this vault take together; equal files are stored once. */
+  storedBytes: number;
+  /** Newest first. */
+  backups: NoteBackupDTO[];
+}
+
+/** Body of `POST /api/notes/backups`. 412 when another vault is open now. */
+export interface CreateNoteBackupRequestDTO {
+  vaultId: string;
+}
+
+/** Body of `POST /api/notes/backups/verify` and `POST /api/notes/recovery`. */
+export interface NoteBackupRequestDTO {
+  vaultId: string;
+  backupId: string;
+}
+
+/** Answer of `POST /api/notes/recovery`. */
+export interface NoteRecoveryDTO {
+  /** The new folder, relative to the backup location. */
+  folder: string;
+  files: number;
+  folders: number;
+  bytes: number;
+}

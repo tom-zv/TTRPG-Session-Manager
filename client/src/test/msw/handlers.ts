@@ -1,5 +1,6 @@
 import { http, HttpResponse, type JsonBodyType } from "msw";
 import { BUILT_IN_VOCABULARY, type RuleResolveRequest, type VocabularyKind, type VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import type { NoteBackupsDTO } from "shared/DTO/notes/types.js";
 import type { EntityResolveRequest } from "shared/domain/dnd5e/references.js";
 
 /** The built-in terms as the server seeds them (code, capitalized label, seeded position). */
@@ -14,7 +15,7 @@ export const builtInTermRows = (): VocabularyTerm[] =>
  * expect with `server.use(http.get("/api/...", () => json(...)))`. The two library lists,
  * the printed rules, the creature links and a fight's named reactions are the exception: every Compendium editor
  * reads the lists on mount, every text that names a condition or a creature asks for it, and every running board
- * asks for the reactions and, for a GM, their own preferences. A test that cares serves its own.
+ * asks for the reactions and, for a GM, their own preferences. The Notes page asks for the vault's backups. A test that cares serves its own.
  */
 export const handlers = [
   http.get("/api/dnd5e/vocabulary", () => HttpResponse.json({ terms: builtInTermRows() })),
@@ -28,6 +29,10 @@ export const handlers = [
     return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
   }),
   http.get("/api/users/me/preferences", () => HttpResponse.json({ preferences: {} })),
+  http.get("/api/notes/backups", () => HttpResponse.json({
+    vaultId: "fixture-vault", vaultAvailable: true, location: "unset", locationProblem: null,
+    running: null, dailyFailure: null, storedBytes: 0, backups: [],
+  } satisfies NoteBackupsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
 ];
 

@@ -13,6 +13,13 @@
   padding: var(--spacing-xl);
 }
 
+.vaultErrorActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
+}
+
 .loadingCard {
   display: flex;
   flex-direction: column;

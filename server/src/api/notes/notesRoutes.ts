@@ -47,7 +47,7 @@ function jsonBody(limit: number | string, tooLarge: string): express.RequestHand
 // type, and only after the GM check below.
 const noteBody = rawBody("text/markdown", "1mb", "Note is larger than 1 MB");
 const imageBody = rawBody(["image/png", "image/jpeg"], MAX_PASTED_IMAGE_BYTES, "Image is larger than 8 MiB");
-const createNoteBody = jsonBody("16kb", "Request body is too large");
+const smallJsonBody = jsonBody("16kb", "Request body is too large");
 
 // Base route - api/notes (GM only)
 const router = express.Router();
@@ -56,8 +56,12 @@ router.get("/tree", notesController.getTree);
 router.get("/search", notesController.search);
 router.get("/references", notesController.getReferences);
 router.get("/note", notesController.getNote);
-router.post("/note", createNoteBody, notesController.createNote);
+router.post("/note", smallJsonBody, notesController.createNote);
 router.put("/note", noteBody, notesController.putNote);
 router.get("/asset", notesController.getAsset);
 router.post("/asset", imageBody, notesController.createAsset);
+router.get("/backups", notesController.getBackups);
+router.post("/backups", smallJsonBody, notesController.createBackup);
+router.post("/backups/verify", smallJsonBody, notesController.verifyBackup);
+router.post("/recovery", smallJsonBody, notesController.recoverBackup);
 export default router;

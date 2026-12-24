@@ -1,5 +1,6 @@
 import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import type { NoteBackupDTO, NoteRecoveryDTO } from "shared/DTO/notes/types.js";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
 
@@ -63,8 +64,14 @@ async function restart(queryClient: QueryClient, queryKey: readonly string[]) {
   await queryClient.invalidateQueries({ queryKey });
 }
 
-/** For a write made outside these hooks, such as a pasted image: the vault's links are checked again. */
-export const refreshReferences = (queryClient: QueryClient) => restart(queryClient, NOTE_KEYS.allReferences());
+const refreshBackups = (queryClient: QueryClient) => restart(queryClient, NOTE_KEYS.allBackups());
+
+/**
+ * For a write made outside these hooks, such as a pasted image: the vault's links are checked again,
+ * and the backup list shows the daily backup the write may have started.
+ */
+export const refreshReferences = (queryClient: QueryClient) =>
+  Promise.all([restart(queryClient, NOTE_KEYS.allReferences()), refreshBackups(queryClient)]);
 
 /** Find and the link check read the files' text, so a write makes both out of date. */
 function refreshTextQueries(queryClient: QueryClient) {
@@ -164,5 +171,44 @@ export function useNoteReferences(vaultId: string, { enabled }: QueryControl) {
     staleTime: 0,
     gcTime: 30_000,
     retry: false,
+  });
+}
+
+const BACKUP_POLL_MS = 1000;
+
+/**
+ * The backups of the vault, and what the server is doing with them. Asked again every second while
+ * something runs or `watching` says an action was just sent. Listing never reads the vault's files.
+ */
+export function useNoteBackups(vaultId: string | null, { enabled, watching }: QueryControl & { watching: boolean }) {
+  return useQuery({
+    queryKey: NOTE_KEYS.backups(vaultId),
+    queryFn: ({ signal }) => NotesApi.getBackups(signal),
+    enabled,
+    refetchInterval: ({ state }) => (watching || state.data?.running ? BACKUP_POLL_MS : false),
+    retry: false,
+  });
+}
+
+export type BackupAction =
+  | { kind: "backup"; vaultId: string }
+  | { kind: "verify" | "recovery"; vaultId: string; backupId: string };
+
+export type BackupOutcome =
+  | { kind: "backup" | "verify"; backup: NoteBackupDTO }
+  | { kind: "recovery"; recovery: NoteRecoveryDTO };
+
+/** Backs up, verifies or recovers: the server does one at a time. Pending until the list shows the result. */
+export function useBackupAction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (action: BackupAction): Promise<BackupOutcome> => {
+      if (action.kind === "backup") return { kind: action.kind, backup: await NotesApi.createBackup({ vaultId: action.vaultId }) };
+      const { kind, vaultId, backupId } = action;
+      if (kind === "verify") return { kind, backup: await NotesApi.verifyBackup({ vaultId, backupId }) };
+      return { kind, recovery: await NotesApi.recoverBackup({ vaultId, backupId }) };
+    },
+    retry: false,
+    onSettled: () => refreshBackups(queryClient),
   });
 }

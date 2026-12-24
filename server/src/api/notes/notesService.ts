@@ -1,11 +1,15 @@
 import type {
   NoteAssetUploadDTO,
+  NoteBackupDTO,
+  NoteBackupsDTO,
   NoteDTO,
+  NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
 import { listReferences } from "./referenceIndex.js";
+import { createBackup, getBackups, recoverToNewFolder, startDailyBackup, verifyBackup } from "./vaultBackup/runner.js";
 import {
   createNote as createVaultNote,
   createNoteAsset,
@@ -16,7 +20,13 @@ import {
   writeNote,
 } from "./vaultStore.js";
 
-// The vault store plays the model's role (filesystem instead of SQL); the service adds no rules yet.
+// The vault store plays the model's role (filesystem instead of SQL). The service adds one rule: a
+// write also starts the day's backup, which the request neither waits for nor fails with.
+async function thenDailyBackup<T>(write: Promise<T>): Promise<T> {
+  const result = await write;
+  startDailyBackup();
+  return result;
+}
 
 async function getTree(): Promise<NoteTreeDTO> {
   return listVault();
@@ -31,11 +41,11 @@ async function getAsset(assetPath: string): Promise<{ absolutePath: string; cont
 }
 
 async function saveNote(notePath: string, content: string, expectedHash: string): Promise<NoteDTO> {
-  return writeNote(notePath, content, expectedHash);
+  return thenDailyBackup(writeNote(notePath, content, expectedHash));
 }
 
 async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
-  return createVaultNote(notePath, vaultId);
+  return thenDailyBackup(createVaultNote(notePath, vaultId));
 }
 
 async function createAsset(
@@ -43,7 +53,7 @@ async function createAsset(
   mediaType: string,
   bytes: Buffer,
 ): Promise<NoteAssetUploadDTO> {
-  return createNoteAsset(notePath, mediaType, bytes);
+  return thenDailyBackup(createNoteAsset(notePath, mediaType, bytes));
 }
 
 async function search(query: string): Promise<NoteSearchResponseDTO> {
@@ -54,4 +64,33 @@ async function getReferences(): Promise<NoteReferencesResponseDTO> {
   return listReferences();
 }
 
-export default { getTree, getNote, getAsset, saveNote, createNote, createAsset, search, getReferences };
+async function listBackups(): Promise<NoteBackupsDTO> {
+  return getBackups();
+}
+
+async function takeBackup(vaultId: string): Promise<NoteBackupDTO> {
+  return createBackup(vaultId);
+}
+
+async function verify(vaultId: string, backupId: string): Promise<NoteBackupDTO> {
+  return verifyBackup(vaultId, backupId);
+}
+
+async function recover(vaultId: string, backupId: string): Promise<NoteRecoveryDTO> {
+  return recoverToNewFolder(vaultId, backupId);
+}
+
+export default {
+  getTree,
+  getNote,
+  getAsset,
+  saveNote,
+  createNote,
+  createAsset,
+  search,
+  getReferences,
+  listBackups,
+  takeBackup,
+  verify,
+  recover,
+};

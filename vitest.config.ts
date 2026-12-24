@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { NO_DATABASE_PORT, testDatabaseEnv, workerPorts } from './server/tests/support/env.js';
+import { NO_DATABASE_PORT, noBackupEnv, testDatabaseEnv, workerPorts } from './server/tests/support/env.js';
 import react from './client/node_modules/@vitejs/plugin-react/dist/index.js';
 
 const fromRoot = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -27,6 +27,7 @@ export default defineConfig({
         resolve: { alias: { src: fromRoot('./server/src'), shared } },
         test: {
           name: 'server',
+          env: noBackupEnv,
           // server/tests/unit is legacy: those files move next to their code during their areas.
           include: ['server/src/**/*.test.ts', 'server/tests/unit/**/*.test.ts'],
           environment: 'node',

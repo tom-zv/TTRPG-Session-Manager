@@ -55,9 +55,10 @@ async function session(): Promise<void> {
   const servers = await startTestServers(requestServer, signal, 'ui');
   try {
     const tmp = `/tmp/${servers.project}`;
-    for (const dir of ['public/audio', 'public/images', 'vault']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
+    for (const dir of ['public/audio', 'public/images', 'vault', 'vault-backups']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
     Object.assign(process.env, testDatabaseEnv, {
       DB_PORT: servers.ports[0], TTRPG_PUBLIC_DIR: tmp + '/public', NOTES_VAULT_DIR: tmp + '/vault',
+      NOTES_BACKUP_DIR: tmp + '/vault-backups',
     });
     await run('tests/support/uiSeed.ts');
     await run('tests/support/uiApp.ts');

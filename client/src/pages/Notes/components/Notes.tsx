@@ -26,6 +26,7 @@ import { findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_P
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
+import { VaultBackups } from "./VaultBackups.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
@@ -316,6 +317,8 @@ export const Notes: FC = () => {
   const tree = useNoteTree({ enabled });
   // Records belong to one account and vault; without a readable vault id they stay untouched.
   const vaultId = tree.isError ? null : tree.data?.vaultId ?? null;
+  const [backupsOpen, setBackupsOpen] = useState(false);
+  const backupsButtonRef = useRef<HTMLButtonElement>(null);
   const recoveryScope = useMemo<DraftRecoveryScope | null>(
     () => (isGm && accountId !== null && vaultId ? { accountId, vaultId } : null),
     [accountId, isGm, vaultId],
@@ -620,16 +623,36 @@ export const Notes: FC = () => {
     );
   }
 
+  const vaultBackups = (
+    <VaultBackups
+      key={vaultId ?? ""}
+      vaultId={vaultId}
+      enabled={enabled}
+      isOpen={backupsOpen}
+      onOpen={() => setBackupsOpen(true)}
+      onClose={() => setBackupsOpen(false)}
+      openerRef={backupsButtonRef}
+    />
+  );
+
   if (tree.isError && !hasUnsavedChanges) {
     return (
-      <div className={styles.centeredState}>
-        <EmptyState
-          icon={<FiAlertCircle />}
-          title="Could not load vault"
-          action={<Button onClick={() => void refresh()}>Retry</Button>}
-        >
-          <p className={styles.error} role="alert">{tree.error.message}</p>
-        </EmptyState>
+      <div className={styles.workspace}>
+        {vaultBackups}
+        <div className={styles.centeredState}>
+          <EmptyState
+            icon={<FiAlertCircle />}
+            title="Could not load vault"
+            action={(
+              <div className={styles.vaultErrorActions}>
+                <Button onClick={() => void refresh()}>Retry</Button>
+                <Button ref={backupsButtonRef} aria-haspopup="dialog" onClick={() => setBackupsOpen(true)}>Vault backups</Button>
+              </div>
+            )}
+          >
+            <p className={styles.error} role="alert">{tree.error.message}</p>
+          </EmptyState>
+        </div>
       </div>
     );
   }
@@ -713,6 +736,7 @@ export const Notes: FC = () => {
   return (
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
       <div className={styles.workspace} ref={workspaceRef}>
+        {(tree.isError || tree.data?.configured) && vaultBackups}
         {recovery.snapshot.available && (
           <RecoveryPanel
             key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
@@ -737,6 +761,8 @@ export const Notes: FC = () => {
             onOpenSearchHit={openSearchHit}
             searchEnabled={enabled}
             vaultId={vaultId}
+            onOpenBackups={() => setBackupsOpen(true)}
+            backupsButtonRef={backupsButtonRef}
           />
           <div className={styles.tabWorkspace}>
             {hasSplit ? (

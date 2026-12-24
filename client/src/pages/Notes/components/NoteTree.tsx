@@ -1,5 +1,6 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import {
+  FiArchive,
   FiBookOpen,
   FiChevronRight,
   FiChevronsUp,
@@ -260,6 +261,9 @@ type NoteTreeProps = {
   searchEnabled?: boolean;
   /** Shows References, which lists links to the open note and broken links, for this vault. */
   vaultId?: string | null;
+  /** Shows the Vault backups button. */
+  onOpenBackups?: () => void;
+  backupsButtonRef?: Ref<HTMLButtonElement>;
 };
 
 export function NoteTree({
@@ -275,6 +279,8 @@ export function NoteTree({
   onOpenSearchHit,
   searchEnabled = true,
   vaultId = null,
+  onOpenBackups,
+  backupsButtonRef,
 }: NoteTreeProps) {
   const filterId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -431,6 +437,19 @@ export function NoteTree({
                 setPanel(current => (current === "references" ? "files" : "references"));
                 setExpanded(true);
               }}
+            />
+          )}
+          {onOpenBackups && (
+            <Button
+              ref={backupsButtonRef}
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<FiArchive aria-hidden="true" />}
+              aria-label="Vault backups"
+              aria-haspopup="dialog"
+              title="Vault backups"
+              onClick={onOpenBackups}
             />
           )}
           {panel === "files" && !search && root.folders.size > 0 && (

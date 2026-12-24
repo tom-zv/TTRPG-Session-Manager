@@ -1,0 +1,124 @@
+.dialog {
+  width: min(48rem, calc(100vw - 32px));
+}
+
+.body {
+  display: grid;
+  gap: var(--spacing-md);
+}
+
+.hint,
+.meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.toolbar,
+.info,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+
+.action[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.running {
+  display: grid;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.running progress {
+  width: 100%;
+  accent-color: var(--accent-primary);
+}
+
+.result {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Nothing to say yet: the region stays for the next announcement without taking a row. */
+.result:empty {
+  margin-bottom: calc(-1 * var(--spacing-md));
+}
+
+.result p {
+  margin: 0;
+}
+
+.success {
+  color: var(--success);
+}
+
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.list {
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: max(9rem, calc(100vh - 28rem));
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-md);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.time {
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.damage {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-lg);
+  border-bottom: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: color-mix(in srgb, var(--bg-secondary) 85%, rgba(var(--warning-rgb), 0.4));
+  color: var(--warning);
+  font-size: var(--fs-sm);
+}

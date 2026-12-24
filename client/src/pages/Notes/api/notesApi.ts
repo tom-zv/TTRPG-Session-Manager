@@ -1,6 +1,11 @@
 import type {
+  CreateNoteBackupRequestDTO,
   CreateNoteRequestDTO,
+  NoteBackupDTO,
+  NoteBackupRequestDTO,
+  NoteBackupsDTO,
   NoteDTO,
+  NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
   NoteTreeDTO,
@@ -58,5 +63,20 @@ export const NotesApi = {
   /** Every link in the vault's saved notes. */
   getReferences(signal?: AbortSignal): Promise<NoteReferencesResponseDTO> {
     return requestJson(BASE + "/references", "Failed to check the links", { signal });
+  },
+  getBackups(signal?: AbortSignal): Promise<NoteBackupsDTO> {
+    return requestJson(BASE + "/backups", "Failed to load the backups", { signal });
+  },
+  /** Answers once the backup is made and verified. The server finishes it even when nobody waits. */
+  createBackup(body: CreateNoteBackupRequestDTO): Promise<NoteBackupDTO> {
+    return requestJson(BASE + "/backups", "Failed to back up the vault", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** A damaged backup is an answer, not an error. */
+  verifyBackup(body: NoteBackupRequestDTO): Promise<NoteBackupDTO> {
+    return requestJson(BASE + "/backups/verify", "Failed to verify the backup", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** Writes the backup into a new folder of the backup location. */
+  recoverBackup(body: NoteBackupRequestDTO): Promise<NoteRecoveryDTO> {
+    return requestJson(BASE + "/recovery", "Failed to recover the backup", { method: "POST", body: JSON.stringify(body) });
   },
 };

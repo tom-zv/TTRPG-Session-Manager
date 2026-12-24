@@ -1,3 +1,9 @@
+/**
+ * No test may write to the backup location in the developer's `server/.env`. An empty value counts as
+ * set, so dotenv leaves it alone, and the app reads it as "no location". Tests set their own.
+ */
+export const noBackupEnv = { NOTES_BACKUP_DIR: '' };
+
 /** The shared test server on :3307: standalone UI seeding, `npm run db:diff` and `db:* --test`. */
 export const testDatabaseEnv = {
   DB_HOST: '127.0.0.1',
@@ -6,6 +12,7 @@ export const testDatabaseEnv = {
   // Strictly for ephemeral local test containers; never used in other environments.
   DB_PASSWORD: 'ttrpg-test-only',
   NODE_ENV: 'test',
+  ...noBackupEnv,
 };
 
 /**

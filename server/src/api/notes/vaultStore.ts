@@ -21,17 +21,17 @@ import {
 } from "shared/domain/notes/vaultPath.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 
-const VAULT_UNAVAILABLE = "The notes vault directory is not available";
-const VAULT_NOT_CONFIGURED = "No notes vault is configured";
+export const VAULT_UNAVAILABLE = "The notes vault directory is not available";
+export const VAULT_NOT_CONFIGURED = "No notes vault is configured";
 const NOTE_CHANGED = "The note changed on disk since you opened it";
-const VAULT_CHANGED = "The notes vault changed since this list was loaded";
+export const VAULT_CHANGED = "The notes vault changed since this list was loaded";
 const NOTE_NOT_FOUND = "Note not found";
 const FOLDER_NOT_FOUND = "Folder not found";
 const NOT_UTF8 =
   "This note is not saved as UTF-8, so saving it here would damage its characters. Edit it in Obsidian.";
 
 /** The configured vault root, or null when NOTES_VAULT_DIR is unset or blank. Read on every call. */
-function getVaultDir(): string | null {
+export function getVaultDir(): string | null {
   const dir = process.env.NOTES_VAULT_DIR?.trim() || null;
   return dir === null ? null : path.resolve(dir);
 }
@@ -40,7 +40,7 @@ export function hashContent(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function errorCode(err: unknown): string | undefined {
+export function errorCode(err: unknown): string | undefined {
   if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") {
     return err.code;
   }
@@ -75,7 +75,7 @@ async function vaultRoot(): Promise<string> {
 }
 
 /** Opaque, stable identity of a vault: the same canonical root always gives the same id. */
-function vaultIdentity(root: string): string {
+export function vaultIdentity(root: string): string {
   return createHash("sha256").update(`notes-vault-v1:${root}`, "utf8").digest("hex");
 }
 
