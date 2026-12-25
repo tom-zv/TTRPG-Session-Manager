@@ -50,7 +50,9 @@ import { useNoteSaving } from "../../hooks/useAutosave.js";
 import { useAutosaveMode } from "../../services/autosaveMode.js";
 import { autosaveProblem, editHandle, isChangedOnDisk, vaultProblem } from "../../services/noteSaver.js";
 import { isWriting, writesSettled } from "../../services/noteWrites.js";
-import { isEditDirty, NOTHING_PENDING, rebindToVault, withDraft, withText, type NoteEditSession } from "../../services/noteTabSession.js";
+import {
+  isEditDirty, isHistoryDraft, NOTHING_PENDING, rebindToVault, withDraft, withReplacement, withText, type NoteEditSession,
+} from "../../services/noteTabSession.js";
 import { linkCount, useLinkRows } from "../../hooks/useLinkRows.js";
 import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../services/linkCompletion.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
@@ -379,8 +381,8 @@ export function NoteEditor({
   /** Something was started on the text as it is. Neither a newer file nor an autosave comes between. */
   const isHolding = isCovered || pasteSnapshot.state?.kind === "uploading" || asking !== null
     || [insertion, command, creating, templateDialog, filePicker, describing, referring, recapping, conflict].some(open => open !== null);
-  /** The file may hold a text that was sent. Until that is known, this text is unsaved whatever it equals. */
-  const isUnsettled = session.autosaving || session.unanswered.length > 0;
+  // A pending write or a version from History can keep even the last saved text from following the file.
+  const isUnsettled = session.autosaving || session.unanswered.length > 0 || isHistoryDraft(session);
   // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
   const settledNote = useRef(note);
   if (!composing && !place.surface?.isComposing() && !isHolding && !isUnsettled) settledNote.current = note;
@@ -704,16 +706,13 @@ export function NoteEditor({
     if (!conflict || conflict.draft !== latestDraftRef.current || !replaceSource(place, text)) return false;
     const { disk } = conflict;
     updateDraft(current => ({ ...current, draft: text, saved: disk.content, baseHash: disk.hash, seen: null }));
-    updateSession(current => ({
+    updateSession(current => withReplacement({
       ...current,
       ...NOTHING_PENDING,
-      unconfirmed: true,
-      // Undo brings the text from before back, and with it takes what was on disk out again.
-      replacedTexts: [...current.replacedTexts, textareaValue(conflict.draft)],
       unanswered: [],
       error: null,
       copy: null,
-    }));
+    }, conflict.draft));
     return true;
   };
 

@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { FiAlignCenter, FiAlignLeft, FiAlignRight, FiGrid, FiSlash } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
-import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
+import { Popover } from "src/components/Popover/Popover.js";
 import type { TableActionState, TableAlignment } from "shared/domain/notes/markdownTable.js";
 import type { TableCommand } from "./surface/noteSurface.js";
 import styles from "./TableToolbar.module.css";
+import { useEditorMenu } from "./useEditorMenu.js";
 
 interface TableToolbarProps {
   actions: TableActionState;
@@ -175,26 +176,7 @@ export function TableMenu({ focusText, ...toolbar }: TableToolbarProps & {
   /** Puts the caret back in the text, where it was when the button was pressed with the pointer. */
   focusText: () => void;
 }) {
-  const id = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [opened, setOpened] = useState<"pointer" | "keyboard" | null>(null);
-  const anchor = useMemo((): PopoverAnchor => ({
-    getBoundingClientRect: () => triggerRef.current?.getBoundingClientRect() ?? new DOMRect(),
-    contains: node => triggerRef.current?.contains(node) ?? false,
-    focus: options => {
-      if (opened === "pointer") focusText();
-      else triggerRef.current?.focus(options);
-    },
-  }), [focusText, opened]);
-  const anchorRef = useRef<PopoverAnchor | null>(anchor);
-  useLayoutEffect(() => {
-    anchorRef.current = anchor;
-  }, [anchor]);
-
-  useLayoutEffect(() => {
-    if (opened === "keyboard") contentRef.current?.querySelector("button")?.focus();
-  }, [opened]);
+  const { id, triggerRef, contentRef, anchorRef, opened, toggle, close } = useEditorMenu(focusText);
 
   return (
     <>
@@ -211,11 +193,10 @@ export function TableMenu({ focusText, ...toolbar }: TableToolbarProps & {
         className={styles.menuButton}
         // Keep focus in the editor on pointer clicks so the caret stays in its cell.
         onMouseDown={event => event.preventDefault()}
-        // A press from the keyboard is a click without a count.
-        onClick={event => setOpened(opened ? null : event.detail === 0 ? "keyboard" : "pointer")}
+        onClick={toggle}
       />
       {opened && (
-        <Popover id={id} label="Table" anchorRef={anchorRef} className={styles.menu} onClose={() => setOpened(null)}>
+        <Popover id={id} label="Table" anchorRef={anchorRef} className={styles.menu} onClose={close}>
           <div ref={contentRef}><TableToolbar {...toolbar} /></div>
         </Popover>
       )}

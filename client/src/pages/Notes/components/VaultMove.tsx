@@ -1,18 +1,17 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { FiAlertTriangle, FiArrowRight, FiCheckCircle } from "react-icons/fi";
 import type { NoteMover, NoteOperationDTO, NoteOperationPhase, NoteOperationPreviewDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { folderOf, nameOf } from "shared/domain/notes/noteReferences.js";
 import { fileSuffix, newNameProblem } from "shared/domain/notes/vaultName.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { NotesApiError } from "../api/notesApi.js";
 import {
   useCheckConnection,
   useNoteOperations,
   useOperationAction,
-  usePreviewOperation,
   useRefreshAfterMove,
 } from "../api/query/useNoteQueries.js";
+import { useVaultOperationForm, type VaultFormProps } from "../hooks/useVaultOperationForm.js";
 import { count } from "../services/vaultText.js";
 import { Issues, LinkList } from "./VaultIssues.js";
 import { TrashForm, type TrashRequest } from "./VaultTrash.js";
@@ -61,24 +60,18 @@ function ConnectionCheck({ vaultId, onConnected }: { vaultId: string; onConnecte
   );
 }
 
-interface MoveFormProps {
-  vaultId: string;
+interface MoveFormProps extends VaultFormProps {
   request: MoveRequest;
   folders: string[];
   setupProblems: string[];
   /** Who would do it. Only Obsidian can be asked whether it is there. */
   mover: NoteMover | null;
   onSetupChecked: () => void;
-  /** Notes with unsaved changes in this window, asked when it matters. */
-  unsavedPaths: () => string[];
-  onStart: (preview: NoteOperationPreviewDTO) => Promise<unknown>;
-  /** Gets the field to start with. */
-  fieldRef: RefObject<HTMLElement | null>;
-  onClose: () => void;
 }
 
 /** Asks for the new name or folder, shows what it would do, and starts it once the GM has seen that. */
-function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChecked, unsavedPaths, onStart, fieldRef, onClose }: MoveFormProps) {
+function MoveForm(props: MoveFormProps) {
+  const { vaultId, request, folders, setupProblems, mover, onSetupChecked, fieldRef, onClose } = props;
   const id = useId();
   const { source, isFolder, how } = request;
   const suffix = isFolder ? "" : fileSuffix(source);
@@ -87,64 +80,19 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
   const [folder, setFolder] = useState(() => request.folder ?? "");
   const [chosen, setChosen] = useState(request.folder !== undefined);
   const isSelected = useRef(false);
-  const preview = usePreviewOperation();
-  const [starting, setStarting] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const [unsaved, setUnsaved] = useState<string[]>([]);
-
   const destination = how === "rename" ? join(folderOf(source), name.trim() + suffix) : join(folder, oldName);
   const targets = folders.filter(option => option !== folderOf(source) && !(isFolder && (option === source || option.startsWith(`${source}/`))));
   const nameProblem = how === "rename" && name.trim() !== "" && destination !== source ? newNameProblem(name.trim() + suffix) : null;
   const isComplete = destination !== source && nameProblem === null && (how === "rename" ? name.trim() !== "" : chosen);
-  // An answer for another destination says nothing about this one.
-  const plan = preview.data?.kind === "move" && preview.data.destination === destination ? preview.data : null;
-  const blockers = [
-    ...plan?.blockers ?? [],
-    ...unsaved.map(path => ({ message: `${path} has unsaved changes here. Save or discard them, then check again`, links: [] })),
-  ];
-  const isReady = plan !== null && blockers.length === 0;
-
-  const unsavedOf = ({ affected }: NoteOperationPreviewDTO) => {
-    const found = new Set(unsavedPaths());
-    return affected.filter(path => found.has(path));
-  };
-  const look = () => {
-    setRefusal(null);
-    preview.mutate({ vaultId, kind: "move", source, destination }, { onSuccess: answer => setUnsaved(unsavedOf(answer)) });
-  };
-  const start = async (seen: NoteOperationPreviewDTO) => {
-    const open = unsavedOf(seen);
-    setUnsaved(open);
-    if (open.length > 0) return;
-    setRefusal(null);
-    setStarting(true);
-    try {
-      await onStart(seen);
-    } catch (error) {
-      // Nothing was moved. What was shown may be out of date.
-      setRefusal(error instanceof Error ? error.message : "The move could not be started");
-      if (error instanceof NotesApiError && error.code === "look-again") preview.reset();
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const lookNow = useRef(request.folder !== undefined && setupProblems.length === 0 ? look : null);
-  useEffect(() => {
-    // A drop already says where to, so there is nothing left to ask.
-    lookNow.current?.();
-    lookNow.current = null;
-    const field = fieldRef.current;
-    // A dialog that opens with the form focuses the field itself, after noting where the focus goes
-    // back to. One that was open before the form came has done so already.
-    if (field?.closest('[role="dialog"]')?.contains(document.activeElement)) field.focus();
-  }, [fieldRef]);
+  // A drop already says where to.
+  const checkOnOpen = request.folder !== undefined && setupProblems.length === 0;
+  const check = useVaultOperationForm(props, { kind: "move", source, destination }, checkOnOpen);
+  const { plan, blockers, isReady } = check;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!isComplete || preview.isPending || starting || setupProblems.length > 0) return;
-    if (plan && isReady) void start(plan);
-    else look();
+    if (!isComplete || check.isBusy || setupProblems.length > 0) return;
+    check.submit();
   };
 
   const files = plan ? new Set(plan.updates.map(link => link.path)).size : 0;
@@ -172,8 +120,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
               aria-describedby={nameProblem ? `${id}-problem` : undefined}
               onChange={event => {
                 setName(event.target.value);
-                setUnsaved([]);
-                setRefusal(null);
+                check.forget();
               }}
             />
             {suffix && <span className={styles.suffix}>{suffix}</span>}
@@ -189,8 +136,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
             onChange={event => {
               setFolder(event.target.value.slice(1));
               setChosen(true);
-              setUnsaved([]);
-              setRefusal(null);
+              check.forget();
             }}
           >
             <option value="" disabled>Choose a folder…</option>
@@ -208,7 +154,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
         </Issues>
       )}
       <div className={styles.plan} role="status">
-        {preview.isPending && <p>Checking the links…</p>}
+        {check.isChecking && <p>Checking the links…</p>}
         {plan && plan.blockers.length === 0 && (
           <>
             {isFolder && <p>{count(plan.moves.length, "file")} will move.</p>}
@@ -229,13 +175,12 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
       {blockers.length > 0 && (
         <div role="alert">
           <Issues tone="danger" title="This cannot be done" issues={blockers}>
-            {mover === "obsidian" && plan?.needsSetup && <ConnectionCheck vaultId={vaultId} onConnected={look} />}
+            {mover === "obsidian" && plan?.needsSetup && <ConnectionCheck vaultId={vaultId} onConnected={check.recheck} />}
           </Issues>
         </div>
       )}
       <Issues tone="warning" title="Look at this first" issues={plan?.warnings ?? []} />
-      {preview.isError && <p className={styles.refusal} role="alert">{preview.error.message}</p>}
-      {refusal && <p className={styles.refusal} role="alert">{refusal}</p>}
+      {check.error && <p className={styles.refusal} role="alert">{check.error}</p>}
 
       <div className="dialog-buttons">
         <Button type="button" onClick={onClose}>Cancel</Button>
@@ -243,7 +188,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChec
         <Button
           type="submit"
           variant="primary"
-          loading={preview.isPending || starting}
+          loading={check.isBusy}
           disabled={!isComplete || setupProblems.length > 0}
         >
           {isReady ? (how === "rename" ? "Rename" : "Move") : plan ? "Check again" : "Check links"}

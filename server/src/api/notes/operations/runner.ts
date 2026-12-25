@@ -146,6 +146,12 @@ function fingerprintOf(plan: Plan, hashes: ReadonlyMap<string, string>): string 
   return createHash("sha256").update(JSON.stringify([plan, files])).digest("hex");
 }
 
+/** A blocked plan cannot run. Its blockers still belong in the fingerprint in case they change. */
+async function fingerprintOnDisk(root: string, plan: Plan): Promise<string> {
+  const paths = plan.blockers.length > 0 ? [] : affectedBy(plan);
+  return fingerprintOf(plan, await hashesOf(root, paths));
+}
+
 /** The files now in the vault that the change is about. */
 function affectedBy(plan: Plan): string[] {
   switch (plan.kind) {
@@ -345,7 +351,7 @@ export async function previewOperation(
   const plan = await planFor(context.store, vaultId, root, state, change, executor);
   await assertAllowed?.(touchedBy(plan));
   const id = newOperationId(lastId);
-  previews.set(id, { vaultId, change, subject: subjectOfPlan(plan, change), fingerprint: fingerprintOf(plan, await hashesOf(root, affectedBy(plan))) });
+  previews.set(id, { vaultId, change, subject: subjectOfPlan(plan, change), fingerprint: await fingerprintOnDisk(root, plan) });
   plan.blockers.unshift(...problems.map(message => ({ message, links: [] })));
   for (const old of previews.keys()) {
     if (previews.size <= MAX_PREVIEWS) break;
@@ -422,8 +428,7 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
   const planNow = (state: ReadVault) => planFor(store, vaultId, root, state, change, executor);
   const state = await readVault(root, false);
   const plan = await planNow(state).catch(whenEntryIsGone);
-  const affected = affectedBy(plan);
-  if (fingerprintOf(plan, await hashesOf(root, affected)) !== fingerprint) throw lookAgain();
+  if (await fingerprintOnDisk(root, plan) !== fingerprint) throw lookAgain();
   if (plan.blockers.length > 0) throw blocked(plan.blockers[0]!.message);
 
   current.phase = "backup";
@@ -438,6 +443,7 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
   const hashes = new Map(inventory?.files.map(file => [file.path, file.sha256]));
   const again = await planNow(fresh).catch(whenEntryIsGone);
   if (again.blockers.length > 0 || fingerprintOf(again, hashes) !== fingerprint) throw lookAgain();
+  const affected = affectedBy(plan);
   const onDisk = await hashesOf(root, affected);
   if (affected.some(path => onDisk.get(path) !== hashes.get(path))) throw lookAgain();
 

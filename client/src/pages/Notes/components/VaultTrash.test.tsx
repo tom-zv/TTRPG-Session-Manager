@@ -206,28 +206,67 @@ test("A new note with the name of a removed one stays open", async () => {
   expect(currentUrl()).toBe(noteUrl(captain));
 });
 
-test("The trash lists what was removed and restores one entry, back in the list afterwards", async () => {
+async function restoreCaptain() {
   tree = { ...tree, notes: [cook, log].map(path => ({ path })) };
   const user = await open();
   const list = await openTrash(user);
-  const [folder, note] = await list.findAllByRole("listitem");
-  expect(folder).toHaveTextContent(/Act 1.*from Old.*12 notes, 3 images/);
+  const rows = await list.findAllByRole("listitem");
+  const note = rows.at(-1)!;
   expect(note).toHaveTextContent(/Captain.*from Crew.*linked from 2 notes/);
-  await user.click(within(note!).getByRole("button", { name: "Restore" }));
+  const restore = within(note).getByRole("button", { name: "Restore" });
+  await user.click(restore);
   const asked = await dialog("Restore Captain");
   expect(await asked.findByText("2 links in 1 note will work again.")).toBeVisible();
   expect(sentTo("/preview")).toEqual([{ kind: "restore", vaultId, entryId: "entry-1" }]);
   await user.click(asked.getByRole("button", { name: "Restore" }));
   const running = await dialog("Restore");
   await running.findByText("Restoring…");
-  trash = { ...trash, entries: [trash.entries[0]!] };
+  const refresh = Promise.withResolvers<void>();
+  server.use(http.get("/api/notes/trash", async () => {
+    await refresh.promise;
+    return json({ ...trash, entries: trash.entries.slice(0, -1) });
+  }));
   finish([captain, cook, log]);
   expect(await running.findByText("Restored.")).toBeVisible();
-  await user.keyboard("{Escape}");
+  return { user, list, note, restore, refresh: refresh.resolve };
+}
+
+async function closeFocusedTrash(user: UserEvent) {
   await waitFor(() => expect(screen.getByRole("dialog", { name: "Trash" })).toContainElement(document.activeElement as HTMLElement));
-  await waitFor(() => expect(list.getAllByRole("listitem")).toHaveLength(1));
   await user.keyboard("{Escape}");
   expect(await vault().findByRole("button", { name: "Captain" })).toBeInTheDocument();
+}
+
+test("The trash lists what was removed and takes focus when the restored entry is already gone", async () => {
+  const { user, list, note, refresh } = await restoreCaptain();
+  refresh();
+  await waitFor(() => expect(note).not.toBeInTheDocument());
+  await user.keyboard("{Escape}");
+  expect(list.getByRole("listitem")).toHaveTextContent(/Act 1.*from Old.*12 notes, 3 images/);
+  await closeFocusedTrash(user);
+});
+
+test.each(["one entry left", "an empty trash"])("The trash keeps focus when the focused Restore button disappears with %s", async remaining => {
+  if (remaining === "an empty trash") trash = { ...trash, entries: trash.entries.slice(1) };
+  const { user, list, note, restore, refresh } = await restoreCaptain();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(restore).toHaveFocus());
+  refresh();
+  await waitFor(() => expect(note).not.toBeInTheDocument());
+  expect(list.queryAllByRole("listitem")).toHaveLength(remaining === "an empty trash" ? 0 : 1);
+  await closeFocusedTrash(user);
+});
+
+test("Refreshing the trash leaves focus on a different entry the GM moved to", async () => {
+  const { user, list, note, restore, refresh } = await restoreCaptain();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(restore).toHaveFocus());
+  const other = within(list.getAllByRole("listitem")[0]!).getByRole("button", { name: "Restore" });
+  other.focus();
+  refresh();
+  await waitFor(() => expect(note).not.toBeInTheDocument());
+  expect(other).toHaveFocus();
+  await closeFocusedTrash(user);
 });
 
 test("After a removal whose dialog was closed while it ran, the next request asks its own question", async () => {

@@ -51,7 +51,9 @@ const files: Record<string, string | Buffer> = {
 };
 
 beforeEach(async () => {
-  base = await fs.realpath(await mkdtemp(path.join(os.tmpdir(), "vault-trash-")));
+  // Keep real files and sync calls without waiting for hundreds of disk flushes on a busy host.
+  const inMemory = process.platform === "linux" ? await mkdtemp("/dev/shm/vault-trash-").catch(() => null) : null;
+  base = await fs.realpath(inMemory ?? await mkdtemp(path.join(os.tmpdir(), "vault-trash-")));
   vault = path.join(base, "vault");
   for (const [index, [rel, content]] of Object.entries(files).entries()) {
     await put(rel, content);
@@ -196,9 +198,22 @@ describe("what stops it before anything goes", () => {
   });
 
   test("a file too large to be read back at once", async () => {
+    const change: NoteChangeDTO = { kind: "trash", sources: ["Crew"] };
+    const film = at("Crew/film.pdf");
     await put("Crew/film.pdf", "");
-    await truncate(at("Crew/film.pdf"), 2 ** 31);
-    expect(said(await look({ kind: "trash", sources: ["Crew"] }))).toContain("Crew/film.pdf is larger than 2 GB");
+    const small = await look(change);
+    expect(small.blockers).toEqual([]);
+
+    await truncate(film, 2 ** 31);
+    await chmod(film, 0o000); // The size alone must suffice to refuse it.
+    const large = await look(change);
+    expect(said(large)).toContain("Crew/film.pdf is larger than 2 GB");
+    await expect(commitOperation(vaultId, large.id)).rejects.toMatchObject({ statusCode: 409, body: { code: "blocked" } });
+    await expect(commitOperation(vaultId, small.id)).rejects.toMatchObject({ statusCode: 409, body: { code: "look-again" } });
+
+    await chmod(film, 0o600);
+    await truncate(film, 0);
+    await expect(commitOperation(vaultId, large.id)).rejects.toMatchObject({ statusCode: 409, body: { code: "look-again" } });
   });
 
   test("a new file of the name, or a damaged copy, keeps the entry whole", async () => {

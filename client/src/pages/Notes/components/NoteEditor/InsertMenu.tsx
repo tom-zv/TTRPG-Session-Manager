@@ -1,16 +1,9 @@
-import {
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { FiBookOpen, FiChevronDown, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
-import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
+import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./InsertMenu.module.css";
+import { useEditorMenu } from "./useEditorMenu.js";
 
 interface InsertMenuProps {
   disabled: boolean;
@@ -64,33 +57,13 @@ export function InsertMenu({
   onInsertRecap,
   focusText,
 }: InsertMenuProps) {
-  const id = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [opened, setOpened] = useState<"pointer" | "keyboard" | null>(null);
+  const { id, triggerRef, contentRef, anchorRef, opened, toggle, close } = useEditorMenu(focusText);
   const [roundReason, setRoundReason] = useState<string | null>(null);
   const [fileReason, setFileReason] = useState<string | null>(null);
   const [referenceReason, setReferenceReason] = useState<string | null>(null);
   const [recapReason, setRecapReason] = useState<string | null>(null);
 
-  if (opened && disabled) setOpened(null);
-
-  const anchor = useMemo((): PopoverAnchor => ({
-    getBoundingClientRect: () => triggerRef.current?.getBoundingClientRect() ?? new DOMRect(),
-    contains: node => triggerRef.current?.contains(node) ?? false,
-    focus: options => {
-      if (opened === "pointer") focusText();
-      else triggerRef.current?.focus(options);
-    },
-  }), [focusText, opened]);
-  const anchorRef = useRef<PopoverAnchor | null>(anchor);
-  useLayoutEffect(() => {
-    anchorRef.current = anchor;
-  }, [anchor]);
-
-  useLayoutEffect(() => {
-    if (opened === "keyboard") contentRef.current?.querySelector("button")?.focus();
-  }, [opened]);
+  if (opened && disabled) close();
 
   const items: readonly MenuItem[] = [
     {
@@ -176,14 +149,14 @@ export function InsertMenu({
             setReferenceReason(referenceBlockedReason());
             setRecapReason(recapBlockedReason());
           }
-          setOpened(opened ? null : event.detail === 0 ? "keyboard" : "pointer");
+          toggle(event);
         }}
       >
         {label}
         <FiChevronDown className={styles.caret} aria-hidden="true" />
       </Button>
       {opened && (
-        <Popover id={id} label="Insert" anchorRef={anchorRef} className={styles.menu} onClose={() => setOpened(null)}>
+        <Popover id={id} label="Insert" anchorRef={anchorRef} className={styles.menu} onClose={close}>
           <div ref={contentRef} className={styles.list} role="group" aria-label="Insert commands" onKeyDown={handleListKeyDown}>
             {items.map(item => {
               const blocked = item.disabledReason !== null;
@@ -199,7 +172,7 @@ export function InsertMenu({
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => {
                     if (blocked) return;
-                    setOpened(null);
+                    close();
                     item.onActivate();
                   }}
                 >

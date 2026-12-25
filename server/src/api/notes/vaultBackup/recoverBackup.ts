@@ -20,6 +20,13 @@ export interface CheckedBackup {
   check: NoteBackupCheckDTO;
 }
 
+/** An unplugged drive loses every file at once, which says nothing about the backup. */
+async function assertInventoryPresent(store: string, vaultId: string, id: string): Promise<void> {
+  if (await readInventory(store, vaultId, id) === undefined) {
+    throw new HttpError(503, "The backup folder is not available any more");
+  }
+}
+
 /** Reads the inventory and every object it names, and keeps the result for the list. 404 for an unknown ID. */
 export async function checkBackup(
   store: string,
@@ -48,10 +55,7 @@ export async function checkBackup(
       onProgress(done, inventory.files.length);
     });
     damaged.sort();
-    // A drive unplugged meanwhile loses every file at once, which says nothing about the backup.
-    if (damaged.length > 0 && await readInventory(store, vaultId, id) === undefined) {
-      throw new HttpError(503, "The backup folder is not available any more");
-    }
+    if (damaged.length > 0) await assertInventoryPresent(store, vaultId, id);
   }
 
   const check: NoteBackupCheckDTO = {
@@ -100,8 +104,20 @@ function createFailure(err: unknown, rel: string): unknown {
 const inFolder = (folder: string, rel: string) => path.join(folder, ...rel.split("/"));
 
 /** Writes one file that did not exist, hashing what is copied. */
-async function recoverFile(store: string, folder: string, file: InventoryFile): Promise<void> {
-  const source = await fs.open(objectPath(store, file.sha256), READ_FLAGS);
+async function recoverFile(
+  store: string,
+  folder: string,
+  file: InventoryFile,
+  sourceChanged: (rel: string) => Promise<HttpError>,
+): Promise<void> {
+  let source: FileHandle;
+  try {
+    source = await fs.open(objectPath(store, file.sha256), READ_FLAGS);
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR") throw await sourceChanged(file.path);
+    throw err;
+  }
   try {
     let target: FileHandle;
     try {
@@ -111,7 +127,7 @@ async function recoverFile(store: string, folder: string, file: InventoryFile): 
     }
     try {
       const copied = await digest(chunksOf(source), chunk => target.writeFile(chunk));
-      if (copied.sha256 !== file.sha256 || copied.size !== file.size) throw changedOnDisk(file.path);
+      if (copied.sha256 !== file.sha256 || copied.size !== file.size) throw await sourceChanged(file.path);
       const seconds = Number(file.mtimeNs) / 1e9;
       await target.utimes(seconds, seconds);
       await target.sync();
@@ -189,11 +205,19 @@ export async function recoverBackup(
   vaultId: string,
   id: string,
   onProgress: ReportProgress,
+  onDamage: () => void = () => {},
 ): Promise<NoteRecoveryDTO> {
   const { inventory, check } = await checkBackup(store, vaultId, id, onProgress);
   if (inventory === null || check.result === "damaged") {
+    onDamage();
     throw new HttpError(422, damagedMessage(check), { damagedFiles: check.damagedFiles, damagedPaths: check.damagedPaths });
   }
+
+  const sourceChanged = async (rel: string) => {
+    await assertInventoryPresent(store, vaultId, id);
+    onDamage();
+    return changedOnDisk(rel);
+  };
 
   const parent = path.join(base, RECOVERED_FOLDER);
   await ensureFolder(parent);
@@ -212,7 +236,7 @@ export async function recoverBackup(
     let done = 0;
     onProgress(done, inventory.files.length);
     await forEachFew(inventory.files, async file => {
-      await recoverFile(store, unfinished, file);
+      await recoverFile(store, unfinished, file, sourceChanged);
       onProgress(++done, inventory.files.length);
     });
     await assertRecovered(unfinished, inventory);

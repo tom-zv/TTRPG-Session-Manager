@@ -138,11 +138,13 @@ export interface NoteSurface {
 /**
  * Puts a whole text into the open editor, byte for byte and as one undo step. False, and nothing done,
  * while there is no editor or text is composed in it. Do not call it while the note saves or reloads.
+ * On acceptance, `beforeEdit` runs before the editor reports the new text to the session.
  */
-export function replaceSource(place: EditorPlace, next: string): boolean {
+export function replaceSource(place: EditorPlace, next: string, beforeEdit?: () => void): boolean {
   const { surface } = place;
   if (!surface || surface.isComposing()) return false;
   const before = textareaValue(surface.source());
+  beforeEdit?.();
   surface.editSource(next);
   // The editor tells of a change to the text it shows. Other line breaks alone are none.
   if (textareaValue(next) === before) {

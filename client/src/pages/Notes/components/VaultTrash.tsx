@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
 import { FiTrash2 } from "react-icons/fi";
-import type { NoteEntrySummaryDTO, NoteOperationLinkDTO, NoteOperationPreviewDTO, NoteTrashEntryDTO, NoteTrashPreviewDTO } from "shared/DTO/notes/types.js";
+import type { NoteEntrySummaryDTO, NoteOperationLinkDTO, NoteTrashEntryDTO } from "shared/DTO/notes/types.js";
 import { folderOf, nameOf } from "shared/domain/notes/noteReferences.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
-import { NotesApiError } from "../api/notesApi.js";
-import { useNoteTrash, usePreviewOperation } from "../api/query/useNoteQueries.js";
+import { useNoteTrash } from "../api/query/useNoteQueries.js";
+import { useVaultOperationForm, type VaultFormProps } from "../hooks/useVaultOperationForm.js";
 import { count, formatSize, formatTime } from "../services/vaultText.js";
 import { Issues, LinkList } from "./VaultIssues.js";
 import moveStyles from "./VaultMove.module.css";
@@ -49,66 +48,22 @@ function LinksByNote({ links }: { links: NoteOperationLinkDTO[] }) {
   );
 }
 
-interface TrashFormProps {
-  vaultId: string;
+interface TrashFormProps extends VaultFormProps {
   request: TrashRequest;
   problems: string[];
-  /** Notes with unsaved changes in this window, asked when it matters. */
-  unsavedPaths: () => string[];
-  onStart: (preview: NoteOperationPreviewDTO) => Promise<unknown>;
-  /** Gets the button to start with. */
-  fieldRef: RefObject<HTMLElement | null>;
-  onClose: () => void;
 }
 
 /** Shows what goes to the trash or comes back and which links that concerns, and starts it. */
-export function TrashForm({ vaultId, request, problems, unsavedPaths, onStart, fieldRef, onClose }: TrashFormProps) {
-  const preview = usePreviewOperation();
-  const [starting, setStarting] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const [unsaved, setUnsaved] = useState<string[]>([]);
+export function TrashForm(props: TrashFormProps) {
+  const { request, problems, fieldRef, onClose } = props;
   const isRestore = request.how === "restore";
-  const plan = preview.data && preview.data.kind !== "move" ? preview.data : null;
-  const blockers = [
-    ...plan?.blockers ?? [],
-    ...unsaved.map(path => ({ message: `${path} has unsaved changes here. Save or discard them, then check again`, links: [] })),
-  ];
-  const isReady = plan !== null && blockers.length === 0;
-
-  const unsavedOf = ({ affected }: NoteOperationPreviewDTO) => {
-    const found = new Set(unsavedPaths());
-    return isRestore ? [] : affected.filter(path => found.has(path));
-  };
-  const look = () => {
-    setRefusal(null);
-    const change = request.how === "restore" ? { kind: request.how, entryId: request.entryId } : { kind: request.how, sources: request.sources };
-    preview.mutate({ vaultId, ...change }, { onSuccess: answer => setUnsaved(unsavedOf(answer)) });
-  };
-  const start = async (seen: NoteTrashPreviewDTO) => {
-    const open = unsavedOf(seen);
-    setUnsaved(open);
-    if (open.length > 0) return;
-    setRefusal(null);
-    setStarting(true);
-    try {
-      await onStart(seen);
-    } catch (error) {
-      setRefusal(error instanceof Error ? error.message : "It could not be started");
-      // Nothing was changed. What was shown may be out of date.
-      if (error instanceof NotesApiError && error.code === "look-again") preview.reset();
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const lookNow = useRef(problems.length === 0 ? look : null);
-  useEffect(() => {
+  const check = useVaultOperationForm(
+    props,
+    request.how === "restore" ? { kind: request.how, entryId: request.entryId } : { kind: request.how, sources: request.sources },
     // The request says all there is to ask.
-    lookNow.current?.();
-    lookNow.current = null;
-    const field = fieldRef.current;
-    if (field?.closest('[role="dialog"]')?.contains(document.activeElement)) field.focus();
-  }, [fieldRef]);
+    problems.length === 0,
+  );
+  const { plan, blockers, isReady } = check;
 
   const links = plan?.links ?? [];
   const linkingNotes = new Set(links.map(link => link.path)).size;
@@ -125,7 +80,7 @@ export function TrashForm({ vaultId, request, problems, unsavedPaths, onStart, f
       </ul>
       <Issues tone="danger" title="The trash cannot be used yet" issues={problems.map(message => ({ message, links: [] }))} />
       <div className={moveStyles.plan} role="status">
-        {preview.isPending && <p>Checking the links…</p>}
+        {check.isChecking && <p>Checking the links…</p>}
         {isReady && !isRestore && (links.length === 0
           ? <p>No other note links to it.</p>
           : <p>{count(links.length, "link")} in {count(linkingNotes, "note")} will be broken until you restore it.</p>)}
@@ -134,21 +89,33 @@ export function TrashForm({ vaultId, request, problems, unsavedPaths, onStart, f
       {!isRestore && links.length > 0 && <LinksByNote links={links} />}
       {blockers.length > 0 && <div role="alert"><Issues tone="danger" title="This cannot be done" issues={blockers} /></div>}
       <Issues tone="warning" title="Look at this first" issues={plan?.warnings ?? []} />
-      {preview.isError && <p className={moveStyles.refusal} role="alert">{preview.error.message}</p>}
-      {refusal && <p className={moveStyles.refusal} role="alert">{refusal}</p>}
+      {check.error && <p className={moveStyles.refusal} role="alert">{check.error}</p>}
       <div className="dialog-buttons">
         <Button ref={element => { fieldRef.current = element; }} onClick={onClose}>Cancel</Button>
         <Button
           variant={isRestore ? "primary" : "danger"}
-          loading={preview.isPending || starting}
+          loading={check.isBusy}
           disabled={problems.length > 0}
-          onClick={() => { if (plan && isReady) void start(plan); else look(); }}
+          onClick={check.submit}
         >
-          {isReady || preview.isPending ? (isRestore ? "Restore" : "Move to trash") : "Check again"}
+          {isReady || check.isChecking ? (isRestore ? "Restore" : "Move to trash") : "Check again"}
         </Button>
       </div>
     </div>
   );
+}
+
+// The refreshed list can arrive after the restore dialog has returned focus to this row.
+function keepFocusInTrash(row: HTMLLIElement | null) {
+  if (!row) return;
+  return () => {
+    if (!row.contains(document.activeElement)) return;
+    const dialog = row.closest<HTMLElement>('[role="dialog"]');
+    queueMicrotask(() => {
+      if (!dialog?.isConnected || document.activeElement !== document.body) return;
+      (dialog.querySelector("button") ?? dialog).focus();
+    });
+  };
 }
 
 function TrashRow({ entry, onRestore }: { entry: NoteTrashEntryDTO; onRestore: () => void }) {
@@ -156,7 +123,7 @@ function TrashRow({ entry, onRestore }: { entry: NoteTrashEntryDTO; onRestore: (
   const folder = folderOf(path);
   const headingId = `trash-${entry.id}`;
   return (
-    <li className={styles.entry} aria-labelledby={headingId}>
+    <li ref={keepFocusInTrash} className={styles.entry} aria-labelledby={headingId}>
       <div className={styles.info}>
         <span className={styles.name} id={headingId}>{title(path)}</span>
         <span className={styles.meta}>{folder ? `from ${folder}` : "from the vault root"}</span>

@@ -44,11 +44,13 @@ export interface NoteEditSession {
   /** An autosave is on its way. Unlike `busy` it locks nothing. */
   autosaving: boolean;
   /**
-   * Nobody has decided yet that this text goes to the disk: it was recovered, taken over from a
-   * comparison, or its note was gone for a while. Only a save by the GM writes it.
+   * Only the GM can make the first save of a recovered draft, text taken from Compare or History,
+   * a displaced draft brought back by Undo, or text whose note was gone for a while.
    */
   unconfirmed: boolean;
-  /** What the editor showed before each **Use this text**. Undo can bring it back, without what was on disk. */
+  /** A version chosen in History waits for Save even if its bytes match the draft's base. */
+  historyText: string | null;
+  /** What the editor showed before Compare or History replaced the draft. Undo can bring it back after a save. */
   replacedTexts: readonly string[];
   /** The text a template put in, which is not saved by itself while nothing else was typed. */
   templateText: string | null;
@@ -101,12 +103,14 @@ export interface NoteTabSession {
 
 export type NoteTabSessionControl = NoteTabSession & { state: NoteTabState };
 
-/**
- * Whether the edit holds text that may not be in the file. While a save is on its way, or after its answer
- * was lost, the file can hold what was sent, so even the text last known as saved counts.
- */
+export const isHistoryDraft = (edit: NoteEditSession) => edit.historyText === edit.draft.draft;
+
+/** Whether the current text still needs a save, apart from any earlier write in flight. */
+export const hasUnsavedText = (edit: NoteEditSession) => isNoteDraftDirty(edit.draft) || isHistoryDraft(edit);
+
+/** During a save or after a lost answer the file may hold the sent text, so even Undo to the base counts. */
 export function isEditDirty(edit: NoteEditSession | null) {
-  return edit !== null && (isNoteDraftDirty(edit.draft) || edit.autosaving || edit.unanswered.length > 0);
+  return edit !== null && (hasUnsavedText(edit) || edit.autosaving || edit.unanswered.length > 0);
 }
 
 export function createNoteTabSessions() {
@@ -193,6 +197,7 @@ export function newDraftId(): string {
 /** What a save, a reload or a discard settles. */
 export const NOTHING_PENDING = {
   unconfirmed: false,
+  historyText: null,
   templateText: null,
   refused: null,
   retry: null,
@@ -252,7 +257,7 @@ export function startRestoredNoteEdit(record: DraftRecoveryRecord): NoteEditSess
     ),
     restoreChecking: true,
     unconfirmed: true,
-    // Such a copy was kept because the outcome of a save was not known, which is still so.
+    // Equal bytes can mean a lost save answer or a version from History. Check the file in either case.
     unanswered: draft === saved ? [{ text: draft, revision }] : [],
   };
 }
@@ -281,6 +286,11 @@ export function withDraft(session: NoteEditSession, draft: DraftState): NoteEdit
     draft,
     revision: changed ? session.revision + 1 : session.revision,
   };
+}
+
+/** Wait for the GM to save the replacement, and wait again if Undo brings back the displaced draft. */
+export function withReplacement(session: NoteEditSession, previous: string): NoteEditSession {
+  return { ...session, unconfirmed: true, replacedTexts: [...session.replacedTexts, textareaValue(previous)] };
 }
 
 /** `session` with a text from its editor. */

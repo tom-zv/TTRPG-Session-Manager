@@ -144,6 +144,26 @@ test("a save starts the day's backup without waiting for it, and nothing else ru
   expect((await idle()).backups).toHaveLength(1);
 });
 
+test("after recovery refuses a damaged daily backup, the next save can be recovered from a new one", async () => {
+  await save("# First save\n");
+  const { vaultId, backups } = await idle();
+  expect(backups).toMatchObject([{ contents: { reason: "daily" } }]);
+  const backupId = backups[0]!.id;
+  await fs.rm(path.join(location, "vaults", vaultId!, "objects"), { recursive: true });
+  await post("/recovery", { vaultId, backupId }, 422);
+
+  const saved = "# Second save\nThe party’s map 🎲\n";
+  await save(saved);
+  const list = await idle();
+  expect(list.backups).toMatchObject([
+    { contents: { reason: "daily" }, check: { result: "verified" } },
+    { id: backupId, check: { result: "damaged" } },
+  ]);
+  const { folder } = await post<NoteRecoveryDTO>("/recovery", { vaultId, backupId: list.backups[0]!.id }, 201);
+  expect(await fs.readFile(path.join(location, folder, "Index.md"))).toEqual(Buffer.from(saved));
+  expect(await fs.readFile(path.join(location, folder, "Campaign/Session 1.md"))).toEqual(Buffer.from("# Session 1\n"));
+});
+
 // Last: the failure is remembered for the rest of the process.
 test("a daily backup that fails does not fail the save and is told by the list", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});

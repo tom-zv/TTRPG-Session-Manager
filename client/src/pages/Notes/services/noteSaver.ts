@@ -9,8 +9,7 @@ import { NOTE_KEYS } from "../api/query/keys.js";
 import { isNoteChangedError, isUnanswered, putNote } from "../api/query/useNoteQueries.js";
 import { NotesApi, NotesApiError } from "../api/notesApi.js";
 import { writeInTurn } from "./noteWrites.js";
-import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
-import { NOTHING_PENDING, withDraft, type NoteEditSession } from "./noteTabSession.js";
+import { hasUnsavedText, NOTHING_PENDING, withDraft, type NoteEditSession } from "./noteTabSession.js";
 
 /** One edit session. `read` gives its latest state, or null once it is over. */
 export interface EditHandle {
@@ -110,6 +109,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
         ...NOTHING_PENDING,
         // Whatever the GM has not confirmed is still so after an autosave that had started before.
         unconfirmed: reason === "autosave" && current.unconfirmed,
+        historyText: reason === "autosave" ? current.historyText : null,
         unanswered: [],
         // An edit begun while the vault was not known belongs to the one the GM saved it to.
         vaultId: current.vaultId ?? (reason === "save" ? vaultId : null),
@@ -123,8 +123,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
 
     /**
      * Reads the file after a save without an answer. Holds it one of the texts sent, that save had
-     * worked. Holds it the text the draft started from, nothing was written, and nothing has to be when
-     * the draft is back at that text.
+     * worked. If it still holds the base, Undo to that text settles the draft, but History still needs Save.
      */
     const lookUp = async (edit: NoteEditSession): Promise<"ours" | "base" | "foreign"> => {
       const disk = await NotesApi.getNote(path);
@@ -136,7 +135,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
       }
       if (disk.hash !== edit.draft.baseHash) return "foreign";
       const now = handle.read();
-      if (now && !isNoteDraftDirty(now.draft)) confirm(disk, now.revision);
+      if (now && !hasUnsavedText(now)) confirm(disk, now.revision);
       return "base";
     };
 
@@ -153,7 +152,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
           // The GM can have discarded or changed the text while the file was read.
           edit = handle.read();
           if (!edit) return { kind: "skipped" };
-          if (!isNoteDraftDirty(edit.draft)) return { kind: "saved", text: edit.draft.saved };
+          if (!hasUnsavedText(edit)) return { kind: "saved", text: edit.draft.saved };
         }
         if (!maySend(edit, mayStart)) return { kind: "skipped" };
         const sent = { text: edit.draft.draft, revision: edit.revision };
@@ -172,7 +171,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
           // A text whose answer was lost can reach the disk after the file was looked at.
           if (!isNoteChangedError(error) || edit.unanswered.length === 0 || await lookUp(edit) !== "ours") throw error;
           const now = handle.read();
-          if (now && !isNoteDraftDirty(now.draft)) return { kind: "saved", text: now.draft.saved };
+          if (now && !hasUnsavedText(now)) return { kind: "saved", text: now.draft.saved };
         }
       }
       return { kind: "failed", reason: "the file could not be saved" };

@@ -1,4 +1,7 @@
-import type { AiChangesRequestDTO, AiChoiceDTO, AiChangesResultDTO, AiChangeTextsDTO, AiChatsDTO, AiLastChoiceDTO, AiPromptDTO, AiProvidersDTO } from "shared/DTO/ai/chats.js";
+import type {
+  AiApprovalAnswerDTO, AiChangesRequestDTO, AiChoiceDTO, AiChangesResultDTO, AiChangeTextsDTO, AiChatsDTO, AiFavoritesDTO, AiLastChoiceDTO,
+  AiNewChatDTO, AiPromptDTO, AiProvidersDTO, AiRefreshDTO, AiRenameDTO, AiStopDTO,
+} from "shared/DTO/ai/chats.js";
 import type { AiExpandDTO, AiExpandResultDTO, AiLibraryDTO, AiStartersDTO } from "shared/DTO/ai/library.js";
 import type { AiDeviceDTO, AiDevicesDTO, AiLockDTO, AiUnlockRequestDTO } from "shared/DTO/ai/types.js";
 import type { AiAreaId, AiChatSnapshot, AiChatSummary, AiModelRef, AiPicture } from "shared/domain/ai/chat.js";
@@ -40,7 +43,7 @@ export const getAiProviders = (signal?: AbortSignal): Promise<AiProvidersDTO> =>
   requestJson(`${AI_URL}/providers`, "The state of the agents could not be read", { signal });
 
 export const refreshAiProvider = (providerId: string, area: AiAreaId): Promise<AiProvidersDTO> =>
-  requestJson(`${AI_URL}/providers/${providerId}/refresh`, "The agent could not be asked", { method: "POST", body: JSON.stringify({ area }) }, toChatError);
+  requestJson(`${AI_URL}/providers/${providerId}/refresh`, "The agent could not be asked", { method: "POST", body: JSON.stringify({ area } satisfies AiRefreshDTO) }, toChatError);
 
 export const chooseAiModel = (chatId: string, choice: AiChoiceDTO): Promise<void> =>
   requestJson(`${AI_URL}/chats/${chatId}/choice`, "The model could not be chosen", { method: "POST", body: JSON.stringify(choice) }, toChatError);
@@ -49,7 +52,7 @@ export const chooseAiModelForNewChats = (choice: AiLastChoiceDTO): Promise<void>
   requestJson(`${AI_URL}/choice`, "The model could not be chosen", { method: "PUT", body: JSON.stringify(choice) }, toChatError);
 
 export const setAiFavorites = (favorites: AiModelRef[]): Promise<void> =>
-  requestJson(`${AI_URL}/favorites`, "The favourites could not be saved", { method: "PUT", body: JSON.stringify({ favorites }) }, toChatError);
+  requestJson(`${AI_URL}/favorites`, "The favourites could not be saved", { method: "PUT", body: JSON.stringify({ favorites } satisfies AiFavoritesDTO) }, toChatError);
 
 export const getAiChats = async (area: AiAreaId, signal?: AbortSignal): Promise<AiChatSummary[]> =>
   (await requestJson<AiChatsDTO>(`${AI_URL}/chats?area=${area}`, "The chats could not be read", { signal })).chats;
@@ -58,10 +61,10 @@ export const getAiChat = (chatId: string): Promise<AiChatSnapshot> =>
   requestJson(`${AI_URL}/chats/${chatId}`, "The chat could not be read", {}, toChatError);
 
 export const createAiChat = (area: AiAreaId, providerId: string): Promise<AiChatSnapshot> =>
-  requestJson(`${AI_URL}/chats`, "The chat could not be made", { method: "POST", body: JSON.stringify({ area, ...(providerId && { providerId }) }) }, toChatError);
+  requestJson(`${AI_URL}/chats`, "The chat could not be made", { method: "POST", body: JSON.stringify({ area, ...(providerId && { providerId }) } satisfies AiNewChatDTO) }, toChatError);
 
 export const renameAiChat = (chatId: string, title: string): Promise<void> =>
-  requestJson(`${AI_URL}/chats/${chatId}`, "The chat could not be renamed", { method: "PATCH", body: JSON.stringify({ title }) }, toChatError);
+  requestJson(`${AI_URL}/chats/${chatId}`, "The chat could not be renamed", { method: "PATCH", body: JSON.stringify({ title } satisfies AiRenameDTO) }, toChatError);
 
 export const deleteAiChat = (chatId: string): Promise<void> =>
   requestJson(`${AI_URL}/chats/${chatId}`, "The chat could not be deleted", { method: "DELETE" }, toChatError);
@@ -80,10 +83,10 @@ export async function getAiPicture(chatId: string, pictureId: string, signal?: A
 }
 
 export const stopAiAnswer = (chatId: string, answerId: string): Promise<void> =>
-  requestJson(`${AI_URL}/chats/${chatId}/stop`, "The answer could not be stopped", { method: "POST", body: JSON.stringify({ answerId }) }, toChatError);
+  requestJson(`${AI_URL}/chats/${chatId}/stop`, "The answer could not be stopped", { method: "POST", body: JSON.stringify({ answerId } satisfies AiStopDTO) }, toChatError);
 
 export const answerAiApproval = (chatId: string, approvalId: string, choiceId: string): Promise<void> =>
-  requestJson(`${AI_URL}/chats/${chatId}/approvals/${approvalId}`, "Your answer could not be sent", { method: "POST", body: JSON.stringify({ choiceId }) }, toChatError);
+  requestJson(`${AI_URL}/chats/${chatId}/approvals/${approvalId}`, "Your answer could not be sent", { method: "POST", body: JSON.stringify({ choiceId } satisfies AiApprovalAnswerDTO) }, toChatError);
 
 export const getAiChangeTexts = (chatId: string, changeId: number, signal?: AbortSignal): Promise<AiChangeTextsDTO> =>
   requestJson(`${AI_URL}/chats/${chatId}/changes/${changeId}`, "The change could not be read", { signal }, toChatError);

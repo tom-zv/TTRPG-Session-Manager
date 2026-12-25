@@ -28,11 +28,6 @@
   scrollbar-width: none;
 }
 
-.softDisabled[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .commandGroup {
   display: flex;
   flex-shrink: 0;

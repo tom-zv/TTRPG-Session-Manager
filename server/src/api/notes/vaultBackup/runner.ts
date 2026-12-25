@@ -32,10 +32,25 @@ let heldFor: string | null = null;
 let dailyWaiting = false;
 /** The day and configuration known to have a backup, so that later saves of that day look no further. */
 let dailyDone: string | null = null;
+/** Backups share objects, so damage even in an older backup casts doubt on today's checks. */
+let needsRecheck = false;
 let dailyFailure: { failedAt: number; message: string } | null = null;
 
 const localDay = (time: Date): string => time.toDateString();
 const dayKey = (time: Date): string => `${localDay(time)} ${configurationKey()}`;
+
+function foundDamage(): void {
+  needsRecheck = true;
+  dailyDone = null;
+}
+
+function markDayCovered(key: string): void {
+  dailyDone = key;
+  needsRecheck = false;
+  dailyFailure = null;
+}
+
+const countsForDay = ({ contents, check }: NoteBackupDTO) => contents !== null && check?.result !== "damaged";
 
 const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   backup: "A backup is being made",
@@ -130,8 +145,7 @@ const assertBackupId = (id: string): void => {
 async function backUp({ root, base, vaultId, store, configured }: ReadyContext, reason: NoteBackupReason, onProgress: ReportProgress) {
   if (root === null) throw new HttpError(503, VAULT_UNAVAILABLE);
   const id = await takeBackup({ root, base, vaultId, configured }, reason, onProgress);
-  dailyFailure = null;
-  dailyDone = dayKey(new Date(timeOfId(id)));
+  markDayCovered(dayKey(new Date(timeOfId(id))));
   return describeBackup(store, vaultId, id);
 }
 
@@ -146,12 +160,17 @@ export async function getBackups(): Promise<NoteBackupsDTO> {
   await forEachFew([...ids.entries()], async ([index, id]) => {
     backups[index] = await describeBackup(store!, vaultId!, id);
   });
+  const today = localDay(new Date());
+  const covered = dailyFailure && !needsRecheck
+    && backups.some(backup => localDay(new Date(backup.takenAt)) === today && countsForDay(backup));
   return {
     vaultId,
     vaultAvailable: root !== null,
     location: location.state,
     locationProblem: location.state === "unusable" ? location.reason : null,
-    dailyFailure: dailyFailure && { failedAt: new Date(dailyFailure.failedAt).toISOString(), message: dailyFailure.message },
+    dailyFailure: dailyFailure && !covered
+      ? { failedAt: new Date(dailyFailure.failedAt).toISOString(), message: dailyFailure.message }
+      : null,
     storedBytes: store === null || ids.length === 0 ? 0 : await readUsage(store),
     backups,
     running: current,
@@ -181,7 +200,7 @@ export async function verifyBackup(vaultId: string, backupId: string): Promise<N
   const { store } = await openBackupContext(vaultId);
   return runAlone("verify", backupId, async onProgress => {
     const { check } = await checkBackup(store, vaultId, backupId, onProgress);
-    if (check.result === "damaged") dailyDone = null;
+    if (check.result === "damaged") foundDamage();
     return { ...await describeBackup(store, vaultId, backupId), check };
   });
 }
@@ -190,14 +209,16 @@ export async function recoverToNewFolder(vaultId: string, backupId: string): Pro
   assertNotHeld();
   assertBackupId(backupId);
   const { base, store } = await openBackupContext(vaultId);
-  return runAlone("recovery", backupId, onProgress => recoverBackup(base, store, vaultId, backupId, onProgress));
+  return runAlone("recovery", backupId, onProgress => recoverBackup(base, store, vaultId, backupId, onProgress, foundDamage));
 }
 
-async function hasBackupFrom(day: string, store: string, vaultId: string): Promise<boolean> {
+async function hasBackupFrom(day: string, store: string, vaultId: string, onProgress: ReportProgress): Promise<boolean> {
   for (const id of await listBackupIds(store)) {
     if (localDay(new Date(timeOfId(id))) !== day) continue;
-    const { contents, check } = await describeBackup(store, vaultId, id);
-    if (contents !== null && check?.result !== "damaged") return true;
+    if (needsRecheck) {
+      const { check } = await checkBackup(store, vaultId, id, onProgress);
+      if (check.result === "verified") return true;
+    } else if (countsForDay(await describeBackup(store, vaultId, id))) return true;
   }
   return false;
 }
@@ -208,10 +229,6 @@ async function hasBackupFrom(day: string, store: string, vaultId: string): Promi
  */
 export function startDailyBackup(): void {
   if (!isBackupConfigured()) return;
-  const now = new Date();
-  const today = dayKey(now);
-  if (dailyDone === today) return;
-  if (dailyFailure && Date.now() - dailyFailure.failedAt < DAILY_RETRY_MS) return;
   if (heldFor !== null) {
     dailyWaiting = true;
     return;
@@ -220,12 +237,16 @@ export function startDailyBackup(): void {
     dailyWaiting = running.kind !== "daily";
     return;
   }
+  const now = new Date();
+  const today = dayKey(now);
+  if (dailyDone === today) return;
+  if (dailyFailure && Date.now() - dailyFailure.failedAt < DAILY_RETRY_MS) return;
   runAlone("daily", null, async onProgress => {
     const context = await resolveBackupContext();
     if (context.vaultId === null) throw new HttpError(503, VAULT_UNAVAILABLE);
     const ready = await openBackupContext(context.vaultId);
-    if (!(await hasBackupFrom(localDay(now), ready.store, ready.vaultId))) await backUp(ready, "daily", onProgress);
-    dailyDone = today;
+    if (await hasBackupFrom(localDay(now), ready.store, ready.vaultId, onProgress)) markDayCovered(today);
+    else await backUp(ready, "daily", onProgress);
   }).catch((err: unknown) => {
     const message = err instanceof Error ? err.message : "The daily backup failed";
     console.error(`Notes backup: the daily backup failed. ${message}`);

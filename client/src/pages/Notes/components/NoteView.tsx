@@ -43,6 +43,7 @@ import {
   startNoteEdit,
   startRestoredNoteEdit,
   withDraft,
+  withReplacement,
   type ActionEditFailure,
   type NoteEditSession,
   type NoteTabSessionControl,
@@ -679,7 +680,7 @@ export function NoteView({
     updateEdit(current => {
       if (current?.id !== restored.id) return current;
       const sameBase = current.draft.baseHash === restored.draft.baseHash;
-      // Its last save had reached the file before the page went away.
+      // The file already holds this text, whether a save reached it or History chose the same bytes.
       if (sameBase && onDisk?.content === current.draft.draft) {
         return {
           ...withDraft(current, { ...current.draft, saved: onDisk.content, baseHash: onDisk.hash, seen: null }),
@@ -776,7 +777,13 @@ export function NoteView({
       : null;
   const putInDraft = (content: string): boolean => {
     const edit = latestEdit();
-    return edit !== null && edit.busy === null && replaceSource(edit.place, content);
+    if (!edit || edit.busy !== null) return false;
+    return replaceSource(edit.place, content, () => {
+      // Recovery drops a clean draft's copy synchronously, even between two session updates.
+      updateEdit(current => current?.id === edit.id
+        ? { ...withReplacement(current, edit.draft.draft), historyText: content }
+        : current);
+    });
   };
 
   const open = (anchor: PopoverAnchor, at: DialogTarget) => {

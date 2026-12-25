@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { NoteChangesDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import type { NoteChangesDTO, NoteTreeDTO, NoteVersionDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -20,8 +20,11 @@ interface Save { path: string; content: string; base: string; reason: string | n
 type Answer = Response | Promise<Response> | undefined;
 
 /** Files with a hash per version, and what `/changes` tells next. */
-function vault() {
+function vault(older = "Earlier.") {
   let version = 1;
+  const previous: NoteVersionDTO = {
+    id: "version-0", at: "2026-12-20T12:00:00Z", reason: "save", size: older.length, outside: false,
+  };
   const files = new Map([[first, "One."], [second, "Two."]].map(([path, content]) => [path!, { content: content!, hash: "hash-1" }]));
   const state = {
     files,
@@ -44,6 +47,10 @@ function vault() {
     },
   };
   server.use(
+    http.get("/api/notes/versions", () => json({ problem: null, versions: [previous] })),
+    http.get("/api/notes/versions/:id", ({ params }) => params.id === previous.id
+      ? json({ id: previous.id, content: older })
+      : apiError(404, "This note has no such version")),
     http.get("/api/notes/tree", () => json({
       configured: true, vaultId: "fixture-vault", notes: [...files.keys()].map(path => ({ path })), assets: [], truncated: false,
     } satisfies NoteTreeDTO)),
@@ -411,6 +418,269 @@ describe("Autosave", () => {
     await pass(FAR_FUTURE);
     expect(state.files.get(first)?.content).toBe("Both.");
     expect(screen.getByText("Autosave paused")).toBeInTheDocument();
+  });
+});
+
+describe("History with autosave on", () => {
+  const restoreVersion = async () => {
+    await press("History");
+    await waitFor(() => expect(button("Restore this version")).toBeEnabled());
+    await press("Restore this version");
+  };
+  const replaceDraft = async (draft = "My draft.") => {
+    await openEditor();
+    setNoteText(field(), draft);
+    await restoreVersion();
+    await press("Replace");
+  };
+  const closeHistory = () => act(async () => {
+    fireEvent.click(within(screen.getByRole("dialog", { name: "History" })).getByText("Close"));
+  });
+  const shortcut = (key: string) => act(async () => { fireEvent.keyDown(field(), { key, ctrlKey: true }); });
+
+  test("A version restored over unsaved text stays in the browser through a tab switch and asks before leaving", async () => {
+    const state = vault();
+    await replaceDraft();
+    expect(noteText(field())).toBe("Earlier.");
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([]);
+    await isPaused();
+    expect(screen.getByText(/this text waits for your first save/)).toBeInTheDocument();
+    expect(storedDrafts()).toEqual(["Earlier."]);
+
+    await openInNewTab(second);
+    await pass(FAR_FUTURE);
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /First/ })); });
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([]);
+    // Following an already open note would only select its tab.
+    await press("Close Second");
+    await followLink(second);
+    expect(await screen.findByRole("dialog", { name: "Leave unsaved note?" })).toBeVisible();
+    expect(state.saves).toEqual([]);
+  });
+
+  test("Undo and Redo wait for Save, including Undo back to the displaced draft after saving the version", async () => {
+    const state = vault();
+    state.files.set(first, { content: "One.\r\n", hash: "hash-1" });
+    await replaceDraft("My\ndraft.");
+    await shortcut("z");
+    expect(noteText(field())).toBe("My\ndraft.");
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([]);
+    await shortcut("y");
+    expect(noteText(field())).toBe("Earlier.");
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([]);
+    await saveByHand();
+    await isSaved();
+    expect(state.saves).toEqual([{ path: first, content: "Earlier.", base: "hash-1", reason: "save" }]);
+
+    await shortcut("z");
+    expect(noteText(field())).toBe("My\ndraft.");
+    await pass(FAR_FUTURE);
+    await isPaused();
+    expect(state.saves).toHaveLength(1);
+    expect(state.files.get(first)?.content).toBe("Earlier.");
+    await saveByHand();
+    await isSaved();
+    expect(state.files.get(first)?.content).toBe("My\r\ndraft.");
+    setNoteText(field(), "Next edit.");
+    await pass(2100);
+    await isSaved();
+    expect(state.saves.slice(1)).toMatchObject([
+      { content: "My\r\ndraft.", base: "hash-2", reason: "save" },
+      { content: "Next edit.", base: "hash-3", reason: "autosave" },
+    ]);
+  });
+
+  test.each(["before", "after"])("Restoring the last saved text keeps Undo and the original hash when the file changes %s Replace", async when => {
+    const state = vault("One.");
+    await openEditor();
+    setNoteText(field(), "My draft.");
+    const changeOnDisk = async () => {
+      const reads = state.reads.length;
+      state.edit(first, "External.");
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      await waitFor(() => expect(state.reads.length).toBeGreaterThan(reads));
+      await pass(500);
+    };
+    if (when === "before") await changeOnDisk();
+    await restoreVersion();
+    await press("Replace");
+    if (when === "after") await changeOnDisk();
+    await pass(FAR_FUTURE);
+    expect(noteText(field())).toBe("One.");
+    expect(storedDrafts()).toEqual(["One."]);
+    await shortcut("z");
+    expect(noteText(field())).toBe("My draft.");
+    await shortcut("y");
+    expect(noteText(field())).toBe("One.");
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([]);
+    await saveByHand();
+    await screen.findByText(/Your changes were not saved/);
+    expect(state.saves).toEqual([{ path: first, content: "One.", base: "hash-1", reason: "save" }]);
+    expect(state.files.get(first)?.content).toBe("External.");
+    expect(noteText(field())).toBe("One.");
+    expect(storedDrafts()).toEqual(["One."]);
+  });
+
+  test("Restoring the last saved text asks before leaving until the GM saves it", async () => {
+    const state = vault("One.");
+    await replaceDraft();
+    await pass(FAR_FUTURE);
+    expect(storedDrafts()).toEqual(["One."]);
+    await shortcut("z");
+    expect(noteText(field())).toBe("My draft.");
+    await shortcut("y");
+    expect(noteText(field())).toBe("One.");
+    await isPaused();
+    await followLink(second);
+    await screen.findByRole("dialog", { name: "Leave unsaved note?" });
+    await press("Cancel");
+    expect(state.saves).toEqual([]);
+    await saveByHand();
+    await isSaved();
+    expect(state.saves).toEqual([{ path: first, content: "One.", base: "hash-1", reason: "save" }]);
+    expect(storedDrafts()).toEqual([]);
+    expect(button("Discard")).toBeDisabled();
+  });
+
+  test("The last saved text restored from History is recoverable after a page reload even when the file moved on", async () => {
+    const state = vault("One.");
+    const view = await openEditor();
+    setNoteText(field(), "My draft.");
+    await pass(500);
+    expect(storedDrafts()).toEqual(["My draft."]);
+    await restoreVersion();
+    await press("Replace");
+    // Keep a recovery copy even between accepting the version and the next checkpoint.
+    expect(storedDrafts()).toHaveLength(1);
+    await pass(500);
+    expect(storedDrafts()).toEqual(["One."]);
+    view.unmount();
+    state.write(first, "External.");
+    await openNotes();
+    await press("Restore");
+    await screen.findByText(/changed on disk after this draft was started/);
+    await pass(FAR_FUTURE);
+    expect(noteText(field())).toBe("One.");
+    expect(storedDrafts()).toEqual(["One."]);
+    expect(state.saves).toEqual([]);
+    expect(button("Discard")).toBeEnabled();
+  });
+
+  test("Finding the base after a lost answer still sends the version the GM chose to save", async () => {
+    const state = vault("One.");
+    loseAnswer(state, false);
+    await openEditor();
+    setNoteText(field(), "My draft.");
+    await pass(2100);
+    await isPaused();
+    await restoreVersion();
+    await press("Replace");
+    await saveByHand();
+    await isSaved();
+    expect(state.saves).toMatchObject([
+      { content: "My draft.", reason: "autosave" },
+      { content: "One.", base: "hash-1", reason: "save" },
+    ]);
+    expect(storedDrafts()).toEqual([]);
+  });
+
+  test("Save refuses to overwrite a file changed after Replace and keeps the restored draft", async () => {
+    const state = vault();
+    await replaceDraft();
+    state.write(first, "Changed outside.");
+    await saveByHand();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed on disk/);
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([{ path: first, content: "Earlier.", base: "hash-1", reason: "save" }]);
+    expect(state.files.get(first)?.content).toBe("Changed outside.");
+    expect(noteText(field())).toBe("Earlier.");
+    expect(storedDrafts()).toEqual(["Earlier."]);
+  });
+
+  test.each(["My draft.", "Earlier."])("An autosave of %s already under way cannot confirm the restored version", async sent => {
+    const state = vault();
+    const answer = slowSave(state);
+    await openEditor();
+    setNoteText(field(), sent);
+    await pass(2100);
+    await waitFor(() => expect(state.saves).toHaveLength(1));
+    if (sent === "Earlier.") setNoteText(field(), "My draft.");
+    await restoreVersion();
+    await press("Replace");
+    await answer();
+    await isPaused();
+    await pass(FAR_FUTURE);
+    expect(state.saves).toMatchObject([{ content: sent, reason: "autosave" }]);
+    expect(state.files.get(first)?.content).toBe(sent);
+    expect(noteText(field())).toBe("Earlier.");
+    expect(screen.getByText(/this text waits for your first save/)).toBeInTheDocument();
+    expect(storedDrafts()).toEqual(["Earlier."]);
+  });
+
+  test.each(["A\r\nB", "\uFEFFA\nB"])("A replacement with identical shown text keeps its exact bytes in recovery only (%j)", async older => {
+    const state = vault(older);
+    await replaceDraft("A\nB");
+    await pass(FAR_FUTURE);
+    expect(noteText(field())).toBe("A\nB");
+    expect(storedDrafts()).toEqual([older]);
+    expect(state.saves).toEqual([]);
+    await isPaused();
+  });
+
+  test("Cancel leaves the original draft free to autosave after History closes", async () => {
+    const state = vault();
+    await openEditor();
+    setNoteText(field(), "My draft.");
+    await restoreVersion();
+    await press("Cancel");
+    expect(state.saves).toEqual([]);
+    expect(noteText(field())).toBe("My draft.");
+    await closeHistory();
+    await pass(2100);
+    await isSaved();
+    expect(state.saves).toMatchObject([{ content: "My draft.", reason: "autosave" }]);
+  });
+
+  test.each(["saving", "composing"])("Replace leaves the draft alone if the editor is %s", async mode => {
+    const state = vault();
+    await openEditor();
+    const text = field();
+    setNoteText(text, "My draft.");
+    await restoreVersion();
+    // The modal normally keeps keys and composition out of the editor. Exercise its last guard directly.
+    const answer = mode === "saving" ? slowSave(state) : null;
+    if (answer) {
+      await saveByHand();
+      await screen.findByText("Saving…");
+    } else {
+      fireEvent.compositionStart(text);
+    }
+    await press("Replace");
+    expect(screen.getByRole("alert")).toHaveTextContent(/editor is not ready/);
+    expect(noteText(text)).toBe("My draft.");
+    expect(screen.queryByText(/waits for your first save/)).toBeNull();
+    expect(state.files.get(first)?.content).toBe("One.");
+    if (answer) await answer();
+    else fireEvent.compositionEnd(text);
+    await closeHistory();
+    await pass(FAR_FUTURE);
+    await isSaved();
+    expect(state.saves).toMatchObject([{ content: "My draft.", reason: answer ? "save" : "autosave" }]);
+  });
+
+  test("A clean editor restores directly, with no second write", async () => {
+    const state = vault();
+    await openEditor();
+    await restoreVersion();
+    await waitFor(() => expect(noteText(field())).toBe("Earlier."));
+    await pass(FAR_FUTURE);
+    expect(state.saves).toEqual([{ path: first, content: "Earlier.", base: "hash-1", reason: "restore" }]);
+    expect(storedDrafts()).toEqual([]);
   });
 });
 
