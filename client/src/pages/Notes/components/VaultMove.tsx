@@ -441,7 +441,8 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
   const stateKey = operation && `${operation.id} ${operation.state} ${operation.finishedAt ?? ""} ${operation.problems.length}`;
   useEffect(() => {
     if (!operation || stateKey === last.current) return;
-    const isFirst = last.current === null;
+    // One started here is news even when it is the first the page hears of: its answer can be lost.
+    const isFirst = last.current === null && started?.id !== operation.id;
     last.current = stateKey;
     if (operation.state === "running" || isFirst) return;
     onEnded(operation, started?.id === operation.id ? started.affected : []);

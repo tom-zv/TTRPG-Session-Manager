@@ -3,7 +3,8 @@
  * renamed note takes its versions along. A history that fails never fails the save.
  *
  * Moves are taken from the records of the changes to the vault (`../operations/journal.ts`), so that one
- * whose line could not be written is made up for later. `openHistory` and `readHistory` belong in the
+ * whose line could not be written is made up for later. While a change waits for the GM's decision, notes
+ * are saved on; those versions name it, because its line comes behind them. `openHistory` and `readHistory` belong in the
  * vault's queue, where no move is half done.
  */
 import { isUtf8 } from "node:buffer";
@@ -22,8 +23,9 @@ import {
   listVersions,
   readVersion,
   recordMoves,
-  recordedOperations,
+  knownOperations,
   versionPlaceFromContext,
+  type KnownOperations,
   type MoveRecord,
   type PathMove,
   type VersionPlace,
@@ -46,6 +48,8 @@ const keyOf = (vaultId: string, notePath: string) => `${vaultId}/${notePath}`;
 interface Moves {
   /** Finished moves whose lines could not be written, oldest first. */
   unrecorded: MoveRecord[];
+  /** The change that waits for a decision, or whose server stopped. There is one at most. */
+  unsettled: MoveJournal | null;
   /** Another value once a change to the vault's structure started or ended. */
   structure: string;
 }
@@ -65,15 +69,33 @@ async function hasExactly(root: string, rel: string): Promise<boolean> {
   return true;
 }
 
-/** The notes a finished change moved. After **Keep as it is** the disk says which of them went. */
-async function notesMovedBy({ state, moves }: MoveJournal, root: string): Promise<PathMove[]> {
+/** Whether the note has left its old name. One found at both was moved if it had been when the trouble was recorded. */
+async function hasMoved({ seen }: MoveJournal, { from, to }: PathMove, root: string): Promise<boolean> {
+  if (!(await hasExactly(root, to))) return false;
+  return !(await hasExactly(root, from))
+    || seen.some(file => file.from === from && file.to === to && file.sha256AtFrom === null && file.sha256AtTo !== null);
+}
+
+/**
+ * The notes a finished change moved. After **Keep as it is** the disk says which of them went. `returned`
+ * are those that have their old name again, by **Put back** or by hand, and versions kept under the new
+ * one, which would be found under neither without it. They are in `moves` too.
+ */
+async function notesMovedBy(journal: MoveJournal, root: string, keptAfter: ReadonlySet<string> | undefined) {
   const moved: PathMove[] = [];
-  for (const { from, to } of moves) {
+  const returned: PathMove[] = [];
+  for (const { from, to } of journal.moves) {
     if (validateNotePath(from) !== null || validateNotePath(to) !== null) continue;
-    if (state === "accepted" && (!(await hasExactly(root, to)) || await hasExactly(root, from))) continue;
-    moved.push({ from, to });
+    const move = { from, to };
+    if (journal.state === "verified" || journal.state === "accepted" && await hasMoved(journal, move, root)) {
+      moved.push(move);
+    } else if ((keptAfter?.has(to) || keptAfter?.has(from))
+      && (journal.state !== "accepted" || await hasExactly(root, from) && !(await hasExactly(root, to)))) {
+      moved.push(move);
+      returned.push(move);
+    }
   }
-  return moved;
+  return { moved, returned };
 }
 
 async function operationIds(store: string): Promise<string[]> {
@@ -102,12 +124,13 @@ async function readable(store: string, vaultId: string, id: string) {
  * day, so a move from such a day is not recorded again: at that place in the log it would be wrong.
  */
 async function bringMovesUpToDate({ store, vaultId, root }: BackupContext, place: VersionPlace): Promise<Moves> {
-  if (store === null || vaultId === null || root === null) return { unrecorded: [], structure: "" };
+  if (store === null || vaultId === null || root === null) return { unrecorded: [], unsettled: null, structure: "" };
   const known = done.get(store) ?? new Set<string>();
   done.set(store, known);
   const ids = await operationIds(store);
   const unrecorded: MoveRecord[] = [];
-  let recorded: ReadonlySet<string> | null = null;
+  let unsettled: MoveJournal | null = null;
+  let inLog: KnownOperations | null = null;
   let isLogReadable = true;
   let lastState = "done";
   for (const id of ids) {
@@ -115,36 +138,41 @@ async function bringMovesUpToDate({ store, vaultId, root }: BackupContext, place
     const journal = await readable(store, vaultId, id);
     if (journal !== null && !FINAL_STATES.includes(journal.state)) {
       if (id === ids.at(-1)) lastState = journal.state;
+      if (journal.kind === "move") unsettled = journal;
       continue;
     }
-    if (journal?.kind === "move" && (journal.state === "verified" || journal.state === "accepted")) {
+    if (journal?.kind === "move") {
+      const isDone = journal.state === "verified" || journal.state === "accepted";
       // Without the log every move counts as not recorded: naming one twice does no harm, leaving one out hides versions.
-      recorded ??= await recordedOperations(place).catch((err: unknown) => {
+      inLog ??= await knownOperations(place).catch((err: unknown) => {
         console.error("Notes: the moves recorded so far could not be read.", err);
         isLogReadable = false;
-        return new Set<string>();
+        return { recorded: new Set<string>(), keptAfter: new Map<string, Set<string>>() };
       });
+      // Whether a move that was undone has versions to take back is not known then. It is looked at again.
+      if (!isDone && !isLogReadable) continue;
       const now = new Date();
       const finished = utcDayOf(new Date(journal.finishedAt ?? journal.startedAt));
       const isExpired = parseLogDayEndMs(`${finished}.jsonl`)! <= now.getTime() - RETENTION_DAYS * DAY_MS;
-      if (!isExpired && !recorded.has(id)) {
-        const moves = await notesMovedBy(journal, root);
+      const isOver = isExpired || inLog.recorded.has(id);
+      const { moved: moves, returned } = isOver ? { moved: [], returned: [] } : await notesMovedBy(journal, root, inLog.keptAfter.get(id));
+      if (!isOver && (isDone || moves.length > 0)) {
         try {
           // One that cannot be written holds back those after it, because their order counts.
           if (!isLogReadable) throw new Error("It is not known which moves are recorded");
           if (unrecorded.length > 0) throw new Error("An earlier move could not be recorded");
-          const result = await recordMoves(place, moves, now, id);
+          const result = await recordMoves(place, moves, now, id, returned);
           if (result.status === "unavailable") throw new Error(result.reason);
         } catch (err) {
           console.error("Notes: a move could not be recorded in the notes' history yet.", err);
-          unrecorded.push({ at: now.toISOString(), moves, operationId: id });
+          unrecorded.push({ at: now.toISOString(), moves, operationId: id, returned });
           continue;
         }
       }
     }
     known.add(id);
   }
-  return { unrecorded, structure: `${ids.at(-1) ?? ""}:${lastState}` };
+  return { unrecorded, unsettled, structure: `${ids.at(-1) ?? ""}:${lastState}` };
 }
 
 /** The error as the GM reads it: no server path in it. */
@@ -175,7 +203,15 @@ export async function openHistory(): Promise<OpenHistory> {
     console.error("Notes: the moves could not be read for the notes' history.", err);
     return null;
   });
-  const { vaultId } = context;
+  const { vaultId, root } = context;
+
+  /** How far a change that is not settled had come with the note at `notePath`. One it does not move counts as done. */
+  const unsettledFor = async (notePath: string) => {
+    const journal = moves?.unsettled;
+    if (!journal || root === null) return undefined;
+    const move = journal.moves.find(({ to }) => to === notePath) ?? journal.moves.find(({ from }) => from === notePath);
+    return { operationId: journal.id, isDone: move === undefined || await hasMoved(journal, move, root) };
+  };
 
   return {
     keep: async (notePath, replaced, reason) => {
@@ -190,6 +226,7 @@ export async function openHistory(): Promise<OpenHistory> {
           replacedAppText: isOurs && known!.isAutosave,
           outside: known !== null && !isOurs,
           unrecorded: moves?.unrecorded,
+          unsettled: await unsettledFor(notePath),
         });
         return kept.status === "unavailable" ? `The replaced text was not kept in the history. ${kept.reason}` : null;
       } catch (err) {

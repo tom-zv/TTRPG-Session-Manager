@@ -34,6 +34,7 @@ import {
   newVersionId,
   parseLogDayEndMs,
   parseLogLine,
+  stepsOf,
   utcDayOf,
   validateRelativePath,
   type LogEntry,
@@ -75,6 +76,8 @@ export interface KeepVersionInput {
   outside?: boolean;
   /** Finished moves whose lines could not be written yet, oldest first. */
   unrecorded?: readonly MoveRecord[];
+  /** A move of the vault that is not settled, and whether it had reached this note. */
+  unsettled?: { operationId: string; isDone: boolean };
   now?: Date;
 }
 
@@ -275,11 +278,24 @@ async function newestVersion(versionsDir: string, input: KeepVersionInput): Prom
   }
 }
 
-/** The changes to the vault whose moves have a line already. */
-export async function recordedOperations(place: VersionPlace): Promise<Set<string>> {
+export interface KnownOperations {
+  /** The changes to the vault whose moves have a line already. */
+  recorded: Set<string>;
+  /** Per change, the paths of the versions kept after it without a line of it. */
+  keptAfter: Map<string, Set<string>>;
+}
+
+export async function knownOperations(place: VersionPlace): Promise<KnownOperations> {
   const resolved = await resolveVersionsDir(place);
-  const entries = resolved.ok ? await readLog(resolved.versionsDir) : [];
-  return new Set(entries.flatMap(entry => isMoveRecord(entry) && entry.operationId !== undefined ? [entry.operationId] : []));
+  const known: KnownOperations = { recorded: new Set(), keptAfter: new Map() };
+  for (const entry of resolved.ok ? await readLog(resolved.versionsDir) : []) {
+    if (isMoveRecord(entry)) {
+      if (entry.operationId !== undefined) known.recorded.add(entry.operationId);
+      continue;
+    }
+    for (const id of entry.movesPending ?? []) known.keptAfter.set(id, (known.keptAfter.get(id) ?? new Set()).add(entry.path));
+  }
+  return known;
 }
 
 async function appendLogLine(logDir: string, filename: string, record: LogEntry): Promise<void> {
@@ -382,6 +398,8 @@ export async function keepVersion(
   const versionsDir = await prepareStoreFolders(resolved.base, resolved.vaultId, hash);
   await storeVerifiedObject(versionsDir, hash, input.bytes, now, input.now !== undefined);
 
+  const { unsettled } = input;
+  const movesPending = [...(input.unrecorded ?? []).flatMap(stepsOf), ...unsettled?.isDone ? [unsettled.operationId] : []];
   const version: NoteVersion = {
     id: newVersionId(now),
     at: now.toISOString(),
@@ -390,7 +408,8 @@ export async function keepVersion(
     hash,
     size,
     ...input.outside && { outside: true },
-    ...input.unrecorded?.length && { movesPending: input.unrecorded.map(move => move.operationId!) },
+    ...movesPending.length > 0 && { movesPending },
+    ...unsettled && !unsettled.isDone && { movesAhead: [unsettled.operationId] },
   };
   await appendLogLine(path.join(versionsDir, LOG_FOLDER), `${utcDayOf(now)}.jsonl`, version);
   return { status: "kept", version };
@@ -401,6 +420,7 @@ export async function recordMoves(
   moves: readonly PathMove[],
   now = new Date(),
   operationId?: string,
+  returned: readonly PathMove[] = [],
 ): Promise<RecordMovesResult> {
   const cleaned: PathMove[] = [];
   for (const move of moves) {
@@ -421,6 +441,7 @@ export async function recordMoves(
     at,
     moves: cleaned,
     ...operationId !== undefined && { operationId },
+    ...returned.length > 0 && { returned: [...returned] },
   });
   return { status: "recorded", at, count: cleaned.length };
 }

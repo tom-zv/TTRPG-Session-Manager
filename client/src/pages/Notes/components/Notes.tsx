@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLock } from "react-icons/fi";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import { Group, Panel, Separator, type LayoutChangedMeta } from "react-resizable-panels";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -9,6 +9,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { useStableCallback } from "src/hooks/useStableCallback.js";
 import type { NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
@@ -28,7 +29,11 @@ import { useVaultChanges } from "../hooks/useVaultChanges.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { currentPathOf, isGoneAfter } from "../services/movedPaths.js";
 import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
-import { findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
+import { loadWorkspace, MAX_SAVED_RECENT, restoreWorkspace, saveWorkspace, takeOverOldRecents, toRecord } from "../services/savedWorkspace.js";
+import {
+  createInitialWorkspace, findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION,
+  type NotePane as Pane,
+} from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree, type VaultView } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
@@ -39,28 +44,11 @@ import { VaultMove, type VaultRequest } from "./VaultMove.js";
 import { VaultTrash } from "./VaultTrash.js";
 import styles from "./Notes.module.css";
 
-const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
 const READER_COLUMNS_KEY = "ttrpg:notes:readerColumns";
-const MAX_RECENT = 6;
+/** How long the layout and the places read rest before they are kept. */
+const KEEP_AFTER_MS = 500;
 
-function readRecentPaths(): string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeRecentPaths(paths: string[]): void {
-  try {
-    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(paths));
-  } catch {
-    // Ignore storage quota or private browsing failures.
-  }
-}
+type Widths = Readonly<Record<string, number>>;
 
 interface SplitNotePanesProps {
   /** Whether the Notes page is showing. A hidden page's resize handles would still catch presses made elsewhere. */
@@ -69,9 +57,39 @@ interface SplitNotePanesProps {
   activePaneId: string;
   activatePane: (paneId: string) => void;
   renderPane: (pane: Pane, index: number) => ReactNode;
+  /** The last known percentages by pane id, which wide panes start from. */
+  widths: { readonly current: Widths };
+  onWidths: (widths: Widths, meta: LayoutChangedMeta) => void;
 }
 
-function SplitNotePanes({ isActive, panes, activePaneId, activatePane, renderPane }: SplitNotePanesProps) {
+type WideNotePanesProps = Pick<SplitNotePanesProps, "isActive" | "panes" | "renderPane" | "widths" | "onWidths">;
+
+function WideNotePanes({ isActive, panes, renderPane, widths, onWidths }: WideNotePanesProps) {
+  const [initial] = useState(() => widths.current);
+  // The group shares the space out by itself once other panes are there.
+  const fits = Object.keys(initial).length === panes.length && panes.every(pane => pane.id in initial);
+  return (
+    <Group
+      orientation="horizontal"
+      className={styles.paneGroup}
+      disabled={!isActive}
+      defaultLayout={fits ? initial : undefined}
+      onLayoutChanged={onWidths}
+    >
+      {panes.map((pane, index) => (
+        <Fragment key={pane.id}>
+          {index > 0 && <Separator aria-label={`Resize panes ${index} and ${index + 1}`} className={styles.resizeHandle} />}
+          <Panel id={pane.id} minSize="22%">
+            {renderPane(pane, index)}
+          </Panel>
+        </Fragment>
+      ))}
+    </Group>
+  );
+}
+
+function SplitNotePanes({ activePaneId, activatePane, ...wide }: SplitNotePanesProps) {
+  const { panes, renderPane } = wide;
   const isNarrow = useMediaQuery(NARROW_PANES_QUERY);
   if (isNarrow) {
     const activeIndex = panes.findIndex(pane => pane.id === activePaneId);
@@ -95,18 +113,7 @@ function SplitNotePanes({ isActive, panes, activePaneId, activatePane, renderPan
       </>
     );
   }
-  return (
-    <Group orientation="horizontal" className={styles.paneGroup} disabled={!isActive}>
-      {panes.map((pane, index) => (
-        <Fragment key={pane.id}>
-          {index > 0 && <Separator aria-label={`Resize panes ${index} and ${index + 1}`} className={styles.resizeHandle} />}
-          <Panel id={pane.id} minSize="22%">
-            {renderPane(pane, index)}
-          </Panel>
-        </Fragment>
-      ))}
-    </Group>
-  );
+  return <WideNotePanes {...wide} />;
 }
 
 const draftTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -300,10 +307,14 @@ export const Notes: FC = () => {
       return false;
     }
   });
-  const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
   /** The open draft the GM is asked to make way for a recovered one. */
   const [replacing, setReplacing] = useState<{ record: DraftRecoveryRecord; paneId: string; tabId: string; keepsCopy: boolean } | null>(null);
-  const positionOf = (tabId: string) => tabSessions.get(tabId)?.reader.position() ?? TOP_POSITION;
+  const positionOf = (tabId: string) => {
+    const position = tabSessions.get(tabId)?.reader.position();
+    // The very object a session starts with: its reader has not been anywhere yet.
+    return position === TOP_POSITION ? undefined : position;
+  };
   const settleDrafts = useRef<(tabIds: Iterable<string>) => Promise<boolean> | null>(() => null);
   const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave, positionOf, tabIds => settleDrafts.current(tabIds));
   const { navigateNoteHistory } = workspace;
@@ -318,13 +329,6 @@ export const Notes: FC = () => {
   useLayoutEffect(() => sessionStore.commitSessions(tabSessions), [sessionStore, tabSessions]);
   const pane = getActivePane(workspace.state);
   const selectedPath = workspace.activePath;
-  const [trackedPath, setTrackedPath] = useState<string | null>(null);
-  if (selectedPath !== trackedPath) {
-    setTrackedPath(selectedPath);
-    if (selectedPath) {
-      setRecentPaths(current => [selectedPath, ...current.filter(path => path !== selectedPath)].slice(0, MAX_RECENT));
-    }
-  }
   const tree = useNoteTree({ enabled });
   // Records belong to one account and vault; without a readable vault id they stay untouched.
   const vaultId = tree.isError ? null : tree.data?.vaultId ?? null;
@@ -335,6 +339,26 @@ export const Notes: FC = () => {
   const recoveryScope = useMemo<DraftRecoveryScope | null>(
     () => (isGm && accountId !== null && vaultId ? { accountId, vaultId } : null),
     [accountId, isGm, vaultId],
+  );
+  /** The account and vault the state on the screen was made for. */
+  const [owner, setOwner] = useState<DraftRecoveryScope | null>(null);
+  const isOwn = owner !== null && owner.accountId === recoveryScope?.accountId && owner.vaultId === recoveryScope.vaultId;
+  /** The page still has to change to this account and vault. */
+  const isElsewhere = recoveryScope !== null && !isOwn;
+  const [trackedPath, setTrackedPath] = useState<string | null>(null);
+  if (selectedPath !== trackedPath && !isElsewhere) {
+    setTrackedPath(selectedPath);
+    if (selectedPath) {
+      setRecentPaths(current => [selectedPath, ...current.filter(path => path !== selectedPath)].slice(0, MAX_SAVED_RECENT));
+    }
+  }
+  const subscribeToSessions = useCallback((listener: () => void) => {
+    const ends = [...tabSessions.values()].map(session => session.subscribe(listener));
+    return () => ends.forEach(end => end());
+  }, [tabSessions]);
+  const isEditing = useSyncExternalStore(
+    subscribeToSessions,
+    () => [...tabSessions.values()].some(session => session.getSnapshot().edit !== null),
   );
   const recovery = useDraftRecovery(recoveryController, { scope: recoveryScope, tabSessions });
   const saving = useAutosave({
@@ -412,7 +436,7 @@ export const Notes: FC = () => {
     if (view !== "backups") void operations.refetch();
     setVaultView(view);
   };
-  const { closePaths, renamePaths } = workspace;
+  const { closePaths, hasChanged, markKept, renamePaths, state, takeState } = workspace;
   // Open tabs, the address and recents follow notes that were moved: here, in another window, or
   // while this page was reloading. The tree says which paths exist, so an old answer changes nothing.
   const rename = useMemo(
@@ -424,12 +448,95 @@ export const Notes: FC = () => {
     () => (lastChange && lastChange.kind !== "move" && vaultNotePaths ? isGoneAfter(lastChange, vaultNotePaths) : null),
     [lastChange, vaultNotePaths],
   );
+  const widths = useRef<Widths>({});
+  // Both read since the page was opened. The operation says where a note went that the list does not have.
+  const canRestore = tree.isFetchedAfterMount && operations.isFetchedAfterMount
+    && (operations.data?.vaultId === vaultId || !operations.isFetching);
+  /** Another vault answered for a while, whose notes may have been opened beside the draft that kept the page. */
+  const wasElsewhere = useRef(false);
+  /** The one place that brings back what was kept, once for each account and vault. */
+  const settleWorkspace = useStableCallback(() => {
+    if (!enabled || !recoveryScope) return;
+    if (isOwn) {
+      if (wasElsewhere.current && vaultNotePaths) closePaths(path => !vaultNotePaths.has(path), sessionStore.getDirtyTabIds(), false);
+      wasElsewhere.current = false;
+      return;
+    }
+    const isSwitch = owner !== null;
+    wasElsewhere.current = isSwitch;
+    // An open edit belongs to the vault it was started in: the page stays with it until it is closed.
+    if (!canRestore || (isSwitch && isEditing)) return;
+    wasElsewhere.current = false;
+    const { path, fragment } = workspace.address;
+    const linked = path === null ? null : rename?.(path) ?? path;
+    // The address of the state that goes away is no link into this vault, unless it has that note too.
+    const address = isSwitch && !notePaths.includes(linked ?? "") ? { path: null } : { path: linked, fragment };
+    takeOverOldRecents(recoveryScope);
+    const kept = restoreWorkspace(loadWorkspace(recoveryScope) ?? { version: 1, panes: [], activePane: 0, recent: [] }, {
+      notePaths: new Set(notePaths),
+      // Where a note went is not known without the last operation, nor until that has ended well.
+      isComplete: vaultNotePaths !== null && operations.isSuccess
+        && lastChange?.state !== "running" && lastChange?.state !== "needs-recovery",
+      address,
+      rename,
+      nextId: state.nextId,
+    });
+    setOwner(recoveryScope);
+    setTrackedPath(null);
+    setRecentPaths(current => [...new Set([...(isSwitch ? [] : current), ...kept.recent])].slice(0, MAX_SAVED_RECENT));
+    if (isSwitch || (!isEditing && workspace.isUntouched())) {
+      widths.current = kept.widths ?? {};
+      takeState(kept.state ?? (isSwitch ? createInitialWorkspace(address.path, address.fragment, state.nextId) : state));
+    }
+  });
+  // Before it is painted, so that nothing of another account or vault is seen.
+  useLayoutEffect(settleWorkspace, [canRestore, enabled, isEditing, isOwn, recoveryScope, settleWorkspace, vaultNotePaths]);
+
+  const keepTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keepWorkspace = useStableCallback(() => {
+    clearTimeout(keepTimer.current);
+    keepTimer.current = undefined;
+    if (!owner || !isOwn) return;
+    if (saveWorkspace(owner, toRecord(state, { widths: widths.current, recent: recentPaths, positionOf }))) markKept(state);
+  });
+  const keepSoon = useCallback(() => {
+    clearTimeout(keepTimer.current);
+    keepTimer.current = setTimeout(keepWorkspace, KEEP_AFTER_MS);
+  }, [keepWorkspace]);
+  // What waits is dropped with the account and vault it was for.
+  useLayoutEffect(() => {
+    const keepNow = () => { if (keepTimer.current !== undefined) keepWorkspace(); };
+    window.addEventListener("pagehide", keepNow);
+    return () => {
+      window.removeEventListener("pagehide", keepNow);
+      clearTimeout(keepTimer.current);
+      keepTimer.current = undefined;
+    };
+  }, [isOwn, keepWorkspace, owner]);
+  // A window in which the GM changed nothing keeps nothing: another one may hold the layout to come back to.
+  useEffect(() => {
+    if (isOwn && hasChanged()) keepSoon();
+  }, [hasChanged, isOwn, keepSoon, state]);
+  // Reading on is a change, a note that scrolls by itself while it loads is not.
+  const isHandsOn = useRef(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const handsOn = () => { isHandsOn.current = true; };
+    const kinds = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const kind of kinds) window.addEventListener(kind, handsOn, { capture: true, passive: true });
+    return () => { for (const kind of kinds) window.removeEventListener(kind, handsOn, { capture: true }); };
+  }, [enabled]);
+
+  /** The operations started in this window. What follows them is the GM's own change. */
+  const ownOperations = useRef(new Set<string>());
   useEffect(() => {
     if (!isGone) return;
-    closePaths(isGone, sessionStore.getDirtyTabIds());
+    const byGm = ownOperations.current.has(lastChange!.id);
+    closePaths(isGone, sessionStore.getDirtyTabIds(), byGm);
+    if (byGm && recentPaths.some(isGone)) keepSoon();
     setRecentPaths(current => (current.some(isGone) ? current.filter(path => !isGone(path)) : current));
     // A tab that held a draft closes once that is gone.
-  }, [closePaths, dirtyTabIds, isGone, panes, sessionStore]);
+  }, [closePaths, dirtyTabIds, isGone, keepSoon, lastChange, panes, recentPaths, sessionStore]);
   useEffect(() => {
     if (!rename) return;
     for (const session of tabSessions.values()) {
@@ -438,10 +545,12 @@ export const Notes: FC = () => {
       if (edit && !isEditDirty(edit) && rename(edit.path) !== edit.path) session.updateEdit(null);
     }
     // Asked now: a draft restored in this very commit is not in `dirtyTabIds` yet.
-    renamePaths(rename, sessionStore.getDirtyTabIds());
+    const byGm = ownOperations.current.has(lastChange!.id);
+    renamePaths(rename, sessionStore.getDirtyTabIds(), byGm);
+    if (byGm && recentPaths.some(path => rename(path) !== path)) keepSoon();
     setRecentPaths(current => (current.some(path => rename(path) !== path) ? [...new Set(current.map(rename))] : current));
     // A tab that held a draft follows once that is gone.
-  }, [dirtyTabIds, panes, rename, renamePaths, sessionStore, tabSessions]);
+  }, [dirtyTabIds, keepSoon, lastChange, panes, recentPaths, rename, renamePaths, sessionStore, tabSessions]);
 
   const unsavedPaths = () => [...tabSessions.values()].flatMap(session => {
     const { edit } = session.getSnapshot();
@@ -449,6 +558,8 @@ export const Notes: FC = () => {
   });
   /** The text under an unchanged edit was rewritten on disk, so the next edit starts from the file. */
   const finishChange = useCallback((operation: NoteOperationDTO, affected: string[]) => {
+    // Known only for one started here. Runs before the tabs follow it.
+    if (affected.length > 0) ownOperations.current.add(operation.id);
     // The dialog was closed while it ran, so the row that has the focus goes away under it.
     const focused = document.activeElement?.closest<HTMLElement>("[data-entry-path]")?.dataset.entryPath;
     if (operation.kind === "trash" && operation.state === "verified" && rowAfterTrash.current
@@ -512,10 +623,6 @@ export const Notes: FC = () => {
   }, [autosave, hasUnsavedChanges, recoveryController, sessionStore]);
 
   useEffect(() => {
-    writeRecentPaths(recentPaths);
-  }, [recentPaths]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(READER_COLUMNS_KEY, twoColumns ? "2" : "1");
     } catch {
@@ -524,10 +631,10 @@ export const Notes: FC = () => {
   }, [twoColumns]);
 
   const validRecentPaths = useMemo(() => {
-    if (notePaths.length === 0) return [];
+    if (notePaths.length === 0 || isElsewhere) return [];
     const set = new Set(notePaths);
     return recentPaths.filter(path => set.has(path));
-  }, [notePaths, recentPaths]);
+  }, [isElsewhere, notePaths, recentPaths]);
 
   /** `onOpen` runs once the note is the pane's active tab, not when the GM keeps a draft instead. */
   const selectNote = (path: string, paneId = activePaneId, onOpen?: () => void) => {
@@ -615,6 +722,9 @@ export const Notes: FC = () => {
     workspace.activateTab(pane.id, pane.tabs[nextIndex]!.id, true);
   };
 
+  const isOpening = tree.isPending ? !hasUnsavedChanges : isElsewhere && !isEditing;
+  /** The page shows its panes, not a message in their place. */
+  const showsPanes = !isOpening && (hasUnsavedChanges || (!tree.isError && tree.data?.configured === true));
   const canSplitRight = Boolean(selectedPath && panes.length < MAX_NOTE_PANES);
   const canSwitchPane = panes.length > 1;
   const activeTab = pane.tabs.find(tab => tab.id === pane.activeTabId);
@@ -623,7 +733,8 @@ export const Notes: FC = () => {
     id: "notes-workspace",
     title: "Notes",
     priority: 10,
-    enabled: enabled && !askingLeave,
+    // A key pressed before there are panes must not put an empty workspace in place of the kept one.
+    enabled: enabled && !askingLeave && showsPanes,
     shortcuts: [
       {
         id: "notes-toggle-sidebar",
@@ -748,7 +859,7 @@ export const Notes: FC = () => {
     );
   }
 
-  if (tree.isPending && !hasUnsavedChanges) {
+  if (isOpening) {
     return (
       <div className={styles.centeredState}>
         <div className={styles.loadingCard} role="status">
@@ -871,7 +982,7 @@ export const Notes: FC = () => {
 
   return (
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
-      <div className={styles.workspace} ref={workspaceRef}>
+      <div className={styles.workspace} ref={workspaceRef} onScrollCapture={() => { if (isHandsOn.current) keepSoon(); }}>
         {(tree.isError || tree.data?.configured) && vaultBackups}
         <VaultTrash
           vaultId={vaultId}
@@ -948,11 +1059,17 @@ export const Notes: FC = () => {
             <NoteSavingContext.Provider value={saving}>
               {hasSplit ? (
                 <SplitNotePanes
+                  key={owner ? `${owner.accountId}:${owner.vaultId}` : ""}
                   isActive={isActive}
                   panes={panes}
                   activePaneId={activePaneId}
                   activatePane={workspace.activatePane}
                   renderPane={renderPane}
+                  widths={widths}
+                  onWidths={(next, { isUserInteraction }) => {
+                    widths.current = next;
+                    if (isUserInteraction) keepSoon();
+                  }}
                 />
               ) : renderPane(pane, 0)}
             </NoteSavingContext.Provider>

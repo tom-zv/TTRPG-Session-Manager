@@ -272,6 +272,84 @@ describe("a moved note", () => {
     expect(await textsOf("Crew/Boss.md")).toEqual(["captain 4", "captain 3", "captain 2", "captain 1"]);
   });
 
+  describe("while its move waits for a decision", () => {
+    const mendLink = () => writeFile(at("Log.md"), "[[Skipper]]\n");
+
+    /** "captain 2" is moved, a link stays broken, and the note is saved twice under its new name. */
+    async function saveDuringTrouble() {
+      await save("Crew/Captain.md", "captain 2");
+      await obsidian.behave({ trouble: { move: 1, what: "stop-half-way" } });
+      expect(await move("Crew/Captain.md", "Crew/Skipper.md")).toMatchObject({ state: "needs-recovery" });
+      await save("Crew/Skipper.md", "captain 3");
+      await save("Log.md", "[[Captain]]\nmore\n");
+      await save("Crew/Skipper.md", "captain 4");
+      expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 3", "captain 2"]);
+    }
+
+    test.each([
+      ["Keep as it is", "keep", "accepted", false],
+      ["Keep as it is after a restart", "keep", "accepted", true],
+      ["Check again", "check", "verified", false],
+      ["Check again after a restart", "check", "verified", true],
+    ] as const)("keeps every version after %s, with those from before and after", async (_name, action, state, isRestarted) => {
+      await saveDuringTrouble();
+      if (action === "check") await mendLink();
+      if (isRestarted) await restart();
+      expect(await decide(action)).toMatchObject({ state });
+      expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 3", "captain 2", "captain 1"]);
+      if (isRestarted) await restart();
+      await save("Crew/Skipper.md", "captain 5");
+      expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 4", "captain 3", "captain 2", "captain 1"]);
+      expect(await textsOf("Crew/Captain.md")).toEqual([]);
+      expect((await textsOf("Log.md")).at(-1)).toBe("[[Captain]]\n");
+    });
+
+    test.each([false, true])("takes the versions from its new name back with Put back (restarted: %s)", async isRestarted => {
+      await saveDuringTrouble();
+      // Only a note with the bytes it was moved with is put back.
+      await save("Crew/Skipper.md", "captain 2");
+      await save("Log.md", "[[Captain]]\n");
+      if (isRestarted) await restart();
+      expect(await decide("restore")).toMatchObject({ state: "restored" });
+      if (isRestarted) await restart();
+      await save("Crew/Captain.md", "captain 5");
+      const texts = ["captain 2", "captain 4", "captain 3", "captain 2", "captain 1"];
+      expect(await textsOf("Crew/Captain.md")).toEqual(texts);
+      await writeFile(at("Crew/Skipper.md"), "somebody else");
+      await save("Crew/Skipper.md", "somebody else 2");
+      expect(await textsOf("Crew/Skipper.md")).toEqual(["somebody else"]);
+      expect(await textsOf("Crew/Captain.md")).toEqual(texts);
+    });
+
+    test("shares none with a new note that got its old name meanwhile", async () => {
+      await saveDuringTrouble();
+      await notesService.createNote("Crew/Captain.md", vaultId);
+      await save("Crew/Captain.md", "new 1");
+      await save("Crew/Captain.md", "new 2");
+      expect(await decide("keep")).toMatchObject({ state: "accepted" });
+      expect(await textsOf("Crew/Captain.md")).toEqual(["new 1", ""]);
+      expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 3", "captain 2", "captain 1"]);
+    });
+
+    test("keeps what was saved under its old name, when the rest of its folder is moved by hand", async () => {
+      await save("Crew/Captain.md", "captain 2");
+      await save("Crew/Cook.md", "cook 2");
+      await obsidian.behave({ trouble: { move: 2, what: "refuse" } });
+      expect(await move("Crew", "Team")).toMatchObject({ state: "needs-recovery" });
+      const went = (await readdir(at("Team")))[0]!;
+      const stayed = (await readdir(at("Crew")))[0]!;
+      const [first, second] = [went, stayed].map(name => (name === "Cook.md" ? "cook" : "captain"));
+      await save(`Team/${went}`, `${first} 3`);
+      await save(`Crew/${stayed}`, `${second} 3`);
+      await fs.rename(at(`Crew/${stayed}`), at(`Team/${stayed}`));
+      await save(`Team/${stayed}`, `${second} 4`);
+      expect(await decide("keep")).toMatchObject({ state: "accepted" });
+      expect(await textsOf(`Team/${went}`)).toEqual([`${first} 2`, `${first} 1`]);
+      expect(await textsOf(`Team/${stayed}`)).toEqual([`${second} 3`, `${second} 2`, `${second} 1`]);
+      expect(await textsOf(`Crew/${stayed}`)).toEqual([]);
+    });
+  });
+
   test("that was put back after a failed move keeps its versions under its own name", async () => {
     await save("Crew/Captain.md", "captain 2");
     await obsidian.behave({ trouble: { move: 1, what: "stop-half-way" } });

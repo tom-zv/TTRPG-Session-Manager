@@ -6,7 +6,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { isWriting, writesSettled } from "./noteWrites.js";
-import { autosaveProblem, type EditHandle, type NoteSaver } from "./noteSaver.js";
+import { autosaveProblem, editHandle, type EditHandle, type NoteSaver } from "./noteSaver.js";
 import { isEditDirty, type NoteEditSession, type NoteTabSession } from "./noteTabSession.js";
 
 export const AUTOSAVE_DELAY_MS = 2000;
@@ -114,15 +114,9 @@ export function createAutosave(queryClient: QueryClient, saver: NoteSaver, vault
     if (!entry) {
       const { id } = edit;
       entry = {
-        handle: {
-          read: () => {
-            const current = session.getSnapshot().edit;
-            return current?.id === id ? current : null;
-          },
-          update: change => session.updateEdit(current => (current?.id !== id
-            ? current
-            : typeof change === "function" ? change(current) : change)),
-        },
+        handle: editHandle(change => session.updateEdit(current => (current?.id !== id
+          ? current
+          : typeof change === "function" ? change(current) : change))),
         // Nothing is typed in a session that just began, unless it starts with a draft.
         text: edit.draft.saved,
         dueAt: Date.now() + AUTOSAVE_DELAY_MS,

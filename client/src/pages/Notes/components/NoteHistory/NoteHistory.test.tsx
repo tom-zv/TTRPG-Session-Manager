@@ -127,6 +127,23 @@ test("With unsaved changes a restore asks, then puts the old text into the draft
   await waitFor(() => expect(state.saves).toEqual([{ ifMatch: '"hash-0"', reason: "save", body: "one\r\nold\r\n" }]));
 });
 
+test("An old text with a byte order mark is put into the draft and edited there, and the save has that edit at its place.", async () => {
+  const user = userEvent.setup();
+  const state = vault("E.md", "First line\nEdited", ["\uFEFFFirst line\nSecond line"]);
+  const text = await edit(user, "E.md");
+  await typeNoteText(user, text, " by me");
+
+  await openHistory(user);
+  await box("Your unsaved text");
+  await user.click(button("Restore this version"));
+  await user.click(await screen.findByRole("button", { name: "Replace" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await typeNoteText(user, text, "NEW ", noteText(text).indexOf("Second"));
+  expect(noteText(text)).toBe("First line\nNEW Second line");
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(state.saves.map(({ body }) => body)).toEqual(["\uFEFFFirst line\nNEW Second line"]));
+});
+
 test("An old text that differs only in its line endings still replaces the draft's bytes.", async () => {
   const user = userEvent.setup();
   const state = vault("C.md", "one\ntwo\n", ["one\r\ntwo\r\nmine"]);

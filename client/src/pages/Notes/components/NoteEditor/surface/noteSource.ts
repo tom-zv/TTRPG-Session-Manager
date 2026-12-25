@@ -22,6 +22,8 @@ interface RemovedBreak { at: number; kind: string }
 const setLineEnding = StateEffect.define<LineEnding>();
 /** The source after a change that was made to the source itself, byte for byte. */
 const exactSource = StateEffect.define<string>();
+/** Whether the source had a BOM before a change that is undone. */
+const restoredBom = StateEffect.define<boolean>();
 const restoredBreaks = StateEffect.define<readonly RemovedBreak[]>({
   map: (breaks, changes: ChangeDesc) => breaks.flatMap(({ at, kind }) => {
     const moved = changes.mapPos(at, 1, MapMode.TrackAfter);
@@ -61,16 +63,29 @@ const sourceField = StateField.define<NoteSource>({
   update(value, transaction) {
     let { text, eol } = value;
     let exact: string | undefined;
+    let hasBom = bomLength(text) > 0;
     const breaks = new Map<number, string>();
     for (const effect of transaction.effects) {
       if (effect.is(setLineEnding)) eol = effect.value;
       else if (effect.is(exactSource)) exact = effect.value;
+      else if (effect.is(restoredBom)) hasBom = effect.value;
       else if (effect.is(restoredBreaks)) for (const { at, kind } of effect.value) breaks.set(at, kind);
     }
     if (exact !== undefined) text = exact;
-    else if (transaction.docChanged) text = spliceSource(text, transaction.changes, eol, breaks);
+    else if (transaction.docChanged) {
+      const shown = spliceSource(text, transaction.changes, eol, breaks).slice(bomLength(text));
+      // One that the document shows at its start needs the file's own before it.
+      text = (hasBom || shown.startsWith("\uFEFF") ? "\uFEFF" : "") + shown;
+    }
     return text === value.text && eol === value.eol ? value : { text, eol };
   },
+});
+
+/** The document does not show the BOM, so undoing a change of the source that put one in or took it away has to be told. */
+const keepBom = invertedEffects.of(transaction => {
+  if (!transaction.docChanged) return [];
+  const before = bomLength(sourceOf(transaction.startState));
+  return before === bomLength(sourceOf(transaction.state)) ? [] : [restoredBom.of(before > 0)];
 });
 
 /** Undo puts a removed line break back as it was, not as the note's first kind. */
@@ -101,6 +116,7 @@ const dropStrayBom = EditorState.transactionFilter.of(transaction => {
 export const noteSource = (text: string, eol: LineEnding): Extension => [
   dropStrayBom,
   sourceField.init(() => ({ text, eol })),
+  keepBom,
   keepRemovedBreaks,
 ];
 
@@ -131,16 +147,19 @@ function commonEnds(a: string, b: string): { head: number; tail: number } {
 
 /**
  * An edit that was worked out on the source, such as an inserted action: the source becomes exactly
- * `next` and the document takes the same change. One undo step of its own.
+ * `next` and the document takes the same change. One undo step of its own. The BOM is left out of the
+ * comparison, because the document never has it: only the source tells whether there is one.
  */
 export function editSource(state: EditorState, next: string): TransactionSpec {
-  const source = sourceOf(state);
-  const { head, tail } = commonEnds(source, next);
+  const text = sourceOf(state);
+  const source = text.slice(bomLength(text));
+  const wanted = next.slice(bomLength(next));
+  const { head, tail } = commonEnds(source, wanted);
   return {
     changes: {
-      from: shownBreaks(source.slice(bomLength(source), head)).length,
+      from: shownBreaks(source.slice(0, head)).length,
       to: state.doc.length - shownBreaks(source.slice(source.length - tail)).length,
-      insert: shownBreaks(next.slice(head, next.length - tail)),
+      insert: shownBreaks(wanted.slice(head, wanted.length - tail)),
     },
     effects: exactSource.of(next),
     annotations: isolateHistory.of("full"),

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -39,6 +39,7 @@ import { movedLine } from "../services/movedPassage.js";
 import {
   isEditDirty,
   NOTHING_PENDING,
+  createLoneSession,
   startNoteEdit,
   startRestoredNoteEdit,
   withDraft,
@@ -348,11 +349,16 @@ export function NoteView({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const isActive = useLocation().pathname === "/notes" && isVisible;
-  const [localEdit, setLocalEdit] = useState<NoteEditSession | null>(null);
-  const editSession = tabSession ? tabSession.state.edit : localEdit;
-  const updateEdit = tabSession?.updateEdit ?? setLocalEdit;
+  // Not React state, which can put a change off: a save has to know at once whether its edit is over.
+  const [loneSession] = useState(createLoneSession);
+  const loneEdit = useSyncExternalStore(loneSession.subscribe, loneSession.getSnapshot).edit;
+  const editSession = tabSession ? tabSession.state.edit : loneEdit;
+  const { updateEdit } = tabSession ?? loneSession;
   const currentEdit = editSession?.path === path ? editSession : null;
-  if (localEdit && !currentEdit) setLocalEdit(null);
+  const isOtherNote = loneEdit !== null && loneEdit.path !== path;
+  useLayoutEffect(() => {
+    if (isOtherNote) loneSession.updateEdit(null);
+  }, [isOtherNote, loneSession]);
   const unsaved = isEditDirty(currentEdit);
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
   const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number; of: RenderedNote | null }>({ sections: [], count: 0, of: null });
@@ -506,9 +512,11 @@ export function NoteView({
   useLayoutEffect(() => {
     if (!arrival || !isActive || (readerPosition?.arrived() ?? localArrived.current)?.arrival === arrival) return;
     // The source editor has no rendered passage; its caret and draft stay.
-    if (currentEdit || note.isError) return finishArrival(arrival, false);
+    if (currentEdit) return finishArrival(arrival, false);
     const body = bodyRef.current;
     const { fragment, position } = arrival;
+    // A place to go back to waits until the note can be read again.
+    if (note.isError) return position ? undefined : finishArrival(arrival, false);
     // A link's passage is looked for in the current file, not in a copy about to be replaced.
     if (!note.data || !body || (!position && note.isFetching)) return;
     // The outline takes width from the text, and two columns then reflow: go there once it is shown.
@@ -691,7 +699,7 @@ export function NoteView({
       ? { content: edit.draft.draft, hash: edit.draft.baseHash, isDirty: isEditDirty(edit) }
       : note.data ? { content: note.data.content, hash: note.data.hash, isDirty: false } : null;
   const latestEdit = () => {
-    const edit = tabSession ? tabSession.getSnapshot().edit : localEdit;
+    const { edit } = (tabSession ?? loneSession).getSnapshot();
     return edit?.path === path ? edit : null;
   };
   const shownText = shownTextOf(currentEdit);

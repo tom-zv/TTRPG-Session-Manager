@@ -519,6 +519,39 @@ describe("Text brought back while the outcome of a save is not known", () => {
     expect(button("Compare")).toBeEnabled();
   });
 
+  test("Autosave switched off while the file is read after a refused save sends nothing more, although an earlier text had arrived", async () => {
+    const state = vault();
+    loseAnswer(state, false);
+    await openEditor();
+    setNoteText(field(), "One. A");
+    await pass(2100);
+    await isPaused();
+    setNoteText(field(), "One. A and B");
+    const read = later<void>();
+    let reads = 0;
+    // The first text reaches the file late: after it was looked at, before the next one is sent.
+    server.use(http.get("/api/notes/note", async () => {
+      reads += 1;
+      if (reads > 1) await read.promise;
+      return json({ path: first, ...state.files.get(first)! });
+    }));
+    state.onSave = (_save, write) => {
+      state.onSave = undefined;
+      state.write(first, "One. A");
+      return write();
+    };
+    await pass(5100);
+    await waitFor(() => expect(reads).toBe(2));
+    await press("Autosave");
+    await act(async () => read.resolve());
+    await pass(FAR_FUTURE);
+    expect(state.saves.map(({ content }) => content)).toEqual(["One. A", "One. A and B"]);
+    expect(state.files.get(first)?.content).toBe("One. A");
+    expect(noteText(field())).toBe("One. A and B");
+    await saveByHand();
+    await waitFor(() => expect(state.files.get(first)?.content).toBe("One. A and B"));
+  });
+
   test.each([
     ["discarded", async () => {
       await press("Back to note");
@@ -608,6 +641,43 @@ describe("Leaving with autosave on", () => {
     expect(screen.getByRole("dialog", { name: "Leave unsaved note?" })).toBeVisible();
     expect(noteText(field())).toBe("One. A");
     await act(async () => answer.resolve());
+  });
+
+  test("A save already sent when its tab is left still ends as saved, and its recovery copy goes", async () => {
+    const state = vault();
+    const answer = slowSave(state);
+    await openEditor();
+    setNoteText(field(), "One. A");
+    await saveByHand();
+    await followLink(second);
+    await pass(2200);
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog", { name: "Leave unsaved note?" })).getByRole("button", { name: "Leave" })); });
+    expect(storedDrafts()).toEqual(["One. A"]);
+    await answer();
+    await waitFor(() => expect(storedDrafts()).toEqual([]));
+    expect(state.files.get(first)?.content).toBe("One. A");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await followLink(first);
+    await waitFor(() => expect(screen.getByText("One. A")).toBeVisible());
+  });
+
+  test("A Ctrl+S that waits for the autosave before it is not sent any more once its tab was left, and the text stays recoverable", async () => {
+    const state = vault();
+    const answer = slowSave(state);
+    await openEditor();
+    setNoteText(field(), "One. A");
+    await pass(2100);
+    setNoteText(field(), "One. A and B");
+    await saveByHand();
+    await followLink(second);
+    await pass(2200);
+    const question = screen.getByRole("dialog", { name: "Leave unsaved note?" });
+    await act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Leave" })); });
+    await answer();
+    await pass(FAR_FUTURE);
+    expect(state.saves.map(({ content }) => content)).toEqual(["One. A"]);
+    expect(storedDrafts()).toEqual(["One. A and B"]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   test("The question before going back to the note goes away once the slow save has worked", async () => {

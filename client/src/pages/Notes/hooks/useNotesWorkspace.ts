@@ -18,6 +18,7 @@ import {
   openBlankTab,
   openNoteBeside,
   openNoteInPane,
+  placeInTab,
   renamePaths,
   reorderTab,
   showPassage,
@@ -191,7 +192,7 @@ function followAddress(
   }
   const active = activateTab(state, paneId, shown.id);
   if (shown.arrival?.fragment === fragment) return active;
-  return showPassage(active, paneId, shown.id, { fragment, ...(entry && { position: positionOf(shown.id) }) });
+  return showPassage(active, paneId, shown.id, { fragment, ...(entry && { position: placeInTab(shown, positionOf) }) });
 }
 
 /**
@@ -227,6 +228,12 @@ export function useNotesWorkspace(
   // Actions in one event all start from the latest state, not the one this render saw.
   const latest = useRef(state);
   const latestUrl = useRef(urlAddress);
+  /**
+   * The state as it was given: at the start, by `takeState`, or by following a change of files made
+   * elsewhere; or as it was last kept.
+   * It differs from `latest` once the address changed it, and is null once the GM changed it here.
+   */
+  const given = useRef<NotesWorkspaceState | null>(state);
   const describeLeaveRef = useRef(describeLeave);
   useLayoutEffect(() => {
     describeLeaveRef.current = describeLeave;
@@ -455,11 +462,13 @@ export function useNotesWorkspace(
     });
   }, [ask, heldPath, heldFragment, heldPaneId, heldTabId, leaveForHeld, returnToStay, missedReturns]);
 
-  /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
-  const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {
+  /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). `isGiven`: not by the GM. */
+  const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false, isGiven = false) => {
     const current = latest.current;
     const next = update(current);
     if (next === current) return;
+    if (!isGiven) given.current = null;
+    else if (given.current === current) given.current = next;
     const left = getActiveTab(current);
     latest.current = next;
     setState(next);
@@ -519,13 +528,32 @@ export function useNotesWorkspace(
     else close();
   };
 
-  /** Follows files that got another path, in the address too. The tabs in `keep` hold a draft of the old one. */
-  const followRenames = useStableCallback((rename: (path: string) => string, keep: ReadonlySet<string>) =>
-    commit(s => renamePaths(s, rename, keep), true));
+  /** Follows files that got another path, in the address too. The tabs in `keep` hold a draft of the old one. `byGm`: moved here. */
+  const followRenames = useStableCallback((rename: (path: string) => string, keep: ReadonlySet<string>, byGm: boolean) =>
+    commit(s => renamePaths(s, rename, keep), true, !byGm));
 
   /** Closes notes that are gone, without asking: the tabs in `keep` hold a draft and stay. */
-  const closeGone = useStableCallback((isGone: (path: string) => boolean, keep: ReadonlySet<string>) =>
-    commit(s => closePaths(s, isGone, keep), true));
+  const closeGone = useStableCallback((isGone: (path: string) => boolean, keep: ReadonlySet<string>, byGm: boolean) =>
+    commit(s => closePaths(s, isGone, keep), true, !byGm));
+
+  /** Shows a workspace kept from before. The address follows it with one replacement. */
+  const takeState = useStableCallback((next: NotesWorkspaceState) => {
+    given.current = latest.current;
+    commit(() => next, true, true);
+  });
+
+  /** Whether all there is came from the address, so that a kept workspace may take its place. */
+  const isUntouched = useStableCallback(() => {
+    const [first, ...others] = latest.current.panes;
+    return given.current !== null && others.length === 0 && first!.tabs.length <= 1
+      && first!.tabs.every(tab => tab.back.length === 0 && tab.forward.length === 0)
+      && heldPath === null && pendingRef.current === null && settling.current === null;
+  });
+
+  /** Whether the GM changed anything since the state was given or kept. */
+  const hasChanged = useStableCallback(() => given.current !== latest.current);
+  /** `kept` is stored, so that following another window's change does not store this layout over that one's. */
+  const markKept = useStableCallback((kept: NotesWorkspaceState) => { given.current = kept; });
 
   const leaveQuestion: LeaveQuestion | null = asked && {
     ...leaveWords(asked.tabIds.length, asked.protection),
@@ -539,6 +567,12 @@ export function useNotesWorkspace(
     activePath,
     /** The leave question to show, or null. */
     leaveQuestion,
+    /** What the address names now, whether or not the workspace shows it yet. */
+    address: { path: urlPath, fragment: urlFragment },
+    takeState,
+    isUntouched,
+    hasChanged,
+    markKept,
     openNote,
     navigateNoteHistory,
     openBlankTab: (paneId?: string) => commit(s => openBlankTab(s, paneId ?? s.activePaneId)),

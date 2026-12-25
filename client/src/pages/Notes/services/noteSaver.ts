@@ -3,7 +3,7 @@
  * session, not on its editor, so a save ends the same way when its tab is hidden or its view is gone.
  */
 import type { QueryClient } from "@tanstack/react-query";
-import type { SetStateAction } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { isNoteChangedError, isUnanswered, putNote } from "../api/query/useNoteQueries.js";
@@ -15,7 +15,25 @@ import { NOTHING_PENDING, withDraft, type NoteEditSession } from "./noteTabSessi
 /** One edit session. `read` gives its latest state, or null once it is over. */
 export interface EditHandle {
   read: () => NoteEditSession | null;
-  update: (change: SetStateAction<NoteEditSession>) => void;
+  update: Dispatch<SetStateAction<NoteEditSession>>;
+}
+
+/**
+ * The handle of the session that `update` changes. `update` has to run a change at once, and to leave it
+ * out once that session is over: whether it ran is what tells the two apart, here and nowhere else.
+ */
+export function editHandle(update: EditHandle["update"]): EditHandle {
+  return {
+    read: () => {
+      let latest = null as NoteEditSession | null;
+      update(current => {
+        latest = current;
+        return current;
+      });
+      return latest;
+    },
+    update,
+  };
 }
 
 export type SaveOutcome =
@@ -71,6 +89,12 @@ const MAX_SENDS = 3;
 
 /** `recovery` answers null outside the workspace, where no vault is checked. */
 export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverRecovery | null) {
+  /** Whether `edit` may go to the vault shown now. Asked again before every send, because each wait can change it. */
+  const maySend = (edit: NoteEditSession, mayStart: (edit: NoteEditSession) => boolean) => {
+    const workspace = recovery();
+    return !edit.restoreChecking && !(workspace && vaultProblem(edit, workspace.currentVaultId)) && mayStart(edit);
+  };
+
   async function send(handle: EditHandle, reason: "save" | "autosave", mayStart: (edit: NoteEditSession) => boolean): Promise<SaveOutcome> {
     const first = handle.read();
     if (!first) return { kind: "skipped" };
@@ -126,12 +150,12 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
             handle.update(current => ({ ...current, changedOnDisk: true }));
             return { kind: "stopped" };
           }
-          // The GM can have discarded or changed the text, or switched autosave off, while the file was read.
+          // The GM can have discarded or changed the text while the file was read.
           edit = handle.read();
           if (!edit) return { kind: "skipped" };
           if (!isNoteDraftDirty(edit.draft)) return { kind: "saved", text: edit.draft.saved };
-          if (!mayStart(edit)) return { kind: "skipped" };
         }
+        if (!maySend(edit, mayStart)) return { kind: "skipped" };
         const sent = { text: edit.draft.draft, revision: edit.revision };
         try {
           await putNote(
@@ -179,7 +203,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
 
   return {
     /**
-     * Sends the text as it is once the earlier saves of this note are over. `mayStart` is asked then.
+     * Sends the text as it is once the earlier saves of this note are over. `mayStart` is asked before each send.
      * A change made meanwhile stays unsaved: an answer confirms only the text that was sent.
      */
     save(handle: EditHandle, reason: "save" | "autosave", mayStart: (edit: NoteEditSession) => boolean = () => true): Promise<SaveOutcome> {
@@ -187,10 +211,7 @@ export function createNoteSaver(queryClient: QueryClient, recovery: () => SaverR
       if (!edit) return Promise.resolve({ kind: "skipped" });
       return writeInTurn(queryClient, edit.path, async () => {
         const now = handle.read();
-        const workspace = recovery();
-        if (!now || now.restoreChecking || (workspace && vaultProblem(now, workspace.currentVaultId)) || !mayStart(now)) {
-          return { kind: "skipped" };
-        }
+        if (!now || !maySend(now, mayStart)) return { kind: "skipped" };
         if (reason === "save") return send(handle, reason, mayStart);
         handle.update(current => ({ ...current, autosaving: true }));
         try {

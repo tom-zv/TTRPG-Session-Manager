@@ -66,10 +66,12 @@ const step = fc.oneof(
   { weight: 5, arbitrary: fc.record({ kind: fc.constant("edit" as const), from: fc.nat(), length: fc.nat(6), text: textOf(ending) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom("undo" as const, "redo" as const) }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("action" as const), from: fc.nat(), text: textOf(ending) }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("replace" as const), text: textOf(ending) }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("mark" as const) }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("outside" as const), text: textOf(ending), from: fc.nat() }) },
 );
 
-test("After any run of edits, undos, inserted actions and outside changes the document is what the source shows.", () => {
+test("After any run of edits, undos, inserted actions, replaced texts and outside changes the document is what the source shows.", () => {
   fc.assert(fc.property(textOf(ending), fc.constantFrom("\n" as const, "\r\n" as const), fc.array(step, { maxLength: 40 }), (text, eol, steps) => {
     let state = open(text, eol);
     for (const action of steps) {
@@ -85,6 +87,9 @@ test("After any run of edits, undos, inserted actions and outside changes the do
         const at = bom + action.from % (before.length - bom + 1);
         wanted = before.slice(0, at) + "[" + action.text + "]" + before.slice(at);
         state = apply(state, editSource(state, wanted));
+      } else if (action.kind === "replace" || action.kind === "mark") {
+        wanted = action.kind === "replace" ? action.text : before.startsWith("\uFEFF") ? before.slice(1) : "\uFEFF" + before;
+        state = apply(state, editSource(state, wanted));
       } else if (action.kind === "outside") {
         wanted = action.text;
         state = apply(state, adoptSource(state, wanted, [action.from % (length + 1)]));
@@ -97,6 +102,40 @@ test("After any run of edits, undos, inserted actions and outside changes the do
       if (action.kind === "outside") state = open(action.text, eol);
     }
   }), { numRuns: 1500 });
+});
+
+test.each([
+  ["a text with a byte order mark over one without", "First\nEdited", "\uFEFFFirst\nSecond"],
+  ["a text without a byte order mark over one with it", "\uFEFFFirst\nEdited", "First\nSecond"],
+  ["the same text with a byte order mark", "First\nSecond", "\uFEFFFirst\nSecond"],
+  ["the same text without its byte order mark", "\uFEFFFirst\nSecond", "First\nSecond"],
+  ["the old text with its byte order mark behind something new", "\uFEFFa", "x\uFEFFa"],
+  ["Windows breaks and a byte order mark over neither", "First\nEdited\nend", "\uFEFFFirst\r\nSecond\r\nend"],
+])("After putting in %s, undo, redo and the next edit change the bytes where the editor shows it.", (_name, text, next) => {
+  const typeAtEnd = (state: EditorState) => apply(state, { changes: { from: state.doc.length, insert: "!" } });
+  const before = open(text);
+  const put = apply(before, editSource(before, next));
+  expect(put.doc.toString()).toBe(textareaValue(next));
+  expect(sourceOf(typeAtEnd(put))).toBe(next + "!");
+  expect(sourceOf(apply(put, { changes: { from: 0, insert: "N" } }))).toBe((next.startsWith("\uFEFF") ? "\uFEFFN" : "N") + next.replace(/^\uFEFF/, ""));
+  // A mark alone changes nothing the editor shows, so it is no step to undo.
+  if (textareaValue(text) === textareaValue(next)) return;
+  const undone = run(put, undo);
+  expect(sourceOf(undone)).toBe(text);
+  expect(sourceOf(typeAtEnd(undone))).toBe(text + "!");
+  const redone = run(undone, redo);
+  expect(redone.doc.toString()).toBe(textareaValue(next));
+  expect(sourceOf(redone)).toBe(next);
+  expect(sourceOf(typeAtEnd(redone))).toBe(next + "!");
+});
+
+test("A redo that leaves a second byte order mark at the start keeps the text and the bytes together, although the first one was taken away.", () => {
+  let state = open("\uFEFFa\uFEFFb");
+  state = run(apply(state, { changes: { from: 0, to: 1 } }), undo);
+  state = run(apply(state, editSource(state, "a\uFEFFb")), redo);
+  expect(state.doc.toString()).toBe(textareaValue(sourceOf(state)));
+  state = apply(state, { changes: { from: state.doc.length, insert: "!" } });
+  expect(sourceOf(state).endsWith("\uFEFFb!")).toBe(true);
 });
 
 test("Undoing every edit gives the first bytes back, in notes with Windows and Unix breaks mixed.", () => {

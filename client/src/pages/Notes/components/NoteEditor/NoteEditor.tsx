@@ -47,7 +47,7 @@ import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDra
 import { sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import { useNoteSaving } from "../../hooks/useAutosave.js";
 import { useAutosaveMode } from "../../services/autosaveMode.js";
-import { autosaveProblem, isChangedOnDisk, vaultProblem, type EditHandle } from "../../services/noteSaver.js";
+import { autosaveProblem, editHandle, isChangedOnDisk, vaultProblem } from "../../services/noteSaver.js";
 import { isWriting, writesSettled } from "../../services/noteWrites.js";
 import { isEditDirty, NOTHING_PENDING, rebindToVault, withDraft, withText, type NoteEditSession } from "../../services/noteTabSession.js";
 import { linkCount, useLinkRows } from "../../hooks/useLinkRows.js";
@@ -77,6 +77,7 @@ import styles from "./NoteEditor.module.css";
 interface NoteEditorProps {
   note: NoteDTO | undefined;
   session: NoteEditSession;
+  /** Changes the session at once, or not at all when it is over. */
   updateSession: Dispatch<SetStateAction<NoteEditSession>>;
   isVisible?: boolean;
   onClose: () => void;
@@ -372,7 +373,6 @@ export function NoteEditor({
   const waitingSave = useRef<{ close: boolean } | null>(null);
   const handledPasteEvents = useRef(new WeakSet<object>());
   const mountedRef = useRef(true);
-  const latestSessionRef = useRef(session);
   const latestSessionIdRef = useRef(session.id);
   const latestDraftRef = useRef(draft);
   const latestRevisionRef = useRef(session.revision);
@@ -383,7 +383,6 @@ export function NoteEditor({
   const lastSelectionRef = useRef<[number, number] | null>(null);
   useLayoutEffect(() => {
     if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
-    latestSessionRef.current = session;
     latestSessionIdRef.current = session.id;
     latestRevisionRef.current = session.revision;
     latestBusyRef.current = busy;
@@ -578,20 +577,7 @@ export function NoteEditor({
   };
 
   /** This edit for the saver, which also works on it after this view is gone. */
-  const editHandle = (): EditHandle => ({
-    read: () => {
-      let latest: NoteEditSession | undefined;
-      updateSession(current => {
-        latest = current;
-        return current;
-      });
-      // React can put the look above off; the view knows the latest text then.
-      if (latest) return latest;
-      const { current } = latestSessionRef;
-      return withText(current, latestDraftRef.current);
-    },
-    update: updateSession,
-  });
+  const handle = editHandle(updateSession);
 
   // A refused save is never retried, and never sent with a newer hash than the draft's. A restored
   // draft waits for its check on disk, and a draft of another vault is never sent to this one.
@@ -603,7 +589,7 @@ export function NoteEditor({
       return;
     }
     return run("saving", async () => {
-      const outcome = await saver.save(editHandle(), "save");
+      const outcome = await saver.save(handle, "save");
       // A newer edit or an image still waiting to be inserted keeps the editor open.
       const paste = pasteEntries.get(session.id);
       if (close && outcome.kind === "saved" && outcome.text === latestDraftRef.current && !paste?.inFlight && !paste?.snapshot.state) {
@@ -654,8 +640,9 @@ export function NoteEditor({
   const compareWithDisk = () => run("reloading", async () => {
     try {
       const disk = await reloadNote(path);
-      const { saved: startedFrom } = editHandle().read()!.draft;
-      setConflict({ sessionId: session.id, disk, draft: latestDraftRef.current, saved: startedFrom, eol });
+      const now = handle.read();
+      // The tab was closed or took another draft meanwhile: nobody waits for this comparison.
+      if (now) setConflict({ sessionId: session.id, disk, draft: latestDraftRef.current, saved: now.draft.saved, eol });
     } catch (failure) {
       updateStatus({ error: "The note on disk could not be read: " + messageOf(failure, "Failed to load the note") });
     }
@@ -1290,10 +1277,13 @@ export function NoteEditor({
   };
 
   const discardNow = () => {
+    const now = handle.read();
+    // Left while the save before it ran: the copy that the leave question promised to keep stays.
+    if (!now) return;
     // Discard is final: the local recovery copy goes too, so it cannot come back on reload.
     // A failure to remove it is reported by the workspace.
     recovery?.discard(session.draftId);
-    const { draft: kept } = editHandle().read()!;
+    const { draft: kept } = now;
     reset(queryClient.getQueryData<NoteDTO>(NOTE_KEYS.note(path)) ?? note ?? { path, content: kept.saved, hash: kept.baseHash });
     updateSession(current => ({ ...current, ...NOTHING_PENDING, replacedTexts: [], unanswered: [], error: null, copy: null }));
   };

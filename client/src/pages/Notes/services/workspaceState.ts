@@ -23,8 +23,8 @@ export interface NotePlace {
   position: ReaderPosition;
 }
 
-/** Reads where a tab's reader is, for the place a navigation leaves. */
-export type PositionOf = (tabId: string) => ReaderPosition;
+/** Reads where a tab's reader is, for the place a navigation leaves. Undefined while it has shown nothing yet. */
+export type PositionOf = (tabId: string) => ReaderPosition | undefined;
 
 export const TOP_POSITION: ReaderPosition = { scrollTop: 0, passage: null };
 
@@ -52,8 +52,12 @@ export interface NoteTab {
 
 export const slotOf = (tab: NoteTab) => tab.slot ?? tab.id;
 
+/** Where the reader of `tab` is, or is about to go when it has shown nothing yet. */
+export const placeInTab = (tab: NoteTab, positionOf: PositionOf): ReaderPosition =>
+  positionOf(tab.id) ?? tab.arrival?.position ?? TOP_POSITION;
+
 export const entryOf = (tab: NoteTab, positionOf: PositionOf): NoteEntry =>
-  ({ slot: slotOf(tab), depth: tab.back.length, position: positionOf(tab.id) });
+  ({ slot: slotOf(tab), depth: tab.back.length, position: placeInTab(tab, positionOf) });
 
 export interface NotePane {
   id: string;
@@ -80,16 +84,18 @@ const newTab = (id: string, path: string | null, arrival?: NoteArrival): NoteTab
   ({ id, path, ...(arrival && { arrival }), back: [], forward: [] });
 
 const placeOf = (tab: NoteTab, path: string, positionOf: PositionOf): NotePlace =>
-  ({ path, fragment: tab.arrival?.fragment, position: positionOf(tab.id) });
+  ({ path, fragment: tab.arrival?.fragment, position: placeInTab(tab, positionOf) });
 
 const atTop: PositionOf = () => TOP_POSITION;
 
-export function createInitialWorkspace(initialPath: string | null, fragment?: string): NotesWorkspaceState {
-  const tabs = initialPath === null ? [] : [newTab("tab-2", initialPath, fragment ? { fragment } : undefined)];
+/** `firstId` is the `nextId` of a workspace this one follows, so that no id is used twice. */
+export function createInitialWorkspace(initialPath: string | null, fragment?: string, firstId = 1): NotesWorkspaceState {
+  const paneId = `pane-${firstId}`;
+  const tabs = initialPath === null ? [] : [newTab(`tab-${firstId + 1}`, initialPath, fragment ? { fragment } : undefined)];
   return {
-    panes: [{ id: "pane-1", tabs, activeTabId: tabs[0]?.id ?? null }],
-    activePaneId: "pane-1",
-    nextId: 3,
+    panes: [{ id: paneId, tabs, activeTabId: tabs[0]?.id ?? null }],
+    activePaneId: paneId,
+    nextId: firstId + 2,
   };
 }
 

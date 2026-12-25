@@ -1930,6 +1930,40 @@ describe("Draft recovery", () => {
     expect(screen.getByRole("region", { name: "Pane 3" })).toBeVisible();
   });
 
+  test("A save that still looks at the file does not send the recovered draft that replaced its own.", async () => {
+    const { user, restoreFirst } = await fillWorkspaceWithDrafts();
+    const read = Promise.withResolvers<void>();
+    const saves: string[] = [];
+    let isRead = false;
+    server.use(
+      http.get("/api/notes/note", async () => {
+        isRead = true;
+        await read.promise;
+        return json({ path: overview, content: "Overview.", hash: "hash-1" });
+      }),
+      http.put("/api/notes/note", async ({ request }) => {
+        saves.push(await request.text());
+        return apiError(502, "Bad gateway");
+      }),
+    );
+    const active = () => pane(3).getByRole("textbox", { name: "Note text" });
+    const own = noteText(active());
+    act(() => active().focus());
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(saves).toEqual([own]));
+    await waitFor(() => expect(pane(3).getByRole("button", { name: "Save and view" })).toBeEnabled());
+    act(() => active().focus());
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(isRead).toBe(true));
+
+    await restoreFirst();
+    await user.click(within(await screen.findByRole("dialog", { name: "Replace open draft?" })).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(noteText(active())).not.toBe(own));
+    await act(async () => read.resolve());
+    await waitFor(() => expect(pane(3).getByRole("button", { name: "Save and view" })).toBeEnabled());
+    expect(saves).toEqual([own]);
+  });
+
   test("Replace does nothing when the recovered draft was discarded elsewhere while the question was open.", async () => {
     const { user, restoreFirst } = await fillWorkspaceWithDrafts();
     const before = editorTexts();
@@ -1966,6 +2000,8 @@ describe("Draft recovery", () => {
     hidePage();
     expect(stored().map(record => record.draft).sort()).toEqual(["Shared start. First GM idea.", "Shared start. Second GM idea."]);
     first.unmount();
+    // This visit starts without the panes of the first one.
+    localStorage.removeItem("ttrpg:notes:workspace:v1:1:fixture-vault");
 
     renderNotes("/notes");
     const drafts = stored();

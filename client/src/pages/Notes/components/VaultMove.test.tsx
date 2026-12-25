@@ -10,6 +10,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { draftRecoveryStore } from "../services/draftRecovery.js";
+import { loadWorkspace } from "../services/savedWorkspace.js";
 import { Notes } from "./Notes.js";
 
 const vaultId = "fixture-vault";
@@ -135,7 +136,9 @@ test("F2 renames with the keyboard alone: the links are shown first, then tab, a
   expect(screen.getByRole("tab", { name: "Skipper" })).toBeVisible();
   expect(await screen.findByText(`Text of ${skipper}`)).toBeVisible();
   await waitFor(() => expect(row("Skipper")).toHaveFocus());
-  expect(JSON.parse(localStorage.getItem("ttrpg:notes:recent")!)).toEqual([skipper]);
+  // The recents are kept with the layout, once the GM changes that.
+  await user.click(screen.getByRole("button", { name: "New tab" }));
+  await waitFor(() => expect(loadWorkspace({ accountId: String(testUser().id), vaultId })?.recent).toEqual([skipper]));
 });
 
 test("A drop on a folder asks at once, and a blocker keeps the move from starting", async () => {

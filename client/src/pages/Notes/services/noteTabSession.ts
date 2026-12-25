@@ -175,6 +175,14 @@ export function createNoteTabSessions() {
   };
 }
 
+/** The session of a note view that stands in no tab. */
+export function createLoneSession(): NoteTabSession {
+  const sessions = createNoteTabSessions();
+  const session = sessions.create("");
+  sessions.commitSessions(new Map([["", session]]));
+  return session;
+}
+
 /** A random id; `randomUUID` needs a secure context, which a LAN address is not. */
 export function newDraftId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
@@ -13,7 +13,7 @@ import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NotesApi } from "../../api/notesApi.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { DraftRecoveryContext, type DraftRecoveryEditorControl } from "../../hooks/useDraftRecovery.js";
-import { startNoteEdit, startRestoredNoteEdit, type NoteEditSession } from "../../services/noteTabSession.js";
+import { createLoneSession, startNoteEdit, startRestoredNoteEdit, type NoteEditSession } from "../../services/noteTabSession.js";
 import { Notes } from "../Notes.js";
 import { NoteView } from "../NoteView.js";
 import { NoteEditor } from "./NoteEditor.js";
@@ -75,8 +75,22 @@ async function openEditor(user: UserEvent, notePath = path) {
   return { ...view, text: screen.getByRole("textbox", { name: "Note text" }) };
 }
 
+/** An edit of `note` kept as the page keeps one. */
+function useEditSession(note: NoteDTO) {
+  const [kept] = useState(() => {
+    const session = createLoneSession();
+    session.updateEdit(startNoteEdit(note));
+    return {
+      session,
+      update: (change: SetStateAction<NoteEditSession>) =>
+        session.updateEdit(current => (typeof change === "function" ? change(current!) : change)),
+    };
+  });
+  return [useSyncExternalStore(kept.session.subscribe, kept.session.getSnapshot).edit!, kept.update] as const;
+}
+
 function RemountingEditor({ note, mountKey }: { note: NoteDTO; mountKey: number }) {
-  const [session, setSession] = useState(() => startNoteEdit(note));
+  const [session, setSession] = useEditSession(note);
   return (
     <NoteEditor
       key={mountKey}
@@ -893,7 +907,7 @@ test("Each draft change is a new revision of one draft id through remounts; Save
   };
   let latest: NoteEditSession | undefined;
   function Harness({ mountKey }: { mountKey: number }) {
-    const [session, setSession] = useState(() => startNoteEdit(note));
+    const [session, setSession] = useEditSession(note);
     useEffect(() => { latest = session; }, [session]);
     return (
       <DraftRecoveryContext.Provider value={control}>
@@ -935,7 +949,7 @@ test("Editing commands shown in the note's header still save in place with Ctrl+
   const header = document.body.appendChild(document.createElement("header"));
   const closed = vi.fn();
   function HeaderEditor() {
-    const [session, setSession] = useState(() => startNoteEdit(note));
+    const [session, setSession] = useEditSession(note);
     return <NoteEditor note={note} session={session} updateSession={setSession} onClose={closed} commandsSlot={header} />;
   }
   try {
@@ -1366,8 +1380,8 @@ test("A draft restored over a composition shows its own text, is not saved by th
   });
   let restore = () => undefined as void;
   function Harness() {
-    const [session, setSession] = useState(() => startNoteEdit(state.file));
-    useEffect(() => { restore = () => setSession({ ...restored, restoreChecking: false }); }, []);
+    const [session, setSession] = useEditSession(state.file);
+    useEffect(() => { restore = () => setSession({ ...restored, restoreChecking: false }); }, [setSession]);
     return <NoteEditor note={state.file} session={session} updateSession={setSession} onClose={() => undefined} />;
   }
   renderWithProviders(<Harness />, { route: "/notes", user: testUser() });
@@ -1461,7 +1475,7 @@ test("A narrow pane keeps the table commands behind one button that stays open b
   const slot = header.appendChild(document.createElement("div"));
   vi.spyOn(header, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 40));
   function HeaderEditor() {
-    const [session, setSession] = useState(() => startNoteEdit(note));
+    const [session, setSession] = useEditSession(note);
     return <NoteEditor note={note} session={session} updateSession={setSession} onClose={vi.fn()} commandsSlot={slot} />;
   }
   try {

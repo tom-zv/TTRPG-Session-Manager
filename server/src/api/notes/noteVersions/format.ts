@@ -27,8 +27,10 @@ export interface NoteVersion {
   size: number;
   /** The app knew what it had written here last, and these bytes were something else. */
   outside?: true;
-  /** Moves that were done when this was kept but could not be recorded yet, so their lines come later. */
+  /** Moves that were done when this was kept but had no line yet, so their lines come later. */
   movesPending?: string[];
+  /** Such a move that had not reached this note: `path` is the name from before it. */
+  movesAhead?: string[];
 }
 
 export interface PathMove {
@@ -42,7 +44,15 @@ export interface MoveRecord {
   moves: PathMove[];
   /** The change to the vault that moved them. Only its first line counts. */
   operationId?: string;
+  /** Those of `moves` that were undone before the change was settled, after versions had been kept. */
+  returned?: PathMove[];
 }
+
+const returnOf = (operationId: string) => `${operationId}/returned`;
+
+/** What a version kept after `move` names while that has no line: the change, and its way back if it had one. */
+export const stepsOf = ({ operationId, returned }: MoveRecord): string[] =>
+  operationId === undefined ? [] : [operationId, ...returned?.length ? [returnOf(operationId)] : []];
 
 export type LogEntry = NoteVersion | MoveRecord;
 
@@ -117,6 +127,12 @@ const isByteCount = (value: unknown): value is number =>
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === "string");
 
+function parseMoves(value: unknown): PathMove[] | null {
+  if (!Array.isArray(value)) return null;
+  const moves = value.map(parseMove);
+  return moves.includes(null) ? null : moves as PathMove[];
+}
+
 function parseMove(value: unknown): PathMove | null {
   if (!isRecord(value)) return null;
   if (validateRelativePath(value.from) !== null || validateRelativePath(value.to) !== null) return null;
@@ -137,15 +153,11 @@ export function parseLogLine(rawLine: string): LogEntry | null {
 
   if ("moves" in value) {
     const operationId = typeof value.operationId === "string" ? value.operationId : undefined;
-    if ("id" in value || !Array.isArray(value.moves)) return null;
-    if (value.moves.length === 0 && operationId === undefined) return null;
-    const moves: PathMove[] = [];
-    for (const item of value.moves) {
-      const parsed = parseMove(item);
-      if (parsed === null) return null;
-      moves.push(parsed);
-    }
-    return { at: value.at, moves, ...operationId !== undefined && { operationId } };
+    const moves = parseMoves(value.moves);
+    const returned = value.returned === undefined ? [] : parseMoves(value.returned);
+    if ("id" in value || moves === null || returned === null) return null;
+    if (moves.length === 0 && operationId === undefined) return null;
+    return { at: value.at, moves, ...operationId !== undefined && { operationId }, ...returned.length > 0 && { returned } };
   }
 
   if (
@@ -166,6 +178,7 @@ export function parseLogLine(rawLine: string): LogEntry | null {
     size: value.size,
     ...value.outside === true && { outside: true },
     ...isStringList(value.movesPending) && { movesPending: value.movesPending },
+    ...isStringList(value.movesAhead) && { movesAhead: value.movesAhead },
   };
 }
 
@@ -174,7 +187,9 @@ export function parseLogLine(rawLine: string): LogEntry | null {
  *
  * A move that could not be recorded at once has its line after versions that were kept behind it. Those
  * name it in `movesPending`, so it waits until they are passed. Example: `B.md` was `A.md`, the disk was
- * full for the move's line, and then `B.md` was saved. The log reads "A saved, B saved, A to B".
+ * full for the move's line, and then `B.md` was saved. The log reads "A saved, B saved, A to B". The same
+ * goes for a change that waits for the GM's decision, which is recorded only once that is made. A note it
+ * had not moved by then names it in `movesAhead`, so its version is looked for under the older name.
  */
 export function* historyOf(entries: readonly LogEntry[], notePath: string): Generator<NoteVersion> {
   const recorded = new Set<string>();
@@ -190,17 +205,26 @@ export function* historyOf(entries: readonly LogEntry[], notePath: string): Gene
   let waiting: MoveRecord[] = [];
   for (const entry of counted.reverse()) {
     if (isMoveRecord(entry)) {
+      if (entry.operationId !== undefined && entry.returned?.length) {
+        const back = entry.returned.map(({ from, to }) => ({ from: to, to: from }));
+        waiting.push({ at: entry.at, moves: back, operationId: returnOf(entry.operationId) });
+      }
       waiting.push(entry);
       continue;
     }
     const later: MoveRecord[] = [];
     for (const move of waiting) {
-      if (move.operationId !== undefined && entry.movesPending?.includes(move.operationId)) later.push(move);
+      const names = (ids: string[] | undefined) => move.operationId !== undefined && ids?.includes(move.operationId) === true;
+      if (names(entry.movesPending) || names(entry.movesAhead)) later.push(move);
       else if (current !== null) current = stepBackAcrossMoves(current, move.moves);
     }
     waiting = later;
     if (current === null) return;
-    if (entry.path === current) yield entry;
+    let there: string | null = current;
+    for (const move of later) {
+      if (there !== null && entry.movesAhead?.includes(move.operationId!)) there = stepBackAcrossMoves(there, move.moves);
+    }
+    if (entry.path === there) yield entry;
   }
 }
 

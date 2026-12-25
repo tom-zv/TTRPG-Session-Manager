@@ -12,6 +12,7 @@ import { noteText, setNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { draftRecoveryStore } from "../services/draftRecovery.js";
+import { loadWorkspace } from "../services/savedWorkspace.js";
 import { Notes } from "./Notes.js";
 
 const vaultId = "fixture-vault";
@@ -105,7 +106,7 @@ async function openTrash(user: UserEvent) {
   await user.click(await screen.findByRole("menuitem", { name: "Trash" }));
   return dialog("Trash");
 }
-const recents = () => JSON.parse(localStorage.getItem("ttrpg:notes:recent")!) as string[];
+const recents = () => loadWorkspace({ accountId: String(testUser().id), vaultId })?.recent;
 
 test("Delete asks first and names the broken links; then the note's tab, history and recents go and the next row gets the focus", async () => {
   const user = await open(noteUrl(captain));
