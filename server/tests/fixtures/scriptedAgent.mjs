@@ -5,6 +5,7 @@
  *   say: text            think: text          wait: milliseconds
  *   plan: a, b           edit: path | text    (adds the text to the file)
  *   run: command         ask: command         (asks first; both only pretend)
+ *   shell: path | text   remove: path         (as `edit` and as a deletion, by a command that names no note)
  *   crash                hang                 (until it is stopped)
  *   ignore               (goes on after a stop)
  *   late: milliseconds   (goes on after a stop for so long, and then answers)
@@ -82,8 +83,21 @@ async function follow(line, { sessionId, cwd, signal, client }) {
       const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
       const after = `${before ?? ""}${text}\n`;
       await call(id, { title: `Edit ${file}`, kind: "edit", status: "in_progress", locations: [{ path: file }] }, true);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, after);
       return call(id, { status: "completed", content: [{ type: "diff", path: file, oldText: before, newText: after }] });
+    }
+    case "shell":
+    case "remove": {
+      const [name, text] = rest.split("|").map(part => part.trim());
+      const file = path.join(cwd, name);
+      await call(id, { title: "Run a script", kind: "execute", status: "in_progress", rawInput: { command: "./tidy.sh" } }, true);
+      if (order === "remove") fs.rmSync(file);
+      else {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, `${text}\n`);
+      }
+      return call(id, { status: "completed" });
     }
     case "run":
       await call(id, { title: rest, kind: "execute", status: "in_progress", rawInput: { command: rest } }, true);
@@ -115,7 +129,7 @@ async function follow(line, { sessionId, cwd, signal, client }) {
   }
 }
 
-const ORDER = /^(?:(?:say|think|wait|plan|edit|run|ask|late):|(?:crash|hang|ignore)$)/;
+const ORDER = /^(?:(?:say|think|wait|plan|edit|shell|remove|run|ask|late):|(?:crash|hang|ignore)$)/;
 
 /** What the user wrote, without what the app puts around it. */
 const userText = prompt => prompt.map(({ text }) => text).filter(text => !text.startsWith("<")).at(-1) ?? "";

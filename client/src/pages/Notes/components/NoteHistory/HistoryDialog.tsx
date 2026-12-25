@@ -37,6 +37,7 @@ const REASONS: Record<NoteVersionDTO["reason"], string> = {
   cue: "Cue changed",
   restore: "Restored",
   "before-change": "Vault reorganised",
+  agent: "Changed by an AI agent",
 };
 
 const KEPT_FOR = "Versions are kept for 30 days.";

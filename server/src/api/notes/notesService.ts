@@ -35,14 +35,17 @@ import {
   listVault,
   readNote,
   resolveAsset,
+  rewriteNote as rewriteVaultNote,
   searchNotes,
   writeNote,
 } from "./vaultStore.js";
+import { tellReplaced, tellWritten } from "./vaultMemory.js";
 import { writeInTurn } from "./vaultQueue.js";
 
 // The vault store plays the model's role (filesystem instead of SQL). The service adds three rules: a
 // write takes its turn in the vault's queue, the notes' history is up to date before it, and it starts
-// the day's backup and clean-up, which the request neither waits for nor fails with.
+// the day's backup and clean-up, which the request neither waits for nor fails with. A new kind of write
+// to a note also tells the memory of the vault, or an AI answer under way would count it as the agent's.
 async function writeVault<T>(write: (history: OpenHistory) => Promise<T>): Promise<T> {
   const result = await writeInTurn(async () => write(await openHistory()));
   startDailyBackup();
@@ -72,11 +75,14 @@ async function saveNote(notePath: string, content: string, expectedHash: string,
     let isNew = false;
     const note = await writeNote(notePath, content, expectedHash, async replaced => {
       isNew = true;
+      // Before the history: a text an agent replaced is older than the one it wrote.
+      await tellReplaced(notePath, replaced, history);
       historyProblem = await history.keep(notePath, replaced, reason);
     });
     // An autosave of the same bytes does not make a text from outside the app's own. A save by hand does:
     // the GM saw the text and kept it.
     if (isNew || reason !== "autosave") history.wrote(notePath, note.hash, reason);
+    if (isNew) await tellWritten(notePath, Buffer.from(content, "utf8"));
     return { ...note, historyProblem };
   });
 }
@@ -112,7 +118,19 @@ async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
   return writeVault(async history => {
     const note = await createVaultNote(notePath, vaultId);
     history.wrote(notePath, note.hash);
+    await tellReplaced(notePath, null, history);
+    await tellWritten(notePath, Buffer.alloc(0));
     return note;
+  });
+}
+
+/** Writes a deleted note anew with its old bytes. 409 when anything has its name, whatever the case. */
+async function rewriteNote(notePath: string, bytes: Buffer, vaultId: string): Promise<void> {
+  await writeVault(async history => {
+    await rewriteVaultNote(notePath, bytes, vaultId);
+    history.wrote(notePath, null);
+    await tellReplaced(notePath, null, history);
+    await tellWritten(notePath, bytes);
   });
 }
 
@@ -141,8 +159,10 @@ async function duplicateNote(notePath: string, vaultId: string): Promise<NotePat
   return {
     path: await writeVault(async history => {
       const known = await namesLinksKnow();
-      const copy = await duplicateVaultNote(notePath, vaultId, candidate => !known.has(nameOf(candidate).toLowerCase()));
+      const { path: copy, bytes } = await duplicateVaultNote(notePath, vaultId, candidate => !known.has(nameOf(candidate).toLowerCase()));
       history.wrote(copy, null);
+      await tellReplaced(copy, null, history);
+      await tellWritten(copy, bytes);
       return copy;
     }),
   };
@@ -189,6 +209,7 @@ export default {
   getVersions,
   getVersion,
   createNote,
+  rewriteNote,
   createAsset,
   createFolder,
   duplicateNote,

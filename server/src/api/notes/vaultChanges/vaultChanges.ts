@@ -38,13 +38,13 @@ export const MAX_LOOK_GAP_MS = 5 * 60_000;
 const GONE_AGAIN_MS = 150;
 const STAT_AT_ONCE = 32;
 
-type Entry =
+export type Entry =
   | { kind: "folder" }
-  | { kind: "file"; mtimeNs: bigint; ctimeNs: bigint; size: bigint; ino: bigint };
+  | { kind: "file"; mtimeNs: bigint; ctimeNs: bigint; size: bigint; ino: bigint; isLink: boolean };
 const FOLDER: Entry = { kind: "folder" };
 
 // ctime is kept beside mtime: a tool that restores the old mtime still moves it.
-function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
+export function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   if (a.kind === "folder" || b.kind === "folder") return a.kind === b.kind;
   return a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.size === b.size && a.ino === b.ino;
@@ -122,13 +122,13 @@ function isVisibleTarget(root: string, target: string): boolean {
 }
 
 /** "gone": not a visible file (any more). "unreadable": unknown, so the old entry stays. */
-async function statFile(root: string, abs: string, isLink: boolean): Promise<Entry | "gone" | "unreadable"> {
+export async function statFile(root: string, abs: string, isLink: boolean): Promise<Entry | "gone" | "unreadable"> {
   try {
     // A link counts by its target, when that is a visible file inside the vault.
     if (isLink && !isVisibleTarget(root, await fs.realpath(abs))) return "gone";
     const stats = await fs.stat(abs, { bigint: true });
     if (!stats.isFile()) return "gone";
-    return { kind: "file", mtimeNs: stats.mtimeNs, ctimeNs: stats.ctimeNs, size: stats.size, ino: stats.ino };
+    return { kind: "file", mtimeNs: stats.mtimeNs, ctimeNs: stats.ctimeNs, size: stats.size, ino: stats.ino, isLink };
   } catch (err) {
     return GONE.has(errorCode(err) ?? "") ? "gone" : "unreadable";
   }
@@ -145,18 +145,20 @@ async function assertListable(root: string): Promise<void> {
 
 interface Walked {
   found: Map<string, Entry>;
+  /** What is there but could not be looked at. What was known of it is in `found`. */
+  unread: string[];
   /** A move was running at some point of the look. */
   moved: boolean;
 }
 
 /** The visible notes, images, PDFs and folders, as the note list sees them. */
-async function walkVault(
+export async function walkVault(
   root: string,
   previous: ReadonlyMap<string, Entry>,
-  isMoving: () => boolean,
+  isMoving: () => boolean = isStructureChanging,
 ): Promise<Walked> {
   const limit = limiter(STAT_AT_ONCE);
-  const walked: Walked = { found: new Map(), moved: false };
+  const walked: Walked = { found: new Map(), unread: [], moved: false };
 
   // Whatever is not seen keeps what was known: a failed read must never look like a removal.
   const keep = (prefix: string): void => {
@@ -171,8 +173,9 @@ async function walkVault(
     let entries;
     try {
       entries = await limit(() => fs.readdir(abs, { withFileTypes: true }));
-    } catch {
+    } catch (err) {
       if (rel === "") throw new HttpError(503, VAULT_UNAVAILABLE);
+      if (!GONE.has(errorCode(err) ?? "")) walked.unread.push(rel);
       keep(rel);
       return;
     }
@@ -194,6 +197,7 @@ async function walkVault(
         // A link that points nowhere visible is simply not listed, as in the note list.
         else if (entry === "gone" && dirent.isSymbolicLink()) sawGoneLink = true;
         else {
+          if (entry === "unreadable") walked.unread.push(childRel);
           const old = previous.get(childRel);
           if (old) walked.found.set(childRel, old);
         }
@@ -269,6 +273,13 @@ async function lookIfDue(state: VaultState, root: string, env: Required<CheckEnv
   });
   state.inflight = look;
   return look;
+}
+
+/** The vault as the last whole look found it, after another one if that is due: shares the looks of the page. Null before the first. */
+export async function recentEntries(root: string): Promise<ReadonlyMap<string, Entry> | null> {
+  const state = stateFor(vaultIdentity(root));
+  await lookIfDue(state, root, { now: () => performance.now(), isMoving: isStructureChanging });
+  return state.snapshot && new Map(state.snapshot);
 }
 
 /**

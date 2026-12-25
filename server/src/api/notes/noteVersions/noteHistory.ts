@@ -185,7 +185,7 @@ function plainProblem(err: unknown): string {
 
 export interface OpenHistory {
   /** Keeps what a save is about to replace. Says why when it could not. Never throws. */
-  keep: (notePath: string, replaced: Buffer, reason: NoteSaveReason) => Promise<string | null>;
+  keep: (notePath: string, replaced: Buffer, reason: NoteSaveReason | "agent") => Promise<string | null>;
   /** Call after the app wrote `notePath`: null when its new text is not known. */
   wrote: (notePath: string, hash: string | null, reason?: NoteSaveReason) => void;
 }

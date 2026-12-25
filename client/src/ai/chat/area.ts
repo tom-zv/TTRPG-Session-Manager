@@ -1,3 +1,4 @@
+import type { NoteDTO } from "shared/DTO/notes/types.js";
 import type { AiAreaId, AiNoteContext } from "shared/domain/ai/chat.js";
 
 /** What the page around the chat gives it. The chat itself knows no page. */
@@ -12,4 +13,8 @@ export interface AiChatArea {
   settle: () => Promise<string | null>;
   /** An agent may have changed files just now. */
   look: () => void;
+  /** The note as it is on the disk now, or null when there is none at this path. */
+  readNote: (path: string) => Promise<NoteDTO | null>;
+  /** Saves over the text with this hash. False when the note has another one by now; nothing is written then. */
+  saveNote: (path: string, content: string, baseHash: string) => Promise<boolean>;
 }

@@ -50,11 +50,31 @@ export interface AiUserMessage {
 
 export type AiOutcome = "done" | "stopped" | "interrupted" | "failed";
 
+/** A note an answer changed, whatever wrote it. The texts are asked for by the id. */
+export interface AiNoteChange {
+  /** Rises with time: of two changes to one note the higher one is undone first. */
+  id: number;
+  path: string;
+  kind: "changed" | "new" | "deleted";
+  /**
+   * `edited`: the note is not as the agent left it, so Undo wrote nothing. `lost`: a text of it is too
+   * large or no text, so it was not kept.
+   */
+  state: "open" | "undone" | "kept" | "edited" | "lost";
+  /** Lines. */
+  added: number;
+  removed: number;
+}
+
 export interface AiAnswer {
   id: string;
   role: "answer";
   parts: AiMessagePart[];
   state: "running" | AiOutcome;
+  /** Known once it is over. */
+  changes?: AiNoteChange[];
+  /** The server ended in the middle of it, or the notes could not be read at the end: more may have changed. */
+  isMissingChanges?: boolean;
   plan?: AiPlanEntry[];
   /** What went wrong and what to do about it. */
   notice?: AiNotice;
@@ -140,6 +160,8 @@ export type AiChatUpdate =
   | { type: "answered"; approvalId: string }
   | { type: "model"; model: AiModelInfo }
   | { type: "usage"; usage: AiUsage }
+  /** All changes of an answer as they are now, also long after its end. */
+  | { type: "changes"; answerId: string; changes: AiNoteChange[]; isMissingChanges?: boolean }
   | { type: "end"; outcome: AiOutcome; notice?: AiNotice };
 
 /** A chat and the number of the last update in it. `run` changes when the server counts anew. */

@@ -3,15 +3,16 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AiPromptDTO } from "shared/DTO/ai/chats.js";
+import type { AiChangesResultDTO, AiPromptDTO } from "shared/DTO/ai/chats.js";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
-import type { AiChat, AiChatUpdate } from "shared/domain/ai/chat.js";
+import type { AiChat, AiChatUpdate, AiNoteChange } from "shared/domain/ai/chat.js";
 import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
 import { AiSocketEvents } from "shared/sockets/ai/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import type { AiChatArea } from "./area.js";
 import { ChatDock } from "./ChatDock.js";
@@ -43,6 +44,7 @@ const calls: string[] = [];
 const area: AiChatArea = {
   id: "notes", activeNote: { path: "Towns/Saltmere.md" }, notePaths: ["Towns/Saltmere.md"], assetPaths: [],
   openNote: vi.fn(), settle: vi.fn(async () => null), look: vi.fn(),
+  readNote: vi.fn(async () => null), saveNote: vi.fn(async () => true),
 };
 
 /** The server tells the chat's watchers something. */
@@ -215,5 +217,132 @@ describe("the chat beside a page", () => {
     await user.click(screen.getByRole("button", { name: "Show chat" }));
     await user.click(screen.getByRole("button", { name: "Hide chat" }));
     expect(screen.queryByRole("img", { name: /Finished/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the notes an answer changed", () => {
+  const change = (id: number, name: string, more: Partial<AiNoteChange> = {}): AiNoteChange =>
+    ({ id, path: `Towns/${name}.md`, kind: "changed", state: "open", added: 1, removed: 1, ...more });
+  const disk = { path: "Towns/Saltmere.md", content: "# Saltmere\nMine\n", hash: "now", modifiedAt: "2026-12-25T10:00:00.000Z" };
+  /** What the server answers for a change; undone unless said otherwise. */
+  let results: Map<number, AiChangesResultDTO["changes"][number]>;
+  let asked: string[];
+
+  /** Opens a chat whose answer changed these notes. */
+  async function showChanged(...changes: AiNoteChange[]) {
+    results = new Map();
+    asked = [];
+    chats.set("old", { ...old, messages: [old.messages[0]!, { id: "a1", role: "answer", state: "done", parts: [{ type: "text", text: "Done." }], changes }] });
+    localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
+    server.use(
+      http.get("/api/ai/chats/:id/changes/:change", () => json({ before: "# Saltmere\nA quiet harbour\n", after: "# Saltmere\nA loud harbour\n" })),
+      http.post("/api/ai/chats/:id/changes/:what", async ({ params, request }) => {
+        const { changes: ids } = await request.json() as { changes: number[] };
+        asked.push(`${String(params.what)} ${ids.join(" ")}`);
+        const answers = ids.map(id => results.get(id) ?? { id, state: params.what === "keep" ? "kept" as const : "undone" as const });
+        const answer = chats.get("old")!.messages[1]!;
+        if (answer.role === "answer") {
+          tell("old", { type: "changes", answerId: "a1", changes: answer.changes!.map(note => ({ ...note, state: answers.find(({ id }) => id === note.id)?.state ?? note.state })) });
+        }
+        return json({ changes: answers });
+      }),
+    );
+    const user = show();
+    return { user, list: await screen.findByRole("region", { name: "Notes changed by this answer" }) };
+  }
+
+  test("a change is read as a diff, and one Undo asks nothing and saves what is typed first", async () => {
+    const { user, list } = await showChanged(change(1, "Saltmere"));
+    await user.click(within(list).getByRole("button", { name: /1 note changed/ }));
+    await user.click(within(list).getByRole("button", { name: /^Saltmere/ }));
+    expect(await within(list).findByText("quiet", { exact: false, selector: "mark" })).toBeInTheDocument();
+    vi.mocked(area.settle).mockClear();
+    await user.click(within(list).getByRole("button", { name: "Undo Saltmere" }));
+    expect(await within(list).findByText("Undone")).toBeInTheDocument();
+    expect(area.settle).toHaveBeenCalledOnce();
+    expect(asked).toEqual(["undo 1"]);
+    expect(screen.queryByRole("button", { name: /Review/ })).not.toBeInTheDocument();
+  });
+
+  test("more than one note is asked about first, and why one could not go back is shown", async () => {
+    const { user, list } = await showChanged(change(1, "Saltmere"), change(2, "Brack"), change(3, "Orla", { state: "kept" }));
+    await user.click(within(list).getByRole("button", { name: "Undo all" }));
+    const question = await screen.findByRole("dialog", { name: "Undo 2 notes?" });
+    expect(asked).toEqual([]);
+    results.set(2, { id: 2, state: "open", problem: "The vault is being moved" });
+    await user.click(within(question).getByRole("button", { name: "Undo all" }));
+    expect(await screen.findByText("The vault is being moved")).toBeInTheDocument();
+    expect(asked).toEqual(["undo 1 2"]);
+  });
+
+  test("a note edited since is compared at once, and what the GM saves there settles it", async () => {
+    vi.mocked(area.readNote).mockResolvedValue(disk);
+    const { user, list } = await showChanged(change(1, "Saltmere"));
+    results.set(1, { id: 1, state: "edited" });
+    await user.click(within(list).getByRole("button", { name: "Undo" }));
+    const compare = await screen.findByRole("dialog", { name: "Undo in Saltmere" });
+    await within(compare).findByText("1 change");
+    // The one at the change; the other needs a caret.
+    await user.click(within(compare).getAllByRole("button", { name: "Take the text from before" }).at(-1)!);
+    await user.click(within(compare).getByRole("button", { name: "Save the note" }));
+    await waitFor(() => expect(area.saveNote).toHaveBeenCalledWith("Towns/Saltmere.md", "# Saltmere\nA quiet harbour\n", "now"));
+    await waitFor(() => expect(compare).not.toBeInTheDocument());
+    await waitFor(() => expect(asked).toEqual(["undo 1", "undo 1"]));
+  });
+
+  test("an Undo that is answered after the GM left its chat opens no comparison, also when they come back", async () => {
+    vi.mocked(area.readNote).mockResolvedValue(disk);
+    const { user, list } = await showChanged(change(1, "Saltmere"));
+    let answer = () => {};
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    const isAnswered = vi.fn();
+    server.use(http.post("/api/ai/chats/:id/changes/undo", async () => {
+      await held;
+      setTimeout(isAnswered, 50);
+      return json({ changes: [{ id: 1, state: "edited" }] });
+    }));
+    await user.click(within(list).getByRole("button", { name: "Undo" }));
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    await screen.findByText("Recent chats");
+    answer();
+    await waitFor(() => expect(isAnswered).toHaveBeenCalled());
+    await user.click(await screen.findByRole("button", { name: /The guild/ }));
+    await screen.findByRole("region", { name: "Notes changed by this answer" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("a note that changed again while it was compared is not written, and the comparison stays", async () => {
+    vi.mocked(area.readNote).mockResolvedValue(disk);
+    vi.mocked(area.saveNote).mockResolvedValue(false);
+    const { user, list } = await showChanged(change(1, "Saltmere", { state: "edited" }));
+    await user.click(within(list).getByRole("button", { name: /1 note changed/ }));
+    await user.click(within(list).getByRole("button", { name: "Compare Saltmere" }));
+    const compare = await screen.findByRole("dialog", { name: "Undo in Saltmere" });
+    await within(compare).findByText("1 change");
+    // The one at the change; the other needs a caret.
+    await user.click(within(compare).getAllByRole("button", { name: "Take the text from before" }).at(-1)!);
+    await user.click(within(compare).getByRole("button", { name: "Save the note" }));
+    expect(await within(compare).findByText(/The note changed again/)).toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  test("Review keeps a note off the strip, and says when the server did not answer", async () => {
+    const { user } = await showChanged(change(1, "Saltmere"), change(2, "Brack"));
+    await user.click(await screen.findByRole("button", { name: "2 notes changed in this chat · Review" }));
+    const review = await screen.findByRole("dialog", { name: "Notes changed in this chat" });
+    await user.click(within(review).getByRole("button", { name: "Keep Brack" }));
+    expect(await within(review).findByText("Kept")).toBeInTheDocument();
+    server.use(http.post("/api/ai/chats/:id/changes/undo", () => Response.error()));
+    await user.click(within(review).getByRole("button", { name: "Undo Saltmere" }));
+    expect(await within(review).findByRole("alert")).toHaveTextContent("The server did not answer. Try again.");
+    await user.click(within(review).getByRole("button", { name: "Close" }));
+    expect(await screen.findByRole("button", { name: "1 note changed in this chat · Review" })).toBeInTheDocument();
+  });
+
+  test("an interrupted answer says that its list may be incomplete", async () => {
+    chats.set("old", { ...old, messages: [old.messages[0]!, { id: "a1", role: "answer", state: "interrupted", parts: [], isMissingChanges: true }] });
+    localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
+    show();
+    expect(await screen.findByText(/may be missing from this list/)).toBeInTheDocument();
   });
 });

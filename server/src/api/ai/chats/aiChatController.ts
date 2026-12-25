@@ -9,9 +9,9 @@ import aiChatService from "./aiChatService.js";
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
-const read = (body: unknown, field: string): unknown => (typeof body === "object" && body !== null ? Reflect.get(body, field) : undefined);
+export const read = (body: unknown, field: string): unknown => (typeof body === "object" && body !== null ? Reflect.get(body, field) : undefined);
 
-function readId(value: unknown, label: string): string {
+export function readId(value: unknown, label: string): string {
   if (typeof value !== "string" || !UUID.test(value)) throw new ValidationError(`Invalid ${label}`);
   return value;
 }

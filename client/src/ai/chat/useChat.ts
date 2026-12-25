@@ -11,6 +11,7 @@ import { AiChatError, answerAiApproval, createAiChat, getAiChats, sendAiPrompt, 
 import { AI_KEYS } from "../keys.js";
 import { useAiProviders } from "../useAiProviders.js";
 import type { AiChatArea } from "./area.js";
+import { useChanges } from "./useChanges.js";
 import { createChatFeed, type ChatFeed, type FeedState } from "./chatFeed.js";
 
 export interface Draft {
@@ -77,7 +78,7 @@ export function useChat({ userId, area, isOpen, onLock, onRefused }: ChatOptions
     const next = createChatFeed(getSocket("/ai"), chatId, {
       onUpdate: update => {
         if (update.type === "tool" && (update.call.state === "done" || update.call.state === "failed")) look();
-        if (update.type === "end") look();
+        if (update.type === "end" || update.type === "changes") look();
         if (update.type === "end" || update.type === "prompt") reread();
       },
       onSnapshot: look,
@@ -100,6 +101,8 @@ export function useChat({ userId, area, isOpen, onLock, onRefused }: ChatOptions
     if (error instanceof AiChatError && error.isLocked) onRefused();
     setProblem({ tone: "error", title, message: error instanceof Error ? error.message : "Something went wrong. Try again." });
   };
+
+  const changes = useChanges({ userId, chatId, chat, area, onLocked: onRefused });
 
   // Its reply was lost, but the message arrived.
   const arrived = sending === null && chat && unconfirmed.current && chat.messages.some(({ id }) => id === unconfirmed.current?.prompt.id);
@@ -144,7 +147,7 @@ export function useChat({ userId, area, isOpen, onLock, onRefused }: ChatOptions
   const notice = problem ?? (last?.role === "answer" && last.notice && last.id !== closed ? last.notice : null);
   const lastAsked = chat ? [...chat.messages].reverse().find(message => message.role === "user") : undefined;
   return {
-    chatId, chat, isOffline, draft, setDraft, notice,
+    chatId, chat, changes, isOffline, draft, setDraft, notice,
     providers: providers.data ?? [],
     recent: (recent.data ?? []).filter(({ id }) => id !== chatId),
     listError: recent.error?.message,

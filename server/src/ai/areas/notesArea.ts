@@ -1,5 +1,6 @@
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { ValidationError } from "src/api/HttpErrors.js";
+import { watchChanges } from "src/api/ai/changes/changeTracker.js";
 import { startDailyBackup } from "src/api/notes/vaultBackup/runner.js";
 import { holdStructure } from "src/api/notes/vaultQueue.js";
 import { vaultRoot } from "src/api/notes/vaultStore.js";
@@ -17,6 +18,7 @@ export const notesArea: AiArea = {
   hold: holdStructure,
   // Before the first edit of the day the vault is copied. The day's backup starts once, whoever asks.
   beforeTurn: startDailyBackup,
+  watchChanges,
   describeNote: ({ path }) => {
     const problem = validateNotePath(path);
     if (problem) throw new ValidationError(problem);

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { AiAreaId, AiChat, AiChatSnapshot, AiChatUpdate, AiNumberedUpdate } from "shared/domain/ai/chat.js";
+import type { AiAreaId, AiChat, AiChatSnapshot, AiChatUpdate, AiMessage, AiNumberedUpdate } from "shared/domain/ai/chat.js";
 import { applyAiUpdate, endAnswer, restingState, runningAnswer } from "shared/domain/ai/chatUpdates.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { corePool } from "src/db.js";
+import { readChanges, settleDrafts } from "../changes/changeStore.js";
 import aiChatModel from "./aiChatModel.js";
 import { chatFromRows, messageContent, messageFromRow } from "./aiChatTransformer.js";
 
@@ -57,11 +58,15 @@ async function load(id: string): Promise<LiveChat> {
   // The server ended in the middle of this answer.
   const answer = runningAnswer(chat.messages);
   if (answer) {
-    const ended = endAnswer(answer, { outcome: "interrupted" });
+    // What it wrote after the last look at the notes is not known.
+    const ended = { ...endAnswer(answer, { outcome: "interrupted" }), isMissingChanges: true };
     chat.messages = [...chat.messages.slice(0, -1), ended];
     chat.state = restingState(chat.messages);
     await aiChatModel.setMessageContent(corePool, ended.id, messageContent(ended));
   }
+  await settleDrafts(id);
+  const changes = await readChanges(id);
+  chat.messages = chat.messages.map(message => (changes.has(message.id) ? { ...message, changes: changes.get(message.id) } as AiMessage : message));
   return {
     chat, userId: row.user_id, area: row.area as AiAreaId, sessionId: row.provider_session_id,
     run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, storing: 0,

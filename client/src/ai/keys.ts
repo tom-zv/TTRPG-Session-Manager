@@ -6,5 +6,6 @@ export const AI_KEYS = {
   lock: (userId: number) => [...AI_KEYS.all(userId), "lock"] as const,
   providers: (userId: number) => [...AI_KEYS.all(userId), "providers"] as const,
   chats: (userId: number, area: AiAreaId) => [...AI_KEYS.all(userId), "chats", area] as const,
+  change: (userId: number, chatId: string, changeId: number) => [...AI_KEYS.all(userId), "change", chatId, changeId] as const,
   devices: (userId: number) => [...AI_KEYS.all(userId), "devices"] as const,
 };

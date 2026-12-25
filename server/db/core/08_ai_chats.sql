@@ -32,3 +32,27 @@ CREATE TABLE
     UNIQUE KEY uq_agent_messages_id (id),
     CONSTRAINT fk_agent_messages_chat FOREIGN KEY (chat_id) REFERENCES core.agent_chats (id) ON DELETE CASCADE
   );
+
+-- What an answer changed in the notes. Undo depends on this table alone.
+CREATE TABLE
+  IF NOT EXISTS core.agent_changes (
+    -- In the order they were found; undone the other way round.
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    answer_id CHAR(36) NOT NULL,
+    -- The vault the path is of (NoteTreeDTO.vaultId).
+    vault_id CHAR(64) NOT NULL,
+    path VARCHAR(1024) NOT NULL,
+    kind ENUM('changed', 'new', 'deleted') NOT NULL,
+    -- draft: the agent named the note and nothing was seen to change yet. edited: an Undo found another
+    -- text than the agent left. lost: a text is too large or no text, so it was not kept.
+    state ENUM('draft', 'open', 'undone', 'kept', 'edited', 'lost') NOT NULL,
+    -- The files' exact bytes. NULL where there was no note, or its text was not kept.
+    before_text MEDIUMBLOB NULL,
+    after_text MEDIUMBLOB NULL,
+    -- sha256 of the file the agent left. NULL for a deleted note, and when that is not known.
+    after_hash CHAR(64) NULL,
+    added INT UNSIGNED NOT NULL,
+    removed INT UNSIGNED NOT NULL,
+    KEY idx_agent_changes_answer (answer_id),
+    CONSTRAINT fk_agent_changes_answer FOREIGN KEY (answer_id) REFERENCES core.agent_messages (id) ON DELETE CASCADE
+  );

@@ -1,4 +1,4 @@
-import type { AiChatsDTO, AiPromptDTO, AiProviderDTO, AiProvidersDTO } from "shared/DTO/ai/chats.js";
+import type { AiChangesRequestDTO, AiChangesResultDTO, AiChangeTextsDTO, AiChatsDTO, AiPromptDTO, AiProviderDTO, AiProvidersDTO } from "shared/DTO/ai/chats.js";
 import type { AiDeviceDTO, AiDevicesDTO, AiLockDTO, AiUnlockRequestDTO } from "shared/DTO/ai/types.js";
 import type { AiAreaId, AiChatSnapshot, AiChatSummary } from "shared/domain/ai/chat.js";
 import { readFailure, requestJson } from "src/api/request.js";
@@ -51,3 +51,13 @@ export const stopAiAnswer = (chatId: string, answerId: string): Promise<void> =>
 
 export const answerAiApproval = (chatId: string, approvalId: string, choiceId: string): Promise<void> =>
   requestJson(`${AI_URL}/chats/${chatId}/approvals/${approvalId}`, "Your answer could not be sent", { method: "POST", body: JSON.stringify({ choiceId }) }, toChatError);
+
+export const getAiChangeTexts = (chatId: string, changeId: number, signal?: AbortSignal): Promise<AiChangeTextsDTO> =>
+  requestJson(`${AI_URL}/chats/${chatId}/changes/${changeId}`, "The change could not be read", { signal }, toChatError);
+
+const decide = (chatId: string, what: "undo" | "keep", request: AiChangesRequestDTO, fallback: string): Promise<AiChangesResultDTO> =>
+  requestJson(`${AI_URL}/chats/${chatId}/changes/${what}`, fallback, { method: "POST", body: JSON.stringify(request) }, toChatError);
+
+export const undoAiChanges = (chatId: string, changes: number[]) => decide(chatId, "undo", { changes }, "The change could not be undone");
+
+export const keepAiChanges = (chatId: string, changes: number[]) => decide(chatId, "keep", { changes }, "The change could not be kept");

@@ -16,8 +16,10 @@ import type { NoteDTO, NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/not
 import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
 import { sessionFieldsIn } from "shared/domain/notes/sessionFields.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
-import { NotesApi } from "../api/notesApi.js";
-import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
+import { NotesApi, NotesApiError } from "../api/notesApi.js";
+import {
+  isNoteChangedError, useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes, useReloadNote, useSaveNote,
+} from "../api/query/useNoteQueries.js";
 import {
   createDraftRecoveryController,
   DraftRecoveryContext,
@@ -794,10 +796,30 @@ export const Notes: FC = () => {
     }));
     return `The changes in ${[...names].join(", ") || "an open note"} are not saved, so the agent would read the old text. Save or discard them, then send again.`;
   });
+  const reloadNote = useReloadNote();
+  const { mutateAsync: writeNote } = useSaveNote();
+  const readForChat = useStableCallback(async (path: string) => {
+    try {
+      return await reloadNote(path);
+    } catch (error) {
+      if (error instanceof NotesApiError && error.status === 404) return null;
+      throw error;
+    }
+  });
+  const saveForChat = useStableCallback(async (path: string, content: string, baseHash: string) => {
+    try {
+      await writeNote({ path, content, baseHash, reason: "restore" });
+      return true;
+    } catch (error) {
+      if (!isNoteChangedError(error)) throw error;
+      // The reply of the first try can have been lost.
+      return (await readForChat(path))?.content === content;
+    }
+  });
   const chatArea = useMemo<AiChatArea>(() => ({
     id: "notes", activeNote: chatPath === null ? null : { path: chatPath }, notePaths, assetPaths,
-    openNote: openFromChat, settle: settleForChat, look: lookAtVault,
-  }), [assetPaths, chatPath, lookAtVault, notePaths, openFromChat, settleForChat]);
+    openNote: openFromChat, settle: settleForChat, look: lookAtVault, readNote: readForChat, saveNote: saveForChat,
+  }), [assetPaths, chatPath, lookAtVault, notePaths, openFromChat, readForChat, saveForChat, settleForChat]);
 
   const isOpening = tree.isPending ? !hasUnsavedChanges : isElsewhere && !isEditing;
   /** The page shows its panes, not a message in their place. */

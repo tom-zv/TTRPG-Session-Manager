@@ -3,7 +3,9 @@ import { LuChevronDown } from "react-icons/lu";
 import type { AiAnswer, AiChat } from "shared/domain/ai/chat.js";
 import { Button } from "src/components/Button/Button.js";
 import type { AiChatArea } from "./area.js";
+import { AnswerChanges } from "./ChangedNotes.js";
 import { Message } from "./Message.js";
+import type { ChatChanges } from "./useChanges.js";
 import styles from "./MessageList.module.css";
 
 /** Closer to the end than this, a scroll down goes on following. */
@@ -21,34 +23,42 @@ const ENDED_WORDS: Record<AiAnswer["state"], string> = {
 };
 
 /** What became of an answer. While it runs the dots stand here, in a line of the same height. */
-const Outcome = ({ message, chat, isLast, providerName, onContinue }: {
+const Outcome = ({ message, chat, isLast, providerName, onContinue, area, changes }: {
   message: AiAnswer; chat: AiChat; isLast: boolean; providerName: string; onContinue: () => void;
+  area: AiChatArea; changes: ChatChanges;
 }) => {
   const { state } = message;
   const isRunning = state === "running";
   const words = isRunning
     ? (chat.state === "connecting" ? `Starting ${providerName}…` : RUNNING_WORDS[chat.state])
     : state === "failed" && message.parts.length === 0 ? "No answer" : ENDED_WORDS[state];
-  if (!isLast && !words) return null;
+  const notes = isRunning ? [] : message.changes ?? [];
   return (
-    <div className={styles.outcome}>
-      {isRunning && <Dots />}
-      {words && <span>{words}</span>}
-      {state === "interrupted" && isLast && <Button size="sm" onClick={onContinue}>Go on</Button>}
-    </div>
+    <>
+      {(words || (isLast && notes.length === 0)) && (
+        <div className={styles.outcome}>
+          {isRunning && <Dots />}
+          {words && <span>{words}</span>}
+          {state === "interrupted" && isLast && <Button size="sm" onClick={onContinue}>Go on</Button>}
+        </div>
+      )}
+      {notes.length > 0 && <AnswerChanges notes={notes} area={area} changes={changes} />}
+      {!isRunning && message.isMissingChanges && <p className={styles.missing}>Notes it changed last may be missing from this list.</p>}
+    </>
   );
 };
 
 interface MessageListProps {
   chat: AiChat;
   area: AiChatArea;
+  changes: ChatChanges;
   providerName: string;
   onContinue: () => void;
   /** How much a card above the input covers. The end can be scrolled out from under it. */
   covered: number;
 }
 
-export const MessageList = ({ chat, area, providerName, onContinue, covered }: MessageListProps) => {
+export const MessageList = ({ chat, area, changes, providerName, onContinue, covered }: MessageListProps) => {
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const isFollowing = useRef(true);
@@ -129,7 +139,7 @@ export const MessageList = ({ chat, area, providerName, onContinue, covered }: M
             <div key={message.id} className={styles.item}>
               <Message message={message} area={area} />
               {message.role === "answer" && (
-                <Outcome message={message} chat={chat} isLast={index === messages.length - 1} providerName={providerName} onContinue={onContinue} />
+                <Outcome message={message} chat={chat} isLast={index === messages.length - 1} providerName={providerName} onContinue={onContinue} area={area} changes={changes} />
               )}
             </div>
           ))}

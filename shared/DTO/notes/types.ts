@@ -72,8 +72,8 @@ export interface NoteVersionDTO {
   id: string;
   /** When it was replaced, ISO 8601. */
   at: string;
-  /** What replaced it. */
-  reason: NoteSaveReason | "before-change";
+  /** What replaced it. `agent`: an AI agent, which writes by itself. */
+  reason: NoteSaveReason | "before-change" | "agent";
   /** Bytes. */
   size: number;
   /** Another program had written it. False when that is not known. */

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { AiAnswer, AiChatUpdate, AiMessage, AiUserMessage } from "shared/domain/ai/chat.js";
+import { runningAnswer } from "shared/domain/ai/chatUpdates.js";
 import { resolveAiEnabled } from "shared/domain/users/preferences.js";
 import { getArea, type AiArea } from "src/ai/areas/areas.js";
 import { closeRuntimes, describeFailure, getProvider, getRuntime } from "src/ai/providers.js";
@@ -8,6 +10,8 @@ import { ConflictError, HttpError } from "src/api/HttpErrors.js";
 import userModel from "src/api/users/userModel.js";
 import { corePool, isDuplicateEntryError, withTransaction } from "src/db.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
+import { readChanges } from "../changes/changeStore.js";
+import type { ChangeWatch } from "../changes/changeTracker.js";
 import aiLockModel from "../lock/aiLockModel.js";
 import aiChatModel from "./aiChatModel.js";
 import { messageContent } from "./aiChatTransformer.js";
@@ -112,9 +116,10 @@ const ENDS: Record<AgentTurnEnd, Omit<End, "type">> = {
 async function runTurn(live: LiveChat, turn: Turn, area: AiArea, texts: string[], markPosition: number, release: () => void): Promise<void> {
   const { providerId } = live.chat;
   const answers = storeAnswer(live, turn);
+  const watch = area.watchChanges(turn.answerId);
   let end: Omit<End, "type">;
   try {
-    end = await ask(live, turn, area, texts, markPosition);
+    end = await ask(live, turn, area, watch, texts, markPosition);
   } catch (error) {
     // Only the kind is logged. The rest can quote what was asked or found, and is told in the chat.
     if (error instanceof AgentError) console.error(`AI turn failed (${providerId}): ${error.failure}`);
@@ -122,24 +127,52 @@ async function runTurn(live: LiveChat, turn: Turn, area: AiArea, texts: string[]
     end = { outcome: "failed", notice: error instanceof HttpError ? { tone: "error", title: "The answer failed", message: error.message, canRetry: true } : describeFailure(providerId, error) };
   }
   if (turn.isStopped) end = { outcome: isShuttingDown ? "interrupted" : "stopped" };
+  // While the area is held, and before the end is told: who hears of that sees the changed notes with it.
+  await tellChanges(live, turn, watch, turn.quiet === null);
   // Freed first: who hears of the end may send the next prompt at once.
   live.turn = null;
   live.storing += 1;
   // An agent that ignores its stop while it works for another chat goes on writing, so the area stays held.
-  if (turn.quiet) void turn.quiet.then(release);
-  else release();
+  // It is compared once more then, and until that is done the chat stays in memory.
+  if (turn.quiet) {
+    live.storing += 1;
+    void turn.quiet.then(() => tellChanges(live, turn, watch, true)).finally(() => {
+      live.storing -= 1;
+      release();
+    });
+  } else release();
   applyToChat(live, { type: "end", ...end });
   await answers.finish();
   live.storing -= 1;
 }
 
-async function ask(live: LiveChat, turn: Turn, area: AiArea, texts: string[], markPosition: number): Promise<Omit<End, "type">> {
+/** Compares the notes and tells what the answer changed, all of it each time. Never rejects. */
+async function tellChanges(live: LiveChat, turn: Turn, watch: ChangeWatch, isLast: boolean): Promise<void> {
+  let isMissingChanges = !await watch.settle(isLast);
+  const known = live.chat.messages.find(({ id }) => id === turn.answerId);
+  if (known?.role !== "answer") return;
+  let changes = known.changes ?? [];
+  try {
+    changes = (await readChanges(live.chat.id)).get(turn.answerId) ?? [];
+  } catch (error) {
+    logStoreError(error);
+    isMissingChanges = true;
+  }
+  if (!isMissingChanges && isDeepStrictEqual(changes, known.changes ?? [])) return;
+  applyToChat(live, { type: "changes", answerId: turn.answerId, changes, ...(isMissingChanges && { isMissingChanges }) });
+  if (live.turn === turn || !isMissingChanges) return;
+  const ended = live.chat.messages.find(({ id }) => id === turn.answerId);
+  if (ended) await aiChatModel.setMessageContent(corePool, ended.id, messageContent(ended)).catch(logStoreError);
+}
+
+async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch, texts: string[], markPosition: number): Promise<Omit<End, "type">> {
   // The lock can have ended while the prompt was stored, before this turn could be found.
   if (!await aiLockModel.findUnlock(corePool, turn.sessionToken)) turn.stop();
   if (turn.isStopped) return ENDS.stopped;
   area.beforeTurn();
   const runtime = getRuntime(live.chat.providerId);
-  const opened = await Promise.race([openSession(live, runtime, area), turn.stopped]);
+  // The agent gets nothing before every note is remembered.
+  const opened = await Promise.race([Promise.all([openSession(live, runtime, area), watch.ready]).then(([session]) => session), turn.stopped]);
   if (!opened || turn.isStopped) return ENDS.stopped;
 
   const { session, isNew, wasForgotten } = opened;
@@ -169,6 +202,10 @@ async function ask(live: LiveChat, turn: Turn, area: AiArea, texts: string[], ma
       aiChatModel.setSession(corePool, live.chat.id, session.id).catch(logStoreError);
     }
     applyToChat(live, update);
+    if (update.type !== "tool") return;
+    // Later updates of a call leave out what the first one said.
+    const part = runningAnswer(live.chat.messages)?.parts.find(candidate => candidate.type === "tool" && candidate.call.id === update.call.id);
+    if (part?.type === "tool") watch.heard(part.call);
   });
   if (result === "stopped") turn.quiet = runtime.whenQuiet(session.id);
   return ENDS[result];

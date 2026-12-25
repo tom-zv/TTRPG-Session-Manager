@@ -48,7 +48,8 @@
   background: var(--bg-secondary);
 }
 
-.planLine {
+.planLine,
+.review {
   display: flex;
   gap: 0.4375rem;
   min-height: var(--control-h-sm);
@@ -63,15 +64,22 @@
   width: 100%;
 }
 
-.planLine:hover {
+.review {
+  margin-left: auto;
+}
+
+.planLine:hover,
+.review:hover {
   color: var(--text-primary);
 }
 
-.planLine:focus-visible {
+.planLine:focus-visible,
+.review:focus-visible {
   outline-offset: -2px;
 }
 
-.planLine svg {
+.planLine svg,
+.review svg {
   flex-shrink: 0;
   width: 14px;
   height: 14px;

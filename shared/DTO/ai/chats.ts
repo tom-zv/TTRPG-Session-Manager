@@ -1,4 +1,4 @@
-import type { AiAreaId, AiChatSummary, AiNoteContext, AiNotice } from "shared/domain/ai/chat.js";
+import type { AiAreaId, AiChatSummary, AiNoteChange, AiNoteContext, AiNotice } from "shared/domain/ai/chat.js";
 
 /** Answer of `GET /api/ai/chats?area=`, the last used first. Chats without a message are left out. */
 export interface AiChatsDTO {
@@ -42,4 +42,28 @@ export interface AiProviderDTO {
 /** Answer of `GET /api/ai/providers`. */
 export interface AiProvidersDTO {
   providers: AiProviderDTO[];
+}
+
+/** Answer of `GET /api/ai/chats/:id/changes/:changeId`: the note before and after the answer. Null where there was none, or it was not kept. */
+export interface AiChangeTextsDTO {
+  before: string | null;
+  after: string | null;
+}
+
+/**
+ * Body of `POST /api/ai/chats/:id/changes/undo` and `/keep`: the changes meant, in any order. Undo goes
+ * from the newest to the oldest. Sent again it does nothing twice.
+ */
+export interface AiChangesRequestDTO {
+  changes: number[];
+}
+
+/** What became of each. Everyone who watches the chat is told too. */
+export interface AiChangesResultDTO {
+  changes: {
+    id: number;
+    state: AiNoteChange["state"];
+    /** Why it was not undone, when asking again can help. Nothing was written then. */
+    problem?: string;
+  }[];
 }

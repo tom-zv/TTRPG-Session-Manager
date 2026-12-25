@@ -56,7 +56,7 @@ export function endAnswer(answer: AiAnswer, end: Pick<Extract<AiChatUpdate, { ty
 
 /**
  * The chat after an update. Without an answer under way an update of one changes nothing, so a word
- * that arrives after the end cannot open it again.
+ * that arrives after the end cannot open it again. What became of its notes can change at any time.
  */
 export function applyAiUpdate(chat: AiChat, update: AiChatUpdate): AiChat {
   switch (update.type) {
@@ -74,6 +74,13 @@ export function applyAiUpdate(chat: AiChat, update: AiChatUpdate): AiChat {
       return { ...chat, model: update.model };
     case "usage":
       return { ...chat, usage: update.usage };
+    case "changes":
+      return {
+        ...chat,
+        messages: chat.messages.map(message => (message.id === update.answerId && message.role === "answer"
+          ? { ...message, changes: update.changes, ...(update.isMissingChanges && { isMissingChanges: true }) }
+          : message)),
+      };
   }
 
   const answer = runningAnswer(chat.messages);

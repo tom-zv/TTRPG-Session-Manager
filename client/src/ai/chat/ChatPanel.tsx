@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { LuCheck, LuChevronDown, LuChevronRight, LuCircle, LuListChecks, LuLoader, LuPanelRightClose, LuPlus } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuChevronRight, LuCircle, LuFileDiff, LuListChecks, LuLoader, LuPanelRightClose, LuPlus } from "react-icons/lu";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
 import type { AiChat, AiPlanEntry } from "shared/domain/ai/chat.js";
 import { findLatestPlan, summarizePlan } from "shared/domain/ai/chatUpdates.js";
 import { Button } from "src/components/Button/Button.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { FormErrorAlert } from "src/components/FormControls/index.js";
 import type { useAiLock } from "../useAiLock.js";
 import type { AiChatArea } from "./area.js";
+import { countNotes, ReviewDialog, UndoCompare } from "./ChangedNotes.js";
 import { ChatLock } from "./ChatLock.js";
 import { Composer } from "./Composer.js";
 import { chatTitle, EmptyChat } from "./EmptyChat.js";
@@ -50,7 +52,8 @@ const statusOf = (chat: AiChat, providerName: string, isOffline: boolean): strin
   if (chat.state === "working" || chat.state === "connecting") return `${providerName} is answering`;
   const last = chat.messages.at(-1);
   if (last?.role !== "answer") return "";
-  return { running: "", done: "Answer finished", stopped: "Answer stopped", interrupted: "Answer interrupted: the server restarted", failed: "" }[last.state];
+  const done = last.changes?.length ? `Answer finished, ${countNotes(last.changes)} changed` : "Answer finished";
+  return { running: "", done, stopped: "Answer stopped", interrupted: "Answer interrupted: the server restarted", failed: "" }[last.state];
 };
 
 interface ChatPanelProps {
@@ -67,7 +70,8 @@ interface ChatPanelProps {
 export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, onHide }: ChatPanelProps) => {
   const panel = useRef<HTMLElement>(null);
   const [covered, setCovered] = useState(0);
-  const { chat, chatId, notice, isOffline } = shown;
+  const [isReview, setIsReview] = useState(false);
+  const { chat, chatId, notice, isOffline, changes } = shown;
   const providerId = chat?.providerId ?? shown.providers[0]?.id ?? "";
   const providerName = shown.providers.find(({ id }) => id === providerId)?.name ?? "the agent";
   const isOpen = lock?.step === null;
@@ -112,8 +116,16 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
       {isOpen && (
         <div className={styles.body}>
           {showsPlan && <PlanStrip key={`plan ${chatId}`} plan={plan} />}
+          {changes.left.length > 0 && (
+            <div className={styles.strip}>
+              <button type="button" className={styles.review} aria-haspopup="dialog" onClick={() => setIsReview(true)}>
+                <LuFileDiff aria-hidden="true" />
+                {countNotes(changes.left)} changed in this chat · Review
+              </button>
+            </div>
+          )}
           {chatId !== null && chat && chat.messages.length > 0
-            ? <MessageList key={chatId} chat={chat} area={area} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
+            ? <MessageList key={chatId} chat={chat} area={area} changes={changes} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
             : chatId !== null && !chat
               ? <p className={styles.reading} role="status">Reading the chat…</p>
               : <EmptyChat providerId={providerId} providerName={providerName} recent={shown.recent} error={shown.listError} onOpen={id => { shown.openChat(id); focusInput(); }} />}
@@ -133,6 +145,16 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
             onStop={() => void shown.stop()}
             onAnswer={(approvalId, choiceId) => void shown.answer(approvalId, choiceId)}
             onCover={setCovered}
+          />
+          {isReview && chat && <ReviewDialog key={`review ${chatId}`} area={area} changes={changes} onClose={() => setIsReview(false)} />}
+          {changes.comparing && <UndoCompare key={changes.comparing.id} note={changes.comparing} area={area} changes={changes} />}
+          <ConfirmDialog
+            isOpen={changes.asking !== null}
+            title={`Undo ${countNotes(changes.asking ?? [])}?`}
+            message="They go back to the text from before the answer. A note you edited since is left as it is."
+            confirmLabel="Undo all"
+            onConfirm={changes.confirm}
+            onCancel={changes.cancel}
           />
         </div>
       )}

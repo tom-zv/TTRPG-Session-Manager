@@ -430,7 +430,7 @@ export async function duplicateNote(
   notePath: string,
   vaultId: string,
   isFree: (candidate: string) => boolean,
-): Promise<string> {
+): Promise<{ path: string; bytes: Buffer }> {
   const problem = validateNotePath(notePath);
   if (problem) throw new ValidationError(problem);
   const root = await openVault(vaultId);
@@ -447,19 +447,53 @@ export async function duplicateNote(
     const tooLong = diskNameProblem(name) ?? validateNotePath(candidate);
     if (tooLong) throw new ValidationError(tooLong);
     if (names.has(name.toLowerCase()) || !isFree(candidate)) continue;
-    // Hidden until it is whole, then given its name without replacing anything.
-    const temp = await acquireTemp(folder);
     try {
-      await temp.handle.writeFile(bytes).finally(() => temp.handle.close());
-      await fs.chmod(temp.path, (await fs.stat(abs)).mode & 0o666);
-      await assertFolderUnchanged(folder);
-      await fs.link(temp.path, path.join(folder.parentAbs, name));
-      return candidate;
+      await publishNew(folder, name, bytes, (await fs.stat(abs)).mode & 0o666);
+      return { path: candidate, bytes };
     } catch (err) {
       if (errorCode(err) !== "EEXIST") throw err;
-    } finally {
-      await removeOwnedTemp(folder, temp);
     }
+  }
+}
+
+/** Writes a new file: hidden until it is whole, then given its name without replacing anything (`EEXIST`). */
+async function publishNew(folder: VerifiedFolder, name: string, bytes: Buffer, mode: number): Promise<void> {
+  const temp = await acquireTemp(folder);
+  try {
+    await temp.handle.writeFile(bytes).finally(() => temp.handle.close());
+    await fs.chmod(temp.path, mode);
+    await assertFolderUnchanged(folder);
+    await fs.link(temp.path, path.join(folder.parentAbs, name));
+  } finally {
+    await removeOwnedTemp(folder, temp);
+  }
+}
+
+/**
+ * Writes a note that was deleted anew, byte for byte, and the folders it was in if they went too. Never
+ * replaces anything: 409 when the folder has the name already, whatever its case.
+ */
+export async function rewriteNote(notePath: string, bytes: Buffer, vaultId: string): Promise<void> {
+  const problem = validateNotePath(notePath);
+  if (problem) throw new ValidationError(problem);
+  const root = await openVault(vaultId);
+  let parent = "";
+  for (const segment of notePath.split("/").slice(0, -1)) {
+    const { parentAbs } = await resolveParentFolder(root, `${parent}${segment}`);
+    parent += `${segment}/`;
+    const abs = path.join(parentAbs, segment);
+    if (await directoryIdentity(abs)) continue;
+    // A file, a link or another spelling has the name.
+    if ((await namesIn(parentAbs)).has(segment.toLowerCase())) throw taken(parent.slice(0, -1));
+    await fs.mkdir(abs);
+  }
+  const folder = await resolveParentFolder(root, notePath);
+  if ((await namesIn(folder.parentAbs)).has(folder.leaf.toLowerCase())) throw taken(notePath);
+  try {
+    await publishNew(folder, folder.leaf, bytes, 0o666 & ~process.umask());
+  } catch (err) {
+    if (errorCode(err) === "EEXIST") throw taken(notePath);
+    throw err;
   }
 }
 

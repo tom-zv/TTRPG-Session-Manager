@@ -3,9 +3,9 @@ import { restingState } from "shared/domain/ai/chatUpdates.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import type { AgentChatDB, AgentMessageDB } from "./types.js";
 
-/** What the message holds beside its id and role, for the `content` column. */
+/** What the message holds beside its id and role, for the `content` column. The changed notes have a table of their own. */
 export function messageContent({ id: _id, role: _role, ...content }: AiMessage): string {
-  return JSON.stringify(content);
+  return JSON.stringify("changes" in content ? { ...content, changes: undefined } : content);
 }
 
 export const chatToSummary = (row: AgentChatDB): AiChatSummary =>

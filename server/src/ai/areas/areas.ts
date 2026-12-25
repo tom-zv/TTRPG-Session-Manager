@@ -1,4 +1,5 @@
 import type { AiAreaId, AiNoteContext } from "shared/domain/ai/chat.js";
+import type { ChangeWatch } from "src/api/ai/changes/changeTracker.js";
 import { notesArea } from "./notesArea.js";
 
 /** A part of the app the GM chats in: where its agent works and what it is told. */
@@ -11,6 +12,8 @@ export interface AiArea {
   hold: () => () => void;
   /** Runs at the start of a turn, which does not wait for it. */
   beforeTurn: () => void;
+  /** Follows what the agent of this answer changes, from its `ready` on. */
+  watchChanges: (answerId: string) => ChangeWatch;
   /** The note sent along with a prompt, checked, as a text for the agent. */
   describeNote: (note: AiNoteContext) => string;
 }

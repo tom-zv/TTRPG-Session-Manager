@@ -9,7 +9,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const OBJECT_GRACE_MS = DAY_MS;
 export const AUTOSAVE_INTERVAL_MS = 5 * 60 * 1000;
 
-export const VERSION_REASONS = ["save", "autosave", "cue", "restore", "before-change"] as const;
+export const VERSION_REASONS = ["save", "autosave", "cue", "restore", "before-change", "agent"] as const;
 export type NoteVersionReason = (typeof VERSION_REASONS)[number];
 
 /** UTC timestamp to the millisecond plus 64 bits of randomness; opaque, never a path. */
