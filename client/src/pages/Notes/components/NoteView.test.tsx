@@ -30,6 +30,7 @@ function vault(content: string) {
   const state = {
     file: { path, content, hash: "hash-1" } as NoteDTO,
     saves: [] as Save[],
+    reasons: [] as (string | null)[],
     refuse: undefined as undefined | (() => HttpResponse<never> | Response | Promise<Response>),
     /** Holds each PUT until it settles, so a save stays in flight. */
     hold: undefined as undefined | Promise<void>,
@@ -38,6 +39,7 @@ function vault(content: string) {
     http.get("/api/notes/note", () => json(state.file)),
     http.put("/api/notes/note", async ({ request }) => {
       const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await request.arrayBuffer());
+      state.reasons.push(new URL(request.url).searchParams.get("reason"));
       state.saves.push({
         path: new URL(request.url).searchParams.get("path"),
         ifMatch: request.headers.get("If-Match"),
@@ -177,6 +179,7 @@ test("Adding an action under a heading saves the note with the marker after that
   await saveSoundAction(user, "Creak");
 
   expect(await screen.findByRole("button", { name: "Creak" })).toBeVisible();
+  expect(state.reasons).toEqual(["cue"]);
   expect(state.saves).toEqual([
     {
       path,

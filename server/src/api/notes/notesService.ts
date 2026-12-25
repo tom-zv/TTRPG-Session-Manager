@@ -6,12 +6,19 @@ import type {
   NoteImagesDTO,
   NotePathDTO,
   NoteRecoveryDTO,
+  NoteOperationDTO,
+  NoteOperationRecovery,
   NoteReferencesResponseDTO,
+  NoteSaveDTO,
+  NoteSaveReason,
   NoteSearchResponseDTO,
   NoteTrashDTO,
   NoteTreeDTO,
+  NoteVersionsDTO,
+  NoteVersionTextDTO,
 } from "shared/DTO/notes/types.js";
 import { decodeDestination, nameOf } from "shared/domain/notes/noteReferences.js";
+import { openHistory, readHistory, readVersionText, startHistoryCleanUp, type OpenHistory } from "./noteVersions/noteHistory.js";
 import { checkConnection, commitOperation, getOperations, previewOperation, recoverOperation } from "./operations/runner.js";
 import { listReferences } from "./referenceIndex.js";
 import { listImages } from "./trash/images.js";
@@ -30,12 +37,13 @@ import {
 } from "./vaultStore.js";
 import { writeInTurn } from "./vaultQueue.js";
 
-// The vault store plays the model's role (filesystem instead of SQL). The service adds two rules: a
-// write takes its turn in the vault's queue, and it starts the day's backup, which the request neither
-// waits for nor fails with.
-async function writeVault<T>(write: () => Promise<T>): Promise<T> {
-  const result = await writeInTurn(write);
+// The vault store plays the model's role (filesystem instead of SQL). The service adds three rules: a
+// write takes its turn in the vault's queue, the notes' history is up to date before it, and it starts
+// the day's backup and clean-up, which the request neither waits for nor fails with.
+async function writeVault<T>(write: (history: OpenHistory) => Promise<T>): Promise<T> {
+  const result = await writeInTurn(async () => write(await openHistory()));
   startDailyBackup();
+  startHistoryCleanUp();
   return result;
 }
 
@@ -51,12 +59,53 @@ async function getAsset(assetPath: string): Promise<{ absolutePath: string; cont
   return resolveAsset(assetPath);
 }
 
-async function saveNote(notePath: string, content: string, expectedHash: string): Promise<NoteDTO> {
-  return writeVault(() => writeNote(notePath, content, expectedHash));
+async function saveNote(notePath: string, content: string, expectedHash: string, reason: NoteSaveReason = "save"): Promise<NoteSaveDTO> {
+  return writeVault(async history => {
+    let historyProblem: string | null = null;
+    let isNew = false;
+    const note = await writeNote(notePath, content, expectedHash, async replaced => {
+      isNew = true;
+      historyProblem = await history.keep(notePath, replaced, reason);
+    });
+    // The same bytes again do not make a text from outside the app's own.
+    if (isNew) history.wrote(notePath, note.hash, reason);
+    return { ...note, historyProblem };
+  });
+}
+
+async function getVersions(notePath: string): Promise<NoteVersionsDTO> {
+  return writeInTurn(() => readHistory(notePath));
+}
+
+async function getVersion(notePath: string, id: string): Promise<NoteVersionTextDTO> {
+  return writeInTurn(() => readVersionText(notePath, id));
+}
+
+/**
+ * Which notes a change that was kept half done has moved is read from the disk, so it is looked at
+ * right away and once more before the next change starts. Whether that works matters to nobody here.
+ */
+async function noteFinishedMoves(): Promise<void> {
+  await writeInTurn(openHistory).catch(() => {});
+}
+
+async function commit(vaultId: string, operationId: string): Promise<NoteOperationDTO> {
+  await noteFinishedMoves();
+  return commitOperation(vaultId, operationId);
+}
+
+async function recoverAndNote(vaultId: string, operationId: string, action: NoteOperationRecovery): Promise<NoteOperationDTO> {
+  const operation = await recoverOperation(vaultId, operationId, action);
+  await noteFinishedMoves();
+  return operation;
 }
 
 async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
-  return writeVault(() => createVaultNote(notePath, vaultId));
+  return writeVault(async history => {
+    const note = await createVaultNote(notePath, vaultId);
+    history.wrote(notePath, note.hash);
+    return note;
+  });
 }
 
 async function createAsset(
@@ -82,9 +131,11 @@ async function namesLinksKnow(): Promise<Set<string>> {
 
 async function duplicateNote(notePath: string, vaultId: string): Promise<NotePathDTO> {
   return {
-    path: await writeVault(async () => {
+    path: await writeVault(async history => {
       const known = await namesLinksKnow();
-      return duplicateVaultNote(notePath, vaultId, candidate => !known.has(nameOf(candidate).toLowerCase()));
+      const copy = await duplicateVaultNote(notePath, vaultId, candidate => !known.has(nameOf(candidate).toLowerCase()));
+      history.wrote(copy, null);
+      return copy;
     }),
   };
 }
@@ -126,6 +177,8 @@ export default {
   getNote,
   getAsset,
   saveNote,
+  getVersions,
+  getVersion,
   createNote,
   createAsset,
   createFolder,
@@ -134,8 +187,8 @@ export default {
   getReferences,
   getOperations,
   previewOperation,
-  commitOperation,
-  recoverOperation,
+  commitOperation: commit,
+  recoverOperation: recoverAndNote,
   getTrash,
   getImages,
   checkConnection,

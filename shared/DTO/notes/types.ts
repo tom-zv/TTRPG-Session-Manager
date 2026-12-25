@@ -29,6 +29,44 @@ export interface NoteDTO {
   hash: string;
 }
 
+/** What a save is for: the `reason` query value of `PUT /api/notes/note`, `save` when it is left out. */
+export type NoteSaveReason = "save" | "autosave" | "cue" | "restore";
+
+/** Answer of `PUT /api/notes/note`: the note as it is now. */
+export interface NoteSaveDTO extends NoteDTO {
+  /** Why the text it replaced was not kept in the note's history. The save itself worked. */
+  historyProblem: string | null;
+}
+
+/** A text a note had until the app replaced it. */
+export interface NoteVersionDTO {
+  /** Opaque. */
+  id: string;
+  /** When it was replaced, ISO 8601. */
+  at: string;
+  /** What replaced it. */
+  reason: NoteSaveReason | "before-change";
+  /** Bytes. */
+  size: number;
+  /** Another program had written it. False when that is not known. */
+  outside: boolean;
+}
+
+/** Answer of `GET /api/notes/versions?path=`. */
+export interface NoteVersionsDTO {
+  /** Newest first. */
+  versions: NoteVersionDTO[];
+  /** Why nothing is kept: there is no usable backup folder. */
+  problem: string | null;
+}
+
+/** Answer of `GET /api/notes/versions/:id?path=`. */
+export interface NoteVersionTextDTO {
+  id: string;
+  /** Byte-exact, as in `NoteDTO`. */
+  content: string;
+}
+
 /** Body of `POST /api/notes/note`: the vault-relative path of the new, empty note. */
 export interface CreateNoteRequestDTO {
   path: string;

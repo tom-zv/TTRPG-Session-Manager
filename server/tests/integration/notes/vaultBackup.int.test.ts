@@ -46,7 +46,8 @@ function hold(): () => void {
   const held = new Promise<void>(resolve => { release = resolve; });
   const realOpen = fs.open;
   vi.spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {
-    if (String(file).includes(`${path.sep}objects${path.sep}`)) await held;
+    // The save itself waits for the text it replaces, which is kept beside the backups.
+    if (String(file).includes(`${path.sep}objects${path.sep}`) && !String(file).includes(`${path.sep}versions${path.sep}`)) await held;
     return realOpen(file, flags, mode);
   });
   return release;

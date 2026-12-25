@@ -17,6 +17,7 @@ import {
   FiArrowLeft,
   FiCheck,
   FiCode,
+  FiColumns,
   FiCopy,
   FiFileText,
   FiGrid,
@@ -50,7 +51,14 @@ import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../serv
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "../CreateLinkedNote.js";
 import { LinkListbox, linkOptionId, LinkPopover } from "../NoteLinkList.js";
-import type { ImageLookup, NoteSurface, SurfaceEdit, SurfaceEvents, SurfaceSettings } from "../../services/noteSurface.js";
+import {
+  replaceSource,
+  type ImageLookup,
+  type NoteSurface,
+  type SurfaceEdit,
+  type SurfaceEvents,
+  type SurfaceSettings,
+} from "../../services/noteSurface.js";
 import { useSourceMode } from "../../services/sourceMode.js";
 import { actionTrigger } from "./actionTrigger.js";
 import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
@@ -58,6 +66,7 @@ import { TableMenu, TableToolbar } from "./TableToolbar.js";
 import { TemplateDialog } from "./TemplateDialog.js";
 import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
 import type { EditorTableState, TableCommand } from "./surface/noteSurface.js";
+import { ConflictDialog, type Conflict } from "../NoteHistory/ConflictDialog.js";
 import linkStyles from "../NoteLinkList.module.css";
 import styles from "./NoteEditor.module.css";
 
@@ -331,6 +340,10 @@ export function NoteEditor({
   const [command, setCommand] = useState<LinkCommand | null>(null);
   const [creating, setCreating] = useState<Creating | null>(null);
   const [templateDialog, setTemplateDialog] = useState<TemplateInsertion | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  /** A picture that finishes uploading waits then, so the compared draft stays as it is. */
+  const comparing = useRef(false);
+  useLayoutEffect(() => { comparing.current = conflict !== null; });
   /** Set by Escape until the next `[[`. */
   const dismissed = useRef(false);
   /** A selection the first `[` replaced, to be put back after the second, and the text that `[` left. */
@@ -374,6 +387,7 @@ export function NoteEditor({
   }
   if (creating && !(isActive && creating.sessionId === session.id)) setCreating(null);
   if (command && !(listOwner && command.sessionId === session.id && command.source === draft)) setCommand(null);
+  if (conflict && !(isActive && conflict.sessionId === session.id)) setConflict(null);
   if (templateDialog && !(listOwner && templateDialog.sessionId === session.id && templateDialog.source === draft)) {
     setTemplateDialog(null);
   }
@@ -509,7 +523,7 @@ export function NoteEditor({
   const vaultBlocked = vaultChanged || vaultUnverified;
   const checking = session.restoreChecking;
   /** True while a save or reload is under way, including one started earlier in this render. */
-  const isBusy = () => inFlight.current || latestBusyRef.current !== null;
+  const isBusy = () => inFlight.current || comparing.current || latestBusyRef.current !== null;
 
   /** What the draft is when an operation starts, to tell afterwards whether it changed meanwhile. */
   const draftMark = () => {
@@ -607,6 +621,25 @@ export function NoteEditor({
         updateStatus({ error: "The note could not be reloaded: " + messageOf(failure, "Failed to load the note") });
       }
     });
+  };
+
+  /** Reads the file as it is now and opens it beside the draft. */
+  const compareWithDisk = () => run("reloading", async () => {
+    try {
+      const disk = await reloadNote(path);
+      setConflict({ sessionId: session.id, disk, draft: latestDraftRef.current, saved: session.draft.saved, eol });
+    } catch (failure) {
+      updateStatus({ error: "The note on disk could not be read: " + messageOf(failure, "Failed to load the note") });
+    }
+  });
+
+  /** Takes the text made of both. The next save goes against the file as it was shown, so a newer one is refused again. */
+  const takeComparedText = (text: string): boolean => {
+    if (!conflict || conflict.draft !== latestDraftRef.current || !replaceSource(place, text)) return false;
+    const { disk } = conflict;
+    updateDraft(current => ({ ...current, draft: text, saved: disk.content, baseHash: disk.hash, seen: null }));
+    updateStatus({ changedOnDisk: false, restoreWarning: null, error: null, copy: null });
+    return true;
   };
 
   const copyDraft = async () => {
@@ -1451,6 +1484,11 @@ export function NoteEditor({
                   </p>
                 </div>
                 <div className={styles.problemActions}>
+                  {(changedOnDisk || restoreWarning === "changed") && isDirty && (
+                    <Button size="sm" variant="primary" icon={<FiColumns aria-hidden="true" />} disabled={disabled || checking || !editor} onClick={() => void compareWithDisk()}>
+                      Compare
+                    </Button>
+                  )}
                   {(changedOnDisk || restoreWarning === "changed") && (
                     <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
                       Reload
@@ -1581,6 +1619,14 @@ export function NoteEditor({
             onOpenNewTab?.(notePath, false);
           }}
           onClose={() => setCreating(null)}
+        />
+      )}
+      {conflict && (
+        <ConflictDialog
+          conflict={conflict}
+          onUse={takeComparedText}
+          returnFocusRef={textBox}
+          onClose={() => setConflict(null)}
         />
       )}
       {templateDialog && (

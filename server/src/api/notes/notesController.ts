@@ -1,6 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import type { NextFunction, Request, Response } from "express";
-import { MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteOperationRecovery } from "shared/DTO/notes/types.js";
+import { MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteOperationRecovery, type NoteSaveReason } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import notesService from "./notesService.js";
@@ -36,6 +36,17 @@ function readIfMatch(req: Request): string {
     throw new ValidationError("If-Match must be the note's content hash");
   }
   return hash;
+}
+
+const SAVE_REASONS: readonly NoteSaveReason[] = ["save", "autosave", "cue", "restore"];
+
+/** What a save is for; `save` when the request does not say. */
+function readSaveReason(req: Request): NoteSaveReason {
+  const asked: unknown = req.query.reason;
+  if (asked === undefined) return "save";
+  const reason = SAVE_REASONS.find(known => known === asked);
+  if (!reason) throw new ValidationError(`reason must be one of: ${SAVE_REASONS.join(", ")}`);
+  return reason;
 }
 
 /** A text field of a JSON body, exactly as sent; 400 when it is missing. */
@@ -98,10 +109,27 @@ async function putNote(req: Request, res: Response, next: NextFunction) {
   try {
     const path = readPathQuery(req);
     const expectedHash = readIfMatch(req);
+    const reason = readSaveReason(req);
     const body: unknown = req.body;
     if (!Buffer.isBuffer(body)) throw new ValidationError("Send the note as text/markdown");
     const content = body.toString("utf8");
-    res.status(200).json(await notesService.saveNote(path, content, expectedHash));
+    res.status(200).json(await notesService.saveNote(path, content, expectedHash, reason));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getVersions(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getVersions(readPathQuery(req)));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getVersion(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getVersion(readPathQuery(req), String(req.params.id)));
   } catch (err) {
     next(err);
   }
@@ -285,6 +313,8 @@ export default {
   getNote,
   getAsset,
   putNote,
+  getVersions,
+  getVersion,
   createNote,
   createAsset,
   createFolder,

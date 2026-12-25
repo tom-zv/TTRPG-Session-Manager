@@ -216,18 +216,25 @@ export async function readNote(notePath: string): Promise<NoteDTO> {
   return { path: notePath, content: bytes.toString("utf8"), hash: hashContent(bytes) };
 }
 
-async function assertUnchanged(abs: string, expectedHash: string): Promise<void> {
+/** The note's bytes, which are still the ones the caller read. */
+async function assertUnchanged(abs: string, expectedHash: string): Promise<Buffer> {
   const current = await fs.readFile(abs);
   if (hashContent(current) !== expectedHash) throw new HttpError(412, NOTE_CHANGED);
   // A read decodes invalid bytes to U+FFFD, so saving that text back would replace them (10-R2).
   if (!isUtf8(current)) throw new HttpError(422, NOT_UTF8);
+  return current;
 }
 
-/** Replaces an existing note that still has the content the caller read. Never creates a note. */
+/**
+ * Replaces an existing note that still has the content the caller read. Never creates a note.
+ * `keep` gets the bytes that are about to be replaced by others, and must not throw. The note is
+ * replaced once it is done.
+ */
 export async function writeNote(
   notePath: string,
   content: string,
   expectedHash: string,
+  keep?: (replaced: Buffer) => Promise<void>,
 ): Promise<NoteDTO> {
   const problem = validateNotePath(notePath);
   if (problem) throw new ValidationError(problem);
@@ -249,7 +256,12 @@ export async function writeNote(
     await fs.writeFile(temp, bytes, { flag: "wx" });
     await fs.chmod(temp, stats.mode & 0o7777);
     // Obsidian may have saved while the temp file was being written.
-    await assertUnchanged(abs, expectedHash);
+    const replaced = await assertUnchanged(abs, expectedHash);
+    if (keep && !replaced.equals(bytes)) {
+      await keep(replaced);
+      // Keeping waits for a disk, and what Obsidian saved meanwhile must not be lost.
+      await assertUnchanged(abs, expectedHash);
+    }
     await fs.rename(temp, abs);
   } catch (err) {
     await fs.rm(temp, { force: true }).catch(() => {});

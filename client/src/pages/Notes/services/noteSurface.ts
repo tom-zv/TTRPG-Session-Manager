@@ -5,7 +5,7 @@
 import type { EditorState, StateEffect } from "@codemirror/state";
 import type { NoteEffect } from "shared/domain/notes/types.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
-import type { LineEnding } from "../hooks/useNoteDraft.js";
+import { textareaValue, type LineEnding } from "../hooks/useNoteDraft.js";
 
 /**
  * A passage handed between the rendered note and the source editor: a one-based source line, and
@@ -90,6 +90,22 @@ export interface NoteSurface {
   rememberScroll: () => void;
   restoreScroll: () => void;
   destroy: () => void;
+}
+
+/**
+ * Puts a whole text into the open editor, byte for byte and as one undo step. False, and nothing done,
+ * while there is no editor or text is composed in it. Do not call it while the note saves or reloads.
+ */
+export function replaceSource(place: EditorPlace, next: string): boolean {
+  const { surface } = place;
+  if (!surface || surface.isComposing()) return false;
+  const before = textareaValue(surface.source());
+  surface.editSource(next);
+  // The editor tells of a change to the text it shows. Other line breaks alone are none.
+  if (textareaValue(next) === before) {
+    place.events.current?.edited({ source: next, caret: surface.selection().end, typing: false, typed: null, composing: false });
+  }
+  return true;
 }
 
 /** The editor of one edit session: what it keeps while no view shows it, such as during a move to another pane. */

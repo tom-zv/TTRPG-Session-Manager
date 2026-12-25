@@ -18,9 +18,13 @@ import type {
   NotePathRequestDTO,
   NoteRecoveryDTO,
   NoteReferencesResponseDTO,
+  NoteSaveDTO,
+  NoteSaveReason,
   NoteSearchResponseDTO,
   NoteTrashDTO,
   NoteTreeDTO,
+  NoteVersionsDTO,
+  NoteVersionTextDTO,
 } from "shared/DTO/notes/types.js";
 import { readFailure, requestJson as request } from "src/api/request.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
@@ -53,8 +57,8 @@ export const NotesApi = {
     return requestJson(BASE + "/note?path=" + encodeURIComponent(path), "Failed to load the note", { signal });
   },
   /** Replaces the note if it still has the content `baseHash` was read from; otherwise 412. */
-  saveNote(path: string, content: string, baseHash: string): Promise<NoteDTO> {
-    return requestJson(BASE + "/note?path=" + encodeURIComponent(path), "Failed to save the note", {
+  saveNote(path: string, content: string, baseHash: string, reason: NoteSaveReason = "save"): Promise<NoteSaveDTO> {
+    return requestJson(BASE + "/note?path=" + encodeURIComponent(path) + "&reason=" + reason, "Failed to save the note", {
       method: "PUT",
       headers: {
         ...authenticatedJsonHeaders(),
@@ -63,6 +67,13 @@ export const NotesApi = {
       },
       body: content,
     });
+  },
+  /** The texts the note had before saves of the app replaced them, newest first. */
+  getVersions(path: string, signal?: AbortSignal): Promise<NoteVersionsDTO> {
+    return requestJson(BASE + "/versions?path=" + encodeURIComponent(path), "Failed to load the history", { signal });
+  },
+  getVersion(path: string, id: string, signal?: AbortSignal): Promise<NoteVersionTextDTO> {
+    return requestJson(BASE + "/versions/" + encodeURIComponent(id) + "?path=" + encodeURIComponent(path), "Failed to load this version", { signal });
   },
   /** Creates an empty note; 409 when anything already has that name, 404 when its folder does not exist. */
   createNote(path: string, vaultId: string): Promise<NoteDTO> {

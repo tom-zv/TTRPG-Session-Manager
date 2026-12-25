@@ -2,13 +2,16 @@ import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQu
 import { useCallback } from "react";
 import type {
   NoteBackupDTO,
+  NoteDTO,
   NoteOperationPreviewRequestDTO,
   NoteOperationRecovery,
   NoteOperationRequestDTO,
   NoteOperationsDTO,
   NoteRecoveryDTO,
+  NoteSaveReason,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
+import { reportHistory } from "../../services/historyNotice.js";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
 
@@ -87,14 +90,19 @@ function refreshTextQueries(queryClient: QueryClient) {
   void refreshReferences(queryClient);
 }
 
+/**
+ * Saves a note, `reason` saying what for. The answer is the note alone: why its old text could not be
+ * kept goes to `historyNotice`, which the note's view shows.
+ */
 export function useSaveNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ path, content, baseHash }: { path: string; content: string; baseHash: string }) => {
+    mutationFn: async ({ path, content, baseHash, reason }: { path: string; content: string; baseHash: string; reason?: NoteSaveReason }): Promise<NoteDTO> => {
       const filter = { queryKey: NOTE_KEYS.note(path), exact: true };
       // A read already on its way would put the older text and hash back after the save.
       await queryClient.cancelQueries(filter);
-      const saved = await NotesApi.saveNote(path, content, baseHash);
+      const { historyProblem, ...saved } = await NotesApi.saveNote(path, content, baseHash, reason);
+      reportHistory(path, historyProblem ?? null);
       // The same for a read started while saving; cancelling it restores what it started from.
       await queryClient.cancelQueries(filter);
       return saved;
@@ -103,7 +111,29 @@ export function useSaveNote() {
     onSuccess: (note) => {
       queryClient.setQueryData(NOTE_KEYS.note(note.path), note);
       refreshTextQueries(queryClient);
+      void restart(queryClient, NOTE_KEYS.versions(note.path));
     },
+  });
+}
+
+/** The versions of a note, read again each time its history opens. */
+export function useNoteVersions(path: string) {
+  return useQuery({
+    queryKey: NOTE_KEYS.versions(path),
+    queryFn: ({ signal }) => NotesApi.getVersions(path, signal),
+    staleTime: 0,
+    gcTime: 30_000,
+    retry: false,
+  });
+}
+
+export function useNoteVersion(path: string, id: string | null) {
+  return useQuery({
+    queryKey: NOTE_KEYS.version(path, id ?? ""),
+    queryFn: id === null ? skipToken : ({ signal }) => NotesApi.getVersion(path, id, signal),
+    staleTime: Infinity,
+    gcTime: 60_000,
+    retry: false,
   });
 }
 

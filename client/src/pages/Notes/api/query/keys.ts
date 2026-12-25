@@ -2,6 +2,10 @@ export const NOTE_KEYS = {
   all: ["notes"] as const,
   tree: () => [...NOTE_KEYS.all, "tree"] as const,
   note: (path: string) => [...NOTE_KEYS.all, "note", path] as const,
+  allVersions: () => [...NOTE_KEYS.all, "versions"] as const,
+  versions: (path: string) => [...NOTE_KEYS.allVersions(), path] as const,
+  /** Apart from the lists: a version's text never changes. */
+  version: (path: string, id: string) => [...NOTE_KEYS.all, "version", path, id] as const,
   searches: () => [...NOTE_KEYS.all, "search"] as const,
   search: (query: string) => [...NOTE_KEYS.searches(), query] as const,
   allReferences: () => [...NOTE_KEYS.all, "references"] as const,

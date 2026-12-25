@@ -43,13 +43,15 @@ import {
   type NoteEditSession,
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
-import { showPassage, type Passage } from "../services/noteSurface.js";
+import { replaceSource, showPassage, type Passage } from "../services/noteSurface.js";
 import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "./CreateLinkedNote.js";
 import { canLinkPhrase, CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
 import { CueShelf } from "./CueShelf.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
+import { HistoryDialog, type ShownText } from "./NoteHistory/HistoryDialog.js";
+import { HistoryNotice } from "./NoteHistory/HistoryNotice.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
 import { LinkPopover } from "./NoteLinkList.js";
@@ -335,13 +337,18 @@ export function NoteView({
   const queryClient = useQueryClient();
   const reloadNote = useReloadNote();
   // A new edit belongs to the vault the workspace shows now.
-  const vaultId = useDraftRecoveryContext()?.currentVaultId ?? null;
+  const recovery = useDraftRecoveryContext();
+  const hasRecovery = recovery !== null;
+  const vaultId = recovery?.currentVaultId ?? null;
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
   /** Selected text being turned into a note link, with the version its offsets were read from. */
   const [linking, setLinking] = useState<{ path: string; hash: string; phrase: CueTarget; anchor: PopoverAnchor } | null>(null);
   /** A missing link whose note is being created. */
   const [creating, setCreating] = useState<{ path: string; name: string; embed: boolean } | null>(null);
+  /** The note whose history is open. */
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
+  const historyButton = useRef<HTMLButtonElement | null>(null);
   const createReturnRef = useRef<HTMLElement | null>(null);
   // A link is only missing while the whole list is at hand: not loading, failed or cut.
   const tree = useNoteTree({ enabled: false });
@@ -613,6 +620,31 @@ export function NoteView({
   if (linking && (!isActive || !isActivePane || currentEdit || linking.path !== path)) setLinking(null);
   if (creating && (!isActive || currentEdit || creating.path !== path)) setCreating(null);
 
+  if (historyOf !== null && (!isActive || historyOf !== path)) setHistoryOf(null);
+
+  const openHistory = (button: HTMLButtonElement) => {
+    historyButton.current = button;
+    setHistoryOf(path);
+  };
+  const shownTextOf = (edit: NoteEditSession | null): ShownText | null =>
+    edit
+      ? { content: edit.draft.draft, hash: edit.draft.baseHash, isDirty: isNoteDraftDirty(edit.draft) }
+      : note.data ? { content: note.data.content, hash: note.data.hash, isDirty: false } : null;
+  const latestEdit = () => {
+    const edit = tabSession ? tabSession.getSnapshot().edit : localEdit;
+    return edit?.path === path ? edit : null;
+  };
+  const shownText = shownTextOf(currentEdit);
+  const historyBlocked = currentEdit?.restoreChecking
+    ? "This draft is still being checked against the file on disk. Nothing can be restored until then."
+    : hasRecovery && currentEdit && currentEdit.vaultId !== null && currentEdit.vaultId !== vaultId
+      ? "This draft may belong to another vault, so nothing can be restored here."
+      : null;
+  const putInDraft = (content: string): boolean => {
+    const edit = latestEdit();
+    return edit !== null && edit.busy === null && replaceSource(edit.place, content);
+  };
+
   const open = (anchor: PopoverAnchor, at: DialogTarget) => {
     // Only the open picker's own button can be pressed without closing it first.
     if (dialog) setDialog(null);
@@ -826,6 +858,13 @@ export function NoteView({
       pressed: shelfOpen,
       disabled: !isReading,
       onClick: () => setShelfChoice(!shelfOpen),
+    }, {
+      label: "History",
+      icon: <FiClock aria-hidden="true" />,
+      title: "Earlier versions of this note",
+      iconOnly: true,
+      disabled: !isReading || edits.pending,
+      onClick: openHistory,
     }] : []),
     ...(showColumnsToggle ? [{
       label: "Columns",
@@ -885,6 +924,14 @@ export function NoteView({
             actions={readerActions}
             isActive={isActive && isActivePane}
             onClosePicker={addingAtTop ? () => setDialog(null) : undefined}
+          />
+        )}
+        {editable && currentEdit && (
+          <Button
+            variant="ghost" size="sm" iconOnly icon={<FiClock aria-hidden="true" />}
+            aria-label="History" title="Earlier versions of this note"
+            disabled={currentEdit.busy !== null}
+            onClick={event => openHistory(event.currentTarget)}
           />
         )}
         {/* The editor puts its commands here, where Edit was. */}
@@ -1114,6 +1161,7 @@ export function NoteView({
               />
             </div>
           )}
+          {editable && <HistoryNotice path={path} />}
           {editable && isReading && (
             <CuePlacementBar
               placing={isPlacing && isActivePane ? cuePlacement.carried : null}
@@ -1133,6 +1181,17 @@ export function NoteView({
         )}
       </div>
 
+      {historyOf !== null && shownText && (
+        <HistoryDialog
+          path={historyOf}
+          shown={shownText}
+          getShown={() => shownTextOf(latestEdit())}
+          blocked={historyBlocked}
+          onUseInDraft={putInDraft}
+          returnFocusRef={historyButton}
+          onClose={() => setHistoryOf(null)}
+        />
+      )}
       {linking && note.data && (
         <LinkPopover
           anchor={linking.anchor}

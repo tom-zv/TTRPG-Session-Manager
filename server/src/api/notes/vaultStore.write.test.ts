@@ -96,6 +96,20 @@ describe("vault store writes", () => {
     await expect(readFile(file, "utf8")).resolves.toBe("saved by Obsidian\n");
   });
 
+  test("what another program saves while the replaced text is being kept is not lost", async () => {
+    const target = path.join(vault, "Kept.md");
+    await writeFile(target, "old");
+    const { hash } = await readNote("Kept.md");
+    const kept: string[] = [];
+    const saving = writeNote("Kept.md", "mine", hash, async replaced => {
+      kept.push(replaced.toString("utf8"));
+      await writeFile(target, "from Obsidian");
+    });
+    await expect(saving).rejects.toMatchObject({ statusCode: 412 });
+    expect(kept).toEqual(["old"]);
+    expect(await readFile(target, "utf8")).toBe("from Obsidian");
+  });
+
   test("a note that is not valid UTF-8 is refused with 422 and its bytes are unchanged", async () => {
     // "Café naïve" in Latin-1: é and ï are single bytes that are not valid UTF-8.
     const latin1 = Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65, 0x0a]);

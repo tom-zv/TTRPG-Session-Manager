@@ -14,6 +14,8 @@ export interface NoteReaderAction {
   title?: string;
   pressed?: boolean;
   disabled?: boolean;
+  /** Without its name while the header is wide enough for a row of buttons. */
+  iconOnly?: boolean;
   className?: string;
 }
 
@@ -54,7 +56,7 @@ export function NoteReaderActions({ actions, isActive, onClosePicker }: {
   }, [open]);
 
   const buttons = actions.map(action => {
-    const iconOnly = !compact && action.pressed !== undefined;
+    const iconOnly = !compact && (action.iconOnly || action.pressed !== undefined);
     return (
       <Button
         key={action.label}

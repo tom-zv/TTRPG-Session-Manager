@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -189,12 +189,66 @@ test("a GM saves a note over HTTP and reads the new text back", async () => {
     .set("If-Match", `"${read.body.hash}"`)
     .send(content)
     .expect(200);
-  expect(saved.body).toEqual({ path: "Campaign/Session 1.md", content, hash: hashOf(content) });
+  const { historyProblem, ...note } = saved.body;
+  expect(note).toEqual({ path: "Campaign/Session 1.md", content, hash: hashOf(content) });
+  // Tests have no backup folder, so nothing is kept, and the answer says so.
+  expect(historyProblem).toEqual(expect.any(String));
 
   const reread = await asToken(agent.get("/api/notes/note"), gm.token)
     .query({ path: "Campaign/Session 1.md" })
     .expect(200);
-  expect(reread.body).toEqual(saved.body);
+  expect(reread.body).toEqual(note);
+});
+
+test("a GM lists the versions of a note and reads one, and bad or foreign requests are refused", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const get = (url: string, query: object) => asToken(agent.get(`/api/notes${url}`), gm.token).query(query);
+  const save = (content: string, before: string, query: object) => asToken(agent.put("/api/notes/note"), gm.token)
+    .query({ path: "Index.md", ...query }).set("Content-Type", "text/markdown").set("If-Match", `"${hashOf(before)}"`).send(content);
+
+  const none = await get("/versions", { path: "Index.md" }).expect(200);
+  expect(none.body).toEqual({ versions: [], problem: expect.any(String) });
+
+  const backups = await fs.mkdtemp(path.join(os.tmpdir(), "vault-versions-"));
+  const savedBackupDir = process.env.NOTES_BACKUP_DIR;
+  process.env.NOTES_BACKUP_DIR = backups;
+  try {
+    const first = await save("\uFEFFtwo\r\n", "# Index\n", { reason: "cue" }).expect(200);
+    expect(first.body.historyProblem).toBeNull();
+    await save("three", "\uFEFFtwo\r\n", {}).expect(200);
+    await save("four", "three", { reason: "before-change" }).expect(400);
+    await save("four", "three", { reason: ["save", "cue"] }).expect(400);
+    await save("four", "another", {}).expect(412);
+
+    const list = await get("/versions", { path: "Index.md" }).expect(200);
+    expect(list.body).toEqual({
+      problem: null,
+      versions: [
+        { id: expect.any(String), at: expect.any(String), reason: "save", size: 8, outside: false },
+        { id: expect.any(String), at: expect.any(String), reason: "cue", size: 8, outside: false },
+      ],
+    });
+    const { id } = list.body.versions[0];
+    const text = await get(`/versions/${id}`, { path: "Index.md" }).expect(200);
+    expect(text.body).toEqual({ id, content: "\uFEFFtwo\r\n" });
+
+    await get("/versions", {}).expect(400);
+    await get("/versions", { path: "../Index.md" }).expect(400);
+    await get(`/versions/${id}`, { path: "Campaign/Session 1.md" }).expect(404);
+    await get("/versions/..%2F..%2Fvault.json", { path: "Index.md" }).expect(404);
+    for (const url of ["/versions", `/versions/${id}`]) {
+      const request = () => agent.get(`/api/notes${url}`).query({ path: "Index.md" });
+      await request().expect(401);
+      await asToken(request(), player.token).expect(403);
+    }
+    // The first save started the day's backup.
+    await vi.waitFor(async () => expect((await get("/backups", {})).body.running).toBeNull(), { timeout: 10_000 });
+  } finally {
+    process.env.NOTES_BACKUP_DIR = savedBackupDir;
+    await fs.rm(backups, { recursive: true, force: true });
+  }
 });
 
 test("a save without If-Match is refused with 428, and a save sent as JSON instead of text/markdown is a 400", async () => {

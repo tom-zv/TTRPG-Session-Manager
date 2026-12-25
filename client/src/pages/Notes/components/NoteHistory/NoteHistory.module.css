@@ -1,0 +1,230 @@
+.dialog {
+  width: min(84rem, calc(100vw - 32px));
+  height: calc(100vh - min(10vh, 72px) - 16px);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.columns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: var(--spacing-md);
+  min-height: 0;
+}
+
+.list {
+  overflow-y: auto;
+  padding-right: var(--spacing-sm);
+  border-right: 1px solid var(--border-color);
+}
+
+.list ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day {
+  margin: var(--spacing-sm) 0 var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.version {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.version:hover {
+  background: var(--bg-hover);
+}
+
+.version[aria-current="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.time {
+  font-weight: var(--fw-medium);
+}
+
+.size,
+.reason {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.reason {
+  grid-column: 1 / -1;
+}
+
+.hint {
+  margin: var(--spacing-sm) 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.detail,
+.compare {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.changes {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-md);
+}
+
+.side {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* In one column the marks tell the two apart, so each name carries the colour of its lines. */
+.sides[data-narrow] .side[data-side="left"] {
+  color: var(--danger-text);
+}
+
+.sides[data-narrow] .side[data-side="right"] {
+  color: var(--success);
+}
+
+.texts {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.texts :global(.cm-editor) {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.texts :global(.cm-scroller) {
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+
+.texts :global(.cm-content) {
+  caret-color: var(--text-primary);
+}
+
+.texts :global(.cm-gutters) {
+  border: 0;
+  background: transparent;
+}
+
+.texts :global(.cm-merge-a .cm-changedLine),
+.texts :global(.cm-deletedChunk) {
+  background: rgba(var(--danger-rgb), 0.12);
+}
+
+.texts :global(.cm-merge-b .cm-changedLine) {
+  background: rgba(var(--success-rgb), 0.12);
+}
+
+.texts :global(.cm-merge-a .cm-changedText),
+.texts :global(.cm-deletedChunk .cm-deletedText) {
+  background: rgba(var(--danger-rgb), 0.35);
+}
+
+.texts :global(.cm-merge-b .cm-changedText) {
+  background: rgba(var(--success-rgb), 0.35);
+}
+
+.texts :global(.cm-merge-revert) {
+  width: 2rem;
+}
+
+.texts [data-take] {
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 var(--spacing-xs);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.texts [data-take]:hover {
+  background: var(--bg-hover);
+}
+
+.problem {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}
+
+.footer .hint {
+  flex: 1;
+  margin: 0;
+}
+
+/* Lies over the top of the note, so it moves no text and hides none of the editor's own notices. */
+.notice {
+  position: absolute;
+  z-index: var(--z-raised);
+  top: var(--spacing-sm);
+  right: var(--spacing-md);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: min(28rem, calc(100% - 2 * var(--spacing-md)));
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}

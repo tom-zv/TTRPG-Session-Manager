@@ -44,7 +44,7 @@ export function useNoteEdits(path: string | null, viewedHash: string | undefined
     saving.current = true;
     setPending(true);
     try {
-      return { saved: await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash }) };
+      return { saved: await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash, reason: "cue" }) };
     } catch (error) {
       if (isNoteChangedError(error)) return { error: "changed" };
       return { error: error instanceof Error ? error.message : "Failed to save the note" };
