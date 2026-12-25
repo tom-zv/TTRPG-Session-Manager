@@ -832,3 +832,41 @@ test("An embed's headings and cues are not part of the note around it: not its o
   // Before and after each of the three blocks of the note, and nothing inside the embed.
   expect(rowTargets(rendered).map(target => target.placement)).toHaveLength(4);
 });
+
+test("The outline closes by itself without room for it, can be opened all the same, and comes back with the room.", async () => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly callback: () => void) { observers.add(callback); }
+    observe() {}
+    unobserve() {}
+    disconnect() { observers.delete(this.callback); }
+  });
+  let width = 1000;
+  const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => width);
+  const resize = (next: number) => act(() => {
+    width = next;
+    observers.forEach(measure => measure());
+  });
+  try {
+    vault("# One\n\n## Two\n");
+    const user = userEvent.setup();
+    renderView();
+    const outline = () => screen.queryByRole("navigation", { name: "On this page" });
+    await waitFor(() => expect(outline()).toBeInTheDocument());
+    resize(923);
+    expect(outline()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show note outline" }));
+    expect(outline()).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Hide note outline" }));
+    expect(outline()).not.toBeInTheDocument();
+    resize(924);
+    expect(outline()).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Hide note outline" }));
+    resize(800);
+    resize(1000);
+    expect(outline()).not.toBeInTheDocument();
+  } finally {
+    offsetWidth.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

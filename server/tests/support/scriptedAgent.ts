@@ -1,0 +1,61 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Under the server, so that it finds the protocol's package there. */
+const program = fileURLToPath(new URL("../fixtures/scriptedAgent.mjs", import.meta.url));
+
+export interface AgentBehaviour {
+  start?: "crash" | "hang";
+  signedOut?: boolean;
+  takesSystemPrompt?: boolean;
+  /** Does not end when it is told to, only when it is killed. */
+  stubborn?: boolean;
+  /** How long a word of the long answer, and a pretended command, take. */
+  wordMs?: number;
+  runMs?: number;
+}
+
+export type AgentLogEntry =
+  | { what: "start"; pid: number; env: Record<string, string> }
+  | { what: "new"; sessionId: string; params: { cwd: string; systemPrompt?: { mode: string; content: { text: string }[] } } }
+  | { what: "resume"; params: { sessionId: string } }
+  | { what: "option"; params: { sessionId: string; configId: string; value: string } }
+  | { what: "cancel"; params: { sessionId: string } }
+  | { what: "answered"; outcome: { outcome: string; optionId?: string } }
+  | { what: "prompt"; sessionId: string; texts: string[] };
+
+export interface ScriptedAgent {
+  /** For `AI_CLAUDE_COMMAND`. */
+  command: string;
+  behave: (behaviour: AgentBehaviour) => Promise<void>;
+  /** Makes it lose every conversation it had. */
+  forget: () => Promise<void>;
+  log: <What extends AgentLogEntry["what"]>(what: What) => Promise<Extract<AgentLogEntry, { what: What }>[]>;
+}
+
+/** Puts a stand-in for an agent's program in `folder`; `fixtures/scriptedAgent.mjs` says what it understands. */
+export async function installScriptedAgent(folder: string): Promise<ScriptedAgent> {
+  const command = path.join(folder, "agent");
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(command, `#!/bin/sh\nexec "${process.execPath}" "${program}" "${folder}"\n`, { mode: 0o755 });
+  return {
+    command,
+    behave: behaviour => fs.writeFile(path.join(folder, "behaviour.json"), JSON.stringify(behaviour)),
+    forget: () => fs.rm(path.join(folder, "sessions.json"), { force: true }),
+    log: async what => {
+      const text = await fs.readFile(path.join(folder, "log.jsonl"), "utf8").catch(() => "");
+      const entries = text.split("\n").filter(Boolean).map(line => JSON.parse(line) as AgentLogEntry);
+      return entries.filter((entry): entry is Extract<AgentLogEntry, { what: typeof what }> => entry.what === what);
+    },
+  };
+}
+
+export const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};

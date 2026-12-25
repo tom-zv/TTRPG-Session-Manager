@@ -6,6 +6,10 @@
   background: var(--bg-primary);
 }
 
+.besideChat {
+  height: 100%;
+}
+
 .centeredState {
   display: grid;
   place-items: center;

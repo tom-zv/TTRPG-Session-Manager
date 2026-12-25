@@ -34,7 +34,7 @@ async function patchPreferences(user: Viewer, patch: UserPreferencesPatch) {
     ? (db: SqlExecutor) => aiLockModel.deleteUserUnlocks(db, user.id)
     : undefined;
   const preferences = ownPreferences(user, await userModel.patchPreferences(user.id, patch, endUnlocks));
-  if (patch.ai) announceAiLock(user.id);
+  if (patch.ai) await announceAiLock(user.id);
   return preferences;
 }
 

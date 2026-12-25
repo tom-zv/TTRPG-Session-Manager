@@ -1,0 +1,21 @@
+import type { AiAreaId, AiNoteContext } from "shared/domain/ai/chat.js";
+import { notesArea } from "./notesArea.js";
+
+/** A part of the app the GM chats in: where its agent works and what it is told. */
+export interface AiArea {
+  /** The folder the agent works in, or the error that says why there is none. */
+  folder: () => Promise<string>;
+  /** Standing instructions of every session. */
+  instructions: readonly string[];
+  /** Keeps away what must not happen while an agent works there. Throws when it cannot now. Answers the release. */
+  hold: () => () => void;
+  /** Runs at the start of a turn, which does not wait for it. */
+  beforeTurn: () => void;
+  /** The note sent along with a prompt, checked, as a text for the agent. */
+  describeNote: (note: AiNoteContext) => string;
+}
+
+const AREAS: Record<AiAreaId, AiArea> = { notes: notesArea };
+
+export const isAreaId = (value: unknown): value is AiAreaId => typeof value === "string" && Object.hasOwn(AREAS, value);
+export const getArea = (id: AiAreaId): AiArea => AREAS[id];

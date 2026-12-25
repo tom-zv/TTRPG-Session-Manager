@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { NoteOperationDTO } from "shared/DTO/notes/types.js";
 import { installFakeObsidian, type FakeObsidian } from "../../../../tests/support/fakeObsidian.js";
 import notesService from "../notesService.js";
+import { holdStructure } from "../vaultQueue.js";
 import { bridgeTiming } from "./obsidianBridge.js";
 import {
   checkConnection, commitOperation as commitMove, getOperations, operationTiming, previewOperation, recoverOperation as recoverMove,
@@ -499,6 +500,19 @@ describe("a server killed in the middle", { timeout: 60_000 }, () => {
     });
     expect(await settled()).toMatchObject({ state: "failed", problems: [] });
     expect(await listing()).toEqual(before);
+  });
+
+  test("while an AI agent works in the vault it is only looked at, and judged afterwards", async () => {
+    await killedAt("first move");
+    const release = holdStructure();
+    try {
+      expect((await getOperations()).operation).toMatchObject({ state: "running" });
+      expect(await blockersOf("Plain.md", "Other.md")).toContain("Stop the answer first");
+      expect((await getOperations()).operation).toMatchObject({ state: "running" });
+    } finally {
+      release();
+    }
+    expect(await settled()).toMatchObject({ state: "failed" });
   });
 
   test("before the new folder of an empty one is made: the old one stays", async () => {

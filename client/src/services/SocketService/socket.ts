@@ -6,6 +6,13 @@ const socketInstances: Record<string, Socket> = {};
 const socketTokens: Record<string, string | null> = {};
 
 /**
+ * The AI's namespace. The server looks at the cookies of its handshake, so it gets a connection of its own
+ * that can be made anew after an unlock. It is also closed when AI is switched off or locked out, not only
+ * when the session has ended, so whoever uses it finds out why and connects again. It never gives up.
+ */
+const AI_NAMESPACE = '/ai';
+
+/**
  * Get or create a socket instance for a specific namespace. A socket is bound to the account it
  * authenticated as at its handshake, so a cached socket of another session is replaced.
  */
@@ -26,9 +33,11 @@ export const getSocket = (namespace: string = '/'): Socket => {
   // Get auth token for socket authentication
   const token = currentToken;
   
+  const isAi = namespace === AI_NAMESPACE;
   // Create new socket instance
   const socket = io(`${baseUrl}${namespace}`, {
-    reconnectionAttempts: 5,
+    reconnectionAttempts: isAi ? Infinity : 5,
+    forceNew: isAi,
     reconnectionDelay: 1000,
     autoConnect: true,
     auth: {
@@ -41,9 +50,9 @@ export const getSocket = (namespace: string = '/'): Socket => {
   //   console.log(`Socket connected to namespace: ${namespace}`);
   // });
 
-  // The server itself closes a socket only when its session has ended.
+  // The server itself closes any other socket only when its session has ended.
   socket.on('disconnect', (reason) => {
-    if (reason === 'io server disconnect') reportSessionRefused();
+    if (reason === 'io server disconnect' && !isAi) reportSessionRefused();
   });
 
   socket.on('connect_error', (error) => {

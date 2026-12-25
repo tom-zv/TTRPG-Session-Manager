@@ -27,7 +27,7 @@ import { findDamaged, recoverEntries, removeFromVault, settleEntries, writeToVau
 import { newEntryId, openEntry, type TrashRecord } from "../trash/trashStore.js";
 import { createBackupBeforeChange, openBackupContext, type ReadyContext } from "../vaultBackup/runner.js";
 import { sameTree } from "../vaultBackup/vaultWalk.js";
-import { changeStructure, isStructureChanging } from "../vaultQueue.js";
+import { changeStructure, isStructureChanging, isStructureHeld, STRUCTURE_HELD } from "../vaultQueue.js";
 import { errorCode, VAULT_CHANGED, VAULT_UNAVAILABLE } from "../vaultStore.js";
 import { appSteps, chosenMover, type MoveSteps } from "./appMover.js";
 import { planAppMove } from "./appPlan.js";
@@ -218,8 +218,9 @@ async function settleAbandoned(context: ReadyContext): Promise<Journal | null> {
 /** The last operation, settled when its process is gone. Null when there was none. */
 async function lastOperation(context: ReadyContext): Promise<Journal | null> {
   const journal = await lastJournal(context.store, context.vaultId);
-  if (journal?.state !== "running" || isStructureChanging() || await runsElsewhere(journal)) return journal;
-  return changeStructure(() => settleAbandoned(context));
+  if (journal?.state !== "running" || isStructureChanging() || isStructureHeld() || await runsElsewhere(journal)) return journal;
+  // Only a look, so an AI answer that began meanwhile is no error: the next look settles it.
+  return isStructureHeld() ? journal : changeStructure(() => settleAbandoned(context));
 }
 
 export async function getOperations(): Promise<NoteOperationsDTO> {
@@ -234,7 +235,7 @@ export async function getOperations(): Promise<NoteOperationsDTO> {
     if (journal === null) return { ...answer, operation: null };
     if (journal.state !== "running") return { ...answer, operation: describe(journal) };
     // Nobody waits for this answer to settle it: the page asks again while something runs.
-    if (!isStructureChanging() && !(await runsElsewhere(journal))) {
+    if (!isStructureChanging() && !isStructureHeld() && !(await runsElsewhere(journal))) {
       lastOperation(ready).catch((err: unknown) => console.error("Notes: an interrupted change could not be judged.", err));
     }
     return { ...answer, operation: describeLive(liveOf(journal, "checking")) };
@@ -322,6 +323,8 @@ export async function previewOperation(
   if (change.kind === "restore") await openBackupContext(vaultId);
   if (isStructureChanging()) {
     problems.push("The vault is being reorganised. Wait until it is done");
+  } else if (isStructureHeld()) {
+    problems.push(STRUCTURE_HELD);
   } else if (context.location.state === "ready") {
     const last = await lastOperation(await openBackupContext(vaultId));
     lastId = last?.id;
@@ -371,7 +374,7 @@ export async function commitOperation(vaultId: string, id: string): Promise<Note
     id,
     answer: new Promise<NoteOperationDTO>((resolve, reject) => {
       // Claimed in the same tick as the queue, so that the same request sent twice finds it.
-      const current: Live | null = isStructureChanging() ? null : {
+      const current: Live | null = isStructureChanging() || isStructureHeld() ? null : {
         id, subject: preview.subject,
         startedAt: new Date().toISOString(), phase: "checking", filesDone: 0, journal: null,
       };

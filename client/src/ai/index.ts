@@ -2,3 +2,5 @@
 // in the bundle everyone gets, so what it exports loads its real contents on demand.
 export { AiFeature } from "./AiFeature.js";
 export { AiDialog } from "./LazyAiDialog.js";
+export { AiChatDock } from "./LazyAiChatDock.js";
+export type { AiChatArea } from "./chat/area.js";

@@ -115,7 +115,7 @@ export async function logout(token: string): Promise<void>{
 
   // Its AI unlock goes with the session.
   await authModel.deleteSession(token);
-  announceAiLock(session.user_id);
+  await announceAiLock(session.user_id);
 }
 
 /** Changes the user's own password and signs out their other devices; `keptToken` stays signed in, with AI locked. */
@@ -135,7 +135,7 @@ export async function changePassword(
     await aiLockModel.deleteUserUnlocks(db, userId);
   });
   disconnectUserSockets(userId, keptToken);
-  announceAiLock(userId);
+  await announceAiLock(userId);
 }
 
 // No 0/o, 1/l or i: a GM reads the password out or copies it by hand.

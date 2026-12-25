@@ -21,10 +21,12 @@ const { dbConfig } = await import('../../src/config/server-config.js');
 const { rebuildSchema } = await import('./testDb.js');
 const { registerUser } = await import('../../src/api/auth/authService.js');
 const { asToken, createHttpAgent } = await import('./http.js');
+const { setUpAiLock } = await import('./aiLock.js');
 const { closeSocketServers, emitWithAck, startSocketServer } = await import('./socket.js');
 
 const UI_SEED = {
   password: 'ui-check-only',
+  aiPassword: 'ui-check-only-ai',
   gm: { username: 'ui-gm', email: 'ui-gm@example.test' },
   player: { username: 'ui-player', email: 'ui-player@example.test' },
   campaign: 'UI Check Campaign',
@@ -55,6 +57,9 @@ async function signIn(username: string) {
 await registerUser({ ...UI_SEED.gm, password: UI_SEED.password, isGM: true });
 const gm = await signIn(UI_SEED.gm.username);
 const asGm = (request: Test) => asToken(request, gm.token);
+
+// AI has its lock and is off, as the GM finds it. The command that sets the lock up has no route.
+const ai = await setUpAiLock(gm.id, UI_SEED.aiPassword);
 
 // Campaign with the player, who registers by invitation like anyone else.
 const { campaign } = created<{ campaign: { id: number } }>(
@@ -125,6 +130,8 @@ const state = {
   password: UI_SEED.password,
   gm: { id: gm.id, username: UI_SEED.gm.username },
   player: { id: player.id, username: UI_SEED.player.username },
+  // Codes: `codeAt(Buffer.from(secret, 'hex'), codeStep())` of src/api/ai/lock/totp.ts.
+  ai: { password: ai.password, secret: ai.secret.toString('hex') },
   campaign: { id: campaign.id, name: UI_SEED.campaign },
   pc: { templateId: pc.templateId, name: pc.name, controlledBy: UI_SEED.player.username },
   compendium: {

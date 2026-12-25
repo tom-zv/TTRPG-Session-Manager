@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import type { AiLockDTO } from "shared/DTO/ai/types.js";
+import { useEffect, useRef, type RefObject } from "react";
 import { AI_LOCK_SETUP_COMMAND, AI_STEP_MESSAGES } from "shared/domain/ai/lock.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
+import { FormErrorAlert } from "src/components/FormControls/index.js";
 import { ToggleSwitch } from "src/pages/EncounterManager/components/dnd5e/Shared/ToggleSwitch/ToggleSwitch.js";
+import { formatTime, UnlockForm } from "./UnlockForm.js";
+import { useAiProviders } from "./useAiProviders.js";
 import { useAiDevices, useAiLock } from "./useAiLock.js";
 import { useAiSwitch } from "./useAiSwitch.js";
 import styles from "./AiDialog.module.css";
@@ -16,7 +17,6 @@ export interface AiDialogProps {
   onClose: () => void;
 }
 
-const formatTime = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const formatDay = (iso: string) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 
 /** The GM's AI settings: the switch, and the lock with its trusted devices. */
@@ -63,6 +63,7 @@ export const AiDialog = ({ userId, returnFocusRef, onClose }: AiDialogProps) => 
                 <Button size="sm" loading={lockNow.isPending} onClick={() => lockNow.mutate()}>Lock now</Button>
               </div>
               <FormErrorAlert error={lockNow.error?.message} />
+              <Agents userId={userId} />
               <Devices userId={userId} />
             </>
           )}
@@ -72,36 +73,27 @@ export const AiDialog = ({ userId, returnFocusRef, onClose }: AiDialogProps) => 
   );
 };
 
-const UnlockForm = ({ lock, unlock }: { lock: AiLockDTO; unlock: ReturnType<typeof useAiLock>["unlock"] }) => {
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    // A code works once, so a new try needs a new one.
-    unlock.mutate(lock.knownDevice ? { password } : { password, code }, { onError: () => setCode("") });
-  };
-
+/** The program of each agent at the server. Looking starts none. */
+const Agents = ({ userId }: { userId: number }) => {
+  const { data, error } = useAiProviders(userId, true);
   return (
-    <form className={styles.lock} onSubmit={onSubmit}>
-      <FormField label="AI password">
-        {/* Not "current-password": a password manager would offer, or replace, the sign-in password. */}
-        <input type="password" autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} required />
-      </FormField>
-      {!lock.knownDevice && (
-        <>
-          <FormField label="Code from your authenticator app">
-            <input type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} required />
-          </FormField>
-          <p className={styles.hint}>This browser is new. After this it is trusted for 30 days and asks for the password only.</p>
-        </>
-      )}
-      <FormErrorAlert error={unlock.error?.message
-        ?? (lock.closedUntil ? `Too many wrong tries. Try again after ${formatTime(lock.closedUntil)}.` : undefined)} />
-      <div className="dialog-buttons">
-        <Button type="submit" variant="primary" loading={unlock.isPending}>Unlock</Button>
-      </div>
-    </form>
+    <section aria-labelledby="ai-agents" className={styles.lock}>
+      <h3 id="ai-agents" className={styles.heading}>Agents</h3>
+      <FormErrorAlert error={error?.message} />
+      <ul className={styles.devices}>
+        {data?.map(({ id, name, isRunning, problem }) => (
+          <li key={id}>
+            <div className={styles.name}>
+              {name} {problem ? <Badge tone="danger">Not ready</Badge> : isRunning && <Badge tone="success">Running</Badge>}
+            </div>
+            <div className={styles.hint}>
+              {problem ? problem.message : isRunning ? "Stops by itself when it has nothing to do." : "Starts with your first message."}
+              {problem?.command && <> <code>{problem.command}</code></>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 };
 

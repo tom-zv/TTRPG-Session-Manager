@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from "react";
+import { LuCheck, LuChevronDown, LuChevronRight, LuCircle, LuListChecks, LuLoader, LuPanelRightClose, LuPlus } from "react-icons/lu";
+import type { AiLockDTO } from "shared/DTO/ai/types.js";
+import type { AiChat, AiPlanEntry } from "shared/domain/ai/chat.js";
+import { findLatestPlan, summarizePlan } from "shared/domain/ai/chatUpdates.js";
+import { Button } from "src/components/Button/Button.js";
+import { FormErrorAlert } from "src/components/FormControls/index.js";
+import type { useAiLock } from "../useAiLock.js";
+import type { AiChatArea } from "./area.js";
+import { ChatLock } from "./ChatLock.js";
+import { Composer } from "./Composer.js";
+import { chatTitle, EmptyChat } from "./EmptyChat.js";
+import { MessageList } from "./MessageList.js";
+import type { ShownChat } from "./useChat.js";
+import styles from "./ChatPanel.module.css";
+
+const PLAN_ICONS = { done: <LuCheck aria-hidden="true" />, running: <LuLoader aria-hidden="true" />, waiting: <LuCircle aria-hidden="true" /> };
+const PLAN_WORDS = { done: "Done: ", running: "Now: ", waiting: "" };
+
+/** The plan in one line. Opened, it lies over the messages. */
+const PlanStrip = ({ plan }: { plan: AiPlanEntry[] }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const { done, total, current } = summarizePlan(plan);
+  return (
+    <div className={styles.strip}>
+      <button type="button" className={styles.planLine} aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}>
+        <LuListChecks aria-hidden="true" />
+        <strong>Plan {done}/{total}</strong>
+        {current && <span className={styles.planNow}>· {current.text}</span>}
+        {isOpen ? <LuChevronDown aria-hidden="true" /> : <LuChevronRight aria-hidden="true" />}
+      </button>
+      {isOpen && (
+        <ol className={styles.plan}>
+          {plan.map((entry, index) => (
+            <li key={index} data-state={entry.state}>
+              {PLAN_ICONS[entry.state]}
+              <span><span className="visually-hidden">{PLAN_WORDS[entry.state]}</span>{entry.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+};
+
+/** What a screen reader hears of the chat: turns and questions, never the words as they stream. */
+const statusOf = (chat: AiChat, providerName: string, isOffline: boolean): string => {
+  if (isOffline) return "";
+  if (chat.approvals[0]) return `${providerName} asks: ${chat.approvals[0].title}`;
+  if (chat.state === "working" || chat.state === "connecting") return `${providerName} is answering`;
+  const last = chat.messages.at(-1);
+  if (last?.role !== "answer") return "";
+  return { running: "", done: "Answer finished", stopped: "Answer stopped", interrupted: "Answer interrupted: the server restarted", failed: "" }[last.state];
+};
+
+interface ChatPanelProps {
+  area: AiChatArea;
+  lock: AiLockDTO | undefined;
+  lockError: string | undefined;
+  unlock: ReturnType<typeof useAiLock>["unlock"];
+  shown: ShownChat;
+  /** The GM just asked for the panel. */
+  takesFocus: boolean;
+  onHide: () => void;
+}
+
+export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, onHide }: ChatPanelProps) => {
+  const panel = useRef<HTMLElement>(null);
+  const [covered, setCovered] = useState(0);
+  const { chat, chatId, notice, isOffline } = shown;
+  const providerId = chat?.providerId ?? shown.providers[0]?.id ?? "";
+  const providerName = shown.providers.find(({ id }) => id === providerId)?.name ?? "the agent";
+  const isOpen = lock?.step === null;
+  const plan = chat && findLatestPlan(chat.messages);
+  // With nothing to do the plan of an old answer is of no use.
+  const showsPlan = plan && plan.length > 0 && chat.messages.at(-1)?.role === "answer";
+
+  const focusInput = () => panel.current?.querySelector<HTMLElement>("[data-ai-input]")?.focus();
+  // The control the GM was in is gone: the button that showed the panel, or the form that unlocked it.
+  // A page that loads with the chat in it keeps the focus.
+  const lostFocus = useRef(takesFocus);
+  const isLocked = lock?.step === "locked";
+  useEffect(() => {
+    if (isLocked) lostFocus.current = true;
+    if (!isOpen || !lostFocus.current) return;
+    lostFocus.current = false;
+    if (document.activeElement === document.body) focusInput();
+  }, [isLocked, isOpen]);
+
+  // What cannot be used at all is said before anything is asked.
+  const missing = shown.providers.find(({ id }) => id === providerId)?.problem ?? null;
+  return (
+    <section
+      ref={panel}
+      className={styles.panel}
+      aria-label="Chat"
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !notice) return;
+        event.preventDefault();
+        shown.closeNotice();
+      }}
+    >
+      <div className={styles.bar}>
+        <span className={styles.title} title={isOpen && chat ? chatTitle(chat.title) : undefined}>{isOpen && chat ? chatTitle(chat.title) : "Chat"}</span>
+        {isOpen && (
+          <Button variant="ghost" size="sm" iconOnly icon={<LuPlus aria-hidden="true" />} aria-label="New chat" title="New chat" onClick={() => { shown.newChat(); focusInput(); }} />
+        )}
+        <Button variant="ghost" size="sm" iconOnly icon={<LuPanelRightClose aria-hidden="true" />} aria-label="Hide chat" title="Hide chat" onClick={onHide} />
+      </div>
+      {!isOpen && lock && <ChatLock lock={lock} unlock={unlock} hasDraft={shown.draft.text !== ""} takesFocus={takesFocus} />}
+      {!lock && <FormErrorAlert error={lockError} />}
+      {isOpen && (
+        <div className={styles.body}>
+          {showsPlan && <PlanStrip key={`plan ${chatId}`} plan={plan} />}
+          {chatId !== null && chat && chat.messages.length > 0
+            ? <MessageList key={chatId} chat={chat} area={area} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
+            : chatId !== null && !chat
+              ? <p className={styles.reading} role="status">Reading the chat…</p>
+              : <EmptyChat providerId={providerId} providerName={providerName} recent={shown.recent} error={shown.listError} onOpen={id => { shown.openChat(id); focusInput(); }} />}
+          <Composer
+            chat={chat}
+            area={area}
+            providerName={providerName}
+            draft={shown.draft}
+            onDraft={shown.setDraft}
+            isBusy={shown.isBusy || (chatId !== null && !chat)}
+            canStop={shown.canStop}
+            isOffline={isOffline}
+            notice={notice ?? (chatId === null ? missing : null)}
+            onCloseNotice={shown.closeNotice}
+            onRetry={() => void shown.retry()}
+            onSend={() => void shown.send()}
+            onStop={() => void shown.stop()}
+            onAnswer={(approvalId, choiceId) => void shown.answer(approvalId, choiceId)}
+            onCover={setCovered}
+          />
+        </div>
+      )}
+      <p className="visually-hidden" role="status">{isOpen && chat ? statusOf(chat, providerName, isOffline) : ""}</p>
+    </section>
+  );
+};

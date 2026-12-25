@@ -1,5 +1,6 @@
 import express from "express";
 import { requireGm, userAuth } from "src/middleware/userAuth.js";
+import aiChatController from "./chats/aiChatController.js";
 import aiLockController from "./lock/aiLockController.js";
 import { requireAi } from "./requireAi.js";
 
@@ -17,5 +18,13 @@ router.post("/lock", aiLockController.lockNow);
 router.use(requireAi);
 router.get("/devices", aiLockController.getDevices);
 router.delete("/devices/:id", aiLockController.deleteDevice);
+
+router.get("/providers", aiChatController.getProviders);
+router.get("/chats", aiChatController.getChats);
+router.post("/chats", aiChatController.createChat);
+router.get("/chats/:id", aiChatController.getChat);
+router.post("/chats/:id/prompts", aiChatController.sendPrompt);
+router.post("/chats/:id/stop", aiChatController.stopAnswer);
+router.post("/chats/:id/approvals/:approvalId", aiChatController.answerApproval);
 
 export default router;

@@ -96,6 +96,8 @@ export function createApp() {
   // A full item snapshot can contain a 65,535-character description plus bounded lists.
   // 1 MiB covers those fields even when JSON escapes each UTF-16 code unit as six bytes.
   app.use('/api/dnd5e/items', boundedJson('1mb', 'Item request body exceeds 1 MiB.'));
+  // A message to an AI agent, each code unit escaped as six bytes.
+  app.use('/api/ai/chats', boundedJson('512kb', 'The message is too long.'));
   // A full inventory replacement: every row at its name, notes and row ID limits, each code unit
   // escaped as six bytes (\uXXXX), plus room for the keys (escaped too), numbers and link of each row.
   const inventoryBodyLimit =

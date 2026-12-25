@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { AiProviderDTO } from "shared/DTO/ai/chats.js";
 import type { AiDeviceDTO, AiLockDTO, AiUnlockRequestDTO } from "shared/DTO/ai/types.js";
 import type { UserPreferencesPatch } from "shared/domain/users/preferences.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -17,9 +18,9 @@ const device = (id: number, label: string, current = false): AiDeviceDTO => ({
 });
 
 /** The server's side: what the lock and the switch are now. Tests change them as the server would. */
-let state: { enabled: boolean; lock: AiLockDTO; devices: AiDeviceDTO[]; tries: AiUnlockRequestDTO[] };
+let state: { enabled: boolean; lock: AiLockDTO; devices: AiDeviceDTO[]; tries: AiUnlockRequestDTO[]; agent: AiProviderDTO };
 beforeEach(() => {
-  state = { enabled: true, lock: locked, devices: [device(1, "Chrome on Windows", true), device(2, "Safari on iOS")], tries: [] };
+  state = { enabled: true, lock: locked, devices: [device(1, "Chrome on Windows", true), device(2, "Safari on iOS")], tries: [], agent: { id: "claude", name: "Claude", isRunning: false, problem: null } };
   server.use(
     http.get("/api/users/me/preferences", () => json({ preferences: { ai: { enabled: state.enabled } } })),
     http.patch("/api/users/me/preferences", async ({ request }) => {
@@ -28,6 +29,7 @@ beforeEach(() => {
       return json({ preferences: { ai: { enabled: state.enabled } } });
     }),
     http.get("/api/ai/lock", () => json(state.lock)),
+    http.get("/api/ai/providers", () => json({ providers: [state.agent] })),
     http.get("/api/ai/devices", () => json({ devices: state.devices })),
     http.post("/api/ai/unlock", async ({ request }) => {
       state.tries.push(await request.json() as AiUnlockRequestDTO);
@@ -60,13 +62,26 @@ describe("the AI dialog", () => {
 
     expect(await screen.findByText(/Unlocked until/)).toBeInTheDocument();
     expect(state.tries).toEqual([{ password: " a long secret ", code: "123456" }]);
-    const items = await screen.findAllByRole("listitem");
+    const items = await within(await screen.findByRole("region", { name: "Trusted devices" })).findAllByRole("listitem");
     expect(items.map(item => within(item).queryByText("This browser") !== null)).toEqual([true, false]);
 
     await user.click(screen.getByRole("button", { name: "Lock now" }));
     expect(await screen.findByLabelText("AI password")).toHaveValue("");
     expect(screen.queryByLabelText(/Code from/)).not.toBeInTheDocument();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  test("says of each agent whether it runs, and what to install when its program is not there", async () => {
+    state.lock = unlocked;
+    state.agent = { ...state.agent, isRunning: true };
+    const first = open();
+    const agents = within(await screen.findByRole("region", { name: "Agents" }));
+    expect(await agents.findByText("Running")).toBeInTheDocument();
+    state.agent = { ...state.agent, isRunning: false, problem: { tone: "error", title: "Claude was not found", message: "Install it on the PC.", command: "npm install -g the-agent" } };
+    await first.click(screen.getByRole("button", { name: "Lock now" }));
+    await first.type(await screen.findByLabelText("AI password"), "a long secret{Enter}");
+    expect(await screen.findByText("npm install -g the-agent")).toBeInTheDocument();
+    expect(screen.getByText("Not ready")).toBeInTheDocument();
   });
 
   test("a browser whose trust ended meanwhile asks for the code after the refusal", async () => {
@@ -86,7 +101,7 @@ describe("the AI dialog", () => {
     state.lock = unlocked;
     const user = open();
     await user.click(await screen.findByRole("button", { name: "Remove Safari on iOS" }));
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Trusted devices" })).getAllByRole("listitem")).toHaveLength(1));
     expect(screen.getByText(/Unlocked until/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove Chrome on Windows (this browser)" }));
     expect(await screen.findByLabelText(/Code from/)).toBeInTheDocument();

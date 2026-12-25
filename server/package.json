@@ -29,6 +29,7 @@
     "lint:fix": "npx oxlint --config ../.oxlintrc.json --fix src tests"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
     "argon2": "^0.45.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

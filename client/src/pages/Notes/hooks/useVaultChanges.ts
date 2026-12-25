@@ -1,5 +1,5 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { MAX_OPEN_NOTES, type NoteChangesDTO, type NoteDTO } from "shared/DTO/notes/types.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { NotesApi, NotesApiError } from "../api/notesApi.js";
@@ -48,10 +48,12 @@ async function readOpenNote(queryClient: QueryClient, path: string, sessions: It
 }
 
 /**
+ * Answers a function that asks at once, for whoever knows that something was just written.
+ *
  * Asks every few seconds what changed in the vault, the app's own saves included, and reads again what
  * the page shows of it. One for the whole page: it stops while the page or the browser tab is hidden.
  */
-export function useVaultChanges({ enabled, vaultId, tabSessions, openPaths, onApplied }: VaultChangesOptions) {
+export function useVaultChanges({ enabled, vaultId, tabSessions, openPaths, onApplied }: VaultChangesOptions): () => void {
   const queryClient = useQueryClient();
   const cursor = useRef<string | undefined>(undefined);
   // Tabs open, close and follow moves while an answer is being worked through.
@@ -100,6 +102,7 @@ export function useVaultChanges({ enabled, vaultId, tabSessions, openPaths, onAp
     cursor.current = answer.cursor;
   });
 
+  const askNow = useRef(() => {});
   useEffect(() => {
     if (!enabled) return;
     const ended = new AbortController();
@@ -132,14 +135,17 @@ export function useVaultChanges({ enabled, vaultId, tabSessions, openPaths, onAp
       failures = 0;
       void start();
     };
+    askNow.current = comeBack;
     void start();
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", comeBack);
     return () => {
       ended.abort();
+      askNow.current = () => {};
       clearTimeout(timer);
       window.removeEventListener("focus", comeBack);
       document.removeEventListener("visibilitychange", comeBack);
     };
   }, [enabled, look]);
+  return useCallback(() => askNow.current(), []);
 }

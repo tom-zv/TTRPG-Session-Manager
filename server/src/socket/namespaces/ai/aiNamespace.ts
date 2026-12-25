@@ -1,7 +1,10 @@
 import type { Namespace, Socket } from "socket.io";
 import { AI_STEP_MESSAGES } from "shared/domain/ai/lock.js";
-import { AiSocketEvents, type AiLockReadAck, type AiRefusedAck } from "shared/sockets/ai/types.js";
+import { AiSocketEvents, type AiLockReadAck, type AiRefusedAck, type AiWatchAck } from "shared/sockets/ai/types.js";
+import aiChatService from "src/api/ai/chats/aiChatService.js";
+import { setChatPublisher } from "src/api/ai/chats/liveChats.js";
 import aiLockService, { type AiCaller } from "src/api/ai/lock/aiLockService.js";
+import { HttpError } from "src/api/HttpErrors.js";
 import { authenticateSession } from "src/api/auth/sessions.js";
 
 /**
@@ -27,8 +30,69 @@ async function judge(socket: Socket, event: string): Promise<AiLockReadAck | nul
   return lock.step && { success: false, error: AI_STEP_MESSAGES[lock.step], aiStep: lock.step };
 }
 
+const NO_CHAT: AiWatchAck = { success: false, error: "Chat not found", isGone: true };
+const NOT_WATCHED: AiWatchAck = { success: false, error: "The chat could not be read" };
+const chatRoom = (chatId: string): string => `chat:${chatId}`;
+
+/** How often a socket that hears of a chat is looked at again, beside every change and the end of its unlock. */
+const RECHECK_MS = 60_000;
+
+/** The rest of a socket's life here is kept in its `data`. */
+interface Listening {
+  /** How often the lock was announced to it. */
+  announcements?: number;
+  recheck?: NodeJS.Timeout;
+  /** The chat it asked for last. */
+  wanted?: string;
+}
+const listening = (socket: Socket): Listening => socket.data as Listening;
+
+/**
+ * Until when the socket may hear of chats, or null when it may not now. An announcement that comes
+ * while this looks can be about an end it did not see, so then it looks again.
+ */
+async function readListenUntil(socket: Socket): Promise<Date | null> {
+  for (;;) {
+    const seen = listening(socket).announcements;
+    const caller = await readCaller(socket);
+    const lock = caller && await aiLockService.readLock(caller);
+    if (listening(socket).announcements !== seen) continue;
+    return socket.connected && lock && !lock.step && lock.unlockedUntil ? new Date(lock.unlockedUntil) : null;
+  }
+}
+
+function stopListening(socket: Socket): void {
+  clearTimeout(listening(socket).recheck);
+  for (const room of socket.rooms) if (room !== socket.id) void socket.leave(room);
+}
+
+/** Looks at the lock again when the unlock runs out, which nobody announces. */
+function recheckBefore(socket: Socket, until: Date): void {
+  clearTimeout(listening(socket).recheck);
+  const wait = Math.min(Math.max(until.getTime() - Date.now(), 1), RECHECK_MS);
+  listening(socket).recheck = setTimeout(() => void announce(socket), wait).unref();
+}
+
+/** Lets the socket hear of one chat of its user, and of no other. */
+async function watch(socket: Socket, chatId: unknown): Promise<AiWatchAck> {
+  if (typeof chatId !== "string") return NO_CHAT;
+  listening(socket).wanted = chatId;
+  const follow = await aiChatService.watchChat(Number(socket.data.user?.id), chatId);
+  const until = await readListenUntil(socket);
+  if (!until) return { success: false, error: AI_STEP_MESSAGES.locked, aiStep: "locked" };
+  // The browser went on to another chat meanwhile, and its answer may have been quicker.
+  if (listening(socket).wanted !== chatId) return NOT_WATCHED;
+  const snapshot = follow(() => {
+    stopListening(socket);
+    void socket.join(chatRoom(chatId));
+    recheckBefore(socket, until);
+  });
+  return { success: true, snapshot };
+}
+
 /** The socket runs after `socketAuth` and `requireGmSocket`. */
 export const initAiNamespace = (namespace: Namespace): void => {
+  setChatPublisher(update => { namespace.to(chatRoom(update.chatId)).emit(AiSocketEvents.UPDATE, update); });
   namespace.use(async (socket, next) => {
     try {
       const caller = await readCaller(socket);
@@ -59,18 +123,34 @@ export const initAiNamespace = (namespace: Namespace): void => {
         if (answer === ENDED) socket.disconnect();
       });
     });
+    socket.on(AiSocketEvents.WATCH, (request: unknown, ack: unknown) => {
+      if (typeof ack !== "function") return;
+      const chatId: unknown = typeof request === "object" && request !== null ? Reflect.get(request, "chatId") : undefined;
+      watch(socket, chatId).then(answer => { ack(answer); }, (error: unknown) => {
+        const isGone = error instanceof HttpError && error.statusCode === 404;
+        if (!isGone) console.error("An AI chat could not be watched:", error);
+        ack(isGone ? NO_CHAT : NOT_WATCHED);
+      });
+    });
+    socket.on("disconnect", () => { clearTimeout(listening(socket).recheck); });
     void announce(socket);
   });
 };
 
+/** Tells the socket what it may do now. From an end of the lock on it hears of no chat. */
 async function announce(socket: Socket): Promise<void> {
+  listening(socket).announcements = (listening(socket).announcements ?? 0) + 1;
   try {
     const caller = await readCaller(socket);
     const lock = caller && await aiLockService.readLock(caller);
+    if (!lock?.unlockedUntil) stopListening(socket);
+    else if (socket.rooms.size > 1) recheckBefore(socket, new Date(lock.unlockedUntil));
     if (lock) socket.emit(AiSocketEvents.LOCK, lock);
     if (!lock || lock.step === "off") socket.disconnect();
   } catch (error) {
-    // Nothing is opened by this: every event is judged on its own.
+    // What cannot be checked is not told. The browser asks for the chat again.
+    stopListening(socket);
+    socket.disconnect();
     console.error("AI lock could not be announced:", error);
   }
 }

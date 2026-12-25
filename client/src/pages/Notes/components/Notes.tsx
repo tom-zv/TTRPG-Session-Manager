@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator, type LayoutChangedMeta } from "react-resizable-panels";
 import { useLocation, useNavigate } from "react-router-dom";
+import { AiChatDock, AiFeature, type AiChatArea } from "src/ai/index.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignLoadFailure, useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -120,6 +121,14 @@ function SplitNotePanes({ activePaneId, activatePane, ...wide }: SplitNotePanesP
   }
   return <WideNotePanes {...wide} />;
 }
+
+/** The page with the AI chat at its right, for a GM who uses AI. For everyone the page is in the same place of the tree, so the switch never takes it down. */
+const BesideChat = ({ userId, isActive, area, children }: { userId: number | null; isActive: boolean; area: AiChatArea; children: ReactNode }) => (
+  <Group orientation="horizontal" className={styles.besideChat} disabled={!isActive}>
+    <Panel id="notes" minSize="35%">{children}</Panel>
+    {userId !== null && <AiFeature><AiChatDock key={userId} userId={userId} area={area} /></AiFeature>}
+  </Group>
+);
 
 const draftTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** The largest time a `Date` can hold, in milliseconds either side of 1970. */
@@ -376,7 +385,7 @@ export const Notes: FC = () => {
   });
   const { autosave } = saving;
   useLayoutEffect(() => { settleDrafts.current = autosave.flush; }, [autosave]);
-  useVaultChanges({
+  const lookAtVault = useVaultChanges({
     enabled: enabled && vaultId !== null,
     vaultId,
     tabSessions,
@@ -411,6 +420,7 @@ export const Notes: FC = () => {
   const wasEnabled = useRef(false);
   const notes = tree.data?.notes;
   const notePaths = useMemo(() => notes?.map(note => note.path) ?? [], [notes]);
+  const assetPaths = useMemo(() => tree.data?.assets ?? [], [tree.data]);
   const vaultNotePaths = useMemo(
     () => (tree.data && !tree.data.truncated ? new Set(notePaths) : null),
     [notePaths, tree.data],
@@ -772,6 +782,23 @@ export const Notes: FC = () => {
     workspace.activateTab(pane.id, pane.tabs[nextIndex]!.id, true);
   };
 
+  const chatPath = selectedPath !== null && notePaths.includes(selectedPath) ? selectedPath : null;
+  const openFromChat = useStableCallback((path: string) => selectNote(path));
+  /** An agent reads the files, so the changes that wait for their countdown are saved before it is asked. */
+  const settleForChat = useStableCallback(async () => {
+    const waiting = [...sessionStore.getDirtyTabIds()];
+    if (waiting.length === 0 || await autosave.flush(waiting)) return null;
+    const names = new Set(waiting.flatMap(tabId => {
+      const edit = tabSessions.get(tabId)?.getSnapshot().edit;
+      return edit && isEditDirty(edit) ? [noteTitle(edit.path)] : [];
+    }));
+    return `The changes in ${[...names].join(", ") || "an open note"} are not saved, so the agent would read the old text. Save or discard them, then send again.`;
+  });
+  const chatArea = useMemo<AiChatArea>(() => ({
+    id: "notes", activeNote: chatPath === null ? null : { path: chatPath }, notePaths, assetPaths,
+    openNote: openFromChat, settle: settleForChat, look: lookAtVault,
+  }), [assetPaths, chatPath, lookAtVault, notePaths, openFromChat, settleForChat]);
+
   const isOpening = tree.isPending ? !hasUnsavedChanges : isElsewhere && !isEditing;
   /** The page shows its panes, not a message in their place. */
   const showsPanes = !isOpening && (hasUnsavedChanges || (!tree.isError && tree.data?.configured === true));
@@ -983,7 +1010,7 @@ export const Notes: FC = () => {
   };
   const viewProps = {
     notePaths,
-    assetPaths: tree.data?.assets ?? [],
+    assetPaths,
     recentPaths: validRecentPaths,
     sidebarCollapsed,
     onToggleSidebar: () => setSidebarCollapsed(value => !value),
@@ -1043,104 +1070,106 @@ export const Notes: FC = () => {
   return (
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
       {sessionLog}
-      <div className={styles.workspace} ref={workspaceRef} onScrollCapture={() => { if (isHandsOn.current) keepSoon(); }}>
-        {(tree.isError || tree.data?.configured) && vaultBackups}
-        <VaultTrash
-          vaultId={vaultId}
-          isOpen={vaultView === "trash"}
-          problems={trashProblems}
-          onClose={closeView}
-          onRestore={requestChange}
-        />
-        <VaultImages
-          vaultId={vaultId}
-          isOpen={vaultView === "images"}
-          problems={trashProblems}
-          hasUnsavedNotes={hasUnsavedChanges}
-          onClose={closeView}
-          onTrash={requestChange}
-          onOpenNote={place => {
-            closeView();
-            openSearchHit(place);
-          }}
-        />
-        <VaultMove
-          key={`move ${vaultId ?? ""}`}
-          vaultId={vaultId}
-          enabled={enabled}
-          request={vaultRequest}
-          folders={vaultFolderPaths}
-          unsavedPaths={unsavedPaths}
-          onRequestDone={() => setVaultRequest(null)}
-          onEnded={finishChange}
-          onSeen={operation => {
-            // The focus goes back into the list it was started from.
-            if (vaultView !== null) return;
-            const isDone = operation.state === "verified" || operation.state === "accepted";
-            const path = operation.kind === "move" ? (isDone ? operation.destination : operation.source)
-              : operation.kind === "trash" && isDone ? rowAfterTrash.current
-                : operation.entries[0]?.path;
-            if (path) setFocusEntry({ path });
-          }}
-        />
-        {recovery.snapshot.available && (
-          <RecoveryPanel
-            key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
-            snapshot={recoverySnapshot}
-            notePaths={vaultNotePaths}
-            onRestore={restoreDraft}
-            onDiscard={recoveryController.discard}
-            onRetryRemoval={recoveryController.retryRemoval}
-          />
-        )}
-        <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
-          <NoteTree
-            notes={tree.data?.notes ?? []}
-            listedFolders={tree.data?.folders}
-            images={tree.data?.assets}
-            truncated={tree.data?.truncated ?? false}
-            selectedPath={selectedPath}
-            onSelect={path => selectNote(path)}
-            onOpenNewTab={path => workspace.openNote(path, "new-tab")}
-            collapsed={sidebarCollapsed}
-            onRefresh={() => void refresh()}
-            isRefreshing={tree.isFetching}
-            onCreateNote={createAndOpen}
-            onCreateFolder={async path => void await addEntry("folder", path)}
-            onDuplicateNote={path => addEntry("duplicate", path)}
-            onUseForSession={useForSession}
-            sessionNotePath={sessionNote.path}
-            onMoveEntry={requestChange}
-            focusEntry={focusEntry}
-            onOpenSearchHit={openSearchHit}
-            searchEnabled={enabled}
+      <BesideChat userId={currentUser?.id ?? null} isActive={isActive} area={chatArea}>
+        <div className={styles.workspace} ref={workspaceRef} onScrollCapture={() => { if (isHandsOn.current) keepSoon(); }}>
+          {(tree.isError || tree.data?.configured) && vaultBackups}
+          <VaultTrash
             vaultId={vaultId}
-            onOpenView={openView}
-            moreButtonRef={moreButtonRef}
+            isOpen={vaultView === "trash"}
+            problems={trashProblems}
+            onClose={closeView}
+            onRestore={requestChange}
           />
-          <div className={styles.tabWorkspace}>
-            <PdfLinksContext.Provider value={pdfLinks}>
-              <NoteSavingContext.Provider value={saving}>
-                {hasSplit ? (
-                  <SplitNotePanes
-                    key={owner ? `${owner.accountId}:${owner.vaultId}` : ""}
-                    isActive={isActive}
-                    panes={panes}
-                    activePaneId={activePaneId}
-                    activatePane={workspace.activatePane}
-                    renderPane={renderPane}
-                    widths={widths}
-                    onWidths={(next, { isUserInteraction }) => {
-                      widths.current = next;
-                      if (isUserInteraction) keepSoon();
-                    }}
-                  />
-                ) : renderPane(pane, 0)}
-              </NoteSavingContext.Provider>
-            </PdfLinksContext.Provider>
+          <VaultImages
+            vaultId={vaultId}
+            isOpen={vaultView === "images"}
+            problems={trashProblems}
+            hasUnsavedNotes={hasUnsavedChanges}
+            onClose={closeView}
+            onTrash={requestChange}
+            onOpenNote={place => {
+              closeView();
+              openSearchHit(place);
+            }}
+          />
+          <VaultMove
+            key={`move ${vaultId ?? ""}`}
+            vaultId={vaultId}
+            enabled={enabled}
+            request={vaultRequest}
+            folders={vaultFolderPaths}
+            unsavedPaths={unsavedPaths}
+            onRequestDone={() => setVaultRequest(null)}
+            onEnded={finishChange}
+            onSeen={operation => {
+              // The focus goes back into the list it was started from.
+              if (vaultView !== null) return;
+              const isDone = operation.state === "verified" || operation.state === "accepted";
+              const path = operation.kind === "move" ? (isDone ? operation.destination : operation.source)
+                : operation.kind === "trash" && isDone ? rowAfterTrash.current
+                  : operation.entries[0]?.path;
+              if (path) setFocusEntry({ path });
+            }}
+          />
+          {recovery.snapshot.available && (
+            <RecoveryPanel
+              key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
+              snapshot={recoverySnapshot}
+              notePaths={vaultNotePaths}
+              onRestore={restoreDraft}
+              onDiscard={recoveryController.discard}
+              onRetryRemoval={recoveryController.retryRemoval}
+            />
+          )}
+          <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
+            <NoteTree
+              notes={tree.data?.notes ?? []}
+              listedFolders={tree.data?.folders}
+              images={tree.data?.assets}
+              truncated={tree.data?.truncated ?? false}
+              selectedPath={selectedPath}
+              onSelect={path => selectNote(path)}
+              onOpenNewTab={path => workspace.openNote(path, "new-tab")}
+              collapsed={sidebarCollapsed}
+              onRefresh={() => void refresh()}
+              isRefreshing={tree.isFetching}
+              onCreateNote={createAndOpen}
+              onCreateFolder={async path => void await addEntry("folder", path)}
+              onDuplicateNote={path => addEntry("duplicate", path)}
+              onUseForSession={useForSession}
+              sessionNotePath={sessionNote.path}
+              onMoveEntry={requestChange}
+              focusEntry={focusEntry}
+              onOpenSearchHit={openSearchHit}
+              searchEnabled={enabled}
+              vaultId={vaultId}
+              onOpenView={openView}
+              moreButtonRef={moreButtonRef}
+            />
+            <div className={styles.tabWorkspace}>
+              <PdfLinksContext.Provider value={pdfLinks}>
+                <NoteSavingContext.Provider value={saving}>
+                  {hasSplit ? (
+                    <SplitNotePanes
+                      key={owner ? `${owner.accountId}:${owner.vaultId}` : ""}
+                      isActive={isActive}
+                      panes={panes}
+                      activePaneId={activePaneId}
+                      activatePane={workspace.activatePane}
+                      renderPane={renderPane}
+                      widths={widths}
+                      onWidths={(next, { isUserInteraction }) => {
+                        widths.current = next;
+                        if (isUserInteraction) keepSoon();
+                      }}
+                    />
+                  ) : renderPane(pane, 0)}
+                </NoteSavingContext.Provider>
+              </PdfLinksContext.Provider>
+            </div>
           </div>
         </div>
-      </div>
+      </BesideChat>
       {pdf && <NotePdf key={location.key} {...pdf} returnFocusRef={pdfLink} onClose={closePdf} />}
       <ConfirmDialog
         isOpen={askedReplace !== null}

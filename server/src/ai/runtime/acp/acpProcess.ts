@@ -1,0 +1,293 @@
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { Readable, Writable } from "node:stream";
+import * as acp from "@agentclientprotocol/sdk";
+import type { AiModelInfo } from "shared/domain/ai/chat.js";
+import { AgentError, type AgentSession, type AgentSessionRequest, type AgentTurnEnd, type AgentUpdate } from "../agentRuntime.js";
+import { findModeOption, toAgentUpdate, toApproval, toModelInfo } from "./translate.js";
+
+export interface AgentProgram {
+  /** Absolute. */
+  path: string;
+  args: readonly string[];
+  /** All of it: nothing is added. */
+  env: Record<string, string>;
+  /** The mode every session is put in, when the agent offers it. */
+  mode: string;
+}
+
+export interface AgentTimings {
+  /** How long starting the program, and opening or resuming a session, may take. */
+  startMs: number;
+  /** How long a cancelled turn may go on before the program is ended. */
+  stopMs: number;
+  /** How long the program stays without a turn. */
+  idleMs: number;
+}
+
+interface Turn {
+  onUpdate: (update: AgentUpdate) => void;
+  /** Ends the turn although the agent goes on. */
+  giveUp: () => void;
+  questions: Map<string, { choiceIds: ReadonlySet<string>; answer: (response: acp.RequestPermissionResponse) => void }>;
+  isCancelled: boolean;
+  /** The program need not stay for this turn any more. */
+  rest: () => void;
+}
+
+interface OpenSession {
+  folder: string;
+  /** What the agent does not take as a system prompt goes in front of the first message. */
+  untold: readonly string[];
+  turn: Turn | null;
+  /** Settles once the agent works on none of its turns, also not on one that was given up. */
+  quiet: Promise<unknown>;
+}
+
+const KILL_AFTER_MS = 2000;
+const MAX_ERROR_LINES = 12;
+const MAX_ERROR_LENGTH = 1500;
+const WITHDRAWN: acp.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
+
+const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref(); });
+
+/** One run of an agent's program, with all sessions open in it. Once it has ended it stays so. */
+export class AcpProcess {
+  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
+  private readonly connection: acp.ClientConnection;
+  private readonly sessions = new Map<string, OpenSession>();
+  /** Rejects when the program ends, whatever the reason. */
+  private readonly end: Promise<never>;
+  private readonly ready: Promise<acp.InitializeResponse>;
+  private written = "";
+  private idle: NodeJS.Timeout | undefined;
+  private busy = 0;
+  private isRetired = false;
+  hasEnded = false;
+
+  constructor(private readonly program: AgentProgram, private readonly timings: AgentTimings, onEnd: () => void) {
+    this.child = spawn(program.path, program.args, { cwd: program.env.HOME ?? "/", env: program.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.child.stderr.setEncoding("utf8").on("data", (text: string) => { this.written = (this.written + text).slice(-8 * MAX_ERROR_LENGTH); });
+    // A write to a program that has just ended. Its end is told by `end`.
+    this.child.stdin.on("error", () => {});
+    this.end = new Promise((_, reject) => {
+      const ended = (error: AgentError) => {
+        if (this.hasEnded) return;
+        this.hasEnded = true;
+        clearTimeout(this.idle);
+        reject(error);
+        this.connection.close();
+        onEnd();
+      };
+      this.child.once("error", error => ended(new AgentError("missing", error.message)));
+      // Its last words can arrive after its end, unless a program it started keeps the pipe open.
+      this.child.once("exit", (code, signal) => {
+        void Promise.race([new Promise(resolve => this.child.once("close", resolve)), wait(200)])
+          .then(() => ended(new AgentError("crashed", `It ended with ${signal ?? `code ${code}`}`, this.lastWords())));
+      });
+    });
+    this.end.catch(() => {});
+    this.connection = acp.client({ name: "ttrpg-session-manager" })
+      .onNotification("session/update", ({ params }) => { this.hear(params); })
+      .onRequest("session/request_permission", ({ params }) => this.ask(params))
+      .connect(acp.ndJsonStream(Writable.toWeb(this.child.stdin), Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>));
+    this.ready = this.request("initialize", {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      // The agent reads, writes and runs by itself, as the owner's account.
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "ttrpg-session-manager", version: "1" },
+    }, timings.startMs);
+    this.ready.catch(() => { void this.kill(); });
+  }
+
+  private lastWords(): string | undefined {
+    return this.written.trim().split("\n").slice(-MAX_ERROR_LINES).join("\n").slice(-MAX_ERROR_LENGTH) || undefined;
+  }
+
+  /**
+   * Asks the agent. Fails with an `AgentError`, also when the program ends or, with a limit, stays silent.
+   * The program stays until `rest` is called, which this does at the end.
+   */
+  private async request<Method extends acp.AgentRequestMethod>(
+    method: Method, params: acp.AgentRequestParamsByMethod[Method], limitMs?: number, rest = this.stayAwake(),
+  ): Promise<acp.AgentRequestResponsesByMethod[Method]> {
+    let timer: NodeJS.Timeout | undefined;
+    const silent = limitMs === undefined ? [] : [new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new AgentError("silent", "It did not answer", this.lastWords())), limitMs);
+    })];
+    try {
+      return await Promise.race([this.connection.agent.request(method, params), this.end, ...silent]);
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      if (error instanceof acp.RequestError) {
+        if (error.code === -32000) {
+          // This program can stay with the sign-in it began with. The next one finds a new one.
+          this.isRetired = true;
+          throw new AgentError("signedOut", error.message);
+        }
+        if (error.code === -32002) throw new AgentError("sessionGone", error.message);
+        throw new AgentError("refused", error.message, this.lastWords());
+      }
+      // The connection broke. Either the program has ended, or nothing can reach it any more.
+      void this.kill();
+      return await this.end;
+    } finally {
+      clearTimeout(timer);
+      rest();
+    }
+  }
+
+  /** Keeps the program until the answered function is called. Calling that again changes nothing. */
+  private stayAwake(): () => void {
+    this.busy += 1;
+    clearTimeout(this.idle);
+    let isResting = false;
+    return () => {
+      if (isResting) return;
+      isResting = true;
+      this.busy -= 1;
+      if (this.busy > 0 || this.hasEnded) return;
+      if (this.isRetired) void this.kill();
+      else this.idle = setTimeout(() => void this.kill(), this.timings.idleMs).unref();
+    };
+  }
+
+  hasOpen(sessionId: string): boolean {
+    return this.sessions.has(sessionId);
+  }
+
+  async open(request: AgentSessionRequest, resumed?: string): Promise<AgentSession> {
+    const { agentCapabilities } = await this.ready;
+    const takesInstructions = Boolean(agentCapabilities?.sessionCapabilities?.systemPrompt);
+    const params = {
+      cwd: request.folder, mcpServers: [],
+      ...(takesInstructions && request.instructions.length > 0 && {
+        systemPrompt: { mode: "append" as const, content: request.instructions.map(text => ({ type: "text" as const, text })) },
+      }),
+    };
+    const [id, answer] = resumed === undefined
+      ? await this.request("session/new", params, this.timings.startMs).then(created => [created.sessionId, created] as const)
+      : [resumed, await this.request("session/resume", { ...params, sessionId: resumed }, this.timings.startMs)];
+    this.sessions.set(id, { folder: request.folder, untold: takesInstructions || resumed !== undefined ? [] : request.instructions, turn: null, quiet: Promise.resolve() });
+
+    // A resumed session can come back with the agent's defaults, so the mode is set every time.
+    const { mode } = this.program;
+    const options = answer.configOptions ?? [];
+    const modeOption = findModeOption(options, mode);
+    let model = toModelInfo(options);
+    try {
+      if (modeOption) model = await this.setOption(id, modeOption, mode) ?? model;
+      else if (answer.modes?.availableModes.some(offered => offered.id === mode)) {
+        await this.request("session/set_mode", { sessionId: id, modeId: mode }, this.timings.startMs);
+      }
+    } catch (error) {
+      // An agent that keeps its own mode asks before it acts, and the chat can answer that.
+      if (!(error instanceof AgentError && error.failure === "refused")) throw error;
+    }
+    return { id, model };
+  }
+
+  async setOption(sessionId: string, configId: string, value: string): Promise<AiModelInfo | null> {
+    const { configOptions } = await this.request("session/set_config_option", { sessionId, configId, value }, this.timings.startMs);
+    return toModelInfo(configOptions);
+  }
+
+  async prompt(sessionId: string, texts: readonly string[], onUpdate: Turn["onUpdate"]): Promise<AgentTurnEnd> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new AgentError("sessionGone", "The session is not open");
+    if (session.turn) throw new AgentError("refused", "The session is answering already");
+    let giveUp = () => {};
+    const givenUp = new Promise<"stopped">(resolve => { giveUp = () => resolve("stopped"); });
+    const turn: Turn = { onUpdate, giveUp, questions: new Map(), isCancelled: false, rest: this.stayAwake() };
+    session.turn = turn;
+    const prompt = [...session.untold, ...texts].map(text => ({ type: "text" as const, text }));
+    session.untold = [];
+    try {
+      const answered = this.request("session/prompt", { sessionId, prompt }, undefined, turn.rest);
+      session.quiet = answered.catch(() => {});
+      const end = await Promise.race([answered.then(({ stopReason }) => stopReason), givenUp]);
+      switch (end) {
+        case "end_turn": return "done";
+        case "cancelled": case "stopped": return "stopped";
+        case "refusal": return "declined";
+        default: return "limit";
+      }
+    } catch (error) {
+      // Some agents fail a turn that was cancelled.
+      if (turn.isCancelled) return "stopped";
+      if (error instanceof AgentError && error.failure === "sessionGone") this.sessions.delete(sessionId);
+      throw error;
+    } finally {
+      session.turn = null;
+      this.withdraw(turn);
+    }
+  }
+
+  cancel(sessionId: string): void {
+    const turn = this.sessions.get(sessionId)?.turn;
+    if (!turn || turn.isCancelled) return;
+    turn.isCancelled = true;
+    this.withdraw(turn);
+    this.connection.agent.notify("session/cancel", { sessionId }).catch(() => {});
+    void wait(this.timings.stopMs).then(async () => {
+      if (this.sessions.get(sessionId)?.turn !== turn) return;
+      // It takes no more sessions, and stays only for the turns of others. This one's request can still be answered.
+      this.isRetired = true;
+      turn.rest();
+      // Alone, it is ended before the turn counts as over: until then it may still write.
+      if (this.busy <= 0) await this.kill();
+    }).then(() => { turn.giveUp(); });
+  }
+
+  async whenQuiet(sessionId: string): Promise<void> {
+    await this.sessions.get(sessionId)?.quiet;
+  }
+
+  answer(sessionId: string, approvalId: string, choiceId: string): boolean {
+    const questions = this.sessions.get(sessionId)?.turn?.questions;
+    const question = questions?.get(approvalId);
+    if (!question?.choiceIds.has(choiceId)) return false;
+    questions!.delete(approvalId);
+    question.answer({ outcome: { outcome: "selected", optionId: choiceId } });
+    return true;
+  }
+
+  get isOpen(): boolean {
+    return !this.hasEnded && !this.isRetired;
+  }
+
+  private withdraw(turn: Turn): void {
+    for (const { answer } of turn.questions.values()) answer(WITHDRAWN);
+    turn.questions.clear();
+  }
+
+  private hear({ sessionId, update }: acp.SessionNotification): void {
+    const session = this.sessions.get(sessionId);
+    const told = session?.turn && toAgentUpdate(update, session.folder);
+    if (told) session!.turn!.onUpdate(told);
+  }
+
+  private ask(request: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
+    const session = this.sessions.get(request.sessionId);
+    const turn = session?.turn;
+    if (!turn || turn.isCancelled) return WITHDRAWN;
+    const { approval, call } = toApproval(randomUUID(), request, session.folder);
+    const answered = new Promise<acp.RequestPermissionResponse>(resolve => {
+      turn.questions.set(approval.id, { choiceIds: new Set(approval.choices.map(({ id }) => id)), answer: resolve });
+    });
+    turn.onUpdate(call);
+    turn.onUpdate({ type: "asks", approval });
+    return answered;
+  }
+
+  /** Ends the program: its input closes, then it is told to, then it is made to. */
+  async kill(): Promise<void> {
+    if (this.hasEnded) return;
+    this.isRetired = true;
+    this.child.stdin.end();
+    this.child.kill("SIGTERM");
+    const force = setTimeout(() => this.child.kill("SIGKILL"), KILL_AFTER_MS);
+    await this.end.catch(() => {});
+    clearTimeout(force);
+  }
+}

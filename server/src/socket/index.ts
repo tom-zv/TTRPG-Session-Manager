@@ -1,5 +1,6 @@
 import { Server as HttpServer } from 'http';
 import { ExtendedError, Server, Socket } from 'socket.io';
+import { endTurnsOutsideLock } from 'src/api/ai/chats/turns.js';
 import { authenticateSession } from 'src/api/auth/sessions.js';
 import { announceAiLockTo, initAiNamespace } from './namespaces/ai/aiNamespace.js';
 import { initEncounterHandlers } from './namespaces/encounters/encounterNamespace.js';
@@ -60,9 +61,16 @@ export const disconnectUserSockets = (userId: number, exceptToken?: string): voi
   }
 };
 
-/** Tells the GM's sockets on `/ai` what they may do now, and closes those that may no longer be there. */
-export const announceAiLock = (userId: number): void => {
-  if (io) void announceAiLockTo(io.of('/ai'), userId);
+/**
+ * Follows up a change of the GM's AI lock: their sockets on `/ai` hear what they may do now and no more
+ * than that, and answers nobody may wait for any more are stopped. Await it before the request that
+ * changed the lock is answered, so that nothing is told after it. Never fails.
+ */
+export const announceAiLock = async (userId: number): Promise<void> => {
+  await Promise.all([
+    io && announceAiLockTo(io.of('/ai'), userId),
+    endTurnsOutsideLock(userId).catch((error: unknown) => { console.error('AI answers could not be stopped:', error); }),
+  ]);
 };
 
 /** Refuses a socket whose user is not a GM; runs after `socketAuth`. */

@@ -13,9 +13,13 @@ export function useAiLock(userId: number) {
     client.setQueryData(queryKey, lock);
   };
   return {
-    lock: useQuery({ queryKey, queryFn: ({ signal }) => getAiLock(signal), staleTime: 0, gcTime: 0 }),
+    // On coming back to the window too: another tab may have unlocked it.
+    lock: useQuery({ queryKey, queryFn: ({ signal }) => getAiLock(signal), staleTime: 0, gcTime: 0, refetchOnWindowFocus: true }),
     // A refusal can mean that this browser is no longer known, or that trying is closed now.
     unlock: useMutation({ mutationFn: unlockAi, onSuccess: store, onError: reread }),
+    /** What the server told by itself. */
+    store,
+    reread,
     lockNow: useMutation({ mutationFn: lockAi, onSuccess: store, onError: reread }),
   };
 }

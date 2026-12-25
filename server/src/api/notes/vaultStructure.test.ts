@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import notesService from "./notesService.js";
-import { changeStructure } from "./vaultQueue.js";
+import { changeStructure, holdStructure } from "./vaultQueue.js";
 
 let vault: string;
 let vaultId: string;
@@ -104,4 +104,20 @@ test("while the structure changes every other write is refused at once, and the 
 
   expect((await notesService.saveNote("Crew/Captain.md", "# Again\n", saved.hash)).content).toBe("# Again\n");
   expect(await listing()).toEqual(["Crew", "Crew/Captain.md"]);
+});
+
+test("while an AI agent works here the structure stays and saving goes on, and no agent begins while it changes", async () => {
+  const [release, other] = [holdStructure(), holdStructure()];
+  await expect(changeStructure(async () => {})).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("Stop the answer first") });
+  const note = await notesService.getNote("Crew/Captain.md");
+  expect((await notesService.saveNote("Crew/Captain.md", "# Changed\n", note.hash)).content).toBe("# Changed\n");
+  // Two answers hold it, and one of them ending twice does not end the other's hold.
+  release();
+  release();
+  await expect(changeStructure(async () => {})).rejects.toMatchObject({ statusCode: 409 });
+  other();
+  await changeStructure(async () => {
+    expect(holdStructure).toThrow("being reorganised");
+  });
+  holdStructure()();
 });

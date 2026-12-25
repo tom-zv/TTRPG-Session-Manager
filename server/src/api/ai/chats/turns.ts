@@ -1,0 +1,244 @@
+import { randomUUID } from "node:crypto";
+import type { AiAnswer, AiChatUpdate, AiMessage, AiUserMessage } from "shared/domain/ai/chat.js";
+import { resolveAiEnabled } from "shared/domain/users/preferences.js";
+import { getArea, type AiArea } from "src/ai/areas/areas.js";
+import { closeRuntimes, describeFailure, getProvider, getRuntime } from "src/ai/providers.js";
+import { AgentError, type AgentRuntime, type AgentSession, type AgentTurnEnd, type AgentUpdate } from "src/ai/runtime/agentRuntime.js";
+import { ConflictError, HttpError } from "src/api/HttpErrors.js";
+import userModel from "src/api/users/userModel.js";
+import { corePool, isDuplicateEntryError, withTransaction } from "src/db.js";
+import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
+import aiLockModel from "../lock/aiLockModel.js";
+import aiChatModel from "./aiChatModel.js";
+import { messageContent } from "./aiChatTransformer.js";
+import { buildHandoff } from "./handoff.js";
+import { applyToChat, findTurns, type LiveChat, type Turn } from "./liveChats.js";
+
+const STORE_EVERY_MS = 1000;
+const MAX_TITLE_LENGTH = 80;
+type End = Extract<AiChatUpdate, { type: "end" }>;
+
+/** Set while the server ends: its turns were not stopped by anyone. */
+let isShuttingDown = false;
+
+function titleFrom(text: string): string {
+  const line = text.trim().split("\n", 1)[0]!.replace(/\s+/g, " ").trim();
+  return line.length > MAX_TITLE_LENGTH ? `${line.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…` : line;
+}
+
+function createTurn(promptId: string, sessionToken: string, unlockedUntil: Date): Turn {
+  let resolveStopped = () => {};
+  const turn: Turn = {
+    promptId, answerId: randomUUID(), sessionToken, unlockedUntil, isStopped: false, quiet: null,
+    accepted: Promise.resolve(), done: Promise.resolve(),
+    stopped: new Promise(resolve => { resolveStopped = resolve; }),
+    stop: () => {
+      turn.isStopped = true;
+      resolveStopped();
+    },
+  };
+  return turn;
+}
+
+/**
+ * Takes a prompt and starts its answer, which goes on without the caller. Resolves once both are stored.
+ * The same prompt again changes nothing; another one during an answer is a 409.
+ */
+export async function startTurn(live: LiveChat, message: AiUserMessage, sessionToken: string): Promise<void> {
+  const unlock = await aiLockModel.findUnlock(corePool, sessionToken);
+  // From here to the claim nothing waits: of two prompts only one gets through.
+  if (live.turn?.promptId === message.id) return live.turn.accepted;
+  if (live.chat.messages.some(({ id }) => id === message.id)) return;
+  if (live.turn) throw new ConflictError("An answer is under way. Wait for it, or stop it first.");
+  if (!unlock || isShuttingDown) throw new HttpError(403, "The AI was locked meanwhile");
+  const area = getArea(live.area);
+  const context = message.activeNote ? [area.describeNote(message.activeNote)] : [];
+  const release = area.hold();
+  const turn = createTurn(message.id, sessionToken, unlock.unlocked_until);
+  live.turn = turn;
+
+  const position = live.lastPosition;
+  const now = new Date();
+  const title = live.chat.title ?? titleFrom(message.text);
+  const answer: AiAnswer = { id: turn.answerId, role: "answer", parts: [], state: "running" };
+  turn.accepted = withTransaction(corePool, async db => {
+    await aiChatModel.setTitle(db, live.chat.id, title, now);
+    // One place is left free in front of the prompt, for a switch mark.
+    await aiChatModel.insertMessage(db, live.chat.id, { position: position + 2, id: message.id, role: "user", content: messageContent(message) });
+    await aiChatModel.insertMessage(db, live.chat.id, { position: position + 3, id: answer.id, role: "answer", content: messageContent(answer) });
+  }).then(() => {
+    live.lastPosition = position + 3;
+    applyToChat(live, { type: "prompt", message, answerId: turn.answerId, title, at: now.toISOString() });
+    turn.done = runTurn(live, turn, area, [message.text, ...context], position + 1, release);
+  }, (error: unknown) => {
+    live.turn = null;
+    release();
+    if (isDuplicateEntryError(error)) throw new ConflictError("This message was sent in another chat already");
+    throw error;
+  });
+  return turn.accepted;
+}
+
+interface Opened {
+  session: AgentSession | { id: string; model: null };
+  /** Nothing of the conversation is in it. */
+  isNew: boolean;
+  /** The provider had the conversation once. */
+  wasForgotten: boolean;
+}
+
+async function openSession(live: LiveChat, runtime: AgentRuntime, area: AiArea): Promise<Opened> {
+  const { sessionId } = live;
+  if (sessionId && runtime.hasOpen(sessionId)) return { session: { id: sessionId, model: null }, isNew: false, wasForgotten: false };
+  const request = { folder: await area.folder(), instructions: area.instructions };
+  if (sessionId) {
+    try {
+      return { session: await runtime.resume(sessionId, request), isNew: false, wasForgotten: false };
+    } catch (error) {
+      // The chat has its own copy of the conversation, so an agent that will not go on with it gets that.
+      if (!(error instanceof AgentError && (error.failure === "sessionGone" || error.failure === "refused"))) throw error;
+    }
+  }
+  return { session: await runtime.open(request), isNew: true, wasForgotten: sessionId !== null };
+}
+
+const ENDS: Record<AgentTurnEnd, Omit<End, "type">> = {
+  done: { outcome: "done" },
+  stopped: { outcome: "stopped" },
+  limit: { outcome: "done", notice: { tone: "info", title: "The answer ended early", message: "It reached a limit of the agent. Write “go on” to let it continue." } },
+  declined: { outcome: "done", notice: { tone: "info", title: "The agent declined", message: "It did not want to answer this. Try to say it another way." } },
+};
+
+async function runTurn(live: LiveChat, turn: Turn, area: AiArea, texts: string[], markPosition: number, release: () => void): Promise<void> {
+  const { providerId } = live.chat;
+  const answers = storeAnswer(live, turn);
+  let end: Omit<End, "type">;
+  try {
+    end = await ask(live, turn, area, texts, markPosition);
+  } catch (error) {
+    // Only the kind is logged. The rest can quote what was asked or found, and is told in the chat.
+    if (error instanceof AgentError) console.error(`AI turn failed (${providerId}): ${error.failure}`);
+    else console.error(`AI turn failed (${providerId}):`, error instanceof Error ? error.name : "unknown error");
+    end = { outcome: "failed", notice: error instanceof HttpError ? { tone: "error", title: "The answer failed", message: error.message, canRetry: true } : describeFailure(providerId, error) };
+  }
+  if (turn.isStopped) end = { outcome: isShuttingDown ? "interrupted" : "stopped" };
+  // Freed first: who hears of the end may send the next prompt at once.
+  live.turn = null;
+  live.storing += 1;
+  // An agent that ignores its stop while it works for another chat goes on writing, so the area stays held.
+  if (turn.quiet) void turn.quiet.then(release);
+  else release();
+  applyToChat(live, { type: "end", ...end });
+  await answers.finish();
+  live.storing -= 1;
+}
+
+async function ask(live: LiveChat, turn: Turn, area: AiArea, texts: string[], markPosition: number): Promise<Omit<End, "type">> {
+  // The lock can have ended while the prompt was stored, before this turn could be found.
+  if (!await aiLockModel.findUnlock(corePool, turn.sessionToken)) turn.stop();
+  if (turn.isStopped) return ENDS.stopped;
+  area.beforeTurn();
+  const runtime = getRuntime(live.chat.providerId);
+  const opened = await Promise.race([openSession(live, runtime, area), turn.stopped]);
+  if (!opened || turn.isStopped) return ENDS.stopped;
+
+  const { session, isNew, wasForgotten } = opened;
+  const before = live.chat.messages.slice(0, -2);
+  const handoff = isNew ? buildHandoff(before) : "";
+  if (wasForgotten) {
+    const { name } = getProvider(live.chat.providerId);
+    const mark: AiMessage = {
+      id: randomUUID(), role: "switch", carried: handoff !== "",
+      label: `${name} no longer had this conversation${handoff ? " and got it again as a text" : ""}`,
+    };
+    live.sessionId = null;
+    await aiChatModel.insertMessage(corePool, live.chat.id, { position: markPosition, id: mark.id, role: "switch", content: messageContent(mark) });
+    applyToChat(live, { type: "switch", mark });
+  }
+  if (session.model) applyToChat(live, { type: "model", model: session.model });
+  applyToChat(live, { type: "working" });
+  if (turn.isStopped) return ENDS.stopped;
+
+  void turn.stopped.then(() => { runtime.cancel(session.id); });
+  let isKnown = live.sessionId === session.id;
+  const result = await runtime.prompt(session.id, handoff ? [handoff, ...texts] : texts, (update: AgentUpdate) => {
+    // From the first sign on the session has this conversation. One that failed before, as when nobody is signed in, is not gone back to.
+    if (!isKnown) {
+      isKnown = true;
+      live.sessionId = session.id;
+      aiChatModel.setSession(corePool, live.chat.id, session.id).catch(logStoreError);
+    }
+    applyToChat(live, update);
+  });
+  if (result === "stopped") turn.quiet = runtime.whenQuiet(session.id);
+  return ENDS[result];
+}
+
+const logStoreError = (error: unknown): void => {
+  console.error("An AI chat could not be stored:", typeof error === "object" && error !== null && "code" in error ? error.code : "unknown error");
+};
+
+/** Stores the answer about once a second while it grows, one write after another. */
+function storeAnswer(live: LiveChat, turn: Turn): { finish: () => Promise<void> } {
+  let stored: AiMessage | undefined;
+  let writing: Promise<void> | null = null;
+  const find = () => live.chat.messages.find(({ id }) => id === turn.answerId);
+  const write = async (): Promise<void> => {
+    const answer = find();
+    if (!answer || answer === stored) return;
+    try {
+      await aiChatModel.setMessageContent(corePool, answer.id, messageContent(answer));
+      stored = answer;
+    } catch (error) {
+      logStoreError(error);
+    }
+  };
+  const timer = setInterval(() => {
+    writing ??= write().finally(() => { writing = null; });
+  }, STORE_EVERY_MS);
+  return {
+    finish: async () => {
+      clearInterval(timer);
+      const { model, usage } = live.chat;
+      await writing;
+      await write();
+      await aiChatModel.setDetails(corePool, live.chat.id, JSON.stringify({ model, usage })).catch(logStoreError);
+    },
+  };
+}
+
+/**
+ * Ends the turns that the lock no longer covers: those of a session whose unlock a person ended (Lock now,
+ * signing out, a new password, a removed device), and all of them when the switch is off. An unlock that
+ * ran out by itself stops nothing: a long answer started in time may finish.
+ */
+export async function endTurnsOutsideLock(userId: number): Promise<void> {
+  const user = await userModel.getUserById(userId);
+  if (!user?.is_gm || !resolveAiEnabled(readJsonObjectColumn(user.preferences))) {
+    const turns = findTurns(userId).map(({ turn }) => turn);
+    for (const turn of turns) turn.stop();
+    // An agent can take seconds to stop.
+    closeUnusedAgents(turns).catch(() => { console.error("The AI agents could not be ended"); });
+    return;
+  }
+  await Promise.all(findTurns(userId).map(async ({ turn }) => {
+    const unlock = await aiLockModel.findUnlock(corePool, turn.sessionToken);
+    if (unlock) turn.unlockedUntil = unlock.unlocked_until;
+    else if (turn.unlockedUntil > new Date()) turn.stop();
+  }));
+}
+
+/** Ends the agents' programs after these turns, unless another GM's turn needs them. */
+async function closeUnusedAgents(turns: readonly Turn[]): Promise<void> {
+  await Promise.all(turns.map(({ done }) => done));
+  if (findTurns().length === 0) await closeRuntimes();
+}
+
+/** Before the server ends: stores what was said so far and leaves no agent behind. */
+export async function endAllTurns(): Promise<void> {
+  isShuttingDown = true;
+  const turns = findTurns().map(({ turn }) => turn);
+  for (const turn of turns) turn.stop();
+  await closeRuntimes();
+  await Promise.all(turns.map(({ done }) => done));
+}

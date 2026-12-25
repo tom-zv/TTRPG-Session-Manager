@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { installFakeObsidian } from './fakeObsidian.js';
 import { testDatabaseEnv } from './env.js';
+import { installScriptedAgent } from './scriptedAgent.js';
 import { processInfo, startTestServers, type ServerLoad } from './testServers.js';
 import { hasRoomForUi } from './workerCount.js';
 
@@ -65,6 +66,8 @@ async function session(): Promise<void> {
       NOTES_BACKUP_DIR: tmp + '/vault-backups', NOTES_MOVE_WITH: moveWith,
       // Moves in Notes run against a stand-in; its behaviour.json can make them fail (support/fakeObsidian.ts).
       ...(await installFakeObsidian(`${tmp}/obsidian`, `${tmp}/vault`)).env,
+      // The chat talks to a stand-in too; what it understands is said in fixtures/scriptedAgent.mjs.
+      AI_CLAUDE_COMMAND: (await installScriptedAgent(`${tmp}/agent`)).command,
     });
     await run('tests/support/uiSeed.ts');
     await run('tests/support/uiApp.ts');

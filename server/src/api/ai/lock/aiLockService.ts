@@ -164,7 +164,7 @@ async function unlock(caller: AiCaller, { password, code }: AiUnlockRequestDTO):
 
   // Thrown out here: inside, it would roll the count back.
   if (result === "wrong") throw new ValidationError("That is not right. Check what you entered and try again.");
-  announceAiLock(userId);
+  await announceAiLock(userId);
   // The browser gets its cookie with this very answer.
   const headers = result ? withDeviceSecret(caller.headers, userId, result.secret) : caller.headers;
   return { lock: await readLock({ ...caller, headers }), newDevice: result };
@@ -174,7 +174,7 @@ const unlockEnd = (trustedUntil: Date): Date => new Date(Math.min(Date.now() + U
 
 async function lockNow({ user, sessionToken }: AiCaller): Promise<void> {
   await aiLockModel.deleteUnlock(corePool, sessionToken);
-  announceAiLock(user.id);
+  await announceAiLock(user.id);
 }
 
 async function listDevices(caller: AiCaller): Promise<AiDeviceDTO[]> {
@@ -187,7 +187,7 @@ async function listDevices(caller: AiCaller): Promise<AiDeviceDTO[]> {
 async function removeDevice(caller: AiCaller, deviceId: number): Promise<boolean> {
   const current = await findCallerDevice(caller);
   if (!await aiLockModel.deleteDevice(corePool, caller.user.id, deviceId)) throw new NotFoundError("Device not found");
-  announceAiLock(caller.user.id);
+  await announceAiLock(caller.user.id);
   return current?.id === deviceId;
 }
 

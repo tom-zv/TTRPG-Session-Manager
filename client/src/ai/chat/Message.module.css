@@ -1,0 +1,434 @@
+/* ===== Own message ===== */
+.user {
+  position: relative;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, var(--border-color-dark));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-primary) 7%, var(--bg-secondary));
+  color: var(--text-primary);
+}
+
+.context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin-bottom: var(--spacing-sm);
+}
+
+.userText {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 0.375rem;
+  border: 1px solid rgba(var(--accent-primary-rgb), 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--accent-primary-rgb), 0.14);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  line-height: 1.45;
+  text-align: start;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+button.chip:hover {
+  background: rgba(var(--accent-primary-rgb), 0.24);
+  color: var(--text-primary);
+}
+
+.chip[data-missing] {
+  opacity: 0.7;
+}
+
+/* ===== Answer ===== */
+.answer {
+  position: relative;
+  min-width: 0;
+  padding-inline: var(--spacing-xs);
+}
+
+/* Headings, tables and margins of a note are too large for a column this narrow. */
+.answer .prose > div {
+  line-height: 1.62;
+}
+
+.answer .prose p,
+.answer .prose ul,
+.answer .prose ol {
+  margin-bottom: 0.6em;
+}
+
+.answer .prose :is(h1, h2, h3, h4, h5, h6) {
+  padding-bottom: 0;
+  border-bottom: 0;
+  font-size: var(--fs-md);
+  line-height: 1.35;
+}
+
+.answer .prose h1 {
+  font-size: var(--fs-pane);
+}
+
+.answer .prose h2 {
+  font-size: var(--fs-base);
+}
+
+.answer .prose h3 {
+  font-size: var(--fs-lead);
+}
+
+.answer .prose > div > div:has(> :is(h1, h2, h3, h4, h5, h6)) {
+  margin: 1em 0 0.35em;
+}
+
+.answer .prose > div > div:first-child {
+  margin-top: 0;
+}
+
+.answer .prose table {
+  margin-bottom: 0.75em;
+  font-size: var(--fs-sm);
+}
+
+.answer .prose :is(th, td) {
+  overflow-wrap: break-word;
+  padding: 0.3rem 0.55rem;
+}
+
+.answer .prose pre {
+  margin-bottom: 0.75em;
+  padding: 0.625rem 0.75rem;
+  font-size: var(--fs-sm);
+}
+
+.answer .prose > div > :last-child {
+  margin-bottom: 0;
+}
+
+/* Each block of an answer is drawn apart, so that a finished one stays as it is while the next grows. */
+.answer .prose > div + div {
+  margin-top: 0.6em;
+}
+
+.answer .prose > div:has(> div:first-child > :is(h1, h2, h3, h4, h5, h6)) {
+  margin-top: 1em;
+}
+
+.answer .prose > div:first-child {
+  margin-top: 0;
+}
+
+/* Rows of activity stand close; text keeps a distance from them. */
+.fold + .prose,
+.prose + .fold {
+  margin-top: 0.625rem;
+}
+
+.fold {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.foldRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.4375rem;
+  width: calc(100% + 2 * var(--spacing-sm));
+  min-height: 1.625rem;
+  margin-inline: calc(-1 * var(--spacing-sm));
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  text-align: start;
+}
+
+.foldRow:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.foldRow[aria-expanded="true"] {
+  background: var(--border-subtle-2);
+  color: var(--text-primary);
+}
+
+.foldRow svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.thinking .foldRow > svg:first-child,
+.fold:is([data-state="running"], [data-state="waiting"]) .foldRow > svg:first-child {
+  color: var(--accent-text);
+}
+
+.fold[data-state="failed"] .foldRow > svg:first-child,
+.foldRow .failed {
+  color: var(--danger-text);
+}
+
+.foldLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foldRow .busy {
+  color: var(--accent-text);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.35; }
+}
+
+.foldRow .chevron {
+  opacity: 0.6;
+  transition: transform var(--transition-fast) ease;
+}
+
+.foldRow[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.foldBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--spacing-xs);
+  margin: var(--spacing-xs) 0 var(--spacing-sm) 0.375rem;
+  padding: var(--spacing-xs) 0 var(--spacing-xs) 0.75rem;
+  border-left: 2px solid var(--border-color-dark);
+}
+
+.foldBody > * {
+  max-width: 100%;
+}
+
+.foldBody > :is(div, pre) {
+  width: 100%;
+}
+
+.thought {
+  margin: 0;
+  color: var(--text-tertiary);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.command,
+.output {
+  margin: 0;
+  padding: 0.375rem 0.5625rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.command code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.output {
+  max-height: 16rem;
+  overflow-y: auto;
+  color: var(--text-secondary);
+}
+
+.place {
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.placeText {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.place:hover {
+  text-decoration: underline;
+}
+
+.newNote {
+  margin: 0 0 var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ===== Diff ===== */
+.diff {
+  overflow: hidden;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  font-size: var(--fs-xs);
+}
+
+.diffLines {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.diffLine {
+  display: flex;
+  gap: 0.375rem;
+  padding: 1px 0.5rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.diffLine[data-type="added"] {
+  background: rgba(var(--success-rgb), 0.14);
+  color: var(--text-primary);
+}
+
+.diffLine[data-type="removed"] {
+  background: rgba(var(--danger-rgb), 0.16);
+  color: var(--text-primary);
+}
+
+.diffMark {
+  flex-shrink: 0;
+  width: 1ch;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.diffText {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.55em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diffText mark {
+  border-radius: 2px;
+  background: rgba(var(--success-rgb), 0.38);
+  color: inherit;
+  font-weight: var(--fw-semibold);
+}
+
+.diffLine[data-type="removed"] mark {
+  background: rgba(var(--danger-rgb), 0.45);
+}
+
+.diffGap {
+  padding: 0.125rem 0.5rem;
+  border-block: 1px solid var(--border-color-dark);
+  background: var(--border-subtle-2);
+  color: var(--text-tertiary);
+}
+
+.diffGap:first-child {
+  border-top: 0;
+}
+
+.diffFold {
+  display: flex;
+  gap: var(--spacing-xs);
+  width: 100%;
+  min-height: 1.625rem;
+  border-top: 1px solid var(--border-color-dark);
+  background: var(--border-subtle-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.diffFold:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.diffFold:focus-visible,
+.foldRow:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ===== Copy ===== */
+.copy {
+  position: absolute;
+  right: 0.375rem;
+  bottom: 0.375rem;
+  width: 1.625rem;
+  height: 1.625rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  color: var(--text-secondary);
+  opacity: 0;
+}
+
+.copy:hover {
+  color: var(--text-primary);
+}
+
+:is(.user, .answer):hover > .copy,
+.copy:focus-visible {
+  opacity: 1;
+}
+
+.answer > .copy {
+  right: 0;
+  bottom: -1.375rem;
+}
+
+.copy svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ===== Another model from here ===== */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.switch::before,
+.switch::after {
+  content: "";
+  flex: 1;
+  min-width: 0.5rem;
+  height: 1px;
+  background: var(--border-color-dark);
+}
+
+.switchLabel {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+  text-align: center;
+}

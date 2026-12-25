@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from "react";
+import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -335,6 +335,28 @@ function OutlineList({ headings, onSelect }: { headings: OutlineHeading[]; onSel
 const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
 const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
 
+/** The width a note keeps for itself, and that of the outline beside it (14rem). */
+const NOTE_NEEDS_PX = 700;
+const OUTLINE_PX = 224;
+
+/** Whether the outline would leave the note too little room. */
+function useIsCramped(ref: RefObject<HTMLElement | null>): boolean {
+  const [isCramped, setIsCramped] = useState(false);
+  useLayoutEffect(() => {
+    const reader = ref.current;
+    if (!reader) return;
+    const measure = () => {
+      // A hidden tab has no width, and is measured when it shows.
+      if (reader.offsetWidth > 0) setIsCramped(reader.offsetWidth - OUTLINE_PX < NOTE_NEEDS_PX);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(reader);
+    return () => observer.disconnect();
+  }, [ref]);
+  return isCramped;
+}
+
 export function NoteView({
   path,
   arrival,
@@ -371,8 +393,18 @@ export function NoteView({
   const unsaved = isEditDirty(currentEdit);
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
   const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number; of: RenderedNote | null }>({ sections: [], count: 0, of: null });
-  const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
-  const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
+  const wantsOutline = tabSession?.state.outlineOpen ?? localOutlineOpen;
+  const changeWish = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
+  const readerRef = useRef<HTMLElement>(null);
+  const isCramped = useIsCramped(readerRef);
+  // Without room it closes by itself. The GM can still open it, and with room again their choice counts.
+  const [openedCramped, setOpenedCramped] = useState(false);
+  if (!isCramped && openedCramped) setOpenedCramped(false);
+  const outlineOpen = isCramped ? openedCramped : wantsOutline;
+  const toggleOutline = () => {
+    if (isCramped) setOpenedCramped(!outlineOpen);
+    if (!isCramped || (!outlineOpen && !wantsOutline)) changeWish();
+  };
   // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
   const note = useNote(path, { enabled: isActive && !unsaved });
   const isReading = !currentEdit && Boolean(note.data) && !note.isError;
@@ -1022,7 +1054,7 @@ export function NoteView({
   const documentName = documentFolder ? `${documentFolder} › ${documentFilename}` : documentFilename;
 
   return (
-    <section className={styles.reader} aria-label="Selected note">
+    <section ref={readerRef} className={styles.reader} aria-label="Selected note">
       <header className={styles.readerHeader} data-blank={(path === null && !sidebarCollapsed) || undefined}>
         <div className={styles.readerHeaderLead}>
           {onToggleSidebar && (
