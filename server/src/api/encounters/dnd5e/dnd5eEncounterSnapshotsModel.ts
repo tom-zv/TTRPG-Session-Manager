@@ -16,9 +16,10 @@ interface FinalBoard {
 
 async function createEncounterSnapshot(
   encounterId: number,
-  snapshot: DnD5eEncounterState
+  snapshot: DnD5eEncounterState,
+  executor: SqlExecutor
 ): Promise<void> {
-  await dnd5ePool.execute<ResultSetHeader>(
+  await executor.execute<ResultSetHeader>(
     `INSERT INTO dnd5e.encounter_snapshots 
      (encounter_id, snapshot, snapshot_at) 
      VALUES (?, ?, CURRENT_TIMESTAMP)`,
@@ -78,7 +79,7 @@ async function getPhase(encounterId: number): Promise<EncounterPhase | null> {
   return isEncounterPhase(phase) ? phase : null;
 }
 
-/** Keep rows without a snapshot, including encounters still being created. */
+/** Historical encounters without a snapshot still belong in the GM's list. */
 async function getCampaignSummaries(campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]> {
   const [rows] = await db.execute<EncounterSummaryDB[] & RowDataPacket[]>(
     `SELECT e.id, s.name AS \`system\`, e.campaign_id, e.name, e.description, e.status, e.location,

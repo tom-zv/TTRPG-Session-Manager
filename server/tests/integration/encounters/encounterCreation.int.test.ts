@@ -1,9 +1,13 @@
-import { expect, test } from "vitest";
+import type { RowDataPacket } from "mysql2";
+import type { Response } from "supertest";
+import { expect, test, vi } from "vitest";
+import { archiveCampaign } from "src/api/campaigns/campaignModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
-import { corePool, dnd5ePool } from "src/db.js";
+import { corePool, dnd5ePool, type SqlExecutor, withTransaction } from "src/db.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { startSocketServer } from "../../support/socket.js";
 
 const base = "/api/dnd5e/encounters";
 
@@ -22,6 +26,106 @@ async function setup() {
   return { agent, gm, player, campaignId, post, create, details, current };
 }
 
+async function expectBoards(...ids: number[]) {
+  expect((await corePool.execute("SELECT id FROM core.encounters ORDER BY id"))[0])
+    .toEqual(ids.map(id => ({ id })));
+  expect((await dnd5ePool.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots ORDER BY encounter_id"))[0])
+    .toEqual(ids.map(encounter_id => ({ encounter_id })));
+}
+
+test("A failed board write leaves no encounter and the GM can retry, open and delete it", async () => {
+  const { agent, gm, campaignId, post, create, details, current } = await setup();
+  await startSocketServer(); // Deletion broadcasts the change.
+  const selected = await create({ name: "Ford" });
+  await currentEncounterModel.setCurrentEncounter(corePool, selected);
+  const data = { name: "Bridge" };
+  await dnd5ePool.query(`CREATE TRIGGER fail_board BEFORE INSERT ON dnd5e.encounter_snapshots
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Board write failed'`);
+  try {
+    await post(data).expect(500);
+  } finally {
+    await dnd5ePool.query("DROP TRIGGER dnd5e.fail_board");
+  }
+  await expectBoards(selected);
+  const list = await asToken(agent.get(`${base}/summaries?campaignId=${campaignId}`), gm.token).expect(200);
+  expect(list.body.encounters).toMatchObject([{ id: selected }]);
+  expect(await current()).toBe(selected);
+
+  const id = await create(data);
+  await expectBoards(selected, id);
+  expect(await details(id)).toMatchObject({ id, ...data });
+  const review = await asToken(agent.get(`${base}/${id}/lifecycle`), gm.token)
+    .query({ campaignId, action: "deleteEncounter" }).expect(200);
+  await asToken(agent.delete(`${base}/${id}`), gm.token).send({ campaignId, review: review.body.review }).expect(200);
+  await expectBoards(selected);
+  expect(await current()).toBe(selected);
+});
+
+async function waitOnRow(schema: string, table: string) {
+  await vi.waitFor(async () => {
+    const [waits] = await corePool.execute<RowDataPacket[]>(
+      `SELECT 1 FROM performance_schema.data_lock_waits w
+       JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+       WHERE l.OBJECT_SCHEMA = ? AND l.OBJECT_NAME = ?`, [schema, table],
+    );
+    expect(waits).not.toHaveLength(0);
+  }, { timeout: 3000 });
+}
+
+/** Start each request only once the previous one is blocked on its row. */
+async function sendWhileLocked(
+  hold: (db: SqlExecutor) => Promise<unknown>,
+  ...steps: [request: PromiseLike<Response>, schema: string, table: string][]
+) {
+  const requests: Promise<Response>[] = [];
+  try {
+    await withTransaction(corePool, async db => {
+      await hold(db);
+      for (const [request, schema, table] of steps) {
+        requests.push(Promise.resolve(request));
+        await waitOnRow(schema, table);
+      }
+    }, "READ COMMITTED");
+  } finally {
+    // Drain requests after releasing the locks even if a wait timed out.
+    await Promise.allSettled(requests);
+  }
+  return Promise.all(requests);
+}
+
+test("An archive that commits after the GM's access check prevents creation", async () => {
+  const { campaignId, post } = await setup();
+  // The first read still sees an active campaign. The locked read must see the archive.
+  const [created] = await sendWhileLocked(
+    db => archiveCampaign(campaignId, db),
+    [post({ name: "Bridge" }), "core", "campaigns"],
+  );
+  expect(created.status).toBe(404);
+  await expectBoards();
+});
+
+test("An archive waits for creation to save the whole board with the locked defaults", async () => {
+  const { agent, gm, campaignId, post } = await setup();
+  await startSocketServer();
+  await campaignService.updateAutomation({ campaignId, expectedRevision: 0, automation: { expiry: false } });
+  // Hold the settings row so creation pauses after locking the campaign.
+  const [created, archived] = await sendWhileLocked(
+    db => db.execute("UPDATE dnd5e.encounter_automation SET automation = ? WHERE campaign_id = ?",
+      [JSON.stringify({ expiry: false, monsterHp: "hidden" }), campaignId]),
+    [post({ name: "Bridge" }), "dnd5e", "encounter_automation"],
+    [asToken(agent.post(`/api/campaigns/${campaignId}/archive`), gm.token), "core", "campaigns"],
+  );
+  expect(created.status).toBe(201);
+  expect(archived.status).toBe(200);
+  expect(archived.body.campaign).toMatchObject({ id: campaignId, archived: true });
+  const id = created.body.insertId;
+  await expectBoards(id);
+  const [rows] = await dnd5ePool.execute("SELECT snapshot FROM dnd5e.encounter_snapshots WHERE encounter_id = ?", [id]);
+  expect(rows).toMatchObject([{ snapshot: {
+    id, phase: "setup", version: 0, settings: { automation: { expiry: false }, visibility: { monsterHp: "hidden" } },
+  } }]);
+});
+
 test("Invalid names leave the encounters, snapshots and players' selection alone", async () => {
   const { post, create, current } = await setup();
   const selected = await create({ name: "Ford" });
@@ -32,19 +136,19 @@ test("Invalid names leave the encounters, snapshots and players' selection alone
     const response = await post({ name }).expect(400);
     expect(response.body.message).toMatch(/name/i);
   }
-  expect((await corePool.execute("SELECT id FROM core.encounters"))[0]).toEqual([{ id: selected }]);
-  expect((await dnd5ePool.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots"))[0])
-    .toEqual([{ encounter_id: selected }]);
+  await expectBoards(selected);
   expect(await current()).toBe(selected);
 });
 
 test("Only a GM can create an encounter in an available campaign", async () => {
-  const { campaignId, post, player } = await setup();
+  const { agent, gm, campaignId, post, player } = await setup();
   await post({ name: "Ford" }, player.token).expect(403);
+  const missing = await asToken(agent.post(base), gm.token)
+    .send({ campaignId: campaignId + 1, data: { name: "Ford" } }).expect(404);
   await campaignService.archiveCampaign(campaignId);
-  await post({ name: "Ford" }).expect(404);
-  expect((await corePool.execute("SELECT id FROM core.encounters"))[0]).toEqual([]);
-  expect((await dnd5ePool.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots"))[0]).toEqual([]);
+  const archived = await post({ name: "Ford" }).expect(404);
+  expect(archived.body).toEqual(missing.body);
+  await expectBoards();
 });
 
 test("Ordinary and Library creation accept 128 characters after trimming without a difficulty", async () => {
@@ -61,13 +165,14 @@ test("Ordinary and Library creation accept 128 characters after trimming without
   }
 });
 
-test("Renaming alone preserves the original difficulty and metadata", async () => {
-  const { agent, gm, player, create, details } = await setup();
+test("Renaming alone preserves the original difficulty and private GM notes", async () => {
+  const { agent, gm, player, campaignId, create, details } = await setup();
   const metadata = {
     difficulty: "Moderate", description: "Ambush", location: "Bridge",
     gmNotes: { text: "Hidden guards", timestamp: "2026-12-21T00:00:00.000Z" },
   };
   const id = await create({ name: "Ford", ...metadata });
+  await asToken(agent.get(`${base}/${id}/details?campaignId=${campaignId}`), player.token).expect(403);
   await asToken(agent.put(`${base}/${id}`), player.token).send({ data: { name: "Crossing" } }).expect(403);
   expect(await details(id)).toMatchObject({ name: "Ford", ...metadata });
   await asToken(agent.put(`${base}/${id}`), gm.token).send({ data: { name: "Crossing" } }).expect(200);

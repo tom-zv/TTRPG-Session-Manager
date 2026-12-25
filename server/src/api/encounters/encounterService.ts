@@ -25,12 +25,15 @@ async function insertEncounter(system: SystemType, data: EncounterInsertData, cr
   await campaignService.assertCampaignAccess(creator, data.campaign_id);
   if (system !== "dnd5e") throw new Error(`Unsupported system: ${system}`);
 
-  const defaults = await campaignService.getAutomation(data.campaign_id);
-  const insertId = await encounterModel.insertEncounter(data);
-  if (!insertId) throw new Error("Failed to insert encounter");
+  return withTransaction(corePool, async db => {
+    // Lock the active campaign and its defaults before an archive or settings change can race creation.
+    const defaults = await campaignService.getAutomation(data.campaign_id, db);
+    const insertId = await encounterModel.insertEncounter(data, db);
+    if (!insertId) throw new Error("Failed to insert encounter");
 
-  await dnd5eEncounterService.createSnapshot(insertId, defaults);
-  return insertId;
+    await dnd5eEncounterService.createSnapshot(db, insertId, defaults);
+    return insertId;
+  }, "READ COMMITTED");
 }
 
 /** One campaign's encounters, for a user who can reach that campaign. */

@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { corePool } from 'src/db.js';
 import { getEncounterDetailsById, getSystemId, insertEncounter } from 'src/api/encounters/encounterModel.js';
 import { createCampaign, createGm } from '../../support/factories.js';
 
@@ -14,7 +15,7 @@ test('a model write can be read back with its metadata and JSON notes intact', a
     difficulty: 'hard',
     gm_notes: [{ text: 'Keep the bridge intact', timestamp: '2026-11-16T00:00:00Z' }],
   };
-  const id = await insertEncounter(data);
+  const id = await insertEncounter(data, corePool);
   expect(id).toBeGreaterThan(0);
   const encounter = await getEncounterDetailsById(id);
   expect(encounter).toMatchObject({

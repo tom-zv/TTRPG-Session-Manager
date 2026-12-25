@@ -11,7 +11,7 @@ import { PcEncounterAuthority } from "src/services/encounters/dnd5e/pcEncounterA
 import dnd5eEncounterSnapshotsModel from "./dnd5eEncounterSnapshotsModel.js";
 
 /** Stores the starting state of a new encounter. Later changes go through the encounter engine. */
-async function createSnapshot(insertId: number, { automation, visibility }: CampaignSettings): Promise<void> {
+async function createSnapshot(db: SqlExecutor, insertId: number, { automation, visibility }: CampaignSettings): Promise<void> {
   const snapshot: DnD5eEncounterState = {
     id: insertId,
     system: "dnd5e",
@@ -25,10 +25,7 @@ async function createSnapshot(insertId: number, { automation, visibility }: Camp
     entityStates: [],
   };
 
-  await dnd5eEncounterSnapshotsModel.createEncounterSnapshot(
-    insertId,
-    snapshot
-  );
+  await dnd5eEncounterSnapshotsModel.createEncounterSnapshot(insertId, snapshot, db);
 }
 
 /** Pass one read snapshot, so the board, the selection and every sheet belong to the same moment. */

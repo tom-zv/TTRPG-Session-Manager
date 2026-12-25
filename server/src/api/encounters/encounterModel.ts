@@ -15,10 +15,10 @@ export async function getSystemId(systemName: SystemType): Promise<number> {
 }
 
 export async function insertEncounter(
-  data: EncounterInsertData
+  data: EncounterInsertData, db: SqlExecutor
 ): Promise<number> {
   const query =
-    "INSERT INTO encounters (system_id, campaign_id, name, description, location, difficulty, gm_notes) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    "INSERT INTO core.encounters (system_id, campaign_id, name, description, location, difficulty, gm_notes) VALUES (?, ?, ?, ?, ?, ?, ?)";
   const values: ExecuteValues[] = [
     data.system_id,
     data.campaign_id,
@@ -29,7 +29,7 @@ export async function insertEncounter(
     JSON.stringify(data.gm_notes)
   ];
 
-  const [result] = await corePool.execute<ResultSetHeader>(query, values);
+  const [result] = await db.execute<ResultSetHeader>(query, values);
 
   return result.insertId;
 }

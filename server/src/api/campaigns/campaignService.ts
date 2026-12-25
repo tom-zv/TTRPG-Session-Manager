@@ -1,4 +1,4 @@
-import { corePool, withTransaction } from "src/db.js";
+import { corePool, withTransaction, type SqlExecutor } from "src/db.js";
 import type { CampaignAutomationDTO, UpdateCampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
 import { resolveCampaignSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { releaseCurrentEncounter } from "src/services/encounters/encounterSystems.js";
@@ -54,8 +54,8 @@ function automationDto(campaignId: number, revision: number, stored: Record<stri
   return { campaignId, revision, ...settings };
 }
 
-async function getAutomation(campaignId: number): Promise<CampaignAutomationDTO> {
-  const row = await campaignModel.getAutomation(corePool, campaignId);
+async function getAutomation(campaignId: number, lockWith?: SqlExecutor): Promise<CampaignAutomationDTO> {
+  const row = await campaignModel.getAutomation(lockWith ?? corePool, campaignId, lockWith !== undefined);
   if (!row || row.archived) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
   return automationDto(campaignId, row.revision, row.automation);
 }
