@@ -1,19 +1,18 @@
-import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { DatabaseConfig } from 'src/config/server-config.js';
 import { formatAge, listBackupSets } from 'src/services/dataBackup/backupSets.js';
-import { mysqldumpCommand } from 'src/services/dataBackup/mysqldump.js';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
-  applyCreateScripts, backupDir, createScriptTables, createScriptsHash, dropSchemas, readTestSchemaHash,
+  applyCreateScripts, backupDir, createScriptTables, createScriptsHash, readTestSchemaHash,
   type Schema,
 } from './db/createScripts.js';
 import { diffTableDefinitions, formatDifferences, readTableDefinitions } from './db/diff.js';
+import { backup, schemaExists } from './db/manualBackup.js';
+import { resetAfterConfirmation } from './db/reset.js';
 import { parseDbOptions, resetConfirmation, USAGE, type DbOptions } from './db/options.js';
 
 // Dev database tool: status, create, reset, backup, diff. See USAGE in ./db/options.ts.
@@ -34,9 +33,6 @@ const testConfig: DatabaseConfig = {
   password: testDatabaseEnv.DB_PASSWORD,
   allowPublicKeyRetrieval: true,
 };
-
-// Declared before run() below: the functions are hoisted, a const is not.
-const execFileAsync = promisify(execFile);
 
 try {
   await run(options, dbConfig);
@@ -70,7 +66,7 @@ async function run(options: DbOptions, config: DatabaseConfig): Promise<void> {
         return;
       case 'create': return await create(connection, options);
       case 'reset': return await reset(connection, config, options);
-      case 'backup': { await backup(connection, config, options.schemas); return; }
+      case 'backup': { await backup(connection, config, options.schemas, fileURLToPath(backupDir)); return; }
       case 'diff': return await diff(connection, options);
     }
   } finally {
@@ -85,18 +81,6 @@ async function connect(config: DatabaseConfig): Promise<mysql.Connection> {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot connect to ${config.host}:${config.port ?? 3306}: ${reason}`, { cause: error });
   }
-}
-
-async function schemaExists(connection: mysql.Connection, schema: string): Promise<boolean> {
-  const [rows] = await connection.query<RowDataPacket[]>(
-    'SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [schema]);
-  return rows.length > 0;
-}
-
-async function existingSchemas(connection: mysql.Connection, schemas: readonly Schema[]): Promise<Schema[]> {
-  const found: Schema[] = [];
-  for (const schema of schemas) if (await schemaExists(connection, schema)) found.push(schema);
-  return found;
 }
 
 async function status(connection: mysql.Connection, schemas: readonly Schema[]): Promise<void> {
@@ -137,18 +121,7 @@ async function create(connection: mysql.Connection, options: DbOptions): Promise
 
 async function reset(connection: mysql.Connection, config: DatabaseConfig, options: DbOptions): Promise<void> {
   await confirmReset(config, options);
-  if (options.test) {
-    console.log('Skipping backup (test container).');
-  } else if (options.backup) {
-    const files = await backup(connection, config, options.schemas);
-    if (files.length === 0) console.log('Nothing to back up.');
-  } else {
-    console.log('Skipping backup (--no-backup).');
-  }
-  console.log(`Dropping: ${options.schemas.join(', ')}`);
-  await dropSchemas(connection, options.schemas);
-  console.log(`Creating: ${options.schemas.join(', ')}`);
-  await applyCreateScripts(connection, options.schemas, console.log);
+  await resetAfterConfirmation(connection, config, options, fileURLToPath(backupDir));
   await afterBuild(options);
 }
 
@@ -207,31 +180,6 @@ async function ensureDevUser(options: DbOptions): Promise<void> {
   } finally {
     await Promise.all([audioPool.end(), corePool.end(), dnd5ePool.end()]);
   }
-}
-
-/** Dumps each schema to server/db/backups/<schema>-backup-<timestamp>.sql. Returns the files. */
-async function backup(connection: mysql.Connection, config: DatabaseConfig, schemas: readonly Schema[]): Promise<string[]> {
-  const present = await existingSchemas(connection, schemas);
-  const directory = fileURLToPath(backupDir);
-  await mkdir(directory, { recursive: true });
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const files: string[] = [];
-  for (const schema of present) {
-    const file = path.join(directory, `${schema}-backup-${timestamp}.sql`);
-    const { args, env } = mysqldumpCommand(config);
-    try {
-      await execFileAsync('mysqldump', [...args, `--result-file=${file}`, schema], { env });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error('mysqldump CLI not found in PATH. Install mysql-client or pass --no-backup.', { cause: error });
-      }
-      throw error;
-    }
-    console.log(`Backup: ${file}`);
-    files.push(file);
-  }
-  for (const schema of schemas.filter(schema => !present.includes(schema))) console.log(`Backup: ${schema} does not exist, skipped.`);
-  return files;
 }
 
 async function diff(connection: mysql.Connection, options: DbOptions): Promise<void> {
