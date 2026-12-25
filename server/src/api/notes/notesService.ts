@@ -3,15 +3,19 @@ import type {
   NoteBackupDTO,
   NoteBackupsDTO,
   NoteDTO,
+  NoteImagesDTO,
   NotePathDTO,
   NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
+  NoteTrashDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
 import { decodeDestination, nameOf } from "shared/domain/notes/noteReferences.js";
-import { checkConnection, commitMove, getOperations, previewMove, recoverMove } from "./operations/runner.js";
+import { checkConnection, commitOperation, getOperations, previewOperation, recoverOperation } from "./operations/runner.js";
 import { listReferences } from "./referenceIndex.js";
+import { listImages } from "./trash/images.js";
+import { listTrash } from "./trash/listTrash.js";
 import { createBackup, getBackups, recoverToNewFolder, startDailyBackup, verifyBackup } from "./vaultBackup/runner.js";
 import {
   createNote as createVaultNote,
@@ -93,6 +97,14 @@ async function getReferences(): Promise<NoteReferencesResponseDTO> {
   return listReferences();
 }
 
+async function getTrash(): Promise<NoteTrashDTO> {
+  return listTrash();
+}
+
+async function getImages(): Promise<NoteImagesDTO> {
+  return listImages();
+}
+
 async function listBackups(): Promise<NoteBackupsDTO> {
   return getBackups();
 }
@@ -121,9 +133,11 @@ export default {
   search,
   getReferences,
   getOperations,
-  previewMove,
-  commitMove,
-  recoverMove,
+  previewOperation,
+  commitOperation,
+  recoverOperation,
+  getTrash,
+  getImages,
   checkConnection,
   listBackups,
   takeBackup,

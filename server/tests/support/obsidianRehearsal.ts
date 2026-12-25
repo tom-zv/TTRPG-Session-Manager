@@ -79,7 +79,7 @@ function listing(): Record<string, string> {
 }
 
 async function rehearse(): Promise<void> {
-  const { checkConnection, commitMove, getOperations, previewMove, recoverMove } = await import("../../src/api/notes/operations/runner.js");
+  const { checkConnection, commitOperation, getOperations, previewOperation, recoverOperation } = await import("../../src/api/notes/operations/runner.js");
   const { vaultId } = await getOperations();
   let problem = (await checkConnection(vaultId)).problem;
   for (let i = 0; i < 20 && problem !== null; i++) {
@@ -92,10 +92,10 @@ async function rehearse(): Promise<void> {
   await pause(2500);
 
   const move = async (source: string, destination: string, meanwhile = () => {}) => {
-    const preview = await previewMove(vaultId, source, destination);
+    const preview = await previewOperation(vaultId, { kind: "move", source, destination });
     assert.deepEqual(preview.blockers, []);
     const started = Date.now();
-    await commitMove(vaultId, preview.id);
+    await commitOperation(vaultId, preview.id);
     meanwhile();
     for (;;) {
       const { operation } = await getOperations();
@@ -127,7 +127,7 @@ async function rehearse(): Promise<void> {
   const again = listing();
   const damaged = await move("Crew", "Team", () => fs.writeFileSync(path.join(vault, "Plain.md"), "damaged\n"));
   assert.equal(damaged.state, "needs-recovery");
-  assert.equal((await recoverMove(vaultId, damaged.id, "restore")).state, "restored");
+  assert.equal((await recoverOperation(vaultId, damaged.id, "restore")).state, "restored");
   assert.deepEqual(listing(), again);
   console.log("Put back gave the old files and bytes");
 }

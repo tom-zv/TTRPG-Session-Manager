@@ -6,6 +6,7 @@ import type {
   NoteBackupsDTO,
   NoteConflictCode,
   NoteDTO,
+  NoteImagesDTO,
   NoteObsidianConnectionDTO,
   NoteOperationDTO,
   NoteOperationPreviewDTO,
@@ -18,6 +19,7 @@ import type {
   NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
+  NoteTrashDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
 import { readFailure, requestJson as request } from "src/api/request.js";
@@ -80,22 +82,30 @@ export const NotesApi = {
   },
   /** How the last change to the vault's structure stands, and what is missing to make one. */
   getOperations(signal?: AbortSignal): Promise<NoteOperationsDTO> {
-    return requestJson(BASE + "/operations", "Failed to read how the last move went", { signal });
+    return requestJson(BASE + "/operations", "Failed to read how the last change went", { signal });
   },
   /** Asks Obsidian whether it can be used, which may start it. */
   checkConnection(vaultId: string): Promise<NoteObsidianConnectionDTO> {
     return requestJson(BASE + "/operations/connection", "Failed to check the connection", { method: "POST", body: JSON.stringify({ vaultId }) });
   },
-  /** What a move or rename would do; nothing is moved. */
+  /** What a move, a removal or a restore would do; nothing is changed. */
   previewOperation(body: NoteOperationPreviewRequestDTO, signal?: AbortSignal): Promise<NoteOperationPreviewDTO> {
     return requestJson(BASE + "/operations/preview", "Failed to check the links", { method: "POST", body: JSON.stringify(body), signal });
   },
   /** Starts the previewed change. The server finishes it even when nobody waits. */
   commitOperation(body: NoteOperationRequestDTO): Promise<NoteOperationDTO> {
-    return requestJson(BASE + "/operations/commit", "Failed to start the move", { method: "POST", body: JSON.stringify(body) });
+    return requestJson(BASE + "/operations/commit", "Failed to start the change", { method: "POST", body: JSON.stringify(body) });
   },
   recoverOperation(body: NoteOperationRecoveryRequestDTO): Promise<NoteOperationDTO> {
     return requestJson(BASE + "/operations/recover", "Failed to recover the vault", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** What was removed from the vault, from its records alone. */
+  getTrash(signal?: AbortSignal): Promise<NoteTrashDTO> {
+    return requestJson(BASE + "/trash", "Failed to load the trash", { signal });
+  },
+  /** Every image and where it is used, which reads every note. */
+  getImages(signal?: AbortSignal): Promise<NoteImagesDTO> {
+    return requestJson(BASE + "/images", "Failed to look for images", { signal });
   },
   /** Saved notes whose title or text contains `query` (trimmed, 2–200 characters). */
   searchNotes(query: string, signal?: AbortSignal): Promise<NoteSearchResponseDTO> {

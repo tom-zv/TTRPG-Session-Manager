@@ -9,7 +9,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
-import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
+import type { NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
 import { NotesApi } from "../api/notesApi.js";
 import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
@@ -23,15 +23,17 @@ import {
 import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
-import { currentPathOf } from "../services/movedPaths.js";
+import { currentPathOf, isGoneAfter } from "../services/movedPaths.js";
 import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
 import { findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
-import { NoteTree } from "./NoteTree.js";
+import { NoteTree, type VaultView } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
 import { vaultFolders } from "../services/vaultFolders.js";
 import { VaultBackups } from "./VaultBackups.js";
-import { VaultMove, type MoveRequest } from "./VaultMove.js";
+import { VaultImages } from "./VaultImages.js";
+import { VaultMove, type VaultRequest } from "./VaultMove.js";
+import { VaultTrash } from "./VaultTrash.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
@@ -322,8 +324,10 @@ export const Notes: FC = () => {
   const tree = useNoteTree({ enabled });
   // Records belong to one account and vault; without a readable vault id they stay untouched.
   const vaultId = tree.isError ? null : tree.data?.vaultId ?? null;
-  const [backupsOpen, setBackupsOpen] = useState(false);
-  const backupsButtonRef = useRef<HTMLButtonElement>(null);
+  const [vaultView, setVaultView] = useState<VaultView | null>(null);
+  const closeView = () => setVaultView(null);
+  /** The More menu, or the button that takes its place while the vault cannot be read. */
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const recoveryScope = useMemo<DraftRecoveryScope | null>(
     () => (isGm && accountId !== null && vaultId ? { accountId, vaultId } : null),
     [accountId, isGm, vaultId],
@@ -359,16 +363,40 @@ export const Notes: FC = () => {
 
   const vaultFolderPaths = useMemo(() => vaultFolders(notes ?? [], tree.data?.folders), [notes, tree.data?.folders]);
   const addToVault = useAddToVault();
-  const [moveRequest, setMoveRequest] = useState<MoveRequest | null>(null);
+  const [vaultRequest, setVaultRequest] = useState<VaultRequest | null>(null);
+  /** The row to focus when what was asked to be removed is gone. */
+  const rowAfterTrash = useRef<string | null>(null);
+  const requestChange = (request: VaultRequest, next: string | null = null) => {
+    rowAfterTrash.current = next;
+    setVaultRequest(request);
+  };
   const [focusEntry, setFocusEntry] = useState<{ path: string } | null>(null);
-  const lastMove = useNoteOperations({ enabled }).data?.operation;
-  const { renamePaths } = workspace;
+  const operations = useNoteOperations({ enabled });
+  const lastChange = operations.data?.operation;
+  const trashProblems = operations.data?.trashProblems ?? [];
+  const openView = (view: VaultView) => {
+    // The backup folder may be there by now, or gone.
+    if (view !== "backups") void operations.refetch();
+    setVaultView(view);
+  };
+  const { closePaths, renamePaths } = workspace;
   // Open tabs, the address and recents follow notes that were moved: here, in another window, or
   // while this page was reloading. The tree says which paths exist, so an old answer changes nothing.
   const rename = useMemo(
-    () => (lastMove && vaultNotePaths ? currentPathOf(lastMove, vaultNotePaths) : null),
-    [lastMove, vaultNotePaths],
+    () => (lastChange?.kind === "move" && vaultNotePaths ? currentPathOf(lastChange, vaultNotePaths) : null),
+    [lastChange, vaultNotePaths],
   );
+  // The same for notes that went to the trash.
+  const isGone = useMemo(
+    () => (lastChange && lastChange.kind !== "move" && vaultNotePaths ? isGoneAfter(lastChange, vaultNotePaths) : null),
+    [lastChange, vaultNotePaths],
+  );
+  useEffect(() => {
+    if (!isGone) return;
+    closePaths(isGone, sessionStore.getDirtyTabIds());
+    setRecentPaths(current => (current.some(isGone) ? current.filter(path => !isGone(path)) : current));
+    // A tab that held a draft closes once that is gone.
+  }, [closePaths, dirtyTabIds, isGone, panes, sessionStore]);
   useEffect(() => {
     if (!rename) return;
     for (const session of tabSessions.values()) {
@@ -387,7 +415,11 @@ export const Notes: FC = () => {
     return edit && isEditDirty(edit) ? [edit.path] : [];
   });
   /** The text under an unchanged edit was rewritten on disk, so the next edit starts from the file. */
-  const endCleanEdits = useCallback((_: unknown, affected: string[]) => {
+  const finishChange = useCallback((operation: NoteOperationDTO, affected: string[]) => {
+    // The dialog was closed while it ran, so the row that has the focus goes away under it.
+    const focused = document.activeElement?.closest<HTMLElement>("[data-entry-path]")?.dataset.entryPath;
+    if (operation.kind === "trash" && operation.state === "verified" && rowAfterTrash.current
+      && operation.entries.some(({ path }) => path === focused)) setFocusEntry({ path: rowAfterTrash.current });
     const paths = new Set(affected);
     for (const session of tabSessions.values()) {
       const { edit } = session.getSnapshot();
@@ -461,7 +493,7 @@ export const Notes: FC = () => {
     workspace.openNote(path, "replace-active", { paneId, onOpen });
   };
 
-  const openSearchHit = ({ path, line }: NoteSearchHitDTO) => {
+  const openSearchHit = ({ path, line }: Pick<NoteSearchHitDTO, "path" | "line">) => {
     selectNote(path, activePaneId, () => requestIntent({ kind: "reveal", path, line }));
   };
 
@@ -688,10 +720,10 @@ export const Notes: FC = () => {
       key={vaultId ?? ""}
       vaultId={vaultId}
       enabled={enabled}
-      isOpen={backupsOpen}
-      onOpen={() => setBackupsOpen(true)}
-      onClose={() => setBackupsOpen(false)}
-      openerRef={backupsButtonRef}
+      isOpen={vaultView === "backups"}
+      onOpen={() => openView("backups")}
+      onClose={closeView}
+      openerRef={moreButtonRef}
     />
   );
 
@@ -706,7 +738,7 @@ export const Notes: FC = () => {
             action={(
               <div className={styles.vaultErrorActions}>
                 <Button onClick={() => void refresh()}>Retry</Button>
-                <Button ref={backupsButtonRef} aria-haspopup="dialog" onClick={() => setBackupsOpen(true)}>Vault backups</Button>
+                <Button ref={moreButtonRef} aria-haspopup="dialog" onClick={() => openView("backups")}>Vault backups</Button>
               </div>
             )}
           >
@@ -797,17 +829,43 @@ export const Notes: FC = () => {
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
       <div className={styles.workspace} ref={workspaceRef}>
         {(tree.isError || tree.data?.configured) && vaultBackups}
+        <VaultTrash
+          vaultId={vaultId}
+          isOpen={vaultView === "trash"}
+          problems={trashProblems}
+          onClose={closeView}
+          onRestore={requestChange}
+        />
+        <VaultImages
+          vaultId={vaultId}
+          isOpen={vaultView === "images"}
+          problems={trashProblems}
+          hasUnsavedNotes={hasUnsavedChanges}
+          onClose={closeView}
+          onTrash={requestChange}
+          onOpenNote={place => {
+            closeView();
+            openSearchHit(place);
+          }}
+        />
         <VaultMove
           key={`move ${vaultId ?? ""}`}
           vaultId={vaultId}
           enabled={enabled}
-          request={moveRequest}
+          request={vaultRequest}
           folders={vaultFolderPaths}
           unsavedPaths={unsavedPaths}
-          onRequestDone={() => setMoveRequest(null)}
-          onEnded={endCleanEdits}
-          onSeen={({ state, source, destination }) =>
-            setFocusEntry({ path: state === "verified" || state === "accepted" ? destination : source })}
+          onRequestDone={() => setVaultRequest(null)}
+          onEnded={finishChange}
+          onSeen={operation => {
+            // The focus goes back into the list it was started from.
+            if (vaultView !== null) return;
+            const isDone = operation.state === "verified" || operation.state === "accepted";
+            const path = operation.kind === "move" ? (isDone ? operation.destination : operation.source)
+              : operation.kind === "trash" && isDone ? rowAfterTrash.current
+                : operation.entries[0]?.path;
+            if (path) setFocusEntry({ path });
+          }}
         />
         {recovery.snapshot.available && (
           <RecoveryPanel
@@ -834,13 +892,13 @@ export const Notes: FC = () => {
             onCreateNote={createAndOpen}
             onCreateFolder={async path => void await addEntry("folder", path)}
             onDuplicateNote={path => addEntry("duplicate", path)}
-            onMoveEntry={setMoveRequest}
+            onMoveEntry={requestChange}
             focusEntry={focusEntry}
             onOpenSearchHit={openSearchHit}
             searchEnabled={enabled}
             vaultId={vaultId}
-            onOpenBackups={() => setBackupsOpen(true)}
-            backupsButtonRef={backupsButtonRef}
+            onOpenView={openView}
+            moreButtonRef={moreButtonRef}
           />
           <div className={styles.tabWorkspace}>
             {hasSplit ? (

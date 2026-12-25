@@ -48,6 +48,8 @@ function jsonBody(limit: number | string, tooLarge: string): express.RequestHand
 const noteBody = rawBody("text/markdown", "1mb", "Note is larger than 1 MB");
 const imageBody = rawBody(["image/png", "image/jpeg"], MAX_PASTED_IMAGE_BYTES, "Image is larger than 8 MiB");
 const smallJsonBody = jsonBody("16kb", "Request body is too large");
+// Up to 100 long paths of things to remove.
+const previewJsonBody = jsonBody("512kb", "Request body is too large");
 
 // Base route - api/notes (GM only)
 const router = express.Router();
@@ -64,9 +66,11 @@ router.get("/asset", notesController.getAsset);
 router.post("/asset", imageBody, notesController.createAsset);
 router.get("/operations", notesController.getOperations);
 router.post("/operations/connection", smallJsonBody, notesController.checkConnection);
-router.post("/operations/preview", smallJsonBody, notesController.previewOperation);
+router.post("/operations/preview", previewJsonBody, notesController.previewOperation);
 router.post("/operations/commit", smallJsonBody, notesController.commitOperation);
 router.post("/operations/recover", smallJsonBody, notesController.recoverOperation);
+router.get("/trash", notesController.getTrash);
+router.get("/images", notesController.getImages);
 router.get("/backups", notesController.getBackups);
 router.post("/backups", smallJsonBody, notesController.createBackup);
 router.post("/backups/verify", smallJsonBody, notesController.verifyBackup);

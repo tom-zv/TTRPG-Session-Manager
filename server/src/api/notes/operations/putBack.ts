@@ -8,7 +8,7 @@ import { forEachFew } from "../vaultBackup/files.js";
 import type { Inventory } from "../vaultBackup/format.js";
 import { checkObject } from "../vaultBackup/objects.js";
 import { errorCode, hashContent } from "../vaultStore.js";
-import type { Journal, SeenFile } from "./journal.js";
+import type { MoveJournal, SeenFile } from "./journal.js";
 import { BACKUP_DAMAGED, hashAt, inVault, readObject } from "./readVault.js";
 
 /** Codes of a drive without hard links. */
@@ -88,7 +88,7 @@ const inBackup = "Its old text is in the backup made before the change";
  * touched while it has the bytes seen when the trouble was recorded, and one that is back already
  * counts as done, so this can run again after a crash or once the GM has cleared the way.
  */
-export async function putBack(root: string, store: string, journal: Journal, { files }: Inventory): Promise<NoteOperationIssueDTO[]> {
+export async function putBack(root: string, store: string, journal: MoveJournal, { files }: Inventory): Promise<NoteOperationIssueDTO[]> {
   const originals = new Map(files.map(file => [file.path, file]));
   const skipped: NoteOperationIssueDTO[] = [];
   const skip = (message: string) => skipped.push({ message, links: [] });

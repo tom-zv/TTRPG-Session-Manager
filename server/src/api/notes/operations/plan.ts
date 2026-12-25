@@ -21,6 +21,7 @@ export const MAX_MOVED_FILES = 500;
 export type LinkFormat = "shortest" | "absolute";
 
 export interface MovePlan {
+  kind: "move";
   source: string;
   destination: string;
   moves: NoteFileMoveDTO[];
@@ -36,7 +37,7 @@ export interface MovePlan {
   blockers: NoteOperationIssueDTO[];
 }
 
-/** An entry inside the moved folder that a move cannot take along. */
+/** An entry inside a chosen folder that cannot be moved or removed with it. */
 export interface StuckEntry {
   path: string;
   what: "hidden" | "symlink" | "special";
@@ -68,11 +69,11 @@ export function placeOf(text: LinkedText, { range, line }: FoundReference): Note
   return { path: text.path, line: text.node === null ? line : 0, excerpt: excerpt.replace(/^\uFEFF/, "") };
 }
 
-const issue = (message: string, links: NoteOperationLinkDTO[] = []): NoteOperationIssueDTO => ({ message, links });
+export const issue = (message: string, links: NoteOperationLinkDTO[] = []): NoteOperationIssueDTO => ({ message, links });
 
-const isIn = (folder: string, path: string): boolean => path.startsWith(`${folder}/`);
+export const isIn = (folder: string, path: string): boolean => path.startsWith(`${folder}/`);
 
-const count = (amount: number, one: string) => `${amount} ${one}${amount === 1 ? "" : "s"}`;
+export const count = (amount: number, one: string) => `${amount} ${one}${amount === 1 ? "" : "s"}`;
 
 interface Layout {
   moves: NoteFileMoveDTO[];
@@ -133,7 +134,7 @@ const TROUBLE: Record<TextTrouble, (path: string) => string> = {
 };
 
 /** Whether a text too large to scan could hold a link to one of `names`. */
-function mentions(text: string, names: readonly string[]): boolean {
+export function mentions(text: string, names: readonly string[]): boolean {
   const lower = text.toLowerCase();
   return names.some(name => {
     const stem = name.replace(/\.md$/i, "");
@@ -153,7 +154,7 @@ export function planMove(
   stuck: readonly StuckEntry[] = [],
 ): MovePlan {
   const plan: MovePlan = {
-    source, destination, moves: [], createFolders: [], removeFolders: [], updates: [], mayChange: [], warnings: [], blockers: [],
+    kind: "move", source, destination, moves: [], createFolders: [], removeFolders: [], updates: [], mayChange: [], warnings: [], blockers: [],
   };
   const layout = planLayout(state, source, destination, stuck);
   if (Array.isArray(layout)) return { ...plan, blockers: layout.map(message => issue(message)) };

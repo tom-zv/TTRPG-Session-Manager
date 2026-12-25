@@ -6,6 +6,7 @@ import {
   activatePane,
   activateTab,
   closePane,
+  closePaths,
   closeTab,
   createInitialWorkspace,
   entryOf,
@@ -496,6 +497,10 @@ export function useNotesWorkspace(
   const followRenames = useStableCallback((rename: (path: string) => string, keep: ReadonlySet<string>) =>
     commit(s => renamePaths(s, rename, keep), true));
 
+  /** Closes notes that are gone, without asking: the tabs in `keep` hold a draft and stay. */
+  const closeGone = useStableCallback((isGone: (path: string) => boolean, keep: ReadonlySet<string>) =>
+    commit(s => closePaths(s, isGone, keep), true));
+
   const leaveQuestion: LeaveQuestion | null = asked && {
     ...leaveWords(asked.tabIds.length, asked.protection),
     onConfirm: () => answer(true),
@@ -529,6 +534,7 @@ export function useNotesWorkspace(
     closeTab: closeNoteTab,
     closePane: closeNotePane,
     renamePaths: followRenames,
+    closePaths: closeGone,
     reorderTab: (paneId: string, fromIndex: number, toIndex: number) =>
       commit(s => reorderTab(s, paneId, fromIndex, toIndex)),
     moveTabToPane: (

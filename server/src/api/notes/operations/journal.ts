@@ -9,7 +9,7 @@ import path from "node:path";
 import type { NoteFileMoveDTO, NoteOperationIssueDTO, NoteOperationState } from "shared/DTO/notes/types.js";
 import { HttpError } from "src/api/HttpErrors.js";
 import { ensureFolder, publishBytes } from "../vaultBackup/files.js";
-import { BACKUP_ID, isHash, isSafePath } from "../vaultBackup/format.js";
+import { BACKUP_ID, isHash, isInventoryFile, isSafePath, type InventoryFile } from "../vaultBackup/format.js";
 import { errorCode } from "../vaultStore.js";
 
 const OPERATIONS = "operations";
@@ -18,8 +18,16 @@ const VERSION = 1;
 /** Sorts by time, like a backup's ID. */
 const OPERATION_ID = /^\d{8}T\d{9}Z-[0-9a-f]{32}$/;
 export const isOperationId = (value: string): boolean => OPERATION_ID.test(value);
-export const newOperationId = (): string =>
-  `${new Date().toISOString().replace(/[-:.]/g, "")}-${randomBytes(16).toString("hex")}`;
+/** Sorts after the operation `last`, also when the clock was set back since. */
+export function newOperationId(last?: string): string {
+  const stamp = (time: number) => new Date(time).toISOString().replace(/[-:.]/g, "");
+  let time = stamp(Date.now());
+  if (last !== undefined && time <= last.slice(0, time.length)) {
+    const [, year, month, day, hour, minute, second, ms] = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})/.exec(last)!;
+    time = stamp(Date.UTC(+year!, +month! - 1, +day!, +hour!, +minute!, +second!, +ms! + 1));
+  }
+  return `${time}-${randomBytes(16).toString("hex")}`;
+}
 
 export interface JournalMove extends NoteFileMoveDTO {
   /** Whether the command was about to be sent, and whether Obsidian confirmed it. */
@@ -39,18 +47,26 @@ export interface SeenFile {
   replaceable: boolean;
 }
 
-export interface Journal {
+interface JournalBase {
   version: typeof VERSION;
   id: string;
   vaultId: string;
-  source: string;
-  destination: string;
   state: NoteOperationState;
   /** The process that runs it. */
   owner: { pid: number; started: string };
   startedAt: string;
   finishedAt: string | null;
   backupId: string;
+  linksChecked: number;
+  message: string | null;
+  problems: NoteOperationIssueDTO[];
+}
+
+export interface MoveJournal extends JournalBase {
+  /** Records from before there was a trash have no kind. Reading one adds it. */
+  kind: "move";
+  source: string;
+  destination: string;
   moves: JournalMove[];
   createFolders: string[];
   removeFolders: string[];
@@ -62,10 +78,34 @@ export interface Journal {
   /** With `seen`: files and folders that were not there before, and folders that were gone. Missing while that is not known. */
   added?: string[];
   missingFolders?: string[];
-  linksChecked: number;
-  message: string | null;
-  problems: NoteOperationIssueDTO[];
 }
+
+/** Files that leave the vault or come back. Their bytes are in the store before the record is written. */
+interface EntriesJournal extends JournalBase {
+  /** The trash records that belong to it. Never empty. */
+  entries: { id: string; path: string }[];
+}
+
+export interface TrashJournal extends EntriesJournal {
+  kind: "trash";
+  files: InventoryFile[];
+  /** Deepest first. */
+  removeFolders: string[];
+  /** The files and folders that were seen missing. What is at such a path later was put there by somebody. */
+  gone: string[];
+}
+
+export interface RestoreJournal extends EntriesJournal {
+  kind: "restore";
+  /** The files that were not there and are written. */
+  files: InventoryFile[];
+  /** The other files of the entry. This operation never touches them. */
+  alreadyThere: InventoryFile[];
+  /** A folder before what it holds. */
+  createFolders: string[];
+}
+
+export type Journal = MoveJournal | TrashJournal | RestoreJournal;
 
 const folderOf = (store: string) => path.join(store, OPERATIONS);
 const fileOf = (store: string, id: string) => path.join(folderOf(store), `${id}.json`);
@@ -75,25 +115,49 @@ export async function writeJournal(store: string, journal: Journal): Promise<voi
   await publishBytes(fileOf(store, journal.id), Buffer.from(JSON.stringify(journal), "utf8"));
 }
 
+/** Records that the operation reached `change.state`; anything but trouble ends it. */
+export async function closeJournal<J extends Journal>(store: string, journal: J, change: Partial<J>): Promise<void> {
+  Object.assign(journal, change, { finishedAt: change.state === "needs-recovery" ? null : new Date().toISOString() });
+  await writeJournal(store, journal);
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isPathList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isSafePath);
 const isHashOrNull = (value: unknown) => value === null || isHash(value);
 const STATES: readonly unknown[] = ["running", "verified", "failed", "needs-recovery", "restored", "accepted"] satisfies NoteOperationState[];
 
+const isFileList = (value: unknown): value is InventoryFile[] => Array.isArray(value) && value.every(isInventoryFile);
+
+const isMove = (value: Record<string, unknown>): boolean =>
+  isSafePath(value.source) && isSafePath(value.destination)
+  && Array.isArray(value.moves) && value.moves.every(move => isRecord(move) && isSafePath(move.from) && isSafePath(move.to))
+  && isPathList(value.createFolders) && isPathList(value.removeFolders) && isPathList(value.mayChange)
+  && Array.isArray(value.before) && value.before.every(file => isRecord(file) && isSafePath(file.path) && isHash(file.sha256))
+  && Array.isArray(value.seen) && value.seen.every(file => isRecord(file) && isSafePath(file.from) && isSafePath(file.to)
+    && isHashOrNull(file.sha256AtFrom) && isHashOrNull(file.sha256AtTo) && typeof file.replaceable === "boolean")
+  && (value.added === undefined || isPathList(value.added)) && (value.missingFolders === undefined || isPathList(value.missingFolders));
+
+const hasEntries = ({ entries }: Record<string, unknown>): boolean =>
+  Array.isArray(entries) && entries.length > 0
+  && entries.every(entry => isRecord(entry) && typeof entry.id === "string" && isOperationId(entry.id) && isSafePath(entry.path));
+
+function isOfKind(value: Record<string, unknown>): boolean {
+  switch (value.kind) {
+    case undefined:
+    case "move": return isMove(value);
+    case "trash": return hasEntries(value) && isFileList(value.files) && isPathList(value.removeFolders) && isPathList(value.gone);
+    case "restore": return hasEntries(value) && isFileList(value.files) && isFileList(value.alreadyThere) && isPathList(value.createFolders);
+    default: return false;
+  }
+}
+
 /** Only what is acted on is checked closely: paths stay in the vault and hashes are hashes. */
 function isJournal(value: unknown, id: string, vaultId: string): value is Journal {
   return isRecord(value) && value.version === VERSION && value.id === id && value.vaultId === vaultId
     && STATES.includes(value.state)
-    && isSafePath(value.source) && isSafePath(value.destination)
     && isRecord(value.owner) && typeof value.owner.pid === "number" && typeof value.owner.started === "string"
     && typeof value.startedAt === "string" && typeof value.backupId === "string" && BACKUP_ID.test(value.backupId)
-    && Array.isArray(value.moves) && value.moves.every(move => isRecord(move) && isSafePath(move.from) && isSafePath(move.to))
-    && isPathList(value.createFolders) && isPathList(value.removeFolders) && isPathList(value.mayChange)
-    && Array.isArray(value.before) && value.before.every(file => isRecord(file) && isSafePath(file.path) && isHash(file.sha256))
-    && Array.isArray(value.seen) && value.seen.every(file => isRecord(file) && isSafePath(file.from) && isSafePath(file.to)
-      && isHashOrNull(file.sha256AtFrom) && isHashOrNull(file.sha256AtTo) && typeof file.replaceable === "boolean")
-    && (value.added === undefined || isPathList(value.added)) && (value.missingFolders === undefined || isPathList(value.missingFolders))
-    && typeof value.linksChecked === "number" && Array.isArray(value.problems);
+    && typeof value.linksChecked === "number" && Array.isArray(value.problems) && isOfKind(value);
 }
 
 /** Null when there is no such operation. Throws when its record cannot be trusted. */
@@ -111,7 +175,7 @@ export async function readJournal(store: string, vaultId: string, id: string): P
   } catch {
     value = null;
   }
-  if (isJournal(value, id, vaultId)) return value;
+  if (isJournal(value, id, vaultId)) return { ...value, kind: value.kind ?? "move" } as Journal;
   throw new HttpError(500, `The record of the last change to the vault is damaged (${OPERATIONS}/${id}.json in the backup folder)`);
 }
 

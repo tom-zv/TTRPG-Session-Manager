@@ -76,13 +76,21 @@ export interface ReadVault extends HashedVault {
   linkedFolders: string[];
 }
 
-async function readOnce(root: string, withHashes: boolean, cache?: ReadCache): Promise<ReadVault> {
+async function readOnce(root: string, withHashes: boolean, cache?: ReadCache, unread?: string[]): Promise<ReadVault> {
   const tree = await walkTree(root);
   const hashes = new Map<string, string>();
   const notes = new Map<string, VaultText>();
   const canvases = new Map<string, VaultText>();
   await forEachFew(tree.files, async file => {
-    const { sha256, text } = await readFile(file, withHashes, cache);
+    let read: KnownFile;
+    try {
+      read = await readFile(file, withHashes, cache);
+    } catch (err) {
+      if (!unread || !(err instanceof VaultUnreadable)) throw err;
+      unread.push(file.path);
+      return;
+    }
+    const { sha256, text } = read;
     hashes.set(file.path, sha256);
     if (text) (isNote(file.path) ? notes : canvases).set(file.path, text);
   });
@@ -104,12 +112,14 @@ async function readOnce(root: string, withHashes: boolean, cache?: ReadCache): P
 
 /**
  * The visible vault at `root` with the text of its notes and canvases, and with `withHashes` the hash
- * of every file. Read again when something moves meanwhile.
+ * of every file. Read again when something moves meanwhile. A file that cannot be read fails it, unless
+ * `unread` is there to take its path.
  */
-export async function readVault(root: string, withHashes: boolean, cache?: ReadCache): Promise<ReadVault> {
+export async function readVault(root: string, withHashes: boolean, cache?: ReadCache, unread?: string[]): Promise<ReadVault> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await readOnce(root, withHashes, cache);
+      if (unread) unread.length = 0;
+      return await readOnce(root, withHashes, cache, unread);
     } catch (err) {
       if (err instanceof VaultUnreadable) {
         throw new HttpError(422, `"${err.entry}" could not be read, so it is not certain what links where`);
@@ -168,7 +178,7 @@ export async function stuckEntries(root: string, folder: string): Promise<StuckE
   const found: StuckEntry[] = [];
   const entries = await fs.readdir(inVault(root, folder), { withFileTypes: true, recursive: true }).catch((err: unknown) => {
     if (errorCode(err) === "ENOENT") return [];
-    throw new HttpError(422, `Something in "${folder}" could not be read, so it is not certain that all of it can be moved`);
+    throw new HttpError(422, `Something in "${folder}" could not be read, so it is not certain what it holds`);
   });
   for (const entry of entries) {
     const rel = path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");

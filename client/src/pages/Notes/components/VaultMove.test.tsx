@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
-import type { NoteOperationDTO, NoteOperationPreviewDTO, NoteOperationsDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
+import type { NoteMoveOperationDTO, NoteMovePreviewDTO, NoteOperationsDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { noteText, setNoteText } from "src/test/noteText.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -20,13 +20,13 @@ const noteUrl = (path: string) => "/notes?" + new URLSearchParams({ note: path }
 /** What the server holds and would answer now. */
 let tree: NoteTreeDTO;
 let operations: NoteOperationsDTO;
-let preview: Partial<NoteOperationPreviewDTO>;
+let preview: Partial<NoteMovePreviewDTO>;
 let sent: { url: string; body: Record<string, string> }[];
 /** Ends the operation that runs. */
-let finish: (change?: Partial<NoteOperationDTO>, paths?: string[]) => void;
+let finish: (change?: Partial<NoteMoveOperationDTO>, paths?: string[]) => void;
 
-const operation = (change: Partial<NoteOperationDTO> = {}): NoteOperationDTO => ({
-  id: "op-1", source: captain, destination: skipper, state: "running", phase: "moving", filesDone: 0, filesTotal: 1,
+const operation = (change: Partial<NoteMoveOperationDTO> = {}): NoteMoveOperationDTO => ({
+  kind: "move", id: "op-1", source: captain, destination: skipper, state: "running", phase: "moving", filesDone: 0, filesTotal: 1,
   moves: [{ from: captain, to: skipper }], startedAt: "2026-12-25T10:00:00.000Z", finishedAt: null, backupId: "b",
   linksChecked: 0, message: null, problems: [], ...change,
 });
@@ -41,7 +41,7 @@ beforeEach(() => {
     configured: true, vaultId, truncated: false, assets: ["Maps/town.png"], folders: ["Crew", "Crew/Empty", "Maps"],
     notes: [captain, "Crew/Cook.md", "Log.md"].map(path => ({ path })),
   };
-  operations = { vaultId, setupProblems: [], operation: null };
+  operations = { vaultId, setupProblems: [], trashProblems: [], operation: null };
   preview = {};
   finish = (change = {}, paths = [skipper, "Crew/Cook.md", "Log.md"]) => {
     tree = { ...tree, notes: paths.map(path => ({ path })) };
@@ -61,10 +61,10 @@ beforeEach(() => {
       return tree.notes.some(note => note.path === path) ? json({ path, content: `Text of ${path}`, hash: "hash" }) : apiError(404, "Note not found");
     }),
     answer("/operations/preview", ({ source, destination }) => json({
-      id: "op-1", source: source!, destination: destination!, moves: [{ from: source!, to: destination! }],
+      kind: "move", id: "op-1", source: source!, destination: destination!, moves: [{ from: source!, to: destination! }],
       updates: [{ path: "Log.md", line: 4, excerpt: "[[Captain]]" }], affected: [source!, "Log.md"],
       warnings: [], blockers: [], needsSetup: false, ...preview,
-    } satisfies NoteOperationPreviewDTO)),
+    } satisfies NoteMovePreviewDTO)),
     answer("/operations/commit", () => {
       operations = { ...operations, operation: operation() };
       return json(operation(), 202);
@@ -284,13 +284,13 @@ test("A refused copy says why", async () => {
   expect(await vault().findByRole("alert")).toHaveTextContent("The vault is being reorganised");
 });
 
-test("Images are listed on request, also at the next visit, and can only be renamed and moved", async () => {
+test("Images are listed on request, also at the next visit, and cannot be duplicated", async () => {
   const user = await open();
   expect(vault().queryByRole("button", { name: /town\.png/ })).toBeNull();
   await user.click(vault().getByRole("button", { name: "Show images" }));
   await user.click(vault().getByRole("button", { name: /town\.png, image/ }));
   const items = within(await screen.findByRole("menu")).getAllByRole("menuitem");
-  expect(items.map(item => item.textContent)).toEqual(["Rename", "Move to…"]);
+  expect(items.map(item => item.textContent)).toEqual(["Rename", "Move to…", "Move to trash"]);
   expect(localStorage.getItem("ttrpg:notes:showImages")).toBe("1");
 });
 

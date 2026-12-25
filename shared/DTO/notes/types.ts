@@ -159,7 +159,7 @@ export interface NoteBackupCheckDTO {
   damagedPaths: string[];
 }
 
-/** `before-change`: made before notes or folders were moved. `other`: a reason this version of the app does not know. The backup is as good as any. */
+/** `before-change`: made before notes or folders were moved, trashed or restored. `other`: a reason this version of the app does not know. The backup is as good as any. */
 export type NoteBackupReason = "manual" | "daily" | "before-change" | "other";
 
 export interface NoteBackupDTO {
@@ -253,31 +253,49 @@ export interface NoteOperationIssueDTO {
   links: NoteOperationLinkDTO[];
 }
 
+/** A change to the vault's structure, as the GM asks for it. */
+export type NoteChangeDTO =
+  | {
+    kind: "move";
+    /** A note, an image, another visible file, or a folder. */
+    source: string;
+    /** The whole new path, so a rename and a move are the same request. */
+    destination: string;
+  }
+  /** 1 to MAX_TRASH_SOURCES files and folders, none inside another. */
+  | { kind: "trash"; sources: string[] }
+  /** `NoteTrashEntryDTO.id`. */
+  | { kind: "restore"; entryId: string };
+
+export const MAX_TRASH_SOURCES = 100;
+
 /** Body of `POST /api/notes/operations/preview`. */
-export interface NoteOperationPreviewRequestDTO {
-  vaultId: string;
-  kind: "move";
-  /** A note, an image, another visible file, or a folder. */
-  source: string;
-  /** The whole new path, so a rename and a move are the same request. */
-  destination: string;
-}
+export type NoteOperationPreviewRequestDTO = { vaultId: string } & NoteChangeDTO;
 
 export interface NoteFileMoveDTO {
   from: string;
   to: string;
 }
 
-/** What a change would do. Nothing was written to the vault. */
-export interface NoteOperationPreviewDTO {
+/** `file`: any other visible file, for example a PDF or a canvas. */
+export type NoteEntryKind = "note" | "image" | "file" | "folder";
+
+/** A file or folder that goes to the trash or comes back, with what it holds. A file counts itself. */
+export interface NoteEntrySummaryDTO {
+  path: string;
+  kind: NoteEntryKind;
+  notes: number;
+  images: number;
+  /** Files that are neither. */
+  others: number;
+  /** Folders inside a folder. */
+  folders: number;
+}
+
+interface NoteOperationPreviewBase {
   /** Opaque; `POST /api/notes/operations/commit` takes it. */
   id: string;
-  source: string;
-  destination: string;
-  moves: NoteFileMoveDTO[];
-  /** The links that will be rewritten. */
-  updates: NoteOperationLinkDTO[];
-  /** The notes and canvases that move or may be rewritten, by the path they have now. */
+  /** The files that move, go or may be rewritten, by the path they have now. */
   affected: string[];
   warnings: NoteOperationIssueDTO[];
   /** With any of these the change cannot be started. */
@@ -286,13 +304,32 @@ export interface NoteOperationPreviewDTO {
   needsSetup: boolean;
 }
 
+export interface NoteMovePreviewDTO extends NoteOperationPreviewBase {
+  kind: "move";
+  source: string;
+  destination: string;
+  moves: NoteFileMoveDTO[];
+  /** The links that will be rewritten. */
+  updates: NoteOperationLinkDTO[];
+}
+
+export interface NoteTrashPreviewDTO extends NoteOperationPreviewBase {
+  kind: "trash" | "restore";
+  entries: NoteEntrySummaryDTO[];
+  /** For `trash` the links that will be broken, for `restore` those that will work again. */
+  links: NoteOperationLinkDTO[];
+}
+
+/** What a change would do. Nothing was written to the vault. */
+export type NoteOperationPreviewDTO = NoteMovePreviewDTO | NoteTrashPreviewDTO;
+
 /** Body of `POST /api/notes/operations/commit`. Sent again it answers the state and starts nothing. */
 export interface NoteOperationRequestDTO {
   vaultId: string;
   operationId: string;
 }
 
-/** `check`: compare again. `restore`: put everything back. `keep`: leave it and close the operation. */
+/** `check`: compare again. `restore`: put everything back as it was before. `keep`: leave it and close the operation. */
 export type NoteOperationRecovery = "check" | "restore" | "keep";
 
 /** Body of `POST /api/notes/operations/recover`. */
@@ -300,21 +337,19 @@ export interface NoteOperationRecoveryRequestDTO extends NoteOperationRequestDTO
   action: NoteOperationRecovery;
 }
 
+/** `moving`: the change itself, of any kind. */
 export type NoteOperationPhase = "checking" | "backup" | "moving" | "verifying" | "restoring";
 
-export interface NoteOperationDTO {
+interface NoteOperationBase {
   id: string;
-  source: string;
-  destination: string;
   state: NoteOperationState;
   /** Null unless it is running. */
   phase: NoteOperationPhase | null;
   filesDone: number;
   filesTotal: number;
-  moves: NoteFileMoveDTO[];
   startedAt: string;
   finishedAt: string | null;
-  /** The backup made before anything moved; its files hold every old text. */
+  /** The backup made before anything changed; its files hold every old text. */
   backupId: string | null;
   /** Links that lead to a moved file, or stand in one, and were found to lead where they did. */
   linksChecked: number;
@@ -324,13 +359,70 @@ export interface NoteOperationDTO {
   problems: NoteOperationIssueDTO[];
 }
 
+export interface NoteMoveOperationDTO extends NoteOperationBase {
+  kind: "move";
+  source: string;
+  destination: string;
+  moves: NoteFileMoveDTO[];
+}
+
+export interface NoteTrashOperationDTO extends NoteOperationBase {
+  kind: "trash" | "restore";
+  /** The trash entries that are made or restored, by their path in the vault. */
+  entries: { id: string; path: string }[];
+}
+
+export type NoteOperationDTO = NoteMoveOperationDTO | NoteTrashOperationDTO;
+
 /** Answer of `GET /api/notes/operations`. Reading it never starts Obsidian. */
 export interface NoteOperationsDTO {
   vaultId: string;
   /** Why notes and folders cannot be moved here; empty when they can, as far as is known without asking Obsidian. */
   setupProblems: string[];
+  /** Why nothing can go to the trash or come back; only the backup folder matters for that. */
+  trashProblems: string[];
   /** The one that runs or waits for the GM, else the last one. */
   operation: NoteOperationDTO | null;
+}
+
+/** Something in the trash, which is kept in the backup folder. */
+export interface NoteTrashEntryDTO extends NoteEntrySummaryDTO {
+  /** Opaque. */
+  id: string;
+  /** ISO time. */
+  trashedAt: string;
+  bytes: number;
+  /** Notes and canvases that linked to it when it went. */
+  linkedFrom: number;
+}
+
+/** Answer of `GET /api/notes/trash`. */
+export interface NoteTrashDTO {
+  vaultId: string;
+  /** Newest first. */
+  entries: NoteTrashEntryDTO[];
+  /** Entries whose record cannot be read. */
+  unreadable: number;
+}
+
+export interface NoteImageDTO {
+  path: string;
+  size: number;
+  /** ISO time. */
+  modifiedAt: string;
+  /** Every link that leads to it, or may. */
+  uses: NoteOperationLinkDTO[];
+}
+
+/** Answer of `GET /api/notes/images`. */
+export interface NoteImagesDTO {
+  vaultId: string;
+  /** In path order. */
+  images: NoteImageDTO[];
+  /** False when something could not be read: an image without uses may then be used all the same. */
+  complete: boolean;
+  /** What could not be read. */
+  incompleteReason: string | null;
 }
 
 /** Answer of `POST /api/notes/operations/connection`, which asks Obsidian and may start it. */

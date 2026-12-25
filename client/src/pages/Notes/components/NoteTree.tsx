@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   FiArchive,
   FiBookOpen,
@@ -10,8 +10,10 @@ import {
   FiFolderPlus,
   FiImage,
   FiLink,
+  FiMoreHorizontal,
   FiRefreshCw,
   FiSearch,
+  FiTrash2,
   FiX,
 } from "react-icons/fi";
 import { LuTextSearch } from "react-icons/lu";
@@ -21,13 +23,15 @@ import { listTemplates, type TemplateEntry } from "shared/domain/notes/noteTempl
 import { validateFolderPath, validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
+import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { useFolderDrop } from "../hooks/useFolderDrop.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
 import { ancestorFolders, vaultFolders } from "../services/vaultFolders.js";
 import { NoteReferences } from "./NoteReferences.js";
 import { NoteSearch } from "./NoteSearch.js";
-import { VaultCommandContext, VaultEntryRow, type VaultCommand, type VaultEntryKind } from "./VaultEntryRow.js";
+import { VAULT_MENU_LOOK, VaultCommandContext, VaultEntryRow, type VaultCommand, type VaultEntryKind } from "./VaultEntryRow.js";
+import type { VaultRequest } from "./VaultMove.js";
 import styles from "./Notes.module.css";
 
 const SHOW_IMAGES_KEY = "ttrpg:notes:showImages";
@@ -321,6 +325,22 @@ function readShowImages(): boolean {
   }
 }
 
+/**
+ * The row that takes the focus once `path` and what is in it are gone: the next one in view, or the
+ * one before when it was the last.
+ */
+function rowAfter(tree: HTMLElement | null, path: string): string | null {
+  const paths = [...tree?.querySelectorAll<HTMLElement>("[data-entry-path]") ?? []]
+    // A folder's own row stays in view while the folder is closed.
+    .filter(row => !(row.tagName === "SUMMARY" ? row.parentElement?.parentElement : row)?.closest("details:not([open])"))
+    .map(row => row.dataset.entryPath!);
+  const index = paths.indexOf(path);
+  return paths.slice(index + 1).find(next => !next.startsWith(`${path}/`)) ?? paths[index - 1] ?? null;
+}
+
+/** What the header's More menu opens. */
+export type VaultView = "trash" | "images" | "backups";
+
 type NoteTreeProps = {
   notes: NoteTreeEntryDTO[];
   /** Every folder, empty ones too; those of the notes are known anyway. */
@@ -339,8 +359,8 @@ type NoteTreeProps = {
   onCreateFolder?: (path: string) => Promise<void>;
   /** Copies a note and answers the copy's path. */
   onDuplicateNote?: (path: string) => Promise<string>;
-  /** Asks to rename or move an entry; with `folder` it was dropped there. */
-  onMoveEntry?: (entry: { source: string; isFolder: boolean; how: "rename" | "move"; folder?: string }) => void;
+  /** Asks to rename, move or remove an entry. `next` is the row to focus when it is gone. */
+  onMoveEntry?: (request: VaultRequest, next?: string | null) => void;
   /** An entry to bring into view and focus once the tree lists it; a new object each time. */
   focusEntry?: { path: string } | null;
   /** Shows Find, which searches the text of the saved notes. */
@@ -348,9 +368,9 @@ type NoteTreeProps = {
   searchEnabled?: boolean;
   /** Shows References, which lists links to the open note and broken links, for this vault. */
   vaultId?: string | null;
-  /** Shows the Vault backups button. */
-  onOpenBackups?: () => void;
-  backupsButtonRef?: Ref<HTMLButtonElement>;
+  /** Shows the More menu. */
+  onOpenView?: (view: VaultView) => void;
+  moreButtonRef?: RefObject<HTMLButtonElement | null>;
 };
 
 export function NoteTree({
@@ -372,8 +392,8 @@ export function NoteTree({
   onOpenSearchHit,
   searchEnabled = true,
   vaultId = null,
-  onOpenBackups,
-  backupsButtonRef,
+  onOpenView,
+  moreButtonRef,
 }: NoteTreeProps) {
   const filterId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -458,6 +478,7 @@ export function NoteTree({
       case "duplicate":
         return void onDuplicateNote?.(path).then(setAwaited, (error: unknown) =>
           setNotice(error instanceof Error ? error.message : "The note could not be duplicated"));
+      case "trash": return onMoveEntry?.({ how: "trash", sources: [path] }, rowAfter(treeRef.current, path));
       default: onMoveEntry?.({ source: path, isFolder: kind === "folder", how: command });
     }
   });
@@ -593,19 +614,6 @@ export function NoteTree({
               onClick={() => togglePanel("references")}
             />
           )}
-          {onOpenBackups && (
-            <Button
-              ref={backupsButtonRef}
-              variant="ghost"
-              size="sm"
-              iconOnly
-              icon={<FiArchive aria-hidden="true" />}
-              aria-label="Vault backups"
-              aria-haspopup="dialog"
-              title="Vault backups"
-              onClick={onOpenBackups}
-            />
-          )}
           {panel.kind === "files" && !search && root.folders.size > 0 && (
             <Button
               variant="ghost"
@@ -627,6 +635,21 @@ export function NoteTree({
               title="Refresh vault"
               disabled={isRefreshing}
               onClick={onRefresh}
+            />
+          )}
+          {onOpenView && (
+            <ActionMenu
+              label="More"
+              icon={<FiMoreHorizontal aria-hidden="true" />}
+              triggerRef={moreButtonRef}
+              triggerClassName="btn btn-ghost btn-sm btn-icon"
+              floating
+              look={VAULT_MENU_LOOK}
+              items={[
+                { label: "Trash", icon: <FiTrash2 />, onSelect: () => onOpenView("trash") },
+                { label: "Images", icon: <FiImage />, onSelect: () => onOpenView("images") },
+                { label: "Vault backups", icon: <FiArchive />, onSelect: () => onOpenView("backups") },
+              ]}
             />
           )}
         </div>

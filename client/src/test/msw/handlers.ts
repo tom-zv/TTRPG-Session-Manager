@@ -36,7 +36,7 @@ export const handlers = [
     running: null, dailyFailure: null, storedBytes: 0, backups: [],
   } satisfies NoteBackupsDTO)),
   http.get("/api/notes/operations", () =>
-    HttpResponse.json({ vaultId: "fixture-vault", setupProblems: [], operation: null } satisfies NoteOperationsDTO)),
+    HttpResponse.json({ vaultId: "fixture-vault", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
   http.get("/api/dnd5e/encounters/:id/opening-hp", () =>
     HttpResponse.json({ version: 0, party: [], others: [], unavailable: [] } satisfies OpeningHpReview)),

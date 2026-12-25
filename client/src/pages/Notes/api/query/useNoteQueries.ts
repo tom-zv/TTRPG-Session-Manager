@@ -7,6 +7,7 @@ import type {
   NoteOperationRequestDTO,
   NoteOperationsDTO,
   NoteRecoveryDTO,
+  NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
@@ -122,6 +123,10 @@ export function useCreateNote() {
     retry: false,
     onSuccess: (created) => {
       queryClient.setQueryData(NOTE_KEYS.note(created.path), created);
+      // Listed at once: the tab of a note whose name is in the trash closes while the tree lacks it.
+      queryClient.setQueryData<NoteTreeDTO>(NOTE_KEYS.tree(), old => (!old || old.notes.some(note => note.path === created.path)
+        ? old
+        : { ...old, notes: [...old.notes, { path: created.path }] }));
       refreshTextQueries(queryClient);
       void queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true });
     },
@@ -237,7 +242,7 @@ export function useAddToVault() {
 
 const OPERATION_POLL_MS = 500;
 
-/** How the last move stands. Asked again while it runs, or while `watching` says that an answer is awaited. */
+/** How the last change stands. Asked again while it runs, or while `watching` says that an answer is awaited. */
 export function useNoteOperations({ enabled, watching = false }: QueryControl & { watching?: boolean }) {
   return useQuery({
     queryKey: NOTE_KEYS.operations(),
@@ -249,16 +254,38 @@ export function useNoteOperations({ enabled, watching = false }: QueryControl & 
 }
 
 export const usePreviewOperation = () => useMutation({
-  mutationFn: (body: Omit<NoteOperationPreviewRequestDTO, "kind">) => NotesApi.previewOperation({ kind: "move", ...body }),
+  mutationFn: (body: NoteOperationPreviewRequestDTO) => NotesApi.previewOperation(body),
   retry: false,
 });
+
+/** What was removed from the vault, read again each time the view opens. */
+export function useNoteTrash(vaultId: string | null, { enabled }: QueryControl) {
+  return useQuery({
+    queryKey: NOTE_KEYS.trash(vaultId),
+    queryFn: ({ signal }) => NotesApi.getTrash(signal),
+    enabled,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/** The images and their uses. It reads the whole vault, so only while the view is open. */
+export function useNoteImages(vaultId: string | null, { enabled }: QueryControl) {
+  return useQuery({
+    queryKey: NOTE_KEYS.images(vaultId),
+    queryFn: ({ signal }) => NotesApi.getImages(signal),
+    enabled,
+    staleTime: 0,
+    retry: false,
+  });
+}
 
 export const useCheckConnection = () => useMutation({
   mutationFn: (vaultId: string) => NotesApi.checkConnection(vaultId),
   retry: false,
 });
 
-/** Reads the vault again after files moved: first the tree, so that open notes are not read at their old path. */
+/** Reads the vault again after files moved, went or came back: first the tree, so that open notes are not read at their old path. */
 export function useRefreshAfterMove() {
   const queryClient = useQueryClient();
   const refresh = useRefreshNotes();

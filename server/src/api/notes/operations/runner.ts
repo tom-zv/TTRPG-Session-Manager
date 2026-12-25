@@ -1,7 +1,12 @@
-/** Moving files and folders of the vault: preview, commit, and what to do when it went wrong. */
+/**
+ * Changes to the vault's structure: preview, commit, and what to do when one went wrong. Obsidian carries
+ * out a move. Removing and restoring is done here, by the steps in `../trash/`.
+ */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import type {
+  NoteChangeDTO,
+  NoteMoveOperationDTO,
   NoteObsidianConnectionDTO,
   NoteOperationDTO,
   NoteOperationIssueDTO,
@@ -9,16 +14,21 @@ import type {
   NoteOperationPreviewDTO,
   NoteOperationRecovery,
   NoteOperationsDTO,
+  NoteTrashOperationDTO,
 } from "shared/DTO/notes/types.js";
 import { ConflictError, HttpError } from "src/api/HttpErrors.js";
 import type { Inventory } from "../vaultBackup/format.js";
 import { readInventory } from "../vaultBackup/listBackups.js";
 import { LOCATION_UNSET, resolveBackupContext, type BackupContext } from "../vaultBackup/location.js";
+import { planRestore, planTrash, summaryOf, type RestorePlan, type TrashPlan } from "../trash/plan.js";
+import { findDamaged, recoverEntries, removeFromVault, settleEntries, writeToVault } from "../trash/steps.js";
+import { newEntryId, openEntry, type TrashRecord } from "../trash/trashStore.js";
 import { createBackupBeforeChange, openBackupContext, type ReadyContext } from "../vaultBackup/runner.js";
 import { sameTree } from "../vaultBackup/vaultWalk.js";
 import { changeStructure, isStructureChanging } from "../vaultQueue.js";
 import { errorCode, VAULT_CHANGED, VAULT_UNAVAILABLE } from "../vaultStore.js";
 import {
+  closeJournal as close,
   isOperationId,
   lastJournal,
   newOperationId,
@@ -28,13 +38,19 @@ import {
   writeJournal,
   type Journal,
   type JournalMove,
+  type MoveJournal,
+  type RestoreJournal,
   type SeenFile,
+  type TrashJournal,
 } from "./journal.js";
 import { bridgeProblem, connect, type Bridge, type MoveFailure } from "./obsidianBridge.js";
 import { planMove, type LinkFormat, type MovePlan } from "./plan.js";
 import { putBack, removeEmptyFolders } from "./putBack.js";
 import { BACKUP_DAMAGED, hashAt, inVault, readBackedUpVault, readVault, stuckEntries, type ReadCache, type ReadVault } from "./readVault.js";
 import { compareWithBefore, NO_TROUBLE, verifyMove, type HashedVault, type KnownTrouble } from "./verify.js";
+
+/** Node reads no larger file at once, and bringing a file back does. */
+const MAX_RESTORED_BYTES = 2 ** 31 - 1;
 
 /** Tests make these shorter. */
 export const operationTiming = {
@@ -51,12 +67,17 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 const blocked = (message: string) => new ConflictError(message, { code: "blocked" });
 const lookAgain = () =>
-  new ConflictError("The vault changed since this was shown. Nothing was moved. Look at it again", { code: "look-again" });
+  new ConflictError("The vault changed since this was shown. Nothing was changed. Look at it again", { code: "look-again" });
+
+/** What an operation is about, as the page names it. */
+type Subject =
+  | Pick<NoteMoveOperationDTO, "kind" | "source" | "destination">
+  | Pick<NoteTrashOperationDTO, "kind" | "entries">;
 
 interface Preview {
   vaultId: string;
-  source: string;
-  destination: string;
+  change: NoteChangeDTO;
+  subject: Subject;
   fingerprint: string;
 }
 
@@ -64,7 +85,10 @@ interface Preview {
 const previews = new Map<string, Preview>();
 
 /** The operation this process works on. */
-interface Live extends Pick<NoteOperationDTO, "id" | "source" | "destination" | "startedAt"> {
+interface Live {
+  id: string;
+  subject: Subject;
+  startedAt: string;
   phase: NoteOperationPhase;
   filesDone: number;
   journal: Journal | null;
@@ -73,38 +97,59 @@ let live: Live | null = null;
 /** The answer a commit still owes until its record is on disk. The same request sent again gets the same one. */
 let starting: { id: string; answer: Promise<NoteOperationDTO> } | null = null;
 
+const subjectOf = (journal: Journal): Subject =>
+  journal.kind === "move"
+    ? { kind: journal.kind, source: journal.source, destination: journal.destination }
+    : { kind: journal.kind, entries: journal.entries.map(({ id, path }) => ({ id, path })) };
+
 function describe(journal: Journal): NoteOperationDTO {
-  const { id, source, destination, state, moves, startedAt, finishedAt, backupId, linksChecked, message, problems } = journal;
+  const { id, state, startedAt, finishedAt, backupId, linksChecked, message, problems } = journal;
+  const common = { id, state, phase: null, startedAt, finishedAt, backupId, linksChecked, message, problems };
+  if (journal.kind === "move") {
+    const { kind, source, destination, moves } = journal;
+    return {
+      ...common, kind, source, destination,
+      filesDone: moves.filter(move => move.step === "confirmed").length,
+      filesTotal: moves.length,
+      moves: moves.map(({ from, to }) => ({ from, to })),
+    };
+  }
+  const { kind, entries, files } = journal;
   return {
-    id, source, destination, state, phase: null, startedAt, finishedAt, backupId, linksChecked, message, problems,
-    filesDone: moves.filter(move => move.step === "confirmed").length,
-    filesTotal: moves.length,
-    moves: moves.map(({ from, to }) => ({ from, to })),
+    ...common, kind, entries: entries.map(({ id: entry, path }) => ({ id: entry, path })),
+    filesDone: state === "verified" ? files.length : 0,
+    filesTotal: files.length,
   };
 }
 
-function describeLive({ id, source, destination, startedAt, phase, filesDone, journal }: Live): NoteOperationDTO {
+function describeLive({ id, subject, startedAt, phase, filesDone, journal }: Live): NoteOperationDTO {
   if (journal) return { ...describe(journal), state: "running", phase, filesDone, message: null, problems: [] };
   return {
-    id, source, destination, startedAt, phase, filesDone, state: "running", filesTotal: 0, moves: [],
+    ...subject.kind === "move" ? { ...subject, moves: [] } : subject,
+    id, startedAt, phase, filesDone, state: "running", filesTotal: 0,
     finishedAt: null, backupId: null, linksChecked: 0, message: null, problems: [],
   };
 }
 
 const liveOf = (journal: Journal, phase: NoteOperationPhase): Live =>
-  ({ id: journal.id, source: journal.source, destination: journal.destination, startedAt: journal.startedAt, phase, filesDone: 0, journal });
+  ({ id: journal.id, subject: subjectOf(journal), startedAt: journal.startedAt, phase, filesDone: 0, journal });
+
+type Plan = MovePlan | TrashPlan | RestorePlan;
 
 /** What was looked at and what would happen, as one value to compare. */
-function fingerprintOf(plan: MovePlan, hashes: ReadonlyMap<string, string>): string {
-  const { moves, createFolders, removeFolders, updates, mayChange, warnings, blockers } = plan;
+function fingerprintOf(plan: Plan, hashes: ReadonlyMap<string, string>): string {
   const files = affectedBy(plan).map(path => [path, hashes.get(path)]);
-  return createHash("sha256")
-    .update(JSON.stringify([moves, createFolders, removeFolders, updates, mayChange, warnings, blockers, files]))
-    .digest("hex");
+  return createHash("sha256").update(JSON.stringify([plan, files])).digest("hex");
 }
 
-const affectedBy = ({ moves, mayChange }: Pick<MovePlan, "moves" | "mayChange">): string[] =>
-  [...new Set([...moves.map(move => move.from), ...mayChange])].sort();
+/** The files now in the vault that the change is about. */
+function affectedBy(plan: Plan): string[] {
+  switch (plan.kind) {
+    case "move": return [...new Set([...plan.moves.map(move => move.from), ...plan.mayChange])].sort();
+    case "trash": return plan.files;
+    case "restore": return plan.alreadyThere.map(file => file.path);
+  }
+}
 
 async function hashesOf(root: string, paths: readonly string[]): Promise<Map<string, string>> {
   const hashes = new Map<string, string>();
@@ -115,13 +160,21 @@ async function hashesOf(root: string, paths: readonly string[]): Promise<Map<str
   return hashes;
 }
 
-async function setupProblems({ root, location }: BackupContext): Promise<string[]> {
+/** Why there can be no backup, and so no change; null when there can. */
+const locationProblem = ({ location }: BackupContext): string | null =>
+  location.state === "ready" ? null : location.state === "unset" ? LOCATION_UNSET : location.reason;
+
+function trashProblems(context: BackupContext): string[] {
+  const problem = locationProblem(context);
+  return problem === null ? [] : [`${problem}. The trash is kept there`];
+}
+
+async function setupProblems(context: BackupContext): Promise<string[]> {
+  const { root } = context;
   if (root === null) throw new HttpError(503, VAULT_UNAVAILABLE);
   const problems: string[] = [];
-  if (location.state !== "ready") {
-    const why = location.state === "unset" ? LOCATION_UNSET : location.reason;
-    problems.push(`${why}. A backup is made before anything is moved`);
-  }
+  const missing = locationProblem(context);
+  if (missing !== null) problems.push(`${missing}. A backup is made before anything is moved`);
   const problem = await bridgeProblem(root);
   if (problem !== null) problems.push(problem);
   return problems;
@@ -155,7 +208,7 @@ async function lastOperation(context: ReadyContext): Promise<Journal | null> {
 export async function getOperations(): Promise<NoteOperationsDTO> {
   const context = await resolveBackupContext();
   const problems = await setupProblems(context);
-  const answer = { vaultId: context.vaultId!, setupProblems: problems };
+  const answer = { vaultId: context.vaultId!, setupProblems: problems, trashProblems: trashProblems(context) };
   if (live) return { ...answer, operation: describeLive(live) };
   if (context.location.state !== "ready") return { ...answer, operation: null };
   try {
@@ -170,7 +223,7 @@ export async function getOperations(): Promise<NoteOperationsDTO> {
     return { ...answer, operation: describeLive(liveOf(journal, "checking")) };
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
-    return { ...answer, setupProblems: [...problems, err.message], operation: null };
+    return { ...answer, setupProblems: [...problems, err.message], trashProblems: [...answer.trashProblems, err.message], operation: null };
   }
 }
 
@@ -187,7 +240,30 @@ export async function checkConnection(vaultId: string): Promise<NoteObsidianConn
   return { problem: "problem" in bridge ? bridge.problem : null };
 }
 
-async function planFor(root: string, state: ReadVault, source: string, destination: string, format: LinkFormat): Promise<MovePlan> {
+/** Plans `change` for the vault as `state` has it. `store` holds the trash, and is there for a restore. */
+async function planFor(store: string | null, vaultId: string, root: string, state: ReadVault, change: NoteChangeDTO, format: LinkFormat): Promise<Plan> {
+  switch (change.kind) {
+    case "move": return planMoveIn(root, state, change.source, change.destination, format);
+    case "trash": {
+      const stuck = [];
+      for (const source of change.sources) if (state.folders.has(source)) stuck.push(...await stuckEntries(root, source));
+      const plan = planTrash(state, change.sources, stuck);
+      const sizes = new Map(state.tree.files.map(({ path, size }) => [path, size]));
+      for (const path of plan.files.filter(file => sizes.get(file)! > MAX_RESTORED_BYTES)) {
+        plan.blockers.push({ message: `${path} is larger than 2 GB, which could not be restored from here`, links: [] });
+      }
+      return plan;
+    }
+    case "restore": {
+      const entry = store === null ? null : await openEntry(store, vaultId, change.entryId);
+      if (entry === null) throw new HttpError(404, "There is no such entry in the trash");
+      const there = entry.files.map(file => file.path).filter(path => state.files.has(path));
+      return planRestore(state, entry, await hashesOf(root, there), await findDamaged(store!, entry.files));
+    }
+  }
+}
+
+async function planMoveIn(root: string, state: ReadVault, source: string, destination: string, format: LinkFormat): Promise<MovePlan> {
   const stuck = state.folders.has(source) ? await stuckEntries(root, source) : [];
   const plan = planMove(state, source, destination, format, stuck);
   if (state.linkedFolders.length > 0) {
@@ -199,44 +275,57 @@ async function planFor(root: string, state: ReadVault, source: string, destinati
   return plan;
 }
 
-/** Says what a move would do. Writes nothing to the vault. */
-export async function previewMove(vaultId: string, source: string, destination: string): Promise<NoteOperationPreviewDTO> {
+function subjectOfPlan(plan: Plan, change: NoteChangeDTO): Subject {
+  if (plan.kind === "move") return { kind: plan.kind, source: plan.source, destination: plan.destination };
+  if (change.kind === "restore") return { kind: "restore", entries: plan.things.map(({ path }) => ({ id: change.entryId, path })) };
+  return { kind: "trash", entries: plan.kind === "trash" ? plan.things.map(({ path }) => ({ id: newEntryId(), path })) : [] };
+}
+
+/** Says what a change would do. Writes nothing to the vault. */
+export async function previewOperation(vaultId: string, change: NoteChangeDTO): Promise<NoteOperationPreviewDTO> {
   const { context, root } = await openRoot(vaultId);
-  const problems = await setupProblems(context);
+  const isMove = change.kind === "move";
+  const problems = isMove ? await setupProblems(context) : trashProblems(context);
   let needsSetup = problems.length > 0;
+  let lastId: string | undefined;
+  if (change.kind === "restore") await openBackupContext(vaultId);
   if (isStructureChanging()) {
     problems.push("The vault is being reorganised. Wait until it is done");
   } else if (context.location.state === "ready") {
     const last = await lastOperation(await openBackupContext(vaultId));
+    lastId = last?.id;
     if (last?.state === "running") problems.push(RUNS_ELSEWHERE);
     else if (last?.state === "needs-recovery") problems.push(UNFINISHED);
   }
   const [state, bridge] = await Promise.all([
     readVault(root, false),
     // Obsidian may have to start for this, so not when it cannot be used anyway.
-    problems.length === 0 ? connect(root) : null,
+    isMove && problems.length === 0 ? connect(root) : null,
   ]);
   if (bridge && "problem" in bridge) {
     problems.push(bridge.problem);
     needsSetup = true;
   }
-  const plan = await planFor(root, state, source, destination, bridge && "format" in bridge ? bridge.format : "shortest");
-  const id = newOperationId();
-  previews.set(id, { vaultId, source, destination, fingerprint: fingerprintOf(plan, await hashesOf(root, affectedBy(plan))) });
+  const format = bridge && "format" in bridge ? bridge.format : "shortest";
+  const plan = await planFor(context.store, vaultId, root, state, change, format);
+  const id = newOperationId(lastId);
+  previews.set(id, { vaultId, change, subject: subjectOfPlan(plan, change), fingerprint: fingerprintOf(plan, await hashesOf(root, affectedBy(plan))) });
   plan.blockers.unshift(...problems.map(message => ({ message, links: [] })));
   for (const old of previews.keys()) {
     if (previews.size <= MAX_PREVIEWS) break;
     previews.delete(old);
   }
-  const { moves, updates, warnings, blockers } = plan;
-  return { id, source, destination, moves, updates, affected: affectedBy(plan), warnings, blockers, needsSetup };
+  const common = { id, affected: affectedBy(plan), warnings: plan.warnings, blockers: plan.blockers, needsSetup };
+  if (plan.kind !== "move") return { ...common, kind: plan.kind, entries: plan.things.map(summaryOf), links: plan.links };
+  const { kind, source, destination, moves, updates } = plan;
+  return { ...common, kind, source, destination, moves, updates };
 }
 
 /**
- * Starts the move that was shown as `id` and answers once its record is on disk; the rest goes on
+ * Starts the change that was shown as `id` and answers once its record is on disk; the rest goes on
  * without the caller. Sent again, it answers how that operation stands.
  */
-export async function commitMove(vaultId: string, id: string): Promise<NoteOperationDTO> {
+export async function commitOperation(vaultId: string, id: string): Promise<NoteOperationDTO> {
   const context = await openBackupContext(vaultId);
   if (starting?.id === id) return starting.answer;
   const known = isOperationId(id) ? await readJournal(context.store, vaultId, id) : null;
@@ -250,7 +339,7 @@ export async function commitMove(vaultId: string, id: string): Promise<NoteOpera
     answer: new Promise<NoteOperationDTO>((resolve, reject) => {
       // Claimed in the same tick as the queue, so that the same request sent twice finds it.
       const current: Live | null = isStructureChanging() ? null : {
-        id, source: preview.source, destination: preview.destination,
+        id, subject: preview.subject,
         startedAt: new Date().toISOString(), phase: "checking", filesDone: 0, journal: null,
       };
       if (current) live = current;
@@ -285,55 +374,113 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
   const current = live!;
   const last = await settleAbandoned(context);
   if (last && isUnfinished(last)) throw blocked(last.state === "running" ? RUNS_ELSEWHERE : UNFINISHED);
+  // The last operation is the one with the highest ID. An ID from before it would hide this one, unfinished too.
+  if (last && last.id >= id) throw lookAgain();
 
-  const { source, destination, fingerprint } = preview;
-  const bridge = await connect(root);
-  if ("problem" in bridge) throw blocked(bridge.problem);
+  const { change, fingerprint } = preview;
+  const bridge = change.kind === "move" ? await connect(root) : null;
+  if (bridge && "problem" in bridge) throw blocked(bridge.problem);
+  const planNow = (state: ReadVault) => planFor(store, vaultId, root, state, change, bridge?.format ?? "shortest");
   const state = await readVault(root, false);
-  const plan = await planFor(root, state, source, destination, bridge.format);
+  const plan = await planNow(state).catch(whenEntryIsGone);
   const affected = affectedBy(plan);
   if (fingerprintOf(plan, await hashesOf(root, affected)) !== fingerprint) throw lookAgain();
   if (plan.blockers.length > 0) throw blocked(plan.blockers[0]!.message);
 
   current.phase = "backup";
-  const backup = await createBackupBeforeChange(vaultId);
-  const { inventory, before } = await openBackup(context, backup.id);
+  // An empty vault has nothing to keep and no backup is made of it. Only a restore can start from one.
+  const backup = plan.kind === "restore" && isEmpty(state) ? null : await createBackupBeforeChange(vaultId);
+  const inventory = backup && await openInventory(store, vaultId, backup.id);
+  // Takes time in a large vault, so it comes before the last look.
+  const before = plan.kind === "move" ? await readBackedUpVault(store, inventory!) : null;
   // The vault may have changed between the look and the backup, or since, and what no backup holds too.
   const fresh = await readVault(root, false);
-  if (!isAsBackedUp(fresh, inventory)) throw lookAgain();
-  const again = await planFor(root, fresh, source, destination, bridge.format);
-  if (again.blockers.length > 0 || fingerprintOf(again, before.hashes) !== fingerprint) throw lookAgain();
+  if (inventory ? !isAsBackedUp(fresh, inventory) : !isEmpty(fresh)) throw lookAgain();
+  const hashes = new Map(inventory?.files.map(file => [file.path, file.sha256]));
+  const again = await planNow(fresh).catch(whenEntryIsGone);
+  if (again.blockers.length > 0 || fingerprintOf(again, hashes) !== fingerprint) throw lookAgain();
   const onDisk = await hashesOf(root, affected);
-  if (affected.some(path => onDisk.get(path) !== before.hashes.get(path))) throw lookAgain();
+  if (affected.some(path => onDisk.get(path) !== hashes.get(path))) throw lookAgain();
 
-  const hashes = new Map(inventory.files.map(file => [file.path, file.sha256]));
-  const journal: Journal = {
-    version: 1, id, vaultId, source, destination, state: "running", owner: await thisProcess(),
-    startedAt: current.startedAt, finishedAt: null, backupId: backup.id,
-    moves: plan.moves.map(move => ({ ...move, step: "waiting" })),
-    createFolders: plan.createFolders, removeFolders: plan.removeFolders, mayChange: plan.mayChange,
-    before: affected.map(path => ({ path, sha256: hashes.get(path)! })),
-    seen: [], linksChecked: 0, message: null, problems: [],
+  const common = {
+    version: 1, id, vaultId, state: "running", owner: await thisProcess(),
+    startedAt: current.startedAt, finishedAt: null, linksChecked: 0, message: null, problems: [],
+  } as const;
+  /** Puts the record on disk and answers the caller: whatever happens from here on is told by the record. */
+  const begin = async (journal: Journal) => {
+    await writeJournal(store, journal);
+    previews.delete(id);
+    current.journal = journal;
+    current.phase = "moving";
+    started(describeLive(current));
   };
-  await writeJournal(store, journal);
-  previews.delete(id);
-  current.journal = journal;
-  current.phase = "moving";
-  started(describeLive(current));
 
-  // From here the caller has its answer: whatever happens is told by the record.
+  if (plan.kind === "move") {
+    const journal: MoveJournal = {
+      ...common, problems: [], kind: "move", source: plan.source, destination: plan.destination, backupId: backup!.id,
+      moves: plan.moves.map(move => ({ ...move, step: "waiting" })),
+      createFolders: plan.createFolders, removeFolders: plan.removeFolders, mayChange: plan.mayChange,
+      before: affected.map(path => ({ path, sha256: hashes.get(path)! })),
+      seen: [],
+    };
+    await begin(journal);
+    try {
+      const failure = await carryOut(store, root, journal, bridge!, current);
+      current.phase = "verifying";
+      await conclude(store, root, journal, before!, failure);
+    } catch (err) {
+      console.error("Notes: a change to the vault stopped.", err);
+      await recordStop(context, journal, before!).catch(notRecorded);
+    }
+    return;
+  }
+
+  const entries = preview.subject.kind === "move" ? [] : preview.subject.entries;
+  let journal: TrashJournal | RestoreJournal;
+  let carryOutEntries: () => Promise<string | null>;
+  const onFile = () => { current.filesDone++; };
+  if (plan.kind === "trash") {
+    const goes = new Set(plan.files);
+    const files = inventory!.files.filter(file => goes.has(file.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+    if (files.length !== goes.size || (await findDamaged(store, files)).length > 0) throw new HttpError(500, BACKUP_DAMAGED);
+    const trash: TrashJournal = { ...common, problems: [], kind: "trash", entries, backupId: backup!.id, files, removeFolders: plan.removeFolders, gone: [] };
+    const records = plan.things.map((thing, index): TrashRecord => ({
+      version: 1, id: entries[index]!.id, vaultId, operationId: id, backupId: backup!.id, trashedAt: current.startedAt,
+      path: thing.path, kind: thing.kind, folders: thing.folders, links: thing.links, restoredAt: null,
+      files: files.filter(file => thing.files.includes(file.path)),
+    }));
+    carryOutEntries = () => removeFromVault(store, root, trash, records, onFile);
+    journal = trash;
+  } else {
+    // With nothing backed up now, the bytes are those of the backup that the entry names.
+    const entry = backup ? null : await openEntry(store, vaultId, entries[0]!.id);
+    const restore: RestoreJournal = {
+      ...common, problems: [], kind: "restore", entries, backupId: backup?.id ?? entry!.backupId,
+      files: plan.files, alreadyThere: plan.alreadyThere, createFolders: plan.createFolders,
+    };
+    carryOutEntries = () => writeToVault(store, root, restore, onFile);
+    journal = restore;
+  }
+  await begin(journal);
+  let message: string | null = "The change was interrupted";
   try {
-    const failure = await carryOut(store, root, journal, bridge, current);
-    current.phase = "verifying";
-    await conclude(store, root, journal, before, failure);
+    message = await carryOutEntries();
   } catch (err) {
     console.error("Notes: a change to the vault stopped.", err);
-    await recordStop(context, journal, before).catch((again: unknown) => {
-      // Left as running, so the next request that finds it settles it.
-      console.error("Notes: how it stopped could not be recorded.", again);
-    });
   }
+  current.phase = "verifying";
+  await settleEntries(store, root, journal, message, true).catch(notRecorded);
 }
+
+const isEmpty = ({ tree }: ReadVault): boolean => tree.files.length === 0 && tree.folders.length === 0;
+
+/** The entry was there when this was shown. */
+function whenEntryIsGone(err: unknown): never {
+  throw err instanceof HttpError && err.statusCode === 404 ? lookAgain() : err;
+}
+
+/** Left as running, so the next request that finds it settles it. */
+const notRecorded = (err: unknown) => console.error("Notes: how a change to the vault stopped could not be recorded.", err);
 
 async function openBackup({ store, vaultId }: ReadyContext, backupId: string): Promise<{ inventory: Inventory; before: HashedVault }> {
   const inventory = await openInventory(store, vaultId, backupId);
@@ -347,7 +494,7 @@ async function openInventory(store: string, vaultId: string, backupId: string): 
 }
 
 /** Sends the moves one by one, each recorded before and after. Null when all were confirmed. */
-async function carryOut(store: string, root: string, journal: Journal, bridge: Bridge, progress: Live): Promise<MoveFailure | null> {
+async function carryOut(store: string, root: string, journal: MoveJournal, bridge: Bridge, progress: Live): Promise<MoveFailure | null> {
   for (const folder of journal.createFolders) {
     try {
       await fs.mkdir(inVault(root, folder));
@@ -371,16 +518,11 @@ async function carryOut(store: string, root: string, journal: Journal, bridge: B
   return null;
 }
 
-async function close(store: string, journal: Journal, change: Partial<Journal>): Promise<void> {
-  Object.assign(journal, change, { finishedAt: change.state === "needs-recovery" ? null : new Date().toISOString() });
-  await writeJournal(store, journal);
-}
-
 /**
  * Closes the operation as failed when the vault was looked at again and is as it was before. Edits are
  * told apart from damage only when Obsidian was never asked for anything. False when it is not so.
  */
-async function closeAsFailed(store: string, root: string, journal: Journal, before: HashedVault, now: HashedVault, message: string): Promise<boolean> {
+async function closeAsFailed(store: string, root: string, journal: MoveJournal, before: HashedVault, now: HashedVault, message: string): Promise<boolean> {
   const isBack = journal.moves.every(({ from, to }) => now.hashes.has(from) && !now.hashes.has(to))
     && journal.removeFolders.every(folder => now.folders.has(folder));
   if (!isBack) return false;
@@ -396,7 +538,7 @@ const issuesOf = (differences: readonly { message: string }[]): NoteOperationIss
   differences.map(({ message }) => ({ message, links: [] }));
 
 /** Looks at the disk until it is as expected or the time is over, then closes the operation. */
-async function conclude(store: string, root: string, journal: Journal, before: HashedVault, failure: MoveFailure | null): Promise<void> {
+async function conclude(store: string, root: string, journal: MoveJournal, before: HashedVault, failure: MoveFailure | null): Promise<void> {
   const deadline = Date.now() + operationTiming.verifyMs;
   const cache: ReadCache = new Map();
   let good: ReadVault | null = null;
@@ -425,13 +567,13 @@ async function conclude(store: string, root: string, journal: Journal, before: H
   }
 }
 
-async function recordStop({ store, root }: ReadyContext, journal: Journal, before: HashedVault): Promise<void> {
+async function recordStop({ store, root }: ReadyContext, journal: MoveJournal, before: HashedVault): Promise<void> {
   if (journal.state !== "running" || root === null) return;
   await conclude(store, root, journal, before, { message: "The change was interrupted", refused: false });
 }
 
 /** What is not right now: against the finished move, or against the old vault when nothing has moved. */
-function problemsOf(before: HashedVault, now: HashedVault, journal: Journal, known: KnownTrouble): NoteOperationIssueDTO[] {
+function problemsOf(before: HashedVault, now: HashedVault, journal: MoveJournal, known: KnownTrouble): NoteOperationIssueDTO[] {
   const { problems } = verifyMove(before, now, journal);
   const isAnyMoved = journal.moves.some(({ from, to }) => now.hashes.has(to) || !now.hashes.has(from));
   const { wrong, since } = compareWithBefore(before, now, journal, known);
@@ -442,7 +584,7 @@ function problemsOf(before: HashedVault, now: HashedVault, journal: Journal, kno
 /** Keeps what is wrong, and the bytes of each file concerned as they are now. Without `before` its backup is gone. */
 async function recordTrouble(
   store: string,
-  journal: Journal,
+  journal: MoveJournal,
   before: HashedVault | null,
   now: HashedVault,
   message: string,
@@ -478,7 +620,7 @@ async function recordTrouble(
   });
 }
 
-const troubleOf = ({ seen, added, missingFolders }: Journal): KnownTrouble =>
+const troubleOf = ({ seen, added, missingFolders }: MoveJournal): KnownTrouble =>
   ({ seen, added: added ?? null, missingFolders: missingFolders ?? [] });
 
 /** Waits until two looks at the vault find the same: Obsidian may still finish what it was told. */
@@ -498,6 +640,10 @@ async function judgeAbandoned(context: ReadyContext, journal: Journal): Promise<
   const { store, root } = context;
   if (root === null) throw new HttpError(503, VAULT_UNAVAILABLE);
   const message = "The server stopped while this was running";
+  if (journal.kind !== "move") {
+    await settleEntries(store, root, journal, message, false);
+    return journal;
+  }
   let now = await readQuietVault(root);
   let before: HashedVault;
   try {
@@ -530,7 +676,7 @@ async function judgeAbandoned(context: ReadyContext, journal: Journal): Promise<
  * The vault before the change, with what was written since the trouble was recorded taken as it is
  * now: saving goes on meanwhile, and a note the GM mended by hand is not a new problem.
  */
-function withLaterEdits(before: HashedVault, now: HashedVault, journal: Journal): HashedVault {
+function withLaterEdits(before: HashedVault, now: HashedVault, journal: MoveJournal): HashedVault {
   const seen = new Map(journal.seen.map(file => [file.from, file]));
   const hashes = new Map(before.hashes);
   const notes = new Map(before.notes);
@@ -559,7 +705,7 @@ function withLaterEdits(before: HashedVault, now: HashedVault, journal: Journal)
 }
 
 /** One of the three answers to an operation that needs recovery. For any other it only says how it stands. */
-export async function recoverMove(vaultId: string, id: string, action: NoteOperationRecovery): Promise<NoteOperationDTO> {
+export async function recoverOperation(vaultId: string, id: string, action: NoteOperationRecovery): Promise<NoteOperationDTO> {
   const context = await openBackupContext(vaultId);
   const known = isOperationId(id) ? await readJournal(context.store, vaultId, id) : null;
   if (known === null) throw new HttpError(404, "There is no such change to the vault");
@@ -577,9 +723,17 @@ export async function recoverMove(vaultId: string, id: string, action: NoteOpera
   });
 }
 
+const stoppedPuttingBack = (err: unknown): HttpError => {
+  console.error("Notes: putting back stopped.", errorCode(err), err);
+  return err instanceof HttpError ? err : new HttpError(500, "Not everything could be put back. The server log has the details. You can try again");
+};
+
 async function recover(context: ReadyContext, journal: Journal, action: NoteOperationRecovery): Promise<void> {
   const { store, root, vaultId } = context;
   if (root === null) throw new HttpError(503, VAULT_UNAVAILABLE);
+  if (journal.kind !== "move") {
+    return recoverEntries(store, root, journal, action).catch((err: unknown) => { throw stoppedPuttingBack(err); });
+  }
   if (action === "keep") {
     await close(store, journal, { state: "accepted", problems: await findBroken(context, root, journal), message: null });
     return;
@@ -593,8 +747,7 @@ async function recover(context: ReadyContext, journal: Journal, action: NoteOper
     try {
       skipped = await putBack(root, store, journal, inventory);
     } catch (err) {
-      console.error("Notes: putting back stopped.", errorCode(err), err);
-      throw err instanceof HttpError ? err : new HttpError(500, "Not everything could be put back. The server log has the details. You can try again");
+      throw stoppedPuttingBack(err);
     }
     const before = { hashes: new Map(inventory.files.map(file => [file.path, file.sha256])), folders: new Set(inventory.folders) };
     const now = await readVault(root, true);
@@ -632,7 +785,7 @@ const withPutBack = (seen: readonly SeenFile[], before: ReadonlyMap<string, stri
   });
 
 /** The links that stay broken when all is kept. Never fails: this answer has to end the operation. */
-async function findBroken(context: ReadyContext, root: string, journal: Journal): Promise<NoteOperationIssueDTO[]> {
+async function findBroken(context: ReadyContext, root: string, journal: MoveJournal): Promise<NoteOperationIssueDTO[]> {
   try {
     const { before } = await openBackup(context, journal.backupId);
     const now = await readVault(root, true);

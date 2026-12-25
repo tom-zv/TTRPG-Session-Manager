@@ -9,7 +9,9 @@ import type { NoteOperationDTO } from "shared/DTO/notes/types.js";
 import { installFakeObsidian, type FakeObsidian } from "../../../../tests/support/fakeObsidian.js";
 import notesService from "../notesService.js";
 import { bridgeTiming } from "./obsidianBridge.js";
-import { checkConnection, commitMove, getOperations, operationTiming, previewMove, recoverMove } from "./runner.js";
+import {
+  checkConnection, commitOperation as commitMove, getOperations, operationTiming, previewOperation, recoverOperation as recoverMove,
+} from "./runner.js";
 
 const serverFolder = path.resolve(import.meta.dirname, "../../../..");
 const childFile = path.join(serverFolder, "tests/fixtures/noteOperationChild.ts");
@@ -73,6 +75,9 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(base, { recursive: true, force: true });
 });
+
+const previewMove = (vault: string, source: string, destination: string) =>
+  previewOperation(vault, { kind: "move", source, destination });
 
 /** The last operation once nothing runs any more. */
 async function settled(): Promise<NoteOperationDTO | null> {

@@ -61,3 +61,19 @@
   display: flex;
   color: var(--text-tertiary);
 }
+
+.command.danger,
+.command.danger .commandIcon {
+  color: var(--danger-text);
+}
+
+.command.danger:hover,
+.command.danger:focus-visible {
+  background: rgba(var(--danger-rgb), 0.15);
+}
+
+.rule {
+  margin: var(--spacing-xs) 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}

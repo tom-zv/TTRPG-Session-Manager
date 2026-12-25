@@ -8,5 +8,7 @@ export const NOTE_KEYS = {
   allBackups: () => [...NOTE_KEYS.all, "backups"] as const,
   backups: (vaultId: string | null) => [...NOTE_KEYS.allBackups(), vaultId] as const,
   operations: () => [...NOTE_KEYS.all, "operations"] as const,
+  trash: (vaultId: string | null) => [...NOTE_KEYS.all, "trash", vaultId] as const,
+  images: (vaultId: string | null) => [...NOTE_KEYS.all, "images", vaultId] as const,
   references: (vaultId: string) => [...NOTE_KEYS.allReferences(), vaultId] as const,
 };

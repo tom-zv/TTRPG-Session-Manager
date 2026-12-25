@@ -71,7 +71,7 @@ export const readReason = (reason: string): NoteBackupReason => KNOWN_REASONS.fi
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-function isFile(value: unknown): value is InventoryFile {
+export function isInventoryFile(value: unknown): value is InventoryFile {
   return typeof value === "object" && value !== null
     && "path" in value && isSafePath(value.path)
     && "size" in value && isCount(value.size)
@@ -86,7 +86,7 @@ function isInventory(value: unknown): value is Inventory {
   if (!("vaultName" in value) || typeof value.vaultName !== "string") return false;
   if (!("takenAt" in value) || typeof value.takenAt !== "string") return false;
   if (!("reason" in value) || typeof value.reason !== "string") return false;
-  if (!("files" in value) || !Array.isArray(value.files) || !value.files.every(isFile)) return false;
+  if (!("files" in value) || !Array.isArray(value.files) || !value.files.every(isInventoryFile)) return false;
   if (!("folders" in value) || !Array.isArray(value.folders) || !value.folders.every(isSafePath)) return false;
   if (!("excluded" in value) || typeof value.excluded !== "object" || value.excluded === null) return false;
   const { excluded } = value;

@@ -7,23 +7,8 @@ import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useBackupAction, useNoteBackups, type BackupAction, type BackupOutcome } from "../api/query/useNoteQueries.js";
+import { count, formatSize, formatTime } from "../services/vaultText.js";
 import styles from "./VaultBackups.module.css";
-
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const formatTime = (iso: string) => dateTime.format(new Date(iso));
-
-const count = (amount: number, one: string, many = one + "s") => `${amount.toLocaleString()} ${amount === 1 ? one : many}`;
-
-function formatSize(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return `${value.toLocaleString(undefined, { maximumFractionDigits: unit > 0 && value < 10 ? 1 : 0 })} ${units[unit]}`;
-}
 
 const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   backup: "Backing up the vault",
@@ -32,7 +17,7 @@ const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   recovery: "Recovering a backup",
 };
 
-const REASON_TEXT: Record<NoteBackupReason, string> = { manual: "Manual", daily: "Daily", "before-change": "Before a move", other: "Other" };
+const REASON_TEXT: Record<NoteBackupReason, string> = { manual: "Manual", daily: "Daily", "before-change": "Before a change", other: "Other" };
 
 const foundDamage = (outcome: BackupOutcome) => outcome.kind !== "recovery" && outcome.backup.check?.result === "damaged";
 

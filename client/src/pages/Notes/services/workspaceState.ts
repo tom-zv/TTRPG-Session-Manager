@@ -445,3 +445,28 @@ export function renamePaths(
   }));
   return changed ? { ...state, panes } : state;
 }
+
+/** Closes the tabs of notes that are gone and takes those notes out of every tab's history. The tabs in `keep` hold a draft. */
+export function closePaths(
+  state: NotesWorkspaceState,
+  isGone: (path: string) => boolean,
+  keep: ReadonlySet<string>,
+): NotesWorkspaceState {
+  const isKept = (place: NotePlace) => !isGone(place.path);
+  let next = state;
+  if (state.panes.some(pane => pane.tabs.some(tab => !tab.back.every(isKept) || !tab.forward.every(isKept)))) {
+    next = {
+      ...state,
+      panes: state.panes.map(pane => ({
+        ...pane,
+        tabs: pane.tabs.map(tab => ({ ...tab, back: tab.back.filter(isKept), forward: tab.forward.filter(isKept) })),
+      })),
+    };
+  }
+  for (const pane of next.panes) {
+    for (const tab of pane.tabs) {
+      if (tab.path !== null && !keep.has(tab.id) && isGone(tab.path)) next = closeTab(next, pane.id, tab.id);
+    }
+  }
+  return next;
+}

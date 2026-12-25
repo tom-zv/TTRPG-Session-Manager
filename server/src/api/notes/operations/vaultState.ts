@@ -1,6 +1,6 @@
 /** What a vault holds, as the plan and the check of a move see it. No file access here. */
-import { isImageTarget, nameOf, type VaultPaths } from "shared/domain/notes/noteReferences.js";
-import { linksOf, type FileLinks, type VaultLink } from "./links.js";
+import { isImageTarget, nameOf, type FoundReference, type VaultPaths } from "shared/domain/notes/noteReferences.js";
+import { linksOf, type FileLinks } from "./links.js";
 
 /** Why a note must not be rewritten by Obsidian, or null. */
 export type TextTrouble = "bom" | "encoding" | "size" | "link";
@@ -100,7 +100,7 @@ export function textsOf(path: string, content: VaultText): LinkedText[] {
 }
 
 /** Finds files the way Obsidian also does and the app does not: by the end of their path. */
-export function endingIn(files: Iterable<string>): (link: VaultLink, target: string) => string[] {
+export function endingIn(files: Iterable<string>): (link: FoundReference, target: string) => string[] {
   const byName = new Map<string, string[]>();
   for (const path of files) {
     const name = nameOf(path).toLowerCase();

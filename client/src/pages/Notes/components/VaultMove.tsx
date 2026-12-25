@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { FiAlertTriangle, FiArrowRight, FiCheckCircle } from "react-icons/fi";
-import type { NoteOperationDTO, NoteOperationIssueDTO, NoteOperationLinkDTO, NoteOperationPhase, NoteOperationPreviewDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
+import type { NoteOperationDTO, NoteOperationPhase, NoteOperationPreviewDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { folderOf, nameOf } from "shared/domain/notes/noteReferences.js";
 import { fileSuffix, newNameProblem } from "shared/domain/notes/vaultName.js";
 import { Button } from "src/components/Button/Button.js";
@@ -13,6 +13,9 @@ import {
   usePreviewOperation,
   useRefreshAfterMove,
 } from "../api/query/useNoteQueries.js";
+import { count } from "../services/vaultText.js";
+import { Issues, LinkList } from "./VaultIssues.js";
+import { TrashForm, type TrashRequest } from "./VaultTrash.js";
 import styles from "./VaultMove.module.css";
 
 /** What the GM asked to rename or move. With a `folder` it was dropped there, so its links are checked at once. */
@@ -23,51 +26,11 @@ export interface MoveRequest {
   folder?: string;
 }
 
-const count = (amount: number, one: string) => `${amount.toLocaleString()} ${one}${amount === 1 ? "" : "s"}`;
+export type VaultRequest = MoveRequest | TrashRequest;
+const isTrashRequest = (request: VaultRequest): request is TrashRequest => request.how === "trash" || request.how === "restore";
+
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const isRename = ({ source, destination }: { source: string; destination: string }) => folderOf(source) === folderOf(destination);
-
-function LinkList({ links }: { links: NoteOperationLinkDTO[] }) {
-  return (
-    <ul className={styles.links}>
-      {links.map(({ path, line, excerpt }, index) => (
-        // The same line can hold a link twice, and nothing here is reordered.
-        // eslint-disable-next-line react/no-array-index-key
-        <li key={index}>
-          <span className={styles.place}>{path}{line > 0 && `, line ${line}`}</span>
-          <code>{excerpt}</code>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Issue({ issue }: { issue: NoteOperationIssueDTO }) {
-  return (
-    <li>
-      {issue.message}.
-      {issue.links.length > 0 && (
-        <details>
-          <summary>Show {count(issue.links.length, "link")}</summary>
-          <LinkList links={issue.links} />
-        </details>
-      )}
-    </li>
-  );
-}
-
-function Issues({ title, issues, tone, children }: { title: string; issues: NoteOperationIssueDTO[]; tone: "danger" | "warning"; children?: ReactNode }) {
-  if (issues.length === 0) return null;
-  return (
-    <section className={styles.issues} data-tone={tone}>
-      <h3><FiAlertTriangle aria-hidden="true" /> {title}</h3>
-      {/* A server message has no order to keep and may repeat. */}
-      {/* eslint-disable-next-line react/no-array-index-key */}
-      <ul>{issues.map((issue, index) => <Issue key={index} issue={issue} />)}</ul>
-      {children}
-    </section>
-  );
-}
 
 function FromTo({ source, destination }: { source: string; destination: string }) {
   return (
@@ -132,7 +95,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, onSetupChecked, un
   const nameProblem = how === "rename" && name.trim() !== "" && destination !== source ? newNameProblem(name.trim() + suffix) : null;
   const isComplete = destination !== source && nameProblem === null && (how === "rename" ? name.trim() !== "" : chosen);
   // An answer for another destination says nothing about this one.
-  const plan = preview.data?.destination === destination ? preview.data : null;
+  const plan = preview.data?.kind === "move" && preview.data.destination === destination ? preview.data : null;
   const blockers = [
     ...plan?.blockers ?? [],
     ...unsaved.map(path => ({ message: `${path} has unsaved changes here. Save or discard them, then check again`, links: [] })),
@@ -145,7 +108,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, onSetupChecked, un
   };
   const look = () => {
     setRefusal(null);
-    preview.mutate({ vaultId, source, destination }, { onSuccess: answer => setUnsaved(unsavedOf(answer)) });
+    preview.mutate({ vaultId, kind: "move", source, destination }, { onSuccess: answer => setUnsaved(unsavedOf(answer)) });
   };
   const start = async (seen: NoteOperationPreviewDTO) => {
     const open = unsavedOf(seen);
@@ -295,34 +258,81 @@ const PHASE_TEXT: Record<NoteOperationPhase, string> = {
   verifying: "Comparing the files with what was expected",
   restoring: "Putting everything back",
 };
+const CHANGE_TEXT = { move: PHASE_TEXT.moving, trash: "Moving to the trash", restore: "Restoring" } satisfies Record<NoteOperationDTO["kind"], string>;
 
-function progressText({ phase, filesDone, filesTotal }: NoteOperationDTO): string {
-  const text = PHASE_TEXT[phase ?? "checking"];
+function progressText({ kind, phase, filesDone, filesTotal }: NoteOperationDTO): string {
+  const text = phase === "moving" ? CHANGE_TEXT[kind] : PHASE_TEXT[phase ?? "checking"];
   return phase === "moving" && filesTotal > 1 ? `${text}: ${filesDone} of ${count(filesTotal, "file")}` : `${text}…`;
 }
 
 /** Without its backup a kept change says only that the links could not be compared. */
 const hasBrokenLinks = ({ problems }: NoteOperationDTO): boolean => problems.some(({ links }) => links.length > 0);
 
+function doneText(operation: NoteOperationDTO): string {
+  if (operation.kind === "move") return `${isRename(operation) ? "Renamed" : "Moved"}. ${count(operation.linksChecked, "link")} checked.`;
+  return operation.kind === "trash" ? "Moved to trash. You can restore it from there." : "Restored.";
+}
+
 function resultText(operation: NoteOperationDTO): string {
-  const { state, linksChecked } = operation;
+  const { kind, state } = operation;
   switch (state) {
-    case "verified": return `${isRename(operation) ? "Renamed" : "Moved"}. ${count(linksChecked, "link")} checked.`;
+    case "verified": return doneText(operation);
     case "failed": return `${operation.message ?? "It could not be done"}.`;
-    case "restored": return `Everything is back as it was${operation.problems.length > 0 ? ", apart from what was changed since" : ""}.`;
-    case "accepted": return hasBrokenLinks(operation) ? "Kept as it is. Some links are broken now." : "Kept as it is.";
+    case "restored": return `${kind === "restore" ? "It was taken out of the vault again and is still in the trash" : "Everything is back as it was"}${operation.problems.length > 0 ? ", apart from what was changed since" : ""}.`;
+    case "accepted":
+      if (kind !== "move") return "Kept as it is. Everything is still in the trash, too.";
+      return hasBrokenLinks(operation) ? "Kept as it is. Some links are broken now." : "Kept as it is.";
     case "needs-recovery": return "Something went wrong, and the vault is not as it should be.";
     default: return progressText(operation);
   }
 }
 
 function issuesTitle(operation: NoteOperationDTO): string {
+  if (operation.kind !== "move") return "What is not right";
   switch (operation.state) {
     case "accepted": return hasBrokenLinks(operation) ? "Broken now" : "Not checked";
     case "failed":
     case "restored": return "Changed by somebody else";
     default: return "What is not right";
   }
+}
+
+/** What Put back and Keep as it is mean for each kind of change. */
+const PUT_BACK_TEXT: Record<NoteOperationDTO["kind"], string> = {
+  move: "Moves the files back and restores their old text. A file changed since then is left alone and named.",
+  trash: "Writes the removed files back into the vault. A file that is there now is left alone.",
+  restore: "Takes the restored files out of the vault again. A file changed since then is left alone and named.",
+};
+const KEEP_TEXT: Record<NoteOperationDTO["kind"], string> = {
+  move: "Leaves the files as they are now and lists the links that are broken.",
+  trash: "Leaves the vault as it is now. Everything can still be restored from the trash.",
+  restore: "Leaves the vault as it is now. Everything stays in the trash, too.",
+};
+
+const titleOf = (path: string) => nameOf(path).replace(/\.md$/, "");
+/** "Captain", or "3 files" for a choice of several. */
+const nameAll = (paths: string[]) => (paths.length === 1 ? titleOf(paths[0]!) : count(paths.length, "file"));
+
+function requestTitle(request: VaultRequest): string {
+  switch (request.how) {
+    case "trash": return `Move ${nameAll(request.sources)} to trash`;
+    case "restore": return `Restore ${titleOf(request.path)}`;
+    default: return `${request.how === "rename" ? "Rename" : "Move"} ${titleOf(request.source)}`;
+  }
+}
+
+function operationTitle(operation: NoteOperationDTO): string {
+  switch (operation.kind) {
+    case "trash": return "Move to trash";
+    case "restore": return "Restore";
+    default: return isRename(operation) ? "Rename" : "Move";
+  }
+}
+
+/** What the strip calls the change. */
+function shortName(operation: NoteOperationDTO): string {
+  if (operation.kind !== "move") return nameAll(operation.entries.map(entry => entry.path));
+  return `${nameOf(operation.source)} → ${isRename(operation) ? nameOf(operation.destination) : operation.destination}`;
 }
 
 interface MoveStatusProps {
@@ -335,7 +345,7 @@ interface MoveStatusProps {
 
 /** How an operation goes, and the three answers to one that went wrong. */
 function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatusProps) {
-  const { state, source, destination, filesDone, filesTotal, phase, problems, message } = operation;
+  const { kind, state, filesDone, filesTotal, phase, problems, message } = operation;
   const ref = useRef<HTMLDivElement>(null);
   const isRunning = state === "running";
   useEffect(() => {
@@ -345,7 +355,9 @@ function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatu
   const isCounted = phase === "moving" && filesTotal > 0;
   return (
     <div className={styles.body}>
-      <FromTo source={source} destination={destination} />
+      {operation.kind === "move"
+        ? <FromTo source={operation.source} destination={operation.destination} />
+        : <ul className={styles.things}>{operation.entries.map(({ id, path }) => <li key={id}><code>{path}</code></li>)}</ul>}
       <div ref={ref} className={styles.result} data-state={state} role="status" tabIndex={-1}>
         {state === "verified" && <FiCheckCircle aria-hidden="true" />}
         {(state === "needs-recovery" || state === "failed") && <FiAlertTriangle aria-hidden="true" />}
@@ -367,11 +379,11 @@ function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatu
           </div>
           <div>
             <dt><Button variant="primary" disabled={pending !== null} loading={pending === "restore"} onClick={() => onRecover("restore")}>Put back</Button></dt>
-            <dd>Moves the files back and restores their old text. A file changed since then is left alone and named.</dd>
+            <dd>{PUT_BACK_TEXT[kind]}</dd>
           </div>
           <div>
             <dt><Button disabled={pending !== null} loading={pending === "keep"} onClick={() => onRecover("keep")}>Keep as it is</Button></dt>
-            <dd>Leaves the files as they are now and lists the links that are broken.</dd>
+            <dd>{KEEP_TEXT[kind]}</dd>
           </div>
         </dl>
       )}
@@ -386,7 +398,7 @@ function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatu
 interface VaultMoveProps {
   vaultId: string | null;
   enabled: boolean;
-  request: MoveRequest | null;
+  request: VaultRequest | null;
   folders: string[];
   unsavedPaths: () => string[];
   /** The request was started, cancelled or done with. */
@@ -397,7 +409,7 @@ interface VaultMoveProps {
   onSeen: (operation: NoteOperationDTO) => void;
 }
 
-/** The dialog for renaming and moving, and the strip that leads back to a move that runs or went wrong. */
+/** The dialog for every change of the vault's structure, and the strip that leads back to one that runs or went wrong. */
 export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, onRequestDone, onEnded, onSeen }: VaultMoveProps) {
   const action = useOperationAction();
   const operations = useNoteOperations({ enabled, watching: action.isPending });
@@ -405,8 +417,8 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
   const refresh = useRefreshAfterMove();
   const operation = operations.data?.vaultId === vaultId ? operations.data?.operation ?? null : null;
   const [isShown, setIsShown] = useState(false);
-  /** What this page started, and the files that concerns. */
-  const [started, setStarted] = useState<{ id: string; affected: string[] } | null>(null);
+  /** What this page started, for which request, and the files that concerns. */
+  const [started, setStarted] = useState<{ id: string; affected: string[]; request: VaultRequest | null } | null>(null);
   /** The operation whose end the GM still has to see. */
   const [watched, setWatched] = useState<string | null>(null);
   const fieldRef = useRef<HTMLElement | null>(null);
@@ -414,7 +426,9 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
   if (isRunning && watched !== operation.id) setWatched(operation.id);
   // Its answer may be lost while it runs all the same.
   const isStarted = started !== null && operation?.id === started.id;
-  if (request && isStarted && !isShown) {
+  const isOver = operation !== null && !isRunning && operation.state !== "needs-recovery";
+  // The dialog can be closed while it runs. A request made after it is over is a new one and gets its own form.
+  if (request && isStarted && !isShown && !(isOver && started.request !== request)) {
     setIsShown(true);
     setWatched(started.id);
   }
@@ -447,14 +461,12 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
     onSeen(operation);
   };
   const start = async (preview: NoteOperationPreviewDTO) => {
-    setStarted({ id: preview.id, affected: preview.affected });
+    setStarted({ id: preview.id, affected: preview.affected, request });
     await action.mutateAsync({ action: "commit", vaultId: vaultId!, operationId: preview.id });
   };
 
   const isForm = request !== null && !isShown && vaultId !== null;
-  const title = isOpen
-    ? (isRename(operation) ? "Rename" : "Move")
-    : request && `${request.how === "rename" ? "Rename" : "Move"} ${nameOf(request.source).replace(/\.md$/, "")}`;
+  const title = isOpen ? operationTitle(operation) : request && requestTitle(request);
   const isStrip = operation !== null && !isOpen && (isRunning || operation.state === "needs-recovery" || watched === operation.id);
   return (
     <>
@@ -462,7 +474,7 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
         <div className={styles.strip} data-state={operation.state} role="status">
           {operation.state === "needs-recovery" && <FiAlertTriangle aria-hidden="true" />}
           <span>
-            {nameOf(operation.source)} → {isRename(operation) ? nameOf(operation.destination) : operation.destination}: {resultText(operation)}
+            {shortName(operation)}: {resultText(operation)}
           </span>
           <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={() => setIsShown(true)}>
             {operation.state === "needs-recovery" ? "Decide" : "Show"}
@@ -490,7 +502,17 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
             })}
             onClose={closeStatus}
           />
-        ) : isForm && operations.data ? (
+        ) : isForm && operations.data && isTrashRequest(request) ? (
+          <TrashForm
+            vaultId={vaultId}
+            request={request}
+            problems={operations.data.trashProblems}
+            unsavedPaths={unsavedPaths}
+            onStart={start}
+            fieldRef={fieldRef}
+            onClose={onRequestDone}
+          />
+        ) : isForm && operations.data && !isTrashRequest(request) ? (
           <MoveForm
             vaultId={vaultId}
             request={request}

@@ -41,6 +41,14 @@
   color: var(--text-secondary);
 }
 
+/* The files and folders a change is about. */
+.things {
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
 .fromTo {
   line-height: var(--lh-base);
 }

@@ -1,6 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import type { NextFunction, Request, Response } from "express";
-import type { NoteOperationRecovery } from "shared/DTO/notes/types.js";
+import { MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import notesService from "./notesService.js";
@@ -184,11 +184,44 @@ async function checkConnection(req: Request, res: Response, next: NextFunction) 
   }
 }
 
+/** The change a preview asks for; 400 when a field of its kind is missing. */
+function readChange(req: Request): NoteChangeDTO {
+  const kind = readTextField(req, "kind");
+  switch (kind) {
+    case "move": return { kind, source: readTextField(req, "source"), destination: readTextField(req, "destination") };
+    case "restore": return { kind, entryId: readTextField(req, "entryId") };
+    case "trash": {
+      const sources: unknown = Reflect.get(req.body as object, "sources");
+      if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_TRASH_SOURCES
+        || !sources.every(source => typeof source === "string" && source !== "")) {
+        throw new ValidationError(`sources must be a list of 1 to ${MAX_TRASH_SOURCES} paths`);
+      }
+      return { kind, sources: sources as string[] };
+    }
+    default: throw new ValidationError("kind must be one of: move, trash, restore");
+  }
+}
+
 async function previewOperation(req: Request, res: Response, next: NextFunction) {
   try {
-    if (readTextField(req, "kind") !== "move") throw new ValidationError("kind must be move");
-    const [vaultId, source, destination] = ["vaultId", "source", "destination"].map(field => readTextField(req, field));
-    res.status(200).json(await notesService.previewMove(vaultId!, source!, destination!));
+    const change = readChange(req);
+    res.status(200).json(await notesService.previewOperation(readTextField(req, "vaultId"), change));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getTrash(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getTrash());
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getImages(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getImages());
   } catch (err) {
     next(err);
   }
@@ -196,7 +229,7 @@ async function previewOperation(req: Request, res: Response, next: NextFunction)
 
 async function commitOperation(req: Request, res: Response, next: NextFunction) {
   try {
-    res.status(202).json(await notesService.commitMove(readTextField(req, "vaultId"), readTextField(req, "operationId")));
+    res.status(202).json(await notesService.commitOperation(readTextField(req, "vaultId"), readTextField(req, "operationId")));
   } catch (err) {
     next(err);
   }
@@ -209,7 +242,7 @@ async function recoverOperation(req: Request, res: Response, next: NextFunction)
     const asked = readTextField(req, "action");
     const action = RECOVERIES.find(known => known === asked);
     if (!action) throw new ValidationError(`action must be one of: ${RECOVERIES.join(", ")}`);
-    res.status(200).json(await notesService.recoverMove(readTextField(req, "vaultId"), readTextField(req, "operationId"), action));
+    res.status(200).json(await notesService.recoverOperation(readTextField(req, "vaultId"), readTextField(req, "operationId"), action));
   } catch (err) {
     next(err);
   }
@@ -263,6 +296,8 @@ export default {
   previewOperation,
   commitOperation,
   recoverOperation,
+  getTrash,
+  getImages,
   getBackups,
   createBackup,
   verifyBackup,

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { currentPathOf } from "./movedPaths.js";
-import { createInitialWorkspace, openNoteInPane, renamePaths } from "./workspaceState.js";
+import { currentPathOf, isGoneAfter } from "./movedPaths.js";
+import { closePaths, createInitialWorkspace, openNoteInPane, renamePaths } from "./workspaceState.js";
 
 const moves = [{ from: "A/One.md", to: "B/One.md" }, { from: "A/Two.md", to: "B/Two.md" }];
 const at = (state: Parameters<typeof currentPathOf>[0]["state"], existing: string[], path: string) =>
@@ -31,4 +31,27 @@ test("tabs and their history get the new path, and a tab with a draft keeps its 
   expect([plain!.path, plain!.back[0]!.path, two!.path]).toEqual(["Plain.md", "B/One.md", "B/Two.md"]);
   expect(renamePaths(state, rename, new Set([two!.id])).panes[0]!.tabs[1]!.path).toBe("A/Two.md");
   expect(renamePaths(state, path => path)).toBe(state);
+});
+
+test("only what the tree no longer lists went to the trash, a folder with everything in it", () => {
+  const entries = [{ id: "1", path: "A" }, { id: "2", path: "Log.md" }];
+  const gone = (state: Parameters<typeof isGoneAfter>[0]["state"], kind: "trash" | "restore", ...paths: string[]) =>
+    paths.filter(path => isGoneAfter({ kind, state, entries }, new Set(["A/Kept.md", "AB/Two.md"]))?.(path));
+  const all = ["A/One.md", "A/Kept.md", "AB/Two.md", "AB/Three.md", "Log.md"];
+  expect(gone("verified", "trash", ...all)).toEqual(["A/One.md", "Log.md"]);
+  expect(gone("needs-recovery", "trash", ...all)).toEqual(["A/One.md", "Log.md"]);
+  expect([gone("running", "trash", ...all), gone("restored", "trash", ...all), gone("failed", "trash", ...all), gone("verified", "restore", ...all)])
+    .toEqual([[], [], [], []]);
+});
+
+test("tabs of gone notes close and leave the history of the others, and a tab with a draft stays", () => {
+  let state = openNoteInPane(createInitialWorkspace("A/One.md"), "pane-1", "Plain.md", "replace-active");
+  state = openNoteInPane(state, "pane-1", "A/Two.md", "new-tab");
+  const isGone = (path: string) => path.startsWith("A/");
+  const closed = closePaths(state, isGone, new Set());
+  expect(closed.panes[0]!.tabs.map(tab => [tab.path, tab.back.length])).toEqual([["Plain.md", 0]]);
+  expect(closed.panes[0]!.activeTabId).toBe(closed.panes[0]!.tabs[0]!.id);
+  const draft = state.panes[0]!.tabs[1]!.id;
+  expect(closePaths(state, isGone, new Set([draft])).panes[0]!.tabs.map(tab => tab.path)).toEqual(["Plain.md", "A/Two.md"]);
+  expect(closePaths(state, () => false, new Set())).toBe(state);
 });

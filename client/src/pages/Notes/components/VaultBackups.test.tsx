@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
 import type { NoteBackupDTO, NoteBackupsDTO, NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
@@ -48,10 +48,14 @@ beforeEach(() => {
 });
 
 const renderNotes = () => renderWithProviders(<Notes />, { route: "/notes", user: testUser({ isGm: true }) });
+async function openFromMenu(user: UserEvent) {
+  await user.click(await screen.findByRole("button", { name: "More" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Vault backups" }));
+}
 async function openBackups() {
   const user = userEvent.setup();
   renderNotes();
-  await user.click(await screen.findByRole("button", { name: "Vault backups" }));
+  await openFromMenu(user);
   return { user, dialog: within(await screen.findByRole("dialog", { name: "Vault backups" })) };
 }
 
@@ -141,7 +145,7 @@ test("Without a usable location the dialog says what to do and offers no backup.
 
   state = { ...state, location: "unusable", locationProblem: "The backup folder cannot be found" };
   await user.click(dialog.getByRole("button", { name: "Close" }));
-  await user.click(screen.getByRole("button", { name: "Vault backups" }));
+  await openFromMenu(user);
   const reopened = within(await screen.findByRole("dialog", { name: "Vault backups" }));
   expect(await reopened.findByText("The backup folder cannot be found.")).toBeVisible();
   state.location = "ready";
@@ -152,7 +156,9 @@ test("Without a usable location the dialog says what to do and offers no backup.
 test("When the vault cannot be loaded its backups can still be recovered.", async () => {
   server.use(http.get("/api/notes/tree", () => apiError(503, "The notes vault directory is not available")));
   state = { ...state, vaultAvailable: false, backups: [backup("one", 24)] };
-  const { dialog } = await openBackups();
+  renderNotes();
+  await userEvent.click(await screen.findByRole("button", { name: "Vault backups" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Vault backups" }));
   expect(await dialog.findByText(/folder is missing, so it cannot be backed up/)).toBeVisible();
   expect(dialog.getByRole("button", { name: "Recover…" })).toBeVisible();
   expect(dialog.queryByRole("button", { name: "Back up now" })).toBeNull();
