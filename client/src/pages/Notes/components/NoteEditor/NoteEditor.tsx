@@ -8,8 +8,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ChangeEvent,
-  type ClipboardEvent,
   type Dispatch,
   type KeyboardEvent,
   type SetStateAction,
@@ -18,6 +16,7 @@ import {
   FiAlertTriangle,
   FiArrowLeft,
   FiCheck,
+  FiCode,
   FiCopy,
   FiFileText,
   FiLink,
@@ -27,25 +26,33 @@ import {
 } from "react-icons/fi";
 import { createPortal, flushSync } from "react-dom";
 import { useLocation } from "react-router-dom";
-import { insertBlockAction, insertInlineAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
+import { insertBlockAction, insertInlineAction, replaceAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
+import { scanActions, type FoundAction } from "shared/domain/notes/actionScanner.js";
 import { isTableRow, spliceLink } from "shared/domain/notes/linkText.js";
+import { isImageTarget, resolveVaultImage, resolveWikiTarget } from "shared/domain/notes/noteReferences.js";
 import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
+import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
+import { NotesApiError } from "../../api/notesApi.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { isNoteChangedError, refreshReferences, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
 import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDraftRecovery.js";
-import { applyTextareaEdit, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
+import { sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import { rebindToVault, withDraft, type NoteEditSession } from "../../services/noteTabSession.js";
 import { linkCount, useLinkRows } from "../../hooks/useLinkRows.js";
 import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../services/linkCompletion.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "../CreateLinkedNote.js";
 import { LinkListbox, linkOptionId, LinkPopover } from "../NoteLinkList.js";
-import { actionTrigger, caretAnchor } from "./actionTrigger.js";
+import type { ImageLookup, NoteSurface, SurfaceEdit, SurfaceEvents, SurfaceSettings } from "../../services/noteSurface.js";
+import { useSourceMode } from "../../services/sourceMode.js";
+import { actionTrigger } from "./actionTrigger.js";
+import { createSlots, SurfaceSlots } from "./SurfaceSlots.js";
+import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
 import linkStyles from "../NoteLinkList.module.css";
 import styles from "./NoteEditor.module.css";
 
@@ -72,13 +79,15 @@ interface Insertion {
   anchor: PopoverAnchor;
   /** Opened by typing `%%`, which the action replaces. */
   inline: boolean;
+  /** The action being edited, instead of a new one. */
+  editing?: FoundAction;
 }
 
 /** An open completion list, with the draft its link was read from. */
 interface Completion {
   source: string;
   sessionId: symbol;
-  /** Where the link starts, and the caret, as text area offsets. */
+  /** Where the link starts, and the caret, as offsets in the shown text. */
   start: number;
   caret: number;
   /** Selected text that typing `[[` put back after the caret, to be the label. */
@@ -86,7 +95,7 @@ interface Completion {
   anchor: PopoverAnchor;
 }
 
-/** The open **Link to note** list: what it replaces, as text area offsets. */
+/** The open **Link to note** list: what it replaces, as offsets in the shown text. */
 interface LinkCommand {
   source: string;
   sessionId: symbol;
@@ -98,7 +107,7 @@ interface LinkCommand {
   anchor: PopoverAnchor;
 }
 
-/** The note a link names but the vault lacks, being created; offsets are the text area's. */
+/** The note a link names but the vault lacks, being created; offsets are the shown text's. */
 interface Creating {
   source: string;
   sessionId: symbol;
@@ -241,105 +250,18 @@ function insertAtCursor(text: string, offset: number, action: NoteAction): Parse
     : insertBlockAction(text, lineStart, action);
 }
 
+/** What the picker starts from: a link without a label of its own shows none. */
+function editedAction(source: string, { action, wrapped }: FoundAction): NoteAction {
+  const phrase = wrapped && source.slice(wrapped.start, wrapped.end).trim();
+  return action.label === phrase ? { ...action, label: "" } : action;
+}
+
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
-/**
- * A passage handed between the rendered note and the source editor: a one-based source line, and
- * the screen position (client y) of its top, so the other view can show it at the same height.
- */
-export interface Passage {
-  line: number;
-  top: number;
-}
+/** Longer notes are counted when typing pauses. */
+const COUNT_AT_ONCE = 100_000;
 
-const MIRRORED_TEXT_STYLES = [
-  "direction", "font-family", "font-size", "font-style", "font-weight", "font-variant", "line-height",
-  "letter-spacing", "word-spacing", "tab-size", "text-align", "text-indent", "text-transform",
-  "white-space", "overflow-wrap", "word-break", "padding-top", "padding-left", "padding-right",
-];
-
-/**
- * The top of each line of `field`'s text in its scroll coordinates. A hidden copy with one block
- * per line wraps like the text area, so a long wrapped paragraph takes its real height.
- */
-function lineTops(field: HTMLTextAreaElement): number[] {
-  const computed = getComputedStyle(field);
-  const mirror = document.createElement("div");
-  for (const property of MIRRORED_TEXT_STYLES) mirror.style.setProperty(property, computed.getPropertyValue(property));
-  Object.assign(mirror.style, {
-    position: "fixed",
-    top: "0",
-    left: "0",
-    visibility: "hidden",
-    pointerEvents: "none",
-    boxSizing: "border-box",
-    border: "0",
-    width: `${field.clientWidth}px`,
-  });
-  const rows = field.value.split("\n").map(text => {
-    const row = document.createElement("div");
-    // An empty line still takes one line's height.
-    row.textContent = text || "​";
-    return row;
-  });
-  mirror.append(...rows);
-  document.body.append(mirror);
-  const tops = rows.map(row => row.offsetTop);
-  mirror.remove();
-  return tops;
-}
-
-/** The offset in a text area's value where one-based `line` starts. */
-function lineStartOffset(value: string, line: number): number {
-  let offset = 0;
-  for (let current = 1; current < line; current++) {
-    const next = value.indexOf("\n", offset);
-    if (next < 0) break;
-    offset = next + 1;
-  }
-  return offset;
-}
-
-const clampOffset = (field: HTMLTextAreaElement, top: number) => Math.min(Math.max(top, 0), field.clientHeight / 2);
-
-/** Scrolls `field` so line `line` (one-based) starts `top` pixels below the field's top edge. */
-function showTextareaLine(field: HTMLTextAreaElement, line: number, top = 0) {
-  const tops = lineTops(field);
-  const index = Math.min(Math.max(line - 1, 0), tops.length - 1);
-  field.scrollTop = Math.max(0, tops[index] - clampOffset(field, top));
-}
-
-/**
- * Focuses `field` with the caret at the start of `line`, shown `top` pixels below the field's top
- * edge. The page itself does not scroll.
- */
-export function placeCaretAtLine(field: HTMLTextAreaElement, line: number, top = 0) {
-  const offset = lineStartOffset(field.value, line);
-  field.focus({ preventScroll: true });
-  field.setSelectionRange(offset, offset);
-  showTextareaLine(field, line, top);
-}
-
-/** The passage shown in `field`: the caret's line while it is in view, otherwise the first line in view. */
-export function textareaPassage(field: HTMLTextAreaElement): Passage {
-  const tops = lineTops(field);
-  const computed = getComputedStyle(field);
-  const lineHeight = parseFloat(computed.lineHeight) || parseFloat(computed.fontSize) * 1.2 || 0;
-  const viewTop = field.scrollTop;
-  const viewBottom = viewTop + field.clientHeight;
-  const caret = field.value.slice(0, field.selectionStart).split("\n").length - 1;
-  const bottomOf = (index: number) => tops[index + 1] ?? tops[index] + lineHeight;
-  let index = caret;
-  if (!(tops[caret] >= viewTop && bottomOf(caret) <= viewBottom)) {
-    // The first line mostly in view, so a heading scrolled a pixel past the top still counts.
-    index = tops.findIndex((_top, line) => bottomOf(line) > viewTop + lineHeight / 2);
-    if (index < 0) index = tops.length - 1;
-  }
-  const edge = field.getBoundingClientRect().top + field.clientTop;
-  return { line: index + 1, top: edge + tops[index] - viewTop };
-}
-
-/** A plain text editor for one note. Mount it with the note's path as its key. */
+/** The Markdown editor for one note. Mount it with the note's path as its key. */
 export function NoteEditor({ note, session, updateSession, isVisible = true, onClose, onOpenNewTab, commandsSlot, loadError }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
@@ -353,28 +275,40 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       return withDraft(current, draft);
     });
   }, [updateSession]);
-  const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(note, session.draft, updateDraft);
-  const { path, busy, saved, changedOnDisk, restoreWarning, error, copy, textarea: position } = session;
+  const { path, busy, saved, changedOnDisk, restoreWarning, error, copy, place } = session;
+  const [composing, setComposing] = useState(false);
+  // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
+  const settledNote = useRef(note);
+  if (!composing && !place.surface?.isComposing()) settledNote.current = note;
+  const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(settledNote.current, session.draft, updateDraft);
   type Status = Pick<NoteEditSession, "busy" | "saved" | "changedOnDisk" | "restoreWarning" | "error" | "copy">;
   const updateStatus = (next: Partial<Status>) => updateSession(current => ({ ...current, ...next }));
   const recovery = useDraftRecoveryContext();
   const saveNote = useSaveNote();
   const reloadNote = useReloadNote();
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [editor, setEditor] = useState(loadedSurface);
+  const [editorFailure, setEditorFailure] = useState<string | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const textBox = useRef<HTMLElement | null>(null);
+  const [slots] = useState(createSlots);
+  const [sourceMode, setSourceMode] = useSourceMode();
   // State lags behind a second call made before the next render.
   const inFlight = useRef(false);
-  /** The text area's value when text was last selected in it; null with only a cursor. */
-  const [selectionIn, setSelectionIn] = useState<string | null>(null);
+  const [hasSelection, setHasSelection] = useState(false);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
   const [completion, setCompletion] = useState<Completion | null>(null);
   const [command, setCommand] = useState<LinkCommand | null>(null);
-  const [composing, setComposing] = useState(false);
   const [creating, setCreating] = useState<Creating | null>(null);
   /** Set by Escape until the next `[[`. */
   const dismissed = useRef(false);
-  /** A selection the first `[` replaced, to be put back after the second. */
-  const overSelection = useRef<{ at: number; text: string } | null>(null);
-  const pendingCaret = useRef<number | null>(null);
+  /** A selection the first `[` replaced, to be put back after the second, and the text that `[` left. */
+  const overSelection = useRef<{ at: number; text: string; source: string | null } | null>(null);
+  /** The words a `[[` typed over them keeps as its label. */
+  const typedOver = useRef<string | undefined>(undefined);
+  /** Texts on their way from the editor to the session, oldest first. */
+  const sentDrafts = useRef<string[]>([]);
+  /** A save asked for during a composition; `close` as for `save`. */
+  const waitingSave = useRef<{ close: boolean } | null>(null);
   const handledPasteEvents = useRef(new WeakSet<object>());
   const mountedRef = useRef(true);
   const latestSessionIdRef = useRef(session.id);
@@ -388,18 +322,10 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   useLayoutEffect(() => {
     if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
     latestSessionIdRef.current = session.id;
-    latestDraftRef.current = draft;
     latestRevisionRef.current = session.revision;
     latestBusyRef.current = busy;
     latestActiveRef.current = isActive;
   });
-
-  useLayoutEffect(() => {
-    const field = textarea.current;
-    if (pendingCaret.current === null || !field) return;
-    field.setSelectionRange(pendingCaret.current, pendingCaret.current);
-    pendingCaret.current = null;
-  }, [draft]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -408,13 +334,6 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
   // The picker is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
-
-  useLayoutEffect(() => {
-    const field = textarea.current;
-    if (!isActive || !field) return;
-    position.restore(field);
-    return () => position.rememberSelection(field);
-  }, [isActive, position]);
 
   // A list belongs to the draft it was opened on; anything else that changes the text voids it.
   const listOwner = isActive && busy === null && insertion === null;
@@ -435,16 +354,15 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   completionAnchor.current = completion?.anchor ?? null;
 
   /** Opens or follows the list for the link at the caret, after the GM typed or deleted in it. */
-  const followTyping = (field: HTMLTextAreaElement, source: string, label?: string) => {
-    const caret = field.selectionStart;
-    if (dismissed.current || caret !== field.selectionEnd) {
+  const followTyping = (source: string, caret: number, label?: string) => {
+    if (dismissed.current || hasSelectedText()) {
       setCompletion(null);
       return;
     }
     setCompletion(current => {
       const kept = label ?? current?.label;
       const found = linkContext(source, caret, kept);
-      if (!found) return null;
+      if (!found || !place.surface) return null;
       const same = current?.start === found.start;
       return {
         source,
@@ -452,46 +370,29 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         start: found.start,
         caret,
         ...(found.label !== undefined && found.label === kept && (same || label !== undefined) && { label: kept }),
-        anchor: same ? current.anchor : caretAnchor(field, found.start + (found.embed ? 3 : 2)),
+        anchor: same ? current.anchor : place.surface.anchorAt(found.start + (found.embed ? 3 : 2)),
       };
     });
   };
 
-  /** A caret that moves inside the open link is followed; one that leaves it closes the list. */
-  const followCaret = (field: HTMLTextAreaElement) => setCompletion(current => {
-    if (!current || field.value !== textareaValue(current.source)) return current;
-    const caret = field.selectionStart;
-    if (caret !== field.selectionEnd) return null;
-    if (caret === current.caret) return current;
-    const found = linkContext(current.source, caret, current.label);
-    return found?.start === current.start && found.label === (current.label ?? found.label) ? { ...current, caret } : null;
-  });
-  const followCaretRef = useRef(followCaret);
-  followCaretRef.current = followCaret;
+  const hasSelectedText = () => {
+    const selection = place.surface?.selection();
+    return selection !== undefined && selection.start !== selection.end;
+  };
 
-  /**
-   * Replaces part of the text area's value through the browser's own insertion, which keeps Ctrl+Z;
-   * setting the value from React would clear its history.
-   */
-  const replaceText = (from: number, to: number, text: string) => {
-    const field = textarea.current;
-    if (!field) return;
-    const expected = field.value.slice(0, from) + text + field.value.slice(to);
-    field.focus({ preventScroll: true });
-    field.setSelectionRange(from, to);
-    // Where the browser refuses, the change goes into the draft directly.
-    if (document.execCommand?.("insertText", false, text) && field.value === expected) return;
-    const next = applyTextareaEdit(latestDraftRef.current, expected, eol);
-    latestDraftRef.current = next;
-    setDraft(next);
-    pendingCaret.current = from + text.length;
-    // No input event follows, so an open list is moved here.
+  /** A caret that moves inside the open link is followed; one that leaves it closes the list. */
+  const followCaret = ({ start, end }: { start: number; end: number }) => {
+    const source = latestDraftRef.current;
     setCompletion(current => {
-      if (!current) return null;
-      const found = linkContext(next, from + text.length, current.label);
-      return found?.start === current.start ? { ...current, source: next, caret: from + text.length } : null;
+      if (!current || current.source !== source) return current;
+      if (start !== end) return null;
+      if (start === current.caret) return current;
+      const found = linkContext(current.source, start, current.label);
+      return found?.start === current.start && found.label === (current.label ?? found.label) ? { ...current, caret: start } : null;
     });
   };
+
+  const replaceText = (from: number, to: number, text: string) => place.surface?.replace(from, to, text);
 
   /** Writes `link` over the text area span, or says why nothing was changed. */
   const writeLink = (link: ChosenLink, span: { start: number; end: number; embed: boolean; label?: string }, vault = links.vault) => {
@@ -529,7 +430,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
   /** The note exists: completes the link that asked for it, if its draft is as it was, and opens it. */
   const createdFromLink = (from: Creating, notePath: string) => {
-    // The dialog has to be gone for the text area to take the link.
+    // The dialog has to be gone for the text to take the focus and the link.
     flushSync(() => setCreating(null));
     const vault = links.vault;
     if (vault && !isBusy() && mountedRef.current && latestSessionIdRef.current === from.sessionId
@@ -542,58 +443,29 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
 
   /** Typing `[[` over a selection keeps the selected text, as the link's label. */
-  const restoreSelection = (field: HTMLTextAreaElement, at: number, text: string) => {
-    const value = field.value;
+  const keepSelection = (from: number, to: number, typed: string): boolean => {
+    const { surface } = place;
+    if (typed !== "[" || !surface) return false;
+    const shown = textareaValue(surface.source());
+    if (from < to) {
+      overSelection.current = { at: from, text: shown.slice(from, to), source: null };
+      return false;
+    }
+    const replaced = overSelection.current;
+    overSelection.current = null;
+    if (!replaced || replaced.source !== surface.source() || from !== replaced.at + 1) return false;
+    if (!linkContext(`${shown.slice(0, from)}[${shown.slice(from)}`, from + 1)) return false;
+    const { at, text } = replaced;
     // Spaces around the selection stay around the link, not inside its label.
     const core = text.trim();
     const usable = core !== "" && !NOT_A_LABEL.test(core);
     const lead = usable ? text.slice(0, text.indexOf(core)) : "";
-    queueMicrotask(() => {
-      if (!mountedRef.current || textarea.current !== field || field.value !== value) return;
-      dismissed.current = true;
-      replaceText(at, at + 2, `${lead}[[${usable ? text.slice(lead.length) : text}`);
-      const caret = at + lead.length + 2;
-      field.setSelectionRange(caret, caret);
-      if (pendingCaret.current !== null) pendingCaret.current = caret;
-      dismissed.current = false;
-      followTyping(field, latestDraftRef.current, usable ? core : undefined);
-    });
+    dismissed.current = false;
+    typedOver.current = usable ? core : undefined;
+    surface.replace(at, at + 1, `${lead}[[${usable ? text.slice(lead.length) : text}`, at + lead.length + 2);
+    typedOver.current = undefined;
+    return true;
   };
-
-  // React's `onSelect` misses some selection changes in a text area, so listen to the browser's own.
-  useEffect(() => {
-    const field = textarea.current;
-    if (!field) return;
-    const read = () => {
-      const selection: [number, number] = [field.selectionStart, field.selectionEnd];
-      const previous = lastSelectionRef.current;
-      if (previous && (previous[0] !== selection[0] || previous[1] !== selection[1])) {
-        selectionRevisionRef.current += 1;
-      }
-      lastSelectionRef.current = selection;
-      setSelectionIn(field.selectionStart === field.selectionEnd ? null : field.value);
-      followCaretRef.current(field);
-    };
-    const beforeInput = (event: InputEvent) => {
-      const bracket = event.inputType === "insertText" && event.data === "[" && !event.isComposing;
-      const { selectionStart, selectionEnd, value } = field;
-      if (bracket && selectionStart < selectionEnd) {
-        overSelection.current = { at: selectionStart, text: value.slice(selectionStart, selectionEnd) };
-        return;
-      }
-      const first = overSelection.current;
-      if (!bracket || !first || selectionStart !== first.at + 1 || value[first.at] !== "[") overSelection.current = null;
-    };
-    read();
-    document.addEventListener("selectionchange", read);
-    field.addEventListener("select", read);
-    field.addEventListener("beforeinput", beforeInput);
-    return () => {
-      field.removeEventListener("beforeinput", beforeInput);
-      document.removeEventListener("selectionchange", read);
-      field.removeEventListener("select", read);
-    };
-  }, []);
 
   const currentVaultId = recovery?.currentVaultId ?? null;
   // A draft loaded from a vault can only be saved while the workspace confirms that exact vault.
@@ -605,7 +477,16 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const isBusy = () => inFlight.current || latestBusyRef.current !== null;
 
   /** What the draft is when an operation starts, to tell afterwards whether it changed meanwhile. */
-  const draftMark = () => ({ revision: session.revision, draft, edits: draftRevisionRef.current });
+  const draftMark = () => {
+    const mark = { revision: session.revision, draft: latestDraftRef.current, edits: draftRevisionRef.current };
+    // An edit made since the last render is in the session already.
+    updateSession(current => {
+      mark.revision = current.revision;
+      mark.edits = draftRevisionRef.current;
+      return current;
+    });
+    return mark;
+  };
   const unchangedSince = (mark: ReturnType<typeof draftMark>) =>
     latestRevisionRef.current === mark.revision
     && latestDraftRef.current === mark.draft
@@ -614,6 +495,8 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   const run = async (kind: "saving" | "reloading", task: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
+    // Locked at once: a key pressed before the next render would be left out of the save.
+    configureEditor();
     updateStatus({ busy: kind, error: null });
     try {
       await task();
@@ -627,12 +510,17 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   // draft waits for its check on disk, and a draft of another vault is never sent to this one.
   const save = (close = false) => {
     if (checking || vaultBlocked) return;
+    // Half a word is not saved: the save runs once when the composition ends.
+    if (place.surface?.isComposing()) {
+      waitingSave.current = { close: close || waitingSave.current?.close === true };
+      return;
+    }
     return run("saving", async () => {
       // A change during the save makes a newer revision, whose recovery copy must outlive this save.
       const started = draftMark();
       const clearRecoveryCopy = recovery?.beginSave(session.draftId);
       try {
-        const savedNote = await saveNote.mutateAsync({ path, content: draft, baseHash });
+        const savedNote = await saveNote.mutateAsync({ path, content: started.draft, baseHash });
         const unchanged = unchangedSince(started);
         markSaved(savedNote);
         clearRecoveryCopy?.(started.revision);
@@ -645,6 +533,8 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         }
       } catch (failure) {
         if (isNoteChangedError(failure)) updateStatus({ changedOnDisk: true });
+        // Moved or deleted elsewhere: saving cannot bring it back, so the text is offered for copying.
+        else if (failure instanceof NotesApiError && failure.status === 404) updateStatus({ restoreWarning: "missing" });
         else updateStatus({ error: "Your changes were not saved: " + messageOf(failure, "Failed to save the note") });
       }
     });
@@ -686,7 +576,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
 
   const copyDraft = async () => {
     try {
-      await navigator.clipboard.writeText(draft);
+      await navigator.clipboard.writeText(latestDraftRef.current);
       updateStatus({ copy: "copied" });
     } catch {
       updateStatus({ copy: "failed" });
@@ -694,21 +584,44 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
 
   const openPicker = (asLink: boolean, anchor: HTMLElement) => {
-    const field = textarea.current;
-    if (!field) return;
+    const { surface } = place;
+    if (!surface) return;
     // Only the open picker's own button can be pressed without closing it first.
     if (insertion) {
       setInsertion(null);
       return;
     }
     updateStatus({ error: null });
+    const source = surface.source();
+    const { start, end } = surface.selection();
     setInsertion({
-      source: draft,
-      start: sourceOffset(draft, field.selectionStart),
-      end: sourceOffset(draft, field.selectionEnd),
+      source,
+      start: sourceOffset(source, start),
+      end: sourceOffset(source, end),
       asLink,
       anchor,
       inline: false,
+    });
+  };
+
+  /** Opens the picker on an action of the text, to change it in place. */
+  const editCue: SurfaceEvents["editCue"] = ({ from }, button) => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    if (insertion) {
+      setInsertion(null);
+      return;
+    }
+    const source = surface.source();
+    const start = sourceOffset(source, from);
+    const editing = scanActions(source).actions.find(({ range }) => range.start === start);
+    if (!editing) return;
+    updateStatus({ error: null });
+    const anchor = surface.anchorAt(from);
+    setInsertion({
+      source, start, end: editing.range.end, asLink: false, inline: false, editing,
+      // Its own button closes the picker again.
+      anchor: { ...anchor, contains: node => button?.contains(node) === true },
     });
   };
 
@@ -721,42 +634,45 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     }
     const { source, start, end, asLink } = insertion;
     // An untouched draft can be replaced by a refetch under the open picker.
-    if (source !== draft) {
+    if (source !== latestDraftRef.current) {
       updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
       return;
     }
-    const result = insertion.inline
-      ? insertInlineAction(source.slice(0, start) + source.slice(end), start, action)
-      : asLink
-        ? wrapAsLink(draft, start, end, action)
-        : insertAtCursor(draft, start, action);
+    const result = insertion.editing
+      ? replaceAction(source, insertion.editing, action)
+      : insertion.inline
+        ? insertInlineAction(source.slice(0, start) + source.slice(end), start, action)
+        : asLink
+          ? wrapAsLink(source, start, end, action)
+          : insertAtCursor(source, start, action);
     if (!result.ok) {
       updateStatus({ error: result.error });
       return;
     }
-    if (insertion.inline) {
-      const tailLength = source.length - end;
-      pendingCaret.current = textareaValue(result.value.slice(0, result.value.length - tailLength)).length;
-    }
-    setDraft(result.value);
+    const tailLength = source.length - end;
+    place.surface?.editSource(
+      result.value,
+      insertion.inline ? textareaValue(result.value.slice(0, result.value.length - tailLength)).length : undefined,
+    );
   };
 
   /** **Link to note**: the same list at the caret, for the selection or the link the caret is in. */
   const openLinkCommand = (button: HTMLElement) => {
-    const field = textarea.current;
-    if (!field) return;
+    const { surface } = place;
+    if (!surface) return;
     if (command) {
       setCommand(null);
       return;
     }
-    let { selectionStart: start, selectionEnd: end } = field;
-    const found = existingLink(draft, start);
+    const source = surface.source();
+    let { start, end } = surface.selection();
+    const found = existingLink(source, start);
     let target: Pick<LinkCommand, "start" | "end" | "embed" | "label" | "query">;
-    if (found && sourceOffset(draft, end) <= found.range.end) {
-      const offset = (at: number) => textareaValue(draft.slice(0, at)).length;
+    if (found && sourceOffset(source, end) <= found.range.end) {
+      const offset = (at: number) => textareaValue(source.slice(0, at)).length;
       target = { start: offset(found.range.start), end: offset(found.range.end), embed: found.embed, label: found.label, query: found.query };
     } else {
-      const selected = field.value.slice(start, end);
+      const selected = textareaValue(source).slice(start, end);
       const core = selected.trim();
       if (NOT_A_LABEL.test(core)) {
         updateStatus({ error: "A link label cannot hold [, ], | or a line break, so the selection was left as it is." });
@@ -770,16 +686,16 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       }
       target = { start, end, embed: false, label: core || undefined, query: "" };
     }
-    if (!linkAllowed(draft, sourceOffset(draft, target.start))) {
+    if (!linkAllowed(source, sourceOffset(source, target.start))) {
       updateStatus({ error: "A link cannot go inside code, a comment or an action." });
       return;
     }
     updateStatus({ error: null });
     setInsertion(null);
     setCompletion(null);
-    const caret = caretAnchor(field, target.start);
+    const caret = surface.anchorAt(target.start);
     setCommand({
-      source: draft,
+      source,
       sessionId: session.id,
       ...target,
       // A press on the button is not outside the list, so its click closes the list instead of opening it again.
@@ -788,70 +704,74 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
   const commandAnchor = command?.anchor ?? null;
 
-  const changeText = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    const field = event.currentTarget;
-    const next = applyTextareaEdit(draft, field.value, eol);
-    latestDraftRef.current = next;
-    setDraft(next);
-    const input = event.nativeEvent as InputEvent;
-    const caret = field.selectionStart;
-    if (input.inputType === "insertText" && !input.isComposing && input.data === "%" && caret === field.selectionEnd
-      && field.value.slice(0, caret - 1) + field.value.slice(caret) === displayedText) {
-      const range = actionTrigger(next, caret);
-      if (range) {
-        updateStatus({ error: null });
-        setInsertion({ source: next, ...range, asLink: false, anchor: caretAnchor(field, caret), inline: true });
-        return;
-      }
+  /** The session has every edit at once, so whatever closes the note or the page knows the text. */
+  const keepEdit = (source: string) => {
+    latestDraftRef.current = source;
+    sentDrafts.current.push(source);
+    setDraft(source);
+  };
+
+  /** Takes an edit into the draft, and opens or follows a list or the picker where it was typed. */
+  const takeEdit = ({ source, caret, typing, typed }: Omit<SurfaceEdit, "composing">) => {
+    keepEdit(source);
+    if (overSelection.current?.source === null) overSelection.current.source = source;
+    const range = typed === "%" ? actionTrigger(source, caret) : null;
+    if (range && place.surface) {
+      updateStatus({ error: null });
+      setInsertion({ source, ...range, asLink: false, anchor: place.surface.anchorAt(caret), inline: true });
+      return;
     }
-    // Nothing opens or filters during a composition; its end is looked at once.
-    if (input.isComposing) return;
-    // Only typing and deleting open the list; a paste or a drop closes it.
-    if (!/^(?:insert(?!From)|delete)/.test(input.inputType ?? "")) {
+    // Only typing and deleting open the list; a paste, a drop or an undo closes it.
+    if (!typing) {
       setCompletion(null);
       return;
     }
-    if (input.data === "[" && field.value.slice(caret - 2, caret) === "[[") {
-      dismissed.current = false;
-      const replaced = overSelection.current;
-      overSelection.current = null;
-      if (replaced && caret === replaced.at + 2 && linkContext(next, caret)) {
-        restoreSelection(field, replaced.at, replaced.text);
-        return;
-      }
-    }
-    followTyping(field, next);
+    if (typed === "[" && textareaValue(source).slice(caret - 2, caret) === "[[") dismissed.current = false;
+    followTyping(source, caret, typedOver.current);
+  };
+
+  /** The composition is over: the list looks at its text, and a save that waited for it runs. */
+  const endComposition = () => {
+    const { surface } = place;
+    setComposing(false);
+    if (!surface) return;
+    followTyping(surface.source(), surface.selection().end);
+    const waiting = waitingSave.current;
+    waitingSave.current = null;
+    if (waiting) void save(waiting.close);
   };
 
   const insertLink = (source: string, start: number, end: number, link: string) => {
-    const next = source.slice(0, start) + link + source.slice(end);
-    latestDraftRef.current = next;
-    setDraft(next);
-    pendingCaret.current = textareaValue(source.slice(0, start) + link).length;
+    const before = source.slice(0, start) + link;
+    place.surface?.editSource(before + source.slice(end), textareaValue(before).length);
   };
 
   const insertPendingImage = () => {
     const entry = pasteEntries.get(session.id);
     const pending = entry?.snapshot.state;
     // Saving or reloading would not see the link; it stays offered until that finishes.
-    if (!entry || pending?.kind !== "pending" || isBusy()) return;
+    if (!entry || pending?.kind !== "pending" || isBusy() || place.surface?.isComposing()) return;
     publishPasteSnapshot(entry, null);
-    const field = textarea.current;
-    if (!mountedRef.current || !field || !latestActiveRef.current) return;
-    const source = latestDraftRef.current;
+    const { surface } = place;
+    if (!mountedRef.current || !surface || !latestActiveRef.current) return;
+    const source = surface.source();
+    const selection = surface.selection();
     insertLink(
       source,
-      sourceOffset(source, field.selectionStart),
-      sourceOffset(source, field.selectionEnd),
+      sourceOffset(source, selection.start),
+      sourceOffset(source, selection.end),
       pending.link,
     );
+    // The pressed button is gone; typing goes on after the picture.
+    surface.focus();
   };
 
-  const pasteImage = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = pastedImage(event.clipboardData);
-    if (!pasted) return;
-    event.preventDefault();
-    if (handledPasteEvents.current.has(event.nativeEvent)) return;
+  /** Uploads a pasted picture and links it at the caret; false for a paste without one. */
+  const pasteImage = (event: ClipboardEvent): boolean => {
+    const { surface } = place;
+    const pasted = event.clipboardData && pastedImage(event.clipboardData);
+    if (!pasted || !surface) return false;
+    if (handledPasteEvents.current.has(event)) return true;
     const entry = pasteEntry(session.id);
     if (entry.inFlight) {
       publishPasteSnapshot(
@@ -859,7 +779,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         entry.snapshot.state,
         "An image paste is already uploading. Wait for it to finish before pasting another image.",
       );
-      return;
+      return true;
     }
     if (entry.snapshot.state?.kind === "pending") {
       publishPasteSnapshot(
@@ -867,21 +787,19 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         entry.snapshot.state,
         "An uploaded image is waiting to be inserted. Choose Insert at cursor or Dismiss before pasting another image.",
       );
-      return;
+      return true;
     }
-    handledPasteEvents.current.add(event.nativeEvent);
+    handledPasteEvents.current.add(event);
     if (pasted.file.size > MAX_PASTED_IMAGE_BYTES) {
       publishPasteSnapshot(entry, {
         kind: "error",
         message: "The pasted image is larger than 8 MiB. Your draft was not changed.",
       });
-      return;
+      return true;
     }
-    const field = event.currentTarget;
     const editSessionId = session.id;
-    const capturedDraft = draft;
-    const selectionStart = field.selectionStart;
-    const selectionEnd = field.selectionEnd;
+    const capturedDraft = surface.source();
+    const { start: selectionStart, end: selectionEnd } = surface.selection();
     const start = sourceOffset(capturedDraft, selectionStart);
     const end = sourceOffset(capturedDraft, selectionEnd);
     const draftRevision = draftRevisionRef.current;
@@ -911,18 +829,19 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           return;
         }
         if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
-        const currentField = textarea.current;
+        const selection = surface.selection();
         // While saving or reloading the text is read-only: the link waits for Insert at cursor.
         if (
           !isBusy()
+          && !surface.isComposing()
           && latestDraftRef.current === capturedDraft
           && draftRevisionRef.current === draftRevision
           && selectionRevisionRef.current === selectionRevision
           && activeRevisionRef.current === activeRevision
           && latestActiveRef.current
-          && currentField === field
-          && currentField.selectionStart === selectionStart
-          && currentField.selectionEnd === selectionEnd
+          && place.surface === surface
+          && selection.start === selectionStart
+          && selection.end === selectionEnd
         ) {
           insertLink(capturedDraft, start, end, link);
           publishPasteSnapshot(entry, null);
@@ -945,35 +864,37 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         }
       }
     })();
+    return true;
   };
 
-  /** The keys the open list takes from the text area; everything else stays the text area's. */
-  const handleListKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!context || composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
+  /** The keys the open list takes from the text; everything else stays the editor's. */
+  const takeListKey = (event: globalThis.KeyboardEvent): boolean => {
+    if (!context || composing || event.isComposing || event.keyCode === 229) return false;
     const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
     const plain = !ctrlKey && !metaKey && !altKey;
     const { active } = links;
     if (plain && !shiftKey && (key === "ArrowDown" || key === "ArrowUp")) {
-      if (!active) return;
-      event.preventDefault();
+      if (!active) return false;
       links.move(key === "ArrowDown" ? 1 : -1);
+      return true;
     } else if (plain && !shiftKey && (key === "Enter" || key === "Tab")) {
-      if (!active) return;
-      event.preventDefault();
+      if (!active) return false;
       pickRow(active);
+      return true;
     } else if (key === "#" || key === "|") {
       const name = links.completesTo();
-      if (name === null || !active) return;
+      if (name === null || !active) return false;
       // The highlighted note is taken first: `#` then lists its headings, `|` starts its label.
-      event.preventDefault();
       if (key === "|" && context.label !== undefined) {
         pickRow(active);
-        return;
+        return true;
       }
       const from = context.start + (context.embed ? 3 : 2);
       const pipe = key === "|" && isTableRow(latestDraftRef.current, sourceOffset(latestDraftRef.current, from)) ? "\\|" : key;
       replaceText(from, completion!.caret, name + pipe);
+      return true;
     }
+    return false;
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -983,14 +904,123 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   };
 
   const disabled = busy !== null;
-  const displayedText = textareaValue(draft);
+  const displayedText = useMemo(() => textareaValue(draft), [draft]);
+  const isLong = displayedText.length > COUNT_AT_ONCE;
+  const settledText = useDebouncedValue(isLong ? displayedText : "", 300);
+  const countedText = isLong ? settledText : displayedText;
   const recoveryFailure = session.checkpoint.stored === session.revision ? null : session.checkpoint.failure;
 
   const stats = useMemo(() => {
-    const lines = displayedText ? displayedText.split("\n").length : 0;
-    const words = displayedText.trim() ? displayedText.trim().split(/\s+/).length : 0;
+    const lines = countedText ? countedText.split("\n").length : 0;
+    const words = countedText.trim() ? countedText.trim().split(/\s+/).length : 0;
     return { lines, words };
-  }, [displayedText]);
+  }, [countedText]);
+
+  const { vault } = links;
+  const imageFor = useCallback<ImageLookup>((embed, target) => {
+    if (!vault) return undefined;
+    if (!embed) return resolveVaultImage(target, vault.assetPaths, path) ?? (isImageTarget(target) ? null : undefined);
+    const { kind, resolution } = resolveWikiTarget(true, { target, hasHash: false }, vault, path);
+    if (kind !== "image") return undefined;
+    if (resolution?.status === "resolved") return resolution.path;
+    // The reader shows the first of several too.
+    return resolution?.status === "ambiguous" ? resolution.candidates[0]! : null;
+  }, [path, vault]);
+  const activeOption = context && links.active ? linkOptionId(listId, links.active) : null;
+  const attributes = useMemo((): Record<string, string> => ({
+    ...(disabled && { "aria-readonly": "true" }),
+    ...(context && { "aria-autocomplete": "list", "aria-controls": listId }),
+    ...(activeOption && { "aria-activedescendant": activeOption }),
+  }), [activeOption, context, disabled, listId]);
+  const settings = (): SurfaceSettings =>
+    ({ readOnly: disabled || inFlight.current, lineEnding: eol, sourceMode, imageFor, attributes });
+  const configureEditor = () => place.surface?.configure(settings());
+
+  const events: SurfaceEvents = {
+    // No list or picker opens while text is composed.
+    edited: edit => { if (edit.composing) keepEdit(edit.source); else takeEdit(edit); },
+    selected: () => {
+      const selection = place.surface?.selection();
+      if (!selection) return;
+      const previous = lastSelectionRef.current;
+      if (previous && (previous[0] !== selection.start || previous[1] !== selection.end)) selectionRevisionRef.current += 1;
+      lastSelectionRef.current = [selection.start, selection.end];
+      setHasSelection(selection.start !== selection.end);
+      followCaret(selection);
+    },
+    keyPressed: takeListKey,
+    pasted: pasteImage,
+    typing: keepSelection,
+    composing: active => {
+      if (active) setComposing(true);
+      else endComposition();
+    },
+    scrolled: () => { if (isActive) place.surface?.rememberScroll(); },
+    editCue,
+    slot: slots.set,
+  };
+
+  useLayoutEffect(() => { place.events.current = events; });
+
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  useEffect(() => {
+    if (editor) return;
+    let waiting = true;
+    loadSurface().then(
+      loaded => { if (waiting) setEditor(loaded); },
+      (failure: unknown) => { if (waiting) setEditorFailure(messageOf(failure, "Failed to load it")); },
+    );
+    return () => { waiting = false; };
+  }, [editor, loadAttempt]);
+
+  const shown = useRef({ place, settings });
+  useLayoutEffect(() => {
+    // Another edit of the same note, such as a restored draft, takes over this view.
+    if (shown.current.place !== place) latestDraftRef.current = draft;
+    shown.current = { place, settings };
+  });
+  useLayoutEffect(() => {
+    if (!editor || !frame.current) return;
+    const { events: handlers } = place;
+    const surface: NoteSurface = editor.createNoteSurface(frame.current, place, latestDraftRef.current, shown.current.settings());
+    textBox.current = surface.element;
+    sentDrafts.current = [];
+    lastSelectionRef.current = [surface.selection().start, surface.selection().end];
+    setHasSelection(lastSelectionRef.current[0] !== lastSelectionRef.current[1]);
+    return () => {
+      surface.destroy();
+      // Its text is in the session; a composition or a save that waited for it ends with this view.
+      setComposing(false);
+      waitingSave.current = null;
+      handlers.current = null;
+      textBox.current = null;
+    };
+  }, [editor, place]);
+
+  useLayoutEffect(() => {
+    if (editor && isActive) place.surface?.restoreScroll();
+  }, [editor, isActive, place]);
+
+  useLayoutEffect(configureEditor);
+
+  // The draft goes into the editor only when something else than the editor changed it.
+  useLayoutEffect(() => {
+    const { surface } = place;
+    const sent = sentDrafts.current;
+    if (!surface) {
+      latestDraftRef.current = draft;
+      return;
+    }
+    if (draft === surface.source()) {
+      sentDrafts.current = [];
+      return;
+    }
+    // An older text of its own: a newer one is on its way here. A composition is never disturbed.
+    if (surface.isComposing() || sent.lastIndexOf(draft) >= 0) return;
+    sentDrafts.current = [];
+    latestDraftRef.current = draft;
+    surface.adopt(draft);
+  }, [composing, draft, editor, place]);
 
   const statusText = busy === "saving"
     ? "Saving…"
@@ -1057,9 +1087,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           variant="ghost"
           icon={<FiZap aria-hidden="true" />}
           title="Insert action"
-          disabled={disabled}
+          disabled={disabled || !editor}
           aria-haspopup="dialog"
-          aria-expanded={insertion?.inline === false && insertion.asLink === false}
+          aria-expanded={insertion?.inline === false && insertion.asLink === false && !insertion.editing}
           onClick={event => openPicker(false, event.currentTarget)}
         >
           {label("Insert action")}
@@ -1069,7 +1099,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           variant="ghost"
           icon={<FiFileText aria-hidden="true" />}
           title="Link to note"
-          disabled={disabled}
+          disabled={disabled || !editor}
           aria-haspopup="dialog"
           aria-expanded={command !== null}
           onClick={event => openLinkCommand(event.currentTarget)}
@@ -1081,12 +1111,22 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           variant="ghost"
           icon={<FiLink aria-hidden="true" />}
           title="Make action link"
-          disabled={disabled || selectionIn !== displayedText}
+          disabled={disabled || !hasSelection}
           aria-haspopup="dialog"
           aria-expanded={insertion?.inline === false && insertion.asLink === true}
           onClick={event => openPicker(true, event.currentTarget)}
         >
           {label("Make action link")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiCode aria-hidden="true" />}
+          title="Source mode: show the text without pictures and cue chips"
+          aria-pressed={sourceMode}
+          onClick={() => setSourceMode(!sourceMode)}
+        >
+          {label("Source")}
         </Button>
       </div>
       <span className={styles.commandDivider} aria-hidden="true" />
@@ -1134,28 +1174,15 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         {commandsSlot ? createPortal(commands, commandsSlot) : commands}
 
         <div className={styles.canvas}>
-          <textarea
-            ref={textarea}
-            className={`${styles.text} ${styles.main}`}
-            aria-label="Note text"
-            spellCheck={false}
-            readOnly={disabled}
-            value={displayedText}
-            onChange={changeText}
-            onKeyDown={handleListKey}
-            onPaste={pasteImage}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={event => {
-              setComposing(false);
-              followTyping(event.currentTarget, latestDraftRef.current);
-            }}
-            aria-autocomplete={context ? "list" : undefined}
-            aria-controls={context ? listId : undefined}
-            aria-activedescendant={context && links.active ? linkOptionId(listId, links.active) : undefined}
-            onScroll={event => {
-              if (isActive) position.rememberScroll(event.currentTarget);
-            }}
-          />
+          <div
+            ref={frame}
+            className={styles.surface}
+            // The suggestions belong to the text: they close when Find or a chip's button takes the focus.
+            onFocus={event => { if (event.target !== textBox.current) setCompletion(null); }}
+          >
+            {!editor && !editorFailure && <p className={styles.loading} role="status">Loading the editor…</p>}
+          </div>
+          <SurfaceSlots slots={slots} />
 
           {/* Notices float over the bottom of the text, so the text never moves when one comes or goes. */}
           <div className={styles.notices}>
@@ -1165,6 +1192,32 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
                   <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
                   <p>{loadError}</p>
                 </div>
+              </div>
+            )}
+
+            {!editor && editorFailure && (
+              <div role="alert" className={styles.problemCard}>
+                <div className={styles.problemHeader}>
+                  <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
+                  <p>The editor could not be loaded: {editorFailure}. Your text is kept.</p>
+                </div>
+                <div className={styles.problemActions}>
+                  <Button
+                    size="sm"
+                    icon={<FiRefreshCw aria-hidden="true" />}
+                    onClick={() => {
+                      setEditorFailure(null);
+                      setLoadAttempt(attempt => attempt + 1);
+                    }}
+                  >
+                    Try again
+                  </Button>
+                  <Button size="sm" icon={<FiCopy aria-hidden="true" />} onClick={() => void copyDraft()}>
+                    Copy my text
+                  </Button>
+                  {copy === "copied" && <span className={styles.copiedNote}>Copied.</span>}
+                </div>
+                {copyFallback}
               </div>
             )}
 
@@ -1329,7 +1382,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           name={creating.name}
           embed={creating.embed}
           fromPath={path}
-          returnFocusRef={textarea}
+          returnFocusRef={textBox}
           onCreated={notePath => createdFromLink(creating, notePath)}
           onOpenExisting={notePath => {
             setCreating(null);
@@ -1340,12 +1393,13 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       )}
       <ActionDialog
         isOpen={insertion !== null}
-        mode={insertion?.asLink ? "link" : "add"}
+        mode={insertion?.editing ? "edit" : insertion?.asLink ? "link" : "add"}
+        initial={insertion?.editing && editedAction(insertion.source, insertion.editing)}
         linkText={insertion?.asLink ? insertion.source.slice(insertion.start, insertion.end).trim() : undefined}
-        labelOptional={insertion?.asLink}
+        labelOptional={insertion?.asLink || insertion?.editing?.form === "link"}
         anchor={insertion?.anchor ?? null}
         inline={insertion?.inline}
-        returnFocusRef={textarea}
+        returnFocusRef={textBox}
         onSave={insert}
         onClose={() => setInsertion(null)}
       />

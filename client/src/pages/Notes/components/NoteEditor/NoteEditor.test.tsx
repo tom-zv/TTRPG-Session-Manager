@@ -1,21 +1,23 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { useEffect, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { composeNoteText, editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NotesApi } from "../../api/notesApi.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { DraftRecoveryContext, type DraftRecoveryEditorControl } from "../../hooks/useDraftRecovery.js";
-import { startNoteEdit, type NoteEditSession } from "../../services/noteTabSession.js";
+import { startNoteEdit, startRestoredNoteEdit, type NoteEditSession } from "../../services/noteTabSession.js";
 import { Notes } from "../Notes.js";
 import { NoteView } from "../NoteView.js";
 import { NoteEditor } from "./NoteEditor.js";
+import * as surfaceLoader from "./surface/loadSurface.js";
 
 const path = "Session.md";
 const other = "Other.md";
@@ -68,7 +70,7 @@ async function openEditor(user: UserEvent, notePath = path) {
   const edit = await screen.findByRole("button", { name: "Edit" });
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
-  return { ...view, text: screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" }) };
+  return { ...view, text: screen.getByRole("textbox", { name: "Note text" }) };
 }
 
 function RemountingEditor({ note, mountKey }: { note: NoteDTO; mountKey: number }) {
@@ -86,19 +88,14 @@ function RemountingEditor({ note, mountKey }: { note: NoteDTO; mountKey: number 
 
 const button = (name: string) => screen.getByRole("button", { name });
 
-/** Replaces the selected range of the text area, as typing over a selection does. */
-async function typeOver(user: UserEvent, field: HTMLTextAreaElement, start: number, end: number, typed: string) {
-  await user.type(field, typed, { initialSelectionStart: start, initialSelectionEnd: end });
-}
-
-test("Edit shows the note's exact text in a text area, and Save sends it back with the hash that was loaded.", async () => {
+test("Edit shows the note's exact text, and Save sends it back with the hash that was loaded.", async () => {
   const user = userEvent.setup();
   // A BOM, a typed action link that the rendered view disarms, spaces at the ends of lines.
   const content = "\uFEFF---\ntag: x\n---\n  [typed](ttrpg-action:0)  \n\n%%ttrpg Bell :: sfx:41%%\n";
   const state = vault(content);
   const { text } = await openEditor(user);
 
-    expect(text).toHaveValue(content.slice(1).replace(/\r\n?/g, "\n"));
+    expect(noteText(text)).toBe(content.slice(1).replace(/\r\n?/g, "\n"));
   await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
@@ -112,11 +109,11 @@ test("Typing marks the note as changed; Discard restores the loaded text.", asyn
   const { text } = await openEditor(user);
   expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
 
-  await user.type(text, " More.");
+  await typeNoteText(user, text, " More.");
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   await user.click(button("Discard"));
 
-  expect(text).toHaveValue("Loaded text.");
+  expect(noteText(text)).toBe("Loaded text.");
   expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
 });
 
@@ -125,15 +122,15 @@ test("After a successful save the new text is the loaded text and further Save s
   const state = vault("One.");
   const { text } = await openEditor(user);
 
-  await user.type(text, " Two.");
+  await typeNoteText(user, text, " Two.");
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
   await waitFor(() => expect(button("Save and view")).toBeEnabled());
   expect(button("Discard")).toBeDisabled();
 
-  await user.type(text, " Three.");
+  await typeNoteText(user, text, " Three.");
   await user.click(button("Discard"));
-  expect(text).toHaveValue("One. Two.");
+  expect(noteText(text)).toBe("One. Two.");
 
   await user.click(button("Save and view"));
   await waitFor(() => expect(state.saves).toHaveLength(2));
@@ -147,7 +144,7 @@ test("When the file changed on disk, Save is refused with a visible message and 
   const user = userEvent.setup();
   const state = vault("Loaded.");
   const { text, queryClient } = await openEditor(user);
-  await user.type(text, " Mine.");
+  await typeNoteText(user, text, " Mine.");
 
   // Another writer saves, and the app reads the new file while the draft is open.
   state.file = { path, content: "Written in Obsidian.", hash: "hash-obsidian" };
@@ -161,7 +158,7 @@ test("When the file changed on disk, Save is refused with a visible message and 
 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("This note changed on disk.");
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes("Loaded. Mine.") }]);
   expect(state.file.content).toBe("Written in Obsidian.");
 
@@ -182,13 +179,13 @@ test("When the file changed on disk, Save is refused with a visible message and 
   expect(question).toHaveTextContent("Reload this note? Your unsaved changes will be lost.");
   await waitFor(() => expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus());
   await user.click(within(question).getByRole("button", { name: "Cancel" }));
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   await waitFor(() => expect(within(alert).getByRole("button", { name: "Reload" })).toHaveFocus());
 
   state.file = { path, content: "Written twice in Obsidian.", hash: "hash-again" };
   await user.click(within(alert).getByRole("button", { name: "Reload" }));
   await user.click(within(await screen.findByRole("dialog", { name: "Reload note?" })).getByRole("button", { name: "Reload" }));
-  await waitFor(() => expect(text).toHaveValue("Written twice in Obsidian."));
+  await waitFor(() => expect(noteText(text)).toBe("Written twice in Obsidian."));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(state.saves).toHaveLength(1);
 });
@@ -217,12 +214,12 @@ test("Selecting another note with unsaved changes asks first, and declining keep
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
   const text = screen.getByRole("textbox", { name: "Note text" });
-  await user.type(text, " Mine.");
+  await typeNoteText(user, text, " Mine.");
 
   await user.click(button("Other"));
 
   await answerLeave(user, "Cancel");
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   expect(button("Session")).toHaveAttribute("aria-current", "true");
   expect(currentUrl()).toBe(noteUrl(path));
 
@@ -254,14 +251,14 @@ test("Navigating the address to another note with unsaved changes asks first, an
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
   const text = screen.getByRole("textbox", { name: "Note text" });
-  await user.type(text, " Mine.");
+  await typeNoteText(user, text, " Mine.");
 
   await go(noteUrl(other));
 
   // The address is held on the other note until the GM answers.
   expect(currentUrl()).toBe(noteUrl(other));
   await answerLeave(user, "Cancel");
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   await waitFor(() => expect(currentUrl()).toBe(noteUrl(path)));
 
   await go(noteUrl(other));
@@ -303,7 +300,7 @@ test("Back to another tab closes the editor dialog and keeps the draft and its o
   const edit = await screen.findByRole("button", { name: "Edit" });
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
-  await user.type(screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+  await typeNoteText(user, screen.getByRole("textbox", { name: "Note text" }), " My draft.");
 
   await user.keyboard("{Control>}");
   await user.click(button("Other"));
@@ -320,7 +317,7 @@ test("Back to another tab closes the editor dialog and keeps the draft and its o
   queryClient.setQueryData(NOTE_KEYS.note(path), state.file);
   await go(1);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Loaded. My draft.");
+  expect(noteText(screen.getByRole("textbox", { name: "Note text" }))).toBe("Loaded. My draft.");
   await user.click(button("Save and view"));
   expect(await screen.findByRole("alert")).toHaveTextContent("This note changed on disk.");
   expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes("Loaded. My draft.") }]);
@@ -331,12 +328,6 @@ async function browseType(user: UserEvent, type: string) {
   const dialog = within(screen.getByRole("dialog"));
   await user.click(dialog.getByRole("option", { name: type }));
   return dialog;
-}
-
-function select(field: HTMLTextAreaElement, start: number, end = start) {
-  field.focus();
-  field.setSelectionRange(start, end);
-  fireEvent.select(field);
 }
 
 test("Insert action puts the playlist picked by name in a block marker at a line start and an inline marker mid-line.", async () => {
@@ -358,9 +349,9 @@ test("Insert action puts the playlist picked by name in a block marker at a line
     await user.click(dialog.getByRole("button", { name: "Save" }));
   };
 
-  select(text, text.value.indexOf("The room"));
+  selectNoteText(text, noteText(text).indexOf("The room"));
   await insert("Enter");
-  select(text, text.value.indexOf(" is dark"));
+  selectNoteText(text, noteText(text).indexOf(" is dark"));
   await insert("Look");
   await user.click(button("Save and view"));
 
@@ -376,11 +367,11 @@ test("Make action link wraps the selected words with the sound picked by name an
   catalogs();
   const { text } = await openEditor(user);
   expect(button("Make action link")).toBeDisabled();
-  select(text, 3);
+  selectNoteText(text, 3);
   expect(button("Make action link")).toBeDisabled();
 
-  const start = text.value.indexOf("old door");
-  select(text, start, start + "old door".length);
+  const start = noteText(text).indexOf("old door");
+  selectNoteText(text, start, start + "old door".length);
   await user.click(button("Make action link"));
   await dialogReady();
   const dialog = await browseType(user, "Sound effect");
@@ -403,8 +394,8 @@ test("Typing %% and a filename in prose opens the picker and inserts only the ma
   const state = vault(content);
   catalogs();
   const { text } = await openEditor(user);
-  const start = text.value.indexOf(" swing");
-  select(text, start);
+  const start = noteText(text).indexOf(" swing");
+  selectNoteText(text, start);
   await user.keyboard("%%Door Creak");
 
   const field = screen.getByRole("combobox", { name: "Search action targets" });
@@ -414,7 +405,7 @@ test("Typing %% and a filename in prose opens the picker and inserts only the ma
 
   const marker = "%%ttrpg Door Creak :: sfx:41%%";
   await waitFor(() => expect(text).toHaveFocus());
-  expect([text.selectionStart, text.selectionEnd]).toEqual([start + marker.length, start + marker.length]);
+  expect(noteSelection(text)).toEqual([start + marker.length, start + marker.length]);
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(sent(state)[0].body).toEqual(bytes(content.replace(" swing", marker + " swing")));
@@ -425,14 +416,14 @@ test("Escape returns to the literal %% so an Obsidian comment can be finished in
   const state = vault("Before after.");
   catalogs();
   const { text } = await openEditor(user);
-  const start = text.value.indexOf(" after");
-  select(text, start);
+  const start = noteText(text).indexOf(" after");
+  selectNoteText(text, start);
   await user.keyboard("%%");
   await dialogReady();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(text).toHaveFocus());
-  expect(text).toHaveValue("Before%% after.");
-  expect([text.selectionStart, text.selectionEnd]).toEqual([start + 2, start + 2]);
+  expect(noteText(text)).toBe("Before%% after.");
+  expect(noteSelection(text)).toEqual([start + 2, start + 2]);
   await user.keyboard("comment%%");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   await user.click(button("Save and view"));
@@ -454,12 +445,12 @@ test("Typing %% in frontmatter, code, comments and existing actions stays litera
   const { text } = await openEditor(user);
 
   for (const word of ["metadata", "example", "fenced", "private", "Bell", "phrase"]) {
-    const before = text.value;
+    const before = noteText(text);
     const position = before.indexOf(word) + 1;
-    select(text, position);
+    selectNoteText(text, position);
     await user.keyboard("%%");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(text.value).toBe(before.slice(0, position) + "%%" + before.slice(position));
+    expect(noteText(text)).toBe(before.slice(0, position) + "%%" + before.slice(position));
     await user.keyboard("{Backspace}{Backspace}");
   }
 });
@@ -470,9 +461,9 @@ test("A note with Windows line endings is saved with them unchanged when only on
   const state = vault(content);
   const { text } = await openEditor(user);
 
-  const start = text.value.indexOf("dark");
-  await typeOver(user, text, start, start + "dark".length, "warm");
-  await user.type(text, "{Enter}Rain falls.");
+  const start = noteText(text).indexOf("dark");
+  await typeNoteText(user, text, "warm", start, start + "dark".length);
+  await typeNoteText(user, text, "{Enter}Rain falls.");
   await user.keyboard("{Control>}s{/Control}");
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
@@ -480,8 +471,8 @@ test("A note with Windows line endings is saved with them unchanged when only on
   expect(sent(state)[0].body).toEqual(bytes(afterFirstSave));
 
   // Clearing every line break mid-edit and restoring lines still saves Windows line endings.
-  await typeOver(user, text, 0, text.value.length, "x");
-  await typeOver(user, text, 0, text.value.length, "Line one{Enter}Line two");
+  await typeNoteText(user, text, "x", 0, noteText(text).length);
+  await typeNoteText(user, text, "Line one{Enter}Line two", 0, noteText(text).length);
   await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(2));
@@ -493,12 +484,12 @@ test("A failed save (server error) shows the server's message and keeps the draf
   const state = vault("Loaded.");
   state.refuse = () => apiError(422, "Note is not UTF-8 text");
   const { text } = await openEditor(user);
-  await user.type(text, " Mine.");
+  await typeNoteText(user, text, " Mine.");
 
   await user.click(button("Save and view"));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Note is not UTF-8 text");
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   expect(state.saves).toHaveLength(1);
 });
@@ -518,7 +509,7 @@ function clipboardEvent(file: File) {
   return event;
 }
 
-function paste(field: HTMLTextAreaElement, file: File) {
+function paste(field: HTMLElement, file: File) {
   const event = clipboardEvent(file);
   fireEvent(field, event);
   return event;
@@ -556,6 +547,8 @@ test.each([
       });
       return json({ path: uploadedPath }, 201);
     }));
+    // The link stands on a line of its own, so the editor shows the picture under it.
+    server.use(http.get("/api/notes/asset", () => new Response("raw bytes", { headers: { "Content-Type": contentType } })));
     const { text, queryClient } = await openEditor(user, notePath);
     const tree: NoteTreeDTO = {
       configured: true,
@@ -568,18 +561,18 @@ test.each([
     const realFetch = globalThis.fetch;
     let uploadInit: RequestInit | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      uploadInit = init;
+      if (init?.method === "POST") uploadInit = init;
       return realFetch(input, init);
     });
-    const start = text.value.indexOf("Replace");
-    select(text, start, start + "Replace me".length);
+    const start = noteText(text).indexOf("Replace");
+    selectNoteText(text, start, start + "Replace me".length);
 
     paste(text, upload);
 
     const link = contentType === "image/png" ? insertedLink : insertedLink.replace(".png", ".jpg");
-    await waitFor(() => expect(text.value).toContain(link));
+    await waitFor(() => expect(noteText(text)).toContain(link));
     const expectedText = content.replace("Replace me", link);
-    expect(text).toHaveValue(expectedText.slice(1).replace(/\r\n?/g, "\n"));
+    expect(noteText(text)).toBe(expectedText.slice(1).replace(/\r\n?/g, "\n"));
     expect(queryClient.getQueryData<NoteTreeDTO>(NOTE_KEYS.tree())?.assets).toEqual(
       ["Alpha.png", uploadedPath, "Prep/z.png"].sort((a, b) =>
         a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b)),
@@ -610,22 +603,22 @@ test("A delayed paste never overwrites typing; Insert at cursor inserts the imag
     return json({ path: "pasted image (1).png" }, 201);
   }));
   const { text } = await openEditor(user);
-  select(text, 7, 12);
+  selectNoteText(text, 7, 12);
   paste(text, image());
   expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
 
-  await typeOver(user, text, 7, 12, " typed");
-  expect(text).toHaveValue("Before  typed.");
+  await typeNoteText(user, text, " typed", 7, 12);
+  expect(noteText(text)).toBe("Before  typed.");
   await act(async () => response.resolve());
 
   const offer = await screen.findByText(/draft or cursor changed/);
   expect(offer).toBeVisible();
-  expect(text).toHaveValue("Before  typed.");
+  expect(noteText(text)).toBe("Before  typed.");
   const insert = button("Insert at cursor");
   fireEvent.click(insert);
   fireEvent.click(insert);
-  expect(text).toHaveValue("Before  typed" + insertedLink + ".");
-  expect(text.value.match(/!\[\]\(/g)).toHaveLength(1);
+  expect(noteText(text)).toBe("Before  typed" + insertedLink + ".");
+  expect(noteText(text).match(/!\[\]\(/g)).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
   await waitFor(() => expect(uploads).toBe(1));
 });
@@ -643,27 +636,27 @@ test("A pane move remount preserves upload state and offers one clean insertion 
     route: "/notes",
     user: testUser(),
   });
-  const firstEditor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-  select(firstEditor, 5);
+  const firstEditor = screen.getByRole("textbox", { name: "Note text" });
+  selectNoteText(firstEditor, 5);
   paste(firstEditor, image());
   expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
 
   view.rerender(<RemountingEditor note={note} mountKey={2} />);
-  const remountedEditor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  const remountedEditor = screen.getByRole("textbox", { name: "Note text" });
   expect(remountedEditor).not.toBe(firstEditor);
   expect(screen.getByText("Uploading pasted image…")).toBeVisible();
 
   await act(async () => response.resolve());
   const insert = await screen.findByRole("button", { name: "Insert at cursor" });
-  expect(remountedEditor).toHaveValue("Move this draft.");
+  expect(noteText(remountedEditor)).toBe("Move this draft.");
   paste(remountedEditor, image());
   expect(await screen.findByText(/An uploaded image is waiting to be inserted/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Insert at cursor" })).toBeVisible();
 
   fireEvent.click(insert);
   fireEvent.click(insert);
-  expect(remountedEditor).toHaveValue("Move " + insertedLink + "this draft.");
-  expect(remountedEditor.value.match(/!\[\]\(/g)).toHaveLength(1);
+  expect(noteText(remountedEditor)).toBe("Move " + insertedLink + "this draft.");
+  expect(noteText(remountedEditor).match(/!\[\]\(/g)).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
   expect(uploads).toBe(1);
 });
@@ -677,17 +670,17 @@ test("A delayed paste with a moved selection offers current-caret insertion inst
     return json({ path: "pasted image (1).png" }, 201);
   }));
   const { text } = await openEditor(user);
-  select(text, 6, 10);
+  selectNoteText(text, 6, 10);
   paste(text, image());
-  select(text, text.value.length);
-  select(text, 6, 10);
+  selectNoteText(text, noteText(text).length);
+  selectNoteText(text, 6, 10);
   await act(async () => response.resolve());
   await screen.findByRole("button", { name: "Insert at cursor" });
 
-  expect(text).toHaveValue("Alpha beta gamma.");
-  select(text, text.value.length);
+  expect(noteText(text)).toBe("Alpha beta gamma.");
+  selectNoteText(text, noteText(text).length);
   await user.click(button("Insert at cursor"));
-  expect(text).toHaveValue("Alpha beta gamma." + insertedLink);
+  expect(noteText(text)).toBe("Alpha beta gamma." + insertedLink);
 });
 
 test("A refreshed same-length draft with an unchanged caret offers insertion without reverting its text", async () => {
@@ -699,7 +692,7 @@ test("A refreshed same-length draft with an unchanged caret offers insertion wit
     return json({ path: "pasted image (1).png" }, 201);
   }));
   const { text, queryClient } = await openEditor(user);
-  select(text, 7, 12);
+  selectNoteText(text, 7, 12);
   paste(text, image());
   expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
 
@@ -710,14 +703,13 @@ test("A refreshed same-length draft with an unchanged caret offers insertion wit
       hash: "hash-newer",
     } satisfies NoteDTO);
   });
-  await waitFor(() => expect(text).toHaveValue("Newest after."));
-  // jsdom resets a controlled textarea's range on value changes; restore it without a selection event.
-  text.setSelectionRange(7, 12);
-  expect([text.selectionStart, text.selectionEnd]).toEqual([7, 12]);
+  await waitFor(() => expect(noteText(text)).toBe("Newest after."));
+  selectNoteText(text, 7, 12);
+  expect(noteSelection(text)).toEqual([7, 12]);
 
   await act(async () => response.resolve());
   expect(await screen.findByRole("button", { name: "Insert at cursor" })).toBeVisible();
-  expect(text).toHaveValue("Newest after.");
+  expect(noteText(text)).toBe("Newest after.");
 });
 
 test("A hidden editor offers manual insertion after a delayed paste rather than inserting in a switched pane", async () => {
@@ -735,29 +727,29 @@ test("A hidden editor offers manual insertion after a delayed paste rather than 
   await act(async () => response.resolve());
 
   await screen.findByRole("button", { name: "Insert at cursor" });
-  expect(view.text).toHaveValue("Pane text.");
+  expect(noteText(view.text)).toBe("Pane text.");
   await user.click(button("Insert at cursor"));
-  expect(view.text).toHaveValue(insertedLink + "Pane text.");
+  expect(noteText(view.text)).toBe(insertedLink + "Pane text.");
 });
 
 test("Back to note with unsaved changes asks in the app: Cancel and Escape keep the editor and its text, and Discard closes it.", async () => {
   const user = userEvent.setup();
   vault("Loaded.");
   const { text } = await openEditor(user);
-  await user.type(text, " Mine.");
+  await typeNoteText(user, text, " Mine.");
 
   await user.click(button("Back to note"));
   const question = await screen.findByRole("dialog", { name: "Discard changes?" });
   await waitFor(() => expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus());
   await user.click(within(question).getByRole("button", { name: "Cancel" }));
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
   await waitFor(() => expect(button("Back to note")).toHaveFocus());
 
   await user.click(button("Back to note"));
   await screen.findByRole("dialog", { name: "Discard changes?" });
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(text).toHaveValue("Loaded. Mine.");
+  expect(noteText(text)).toBe("Loaded. Mine.");
 
   await user.click(button("Back to note"));
   await user.click(within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByRole("button", { name: "Discard" }));
@@ -789,7 +781,7 @@ test("Closing an edit while an upload is delayed leaves the draft and uploaded a
   ).toContain("pasted image (1).png"));
 
   await user.click(button("Edit"));
-  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Close safely.");
+  expect(noteText(screen.getByRole("textbox", { name: "Note text" }))).toBe("Close safely.");
   expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
 });
 
@@ -823,7 +815,7 @@ test.each([400, 404, 413, 415, 500, 503])(
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(`Upload rejected ${status}`);
-    expect(text).toHaveValue(content.slice(1).replace(/\r\n?/g, "\n"));
+    expect(noteText(text)).toBe(content.slice(1).replace(/\r\n?/g, "\n"));
     await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   },
@@ -842,11 +834,11 @@ test("An image larger than 8 MiB is rejected before upload without changing the 
   paste(text, large);
 
   expect(await screen.findByRole("alert")).toHaveTextContent("larger than 8 MiB");
-  expect(text).toHaveValue("Keep every byte.");
+  expect(noteText(text)).toBe("Keep every byte.");
   expect(uploads).toBe(0);
 });
 
-test("Ordinary text paste is not intercepted and keeps native textarea insertion", async () => {
+test("Ordinary text paste goes into the text and uploads nothing.", async () => {
   const user = userEvent.setup();
   vault("Native ");
   let uploads = 0;
@@ -855,19 +847,9 @@ test("Ordinary text paste is not intercepted and keeps native textarea insertion
     return json({ path: "unexpected.png" }, 201);
   }));
   const { text } = await openEditor(user);
-  text.focus();
-  select(text, text.value.length);
-  const plain = new Event("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(plain, "clipboardData", {
-    value: {
-      files: [],
-      items: [{ kind: "string", type: "text/plain", getAsFile: () => null }],
-    },
-  });
-  expect(fireEvent(text, plain)).toBe(true);
-  expect(plain.defaultPrevented).toBe(false);
+  selectNoteText(text, noteText(text).length);
   await user.paste("text");
-  expect(text).toHaveValue("Native text");
+  expect(noteText(text)).toBe("Native text");
   expect(uploads).toBe(0);
 });
 
@@ -891,7 +873,7 @@ test("Duplicate events and rapid repeat triggers cause one upload and one insert
   await waitFor(() => expect(uploads).toBe(1));
   expect(await screen.findByText(/image paste is already uploading/i)).toBeVisible();
   await act(async () => response.resolve());
-  await waitFor(() => expect(text.value.match(/!\[\]\(/g)).toHaveLength(1));
+  await waitFor(() => expect(noteText(text).match(/!\[\]\(/g)).toHaveLength(1));
   expect(uploads).toBe(1);
 });
 
@@ -917,14 +899,14 @@ test("Each draft change is a new revision of one draft id through remounts; Save
     );
   }
   const view = renderWithProviders(<Harness mountKey={1} />, { route: "/notes", user: testUser() });
-  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  const field = () => screen.getByRole("textbox", { name: "Note text" });
   const draftId = latest!.draftId;
   expect(latest!.revision).toBe(0);
 
-  await user.type(field(), " Two.");
+  await typeNoteText(user, field(), " Two.");
   expect(latest!.revision).toBe(5);
   view.rerender(<Harness mountKey={2} />);
-  expect(field()).toHaveValue("One. Two.");
+  expect(noteText(field())).toBe("One. Two.");
   expect(latest).toMatchObject({ draftId, revision: 5 });
 
   await user.click(field());
@@ -934,11 +916,11 @@ test("Each draft change is a new revision of one draft id through remounts; Save
   // The saved text and hash are part of the draft, so taking them is a revision too.
   expect(latest).toMatchObject({ draftId, revision: 6 });
 
-  await user.type(field(), " Three.");
+  await typeNoteText(user, field(), " Three.");
   await user.click(button("Discard"));
   expect(control.discard).toHaveBeenCalledWith(draftId);
   // Discard shows the note it was given, which this harness never refreshes.
-  expect(field()).toHaveValue("One.");
+  expect(noteText(field())).toBe("One.");
   expect(latest!.draftId).toBe(draftId);
   expect(latest!.revision).toBeGreaterThan(6);
 });
@@ -956,10 +938,10 @@ test("Editing commands shown in the note's header still save in place with Ctrl+
   try {
     renderWithProviders(<HeaderEditor />, { route: "/notes", user: testUser() });
     const commands = within(header).getByRole("group", { name: "Editing commands" });
-    const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    const text = screen.getByRole("textbox", { name: "Note text" });
     expect(header).not.toContainElement(text);
 
-    await typeOver(user, text, 10, 10, " Revised.");
+    await typeNoteText(user, text, " Revised.", 10);
     within(commands).getByRole("button", { name: "Insert action" }).focus();
     await user.keyboard("{Control>}s{/Control}");
 
@@ -998,14 +980,9 @@ async function openLinkEditor(user: UserEvent, content: string) {
   const edit = await screen.findByRole("button", { name: "Edit" });
   await waitFor(() => expect(edit).toBeEnabled());
   await user.click(edit);
-  const text = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  const text = screen.getByRole("textbox", { name: "Note text" });
   return { ...view, state, text };
 }
-
-const caretAt = (field: HTMLTextAreaElement, offset: number) => act(() => {
-  field.focus();
-  field.setSelectionRange(offset, offset);
-});
 
 const options = () => screen.queryAllByRole("option").map(option => option.textContent);
 
@@ -1013,7 +990,7 @@ test("Typing [[ lists notes, arrows and Enter write the second Captain's shortes
   const user = userEvent.setup();
   const content = "\uFEFF# 🐉 Log\r\nSee 🐉 \r\nend\n";
   const { state, text } = await openLinkEditor(user, content);
-  await caretAt(text, "# 🐉 Log\nSee 🐉 ".length);
+  selectNoteText(text, "# 🐉 Log\nSee 🐉 ".length);
 
   await user.keyboard("[[[[capt");
   // "capt" names no note yet, so creating one is offered last.
@@ -1022,8 +999,8 @@ test("Typing [[ lists notes, arrows and Enter write the second Captain's shortes
   await user.keyboard("{ArrowDown}{Enter}");
 
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-  expect(text).toHaveValue("# 🐉 Log\nSee 🐉 [[Crew/Captain]]\nend\n");
-  expect(text.selectionStart).toBe("# 🐉 Log\nSee 🐉 [[Crew/Captain]]".length);
+  expect(noteText(text)).toBe("# 🐉 Log\nSee 🐉 [[Crew/Captain]]\nend\n");
+  expect(noteSelection(text)[0]).toBe("# 🐉 Log\nSee 🐉 [[Crew/Captain]]".length);
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(sent(state)[0].body).toEqual(bytes("\uFEFF# 🐉 Log\r\nSee 🐉 [[Crew/Captain]]\r\nend\n"));
@@ -1032,14 +1009,14 @@ test("Typing [[ lists notes, arrows and Enter write the second Captain's shortes
 test("Escape leaves every typed character and the list stays closed until the next [[.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "");
-  await caretAt(text, 0);
+  selectNoteText(text, 0);
 
   await user.keyboard("[[[[Har");
   expect(options()[0]).toBe("HarborVault root");
   await user.keyboard("{Escape}");
   await user.keyboard("bo");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-  expect(text).toHaveValue("[[Harbo");
+  expect(noteText(text)).toBe("[[Harbo");
 
   await user.keyboard(" [[[[");
   expect(screen.getByRole("listbox")).toBeInTheDocument();
@@ -1048,34 +1025,34 @@ test("Escape leaves every typed character and the list stays closed until the ne
 test("A # takes the highlighted note first, lists its headings and blocks, and writes the chosen one.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "");
-  await caretAt(text, 0);
+  selectNoteText(text, 0);
 
   await user.keyboard("[[[[harb#");
-  expect(text).toHaveValue("[[Harbor#");
+  expect(noteText(text)).toBe("[[Harbor#");
   await waitFor(() => expect(options()).toEqual(["Harbor", "Docks", "Market"]));
   await user.keyboard("mar{Tab}");
-  expect(text).toHaveValue("[[Harbor#Market]]");
+  expect(noteText(text)).toBe("[[Harbor#Market]]");
 
   await user.keyboard(" [[[[Harbor#^");
   await waitFor(() => expect(options()).toEqual(["^quayThe quay"]));
   await user.keyboard("{Enter}");
-  expect(text).toHaveValue("[[Harbor#Market]] [[Harbor#^quay]]");
+  expect(noteText(text)).toBe("[[Harbor#Market]] [[Harbor#^quay]]");
 });
 
 test("A # or | takes the note the GM moved to, also when the typed name already means another one.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "");
-  await caretAt(text, 0);
+  selectNoteText(text, 0);
 
   await user.keyboard("[[[[Captain{ArrowDown}#");
-  expect(text).toHaveValue("[[Crew/Captain#");
+  expect(noteText(text)).toBe("[[Crew/Captain#");
   await user.keyboard("{Escape} [[[[Captain{ArrowDown}|her");
-  expect(text).toHaveValue("[[Crew/Captain# [[Crew/Captain|her");
+  expect(noteText(text)).toBe("[[Crew/Captain# [[Crew/Captain|her");
   // Moved back, or never moved, the name means the Captain of the note's own folder.
   await user.keyboard(" [[[[Captain{ArrowDown}{ArrowUp}#");
-  expect(text.value.endsWith(" [[Captain#")).toBe(true);
+  expect(noteText(text).endsWith(" [[Captain#")).toBe(true);
   await user.keyboard("{Escape} [[[[Captain|");
-  expect(text.value.endsWith(" [[Captain|")).toBe(true);
+  expect(noteText(text).endsWith(" [[Captain|")).toBe(true);
 
   await user.click(button("Link to note"));
   const search = screen.getByRole("combobox");
@@ -1089,18 +1066,18 @@ test("A # or | takes the note the GM moved to, also when the typed name already 
 test("A # alone lists the draft's own headings, and an existing link keeps its label.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "## Old\n[[Harb|the port]]\n");
-  await user.type(text, "## New heading\n", { initialSelectionStart: 0, initialSelectionEnd: 0 });
+  await typeNoteText(user, text, "## New heading\n", 0);
 
-  await caretAt(text, "## New heading\n## Old\n[[Harb".length);
+  selectNoteText(text, "## New heading\n## Old\n[[Harb".length);
   await user.keyboard("o");
   await user.keyboard("{Enter}");
-  expect(text).toHaveValue("## New heading\n## Old\n[[Harbor|the port]]\n");
+  expect(noteText(text)).toBe("## New heading\n## Old\n[[Harbor|the port]]\n");
 
-  await caretAt(text, text.value.length);
+  selectNoteText(text, noteText(text).length);
   await user.keyboard("[[[[#new");
   expect(options()).toEqual(["New heading"]);
   await user.keyboard("{Enter}");
-  expect(text.value.endsWith("[[#New heading]]")).toBe(true);
+  expect(noteText(text).endsWith("[[#New heading]]")).toBe(true);
 });
 
 test("No list opens in code, a comment, frontmatter, an action's phrase or after a backslash.", async () => {
@@ -1109,7 +1086,7 @@ test("No list opens in code, a comment, frontmatter, an action's phrase or after
   const { text } = await openLinkEditor(user, content);
   for (const at of ["tag:", "`co", "fen", "%%no", "[%%phr", "\\"]) {
     const offset = content.indexOf(at) + at.length;
-    await caretAt(text, offset);
+    selectNoteText(text, offset);
     await user.keyboard("[[[[");
     expect([at, screen.queryByRole("listbox")]).toEqual([at, null]);
     await user.click(button("Discard"));
@@ -1119,25 +1096,25 @@ test("No list opens in code, a comment, frontmatter, an action's phrase or after
 test("Nothing opens or is accepted while an IME composes; the list is looked for once when it ends.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "");
-  await caretAt(text, 0);
+  selectNoteText(text, 0);
 
-  fireEvent.compositionStart(text);
-  fireEvent.input(text, { target: { value: "[[Har" }, inputType: "insertCompositionText", isComposing: true });
+  const endComposition = await composeNoteText(text, "[[Har");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-  act(() => text.setSelectionRange(5, 5));
-  fireEvent.compositionEnd(text);
+  await endComposition();
   expect(screen.getByRole("listbox")).toBeInTheDocument();
 
-  // Enter that confirms a composition is the IME's.
+  // Enter that confirms a composition is the IME's: it picks no row. (CodeMirror itself ignores
+  // Safari's late one, which is checked in no other browser.)
   expect(fireEvent.keyDown(text, { key: "Enter", isComposing: true })).toBe(true);
-  expect(fireEvent.keyDown(text, { key: "Enter", keyCode: 229 })).toBe(true);
-  expect(text).toHaveValue("[[Har");
+  expect(noteText(text)).toBe("[[Har");
+  fireEvent.keyDown(text, { key: "Enter", keyCode: 229 });
+  expect(noteText(text)).not.toContain("Harbor");
 });
 
 test("Discard and Save close the open list, so it cannot write into another text.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "");
-  await caretAt(text, 0);
+  selectNoteText(text, 0);
   await user.keyboard("[[[[");
   expect(screen.getByRole("listbox")).toBeInTheDocument();
   await user.click(button("Discard"));
@@ -1152,32 +1129,279 @@ test("Typing [[ over a selection keeps the selected words as the label, and Esca
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "Meet the captain tonight");
 
-  await typeOver(user, text, 9, 17, "[[[[");
-  await waitFor(() => expect(text).toHaveValue("Meet the [[captain tonight"));
+  await typeNoteText(user, text, "[[[[", 9, 17);
+  await waitFor(() => expect(noteText(text)).toBe("Meet the [[captain tonight"));
   expect(screen.getByRole("listbox")).toBeInTheDocument();
   await user.keyboard("{Escape}");
-  expect(text).toHaveValue("Meet the [[captain tonight");
+  expect(noteText(text)).toBe("Meet the [[captain tonight");
 
   await user.click(button("Discard"));
-  await typeOver(user, text, 9, 17, "[[[[");
-  await waitFor(() => expect(text).toHaveValue("Meet the [[captain tonight"));
+  await typeNoteText(user, text, "[[[[", 9, 17);
+  await waitFor(() => expect(noteText(text)).toBe("Meet the [[captain tonight"));
   await user.keyboard("capt{Enter}");
-  expect(text).toHaveValue("Meet the [[Captain|captain]] tonight");
+  expect(noteText(text)).toBe("Meet the [[Captain|captain]] tonight");
 });
 
 test("Link to note turns the selection into a link's label, and points an existing link somewhere else.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "Meet her at [[Harbor|the port]].");
-  act(() => { text.focus(); text.setSelectionRange(0, 8); });
+  act(() => { text.focus(); selectNoteText(text, 0, 8); });
   await user.click(button("Link to note"));
   const search = screen.getByRole("combobox");
   await user.type(search, "crew{Enter}");
-  expect(text).toHaveValue("[[Crew/Captain|Meet her]] at [[Harbor|the port]].");
+  expect(noteText(text)).toBe("[[Crew/Captain|Meet her]] at [[Harbor|the port]].");
 
-  await caretAt(text, text.value.indexOf("Harbor") + 2);
+  selectNoteText(text, noteText(text).indexOf("Harbor") + 2);
   await user.click(button("Link to note"));
   expect(screen.getByRole("combobox")).toHaveValue("Harbor");
   await user.clear(screen.getByRole("combobox"));
   await user.type(screen.getByRole("combobox"), "log{Enter}");
-  expect(text).toHaveValue("[[Crew/Captain|Meet her]] at [[Log|the port]].");
+  expect(noteText(text)).toBe("[[Crew/Captain|Meet her]] at [[Log|the port]].");
+});
+
+// ===== The editor's own loading, locking and composition =====
+
+test("While the editor loads the page says so, and the passage asked for gets the caret and the focus once it is there.", async () => {
+  const user = userEvent.setup();
+  const loaded = surfaceLoader.loadedSurface()!;
+  let arrive = () => undefined as void;
+  vi.spyOn(surfaceLoader, "loadedSurface").mockReturnValue(null);
+  vi.spyOn(surfaceLoader, "loadSurface").mockReturnValue(new Promise(resolve => { arrive = () => resolve(loaded); }));
+  vault("# One\ntext\n# Two\nmore\n");
+  renderWithProviders(<NoteView path={path} notePaths={[path]} assetPaths={[]} />, { route: "/notes", user: testUser() });
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  expect(screen.getByText("Loading the editor…")).toBeVisible();
+  expect(button("Insert action")).toBeDisabled();
+  await user.click(await screen.findByRole("button", { name: "Two" }));
+
+  await act(async () => arrive());
+  const text = screen.getByRole("textbox", { name: "Note text" });
+  expect(text).toHaveFocus();
+  expect(noteSelection(text)).toEqual(["# One\ntext\n".length, "# One\ntext\n".length]);
+  expect(screen.queryByText("Loading the editor…")).not.toBeInTheDocument();
+});
+
+test("An editor that cannot be loaded keeps the text, offers to copy it and tries again when asked.", async () => {
+  const user = userEvent.setup();
+  const loaded = surfaceLoader.loadedSurface()!;
+  vi.spyOn(surfaceLoader, "loadedSurface").mockReturnValue(null);
+  vi.spyOn(surfaceLoader, "loadSurface").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(loaded);
+  vault("Kept.");
+  renderWithProviders(<NoteView path={path} notePaths={[path]} assetPaths={[]} />, { route: "/notes", user: testUser() });
+  const edit = await screen.findByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The editor could not be loaded: offline.");
+  await user.click(within(alert).getByRole("button", { name: "Copy my text" }));
+  expect(await navigator.clipboard.readText()).toBe("Kept.");
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  expect(noteText(await screen.findByRole("textbox", { name: "Note text" }))).toBe("Kept.");
+});
+
+test("Save sends keys typed since the last render and locks the text at once.", async () => {
+  const user = userEvent.setup();
+  const state = vault("One.");
+  const { text } = await openEditor(user);
+  selectNoteText(text, 4);
+  act(() => {
+    // One batch: React renders none of this before the save starts.
+    const view = editorOf(text);
+    view.dispatch({ changes: { from: 4, insert: " Two." }, userEvent: "input.type" });
+    fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+    view.dispatch({ changes: { from: 0, insert: "late" }, userEvent: "input.type" });
+  });
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(sent(state)[0]!.body).toEqual(bytes("One. Two."));
+  await waitFor(() => expect(screen.getByText("Saved")).toBeVisible());
+  expect(noteText(text)).toBe("One. Two.");
+  await typeNoteText(user, text, " Three.");
+  expect(noteText(text)).toBe("One. Two. Three.");
+});
+
+test("A save asked for while text is composed runs once, after it, with the composed text.", async () => {
+  const user = userEvent.setup();
+  const state = vault("One ");
+  const { text } = await openEditor(user);
+  selectNoteText(text, 4);
+  const end = await composeNoteText(text, "二");
+  fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+  fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+  await act(() => new Promise(resolve => { setTimeout(resolve, 20); }));
+  expect(state.saves).toHaveLength(0);
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await end();
+  await waitFor(() => expect(screen.getByText("Saved")).toBeVisible());
+  expect(sent(state).map(({ body }) => body)).toEqual([bytes("One 二")]);
+});
+
+test("A newer file read during a composition waits for its end, and an edited draft then keeps its own text.", async () => {
+  const user = userEvent.setup();
+  const state = vault("One ");
+  const { text, queryClient } = await openEditor(user);
+  selectNoteText(text, 4);
+  const end = await composeNoteText(text, "二");
+  act(() => { queryClient.setQueryData(NOTE_KEYS.note(path), { path, content: "Theirs", hash: "hash-9" } satisfies NoteDTO); });
+  expect(noteText(text)).toBe("One 二");
+  await end();
+  expect(noteText(text)).toBe("One 二");
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  // It goes with the version it was typed in, so the other writer's text is not overwritten.
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(sent(state)).toEqual([{ ifMatch: '"hash-1"', body: bytes("One 二") }]));
+});
+
+test("A save of a note that is gone keeps the draft editable and offers to copy it.", async () => {
+  const user = userEvent.setup();
+  const state = vault("Loaded.");
+  state.refuse = () => apiError(404, "Note not found");
+  const { text } = await openEditor(user);
+  await typeNoteText(user, text, " Mine.");
+  await user.click(button("Save and view"));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("no longer in the vault");
+  await waitFor(() => expect(button("Save and view")).toBeEnabled());
+  await typeNoteText(user, text, " Still.");
+  await user.click(within(alert).getByRole("button", { name: "Copy my text" }));
+  expect(await navigator.clipboard.readText()).toBe("Loaded. Mine. Still.");
+});
+
+test("Edit on a cue opens the picker on it, and saving changes that cue alone; undo brings it back.", async () => {
+  const user = userEvent.setup();
+  const content = "\uFEFFFirst %%ttrpg Bell :: sfx:41%%\r\nthen %%ttrpg Bell :: sfx:41%% again\r\n";
+  const state = vault(content);
+  catalogs();
+  const { text } = await openEditor(user);
+  selectNoteText(text, noteText(text).lastIndexOf("Bell"));
+  await user.click(button("Edit action Bell"));
+  const label = await within(screen.getByRole("dialog")).findByRole("textbox", { name: "Label" });
+  expect(label).toHaveValue("Bell");
+  await user.clear(label);
+  await user.type(label, "Gong");
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(sent(state)[0]!.body).toEqual(bytes(content.replace("then %%ttrpg Bell", "then %%ttrpg Gong")));
+  await waitFor(() => expect(text).toHaveFocus());
+  await user.keyboard("{Control>}z{/Control}");
+  expect(noteText(text)).toBe(content.slice(1).replaceAll("\r\n", "\n"));
+});
+
+test("Source mode is remembered in this browser.", async () => {
+  const user = userEvent.setup();
+  vault("%%ttrpg Bell :: sfx:41%%\nend");
+  const { text } = await openEditor(user);
+  selectNoteText(text, noteText(text).length);
+  expect(text).not.toHaveTextContent("%%ttrpg");
+  await user.click(screen.getByRole("button", { name: "Source", pressed: false }));
+  expect(text).toHaveTextContent("%%ttrpg Bell :: sfx:41%%");
+  await user.click(button("Back to note"));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveTextContent("%%ttrpg Bell :: sfx:41%%");
+});
+
+test.each(["the focus goes elsewhere", "the next key is an ordinary one"])("A composition whose end is never told is over once %s: later text is kept and saved.", async how => {
+  const user = userEvent.setup();
+  const state = vault("One ");
+  const { text } = await openEditor(user);
+  selectNoteText(text, 4);
+  await composeNoteText(text, "二");
+  if (how === "the focus goes elsewhere") {
+    act(() => text.blur());
+    await act(() => new Promise(resolve => { setTimeout(resolve, 5); }));
+    // jsdom leaves the page's caret at the start once CodeMirror redraws the composed text; Chrome does not.
+    selectNoteText(text, 0);
+  }
+  await typeNoteText(user, text, " three[[[[");
+  // The list opens again too: nothing takes the text for composed any more.
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(sent(state).map(({ body }) => body)).toEqual([bytes("One 二 three[[")]));
+});
+
+test.each([
+  ["the text loses the focus", (text: HTMLElement) => text.blur()],
+  // The text stays the page's active element while another window has the focus.
+  ["the window loses the focus", (text: HTMLElement) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    fireEvent.blur(text);
+  }],
+])("After a composition whose end is never told, %s and comes back: Ctrl+S saves without a key typed first.", async (_how, leave) => {
+  const user = userEvent.setup();
+  const state = vault("One ");
+  const { text } = await openEditor(user);
+  selectNoteText(text, 4);
+  await composeNoteText(text, "二");
+  act(() => leave(text));
+  await act(() => new Promise(resolve => { setTimeout(resolve, 5); }));
+  vi.restoreAllMocks();
+  act(() => text.focus());
+  await act(() => new Promise(resolve => { setTimeout(resolve, 20); }));
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(sent(state).map(({ body }) => body)).toEqual([bytes("One 二")]));
+});
+
+test("Text that is still composed counts as unsaved: Back to note asks before it goes.", async () => {
+  const user = userEvent.setup();
+  vault("One ");
+  const { text } = await openEditor(user);
+  selectNoteText(text, 4);
+  await composeNoteText(text, "二");
+  fireEvent.click(button("Back to note"));
+  const question = await screen.findByRole("dialog", { name: "Discard changes?" });
+  await user.click(within(question).getByRole("button", { name: "Cancel" }));
+  expect(noteText(text)).toBe("One 二");
+});
+
+test("A draft restored over a composition shows its own text, is not saved by the old Ctrl+S, and can be edited and saved.", async () => {
+  const user = userEvent.setup();
+  const state = vault("One ");
+  const restored = startRestoredNoteEdit({
+    version: 1, accountId: "1", vaultId: "v", draftId: "d", path, saved: "One ", baseHash: "hash-1", draft: "Restored", revision: 3, updatedAt: 0,
+  });
+  let restore = () => undefined as void;
+  function Harness() {
+    const [session, setSession] = useState(() => startNoteEdit(state.file));
+    useEffect(() => { restore = () => setSession({ ...restored, restoreChecking: false }); }, []);
+    return <NoteEditor note={state.file} session={session} updateSession={setSession} onClose={() => undefined} />;
+  }
+  renderWithProviders(<Harness />, { route: "/notes", user: testUser() });
+  const first = screen.getByRole("textbox", { name: "Note text" });
+  selectNoteText(first, 4);
+  await composeNoteText(first, "二");
+  fireEvent.keyDown(first, { key: "s", ctrlKey: true, isComposing: true });
+  act(() => restore());
+  await act(() => new Promise(resolve => { setTimeout(resolve, 20); }));
+  const text = screen.getByRole("textbox", { name: "Note text" });
+  expect(noteText(text)).toBe("Restored");
+  expect(state.saves).toHaveLength(0);
+  await typeNoteText(user, text, " [[[[x");
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(sent(state).map(({ body }) => body)).toEqual([bytes("Restored [[x")]));
+});
+
+test("Edit focuses the text under StrictMode, which mounts every new editor twice.", async () => {
+  const user = userEvent.setup();
+  vault("# One\ntext");
+  renderWithProviders(<StrictMode><NoteView path={path} notePaths={[path]} assetPaths={[]} /></StrictMode>, { route: "/notes", user: testUser() });
+  for (let time = 0; time < 2; time++) {
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await user.click(edit);
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveFocus();
+    await user.click(button("Back to note"));
+  }
+});
+
+test("Find closes the open link list.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "");
+  selectNoteText(text, 0);
+  await user.keyboard("[[[[");
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+  await user.keyboard("{Control>}f{/Control}");
+  expect(screen.getByRole("textbox", { name: "Find" })).toHaveFocus();
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });

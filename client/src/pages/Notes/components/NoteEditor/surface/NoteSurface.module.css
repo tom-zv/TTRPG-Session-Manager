@@ -1,0 +1,252 @@
+/* What the editor draws in the text. The frame around it is in NoteEditor.module.css. */
+
+/* Headings as in the rendered note, a little calmer, since their marks stay. */
+.h1,
+.h2,
+.h3,
+.h4 {
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
+}
+
+.h1 {
+  font-size: 1.6em;
+  line-height: var(--lh-tight);
+}
+
+.h2 {
+  font-size: 1.35em;
+  line-height: var(--lh-tight);
+}
+
+.h3 {
+  font-size: 1.15em;
+}
+
+.strong {
+  font-weight: var(--fw-bold);
+}
+
+.emphasis {
+  font-style: italic;
+}
+
+.strike {
+  text-decoration: line-through;
+}
+
+.quote {
+  color: var(--text-secondary);
+}
+
+.link {
+  color: var(--accent-text);
+}
+
+.code,
+.codeLine {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.codeLine .code {
+  font-size: inherit;
+}
+
+.codeLine {
+  background: color-mix(in srgb, var(--bg-tertiary) 45%, transparent);
+}
+
+.mark {
+  color: var(--text-tertiary);
+  font-weight: var(--fw-regular);
+}
+
+/* The Markdown colours read "key: value" over "---" as a heading; it is not one here. */
+.frontmatter,
+.frontmatter * {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+  line-height: inherit;
+}
+
+.chip {
+  --chip-color: var(--accent-text);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  max-width: 100%;
+  padding: 0 0.55em;
+  border: 1px solid color-mix(in srgb, var(--chip-color) 42%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--chip-color) 13%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  line-height: 1.5;
+  cursor: text;
+}
+
+.chip:hover {
+  border-color: color-mix(in srgb, var(--chip-color) 75%, transparent);
+}
+
+.chip[data-effect="playlist"] {
+  --chip-color: var(--playlist);
+}
+
+.chip[data-effect="ambience"] {
+  --chip-color: var(--ambience-highlight);
+}
+
+.chip[data-effect="sfx"] {
+  --chip-color: var(--sfx);
+}
+
+.chip[data-effect="macro"] {
+  --chip-color: var(--macro-highlight);
+}
+
+.chipIcons {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 0.2em;
+  height: 1em;
+  color: var(--chip-color);
+}
+
+.chipIcons svg {
+  display: block;
+  width: 1em;
+  height: 1em;
+}
+
+/* The phrase between a link cue's two markers. */
+.cuePhrase {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.activeCue {
+  border-radius: var(--radius-sm);
+  background: rgba(var(--accent-text-rgb), 0.12);
+}
+
+button.editCue {
+  height: auto;
+  min-height: 0;
+  margin-inline-start: 0.4em;
+  padding: 0 0.5em;
+  line-height: 1.5;
+}
+
+.problem {
+  text-decoration: underline wavy var(--danger);
+  text-underline-offset: 3px;
+}
+
+.reason {
+  margin-inline-start: 0.4em;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+/* Block widgets take padding, not margins, which the editor cannot measure. */
+.picture {
+  padding-block: var(--spacing-xs) var(--spacing-sm);
+}
+
+.picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 16rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.picture[data-missing] {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  font-style: italic;
+}
+
+button.folded {
+  margin-inline-start: 0.35em;
+  padding: 0 0.5em;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.foldMark {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.foldMark::before {
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.foldMark[data-open="true"]::before {
+  transform: translateY(-0.1rem) rotate(45deg);
+}
+
+.foldMark:hover {
+  color: var(--text-primary);
+}
+
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: 52rem;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color-dark);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--surface-popover);
+}
+
+.search input[type="text"] {
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 0;
+  max-width: 18rem;
+  height: var(--control-h-sm);
+  font-size: var(--fs-sm);
+}
+
+.matchCount {
+  min-width: 5.5rem;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.search button[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+/* Replace starts a line of its own. */
+.searchBreak {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.searchClose {
+  margin-inline-start: auto;
+}

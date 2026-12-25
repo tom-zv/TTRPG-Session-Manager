@@ -6,6 +6,7 @@ import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { putDownCue } from "../services/cueCarry.js";

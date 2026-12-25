@@ -1,5 +1,5 @@
 /*
- * The editor uses the reader's column origin, measure, background and body type. Its native
+ * The editor uses the reader's column origin, measure, background and body type. Its
  * scrollbar sits at the document edge while padding keeps the text at the reader's measure.
  */
 .editor {
@@ -68,8 +68,8 @@
   display: none;
 }
 
-/* Narrow panes keep every command, as icons named by their hidden labels. */
-@container note-pane (max-width: 760px) {
+/* Panes too narrow for all labels (they take about 960px) keep every command, as icons named by their hidden labels. */
+@container note-pane (max-width: 1000px) {
   .commandLabel {
     position: absolute;
     width: 1px;
@@ -217,26 +217,78 @@
   resize: vertical;
 }
 
-/* The source fills the sheet in the reader's type; room below the end lets it scroll clear of notices. */
-.main {
-  display: block;
+/* The editor fills the sheet in the reader's type; its fold marks stand in the reader's left margin. */
+.surface {
+  --note-fold-gutter: 1rem;
+
   height: 100%;
-  padding-block: var(--spacing-xl) max(var(--spacing-2xl), 40cqb);
-  padding-inline: 0 max(var(--note-editor-gutter), 100% - var(--note-editor-measure));
-  border: none;
-  border-radius: 0;
+}
+
+.surface :global(.cm-editor) {
+  height: 100%;
+  margin-inline-start: calc(-1 * var(--note-fold-gutter));
   background: transparent;
   color: var(--text-primary);
+}
+
+.surface :global(.cm-editor.cm-focused) {
+  outline: none;
+}
+
+.surface :global(.cm-editor .cm-scroller) {
+  overflow: auto;
   font-family: inherit;
   font-size: var(--fs-md);
   line-height: 1.7;
-  resize: none;
 }
 
-.main:focus {
+/* Room below the end lets the last lines scroll clear of the notices. */
+.surface :global(.cm-editor .cm-content) {
+  min-width: 0;
+  padding-block: var(--spacing-xl) max(var(--spacing-2xl), 40cqb);
+  padding-inline: 0 max(var(--note-editor-gutter), 100% - var(--note-editor-measure));
+  caret-color: var(--text-primary);
+}
+
+.surface :global(.cm-editor .cm-line) {
+  padding: 0;
+}
+
+.surface :global(.cm-editor .cm-gutters) {
   border: none;
-  outline: none;
-  box-shadow: none;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.surface :global(.cm-editor .cm-foldGutter) {
+  width: var(--note-fold-gutter);
+}
+
+.surface :global(.cm-editor .cm-foldGutter .cm-gutterElement) {
+  padding: 0;
+}
+
+.surface :global(.cm-editor .cm-panels) {
+  z-index: 3;
+  padding-inline-start: var(--note-fold-gutter);
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+
+.surface :global(.cm-editor .cm-searchMatch) {
+  background: rgba(var(--warning-rgb), 0.3);
+}
+
+.surface :global(.cm-editor .cm-searchMatch.cm-searchMatch-selected) {
+  background: rgba(var(--warning-rgb), 0.55);
+}
+
+.loading {
+  margin: 0;
+  padding-block: var(--spacing-xl);
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
 }
 
 .editorFooter {
@@ -254,7 +306,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.editor:has(.main:focus) .editorFooter {
+.editor:has(.surface :global(.cm-content:focus)) .editorFooter {
   border-top-color: var(--focus-ring);
 }
 

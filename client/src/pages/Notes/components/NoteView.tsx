@@ -42,12 +42,13 @@ import {
   type NoteEditSession,
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
+import { showPassage, type Passage } from "../services/noteSurface.js";
 import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "./CreateLinkedNote.js";
 import { canLinkPhrase, CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
 import { CueShelf } from "./CueShelf.js";
-import { NoteEditor, placeCaretAtLine, textareaPassage, type Passage } from "./NoteEditor/NoteEditor.js";
+import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
 import { LinkPopover } from "./NoteLinkList.js";
@@ -94,16 +95,6 @@ function findSourceBlock(container: HTMLElement, line: number): HTMLElement | nu
     }
   }
   return covering?.element ?? after ?? before;
-}
-
-/**
- * Puts the editor's caret on `line` and remembers that position for the tab at once: a pane that
- * becomes active right after restores the remembered position, not the one before this move.
- */
-function placeCaret(position: NoteEditSession["textarea"], field: HTMLTextAreaElement, line: number, top = 0) {
-  placeCaretAtLine(field, line, top);
-  position.rememberScroll(field);
-  position.rememberSelection(field);
 }
 
 /** A revealed or shown block; an empty anchor stands for its callout. */
@@ -393,15 +384,13 @@ export function NoteView({
       ? (typeof update === "function" ? update(current) : update)
       : current);
   }, [editId, updateEdit]);
-  /** The editor's text area; a copy fallback inside a notice is another text area. */
-  const editorField = () => bodyRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note text"]') ?? null;
   // The passage handed from one view to the other when the editor opens or closes.
   const focusEditorFor = useRef<{ id: symbol; passage: Passage | null } | null>(null);
   const returnPassage = useRef<{ path: string | null; passage: Passage | null } | null>(null);
   const openEditor = () => {
     if (!note.data) return;
     const passage = bodyRef.current ? readerPassage(bodyRef.current) : null;
-    // The button goes away; the text area takes focus once it is there.
+    // The button goes away; the text takes focus once it is there.
     titleRef.current?.focus();
     const started = startNoteEdit(note.data, vaultId);
     focusEditorFor.current = { id: started.id, passage };
@@ -411,8 +400,7 @@ export function NoteView({
   const paneInUse = useRef(false);
   paneInUse.current = isActive && isActivePane;
   const closeEditor = () => {
-    const field = editorField();
-    returnPassage.current = { path, passage: field ? textareaPassage(field) : null };
+    returnPassage.current = { path, passage: currentEdit?.place.surface?.passage() ?? null };
     updateEdit(current => current?.id === editId ? null : current);
     // Focus lost while a save ran (the disabled Save and view button drops it to BODY) comes back too,
     // unless the GM has since moved to another pane or tab: focusing here would make this pane active again.
@@ -590,19 +578,15 @@ export function NoteView({
     void checkRestoredDraft(restored);
   });
 
-  const editPosition = currentEdit?.textarea;
+  const editPlace = currentEdit?.place;
   // A new edit starts at the passage the reader showed, or at the top. An edit that already had a
   // position (another tab, a pane move) keeps its own caret, selection and scroll.
   useLayoutEffect(() => {
     const pending = focusEditorFor.current;
     if (!editId || pending?.id !== editId) return;
     focusEditorFor.current = null;
-    const field = editorField();
-    if (!field || !editPosition) return;
-    const { passage } = pending;
-    const edge = field.getBoundingClientRect().top + field.clientTop;
-    placeCaret(editPosition, field, passage?.line ?? 1, passage ? passage.top - edge : 0);
-  }, [editId, editPosition]);
+    if (editPlace) showPassage(editPlace, pending.passage ?? {});
+  }, [editId, editPlace]);
 
   // Only the pending timer needs clearing when the view goes away.
   useEffect(() => clearRevealMark, []);
@@ -613,8 +597,7 @@ export function NoteView({
   }, []);
 
   const scrollToHeading = (line: string) => {
-    const field = currentEdit ? editorField() : null;
-    if (field && currentEdit) return placeCaret(currentEdit.textarea, field, Number(line));
+    if (currentEdit) return showPassage(currentEdit.place, { line: Number(line) });
     const target = bodyRef.current?.querySelector(`[data-heading-line="${line}"]`);
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };

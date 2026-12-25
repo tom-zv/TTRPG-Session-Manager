@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -9,6 +9,7 @@ import { ambienceModule, playlistModule } from "src/pages/SoundManager/services/
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { rowTargets, type RenderedNote } from "../services/cueTargets.js";
@@ -499,8 +500,8 @@ test.each([
     user: testUser(),
   });
 
-  const text = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-  expect(text).toHaveValue("Recovered\ntext.");
+  const text = await screen.findByRole("textbox", { name: "Note text" });
+  expect(noteText(text)).toBe("Recovered\ntext.");
   expect(done).toHaveBeenCalledWith(1);
   // The check has finished once the note's read has settled.
   await waitFor(() => expect(queryClient.getQueryState(NOTE_KEYS.note(path))).toMatchObject({
@@ -548,8 +549,8 @@ type Place = (line: number, scrollTop: number) => { top: number; left: number };
 const oneColumn: Place = (line, scrollTop) => ({ top: VIEW_TOP + line * ROW - scrollTop, left: 0 });
 
 /**
- * jsdom has no layout. The reader body and the text area are a 400px view at y=100; each rendered
- * block sits where `place` puts its first line; a text area line is one 20px row.
+ * jsdom has no layout. The reader body is a 400px view at y=100; each rendered block sits where
+ * `place` puts its first line. The text editor has no layout here: its scrolling needs a browser.
  */
 function fakeNoteLayout(place: Place = oneColumn) {
   const scrolled = new WeakMap<Element, number>();
@@ -559,17 +560,9 @@ function fakeNoteLayout(place: Place = oneColumn) {
   vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
     scrolled.set(this, Math.max(0, value));
   });
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
-    return this.tagName === "TEXTAREA" ? VIEW_HEIGHT : 0;
-  });
-  // The editor measures its lines with a hidden copy of the text, one block per line.
-  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
-    const copy = this.parentElement;
-    return copy?.style.position === "fixed" ? Array.prototype.indexOf.call(copy.children, this) * ROW : 0;
-  });
   const body = () => document.querySelector<HTMLElement>("[data-editing]");
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    if (this.hasAttribute("data-editing") || this.tagName === "TEXTAREA") return new DOMRect(0, VIEW_TOP, 800, VIEW_HEIGHT);
+    if (this.hasAttribute("data-editing")) return new DOMRect(0, VIEW_TOP, 800, VIEW_HEIGHT);
     if (this.dataset.sourceLine === undefined) return new DOMRect();
     const line = Number(this.dataset.sourceLine);
     const end = Number(this.dataset.sourceEndLine ?? line);
@@ -599,12 +592,12 @@ async function editFromKeyboard(user: UserEvent) {
   await waitFor(() => expect(edit).toBeEnabled());
   edit.focus();
   await user.keyboard("{Enter}");
-  return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+  return screen.getByRole("textbox", { name: "Note text" });
 }
 
-const lineOffset = (text: HTMLTextAreaElement, line: string) => text.value.indexOf(line);
+const lineOffset = (text: HTMLElement, line: string) => noteText(text).indexOf(line);
 
-test("Edit opens the source at the passage in view: its first line gets the caret at the same height on screen.", async () => {
+test("Edit opens the source at the passage in view: its first line gets the caret.", async () => {
   const user = userEvent.setup();
   const layout = fakeNoteLayout();
   await renderLongNote();
@@ -614,31 +607,8 @@ test("Edit opens the source at the passage in view: its first line gets the care
   const text = await editFromKeyboard(user);
 
   expect(text).toHaveFocus();
-  expect(text.selectionStart).toBe(lineOffset(text, "## Round two"));
-  expect(text.selectionEnd).toBe(text.selectionStart);
-  // Line 19 starts at row 18 of the text and stays 10px below the top.
-  expect(text.scrollTop).toBe(18 * ROW - 10);
-});
-
-test("Back to note shows the passage the editor showed: the caret's line while in view, otherwise the first line in view.", async () => {
-  const user = userEvent.setup();
-  const layout = fakeNoteLayout();
-  await renderLongNote();
-  layout.body().scrollTop = 19 * ROW;
-
-  // Scrolled on to Round three, away from the caret at Round two.
-  let text = await editFromKeyboard(user);
-  text.scrollTop = 36 * ROW;
-  await user.click(screen.getByRole("button", { name: "Back to note" }));
-  const roundThree = screen.getByRole("heading", { name: "Round three" });
-  expect(roundThree.getBoundingClientRect().top).toBe(VIEW_TOP);
-
-  // The caret on Round two, part 3 (line 25), 60px into the view.
-  text = await editFromKeyboard(user);
-  text.setSelectionRange(lineOffset(text, "Round two, part 3."), lineOffset(text, "Round two, part 3."));
-  text.scrollTop = 24 * ROW - 60;
-  await user.click(screen.getByRole("button", { name: "Back to note" }));
-  expect(screen.getByText("Round two, part 3.").getBoundingClientRect().top).toBe(VIEW_TOP + 60);
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Round two"));
+  expect(noteSelection(text)[1]).toBe(noteSelection(text)[0]);
 });
 
 test("Closing the editor from a header command returns focus to the note heading.", async () => {
@@ -659,7 +629,7 @@ test.each(["pointer", "keyboard"] as const)("Save and view by %s returns focus t
   fakeNoteLayout();
   const { vault: state } = await renderLongNote();
   const text = await editFromKeyboard(user);
-  await user.type(text, " more");
+  await typeNoteText(user, text, " more");
   let release = () => undefined as void;
   state.hold = new Promise<void>(resolve => { release = resolve; });
 
@@ -684,7 +654,7 @@ test("Save and view leaves focus alone when the GM moved it elsewhere during the
   fakeNoteLayout();
   const { vault: state } = await renderLongNote();
   const text = await editFromKeyboard(user);
-  await user.type(text, " more");
+  await typeNoteText(user, text, " more");
   let release = () => undefined as void;
   state.hold = new Promise<void>(resolve => { release = resolve; });
   const other = document.createElement("button");
@@ -705,7 +675,7 @@ test("Save and view does not focus the heading when another pane became active d
   fakeNoteLayout();
   const { vault: state, setActivePane } = await renderLongNote();
   const text = await editFromKeyboard(user);
-  await user.type(text, " more");
+  await typeNoteText(user, text, " more");
   let release = () => undefined as void;
   state.hold = new Promise<void>(resolve => { release = resolve; });
 
@@ -753,8 +723,8 @@ test("Closing a restored missing note does not carry its editor passage onto the
     />
   );
   const rendered = renderWithProviders(view(path), { route: "/notes", user: testUser() });
-  const text = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-  text.scrollTop = 36 * ROW;
+  const text = await screen.findByRole("textbox", { name: "Note text" });
+  selectNoteText(text, noteText(text).length);
 
   await user.click(screen.getByRole("button", { name: "Back to note" }));
   rendered.rerender(view(nextPath));
@@ -775,17 +745,17 @@ test("Text the GM selected in the rendered note picks the passage, as long as it
     edit.focus();
     document.getSelection()?.collapse(screen.getByText(paragraph).firstChild, 3);
     await user.keyboard("{Enter}");
-    return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
+    return screen.getByRole("textbox", { name: "Note text" });
   };
 
   let text = await selectThenEdit("Round two, part 4.");
-  expect(text.selectionStart).toBe(lineOffset(text, "Round two, part 4."));
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "Round two, part 4."));
   await user.click(screen.getByRole("button", { name: "Back to note" }));
 
   // Scrolled away from the selection, the first block in view counts again.
   layout.body().scrollTop = 37 * ROW;
   text = await selectThenEdit("Round one, part 1.");
-  expect(text.selectionStart).toBe(lineOffset(text, "## Round three"));
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Round three"));
 });
 
 test.each([
@@ -800,10 +770,10 @@ test.each([
   await renderLongNote({ twoColumns });
 
   const text = await editFromKeyboard(user);
-  expect(text.selectionStart).toBe(lineOffset(text, line));
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, line));
 });
 
-test("An open edit keeps its own caret and scroll when its pane is hidden and shown again.", async () => {
+test("An open edit keeps its own caret and selection when its pane is hidden and shown again.", async () => {
   const user = userEvent.setup();
   const layout = fakeNoteLayout();
   const { setVisible } = await renderLongNote();
@@ -812,19 +782,15 @@ test("An open edit keeps its own caret and scroll when its pane is hidden and sh
   // Straight after Edit, before any scroll event: the passage it opened at is what comes back.
   setVisible(false);
   setVisible(true);
-  expect(text.selectionStart).toBe(lineOffset(text, "## Round two"));
-  expect(text.scrollTop).toBe(18 * ROW);
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Round two"));
 
-  text.setSelectionRange(5, 9);
-  text.scrollTop = 4 * ROW;
-  fireEvent.scroll(text);
+  selectNoteText(text, 5, 9);
 
   setVisible(false);
   setVisible(true);
 
-  const shown = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
-  expect([shown.selectionStart, shown.selectionEnd]).toEqual([5, 9]);
-  expect(shown.scrollTop).toBe(4 * ROW);
+  const shown = screen.getByRole("textbox", { name: "Note text" });
+  expect(noteSelection(shown)).toEqual([5, 9]);
 });
 
 test("While editing, the outline lists the draft's own headings and moves the caret to the one picked.", async () => {
@@ -834,13 +800,12 @@ test("While editing, the outline lists the draft's own headings and moves the ca
   const text = await editFromKeyboard(user);
   const outline = () => within(screen.getByRole("navigation", { name: "On this page" }));
 
-  await user.type(text, "\n## Round four", { initialSelectionStart: text.value.length, initialSelectionEnd: text.value.length });
+  await typeNoteText(user, text, "\n## Round four");
   expect(await outline().findByRole("button", { name: "Round four" })).toBeVisible();
 
   await user.click(outline().getByRole("button", { name: "Round three" }));
   expect(text).toHaveFocus();
-  expect(text.selectionStart).toBe(lineOffset(text, "## Round three"));
-  expect(text.scrollTop).toBe(36 * ROW);
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Round three"));
 });
 
 test("An embed's headings and cues are not part of the note around it: not its outline, nor a place for a cue.", async () => {

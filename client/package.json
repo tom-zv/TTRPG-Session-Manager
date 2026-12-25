@@ -12,6 +12,13 @@
     "lint:fix": "npx oxlint --config ../.oxlintrc.json --fix src"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/markdown": "^1.8.3",
     "@tanstack/react-query": "^5.108.6",
     "@tanstack/react-query-devtools": "^5.108.6",
     "howler": "^2.2.4",

@@ -1,47 +1,39 @@
 import { useLayoutEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 
-const bomLength = (text: string) => Number(text.startsWith("\uFEFF"));
+export const bomLength = (text: string) => Number(text.startsWith("\uFEFF"));
 
-const firstLineEnding = (text: string): "\r\n" | "\n" | null => {
+export type LineEnding = "\r\n" | "\n";
+
+const firstLineEnding = (text: string): LineEnding | null => {
   const match = /\r\n|\r|\n/.exec(text)?.[0];
   if (!match) return null;
   return match === "\r\n" ? "\r\n" : "\n";
 };
 
-/** What a text area shows for a note: no leading BOM, and every line break as "\n". */
+/** What the editor shows for a note: no leading BOM, and every line break as "\n". */
 export const textareaValue = (text: string) => text.slice(bomLength(text)).replace(/\r\n?/g, "\n");
 
-/** The offset in `text` of an offset in its `textareaValue`. */
-export function sourceOffset(text: string, position: number): number {
-  let offset = bomLength(text);
-  for (let shown = 0; shown < position && offset < text.length; shown++) {
-    offset += text.startsWith("\r\n", offset) ? 2 : 1;
-  }
-  return offset;
-}
-
 /**
- * `text` after the text area showing it changed to `value`. A text area loses the BOM and the kind
- * of each line break, so only the changed part is replaced: everything around it keeps its bytes,
- * and added breaks use `preferredEol` (or `text`'s first line ending when omitted).
+ * Turns offsets in `text`'s `textareaValue` into offsets in `text`. The offsets have to come in
+ * ascending order, which lets several of them share one walk over the line breaks.
  */
-export function applyTextareaEdit(text: string, value: string, preferredEol?: "\r\n" | "\n"): string {
-  const shown = textareaValue(text);
-  const shorter = Math.min(shown.length, value.length);
-  let head = 0;
-  while (head < shorter && shown[head] === value[head]) head++;
-  let tail = 0;
-  while (tail < shorter - head && shown[shown.length - 1 - tail] === value[value.length - 1 - tail]) tail++;
-
-  const eol = preferredEol ?? firstLineEnding(text) ?? "\n";
-  const before = text.slice(0, sourceOffset(text, head));
-  let after = value.slice(head, value.length - tail).replaceAll("\n", eol) +
-    text.slice(sourceOffset(text, shown.length - tail));
-  // A lone "\r" now followed by "\n" would read as one break instead of two.
-  if (before.endsWith("\r") && after.startsWith("\n")) after = "\r" + after;
-  return before + after;
+export function sourceLocator(text: string): (position: number) => number {
+  let shown = 0;
+  let at = bomLength(text);
+  let next = text.indexOf("\r\n", at);
+  return position => {
+    while (next >= 0 && shown + next - at < position) {
+      shown += next - at + 1;
+      at = next + 2;
+      next = text.indexOf("\r\n", at);
+    }
+    return Math.min(at + position - shown, text.length);
+  };
 }
+
+/** The offset in `text` of an offset in its `textareaValue`. */
+export const sourceOffset = (text: string, position: number) => sourceLocator(text)(position);
 
 export interface DraftState {
   draft: string;

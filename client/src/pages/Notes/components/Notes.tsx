@@ -364,7 +364,7 @@ export const Notes: FC = () => {
     const focused = document.activeElement;
     leaveReturnFocus.current = focused && workspaceRef.current?.contains(focused)
       ? null
-      : document.getElementById(`notes-panel-${askedTabId}`)?.querySelector<HTMLElement>('textarea[aria-label="Note text"]') ?? null;
+      : document.getElementById(`notes-panel-${askedTabId}`)?.querySelector<HTMLElement>('[role="textbox"][aria-label="Note text"]') ?? null;
   }, [askedTabId, askingLeave]);
   useEffect(() => {
     if (!enabled) return;

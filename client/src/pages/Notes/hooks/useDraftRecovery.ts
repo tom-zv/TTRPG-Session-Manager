@@ -358,7 +358,7 @@ export function createDraftRecoveryController(store: DraftRecoveryStore = draftR
   /**
    * Stores every dirty draft whose latest revision is not stored yet, and drops this window's
    * records of drafts that are clean again. A forced run also checks that stored copies are still
-   * this window's.
+   * this window's, and stores text that is still being composed, which otherwise waits for its end.
    */
   function run(force: boolean) {
     cancel();
@@ -366,17 +366,21 @@ export function createDraftRecoveryController(store: DraftRecoveryStore = draftR
     const { key, value } = scope;
     running = true;
     let changedRecords = false;
+    let waits = false;
     try {
       for (const { session, edit } of edits()) {
         if (!claim(edit.draftId)) continue;
         const { stored, failure, lastStored } = edit.checkpoint;
         if (isEditDirty(edit)) {
-          if (stored === edit.revision) {
-            if (!force) continue;
+          if (!force) {
+            if (stored === edit.revision || failure?.revision === edit.revision) continue;
+            if (edit.place.surface?.isComposing()) {
+              waits = true;
+              continue;
+            }
+          } else if (stored === edit.revision) {
             const read = store.read(value, edit.draftId);
             if (read.ok && holdsEdit(read.value, edit)) continue;
-          } else if (!force && failure?.revision === edit.revision) {
-            continue;
           }
           checkpointEdit(session, edit, value, key);
           changedRecords = true;
@@ -393,6 +397,7 @@ export function createDraftRecoveryController(store: DraftRecoveryStore = draftR
       running = false;
     }
     publish();
+    if (waits) schedule();
   }
 
   function schedule() {

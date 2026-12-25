@@ -3,6 +3,7 @@ import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, type DraftState } from "../hooks/useNoteDraft.js";
 import type { EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
+import { createEditorPlace, type EditorPlace } from "./noteSurface.js";
 import { TOP_POSITION, type NoteArrival, type ReaderPosition } from "./workspaceState.js";
 
 /** The exact copy this window last wrote to, or restored from, the recovery store. */
@@ -48,7 +49,8 @@ export interface NoteEditSession {
   restoreChecking: boolean;
   error: string | null;
   copy: "copied" | "failed" | null;
-  textarea: ReturnType<typeof createTextareaPosition>;
+  /** The text editor, and what it keeps while no view shows it. */
+  place: EditorPlace;
 }
 
 export interface ActionEditFailure {
@@ -152,26 +154,6 @@ export function createNoteTabSessions() {
   };
 }
 
-function createTextareaPosition() {
-  let scrollTop = 0;
-  let scrollLeft = 0;
-  let selection: Parameters<HTMLTextAreaElement["setSelectionRange"]> | undefined;
-  return {
-    rememberScroll(field: HTMLTextAreaElement) {
-      scrollTop = field.scrollTop;
-      scrollLeft = field.scrollLeft;
-    },
-    rememberSelection(field: HTMLTextAreaElement) {
-      selection = [field.selectionStart, field.selectionEnd, field.selectionDirection];
-    },
-    restore(field: HTMLTextAreaElement) {
-      if (selection) field.setSelectionRange(...selection);
-      field.scrollTop = scrollTop;
-      field.scrollLeft = scrollLeft;
-    },
-  };
-}
-
 /** A random id; `randomUUID` needs a secure context, which a LAN address is not. */
 export function newDraftId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -204,7 +186,7 @@ function editSession(
     restoreChecking: false,
     error: null,
     copy: null,
-    textarea: createTextareaPosition(),
+    place: createEditorPlace(),
   };
 }
 

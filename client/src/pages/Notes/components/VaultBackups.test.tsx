@@ -6,6 +6,7 @@ import type { NoteBackupDTO, NoteBackupsDTO, NoteDTO, NoteTreeDTO } from "shared
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { typeNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { Notes } from "./Notes.js";
 
@@ -174,7 +175,7 @@ test("A save whose daily backup fails shows a warning outside the dialog until a
   renderNotes();
   await user.click(await screen.findByRole("button", { name: "Harbor" }));
   await user.click(await screen.findByRole("button", { name: /^Edit/ }));
-  await user.type(await screen.findByRole("textbox", { name: "Note text" }), " more");
+  await typeNoteText(user, await screen.findByRole("textbox", { name: "Note text" }), " more");
   expect(screen.queryByText(/daily backup failed/)).toBeNull();
   await user.click(screen.getByRole("button", { name: /^Save/ }));
 
