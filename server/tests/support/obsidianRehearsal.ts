@@ -7,6 +7,10 @@
  * It starts its own Obsidian with its own profile in the Windows temp folder, so the list of vaults
  * and the settings of the person at the desk stay as they are, and it always closes that Obsidian and
  * removes that folder. Run it after an Obsidian update: the rules in links.ts and plan.ts rest on it.
+ *
+ * At the end it moves the files of noteLinkCorpus.ts, asking Obsidian without the plan that would refuse
+ * some of them, and lets the app's own mover do the same in a copy. It prints every link that the two
+ * spell or resolve in another way. That is for a person to judge, so a difference is no failure.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -132,6 +136,43 @@ async function rehearse(): Promise<void> {
   console.log("Put back gave the old files and bytes");
 }
 
+/** Both movers on the same files, each time from the start. */
+async function compare(): Promise<void> {
+  const { linkCorpus } = await import("../fixtures/noteLinkCorpus.js");
+  const { differences, fillVault, moveByApp } = await import("./compareMovers.js");
+  const { connect } = await import("../../src/api/notes/operations/obsidianBridge.js");
+  const copy = path.join(base, "copy");
+  const backups = path.join(base, "copy-backups");
+  fs.mkdirSync(backups);
+  for (const [source, destination] of [
+    ["Crew/Captain.md", "Crew/Mira.md"], ["Crew/Captain.md", "Act 2/Captain.md"], ["Act 1/Guard.md", "Lists/Guard.md"],
+    ["Crew/face é.png", "Maps/new face.png"], ["Rules/Rules.pdf", "Crew/House Rules.pdf"], ["Crew", "Maps/Team"],
+  ] as const) {
+    await fillVault(vault, linkCorpus);
+    await fillVault(copy, linkCorpus);
+    // Obsidian has to see the new files first.
+    await pause(4000);
+    const bridge = await connect(vault);
+    assert("move" in bridge, "problem" in bridge ? bridge.problem : "");
+    const inside = Object.keys(linkCorpus).filter(rel => rel === source || rel.startsWith(`${source}/`)).sort();
+    const answers: string[] = [];
+    for (const from of inside) {
+      const to = destination + from.slice(source.length);
+      fs.mkdirSync(path.dirname(path.join(vault, to)), { recursive: true });
+      const problem = await bridge.move(from, to);
+      if (problem) answers.push(`${from}: ${problem.message}`);
+    }
+    const { removeEmptyFolders } = await import("../../src/api/notes/operations/putBack.js");
+    await removeEmptyFolders(vault, [...new Set(inside.map(rel => path.posix.dirname(rel)))].filter(rel => rel === source || rel.startsWith(`${source}/`)).sort().reverse());
+    for (let last = "", now = JSON.stringify(listing()); last !== now; now = JSON.stringify(listing())) {
+      last = now;
+      await pause(1500);
+    }
+    console.log(`\n${source} → ${destination}. Obsidian: ${answers.join("; ") || "moved"}. App: ${await moveByApp(copy, backups, source, destination)}`);
+    for (const line of await differences(vault, copy)) console.log(`  ${line}`);
+  }
+}
+
 let failure: unknown = null;
 try {
   fs.mkdirSync(path.join(base, "profile"), { recursive: true });
@@ -151,7 +192,7 @@ try {
     .sort((a, b) => versionOf(a).localeCompare(versionOf(b))).at(-1);
   if (app) fs.copyFileSync(path.join(realProfile, app), path.join(base, "profile", app));
   Object.assign(process.env, {
-    NOTES_VAULT_DIR: vault, NOTES_BACKUP_DIR: path.join(base, "backups"), NOTES_OBSIDIAN_CLI: cli, NOTES_OBSIDIAN_VAULT: id,
+    NOTES_VAULT_DIR: vault, NOTES_BACKUP_DIR: path.join(base, "backups"), NOTES_MOVE_WITH: "obsidian", NOTES_OBSIDIAN_CLI: cli, NOTES_OBSIDIAN_VAULT: id,
   });
 
   const focusBefore = focused();
@@ -159,6 +200,7 @@ try {
     cwd: folder, stdio: "ignore", detached: true,
   }).unref();
   await rehearse();
+  await compare();
   console.log(`Focus before: ${focusBefore}, after: ${focused()}`);
 } catch (err) {
   failure = err;

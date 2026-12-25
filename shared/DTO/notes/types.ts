@@ -290,6 +290,9 @@ export interface NoteRecoveryDTO {
   bytes: number;
 }
 
+/** Who moves files and repairs the links to them: the desktop app through its command line, or this app itself. */
+export type NoteMover = "obsidian" | "app";
+
 /** How a change to the vault's structure stands. */
 export type NoteOperationState =
   | "running"
@@ -441,6 +444,8 @@ export type NoteOperationDTO = NoteMoveOperationDTO | NoteTrashOperationDTO;
 /** Answer of `GET /api/notes/operations`. Reading it never starts Obsidian. */
 export interface NoteOperationsDTO {
   vaultId: string;
+  /** Who would carry out a move now. Null when the setting holds something else, which `setupProblems` names. */
+  mover: NoteMover | null;
   /** Why notes and folders cannot be moved here; empty when they can, as far as is known without asking Obsidian. */
   setupProblems: string[];
   /** Why nothing can go to the trash or come back; only the backup folder matters for that. */

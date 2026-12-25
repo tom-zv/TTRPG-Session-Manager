@@ -47,7 +47,7 @@ beforeEach(() => {
   localStorage.clear();
   sent = [];
   tree = { configured: true, vaultId, truncated: false, assets: [], folders: ["Crew"], notes: [captain, cook, log].map(path => ({ path })) };
-  operations = { vaultId, setupProblems: ["Moving needs Obsidian"], trashProblems: [], operation: null };
+  operations = { vaultId, mover: "obsidian", setupProblems: ["Moving needs Obsidian"], trashProblems: [], operation: null };
   trash = {
     vaultId, unreadable: 0,
     entries: [

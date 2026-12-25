@@ -52,6 +52,9 @@ async function run(file: string): Promise<void> {
   }
 }
 
+/** Who moves files in Notes, `app` or `obsidian`, for a session that is to try the other one. */
+const moveWith = process.env.NOTES_MOVE_WITH ?? '';
+
 async function session(): Promise<void> {
   const servers = await startTestServers(requestServer, signal, 'ui');
   try {
@@ -59,7 +62,7 @@ async function session(): Promise<void> {
     for (const dir of ['public/audio', 'public/images', 'vault', 'vault-backups']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
     Object.assign(process.env, testDatabaseEnv, {
       DB_PORT: servers.ports[0], TTRPG_PUBLIC_DIR: tmp + '/public', NOTES_VAULT_DIR: tmp + '/vault',
-      NOTES_BACKUP_DIR: tmp + '/vault-backups',
+      NOTES_BACKUP_DIR: tmp + '/vault-backups', NOTES_MOVE_WITH: moveWith,
       // Moves in Notes run against a stand-in; its behaviour.json can make them fail (support/fakeObsidian.ts).
       ...(await installFakeObsidian(`${tmp}/obsidian`, `${tmp}/vault`)).env,
     });

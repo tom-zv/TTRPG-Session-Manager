@@ -1,5 +1,8 @@
-/** What moving a file or folder would do, worked out from the vault's content alone. */
-import type { NoteFileMoveDTO, NoteOperationIssueDTO, NoteOperationLinkDTO } from "shared/DTO/notes/types.js";
+/**
+ * What moving a file or folder would do when Obsidian does it, worked out from the vault's content alone.
+ * `appPlan.ts` has the plan for a move by the app itself.
+ */
+import type { NoteFileMoveDTO, NoteMover, NoteOperationIssueDTO, NoteOperationLinkDTO } from "shared/DTO/notes/types.js";
 import {
   decodeDestination,
   folderOf,
@@ -22,6 +25,8 @@ export type LinkFormat = "shortest" | "absolute";
 
 export interface MovePlan {
   kind: "move";
+  /** Who carries it out. */
+  mover: NoteMover;
   source: string;
   destination: string;
   moves: NoteFileMoveDTO[];
@@ -31,8 +36,10 @@ export interface MovePlan {
   removeFolders: string[];
   /** Links that will be rewritten. */
   updates: NoteOperationLinkDTO[];
-  /** Notes and canvases, by their old path, whose links Obsidian may rewrite. Every other file keeps its bytes. */
+  /** Notes and canvases, by their old path, whose links may be rewritten. Every other file keeps its bytes. */
   mayChange: string[];
+  /** What each rewritten file ends with, by its old path. Empty for Obsidian, whose spelling is not known before. */
+  after: { path: string; sha256: string }[];
   warnings: NoteOperationIssueDTO[];
   blockers: NoteOperationIssueDTO[];
 }
@@ -75,14 +82,16 @@ export const isIn = (folder: string, path: string): boolean => path.startsWith(`
 
 export const count = (amount: number, one: string) => `${amount} ${one}${amount === 1 ? "" : "s"}`;
 
-interface Layout {
+export interface Layout {
   moves: NoteFileMoveDTO[];
   createFolders: string[];
   removeFolders: string[];
 }
 
 /** The files and folders that change place, or why they cannot. */
-function planLayout(state: VaultState, source: string, destination: string, stuck: readonly StuckEntry[]): Layout | string[] {
+export function planLayout(
+  state: VaultState, source: string, destination: string, stuck: readonly StuckEntry[], mover: NoteMover,
+): Layout | string[] {
   const { files, folders, symlinks } = state;
   if (validateFolderPath(source)) return ["That file or folder cannot be moved from here"];
   const isFolder = folders.has(source);
@@ -103,7 +112,7 @@ function planLayout(state: VaultState, source: string, destination: string, stuc
   if (parent !== "" && !folders.has(parent)) return [`There is no folder ${parent}`];
 
   const caseOnly = destination.toLowerCase() === source.toLowerCase();
-  if (caseOnly && isFolder) return ["Obsidian cannot change only the capital letters of a folder. Rename it to something else first"];
+  if (caseOnly && isFolder) return [`${mover === "app" ? "Notes" : "Obsidian"} cannot change only the capital letters of a folder. Rename it to something else first`];
   const wanted = destination.toLowerCase();
   const taken = [...files, ...folders, ...symlinks].find(path => path !== source && path.toLowerCase() === wanted);
   if (taken !== undefined) return [`${taken} already exists`];
@@ -143,7 +152,7 @@ export function mentions(text: string, names: readonly string[]): boolean {
 }
 
 /**
- * Plans the move of `source` to `destination`. `stuck` lists what the walk found in the moved folder
+ * Plans the move of `source` to `destination` by Obsidian. `stuck` lists what the walk found in the moved folder
  * that cannot be moved. Nothing is read or written.
  */
 export function planMove(
@@ -154,9 +163,9 @@ export function planMove(
   stuck: readonly StuckEntry[] = [],
 ): MovePlan {
   const plan: MovePlan = {
-    kind: "move", source, destination, moves: [], createFolders: [], removeFolders: [], updates: [], mayChange: [], warnings: [], blockers: [],
+    kind: "move", mover: "obsidian", source, destination, moves: [], createFolders: [], removeFolders: [], updates: [], mayChange: [], after: [], warnings: [], blockers: [],
   };
-  const layout = planLayout(state, source, destination, stuck);
+  const layout = planLayout(state, source, destination, stuck, "obsidian");
   if (Array.isArray(layout)) return { ...plan, blockers: layout.map(message => issue(message)) };
   Object.assign(plan, layout);
 

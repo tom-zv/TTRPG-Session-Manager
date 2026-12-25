@@ -4,14 +4,14 @@ import type { NoteOperationIssueDTO, NoteOperationLinkDTO } from "shared/DTO/not
 import type { VaultLink } from "./links.js";
 import { textAroundLinks } from "./links.js";
 import { meaningOf, movedPaths, namedPath, placeOf, showsFirst, type MovePlan } from "./plan.js";
-import { endingIn, isCanvas, pathsOf, readCanvas, textsOf, type LinkedText, type VaultState, type VaultText } from "./vaultState.js";
+import { endingIn, isCanvas, pathsOf, readCanvas, textsOf, withReadableCanvases, type LinkedText, type VaultState, type VaultText } from "./vaultState.js";
 
 /** The vault with the hash of every visible file. */
 export interface HashedVault extends VaultState {
   hashes: ReadonlyMap<string, string>;
 }
 
-export type ExpectedMove = Pick<MovePlan, "moves" | "createFolders" | "removeFolders" | "mayChange">;
+export type ExpectedMove = Pick<MovePlan, "moves" | "createFolders" | "removeFolders" | "mayChange"> & Partial<Pick<MovePlan, "mover" | "after">>;
 
 export interface Verdict {
   problems: NoteOperationIssueDTO[];
@@ -93,7 +93,11 @@ function canvasFrame(content: VaultText): unknown {
   return value;
 }
 
-export function verifyMove(before: HashedVault, now: HashedVault, plan: ExpectedMove): Verdict {
+export function verifyMove(vaultBefore: HashedVault, vaultNow: HashedVault, plan: ExpectedMove): Verdict {
+  const isByApp = plan.mover === "app";
+  const before = isByApp ? withReadableCanvases(vaultBefore) : vaultBefore;
+  const now = isByApp ? withReadableCanvases(vaultNow) : vaultNow;
+  const written = new Map(plan.after?.map(({ path, sha256 }) => [path, sha256]));
   const moved = movedPaths(plan.moves);
   const at = (path: string) => moved.get(path) ?? path;
   const changeable = new Set(plan.mayChange);
@@ -118,6 +122,9 @@ export function verifyMove(before: HashedVault, now: HashedVault, plan: Expected
     } else if (!changeable.has(path)) {
       damaged.add(path);
       report(`${place} was changed, though nothing in it had to`);
+    } else if (isByApp && current !== written.get(path)) {
+      damaged.add(path);
+      report(`${place} does not hold the text that was written`);
     }
   }
   for (const path of now.hashes.keys()) {

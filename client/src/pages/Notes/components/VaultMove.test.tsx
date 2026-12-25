@@ -42,7 +42,7 @@ beforeEach(() => {
     configured: true, vaultId, truncated: false, assets: ["Maps/town.png"], folders: ["Crew", "Crew/Empty", "Maps"],
     notes: [captain, "Crew/Cook.md", "Log.md"].map(path => ({ path })),
   };
-  operations = { vaultId, setupProblems: [], trashProblems: [], operation: null };
+  operations = { vaultId, mover: "obsidian", setupProblems: [], trashProblems: [], operation: null };
   preview = {};
   finish = (change = {}, paths = [skipper, "Crew/Cook.md", "Log.md"]) => {
     tree = { ...tree, notes: paths.map(path => ({ path })) };
@@ -293,6 +293,26 @@ test("Without Obsidian the reason and Check connection stand where a move would 
   await user.type(vault().getByRole("textbox", { name: "Name" }), "Deck{Enter}");
   await waitFor(() => expect(folderRow("Deck")).toHaveFocus());
   expect(sentTo("/folder")).toEqual([{ path: "Crew/Empty/Deck", vaultId }]);
+});
+
+test("When the app moves files itself nothing asks for a connection, neither at the setup nor at a refused plan", async () => {
+  operations.mover = "app";
+  operations.setupProblems = ["NOTES_BACKUP_DIR is not set"];
+  const user = await open();
+  let menu = await rowMenu(user, row("Captain"));
+  await user.click(menu.getByRole("menuitem", { name: "Rename" }));
+  expect(await dialog().findByText(/NOTES_BACKUP_DIR is not set/)).toBeVisible();
+  expect(dialog().queryByRole("button", { name: "Check connection" })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  operations.setupProblems = [];
+  preview = { needsSetup: true, blockers: [{ message: "The backup folder is gone", links: [] }] };
+  menu = await rowMenu(user, row("Captain"));
+  await user.click(menu.getByRole("menuitem", { name: "Rename" }));
+  await user.type(await dialog().findByRole("textbox", { name: /New name/ }), "Skipper{Enter}");
+  expect(await dialog().findByText(/The backup folder is gone/)).toBeVisible();
+  expect(dialog().queryByRole("button", { name: "Check connection" })).toBeNull();
+  expect(sentTo("/operations/connection")).toEqual([]);
 });
 
 test("A refused copy says why", async () => {

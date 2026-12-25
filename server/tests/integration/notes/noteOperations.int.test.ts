@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { NoteImagesDTO, NoteOperationDTO, NoteOperationPreviewDTO, NoteOperationsDTO, NoteTrashDTO } from "shared/DTO/notes/types.js";
+import type { NoteDTO, NoteImagesDTO, NoteOperationDTO, NoteOperationPreviewDTO, NoteOperationsDTO, NoteTrashDTO, NoteVersionsDTO } from "shared/DTO/notes/types.js";
+import { corpusWithMira, linkCorpus } from "../../fixtures/noteLinkCorpus.js";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { installFakeObsidian, type FakeObsidian } from "../../support/fakeObsidian.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -108,6 +109,75 @@ test("without Obsidian a GM trashes a folder and an image, sees both in the tras
   expect(await fs.readFile(path.join(vault, "Crew/Captain.md"), "utf8")).toBe("# Captain\n");
   expect(await read<NoteTrashDTO>("/trash")).toMatchObject({ entries: [{ path: "map.png" }] });
   for (const entryId of [crew.id, "../../x"]) await post("/operations/preview", { vaultId, kind: "restore", entryId }, 404);
+  expect(await obsidian.moves()).toEqual([]);
+  expect(answers.join("\n")).not.toContain(base);
+}, 60_000);
+
+test("with NOTES_MOVE_WITH=app and no Obsidian a GM renames a note, a picture and a folder, and every link and byte is right", async () => {
+  vi.stubEnv("NOTES_MOVE_WITH", "app");
+  vi.stubEnv("NOTES_OBSIDIAN_CLI", "");
+  vi.stubEnv("NOTES_OBSIDIAN_VAULT", "");
+  await fs.rm(vault, { recursive: true });
+  const put = async (rel: string, content: string | Buffer) => {
+    await fs.mkdir(path.dirname(path.join(vault, rel)), { recursive: true });
+    await fs.writeFile(path.join(vault, rel), content);
+  };
+  for (const [rel, content] of Object.entries(linkCorpus)) await put(rel, content);
+  await fs.mkdir(path.join(vault, "Crew/Empty"));
+  const bytes = async () => {
+    const found: Record<string, string> = {};
+    for (const entry of await fs.readdir(vault, { recursive: true, withFileTypes: true })) {
+      const abs = path.join(entry.parentPath, entry.name);
+      if (entry.isFile()) found[path.relative(vault, abs)] = await fs.readFile(abs, "latin1");
+    }
+    return found;
+  };
+  const expected = (files: Record<string, string | Buffer>) =>
+    Object.fromEntries(Object.entries(files).map(([rel, content]) => [rel, Buffer.from(content).toString("latin1")]));
+
+  const { vaultId, mover, setupProblems } = await get();
+  expect([mover, setupProblems]).toEqual(["app", []]);
+  expect((await post<{ problem: string }>("/operations/connection", { vaultId }, 200)).problem).toContain("without Obsidian");
+  const move = async (source: string, destination: string) => {
+    const preview = await post<NoteOperationPreviewDTO>("/operations/preview", { vaultId, kind: "move", source, destination }, 200);
+    expect(preview.blockers).toEqual([]);
+    await post("/operations/commit", { vaultId, operationId: preview.id }, 202);
+    expect(await settled()).toMatchObject({ id: preview.id, state: "verified", problems: [] });
+    return preview;
+  };
+  // A saved version goes along with the note.
+  const url = "/api/notes/note?path=" + encodeURIComponent("Crew/Captain.md");
+  const { hash } = (await asToken(agent.get(url), token).expect(200)).body as NoteDTO;
+  const save = async (text: string, known: string) => (await asToken(agent.put(url), token)
+    .set("If-Match", known).set("Content-Type", "text/markdown").send(text).expect(200)).body as NoteDTO;
+  await save(String(linkCorpus["Crew/Captain.md"]), (await save("draft\n", hash)).hash);
+
+  await move("Crew/Captain.md", "Crew/Mira.md");
+  expect(await bytes()).toEqual(expected(corpusWithMira));
+  const versions = (await asToken(agent.get("/api/notes/versions?path=" + encodeURIComponent("Crew/Mira.md")), token).expect(200)).body as NoteVersionsDTO;
+  expect(versions.versions).toHaveLength(2);
+
+  await move("Crew/Mira.md", "Crew/mira.md");
+  await move("Crew/mira.md", "Crew/Mira.md");
+  await move("Maps/old map.png", "Maps/chart.png");
+  expect(await fs.readFile(path.join(vault, "Board.canvas"), "utf8")).toContain('"background":"Maps/chart.png"');
+  await move("Maps/chart.png", "Maps/old map.png");
+  expect(await bytes()).toEqual(expected(corpusWithMira));
+  await move("Crew", "Maps/Team");
+  expect(await fs.readdir(path.join(vault, "Maps/Team"))).toEqual(["Cook.md", "Deep", "Empty", "Mira.md", "face é.png"]);
+  expect(await fs.readFile(path.join(vault, "Bom.md"), "utf8")).toBe(corpusWithMira["Bom.md"]);
+  await move("Maps/Team", "Crew");
+  // The way out of the folder and back in went through its name, so it was written anew.
+  const { "Crew/Cook.md": cook, ...rest } = await bytes();
+  const { "Crew/Cook.md": oldCook, ...restBefore } = expected(corpusWithMira);
+  expect(rest).toEqual(restBefore);
+  expect(cook).toBe(oldCook!.replace("(../Crew/Mira.md)", "(Mira.md)"));
+
+  // Links that have nothing to do with the move, whose short name then fits two notes.
+  await put("Free.md", "");
+  await put("Lone.md", "[[Cook|the cook]] and [c](Cook.md)\n");
+  expect(await move("Free.md", "Maps/Cook.md")).toMatchObject({ updates: [{ path: "Lone.md" }, { path: "Lone.md" }] });
+  expect(await fs.readFile(path.join(vault, "Lone.md"), "utf8")).toBe("[[Crew/Cook|the cook]] and [c](Crew/Cook.md)\n");
   expect(await obsidian.moves()).toEqual([]);
   expect(answers.join("\n")).not.toContain(base);
 }, 60_000);

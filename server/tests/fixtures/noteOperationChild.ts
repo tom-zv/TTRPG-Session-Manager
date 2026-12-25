@@ -1,7 +1,9 @@
 /**
  * Forked by operations.test.ts and trash.test.ts, which kill it with SIGKILL. It moves SOURCE to
  * DESTINATION, trashes TRASH, restores the trash entry ENTRY, or puts the operation RESTORE back, and
- * hangs at the step named by PAUSE_AT after telling its parent.
+ * hangs at the step named by PAUSE_AT after telling its parent. When the app moves files itself, PAUSE_AT can
+ * also be "app <step> <n>": before the nth `rename` (a name is taken away), `rewrite` (a finished text is put
+ * over the old one), `half` (one is half written), or `folder` (one is removed).
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -29,6 +31,7 @@ const realRmdir = fs.rmdir.bind(fs);
 const realLink = fs.link.bind(fs);
 fs.rename = async (from, to) => {
   if (PAUSE_AT === "trash record" && path.basename(path.dirname(String(to))) === "trash") await pause();
+  if (isInVault(to)) await pauseBefore("rewrite");
   await realRename(from, to);
   if (RESTORE || change.kind !== "move" || path.basename(path.dirname(String(to))) !== "operations") return;
   const { moves } = JSON.parse(await fs.readFile(to, "utf8")) as { moves: { step: string }[] };
@@ -37,12 +40,33 @@ fs.rename = async (from, to) => {
   const reached = { "first move": 0, "second move": 1, verification: moves.length }[PAUSE_AT!];
   if (confirmed === reached) await pause();
 };
+const [, appStep, appCount] = /^app (\w+) (\d+)$/.exec(PAUSE_AT ?? "") ?? [];
+let appSteps = 0;
+const pauseBefore = async (step: string) => {
+  if (step === appStep && ++appSteps === Number(appCount)) await pause();
+};
+const realOpen = fs.open.bind(fs);
+fs.open = async (target, ...rest) => {
+  const handle = await realOpen(target, ...rest);
+  if (rest[0] === "wx" && isInVault(target)) {
+    const writeFile = handle.writeFile.bind(handle);
+    handle.writeFile = async (data, options) => {
+      if (appStep === "half" && ++appSteps === Number(appCount)) {
+        await writeFile((data as Buffer).subarray(0, (data as Buffer).length / 2), options);
+        await pause();
+      }
+      return writeFile(data, options);
+    };
+  }
+  return handle;
+};
 let unlinked = 0;
 fs.unlink = async target => {
   if (isInVault(target)) {
+    await pauseBefore("rename");
     unlinked++;
     // While something is written back the file has both names now.
-    if (RESTORE ? unlinked === (PAUSE_AT === "second file" ? 2 : 1) : PAUSE_AT === ["", "first file", "second file"][unlinked]) await pause();
+    if (RESTORE ? !appStep && unlinked === (PAUSE_AT === "second file" ? 2 : 1) : PAUSE_AT === ["", "first file", "second file"][unlinked]) await pause();
   }
   return realUnlink(target);
 };
@@ -51,6 +75,7 @@ fs.link = async (from, to) => {
   return realLink(from, to);
 };
 fs.rmdir = async target => {
+  if (isInVault(target)) await pauseBefore("folder");
   if (PAUSE_AT === "folders" && isInVault(target)) await pause();
   await realRmdir(target);
   if (PAUSE_AT === "check" && target === path.join(process.env.NOTES_VAULT_DIR!, TRASH!)) await pause();

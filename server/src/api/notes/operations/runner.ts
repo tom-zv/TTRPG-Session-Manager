@@ -1,9 +1,11 @@
 /**
  * Changes to the vault's structure: preview, commit, and what to do when one went wrong. Obsidian carries
- * out a move. Removing and restoring is done here, by the steps in `../trash/`.
+ * out a move, or the app itself (`appMover.ts`) when `NOTES_MOVE_WITH` says so. Removing and restoring is
+ * done here, by the steps in `../trash/`.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import type {
   NoteChangeDTO,
   NoteMoveOperationDTO,
@@ -27,6 +29,8 @@ import { createBackupBeforeChange, openBackupContext, type ReadyContext } from "
 import { sameTree } from "../vaultBackup/vaultWalk.js";
 import { changeStructure, isStructureChanging } from "../vaultQueue.js";
 import { errorCode, VAULT_CHANGED, VAULT_UNAVAILABLE } from "../vaultStore.js";
+import { appSteps, chosenMover, type MoveSteps } from "./appMover.js";
+import { planAppMove } from "./appPlan.js";
 import {
   closeJournal as close,
   isOperationId,
@@ -43,10 +47,10 @@ import {
   type SeenFile,
   type TrashJournal,
 } from "./journal.js";
-import { bridgeProblem, connect, type Bridge, type MoveFailure } from "./obsidianBridge.js";
-import { planMove, type LinkFormat, type MovePlan } from "./plan.js";
-import { putBack, removeEmptyFolders } from "./putBack.js";
-import { BACKUP_DAMAGED, hashAt, inVault, readBackedUpVault, readVault, stuckEntries, type ReadCache, type ReadVault } from "./readVault.js";
+import { bridgeProblem, connect, type MoveFailure } from "./obsidianBridge.js";
+import { movedPaths, planMove, type LinkFormat, type MovePlan } from "./plan.js";
+import { putBack, removeEmptyFolders, removeLeftovers } from "./putBack.js";
+import { BACKUP_DAMAGED, hashAt, inVault, readBackedUpVault, readObject, readVault, stuckEntries, type ReadCache, type ReadVault } from "./readVault.js";
 import { compareWithBefore, NO_TROUBLE, verifyMove, type HashedVault, type KnownTrouble } from "./verify.js";
 
 /** Node reads no larger file at once, and bringing a file back does. */
@@ -175,8 +179,12 @@ async function setupProblems(context: BackupContext): Promise<string[]> {
   const problems: string[] = [];
   const missing = locationProblem(context);
   if (missing !== null) problems.push(`${missing}. A backup is made before anything is moved`);
-  const problem = await bridgeProblem(root);
-  if (problem !== null) problems.push(problem);
+  const chosen = chosenMover();
+  if (chosen.mover === null) problems.push(chosen.problem);
+  else if (chosen.mover === "obsidian") {
+    const problem = await bridgeProblem(root);
+    if (problem !== null) problems.push(problem);
+  }
   return problems;
 }
 
@@ -208,7 +216,7 @@ async function lastOperation(context: ReadyContext): Promise<Journal | null> {
 export async function getOperations(): Promise<NoteOperationsDTO> {
   const context = await resolveBackupContext();
   const problems = await setupProblems(context);
-  const answer = { vaultId: context.vaultId!, setupProblems: problems, trashProblems: trashProblems(context) };
+  const answer = { vaultId: context.vaultId!, mover: chosenMover().mover, setupProblems: problems, trashProblems: trashProblems(context) };
   if (live) return { ...answer, operation: describeLive(live) };
   if (context.location.state !== "ready") return { ...answer, operation: null };
   try {
@@ -236,14 +244,19 @@ async function openRoot(vaultId: string): Promise<{ context: BackupContext; root
 
 export async function checkConnection(vaultId: string): Promise<NoteObsidianConnectionDTO> {
   const { root } = await openRoot(vaultId);
+  const chosen = chosenMover();
+  if (chosen.mover !== "obsidian") return { problem: chosen.mover === null ? chosen.problem : "Notes moves files itself here, without Obsidian" };
   const bridge = await connect(root);
   return { problem: "problem" in bridge ? bridge.problem : null };
 }
 
+/** Who carries out a move, and how Obsidian then spells links. */
+type Executor = { mover: "app" } | { mover: "obsidian"; format: LinkFormat };
+
 /** Plans `change` for the vault as `state` has it. `store` holds the trash, and is there for a restore. */
-async function planFor(store: string | null, vaultId: string, root: string, state: ReadVault, change: NoteChangeDTO, format: LinkFormat): Promise<Plan> {
+async function planFor(store: string | null, vaultId: string, root: string, state: ReadVault, change: NoteChangeDTO, executor: Executor): Promise<Plan> {
   switch (change.kind) {
-    case "move": return planMoveIn(root, state, change.source, change.destination, format);
+    case "move": return planMoveIn(root, state, change.source, change.destination, executor);
     case "trash": {
       const stuck = [];
       for (const source of change.sources) if (state.folders.has(source)) stuck.push(...await stuckEntries(root, source));
@@ -263,9 +276,11 @@ async function planFor(store: string | null, vaultId: string, root: string, stat
   }
 }
 
-async function planMoveIn(root: string, state: ReadVault, source: string, destination: string, format: LinkFormat): Promise<MovePlan> {
+async function planMoveIn(root: string, state: ReadVault, source: string, destination: string, executor: Executor): Promise<MovePlan> {
   const stuck = state.folders.has(source) ? await stuckEntries(root, source) : [];
-  const plan = planMove(state, source, destination, format, stuck);
+  // The app never follows a link to another folder, and no path it writes goes through one.
+  if (executor.mover === "app") return planAppMove(state, source, destination, stuck).plan;
+  const plan = planMove(state, source, destination, executor.format, stuck);
   if (state.linkedFolders.length > 0) {
     plan.blockers.push({
       message: `The vault holds links to other folders (${state.linkedFolders.join(", ")}). Obsidian follows them and could change notes there, which no backup holds`,
@@ -297,17 +312,18 @@ export async function previewOperation(vaultId: string, change: NoteChangeDTO): 
     if (last?.state === "running") problems.push(RUNS_ELSEWHERE);
     else if (last?.state === "needs-recovery") problems.push(UNFINISHED);
   }
+  const { mover } = chosenMover();
   const [state, bridge] = await Promise.all([
     readVault(root, false),
     // Obsidian may have to start for this, so not when it cannot be used anyway.
-    isMove && problems.length === 0 ? connect(root) : null,
+    isMove && mover === "obsidian" && problems.length === 0 ? connect(root) : null,
   ]);
   if (bridge && "problem" in bridge) {
     problems.push(bridge.problem);
     needsSetup = true;
   }
-  const format = bridge && "format" in bridge ? bridge.format : "shortest";
-  const plan = await planFor(context.store, vaultId, root, state, change, format);
+  const executor: Executor = mover === "app" ? { mover } : { mover: "obsidian", format: bridge && "format" in bridge ? bridge.format : "shortest" };
+  const plan = await planFor(context.store, vaultId, root, state, change, executor);
   const id = newOperationId(lastId);
   previews.set(id, { vaultId, change, subject: subjectOfPlan(plan, change), fingerprint: fingerprintOf(plan, await hashesOf(root, affectedBy(plan))) });
   plan.blockers.unshift(...problems.map(message => ({ message, links: [] })));
@@ -378,9 +394,12 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
   if (last && last.id >= id) throw lookAgain();
 
   const { change, fingerprint } = preview;
-  const bridge = change.kind === "move" ? await connect(root) : null;
+  const chosen = chosenMover();
+  if (change.kind === "move" && chosen.mover === null) throw blocked(chosen.problem);
+  const bridge = change.kind === "move" && chosen.mover === "obsidian" ? await connect(root) : null;
   if (bridge && "problem" in bridge) throw blocked(bridge.problem);
-  const planNow = (state: ReadVault) => planFor(store, vaultId, root, state, change, bridge?.format ?? "shortest");
+  const executor: Executor = chosen.mover === "app" ? { mover: "app" } : { mover: "obsidian", format: bridge?.format ?? "shortest" };
+  const planNow = (state: ReadVault) => planFor(store, vaultId, root, state, change, executor);
   const state = await readVault(root, false);
   const plan = await planNow(state).catch(whenEntryIsGone);
   const affected = affectedBy(plan);
@@ -416,8 +435,11 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
   };
 
   if (plan.kind === "move") {
+    // Made of the bytes in the backup, which are the ones that are replaced.
+    const byApp = plan.mover === "app" ? planAppMove(before!, plan.source, plan.destination) : null;
+    if (byApp && (byApp.plan.blockers.length > 0 || !isDeepStrictEqual(byApp.plan.after, plan.after))) throw lookAgain();
     const journal: MoveJournal = {
-      ...common, problems: [], kind: "move", source: plan.source, destination: plan.destination, backupId: backup!.id,
+      ...common, problems: [], kind: "move", mover: plan.mover, ...byApp && { after: plan.after }, source: plan.source, destination: plan.destination, backupId: backup!.id,
       moves: plan.moves.map(move => ({ ...move, step: "waiting" })),
       createFolders: plan.createFolders, removeFolders: plan.removeFolders, mayChange: plan.mayChange,
       before: affected.map(path => ({ path, sha256: hashes.get(path)! })),
@@ -425,7 +447,8 @@ async function run(context: ReadyContext, id: string, preview: Preview, started:
     };
     await begin(journal);
     try {
-      const failure = await carryOut(store, root, journal, bridge!, current);
+      const steps = byApp ? appSteps(root, { ...journal, after: plan.after }, byApp.contents) : { move: bridge!.move, finish: () => Promise.resolve(null) };
+      const failure = await carryOut(store, root, journal, steps, current);
       current.phase = "verifying";
       await conclude(store, root, journal, before!, failure);
     } catch (err) {
@@ -493,8 +516,8 @@ async function openInventory(store: string, vaultId: string, backupId: string): 
   return inventory;
 }
 
-/** Sends the moves one by one, each recorded before and after. Null when all were confirmed. */
-async function carryOut(store: string, root: string, journal: MoveJournal, bridge: Bridge, progress: Live): Promise<MoveFailure | null> {
+/** Carries out the moves one by one, each recorded before and after. Null when all were confirmed. */
+async function carryOut(store: string, root: string, journal: MoveJournal, steps: MoveSteps, progress: Live): Promise<MoveFailure | null> {
   for (const folder of journal.createFolders) {
     try {
       await fs.mkdir(inVault(root, folder));
@@ -509,27 +532,42 @@ async function carryOut(store: string, root: string, journal: MoveJournal, bridg
   };
   for (const move of journal.moves) {
     await record(move, "sent");
-    const failure = await bridge.move(move.from, move.to);
+    const failure = await steps.move(move.from, move.to);
     if (failure) return failure;
     await record(move, "confirmed");
     progress.filesDone++;
   }
+  const failure = await steps.finish();
+  if (failure) return failure;
   await removeEmptyFolders(root, journal.removeFolders);
   return null;
 }
 
 /**
+ * Whether these are the bytes the file had before the change or, when the app moves it, was to get from it.
+ * Any other bytes were written by somebody else.
+ */
+function isKnownText(journal: MoveJournal, path: string, hash: string | undefined): boolean {
+  const has = (files: MoveJournal["before"] | undefined) => files?.some(file => file.path === path && file.sha256 === hash) ?? false;
+  return has(journal.before) || has(journal.after);
+}
+
+/**
  * Closes the operation as failed when the vault was looked at again and is as it was before. Edits are
- * told apart from damage only when Obsidian was never asked for anything. False when it is not so.
+ * told apart from damage by their bytes when the app does the move, else only when Obsidian was never
+ * asked for anything. False when it is not so.
  */
 async function closeAsFailed(store: string, root: string, journal: MoveJournal, before: HashedVault, now: HashedVault, message: string): Promise<boolean> {
   const isBack = journal.moves.every(({ from, to }) => now.hashes.has(from) && !now.hashes.has(to))
     && journal.removeFolders.every(folder => now.folders.has(folder));
   if (!isBack) return false;
   await removeEmptyFolders(root, [...journal.createFolders].reverse());
-  const { wrong, since } = compareWithBefore(before, await readVault(root, true), journal, NO_TROUBLE);
-  const wasNeverAsked = journal.moves.every(({ step }) => step === "waiting");
-  if (wrong.length > 0 || since.length > 0 && !wasNeverAsked) return false;
+  const left = await readVault(root, true);
+  const { wrong, since } = compareWithBefore(before, left, journal, NO_TROUBLE);
+  const areEdits = journal.mover === "app"
+    ? since.every(({ path }) => !isKnownText(journal, path, left.hashes.get(path)))
+    : journal.moves.every(({ step }) => step === "waiting");
+  if (wrong.length > 0 || since.length > 0 && !areEdits) return false;
   await close(store, journal, { state: "failed", message, problems: issuesOf(since) });
   return true;
 }
@@ -546,7 +584,8 @@ async function conclude(store: string, root: string, journal: MoveJournal, befor
     const started = Date.now();
     const now = await readVault(root, true, cache);
     const verdict = verifyMove(before, now, journal);
-    const isOver = started >= deadline;
+    // What the app does is done when it says so. Obsidian may still be writing.
+    const isOver = journal.mover === "app" || started >= deadline;
     if (verdict.problems.length === 0) {
       // Seen twice, because Obsidian may still be writing links that already led to the right file.
       if (isOver || good && sameTree(good.tree, now.tree)) {
@@ -556,7 +595,8 @@ async function conclude(store: string, root: string, journal: MoveJournal, befor
     } else {
       good = null;
       if (isOver || failure?.refused) {
-        const reason = failure?.message ?? "Obsidian said that it moved the files, but nothing changed on disk";
+        const reason = failure?.message
+          ?? (journal.mover === "app" ? "The move could not be finished" : "Obsidian said that it moved the files, but nothing changed on disk");
         if (await closeAsFailed(store, root, journal, before, now, `${reason}. Nothing was changed`)) return;
         const message = failure ? `${failure.message}. The rest was not started` : "The vault is not as it should be after the move";
         return recordTrouble(store, journal, before, await readVault(root, true, cache), message, true);
@@ -570,6 +610,19 @@ async function conclude(store: string, root: string, journal: MoveJournal, befor
 async function recordStop({ store, root }: ReadyContext, journal: MoveJournal, before: HashedVault): Promise<void> {
   if (journal.state !== "running" || root === null) return;
   await conclude(store, root, journal, before, { message: "The change was interrupted", refused: false });
+}
+
+/** Takes away what the app was writing when its process ended. */
+async function clearLeftovers(store: string, root: string, journal: MoveJournal, before: HashedVault): Promise<void> {
+  if (journal.mover !== "app") return;
+  const moved = movedPaths(journal.moves);
+  const { contents } = planAppMove(before, journal.source, journal.destination);
+  // Not only the files with a new text: Put back writes any of them that is missing.
+  await removeLeftovers(journal.before.flatMap(({ path, sha256 }) => [...new Set([path, moved.get(path) ?? path])].map(place => ({
+    abs: inVault(root, place),
+    // The new text on the way there, the old one on the way back.
+    contents: async () => [...contents.has(path) ? [contents.get(path)!] : [], await readObject(store, sha256)],
+  }))));
 }
 
 /** What is not right now: against the finished move, or against the old vault when nothing has moved. */
@@ -593,7 +646,10 @@ async function recordTrouble(
   const targets = new Map(journal.moves.map(({ from, to }) => [from, to]));
   const paths = new Set(journal.before.map(file => file.path));
   let doubtful: ReadonlySet<string> = paths;
-  if (before) {
+  if (journal.mover === "app") {
+    // The hashes tell who wrote what, after a crash too. Files outside the plan are never touched, so they are left out.
+    doubtful = new Set([...paths].filter(path => !isKnownText(journal, path, now.hashes.get(targets.get(path) ?? path) ?? now.hashes.get(path))));
+  } else if (before) {
     for (const path of verifyMove(before, now, journal).outside) paths.add(path);
     // After a crash nobody saw who wrote what: only links repaired for the moves that happened are surely Obsidian's.
     const done = journal.moves.filter(({ from, to }) => now.hashes.has(to) && !now.hashes.has(from));
@@ -613,10 +669,10 @@ async function recordTrouble(
   await close(store, journal, {
     state: "needs-recovery", message, linksChecked: 0, seen,
     problems: before ? problemsOf(before, now, journal, NO_TROUBLE) : [{ message: BACKUP_DAMAGED, links: [] }],
-    ...before && {
+    ...before && (journal.mover === "app" ? { added: [], missingFolders: [] } : {
       added: [...[...now.hashes.keys()].filter(isNew(before.hashes)), ...[...now.folders].filter(isNew(before.folders))],
       missingFolders: [...before.folders].filter(folder => !now.folders.has(folder) && !journal.removeFolders.includes(folder)),
-    },
+    }),
   });
 }
 
@@ -654,6 +710,7 @@ async function judgeAbandoned(context: ReadyContext, journal: Journal): Promise<
     await recordTrouble(store, journal, null, now, message, false);
     return journal;
   }
+  await clearLeftovers(store, root, journal, before);
   const isMoved = journal.moves.every(({ from, to }) => now.hashes.has(to) && !now.hashes.has(from))
     && journal.createFolders.every(folder => now.folders.has(folder));
   if (isMoved && journal.removeFolders.some(folder => now.folders.has(folder))) {
@@ -666,7 +723,7 @@ async function judgeAbandoned(context: ReadyContext, journal: Journal): Promise<
     return journal;
   }
   // What Obsidian confirmed and the disk does not show may still come.
-  const isAnyConfirmed = journal.moves.some(({ step }) => step === "confirmed");
+  const isAnyConfirmed = journal.mover === "obsidian" && journal.moves.some(({ step }) => step === "confirmed");
   if (!isAnyConfirmed && await closeAsFailed(store, root, journal, before, now, `${message}. Nothing had been moved`)) return journal;
   await recordTrouble(store, journal, before, await readVault(root, true), message, false);
   return journal;
@@ -695,7 +752,8 @@ function withLaterEdits(before: HashedVault, now: HashedVault, journal: MoveJour
     if (current === undefined) {
       if (file) continue;
       for (const map of [hashes, notes, canvases]) map.delete(path);
-    } else if (current !== (file ? (place === file.to ? file.sha256AtTo : file.sha256AtFrom) : hash)) {
+    } else if (journal.mover === "app" ? !isKnownText(journal, path, current) && current !== hash
+      : current !== (file ? (place === file.to ? file.sha256AtTo : file.sha256AtFrom) : hash)) {
       take(path, place);
     }
   }
@@ -733,6 +791,11 @@ async function recover(context: ReadyContext, journal: Journal, action: NoteOper
   if (root === null) throw new HttpError(503, VAULT_UNAVAILABLE);
   if (journal.kind !== "move") {
     return recoverEntries(store, root, journal, action).catch((err: unknown) => { throw stoppedPuttingBack(err); });
+  }
+  if (journal.mover === "app") {
+    // Putting back may have been stopped too. Without its backup nothing tells such a file from another.
+    await openBackup(context, journal.backupId).then(({ before }) => clearLeftovers(store, root, journal, before))
+      .catch((err: unknown) => console.error("Notes: temporary files could not be looked for.", err));
   }
   if (action === "keep") {
     await close(store, journal, { state: "accepted", problems: await findBroken(context, root, journal), message: null });

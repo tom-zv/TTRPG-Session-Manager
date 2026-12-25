@@ -7,7 +7,7 @@ import path from "node:path";
 import type { NoteOperationIssueDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { folderOf } from "shared/domain/notes/noteReferences.js";
 import { closeJournal, type RestoreJournal, type TrashJournal } from "../operations/journal.js";
-import { putBytes, removeEmptyFolders } from "../operations/putBack.js";
+import { putBytes, removeEmptyFolders, removeLeftovers } from "../operations/putBack.js";
 import { hashAt, inVault, readObject } from "../operations/readVault.js";
 import type { InventoryFile } from "../vaultBackup/format.js";
 import { checkObject } from "../vaultBackup/objects.js";
@@ -63,27 +63,8 @@ async function removeFile(root: string, { path: rel, sha256 }: InventoryFile): P
   return true;
 }
 
-/** Takes away what `putBytes` left when it was killed: a hidden file beside the target with some of its bytes. */
-async function removeLeftovers(store: string, root: string, files: readonly InventoryFile[]): Promise<void> {
-  const byFolder = new Map<string, InventoryFile[]>();
-  for (const file of files) {
-    const folder = path.dirname(inVault(root, file.path));
-    byFolder.set(folder, [...byFolder.get(folder) ?? [], file]);
-  }
-  for (const [folder, inside] of byFolder) {
-    const names = (await fs.readdir(folder).catch(() => [])).filter(name => /^\..*\.[0-9a-f]{8}\.tmp$/s.test(name));
-    for (const name of names) {
-      const file = inside.find(({ path: rel }) => name.slice(1, -".12345678.tmp".length) === path.basename(rel).slice(0, 100));
-      if (!file) continue;
-      try {
-        const left = await fs.readFile(path.join(folder, name));
-        if ((await readObject(store, file.sha256)).subarray(0, left.length).equals(left)) await fs.unlink(path.join(folder, name));
-      } catch (err) {
-        console.error("Notes: a temporary file could not be removed.", err);
-      }
-    }
-  }
-}
+const clearLeftovers = (store: string, root: string, files: readonly InventoryFile[]): Promise<void> =>
+  removeLeftovers(files.map(file => ({ abs: inVault(root, file.path), contents: async () => [await readObject(store, file.sha256)] })));
 
 /** The files whose stored bytes are missing or wrong. */
 export async function findDamaged(store: string, files: readonly InventoryFile[]): Promise<string[]> {
@@ -186,7 +167,7 @@ const changedText = (rel: string) => `${rel} was changed since and was left as i
 
 /** Says what the disk shows of a removal, and ends the operation when it was done wholly or not at all. */
 async function settleRemoval(store: string, root: string, journal: TrashJournal, undone: Undone, message: string | null, isKnown = true): Promise<void> {
-  await removeLeftovers(store, root, journal.files);
+  await clearLeftovers(store, root, journal.files);
   let look = await lookAtRemoval(root, journal, isKnown);
   const areFilesGone = journal.files.length > 0 && journal.files.every(file => look.gone.includes(file.path));
   if (areFilesGone) {
@@ -280,7 +261,7 @@ const notBack = ({ missing, others, lost }: RestoreLook): string[] => [
 
 /** Says what the disk shows of a restore, and ends the operation when it was done wholly or not at all. */
 async function settleReturn(store: string, root: string, journal: RestoreJournal, undone: Undone, message: string | null): Promise<void> {
-  await removeLeftovers(store, root, journal.files);
+  await clearLeftovers(store, root, journal.files);
   const look = await lookAtReturn(root, journal);
   if (notBack(look).length === 0) {
     // The entry first: should the process die in between, this is judged again.
@@ -338,7 +319,7 @@ export async function recoverEntries(
       : settleReturn(store, root, journal, "restored", journal.message);
   }
   if (action === "restore") return journal.kind === "trash" ? undoRemoval(store, root, journal) : undoReturn(store, root, journal);
-  await removeLeftovers(store, root, journal.files);
+  await clearLeftovers(store, root, journal.files);
   // The entry stays in the trash with everything in it, whatever is in the vault.
   const problems = journal.kind === "trash"
     ? (await lookAtRemoval(root, journal)).there.map(rel => `${rel} is still in the vault`)

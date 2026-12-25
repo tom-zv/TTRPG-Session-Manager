@@ -1,4 +1,3 @@
-import { isUtf8 } from "node:buffer";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MAX_NOTE_BYTES } from "shared/domain/notes/vaultPath.js";
@@ -9,22 +8,14 @@ import { objectPath } from "../vaultBackup/objects.js";
 import { VaultMoved, VaultUnreadable, vaultReadFailure, walkTree, type VaultTree, type WalkedFile } from "../vaultBackup/vaultWalk.js";
 import { errorCode, hashContent } from "../vaultStore.js";
 import type { StuckEntry } from "./plan.js";
-import { isCanvas, isNote, type VaultText } from "./vaultState.js";
+import { isCanvas, isNote, textOf, type VaultText } from "./vaultState.js";
 import type { HashedVault } from "./verify.js";
 
-const MAX_CANVAS_BYTES = 8 * MAX_NOTE_BYTES;
 const MAX_ATTEMPTS = 5;
 /** A file written this recently may be written again without its size or time changing. */
 const STILL_FRESH_MS = 2000;
 
 export const inVault = (root: string, rel: string): string => path.join(root, ...rel.split("/"));
-
-function textOf(rel: string, bytes: Buffer): VaultText {
-  const trouble = bytes.length > (isCanvas(rel) ? MAX_CANVAS_BYTES : MAX_NOTE_BYTES) ? "size"
-    : !isUtf8(bytes) ? "encoding"
-      : bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ? "bom" : null;
-  return { text: bytes.toString("utf8"), trouble };
-}
 
 interface KnownFile {
   sha256: string;

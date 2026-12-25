@@ -296,6 +296,24 @@ describe("something changes while it runs", () => {
     expect(await entries()).toHaveLength(1);
   });
 
+  test("a file put in place of the one being written back is kept, and the restore does not count as done", async () => {
+    await trash("Plain.md");
+    const without = await listing();
+    const realLink = fs.link.bind(fs);
+    let hidden = "";
+    vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+      await realLink(from, to);
+      if (to !== at("Plain.md")) return;
+      hidden = path.basename(String(from));
+      await writeFile(path.join(base, "saved"), "theirs\n");
+      await fs.rename(path.join(base, "saved"), from);
+    });
+    const failed = await restore();
+    expect(failed).toMatchObject({ state: "failed", message: expect.stringContaining("Plain.md") });
+    expect(await listing()).toEqual({ ...without, [hidden]: expect.stringContaining(sha256("theirs\n")) });
+    expect(await entries()).toHaveLength(1);
+  });
+
   test("a mark left on an entry by a crash goes once its files are missing, whatever the answer", async () => {
     await trash("Crew");
     editAfterJournal("Crew/Twin.md", "mine\n");

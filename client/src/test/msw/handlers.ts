@@ -39,7 +39,7 @@ export const handlers = [
     vaultId: "fixture-vault", cursor: "fixture-cursor", changed: [], added: [], removed: [], rescan: false,
   } satisfies NoteChangesDTO)),
   http.get("/api/notes/operations", () =>
-    HttpResponse.json({ vaultId: "fixture-vault", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
+    HttpResponse.json({ vaultId: "fixture-vault", mover: "obsidian", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
   http.get("/api/dnd5e/encounters/:id/opening-hp", () =>
     HttpResponse.json({ version: 0, party: [], others: [], unavailable: [] } satisfies OpeningHpReview)),

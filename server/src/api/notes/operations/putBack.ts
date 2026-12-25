@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { NoteOperationIssueDTO } from "shared/DTO/notes/types.js";
 import { HttpError } from "src/api/HttpErrors.js";
-import { forEachFew } from "../vaultBackup/files.js";
+import { digestFile, forEachFew } from "../vaultBackup/files.js";
 import type { Inventory } from "../vaultBackup/format.js";
 import { checkObject } from "../vaultBackup/objects.js";
 import { errorCode, hashContent } from "../vaultStore.js";
@@ -20,24 +20,49 @@ async function isTaken(from: string, to: string): Promise<boolean> {
   return fs.lstat(to).then(() => true, () => false);
 }
 
+const identityOf = (abs: string) => fs.lstat(abs, { bigint: true });
+type Identity = Awaited<ReturnType<typeof identityOf>>;
+/** A drive that numbers no files gives 0. */
+const isSame = (one: Identity, other: Identity) => one.ino !== 0n && one.dev === other.dev && one.ino === other.ino;
+
 async function isSameFile(a: string, b: string): Promise<boolean> {
-  const [one, other] = await Promise.all([fs.lstat(a, { bigint: true }), fs.lstat(b, { bigint: true })].map(stats => stats.catch(() => null)));
-  return Boolean(one && other && one.ino !== 0n && one.dev === other.dev && one.ino === other.ino);
+  const [one, other] = await Promise.all([a, b].map(abs => identityOf(abs).catch(() => null)));
+  return Boolean(one && other && isSame(one, other));
 }
 
-/** Gives a file another name. False, and nothing done, when something has that name. */
-async function renameWithoutReplacing(from: string, to: string): Promise<boolean> {
+/** `taken`: something has the new name. `replaced`: somebody put another file at the old name meanwhile. */
+export type RenameResult = "done" | "taken" | "replaced";
+
+/**
+ * Gives a file another name. Unless the answer is `done`, what is at the old name stays there. `sha256` is
+ * the hash of bytes that are also kept elsewhere: after `replaced` the file loses its new name again only
+ * while it has them, and with any other bytes it stays there.
+ *
+ * Node has no rename that refuses to replace, so this links the new name and then removes the old one.
+ * What is left of the gap: a file put at the old name after the last look at it and before `unlink`, with
+ * nothing in between but the two calls, is lost. The same goes for the new name when it is taken away. A drive that numbers no files is not looked at. On one
+ * without hard links a file that comes to the new name right before `rename` is replaced.
+ */
+export async function renameWithoutReplacing(from: string, to: string, sha256: string): Promise<RenameResult> {
+  const before = await identityOf(from);
   try {
     await fs.link(from, to);
   } catch (err) {
     const code = errorCode(err) ?? "";
     if (code !== "EEXIST" && !NO_HARD_LINK.has(code)) throw err;
-    if (await isTaken(from, to)) return false;
+    if (await isTaken(from, to)) return "taken";
     await fs.rename(from, to);
-    return true;
+    return "done";
+  }
+  const now = await identityOf(from);
+  // Replaced before the link was made, the new file has both names and moves as a whole.
+  if (before.ino !== 0n && !isSame(before, now) && !(await isSameFile(from, to))) {
+    const linked = await identityOf(to).catch(() => null);
+    if (linked && isSame(before, linked) && (await digestFile(to)).sha256 === sha256) await fs.unlink(to);
+    return "replaced";
   }
   await fs.unlink(from);
-  return true;
+  return "done";
 }
 
 /**
@@ -47,6 +72,7 @@ async function renameWithoutReplacing(from: string, to: string): Promise<boolean
 export async function putBytes(abs: string, bytes: Buffer, expected: string | null, mtimeNs: string): Promise<boolean> {
   const temp = path.join(path.dirname(abs), `.${path.basename(abs).slice(0, 100)}.${randomBytes(4).toString("hex")}.tmp`);
   const handle = await fs.open(temp, "wx");
+  let isOurs = true;
   try {
     try {
       await handle.writeFile(bytes);
@@ -56,13 +82,50 @@ export async function putBytes(abs: string, bytes: Buffer, expected: string | nu
     } finally {
       await handle.close();
     }
-    if (expected === null) return await renameWithoutReplacing(temp, abs);
+    if (expected === null) {
+      const result = await renameWithoutReplacing(temp, abs, hashContent(bytes));
+      isOurs = result !== "replaced";
+      return result === "done";
+    }
     await fs.chmod(temp, (await fs.stat(abs)).mode & 0o7777);
     if (hashContent(await fs.readFile(abs)) !== expected) return false;
     await fs.rename(temp, abs);
     return true;
   } finally {
-    await fs.rm(temp, { force: true });
+    if (isOurs) await fs.rm(temp, { force: true });
+  }
+}
+
+/** A file that may have been written, and every content it may have been given. */
+export interface WrittenFile {
+  abs: string;
+  contents: () => Promise<Buffer[]>;
+}
+
+/** Takes away what `putBytes` left when it was killed: a hidden file beside the target with some of its bytes. */
+export async function removeLeftovers(files: readonly WrittenFile[]): Promise<void> {
+  const byFolder = new Map<string, WrittenFile[]>();
+  for (const file of files) {
+    const folder = path.dirname(file.abs);
+    byFolder.set(folder, [...byFolder.get(folder) ?? [], file]);
+  }
+  for (const [folder, inside] of byFolder) {
+    const names = (await fs.readdir(folder).catch(() => [])).filter(name => /^\..*\.[0-9a-f]{8}\.tmp$/s.test(name));
+    for (const name of names) {
+      const start = name.slice(1, -".12345678.tmp".length);
+      const targets = inside.filter(({ abs }) => path.basename(abs).slice(0, 100) === start);
+      if (targets.length === 0) continue;
+      try {
+        const left = await fs.readFile(path.join(folder, name));
+        for (const file of targets) {
+          if (!(await file.contents()).some(content => content.subarray(0, left.length).equals(left))) continue;
+          await fs.unlink(path.join(folder, name));
+          break;
+        }
+      } catch (err) {
+        console.error("Notes: a temporary file could not be removed.", err);
+      }
+    }
   }
 }
 
@@ -117,12 +180,12 @@ export async function putBack(root: string, store: string, journal: MoveJournal,
       skip(`${to} was left where it is, because there is another file at ${from}`);
       return false;
     }
-    if (atTo !== sha256AtTo) {
-      skip(`${to} was changed since and was left where it is. ${inBackup}`);
-      return false;
-    }
-    if (await renameWithoutReplacing(inVault(root, to), inVault(root, from))) return true;
-    skip(`${to} was left where it is, because something else has the name ${from}`);
+    // A backup of the vault was made right before this, so what was seen there is kept.
+    const result = atTo === sha256AtTo ? await renameWithoutReplacing(inVault(root, to), inVault(root, from), atTo) : "replaced";
+    if (result === "done") return true;
+    skip(result === "taken"
+      ? `${to} was left where it is, because something else has the name ${from}`
+      : `${to} was changed since and was left where it is. ${inBackup}`);
     return false;
   };
 

@@ -69,7 +69,7 @@ beforeEach(() => {
     }),
     http.get("/api/notes/operations", async () => {
       await vault.answer;
-      return json({ vaultId: vault.id, setupProblems: [], operation: vault.operation, trashProblems: [] } satisfies NoteOperationsDTO);
+      return json({ vaultId: vault.id, mover: "obsidian", setupProblems: [], operation: vault.operation, trashProblems: [] } satisfies NoteOperationsDTO);
     }),
     http.post("/api/notes/changes", () => json({
       vaultId: vault.id, cursor: "c", changed: [], added: [], removed: [], rescan: true,

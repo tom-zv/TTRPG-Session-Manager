@@ -1,6 +1,10 @@
 /** What a vault holds, as the plan and the check of a move see it. No file access here. */
+import { isUtf8 } from "node:buffer";
 import { isImageTarget, nameOf, type FoundReference, type VaultPaths } from "shared/domain/notes/noteReferences.js";
+import { MAX_NOTE_BYTES } from "shared/domain/notes/vaultPath.js";
 import { linksOf, type FileLinks } from "./links.js";
+
+const MAX_CANVAS_BYTES = 8 * MAX_NOTE_BYTES;
 
 /** Why a note must not be rewritten by Obsidian, or null. */
 export type TextTrouble = "bom" | "encoding" | "size" | "link";
@@ -23,6 +27,13 @@ export interface VaultState {
 
 export const isNote = (path: string): boolean => path.endsWith(".md");
 export const isCanvas = (path: string): boolean => /\.canvas$/i.test(path);
+
+export function textOf(rel: string, bytes: Buffer): VaultText {
+  const trouble = bytes.length > (isCanvas(rel) ? MAX_CANVAS_BYTES : MAX_NOTE_BYTES) ? "size"
+    : !isUtf8(bytes) ? "encoding"
+      : bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ? "bom" : null;
+  return { text: bytes.toString("utf8"), trouble };
+}
 
 export function pathsOf(files: Iterable<string>, symlinks: readonly string[]): VaultPaths {
   const notePaths: string[] = [];
@@ -75,6 +86,17 @@ export function readCanvas(text: string): CanvasContent | null {
     }
   }
   return { value, files, texts };
+}
+
+/**
+ * The vault with canvases that start with a byte order mark made readable. Obsidian's rules leave such a
+ * canvas alone; the app keeps the mark and can change what follows it.
+ */
+export function withReadableCanvases<S extends VaultState>(state: S): S {
+  if (![...state.canvases.values()].some(({ trouble }) => trouble === "bom")) return state;
+  const canvases = new Map([...state.canvases].map(([path, content]) =>
+    [path, content.trouble === "bom" ? { text: content.text.slice(1), trouble: null } : content] as const));
+  return { ...state, canvases };
 }
 
 /** One text that can hold links: a note, or a card of a canvas. */

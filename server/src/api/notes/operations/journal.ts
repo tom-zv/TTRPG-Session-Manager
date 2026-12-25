@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { NoteFileMoveDTO, NoteOperationIssueDTO, NoteOperationState } from "shared/DTO/notes/types.js";
+import type { NoteFileMoveDTO, NoteMover, NoteOperationIssueDTO, NoteOperationState } from "shared/DTO/notes/types.js";
 import { HttpError } from "src/api/HttpErrors.js";
 import { ensureFolder, publishBytes } from "../vaultBackup/files.js";
 import { BACKUP_ID, isHash, isInventoryFile, isSafePath, type InventoryFile } from "../vaultBackup/format.js";
@@ -30,7 +30,7 @@ export function newOperationId(last?: string): string {
 }
 
 export interface JournalMove extends NoteFileMoveDTO {
-  /** Whether the command was about to be sent, and whether Obsidian confirmed it. */
+  /** Whether the file was about to be moved, and whether that was confirmed: by Obsidian, or because the app did it. */
   step: "waiting" | "sent" | "confirmed";
 }
 
@@ -65,12 +65,19 @@ interface JournalBase {
 export interface MoveJournal extends JournalBase {
   /** Records from before there was a trash have no kind. Reading one adds it. */
   kind: "move";
+  /**
+   * Who carries it out. The whole operation follows the rules of that one, whatever the setting says later.
+   * Records from before there was a choice have none. Reading one adds "obsidian".
+   */
+  mover: NoteMover;
   source: string;
   destination: string;
   moves: JournalMove[];
   createFolders: string[];
   removeFolders: string[];
   mayChange: string[];
+  /** What the app writes: the hash each file whose links change ends with, by its old path. Only with `mover` "app". */
+  after?: { path: string; sha256: string }[];
   /** The hashes before the change of the files that move or may be rewritten. */
   before: { path: string; sha256: string }[];
   /** Every file that is not as it should be or belongs to the plan; empty while there is no trouble. */
@@ -128,11 +135,15 @@ const STATES: readonly unknown[] = ["running", "verified", "failed", "needs-reco
 
 const isFileList = (value: unknown): value is InventoryFile[] => Array.isArray(value) && value.every(isInventoryFile);
 
+const isHashList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every(file => isRecord(file) && isSafePath(file.path) && isHash(file.sha256));
+
 const isMove = (value: Record<string, unknown>): boolean =>
-  isSafePath(value.source) && isSafePath(value.destination)
+  (value.mover === "app" ? isHashList(value.after) : value.mover === undefined || value.mover === "obsidian")
+  &&   isSafePath(value.source) && isSafePath(value.destination)
   && Array.isArray(value.moves) && value.moves.every(move => isRecord(move) && isSafePath(move.from) && isSafePath(move.to))
   && isPathList(value.createFolders) && isPathList(value.removeFolders) && isPathList(value.mayChange)
-  && Array.isArray(value.before) && value.before.every(file => isRecord(file) && isSafePath(file.path) && isHash(file.sha256))
+  && isHashList(value.before)
   && Array.isArray(value.seen) && value.seen.every(file => isRecord(file) && isSafePath(file.from) && isSafePath(file.to)
     && isHashOrNull(file.sha256AtFrom) && isHashOrNull(file.sha256AtTo) && typeof file.replaceable === "boolean")
   && (value.added === undefined || isPathList(value.added)) && (value.missingFolders === undefined || isPathList(value.missingFolders));
@@ -175,7 +186,10 @@ export async function readJournal(store: string, vaultId: string, id: string): P
   } catch {
     value = null;
   }
-  if (isJournal(value, id, vaultId)) return { ...value, kind: value.kind ?? "move" } as Journal;
+  if (isJournal(value, id, vaultId)) {
+    const kind = value.kind ?? "move";
+    return { ...value, kind, ...kind === "move" && { mover: (value as MoveJournal).mover ?? "obsidian" } } as Journal;
+  }
   throw new HttpError(500, `The record of the last change to the vault is damaged (${OPERATIONS}/${id}.json in the backup folder)`);
 }
 

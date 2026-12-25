@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { FiAlertTriangle, FiArrowRight, FiCheckCircle } from "react-icons/fi";
-import type { NoteOperationDTO, NoteOperationPhase, NoteOperationPreviewDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
+import type { NoteMover, NoteOperationDTO, NoteOperationPhase, NoteOperationPreviewDTO, NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { folderOf, nameOf } from "shared/domain/notes/noteReferences.js";
 import { fileSuffix, newNameProblem } from "shared/domain/notes/vaultName.js";
 import { Button } from "src/components/Button/Button.js";
@@ -66,6 +66,8 @@ interface MoveFormProps {
   request: MoveRequest;
   folders: string[];
   setupProblems: string[];
+  /** Who would do it. Only Obsidian can be asked whether it is there. */
+  mover: NoteMover | null;
   onSetupChecked: () => void;
   /** Notes with unsaved changes in this window, asked when it matters. */
   unsavedPaths: () => string[];
@@ -76,7 +78,7 @@ interface MoveFormProps {
 }
 
 /** Asks for the new name or folder, shows what it would do, and starts it once the GM has seen that. */
-function MoveForm({ vaultId, request, folders, setupProblems, onSetupChecked, unsavedPaths, onStart, fieldRef, onClose }: MoveFormProps) {
+function MoveForm({ vaultId, request, folders, setupProblems, mover, onSetupChecked, unsavedPaths, onStart, fieldRef, onClose }: MoveFormProps) {
   const id = useId();
   const { source, isFolder, how } = request;
   const suffix = isFolder ? "" : fileSuffix(source);
@@ -202,7 +204,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, onSetupChecked, un
 
       {setupProblems.length > 0 && (
         <Issues tone="danger" title="Notes cannot be moved yet" issues={setupProblems.map(message => ({ message, links: [] }))}>
-          <ConnectionCheck vaultId={vaultId} onConnected={onSetupChecked} />
+          {mover === "obsidian" && <ConnectionCheck vaultId={vaultId} onConnected={onSetupChecked} />}
         </Issues>
       )}
       <div className={styles.plan} role="status">
@@ -227,7 +229,7 @@ function MoveForm({ vaultId, request, folders, setupProblems, onSetupChecked, un
       {blockers.length > 0 && (
         <div role="alert">
           <Issues tone="danger" title="This cannot be done" issues={blockers}>
-            {plan?.needsSetup && <ConnectionCheck vaultId={vaultId} onConnected={look} />}
+            {mover === "obsidian" && plan?.needsSetup && <ConnectionCheck vaultId={vaultId} onConnected={look} />}
           </Issues>
         </div>
       )}
@@ -337,6 +339,7 @@ function shortName(operation: NoteOperationDTO): string {
 
 interface MoveStatusProps {
   operation: NoteOperationDTO;
+  mover: NoteMover | null;
   pending: NoteOperationRecovery | null;
   error: string | null;
   onRecover: (action: NoteOperationRecovery) => void;
@@ -344,7 +347,7 @@ interface MoveStatusProps {
 }
 
 /** How an operation goes, and the three answers to one that went wrong. */
-function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatusProps) {
+function MoveStatus({ operation, mover, pending, error, onRecover, onClose }: MoveStatusProps) {
   const { kind, state, filesDone, filesTotal, phase, problems, message } = operation;
   const ref = useRef<HTMLDivElement>(null);
   const isRunning = state === "running";
@@ -375,7 +378,7 @@ function MoveStatus({ operation, pending, error, onRecover, onClose }: MoveStatu
         <dl className={styles.choices}>
           <div>
             <dt><Button disabled={pending !== null} loading={pending === "check"} onClick={() => onRecover("check")}>Check again</Button></dt>
-            <dd>Looks at the files once more, for example after you mended something in Obsidian.</dd>
+            <dd>Looks at the files once more, for example after you mended something {mover === "app" ? "by hand" : "in Obsidian"}.</dd>
           </div>
           <div>
             <dt><Button variant="primary" disabled={pending !== null} loading={pending === "restore"} onClick={() => onRecover("restore")}>Put back</Button></dt>
@@ -495,6 +498,7 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
         {isOpen ? (
           <MoveStatus
             operation={operation}
+            mover={operations.data?.mover ?? null}
             pending={action.isPending && action.variables.action !== "commit" ? action.variables.action : null}
             error={action.isError ? action.error.message : null}
             onRecover={recovery => action.mutate({ action: recovery, vaultId: vaultId!, operationId: operation.id }, {
@@ -519,6 +523,7 @@ export function VaultMove({ vaultId, enabled, request, folders, unsavedPaths, on
             request={request}
             folders={folders}
             setupProblems={operations.data.setupProblems}
+            mover={operations.data.mover}
             onSetupChecked={() => void refetch()}
             unsavedPaths={unsavedPaths}
             onStart={start}

@@ -37,7 +37,7 @@ beforeEach(() => {
   scans = 0;
   pictures = [];
   previews = [];
-  operations = { vaultId, setupProblems: [], trashProblems: [], operation: null };
+  operations = { vaultId, mover: "obsidian", setupProblems: [], trashProblems: [], operation: null };
   const image = { size: 45_000, modifiedAt: "2026-12-01T10:00:00.000Z" };
   images = {
     vaultId, complete: true, incompleteReason: null,

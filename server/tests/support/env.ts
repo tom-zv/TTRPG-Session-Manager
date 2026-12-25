@@ -1,9 +1,9 @@
 /**
  * No test may write to the backup location in the developer's `server/.env`, or reach the Obsidian
- * named there. An empty value counts as set, so dotenv leaves it alone, and the app reads it as "not
+ * named there, or have files moved another way than it expects. An empty value counts as set, so dotenv leaves it alone, and the app reads it as "not
  * set up". Tests set their own.
  */
-export const noVaultToolsEnv = { NOTES_BACKUP_DIR: '', NOTES_OBSIDIAN_CLI: '', NOTES_OBSIDIAN_VAULT: '' };
+export const noVaultToolsEnv = { NOTES_BACKUP_DIR: '', NOTES_MOVE_WITH: '', NOTES_OBSIDIAN_CLI: '', NOTES_OBSIDIAN_VAULT: '' };
 
 /** The shared test server on :3307: standalone UI seeding, `npm run db:diff` and `db:* --test`. */
 export const testDatabaseEnv = {
