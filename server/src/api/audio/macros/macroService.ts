@@ -1,5 +1,9 @@
+import type { PoolConnection } from 'mysql2/promise';
+import type { MacroLayerInput, MacroWrite } from 'shared/DTO/audio/collections.js';
+import { audioPool, withTransaction } from 'src/db.js';
+import collectionModel from '../collections/collectionModel.js';
+import { closePositionGaps } from '../collections/positionModel.js';
 import macroModel from './macroModel.js';
-import fileService from '../files/fileService.js';
 import type { MacroDB } from '../types.js';
 import { NotFoundError, ValidationError } from 'src/api/HttpErrors.js';
 
@@ -15,251 +19,71 @@ async function getMacroById(id: number): Promise<MacroDB> {
   return macro;
 }
 
-async function getMacroWithFiles(id: number): Promise<MacroDB> {
-  const macro = await getMacroById(id);
-  if(!macro) throw new NotFoundError(`Macro with ID ${id} not found`);
-
-  const files = await macroModel.getMacroFiles(id);
-  if(!files) throw new NotFoundError(`Files for macro with ID ${id} not found`);
-  
-  // combine macro data with files
-  const macroDb = {
-    ...macro,
-    files
-  };
-  
-  return macroDb;
+/** Missing files are refused before the macro's sounds change; the caller's transaction undoes the rest. */
+async function writeItems(connection: PoolConnection, macroId: number, items: MacroLayerInput[]): Promise<void> {
+  const fileIds = items.map(item => item.fileId);
+  const found = await macroModel.lockFiles(connection, fileIds);
+  const missing = fileIds.filter(id => !found.has(id));
+  if (missing.length > 0) throw new ValidationError(`Audio files not found: ${missing.join(', ')}`);
+  await macroModel.replaceMacroFiles(connection, macroId, items);
 }
 
-async function createMacro(name: string, description: string | null): Promise<MacroDB> {
-  // Validate input
-  if (!name || name.trim() === '') {
-    throw new Error('Macro name is required');
-  }
-  
-  // Create the macro in the database
-  const macroId = await macroModel.createMacro(name, description);
-  
-  if (!macroId) {
-    throw new Error('Failed to create macro');
-  }
-  
-  // Get the newly created macro to return complete data
-  const macro = await macroModel.getMacroById(macroId);
-  
-  if (!macro) {
-    throw new NotFoundError(`Created macro with ID ${macroId} not found`);
-  }
-  
+async function readWritten(connection: PoolConnection, id: number): Promise<MacroDB> {
+  const macro = await macroModel.getMacroById(id, connection);
+  if (!macro) throw new Error(`Macro ${id} is missing after its write`);
   return macro;
 }
 
-async function addFileToMacro(
-  macroId: number,
-  fileId: number,
-  delay: number = 0
-): Promise<void> {
-  // Check if macro exists
-  const macro = await macroModel.getMacroById(macroId);
-  
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // Check if file exists
-  const audioFile = await fileService.getAudioFile(fileId);
-  if (!audioFile) {
-    throw new NotFoundError('Audio file not found');
-  }
-  
-  // Add file to macro
-  await macroModel.addFileToMacro(macroId, fileId, delay);
-
-  return;
-
+/** Creates the macro and its sounds together, or nothing. */
+async function createMacro({ items = [], ...fields }: MacroWrite & { name: string }): Promise<MacroDB> {
+  return withTransaction(audioPool, async connection => {
+    const id = await macroModel.createMacro(connection, fields);
+    await writeItems(connection, id, items);
+    return readWritten(connection, id);
+  });
 }
 
-async function addFilesToMacro(
-  macroId: number,
-  fileIds: number[]
-): Promise<void> {
-  // Check if macro exists
-  const macro = await macroModel.getMacroById(macroId);
-  
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // If fileIds is empty, return early with success
-  if (fileIds.length === 0) {
-    return;
-  }
-  
-  // Validate all files exist
-  for (const fileId of fileIds) {
-    const audioFile = await fileService.getAudioFile(fileId);
-    if (!audioFile) {
-      throw new NotFoundError(`Audio file with ID ${fileId} not found`);
-    }
-  }
-  
-  // Add files to macro
-  const result = await macroModel.addFilesToMacro(macroId, fileIds);
-  
-  if (!result) {
-    throw new Error('Failed to add files to macro');
-  }
+/** Adds distinct files that exist, or none. Files already in the macro keep their delay and volume. */
+async function addFilesToMacro(macroId: number, fileIds: number[], delay: number): Promise<void> {
+  await withTransaction(audioPool, async connection => {
+    if (!await macroModel.lockMacro(connection, macroId)) throw new NotFoundError('Macro not found');
+    const found = await macroModel.lockFiles(connection, fileIds);
+    const missing = fileIds.filter(id => !found.has(id));
+    if (missing.length > 0) throw new NotFoundError(`Audio files not found: ${missing.join(', ')}`);
+    await macroModel.addFilesToMacro(connection, macroId, fileIds, delay);
+  });
 }
 
-/**
- * Updates a macro with the provided fields
- * @param id The ID of the macro to update
- * @param name Optional new name for the macro
- * @param description Optional new description for the macro
- * @param volume Optional new volume for the macro
- */
-async function updateMacro(
-  id: number, 
-  name?: string, 
-  description?: string | null,
-  volume?: number,
-  icon?: string | null
-): Promise<void> {
-  // Validate input
-  if (!id || isNaN(id)) {
-    throw new ValidationError('Invalid macro ID');
-  }
-  
-  // Check if the macro exists
-  const macro = await macroModel.getMacroById(id);
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // Ensure at least one field is being updated
-  if (name === undefined && description === undefined && volume === undefined && icon === undefined) {
-    throw new Error('No update parameters provided');
-  }
-  
-  // Validate volume if provided
-  if (volume !== undefined && (volume < 0 || volume > 1)) {
-    throw new Error('Volume must be between 0 and 1');
-  }
-  
-  // Update the macro
-  const result = await macroModel.updateMacro(id, name, description, volume, icon);
-  
-  if (result === 0) {
-    throw new Error('No changes were made');
-  }
+/** Writes the given fields, and the sounds when `items` is given, together or not at all. */
+async function updateMacro(id: number, { items, ...fields }: MacroWrite): Promise<MacroDB> {
+  return withTransaction(audioPool, async connection => {
+    if (!await macroModel.lockMacro(connection, id)) throw new NotFoundError('Macro not found');
+    await macroModel.updateMacro(connection, id, fields);
+    if (items) await writeItems(connection, id, items);
+    return readWritten(connection, id);
+  });
 }
 
-/**
- * Updates a file within a macro with new delay or volume
- * @param macroId The ID of the macro containing the file
- * @param fileId The ID of the file to update
- * @param params Object containing delay and/or volume to update
- */
 async function updateMacroFile(
-  macroId: number,
-  fileId: number,
-  params: {
-    delay?: number;
-    volume?: number;
-  }
+  macroId: number, fileId: number, change: { delay?: number; volume?: number }
 ): Promise<void> {
-  // Validate input
-  if (!macroId || isNaN(macroId)) {
-    throw new ValidationError('Invalid macro ID');
-  }
-  
-  if (!fileId || isNaN(fileId)) {
-    throw new ValidationError('Invalid file ID');
-  }
-  
-  // Check if the macro exists
-  const macro = await macroModel.getMacroById(macroId);
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // Ensure at least one parameter is being updated
-  if (params.delay === undefined && params.volume === undefined) {
-    throw new Error('No update parameters provided');
-  }
-  
-  // Validate volume if provided
-  if (params.volume !== undefined && (params.volume < 0 || params.volume > 1)) {
-    throw new Error('Volume must be between 0 and 1');
-  }
-  
-  // Update the file in the macro
-  const result = await macroModel.updateMacroFile(
-    macroId, 
-    fileId, 
-    params.delay, 
-    params.volume
-  );
-  
-  if (result === 0) {
-    throw new NotFoundError('File not found in macro or no changes were made');
+  if (!await macroModel.updateMacroFile(audioPool, macroId, fileId, change)) {
+    throw new NotFoundError('File not found in macro');
   }
 }
 
-/**
- * Deletes a macro by ID
- * @param id The ID of the macro to delete
- */
+/** Deletes the macro with its memberships and closes the gap in every soundboard that held it. */
 async function deleteMacro(id: number): Promise<void> {
-  // Validate input
-  if (!id || isNaN(id)) {
-    throw new ValidationError('Invalid macro ID');
-  }
-  
-  // Check if the macro exists
-  const macro = await macroModel.getMacroById(id);
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // Delete the macro
-  // Note: This assumes that database constraints will handle deleting related records
-  // in the macro_files table (via ON DELETE CASCADE)
-  const result = await macroModel.deleteMacro(id);
-  
-  if (result === 0) {
-    throw new Error('Failed to delete macro');
-  }
+  await withTransaction(audioPool, async connection => {
+    if (!await macroModel.lockMacro(connection, id)) throw new NotFoundError('Macro not found');
+    const collectionIds = await collectionModel.lockCollectionsWithMacro(connection, id);
+    await macroModel.deleteMacro(connection, id);
+    await closePositionGaps(connection, collectionIds);
+  });
 }
 
-/**
- * Removes a file from a macro
- * @param macroId The ID of the macro
- * @param fileId The ID of the file to remove
- */
-async function removeFileFromMacro(
-  macroId: number, 
-  fileId: number
-): Promise<void> {
-  // Validate input
-  if (!macroId || isNaN(macroId)) {
-    throw new ValidationError('Invalid macro ID');
-  }
-  
-  if (!fileId || isNaN(fileId)) {
-    throw new ValidationError('Invalid file ID');
-  }
-  
-  // Check if the macro exists
-  const macro = await macroModel.getMacroById(macroId);
-  if (!macro) {
-    throw new NotFoundError('Macro not found');
-  }
-  
-  // Remove the file from the macro
-  const result = await macroModel.removeFileFromMacro(macroId, fileId);
-  
-  if (result === 0) {
+async function removeFileFromMacro(macroId: number, fileId: number): Promise<void> {
+  if (!await macroModel.removeFileFromMacro(audioPool, macroId, fileId)) {
     throw new NotFoundError('File not found in macro');
   }
 }
@@ -267,11 +91,9 @@ async function removeFileFromMacro(
 export default {
   getAllMacros,
   getMacroById,
-  getMacroWithFiles,
   createMacro,
   updateMacro,
   deleteMacro,
-  addFileToMacro,
   addFilesToMacro,
   updateMacroFile,
   removeFileFromMacro

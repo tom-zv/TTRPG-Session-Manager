@@ -6,7 +6,7 @@ import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
 import type { AudioFileDTO } from "shared/DTO/audio/files.js";
 import type { AudioCollection, AudioFile, AudioMacro } from "../../types/AudioItem.js";
-import type { CollectionApiResponse, MacroApiResponse } from "./transformers.js";
+import type { AudioCollectionDTO, AudioMacroDTO, MacroWrite } from "shared/DTO/audio/collections.js";
 import { collectionKeys, useCollectionQuery } from "./useCollectionQueries.js";
 import { useDeckCollections } from "../../components/Deck/useDeckCollections.js";
 import { endGmAudioSession } from "../../services/AudioService/session.js";
@@ -17,7 +17,7 @@ import {
   useUpdateCollectionFile,
 } from "./mutations/useCollectionItemMutations.js";
 import { useUpdateItemPositions } from "./mutations/useCollectionPositionMutations.js";
-import { useUpdateMacroFile } from "./useSfxMutations.js";
+import { useSaveMacro } from "./useSfxMutations.js";
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -46,9 +46,12 @@ function fileDto(id: number, overrides: Partial<AudioFileDTO> = {}): AudioFileDT
   };
 }
 
-function macroDto(id: number, items: AudioFileDTO[], overrides: Partial<MacroApiResponse> = {}): MacroApiResponse {
+function macroDto(id: number, items: AudioFileDTO[], overrides: Partial<AudioMacroDTO> = {}): AudioMacroDTO {
   return {
     id,
+    type: "macro",
+    audioType: "sfx",
+    createdAt: "2026-01-01T00:00:00.000Z",
     name: `Macro ${id}`,
     volume: 1,
     itemCount: items.length,
@@ -61,11 +64,14 @@ function macroDto(id: number, items: AudioFileDTO[], overrides: Partial<MacroApi
 
 function collectionDto(
   id: number,
-  items: (AudioFileDTO | MacroApiResponse)[],
-  overrides: Partial<CollectionApiResponse> = {}
-): CollectionApiResponse {
+  items: (AudioFileDTO | AudioMacroDTO)[],
+  overrides: Partial<AudioCollectionDTO> = {}
+): AudioCollectionDTO {
   return {
     id,
+    type: "collection",
+    audioType: "sfx",
+    createdAt: "2026-01-01T00:00:00.000Z",
     name: `Collection ${id}`,
     itemCount: items.length,
     position: 0,
@@ -122,6 +128,11 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
         macroMembers = [...macroMembers, fileDto(body.fileId, { name: "Crackle", delay: 250, volume: 0.6 })];
         return json({ success: true });
       }),
+      http.put("/api/audio/macro/:id", async ({ request }) => {
+        const body = (await request.json()) as MacroWrite;
+        macroMembers = body.items!.map(({ fileId, delay, volume }) => fileDto(fileId, { delay, volume }));
+        return json(currentMacro());
+      }),
       http.delete("/api/audio/macro/:id/files/:fileId", ({ params }) => {
         const fileId = Number(params.fileId);
         macroMembers = macroMembers.filter((member) => member.id !== fileId);
@@ -160,14 +171,47 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
       sfxDeckList: useDeckCollections("sfx"),
       addMacroFile: useAddToCollection("macro"),
       removeMacroFile: useRemoveFromCollection("macro"),
-      updateMacroFileInline: useUpdateMacroFile(),
       updateMacroFileNested: useUpdateCollectionFile("macro"),
       deleteMacros: useDeleteCollections("macro"),
+      saveMacro: useSaveMacro(),
     }));
   }
 
   const findMacroInDeckList = (collections: readonly AudioCollection[], deckId: number) =>
     collections.find((deck) => deck.id === deckId)?.items?.[0] as AudioMacro | undefined;
+
+  test("saving a macro's sounds as a whole refreshes the library, the detail and the decks holding it", async () => {
+    const { deckFetchCounts } = setupSharedMacroServer();
+    const { result } = renderSharedMacroObservers();
+    await waitFor(() => {
+      expect(result.current.deckA.data?.items).toHaveLength(1);
+      expect(result.current.deckB.data?.items).toHaveLength(1);
+      expect(result.current.unrelatedDeck.data?.items).toHaveLength(1);
+      expect(result.current.macroDetail.data?.items).toHaveLength(1);
+      expect(result.current.sfxDeckList.collections).toHaveLength(3);
+    });
+    const unrelatedFetchesBefore = deckFetchCounts[30];
+
+    await act(async () => {
+      await result.current.saveMacro.mutateAsync({
+        id: 7,
+        write: { items: [{ fileId: 102, delay: 250, volume: 0.6 }] },
+      });
+    });
+
+    await waitFor(() => {
+      for (const macro of [
+        result.current.macroList.data?.items?.[0],
+        result.current.deckA.data?.items?.[0],
+        result.current.deckB.data?.items?.[0],
+        findMacroInDeckList(result.current.sfxDeckList.collections, 10),
+      ]) {
+        expect((macro as AudioMacro).items).toMatchObject([{ id: 102, delay: 250, volume: 0.6 }]);
+      }
+      expect(result.current.macroDetail.data?.items).toMatchObject([{ id: 102, delay: 250 }]);
+    });
+    expect(deckFetchCounts[30]).toBe(unrelatedFetchesBefore);
+  });
 
   test("adding and removing macro files refreshes macro library, detail, and both SFX decks containing the macro", async () => {
     const { deckFetchCounts } = setupSharedMacroServer();
@@ -238,44 +282,7 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
     });
     const unrelatedFetchesBefore = deckFetchCounts[30];
 
-    // Inline edit opened from the virtual macro library (-1)
-    await act(async () => {
-      await result.current.updateMacroFileInline.mutateAsync({
-        macroId: 7,
-        fileId: 101,
-        delay: 300,
-        volume: 0.5,
-        parentInfo: { type: "macro", id: -1 },
-      });
-    });
-
-    await waitFor(() => {
-      const deckAFile = (result.current.deckA.data?.items?.[0] as AudioMacro | undefined)?.items?.[0] as AudioFile | undefined;
-      const deckBFile = (result.current.deckB.data?.items?.[0] as AudioMacro | undefined)?.items?.[0] as AudioFile | undefined;
-      const listFile = (result.current.macroList.data?.items?.[0] as AudioMacro | undefined)?.items?.[0] as AudioFile | undefined;
-      expect(deckAFile?.delay).toBe(300);
-      expect(deckBFile?.delay).toBe(300);
-      expect(listFile?.delay).toBe(300);
-    });
-
-    // Inline edit with no parentInfo supplied at all
-    await act(async () => {
-      await result.current.updateMacroFileInline.mutateAsync({
-        macroId: 7,
-        fileId: 101,
-        delay: 600,
-        volume: 0.4,
-      });
-    });
-
-    await waitFor(() => {
-      const deckAFile = (result.current.deckA.data?.items?.[0] as AudioMacro | undefined)?.items?.[0] as AudioFile | undefined;
-      const deckBFile = (result.current.deckB.data?.items?.[0] as AudioMacro | undefined)?.items?.[0] as AudioFile | undefined;
-      expect(deckAFile?.delay).toBe(600);
-      expect(deckBFile?.delay).toBe(600);
-    });
-
-    // Nested edit through useUpdateCollectionFile("macro")
+    // A member edit through useUpdateCollectionFile("macro")
     await act(async () => {
       await result.current.updateMacroFileNested.mutateAsync({
         collectionId: 7,
@@ -375,7 +382,7 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
       sfxDeckList: useDeckCollections("sfx"),
       deckA: useCollectionQuery("sfx", 10),
       unrelatedDeck: useCollectionQuery("sfx", 30),
-      updateMacroFile: useUpdateMacroFile(),
+      updateMacroFile: useUpdateCollectionFile("macro"),
     }));
 
     // Seed an inactive cached SFX deck that contains macro 7 (no mounted observer)
@@ -408,13 +415,7 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
 
     // Save macro edit while first SFX list and detail GETs are still in flight
     await act(async () => {
-      await result.current.updateMacroFile.mutateAsync({
-        macroId: 7,
-        fileId: 101,
-        delay: 450,
-        volume: 0.8,
-        parentInfo: { type: "macro", id: -1 },
-      });
+      await result.current.updateMacroFile.mutateAsync({ collectionId: 7, id: 101, delay: 450, volume: 0.8 });
     });
 
     // Release the obsolete pre-edit initial replies after the save

@@ -1,6 +1,6 @@
 /* ============================================================
    ListView.module.css — list layout: column widths, control cells, drop helpers.
-   Table and row looks shared with the macro editor live in _audio-items.css (global).
+   Table and row looks live in _audio-items.css (global).
    ============================================================ */
 
 .audioItemListView {
@@ -15,7 +15,7 @@
 
 /* === Column widths ===
    Fixed layout: widths come from the colgroup in ListView.tsx, and the name column takes the rest,
-   so a long name truncates instead of widening the table. (The macro editor's table sizes itself.) */
+   so a long name truncates instead of widening the table. */
 .audioItemListView :global(.audio-item-table) {
     table-layout: fixed;
 }
@@ -227,13 +227,6 @@
     color: var(--text-tertiary);
     font-size: var(--fs-xs);
     font-weight: var(--fw-regular);
-}
-
-/* Macro rows: the macro glyph, tinted. */
-.macroIcon {
-    flex: none;
-    color: var(--macro-highlight);
-    font-size: var(--fs-base);
 }
 
 /* === Drag-and-drop helpers === */

@@ -31,6 +31,7 @@ type AudioProbe = {
   controls: ReturnType<typeof useAudioItemControls>;
   state: ReturnType<typeof useAudioItemState>;
   deletePlaylists: ReturnType<typeof useDeleteCollections>;
+  deleteMacros: ReturnType<typeof useDeleteCollections>;
 };
 
 /** What the probe saw on its last render. */
@@ -40,8 +41,9 @@ function Probe() {
   const controls = useAudioItemControls();
   const state = useAudioItemState();
   const deletePlaylists = useDeleteCollections("playlist");
+  const deleteMacros = useDeleteCollections("macro");
   useEffect(() => {
-    Object.assign(audio, { controls, state, deletePlaylists });
+    Object.assign(audio, { controls, state, deletePlaylists, deleteMacros });
   });
   return null;
 }
@@ -299,6 +301,42 @@ describe("ambience activation", () => {
     expect(requests).toEqual([true]);
     expect(activeInBothCopies(queryClient)).toEqual([undefined, undefined]);
     expect(ambienceModule.currentCollectionId).toBeUndefined();
+  });
+});
+
+describe("deleting macros from the library", () => {
+  const [a, b, door] = [audioFile(1, { delay: 5000 }), audioFile(2), audioFile(3)];
+  const [deleted, kept] = [audioMacro(5, [a]), audioMacro(6, [b])];
+
+  test("stops and drops the save of the deleted ones only, also when another in the batch fails", async () => {
+    const saves: string[] = [];
+    server.use(
+      http.delete("/api/audio/macro/:id", ({ params }) => (params.id === "5" ? json({}) : apiError(500, "No"))),
+      http.put("/api/audio/macro/:id", ({ params }) => {
+        saves.push(String(params.id));
+        return json({});
+      }),
+    );
+    renderAudio();
+    act(() => {
+      audio.controls.toggleAudioItem(deleted);
+      audio.controls.toggleAudioItem(kept);
+      audio.controls.toggleAudioItem(door);
+    });
+    await act(resolveAndLoad);
+
+    await passSaveDelay(() => {
+      audio.controls.updateAudioItemVolume(deleted, 0.2);
+      audio.controls.updateAudioItemVolume(kept, 0.4);
+      audio.deleteMacros.mutate({ ids: [deleted.id, kept.id] });
+    });
+
+    await waitFor(() => expect(saves).toEqual(["6"]));
+    await waitFor(() => expect(audio.state.getAudioItemPlayState(deleted)).toBe("off"));
+    expect(audio.state.getAudioItemPlayState(kept)).toBe("playing");
+    expect(howlOf(a)?.state()).toBe("unloaded");
+    expect(howlOf(b)?.playing()).toBe(true);
+    expect(howlOf(door)?.playing()).toBe(true);
   });
 });
 

@@ -5,12 +5,15 @@ import type {
   CollectionAudioFileDB,
   MacroDB,
 } from "../types.js";
+import {
+  MACRO_SOUND_COLUMNS, MACRO_SOUND_JOINS, MACRO_SOUND_ORDER, addSoundFromRow, macroFromRow, type MacroSoundRow,
+} from "../macros/macroModel.js";
 
 const COLLECTIONS_TABLE = 'collections';
 const COLLECTION_FILES_TABLE = 'collection_files';
 const COLLECTION_SFX_MACROS_TABLE = 'collection_sfx_macros';
 
-export async function getAllCollections(type: string): Promise<CollectionDB[]> {
+export async function getAllCollections(type: string, db: SqlExecutor = audioPool): Promise<CollectionDB[]> {
   if (!['playlist', 'sfx', 'ambience'].includes(type)) {
     throw new Error(`Invalid collection type: ${type}`);
   }
@@ -45,7 +48,7 @@ export async function getAllCollections(type: string): Promise<CollectionDB[]> {
     `;
   }
 
-  const [result] = await audioPool.execute(query, [type]);
+  const [result] = await db.execute(query, [type]);
   return result as CollectionDB[];
 }
 
@@ -60,12 +63,14 @@ export async function getAllCollectionsAllTypes(): Promise<CollectionDB[]> {
   return result as CollectionDB[];
 }
 
-export async function getCollectionById(type: string, collectionId: number): Promise<CollectionDB[]> {
+export async function getCollectionById(
+  type: string, collectionId: number, db: SqlExecutor = audioPool
+): Promise<CollectionDB[]> {
   if (!['playlist', 'sfx', 'ambience'].includes(type)) {
     throw new Error(`Invalid collection type: ${type}`);
   }
   
-  const [result] = await audioPool.execute(
+  const [result] = await db.execute(
     `SELECT * FROM ${COLLECTIONS_TABLE} WHERE id = ? AND type = ?`,
     [collectionId, type]
   );
@@ -148,13 +153,14 @@ export async function deleteCollection(type: string, collectionId: number): Prom
  * A row names its collection in `collection_id`.
  */
 export async function getCollectionItems(
+  db: SqlExecutor,
   type: string,
   collectionId?: number
 ): Promise<{ files: CollectionAudioFileDB[]; macros: (MacroDB & { collection_id: number })[] }> {
   const where = collectionId === undefined ? 'c.type = ?' : 'c.type = ? AND c.id = ?';
   const params = collectionId === undefined ? [type] : [type, collectionId];
 
-  const [files] = await audioPool.execute<(CollectionAudioFileDB & RowDataPacket)[]>(
+  const [files] = await db.execute<(CollectionAudioFileDB & RowDataPacket)[]>(
     `SELECT af.*, cf.collection_id, cf.position, cf.volume, cf.active
        FROM ${COLLECTIONS_TABLE} c
        JOIN ${COLLECTION_FILES_TABLE} cf ON cf.collection_id = c.id
@@ -165,37 +171,26 @@ export async function getCollectionItems(
   );
   if (type !== 'sfx') return { files, macros: [] };
 
-  const [macros] = await audioPool.execute<(MacroDB & { collection_id: number } & RowDataPacket)[]>(
-    `SELECT m.*, cm.collection_id, cm.position,
-            COUNT(mf.file_id) AS item_count,
-            GROUP_CONCAT(
-              CASE
-                WHEN af.id IS NOT NULL THEN JSON_OBJECT(
-                  'id', af.id,
-                  'name', af.name,
-                  'audio_type', af.audio_type,
-                  'rel_path', af.rel_path,
-                  'folder_id', af.folder_id,
-                  'url', af.url,
-                  'duration', af.duration,
-                  'delay', mf.delay,
-                  'volume', mf.volume
-                )
-                ELSE NULL
-              END
-              ORDER BY mf.delay, mf.file_id
-            ) AS files
+  const [rows] = await db.execute<(MacroSoundRow & { collection_id: number; position: number })[]>(
+    `SELECT ${MACRO_SOUND_COLUMNS}, cm.collection_id, cm.position
        FROM ${COLLECTIONS_TABLE} c
        JOIN ${COLLECTION_SFX_MACROS_TABLE} cm ON cm.collection_id = c.id
        JOIN sfx_macros m ON m.id = cm.macro_id
-       LEFT JOIN sfx_macro_files mf ON mf.macro_id = m.id
-       LEFT JOIN files af ON af.id = mf.file_id
+       ${MACRO_SOUND_JOINS}
        WHERE ${where}
-       GROUP BY cm.collection_id, m.id, cm.position
-       ORDER BY cm.position, m.id`,
+       ORDER BY cm.position, m.id, ${MACRO_SOUND_ORDER}`,
     params
   );
-  return { files, macros };
+  // A macro in two collections is two items, each with its own position.
+  const macros = new Map<string, MacroDB & { collection_id: number }>();
+  for (const row of rows) {
+    const key = `${row.collection_id}:${row.macro_id}`;
+    const macro = macros.get(key)
+      ?? { ...macroFromRow(row), collection_id: row.collection_id, position: row.position };
+    macros.set(key, macro);
+    addSoundFromRow(macro, row);
+  }
+  return { files, macros: [...macros.values()] };
 }
 
 export async function addFileToCollection(
@@ -413,69 +408,28 @@ export async function updateCollectionFile(
   return ((result as unknown) as ResultSetHeader).affectedRows || 0;
 }
 
+/** Leaves a gap, which the caller closes. False when the file was not a member. */
 export async function removeFileFromCollection(
-  type: string,
-  collectionId: number, 
-  fileId: number
-): Promise<number> {
-  if (!['playlist', 'sfx', 'ambience'].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
-  
-  const connection = await audioPool.getConnection();
-  
-  try {
-    await connection.beginTransaction();
-    
-    // Get the current position of the file to be removed
-    const [fileRows] = await connection.execute<RowDataPacket[]>(
-      `SELECT position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ? AND file_id = ?`,
-      [collectionId, fileId]
-    );
-    
-    if (fileRows.length === 0) {
-      await connection.commit();
-      return 0; // File not found
-    }
-    
-    const currentPosition = fileRows[0].position;
-    
-    // Delete the file
-    const [deleteResult] = await connection.execute(
-      `DELETE FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ? AND file_id = ?`,
-      [collectionId, fileId]
-    );
-    
-    // Update position for all files that have a higher position
-    await connection.execute(
-      `UPDATE ${COLLECTION_FILES_TABLE} SET position = position - 1 WHERE collection_id = ? AND position > ? ORDER BY position ASC`,
-      [collectionId, currentPosition]
-    );
-    
-    // For SFX collections, also update positions in the macros table
-    if (type === 'sfx') {
-      await connection.execute(
-        `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position - 1 WHERE collection_id = ? AND position > ? ORDER BY position ASC`,
-        [collectionId, currentPosition]
-      );
-    }
-    
-    await connection.commit();
-    return (deleteResult as ResultSetHeader).affectedRows || 0;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  db: SqlExecutor, collectionId: number, fileId: number
+): Promise<boolean> {
+  const [result] = await db.execute<ResultSetHeader>(
+    `DELETE FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ? AND file_id = ?`,
+    [collectionId, fileId]
+  );
+  return result.affectedRows > 0;
 }
 
-export async function lockCollectionFiles(db: SqlExecutor, type: string, collectionId: number) {
+/** Holds the collection's row until the transaction ends. False when there is none of that type. */
+export async function lockCollection(db: SqlExecutor, type: string, collectionId: number): Promise<boolean> {
   const [collections] = await db.execute<RowDataPacket[]>(
     `SELECT id FROM ${COLLECTIONS_TABLE} WHERE id = ? AND type = ? FOR UPDATE`,
     [collectionId, type],
   );
-  if (!collections.length) return null;
+  return collections.length > 0;
+}
+
+export async function lockCollectionFiles(db: SqlExecutor, type: string, collectionId: number) {
+  if (!await lockCollection(db, type, collectionId)) return null;
 
   const [rows] = await db.execute<(RowDataPacket & { id: number })[]>(
     `SELECT file_id AS id FROM ${COLLECTION_FILES_TABLE}
@@ -499,183 +453,67 @@ export async function writeFileOrder(db: SqlExecutor, collectionId: number, file
 /* Macro collection management endpoints 
  ****************************************/
 
-export async function addMacroToCollection(
-  collectionId: number,
-  macroId: number,
-  position: number | null = null
-): Promise<number> {
-  const connection = await audioPool.getConnection();
-  try {
-    await connection.beginTransaction();
-    
-    // If position is not provided, find the highest current Position and add 1
-    if (position === null) {
-      // For macros, we need to check both tables for the max position
-      const [filePositions] = await connection.execute<RowDataPacket[]>(
-        `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-        [collectionId]
-      );
-      
-      const [macroPositions] = await connection.execute<RowDataPacket[]>(
-        `SELECT MAX(position) as maxPosition FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?`,
-        [collectionId]
-      );
-      
-      const fileMaxPos = filePositions[0]?.maxPosition || 0;
-      const macroMaxPos = macroPositions[0]?.maxPosition || 0;
-      position = Math.max(fileMaxPos, macroMaxPos) + 1;
-    } else {
-      // If inserting at a specific position, move all existing items up in both tables
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + 1 WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [collectionId, position]
-      );
-      
-      await connection.execute(
-        `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position + 1 WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [collectionId, position]
-      );
-    }
-    
-    // Insert new entry
-    const [result] = await connection.execute(
-      `INSERT INTO ${COLLECTION_SFX_MACROS_TABLE} (collection_id, macro_id, position) VALUES (?, ?, ?)`,
-      [collectionId, macroId, position]
-    );
-    
-    await connection.commit();
-    
-    return (result as ResultSetHeader).affectedRows || 0;
-  } catch (error: unknown) {
-    await connection.rollback();
-    if (isDuplicateEntryError(error)) {
-      return -1; // Special code to indicate duplicate entry
-    }
-    throw error;
-  } finally {
-    connection.release();
-  }
+/** Holds the rows of every collection with the macro, in the order file deletion takes them. */
+export async function lockCollectionsWithMacro(db: SqlExecutor, macroId: number): Promise<number[]> {
+  const [rows] = await db.execute<(RowDataPacket & { id: number })[]>(
+    `SELECT id FROM ${COLLECTIONS_TABLE} WHERE id IN (
+       SELECT collection_id FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE macro_id = ?
+     ) ORDER BY id FOR UPDATE`,
+    [macroId]
+  );
+  return rows.map(row => row.id);
 }
 
-export async function addMacrosToCollection(
-  collectionId: number,
-  macroIds: number[],
-  startPosition: number | null = null
-): Promise<number> {
-  if (!macroIds.length) return 0;
-  
-  const connection = await audioPool.getConnection();
-  
-  try {
-    await connection.beginTransaction();
-    
-    let insertPosition = startPosition;
-    
-    // If position is not provided, find the highest current position and add 1
-    if (insertPosition === null) {
-      // For macros, check max positions across both tables
-      const [filePositions] = await connection.execute<RowDataPacket[]>(
-        `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-        [collectionId]
-      );
-      
-      const [macroPositions] = await connection.execute<RowDataPacket[]>(
-        `SELECT MAX(position) as maxPosition FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?`,
-        [collectionId]
-      );
-      
-      const fileMaxPos = filePositions[0]?.maxPosition || 0;
-      const macroMaxPos = macroPositions[0]?.maxPosition || 0;
-      insertPosition = Math.max(fileMaxPos, macroMaxPos) + 1;
-    } else {
-      // If inserting at a specific position, move all existing items up in both tables
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + ? WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [macroIds.length, collectionId, insertPosition]
-      );
-      
-      await connection.execute(
-        `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position + ? WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [macroIds.length, collectionId, insertPosition]
-      );
-    }
-    
-    // Prepare batch insert values
-    const values = macroIds.map((macroId, index) => [
-      collectionId, 
-      macroId, 
-      insertPosition! + index
-    ]);
-    
-    // Use multi-row insert for better performance
-    const placeholders = values.map(() => '(?, ?, ?)').join(', ');
-    const flatValues = values.flat();
-    
-    const [result] = await connection.execute(
-      `INSERT INTO ${COLLECTION_SFX_MACROS_TABLE} (collection_id, macro_id, position) VALUES ${placeholders} 
-       ON DUPLICATE KEY UPDATE position = VALUES(position)`,
-      flatValues
-    );
-    
-    await connection.commit();
-    return (result as ResultSetHeader).affectedRows || 0;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+export async function isMacroInCollection(db: SqlExecutor, collectionId: number, macroId: number): Promise<boolean> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT 1 FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ? AND macro_id = ?`,
+    [collectionId, macroId]
+  );
+  return rows.length > 0;
 }
 
+/**
+ * Puts distinct macros at `position` as one block, or after the last item when it is null or beyond
+ * the end. A macro that is already a member moves there, which leaves a gap where it was: the
+ * caller closes gaps in the same transaction.
+ */
+export async function placeMacros(
+  db: SqlExecutor, collectionId: number, macroIds: number[], position: number | null
+): Promise<void> {
+  const [[{ end }]] = await db.execute<(RowDataPacket & { end: number })[]>(
+    `SELECT COALESCE(MAX(position) + 1, 0) AS end FROM (
+       SELECT position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?
+       UNION ALL
+       SELECT position FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?
+     ) members`,
+    [collectionId, collectionId]
+  );
+  const start = Math.min(position ?? end, end);
+  if (start < end) {
+    for (const table of [COLLECTION_FILES_TABLE, COLLECTION_SFX_MACROS_TABLE]) {
+      await db.execute(
+        `UPDATE ${table} SET position = position + ? WHERE collection_id = ? AND position >= ?`,
+        [macroIds.length, collectionId, start]
+      );
+    }
+  }
+  await db.execute(
+    `INSERT INTO ${COLLECTION_SFX_MACROS_TABLE} (collection_id, macro_id, position)
+     VALUES ${macroIds.map(() => '(?, ?, ?)').join(', ')}
+     ON DUPLICATE KEY UPDATE position = VALUES(position)`,
+    macroIds.flatMap((macroId, index) => [collectionId, macroId, start + index])
+  );
+}
+
+/** Leaves a gap, which the caller closes. False when the macro was not a member. */
 export async function removeMacroFromCollection(
-  collectionId: number, 
-  macroId: number
-): Promise<number> {
-  const connection = await audioPool.getConnection();
-  
-  try {
-    await connection.beginTransaction();
-    
-    // Get the current position of the macro to be removed
-    const [macroRows] = await connection.execute<RowDataPacket[]>(
-      `SELECT position FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ? AND macro_id = ?`,
-      [collectionId, macroId]
-    );
-    
-    if (macroRows.length === 0) {
-      await connection.commit();
-      return 0; // Macro not found
-    }
-    
-    const currentPosition = macroRows[0].position;
-    
-    // Delete the macro
-    const [deleteResult] = await connection.execute(
-      `DELETE FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ? AND macro_id = ?`,
-      [collectionId, macroId]
-    );
-    
-    // Update position for all files and macros that have a higher position
-    // First update macro positions
-    await connection.execute(
-      `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position - 1 WHERE collection_id = ? AND position > ? ORDER BY position ASC`,
-      [collectionId, currentPosition]
-    );
-    
-    // Also update file positions
-    await connection.execute(
-      `UPDATE ${COLLECTION_FILES_TABLE} SET position = position - 1 WHERE collection_id = ? AND position > ? ORDER BY position ASC`,
-      [collectionId, currentPosition]
-    );
-    
-    await connection.commit();
-    return (deleteResult as ResultSetHeader).affectedRows || 0;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  db: SqlExecutor, collectionId: number, macroId: number
+): Promise<boolean> {
+  const [result] = await db.execute<ResultSetHeader>(
+    `DELETE FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ? AND macro_id = ?`,
+    [collectionId, macroId]
+  );
+  return result.affectedRows > 0;
 }
 
 export default {
@@ -691,9 +529,11 @@ export default {
   isFileInCollection,
   updateCollectionFile,  
   removeFileFromCollection,
+  lockCollection,
   lockCollectionFiles,
   writeFileOrder,
-  addMacroToCollection,
-  addMacrosToCollection,
+  lockCollectionsWithMacro,
+  isMacroInCollection,
+  placeMacros,
   removeMacroFromCollection
 };

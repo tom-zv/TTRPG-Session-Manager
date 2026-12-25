@@ -15,6 +15,7 @@ export function useSoundPreview() {
     (...args: Parameters<typeof previewModule.toggle>) => previewModule.toggle(...args),
     [],
   );
-  useEffect(() => () => previewModule.stop(), []);
-  return { playingKey, failedKey, toggle };
+  const stop = useCallback(() => previewModule.stop(), []);
+  useEffect(() => stop, [stop]);
+  return { playingKey, failedKey, toggle, stop };
 }

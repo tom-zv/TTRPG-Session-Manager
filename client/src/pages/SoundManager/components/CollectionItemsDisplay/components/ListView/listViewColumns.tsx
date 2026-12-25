@@ -9,7 +9,6 @@ import ItemActions, { type PrimaryCommand } from "../ItemActions.js";
 import { isAudioFile, isAudioMacro } from "../../../../types/AudioItem.js";
 import { getItemIcon } from "../../utils/getItemIcon.js";
 import { PiFolderOpenFill, PiPauseFill, PiPlayFill, PiStopFill } from "react-icons/pi";
-import { LuAudioLines } from "react-icons/lu";
 import { removeTrackNumberPrefix } from "../../../../utils/trackName.js";
 import { Equalizer } from "../../../Equalizer/Equalizer.js";
 import { PlaylistArt } from "../../../PlaylistArt/PlaylistArt.js";
@@ -21,9 +20,6 @@ export function getColumns(collection: AudioCollection) {
       return collection.id < 0
         ? ["play", "name", "actions"]
         : ["position", "name", "duration", "actions"];
-
-    case "macro":
-      return ["name", "meta", "actions"];
 
     default:
       return ["position", "name", "duration", "actions"];
@@ -178,28 +174,12 @@ export function renderCell(
       return (
         <td key={column}>
           <div className="item-name-cell">
-            {collection.audioType === "macro" && (
-              <LuAudioLines className={styles.macroIcon} aria-hidden />
-            )}
             <span className="item-name-text" title={item.name}>
               {removeTrackNumberPrefix(item.name)}
             </span>
-            {collection.audioType !== "macro" && collection.type !== "macro" && item.type === "macro" && (
-              <span className="macro-indicator">Macro</span>
-            )}
           </div>
         </td>
       );
-
-    case "meta": {
-      // Macro rows: how many sounds the macro plays, when the list carries the count.
-      const count = isAudioCollection(item) ? (item.items?.length ?? item.itemCount) : undefined;
-      return (
-        <td key={column} className="meta-cell">
-          {count !== undefined && `${count} ${count === 1 ? "sound" : "sounds"}`}
-        </td>
-      );
-    }
 
     case "duration":
       return (

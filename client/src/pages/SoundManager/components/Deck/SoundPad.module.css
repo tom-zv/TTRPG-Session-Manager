@@ -8,6 +8,7 @@
   flex-direction: column;
   justify-content: space-between;
   inline-size: var(--pad-width);
+  container-type: inline-size;
   block-size: var(--pad-height);
   padding: 0.25rem 0.125rem 0.5rem 0.75rem;
   overflow: hidden;
@@ -134,6 +135,10 @@
   flex: none;
 }
 
+.badgeShort {
+  display: none;
+}
+
 .stopIcon {
   display: block;
   flex: none;
@@ -169,5 +174,47 @@
 @media (hover: hover) {
   .pad:not(:hover, :has(:focus-visible)) .volume {
     opacity: 0;
+  }
+}
+
+/* The bottom row keeps room for the slider: a running pad gives the badge's place to it, and a
+   narrow one shortens the badge and shows only the elapsed time. What is hidden is still read out. */
+.pad[data-playing] .macroBadge {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@container (inline-size < 10.5rem) {
+  /* The stop mark takes the icon's place, so a running pad keeps its room for the name. */
+  .pad[data-playing] .icon {
+    display: none;
+  }
+
+  .stopIcon {
+    order: -1;
+    inline-size: 1.125rem;
+  }
+
+  .total,
+  .badgeFull {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .badgeShort {
+    display: inline;
+  }
+
+  .macroBadge {
+    padding-inline: 0.3125rem;
   }
 }

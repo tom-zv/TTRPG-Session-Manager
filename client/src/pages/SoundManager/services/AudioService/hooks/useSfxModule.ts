@@ -109,6 +109,7 @@ export function useSfxModule() {
   );
 
   const getFileProgress = useCallback((id: number) => sfxModule.getFileProgress(id), []);
+  const getMacroProgress = useCallback((id: number) => sfxModule.getMacroProgress(id), []);
 
   return useMemo(
     () => ({
@@ -125,6 +126,7 @@ export function useSfxModule() {
       setSoundVolume,
       setMacroVolume,
       getFileProgress,
+      getMacroProgress,
     }),
     [
       masterVolume,
@@ -137,6 +139,7 @@ export function useSfxModule() {
       setSoundVolume,
       setMacroVolume,
       getFileProgress,
+      getMacroProgress,
     ]
   );
 }

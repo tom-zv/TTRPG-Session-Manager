@@ -7,8 +7,8 @@ import { releaseHowl } from "./playbackSupport.js";
 
 type Preview = {
   key: string;
-  howls: Set<Howl>;
-  timers: Set<ReturnType<typeof setTimeout>>;
+  /** Members' sounds, each with its delayed start while that is still waiting. */
+  howls: Map<Howl, ReturnType<typeof setTimeout> | undefined>;
   /** Members that have not ended or failed yet. */
   remaining: number;
   hasPlayed: boolean;
@@ -32,7 +32,7 @@ export class PreviewModule {
     if (files.length === 0) {
       this.failed = key;
     } else {
-      const preview: Preview = { key, howls: new Set(), timers: new Set(), remaining: files.length, hasPlayed: false };
+      const preview: Preview = { key, howls: new Map(), remaining: files.length, hasPlayed: false };
       this.current = preview;
       const volume = getVolume(category) * (isAudioFile(item) ? 1 : item.volume ?? 1);
       const startedAt = Date.now();
@@ -47,8 +47,10 @@ export class PreviewModule {
     if (!preview && this.failed === null) return;
     this.current = null;
     this.failed = null;
-    preview?.timers.forEach(clearTimeout);
-    preview?.howls.forEach(releaseHowl);
+    preview?.howls.forEach((timer, howl) => {
+      clearTimeout(timer);
+      releaseHowl(howl);
+    });
     emit(AudioEventTypes.PREVIEW_CHANGE);
   }
 
@@ -70,7 +72,10 @@ export class PreviewModule {
     }
 
     const finish = () => {
-      if (this.current !== preview || !preview.howls.delete(howl)) return;
+      if (this.current !== preview || !preview.howls.has(howl)) return;
+      // A member that fails while still waiting must not be started later.
+      clearTimeout(preview.howls.get(howl));
+      preview.howls.delete(howl);
       releaseHowl(howl);
       this.memberDone(preview);
     };
@@ -86,11 +91,9 @@ export class PreviewModule {
       onloaderror: finish,
       onplayerror: finish,
     });
-    preview.howls.add(howl);
-
     const wait = (file.delay ?? 0) - (Date.now() - startedAt);
+    preview.howls.set(howl, wait > 0 ? setTimeout(() => howl.play(), wait) : undefined);
     if (wait <= 0) howl.play();
-    else preview.timers.add(setTimeout(() => howl.play(), wait));
   }
 
   private memberDone(preview: Preview): void {

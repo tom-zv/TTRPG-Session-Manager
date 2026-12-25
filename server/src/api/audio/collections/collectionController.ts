@@ -3,9 +3,20 @@ import collectionService from './collectionService.js';
 import fileService from '../files/fileService.js';
 import { collectionToDTO, collectionWithItemsToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
+import { parseId } from 'src/api/requestParams.js';
+import { isId } from '../macros/macroWrite.js';
 
 // Valid collection types - macros are now handled separately
 const collectionTypes = ['playlist', 'ambience', 'sfx'];
+
+/** An omitted or null position means the end. */
+function insertPosition(position: unknown): number | null {
+  if (position === undefined || position === null) return null;
+  if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0) {
+    throw new ValidationError('Invalid position');
+  }
+  return position;
+}
 
 /**
  * Get all collections of a specific type
@@ -333,8 +344,6 @@ const reorderFiles = async (req: Request, res: Response, next: NextFunction) => 
   try {
     const collectionId = Number(req.params.id);
     const { fileIds, beforeFileId } = req.body ?? {};
-    const isId = (id: unknown): id is number =>
-      typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
     if (!isId(collectionId) || !Array.isArray(fileIds) || !fileIds.length ||
         !fileIds.every(isId) || new Set(fileIds).size !== fileIds.length ||
         (beforeFileId !== null && (!isId(beforeFileId) || fileIds.includes(beforeFileId)))) {
@@ -412,18 +421,12 @@ const addMacroToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(String(req.params.id));
-    const { macroId, position } = req.body;
+    const collectionId = parseId(req.params.id, 'collection ID');
+    const { macroId, position } = req.body ?? {};
     
-    if (isNaN(collectionId) || !macroId) {
-      throw new ValidationError('Invalid collection ID or macro ID');
-    }
+    if (!isId(macroId)) throw new ValidationError('Invalid macro ID');
     
-    await collectionService.addMacroToCollection(
-      collectionId,
-      macroId,
-      position !== undefined ? position : null
-    );
+    await collectionService.addMacroToCollection(collectionId, macroId, insertPosition(position));
     
     res.status(201).json({ message: 'Macro added to SFX collection' });
   } catch (error) {
@@ -446,20 +449,16 @@ const addMacrosToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(String(req.params.id));
-    const { macroIds, startPosition } = req.body;
+    const collectionId = parseId(req.params.id, 'collection ID');
+    const { macroIds, startPosition } = req.body ?? {};
     
-    if (isNaN(collectionId) || !Array.isArray(macroIds) || macroIds.length === 0) {
-      throw new ValidationError('Invalid collection ID or macro IDs');
+    if (!Array.isArray(macroIds) || macroIds.length === 0 || !macroIds.every(isId)) {
+      throw new ValidationError('Invalid macro IDs');
     }
     
-    await collectionService.addMacrosToCollection(
-      collectionId, 
-      macroIds, 
-      startPosition !== undefined ? startPosition : null
-    );
+    await collectionService.addMacrosToCollection(collectionId, macroIds, insertPosition(startPosition));
     
-    res.status(201).json({ message: `Added ${macroIds.length} macros to SFX collection` });
+    res.status(201).json({ message: 'Macros placed in SFX collection' });
   } catch (error) {
     next(error);
   }
@@ -479,13 +478,8 @@ const deleteMacroFromCollection = async (
   next: NextFunction
 ) => {
   try {
-    const collectionId = parseInt(String(req.params.id));
-    const macroId = parseInt(String(req.params.macroId));
-    
-    if (isNaN(collectionId) || isNaN(macroId)) {
-      throw new ValidationError('Invalid collection ID or macro ID');
-    }
-    
+    const collectionId = parseId(req.params.id, 'collection ID');
+    const macroId = parseId(req.params.macroId, 'macro ID');
     await collectionService.removeMacroFromCollection(collectionId, macroId);
     res.status(200).json({ message: 'Macro removed from SFX collection' });
   } catch (error) {

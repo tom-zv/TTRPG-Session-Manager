@@ -19,3 +19,9 @@ export const VOLUME_SAVE_DELAY_MS = 800;
 
 /** Volume saves waiting for their debounce, keyed by persisted target. */
 export const pendingVolumeSaves = new KeyedDebouncer();
+
+/** A macro was deleted from the library: stop it and drop the volume save waiting for it. */
+export function forgetDeletedMacro(id: number): void {
+  pendingVolumeSaves.cancel(`macro:${id}`);
+  sfxModule.stopMacro(id);
+}

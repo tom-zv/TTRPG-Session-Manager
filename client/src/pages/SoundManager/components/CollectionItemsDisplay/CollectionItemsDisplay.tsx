@@ -136,6 +136,8 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
     ]
   );
 
+  const editingItem = editingItemId === null ? undefined : items.find((item) => item.id === editingItemId);
+
   // Status message component for displaying loading, error or empty states
   const statusMessageElement = useMemo(() => {
     if (isLoading || error || items.length === 0) {
@@ -170,12 +172,11 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       <ListView {...viewProps} onPlayItem={onPlayItem} onOpenItem={onItemClick} />
 
       {/* Render the edit dialog when an item is being edited */}
-      {editingItemId && (
+      {editingItem && (
         <AudioItemEditDialog
           isOpen={true}
           onClose={handleCloseEditDialog}
-          onEditClick={handleEditItem}
-          item={items.find((item) => item.id === editingItemId)!}
+          item={editingItem}
           parentCollectionId={collection.id}
           parentCollectionType={collection.audioType}
         />

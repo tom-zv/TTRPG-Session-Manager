@@ -156,18 +156,6 @@
     text-overflow: ellipsis;
 }
 
-/* === Macro indicator badge === */
-.macro-indicator {
-    display: inline-flex;
-    align-items: center;
-    color: var(--macro);
-    font-size: var(--fs-md);
-    font-weight: var(--fw-medium);
-    margin-left: 6px;
-    padding: 2px 6px;
-    border-radius: var(--radius-sm);
-    background-color: color-mix(in srgb, var(--macro) 10%, transparent);
-}
 
 @media (prefers-reduced-motion: reduce) {
     .audio-item-row,

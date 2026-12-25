@@ -89,8 +89,10 @@ it("stops every sound, including those of a board no longer on show", async () =
   await user.click(await soundboard.findByRole("button", { name: "Play Wolves howl" }));
   await act(resolveAndLoad);
 
-  await user.click(soundboard.getByRole("button", { name: "Stop 2 sounds" }));
+  act(() => soundboard.getByRole("button", { name: "Stop 2 sounds" }).focus());
+  await user.keyboard("{Enter}");
   expect(liveHowls()).toEqual([]);
+  expect(soundboard.getByRole("slider", { name: "Soundboard master volume" })).toHaveFocus();
   expect(soundboard.queryByRole("button", { name: /^Stop \d/ })).toBeNull();
 });
 

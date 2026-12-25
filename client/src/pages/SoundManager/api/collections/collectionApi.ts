@@ -12,9 +12,8 @@ import { CollectionType } from "shared/audio/types.js";
 import {
   transformDtoToAudioMacro,
   transformDtoToAudioCollection,
-  MacroApiResponse,
-  CollectionApiResponse
 } from "./transformers.js";
+import type { AudioCollectionDTO, AudioMacroDTO } from "shared/DTO/audio/collections.js";
 
 /** Keeps the "Status: N" message that `audioCommands` reads to tell a missing item. */
 async function statusError(response: Response): Promise<Error> {
@@ -54,8 +53,7 @@ export interface CollectionApi {
     name?: string,
     description?: string,
     imageUrl?: string,
-    volume?: number,
-    icon?: string | null
+    volume?: number
   ) => Promise<boolean>;
 
   deleteCollection: (id: number) => Promise<boolean>;
@@ -118,13 +116,13 @@ function createCollectionApi(
     try {
       const url = `${API_URL}?includeFiles=true`;
       const response = await sendChecked(url);
-      const items: (CollectionApiResponse | MacroApiResponse)[] =
+      const items: (AudioCollectionDTO | AudioMacroDTO)[] =
         await response.json();
 
       if (collectionType === "macro") {
-        return (items as MacroApiResponse[]).map(transformDtoToAudioMacro);
+        return (items as AudioMacroDTO[]).map(transformDtoToAudioMacro);
       } else {
-        return (items as CollectionApiResponse[]).map((dto) =>
+        return (items as AudioCollectionDTO[]).map((dto) =>
           transformDtoToAudioCollection(dto, collectionType)
         );
       }
@@ -143,14 +141,14 @@ function createCollectionApi(
   ): Promise<AudioCollection | AudioMacro> => {
     try {
       const response = await sendChecked(`${API_URL}/${id}?includeFiles=${includeFiles}`);
-      const data: CollectionApiResponse | MacroApiResponse =
+      const data: AudioCollectionDTO | AudioMacroDTO =
         await response.json();
 
       if (collectionType === "macro") {
-        return transformDtoToAudioMacro(data as MacroApiResponse);
+        return transformDtoToAudioMacro(data as AudioMacroDTO);
       } else {
         return transformDtoToAudioCollection(
-          data as CollectionApiResponse,
+          data as AudioCollectionDTO,
           collectionType
         );
       }
@@ -192,7 +190,6 @@ function createCollectionApi(
     description?: string,
     imageUrl?: string,
     volume?: number,
-    icon?: string | null,
   ): Promise<boolean> => {
     try {
       const body: {
@@ -200,13 +197,11 @@ function createCollectionApi(
         description?: string;
         imageUrl?: string;
         volume?: number;
-        icon?: string | null;
       } = {};
       if (name !== undefined) body.name = name;
       if (description !== undefined) body.description = description;
       if (imageUrl !== undefined) body.imageUrl = imageUrl;
       if (volume !== undefined) body.volume = volume;
-      if (icon !== undefined) body.icon = icon;
     
       if (Object.keys(body).length === 0) {
         throw new Error("No update parameters provided");

@@ -1,14 +1,13 @@
 // AudioItemEditDialog.tsx
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useUpdateCollection } from "../../api/collections/mutations/useCollectionBaseMutations.js";
 import { useUpdateCollectionFile } from "../../api/collections/mutations/useCollectionItemMutations.js";
 import { useOptionalFolderTree } from "../FolderTree/context/FolderTreeContext.js";
 import Dialog from "../../../../components/Dialog/Dialog.js";
-import MacroEditView from "../CollectionItemsDisplay/components/MacroEditView.js";
+import { MacroEditorDialog } from "../MacroEditor/MacroEditorDialog.js";
 import { CollectionType } from "shared/audio/types.js";
 import {
   AudioItem,
-  AudioMacro,
   isAudioFile,
   isAudioCollection,
   isAudioMacro,
@@ -22,7 +21,6 @@ import { FormErrorAlert, FormField } from "src/components/FormControls/index.js"
 interface AudioItemEditDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onEditClick?: (itemId: number) => void;
   item: AudioItem;
   parentCollectionId: number;
   parentCollectionType: string;
@@ -60,7 +58,7 @@ const buildInitialFormData = (item: AudioItem): AudioItemFormData => {
   return initial;
 };
 
-const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
+const ItemFormDialog: React.FC<AudioItemEditDialogProps> = ({
   isOpen,
   onClose,
   item,
@@ -74,8 +72,6 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
   );
   const [formDraft, setFormDraft] = useState<AudioItemFormDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const dialogContentRef = useRef<HTMLDivElement>(null);
 
   const activeDraft = formDraft?.key === formKey ? formDraft : null;
   const formData = activeDraft?.formData ?? initialFormData;
@@ -151,7 +147,6 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
 
   const getTitle = () => {
     if (isAudioFile(item)) return "Edit Audio File";
-    if (isAudioMacro(item)) return "Edit Macro";
     if (isAudioCollection(item)) {
       switch (item.audioType) {
         case "playlist":
@@ -167,109 +162,95 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     return "Edit Item";
   };
 
-  const showMacroEditor = isAudioMacro(item);
-
-  const parentInfo = useMemo(
-    () => ({
-      type: parentCollectionType as CollectionType,
-      id: parentCollectionId,
-    }),
-    [parentCollectionType, parentCollectionId]
-  );
-
   return (
     <Dialog
       isOpen={isOpen}
       onClose={handleClose}
       title={getTitle()}
-      contentRef={dialogContentRef}
-      noOverlay={item.type === "macro"}
       className="modern-dialog"
     >
-      {showMacroEditor ? (
-        <MacroEditView
-          macro={item as AudioMacro}
-          parentCollectionInfo={parentInfo}
-          dialogContentRef={dialogContentRef}
-        />
-      ) : (
-        <form className={styles.audioItemEditForm} onSubmit={handleSave}>
-          <FormErrorAlert error={error} />
+      <form className={styles.audioItemEditForm} onSubmit={handleSave}>
+        <FormErrorAlert error={error} />
 
-          <FormField label="Name" name="name">
-            <input
-              type="text"
-              value={formData.name || ""}
-              onChange={(e) => handleFieldChange("name", e.target.value)}
-              autoComplete="off"
+        <FormField label="Name" name="name">
+          <input
+            type="text"
+            value={formData.name || ""}
+            onChange={(e) => handleFieldChange("name", e.target.value)}
+            autoComplete="off"
+          />
+        </FormField>
+
+        {isAudioCollection(item) && (
+          <FormField label="Description" name="description">
+            <textarea
+              value={formData.description || ""}
+              onChange={(e) => handleFieldChange("description", e.target.value)}
+              rows={3}
             />
           </FormField>
+        )}
 
-          {isAudioCollection(item) && (
-            <FormField label="Description" name="description">
-              <textarea
-                value={formData.description || ""}
-                onChange={(e) => handleFieldChange("description", e.target.value)}
-                rows={3}
-              />
-            </FormField>
-          )}
+        {isAudioFile(item) && parentCollectionType === "sfx" && (
+          <SoundIconField
+            name={formData.name ?? ""}
+            value={formData.icon ?? null}
+            onChange={(icon) => handleFieldChange("icon", icon ?? undefined)}
+          />
+        )}
 
-          {isAudioFile(item) && parentCollectionType === "sfx" && (
-            <SoundIconField
-              name={formData.name ?? ""}
-              value={formData.icon ?? null}
-              onChange={(icon) => handleFieldChange("icon", icon ?? undefined)}
-            />
-          )}
+        {isAudioFile(item) && (
+          <fieldset className={styles.section}>
+            <legend>Audio source</legend>
 
-          {isAudioFile(item) && (
-            <fieldset className={styles.section}>
-              <legend>Audio source</legend>
-
-              <FormField label="File URL" name="url">
-                <input
-                  type="url"
-                  value={formData.url || ""}
-                  onChange={(e) => handleFieldChange("url", e.target.value)}
-                  autoComplete="off"
-                />
-              </FormField>
-
-              <FormField label="File path (relative)" name="path">
-                <input
-                  type="text"
-                  value={formData.path || ""}
-                  readOnly
-                  title="The path follows the file name"
-                />
-              </FormField>
-            </fieldset>
-          )}
-
-          {hasCollectionImage(item) && (
-            <FormField label="Image path" name="imageUrl">
+            <FormField label="File URL" name="url">
               <input
-                type="text"
-                value={formData.imageUrl || ""}
-                onChange={(e) => handleFieldChange("imageUrl", e.target.value)}
+                type="url"
+                value={formData.url || ""}
+                onChange={(e) => handleFieldChange("url", e.target.value)}
                 autoComplete="off"
               />
             </FormField>
-          )}
 
-          <div className="dialog-buttons">
-            <Button variant="ghost" onClick={handleClose} disabled={isSaving}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" loading={isSaving}>
-              Save changes
-            </Button>
-          </div>
-        </form>
-      )}
+            <FormField label="File path (relative)" name="path">
+              <input
+                type="text"
+                value={formData.path || ""}
+                readOnly
+                title="The path follows the file name"
+              />
+            </FormField>
+          </fieldset>
+        )}
+
+        {hasCollectionImage(item) && (
+          <FormField label="Image path" name="imageUrl">
+            <input
+              type="text"
+              value={formData.imageUrl || ""}
+              onChange={(e) => handleFieldChange("imageUrl", e.target.value)}
+              autoComplete="off"
+            />
+          </FormField>
+        )}
+
+        <div className="dialog-buttons">
+          <Button variant="ghost" onClick={handleClose} disabled={isSaving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" loading={isSaving}>
+            Save changes
+          </Button>
+        </div>
+      </form>
     </Dialog>
   );
 };
+
+/** Macros have their own editor; every other item is edited in one form. */
+const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = (props) =>
+  isAudioMacro(props.item)
+    ? <MacroEditorDialog macroId={props.item.id} onClose={props.onClose} />
+    : <ItemFormDialog {...props} />;
 
 export default AudioItemEditDialog;

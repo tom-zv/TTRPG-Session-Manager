@@ -29,12 +29,19 @@ type MacroMember = {
   pending: PendingStart;
 };
 
+/** Seconds from a macro's start until its last member is over, by the members' stored lengths. */
+function mixLength(files: AudioFile[]): number {
+  return Math.max(0, ...files.map((file) => (file.delay ?? 0) / 1000 + (file.duration || 0)));
+}
+
 /** One invocation of a macro. Member delays count from `invokedAt`. */
 type MacroRun = {
   macroId: number;
   volume: number;
   master: number;
   invokedAt: number;
+  /** `mixLength` of the members, in seconds. */
+  length: number;
   members: MacroMember[];
 };
 
@@ -110,6 +117,7 @@ export class SfxModule {
       volume: macro.volume ?? 1,
       master: getVolume("sfx"),
       invokedAt: Date.now(),
+      length: mixLength(files),
       members: files.map((file) => ({ file, howl: null, timer: null, done: false, pending: new PendingStart() })),
     };
     this.macros.set(macro.id, run);
@@ -163,6 +171,16 @@ export class SfxModule {
     if (!howl?.playing()) return null;
     const duration = howl.duration();
     return Number.isFinite(duration) && duration > 0 ? { position: howl.seek() as number, duration } : null;
+  }
+
+  /**
+   * Seconds since the running macro was invoked, held at its mix length, so it advances through
+   * delays and lookups. Null when it is not running or no member length is known.
+   */
+  getMacroProgress(id: number): { position: number; duration: number } | null {
+    const run = this.macros.get(id);
+    if (!run || run.length <= 0) return null;
+    return { position: Math.min((Date.now() - run.invokedAt) / 1000, run.length), duration: run.length };
   }
 
   /** Files toggled on, including pending starts. */

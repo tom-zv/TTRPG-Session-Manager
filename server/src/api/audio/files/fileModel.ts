@@ -1,6 +1,7 @@
 import { audioPool, type SqlExecutor } from "../../../db.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { AudioFileDB } from "../types.js";
+import { closePositionGaps } from "../collections/positionModel.js";
 import { PoolConnection } from "mysql2/promise";
 
 export async function getAllAudioFiles(): Promise<AudioFileDB[]> {
@@ -180,7 +181,7 @@ export async function countMemberships(fileIds: number[]): Promise<number> {
   return rows[0].total;
 }
 
-/** Cascading a membership leaves a gap. Files and macros share a single sequence in an sfx collection. */
+/** Cascading a membership leaves a gap, which is closed in every collection that held a file. */
 export async function deleteLibraryFiles(fileIds: number[], connection: PoolConnection) {
   if (!fileIds.length) return { deletedCount: 0 };
   const [collections] = await connection.query<(RowDataPacket & { id: number })[]>(
@@ -190,26 +191,7 @@ export async function deleteLibraryFiles(fileIds: number[], connection: PoolConn
     [fileIds]
   );
   const result = await deleteAudioFiles(fileIds, connection);
-  const affected = collections.map(({ id }) => id);
-  if (affected.length) {
-    await connection.query(
-      `WITH members AS (
-         SELECT collection_id, file_id, NULL AS macro_id, position
-         FROM collection_files WHERE collection_id IN (?)
-         UNION ALL
-         SELECT collection_id, NULL, macro_id, position
-         FROM collection_sfx_macros WHERE collection_id IN (?)
-       ), ordered AS (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY collection_id ORDER BY position, file_id, macro_id) - 1 AS pos
-         FROM members
-       )
-       UPDATE ordered o
-       LEFT JOIN collection_files f ON f.collection_id = o.collection_id AND f.file_id = o.file_id
-       LEFT JOIN collection_sfx_macros m ON m.collection_id = o.collection_id AND m.macro_id = o.macro_id
-       SET f.position = o.pos, m.position = o.pos`,
-      [affected, affected]
-    );
-  }
+  await closePositionGaps(connection, collections.map(({ id }) => id));
   return result;
 }
 

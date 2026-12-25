@@ -66,7 +66,14 @@ export const SoundboardDeck: React.FC = () => {
         title="Soundboard"
         titleId={titleId}
         live={playingCount > 0 && (
-          <Button size="sm" icon={<PiStopFill aria-hidden="true" className={styles.stopIcon} />} onClick={stopAll}>
+          <Button size="sm" icon={<PiStopFill aria-hidden="true" className={styles.stopIcon} />} onClick={(event) => {
+              // This button goes away; a keyboard press hands its focus to the slider beside it.
+              if (event.detail === 0) {
+                event.currentTarget.closest("header")?.querySelector<HTMLInputElement>('input[type="range"]')?.focus();
+              }
+              stopAll();
+            }}
+          >
             {`Stop ${playingCount} ${playingCount === 1 ? "sound" : "sounds"}`}
           </Button>
         )}

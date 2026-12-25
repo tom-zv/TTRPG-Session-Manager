@@ -31,11 +31,11 @@ export interface MacroDB {
   icon: string | null;
   description: string | null;
   volume: number; 
-  // Computed/aggregated fields
-  position?: number; 
-  item_count?: number; 
-  files?: MacroFileDB[] | null; 
   created_at: string; 
+  /** By delay, then file id. */
+  files: MacroFileDB[];
+  /** Its place in the collection it was read from. */
+  position?: number;
 }
 
 export interface CollectionDB {

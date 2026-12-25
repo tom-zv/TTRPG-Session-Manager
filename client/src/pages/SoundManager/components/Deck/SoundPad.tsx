@@ -46,7 +46,8 @@ type SoundPadProps = {
 /**
  * One sound (file or macro) of the soundboard. The whole pad is a play/stop button: a real
  * `<button>` laid over the pad. The volume slider and the actions menu sit above it, as siblings,
- * never inside it. `data-drop-item` marks the pad for `calculateGridDropIndex`.
+ * never inside it. `data-drop-item` marks the pad for `calculateGridDropIndex`. A macro with no
+ * sounds has nothing to play, so unless it is still running a plain click opens its editor.
  */
 export const SoundPad: React.FC<SoundPadProps> = ({
   item,
@@ -66,16 +67,13 @@ export const SoundPad: React.FC<SoundPadProps> = ({
   const duration = playable?.duration;
   const [shownVolume, setVolumeDraft] = useVolumeDraft(playable?.volume ?? 1, syncedAt);
 
-  // Only files report a position; a macro has several members.
-  const tracksProgress = isPlaying && isAudioFile(item);
-  const { fillRef, elapsed } = usePadProgress(item.id, tracksProgress);
-  const time =
-    duration === undefined
-      ? ""
-      : tracksProgress
-        ? `${formatDuration(elapsed)} / ${formatDuration(duration)}`
-        : formatDuration(duration);
+  // A file reports the position of its sound; a macro counts from its start over its mix length.
+  const tracksProgress = isPlaying && playable !== undefined;
+  const { fillRef, elapsed, length } = usePadProgress(item.id, tracksProgress ? (isMacro ? "macro" : "file") : null);
+  // A running macro shows the length it was started with, which an edit since may have changed.
+  const total = (isMacro ? length : null) ?? duration;
 
+  const isEmpty = isMacro && !isPlaying && item.items?.length === 0;
   const icon = padIcon(item);
   const action = isPlaying ? "Stop" : "Play";
 
@@ -92,9 +90,13 @@ export const SoundPad: React.FC<SoundPadProps> = ({
       <button
         type="button"
         className={styles.trigger}
-        aria-pressed={isPlaying}
-        aria-label={`${action} ${item.name}${isSelected ? ", selected" : ""}`}
-        onClick={(event) => onActivate(event, item)}
+        aria-pressed={isEmpty ? undefined : isPlaying}
+        aria-label={`${isEmpty ? "Add sounds to" : action} ${item.name}${isSelected ? ", selected" : ""}`}
+        onClick={(event) => {
+          // Modified clicks select, so an empty pad can still be removed with others.
+          if (isEmpty && !event.ctrlKey && !event.metaKey && !event.shiftKey) onEdit(item);
+          else onActivate(event, item);
+        }}
       />
 
       <div className={styles.top}>
@@ -112,7 +114,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
           removeItems={removeItems}
           onDeleteFiles={onDeleteFiles}
           onEditClick={() => onEdit(item)}
-          primary={[{
+          primary={isEmpty ? [] : [{
             label: action,
             icon: isPlaying ? <PiStopFill /> : <PiPlayFill />,
             run: () => toggleAudioItem(item, collection),
@@ -122,9 +124,18 @@ export const SoundPad: React.FC<SoundPadProps> = ({
       </div>
 
       <div className={styles.bottom}>
-        <span className={styles.time}>{time}</span>
-        {isMacro && <Badge className={styles.macroBadge}>Macro</Badge>}
-        {playable && (
+        <span className={styles.time}>
+          {isEmpty ? <span aria-hidden="true">Add sounds</span> : total !== undefined && (tracksProgress
+            ? <>{formatDuration(elapsed)}<span className={styles.total}>{` / ${formatDuration(total)}`}</span></>
+            : formatDuration(total))}
+        </span>
+        {isMacro && (
+          <Badge className={styles.macroBadge}>
+            <span className={styles.badgeFull}>Macro</span>
+            <span className={styles.badgeShort} aria-hidden="true">M</span>
+          </Badge>
+        )}
+        {playable && !isEmpty && (
           <RangeSlider
             className={styles.volume}
             value={shownVolume}

@@ -7,28 +7,35 @@ const MAX_DRIFT_MS = 120;
 /**
  * The progress fill of a playing pad: one linear animation over the sound's length, so it moves
  * evenly on every screen refresh. Reported positions step and jitter, so they only start the
- * animation and correct it after a real jump, such as a stalled stream. `elapsed` is in whole seconds.
+ * animation and correct it after a real jump, such as a stalled stream or a macro started again.
+ * File and macro ids can collide, so `kind` says which to follow; null follows nothing. `elapsed`
+ * is in whole seconds, and `length` is the followed sound's own, null until it reports one.
  */
-export function usePadProgress(fileId: number, isTracking: boolean) {
-  const { getFileProgress } = useSfxAudio();
+export function usePadProgress(id: number, kind: "file" | "macro" | null) {
+  const { getFileProgress, getMacroProgress } = useSfxAudio();
   const fillRef = useRef<HTMLSpanElement>(null);
   const run = useRef<Animation | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [length, setLength] = useState<number | null>(null);
 
   useEffect(() => {
     const fill = fillRef.current;
-    if (!isTracking || !fill) return undefined;
+    if (!kind || !fill) return undefined;
+    const getProgress = kind === "macro" ? getMacroProgress : getFileProgress;
     // The previous run's fill was left in place to fade out.
     run.current?.cancel();
     run.current = null;
+    let animatedSeconds = 0;
     let frame = 0;
 
     const follow = () => {
       frame = requestAnimationFrame(follow);
-      const progress = getFileProgress(fileId);
+      const progress = getProgress(id);
       if (!progress) return;
       const position = progress.position * 1000;
-      if (!run.current) {
+      if (!run.current || animatedSeconds !== progress.duration) {
+        run.current?.cancel();
+        animatedSeconds = progress.duration;
         run.current = fill.animate(
           { transform: ["scaleX(0)", "scaleX(1)"] },
           { duration: progress.duration * 1000, fill: "both" }
@@ -38,6 +45,7 @@ export function usePadProgress(fileId: number, isTracking: boolean) {
         run.current.currentTime = position;
       }
       setElapsed(Math.floor(progress.position));
+      setLength(progress.duration);
     };
     follow();
 
@@ -45,8 +53,9 @@ export function usePadProgress(fileId: number, isTracking: boolean) {
       cancelAnimationFrame(frame);
       run.current?.pause();
       setElapsed(0);
+      setLength(null);
     };
-  }, [isTracking, fileId, getFileProgress]);
+  }, [kind, id, getFileProgress, getMacroProgress]);
 
-  return { fillRef, elapsed };
+  return { fillRef, elapsed, length };
 }

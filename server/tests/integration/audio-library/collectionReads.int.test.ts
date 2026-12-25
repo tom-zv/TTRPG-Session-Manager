@@ -12,17 +12,9 @@ let token: string;
 
 const get = async <T>(url: string): Promise<T> => (await asToken(agent.get(url), token).expect(200)).body;
 const list = async (type: string) =>
-  (await get<AudioCollectionDTO[]>(`${collections}/${type}?includeFiles=true`)).map(sortMacroSounds);
+  get<AudioCollectionDTO[]>(`${collections}/${type}?includeFiles=true`);
 const detail = async (type: string, id: number) =>
-  sortMacroSounds(await get<AudioCollectionDTO>(`${collections}/${type}/${id}?includeFiles=true`));
-
-/** The delays say when a macro's sounds play, so these tests compare them by id. */
-function sortMacroSounds(collection: AudioCollectionDTO) {
-  for (const item of collection.items ?? []) {
-    if (item.type === "macro") item.items?.sort((a, b) => a.id - b.id);
-  }
-  return collection;
-}
+  get<AudioCollectionDTO>(`${collections}/${type}/${id}?includeFiles=true`);
 
 // Ids, names and positions disagree on purpose, so an answer in id order fails.
 // Macro 5 shares its id with file 5 and sits in two decks.
@@ -104,9 +96,10 @@ test("a listed collection and its items carry their details and the settings of 
     itemType: "macro", type: "macro", id: 5, name: "Ambush", icon: "swords", description: "From behind",
     audioType: "sfx", volume: 0.5, duration: 4.5, position: 1, itemCount: 2, createdAt: expect.any(String),
     items: [
-      { type: "audio", id: 5, name: "Door", url: "https://example.test/door", path: "audio/sfx/door.mp3",
-        folderId: FOLDERS.SFX, audioType: "sfx", duration: 3, delay: 1500, volume: 0.75 },
-      { type: "audio", id: 6, name: "Bell", folderId: FOLDERS.SFX, audioType: "sfx", duration: 0, delay: 0, volume: 1 },
+      { type: "audio", id: 6, name: "Bell", folderId: FOLDERS.SFX, addedAt: expect.any(String), audioType: "sfx",
+        duration: 0, delay: 0, volume: 1 },
+      { type: "audio", id: 5, name: "Door", icon: "door", url: "https://example.test/door", path: "audio/sfx/door.mp3",
+        folderId: FOLDERS.SFX, addedAt: expect.any(String), audioType: "sfx", duration: 3, delay: 1500, volume: 0.75 },
     ],
   });
   expect(traps.items?.[3]).toMatchObject({ type: "macro", id: 9, itemCount: 0, items: [], duration: 0 });
@@ -115,8 +108,7 @@ test("a listed collection and its items carry their details and the settings of 
 test("one collection read alone has the same items as in the list", async () => {
   for (const type of ["playlist", "ambience", "sfx"]) {
     for (const listed of await list(type)) {
-      // Only the list counts the items.
-      expect(await detail(type, listed.id)).toEqual({ ...listed, itemCount: undefined });
+      expect(await detail(type, listed.id)).toEqual(listed);
     }
   }
 });
@@ -127,17 +119,60 @@ test("a soundboard gives a macro's sounds in the order they play", async () => {
   expect(ambush?.items).toMatchObject([{ id: 6, delay: 0 }, { id: 5, delay: 1500 }]);
 });
 
-test("listing collections with their files takes no more queries when there are more of them", async () => {
-  const queries = vi.spyOn(audioPool, "execute");
-  const cost = async (type: string) => {
-    queries.mockClear();
-    const { length } = await list(type);
-    return { collections: length, queries: queries.mock.calls.length };
+/** Calls `after` once each prepared query is done, on the pool or on a connection taken from it. */
+function afterEachQuery(after: (sql: string) => Promise<void> | void) {
+  const watch = (db: Pick<typeof audioPool, "execute">) => {
+    const execute = db.execute.bind(db) as (sql: string, values?: never) => Promise<unknown>;
+    vi.spyOn(db, "execute").mockImplementation((async (sql: string, values?: never) => {
+      const result = await execute(sql, values);
+      await after(sql);
+      return result;
+    }) as unknown as typeof db.execute);
   };
-  const before = [await cost("playlist"), await cost("sfx")];
-  await audioPool.execute("INSERT INTO collections (name, type) VALUES ('A', 'playlist'), ('B', 'playlist'), ('C', 'sfx'), ('D', 'sfx')");
-  expect([await cost("playlist"), await cost("sfx")])
-    .toEqual(before.map(({ collections, queries }) => ({ collections: collections + 2, queries })));
+  const getConnection = audioPool.getConnection.bind(audioPool);
+  vi.spyOn(audioPool, "getConnection").mockImplementation(async () => {
+    const connection = await getConnection();
+    watch(connection);
+    return connection;
+  });
+  watch(audioPool);
+}
+
+test("listing collections with their files takes no more queries when there are more of them", async () => {
+  let queries = 0;
+  afterEachQuery(() => { queries += 1; });
+  const cost = async (type: string) => {
+    queries = 0;
+    const { length } = await list(type);
+    return { collections: length, queries };
+  };
+  expect([await cost("playlist"), await cost("sfx")]).toEqual([{ collections: 2, queries: 2 }, { collections: 3, queries: 3 }]);
+  await audioPool.query("INSERT INTO collections (id, name, type) VALUES (11, 'A', 'playlist'), (12, 'B', 'playlist'), (13, 'C', 'sfx'), (14, 'D', 'sfx')");
+  await audioPool.query("INSERT INTO collection_sfx_macros (collection_id, macro_id, position) VALUES (13, 5, 0), (13, 9, 1), (14, 5, 0)");
+  expect([await cost("playlist"), await cost("sfx")]).toEqual([{ collections: 4, queries: 2 }, { collections: 5, queries: 3 }]);
+  queries = 0;
+  await detail("sfx", 5);
+  expect(queries).toBe(3);
+});
+
+test("a soundboard changed while it is read arrives as it was before the change", async () => {
+  const before = { list: await list("sfx"), detail: await detail("sfx", 5) };
+  // Macro 9 leaves its place at the end for the front, which moves every other item.
+  let changed = false;
+  afterEachQuery(async sql => {
+    if (changed || !sql.includes("JOIN collection_files")) return;
+    changed = true;
+    await audioPool.query("UPDATE collection_files SET position = position + 1 WHERE collection_id = 5");
+    await audioPool.query("UPDATE collection_sfx_macros SET position = (position + 1) % 4 WHERE collection_id = 5");
+  });
+  expect(await detail("sfx", 5)).toEqual(before.detail);
+  expect(changed).toBe(true);
+
+  const moved = await list("sfx");
+  expect(moved).not.toEqual(before.list);
+  changed = false;
+  expect(await list("sfx")).toEqual(moved);
+  expect(changed).toBe(true);
 });
 
 test("a refused collection request is not logged and an unexpected failure is logged once", async () => {

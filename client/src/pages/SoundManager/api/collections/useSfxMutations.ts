@@ -1,5 +1,8 @@
 import { useQueryClient, useMutation, type QueryClient } from "@tanstack/react-query";
 import { collectionKeys } from "./useCollectionQueries.js";
+import { readFailure, requestJson } from "src/api/request.js";
+import type { AudioMacroDTO, MacroWrite } from "shared/DTO/audio/collections.js";
+import { pendingVolumeSaves, sfxModule } from "../../services/AudioService/playback.js";
 import { macroApi } from "./collectionApi.js";
 import { refreshCollectionQueries } from "./refreshCollections.js";
 import { AudioCollection, AudioMacro, isAudioCollection, isAudioMacro } from "../../types/AudioItem.js";
@@ -41,6 +44,56 @@ export function invalidateMacroQueries(
   return Promise.all(tasks).then(() => undefined);
 }
 
+/** Every write of a whole macro or its volume, to tell which are still on their way. */
+const MACRO_WRITE_KEY = ["macroWrite"] as const;
+
+/**
+ * Sends the macro's waiting pad volume and resolves when no write of the macro is on its way, so a
+ * read made after it sees what was last set.
+ */
+export async function settleMacroWrites(queryClient: QueryClient, macroId: number): Promise<void> {
+  pendingVolumeSaves.flush(`macro:${macroId}`);
+  const busy = () =>
+    queryClient.isMutating({
+      mutationKey: MACRO_WRITE_KEY,
+      predicate: ({ state }) => {
+        const variables = state.variables as { macroId?: number; id?: number } | undefined;
+        return (variables?.macroId ?? variables?.id) === macroId;
+      },
+    }) > 0;
+  if (!busy()) return;
+  await new Promise<void>((resolve) => {
+    const unsubscribe = queryClient.getMutationCache().subscribe(() => {
+      if (busy()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+/** The server turned a write down, so nothing of it was saved. */
+export class MacroRefusedError extends Error {}
+
+async function writeError(response: Response, fallback: string): Promise<Error> {
+  const { message } = await readFailure(response, fallback);
+  const refused = response.status >= 400 && response.status < 500 && response.status !== 408;
+  return refused ? new MacroRefusedError(message) : new Error(message);
+}
+
+const macroVolumeWrites = new Map<number, Promise<unknown>>();
+
+/** Writes of one macro's volume reach the server one after the other, so the last one sent stays. */
+function afterMacroVolumeWrites<T>(macroId: number, write: () => Promise<T>): Promise<T> {
+  const previous = macroVolumeWrites.get(macroId);
+  const next = previous ? previous.then(write, write) : write();
+  macroVolumeWrites.set(macroId, next);
+  const forget = () => {
+    if (macroVolumeWrites.get(macroId) === next) macroVolumeWrites.delete(macroId);
+  };
+  void next.then(forget, forget);
+  return next;
+}
+
 const latestMacroVolumeEdit = new Map<number, number>();
 let macroVolumeEditCounter = 0;
 
@@ -74,8 +127,11 @@ export const useUpdateMacroVolume = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: MACRO_WRITE_KEY,
     mutationFn: async ({ macroId, volume }: { macroId: number; volume: number }) => {
-      return await macroApi.updateCollection(macroId, undefined, undefined, undefined, volume);
+      return await afterMacroVolumeWrites(macroId, () =>
+        macroApi.updateCollection(macroId, undefined, undefined, undefined, volume)
+      );
     },
     onMutate: async ({ macroId, volume }) => {
       const edit = ++macroVolumeEditCounter;
@@ -100,43 +156,28 @@ export const useUpdateMacroVolume = () => {
   });
 };
 
-/** Save a macro's soundboard icon; null follows its name again. */
-export const useUpdateMacroIcon = () => {
+/** Create a macro (no id) or save the given fields of one, with its sounds, in one request. */
+export const useSaveMacro = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ macroId, icon }: { macroId: number; icon: string | null }) =>
-      macroApi.updateCollection(macroId, undefined, undefined, undefined, undefined, icon),
-    onSettled: (_data, _error, { macroId }) => {
-      void invalidateMacroQueries(queryClient, macroId);
+    mutationKey: MACRO_WRITE_KEY,
+    mutationFn: ({ id, write }: { id?: number; write: MacroWrite }) => {
+      const save = () =>
+        requestJson<AudioMacroDTO>(
+          id === undefined ? "/api/audio/macro" : `/api/audio/macro/${id}`,
+          "The macro was not saved",
+          { method: id === undefined ? "POST" : "PUT", body: JSON.stringify(write) },
+          writeError
+        );
+      return id === undefined || write.volume === undefined ? save() : afterMacroVolumeWrites(id, save);
+    },
+    onSuccess: (_data, { id, write }) => {
+      if (id !== undefined && write.volume !== undefined) sfxModule.setMacroVolume(id, write.volume);
+    },
+    // After a failure too: a lost answer may have saved.
+    onSettled: (data, _error, { id }) => {
+      void invalidateMacroQueries(queryClient, data?.id ?? id ?? []);
     },
   });
 };
-
-export const useUpdateMacroFile = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      macroId,
-      fileId,
-      volume,
-      delay,
-      parentInfo,
-    }: {
-      macroId: number;
-      fileId: number;
-      volume: number;
-      delay: number;
-      parentInfo?: { type: string; id: number };
-    }) => {
-      void parentInfo;
-      return await macroApi.updateFile(macroId, fileId, { volume, delay });
-    },
-
-    onSettled: (_data, _error, { macroId }) => {
-      void invalidateMacroQueries(queryClient, macroId);
-    },
-  });
-};
-

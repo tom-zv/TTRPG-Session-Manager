@@ -1,0 +1,282 @@
+/* The macro console: details on top, then the library beside the mix, and the actions at the foot.
+   Each column scrolls on its own, so Save stays in view. */
+.dialog {
+  inline-size: min(70rem, calc(100vw - 2rem));
+  block-size: min(56rem, calc(100vh - min(10vh, 72px) - 1rem));
+}
+
+.dialog.dialog > :global(.dialog-content) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.status {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  text-align: center;
+}
+
+.editor,
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.details {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-md);
+  max-block-size: 45%;
+  padding: var(--spacing-md);
+  overflow-y: auto;
+  border-block-end: 1px solid var(--border-color-dark);
+}
+
+/* With the icons open the details take the height they need, and the icons spread over a wider
+   column in one scroll with the rest. */
+.details:has([data-picking]) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  max-block-size: none;
+}
+
+.details [role="group"][aria-label="Catalog icon"] {
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  max-block-size: none;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.overall {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  --range-fill: var(--macro-highlight);
+  --range-fill-active: var(--macro-highlight);
+}
+
+.percent {
+  min-inline-size: 4ch;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.columns {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(16rem, 2fr) minmax(0, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 12rem;
+}
+
+.library {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-inline-end: 1px solid var(--border-color-dark);
+}
+
+.sourcePreview {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--kind-color) 14%, transparent);
+  color: var(--kind-color);
+  font-size: var(--fs-xs);
+  line-height: 0;
+  cursor: pointer;
+}
+
+.sourcePreview:hover,
+.sourcePreview[data-playing] {
+  background: var(--kind-color);
+  color: var(--bg-deep);
+}
+
+.sourceState {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.sourceState[data-failed] {
+  color: var(--danger-text);
+}
+
+.mix {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.mixHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.mixHeader h3 {
+  margin: 0;
+  color: var(--macro-highlight);
+  font-size: var(--fs-base);
+}
+
+.mixHeader > :last-child {
+  margin-inline-start: auto;
+}
+
+.mixMeta {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.mixEmpty {
+  margin: auto;
+  padding: var(--spacing-lg);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.failed {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+
+/* The ruler and every track share their inline edges, so the bars read on one scale. */
+.ruler {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--spacing-xs) var(--spacing-md) 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.layers {
+  flex: 1;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+}
+
+.layer {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.layerHead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.layerName {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track {
+  position: relative;
+  block-size: 0.5rem;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+}
+
+.bar {
+  position: absolute;
+  inset-block: 0;
+  min-inline-size: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--macro-highlight);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.delay {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.delay input[type="number"] {
+  inline-size: 6.5rem;
+  block-size: var(--control-h-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.delay input[type="number"][aria-invalid] {
+  border-color: var(--danger);
+}
+
+.volume {
+  display: flex;
+  flex: 1 1 10rem;
+  align-items: center;
+  gap: var(--spacing-sm);
+  --range-fill: var(--macro-highlight);
+  --range-fill-active: var(--macro-highlight);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-block-start: 1px solid var(--border-color-dark);
+}
+
+.footer > [role="alert"] {
+  margin-inline-end: auto;
+}

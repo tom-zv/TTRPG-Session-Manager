@@ -11,7 +11,8 @@ export type PadLayout = { columns: number; width: number; height: number };
 /**
  * The columns and pad size that fill a board's area best: the largest pads, less a charge for the
  * empty places of a part-filled last row, never taller than wide. 16 pads make 4 rows of 4, 15 make
- * 3 rows of 5. When the pads cannot all fit, the result fills the width and the board scrolls.
+ * 3 rows of 5. When the pads cannot all fit, the result fills the width and the board scrolls; an
+ * area narrower than the smallest pad keeps that pad and scrolls sideways too.
  */
 export function fitPads(count: number, areaWidth: number, areaHeight: number): PadLayout {
   let best: (PadLayout & { score: number }) | undefined;
@@ -28,5 +29,5 @@ export function fitPads(count: number, areaWidth: number, areaHeight: number): P
 
   const columns = Math.max(1, Math.floor((areaWidth + PAD_GAP) / (SCROLLING_WIDTH + PAD_GAP)));
   const width = Math.min(MAX.width, Math.floor((areaWidth - PAD_GAP * (columns - 1)) / columns));
-  return { columns, width: Math.max(width, 0), height: MIN.height };
+  return { columns, width: Math.max(width, MIN.width), height: MIN.height };
 }

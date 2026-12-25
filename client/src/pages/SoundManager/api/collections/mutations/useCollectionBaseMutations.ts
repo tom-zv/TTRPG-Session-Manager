@@ -4,7 +4,7 @@ import { AudioCollection } from "../../../types/AudioItem.js";
 import { getApiForType, collectionKeys } from "../useCollectionQueries.js";
 import { refreshCollectionQueries, rollbackOptimisticEntry } from "../refreshCollections.js";
 import { invalidateMacroQueries } from "../useSfxMutations.js";
-import { playlistModule } from "../../../services/AudioService/playback.js";
+import { forgetDeletedMacro, playlistModule } from "../../../services/AudioService/playback.js";
 
 /* useCollectionBaseMutations.ts
  * Mutation hooks for basic CRUD operations on collections using React Query
@@ -158,8 +158,17 @@ export const useDeleteCollections = (type: CollectionType) => {
 
   return useMutation({
     mutationFn: async ({ ids }: { ids: number[] }) => {
-      const deletePromises = ids.map((id) => api.deleteCollection(id));
-      return Promise.all(deletePromises);
+      // Every delete settles before the refresh, and each success ends that item's playback
+      // even when another in the batch fails.
+      const results = await Promise.allSettled(
+        ids.map(async (id) => {
+          await api.deleteCollection(id);
+          if (type === "playlist") playlistModule.handlePlaylistDeleted(id);
+          if (type === "macro") forgetDeletedMacro(id);
+        })
+      );
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
     },
     onMutate: async ({ ids }) => {
       // Cancel any outgoing refetches
@@ -202,10 +211,6 @@ export const useDeleteCollections = (type: CollectionType) => {
         previousCollections,
         optimisticCollections: wroteOptimistic ? optimisticCollections : undefined,
       };
-    },
-    onSuccess: (_data, { ids }) => {
-      // A deleted playlist stops playing.
-      if (type === "playlist") ids.forEach((id) => playlistModule.handlePlaylistDeleted(id));
     },
     onError: (_err, _vars, context) => {
       rollbackOptimisticEntry(

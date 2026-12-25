@@ -5,17 +5,18 @@ import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 import styles from "../FolderTree/components/dialogs/dialogForm.module.css";
 
-const COLLECTION_NOUNS: Record<CollectionType, string> = {
+type NamedCollectionType = Exclude<CollectionType, "macro">;
+
+const COLLECTION_NOUNS: Record<NamedCollectionType, string> = {
   playlist: 'Playlist',
   sfx: 'Soundboard Collection',
   ambience: 'Ambience Scene',
-  macro: 'Macro',
 };
 
 interface CreateCollectionDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  collectionType: CollectionType;
+  collectionType: NamedCollectionType;
   createCollection: (name: string, description?: string) => void | Promise<void>;
 }
 

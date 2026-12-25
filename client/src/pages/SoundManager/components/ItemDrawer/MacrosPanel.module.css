@@ -1,153 +1,208 @@
-/* The Macros tab: rows match the Files tab's tree (FolderTree.module.css): 28px rounded rows on
-   --fs-md text, the same list padding, the same hover and selected looks. The rows come from the
-   shared list table, restyled here the way PlaylistPanel does it: each cell paints the row's
-   --macro-row-bg and the end cells round the corners; the <tr> itself stays clear. */
-.macroList {
+/* The Macros tab: a search and New macro above a list that scrolls on its own. Rows carry the
+   Files tree's looks (FolderTree.module.css) on two lines, so a long name wraps and stays whole. */
+.panel {
+  display: flex;
   flex: 1;
-  min-height: 0;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+}
+
+.toolbar > button {
+  flex: none;
+}
+
+.search {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: var(--control-h-sm);
+}
+
+.notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: 0 var(--spacing-sm) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.selection {
+  flex: none;
+  margin: 0;
+  padding: 0 var(--spacing-sm) var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.body {
+  flex: 1;
+  min-block-size: 0;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
-.macroList :global(.collection-items-display) {
-  height: auto;
-  min-width: 0;
-  padding: var(--spacing-sm) var(--spacing-xs) 0;
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
 }
 
-.macroList :global(.collection-items-display-header),
-.macroList :global(.collection-status-messages[data-status="empty"]) {
-  display: none;
+.skeleton {
+  display: block;
+  block-size: var(--control-h-lg);
 }
 
-.macroList :global(.audio-item-table) {
-  border-spacing: 0;
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 var(--spacing-xs) var(--spacing-md);
 }
 
-.macroList :global(.audio-item-table) tr:global(.audio-item-row) {
-  --macro-row-bg: transparent;
-  --row-marker: transparent;
-
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-  cursor: pointer;
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td {
-  block-size: var(--control-h-sm);
-  padding: 0;
-  border-width: 0;
-  background: var(--macro-row-bg);
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-block-size: var(--control-h-lg);
+  padding: var(--spacing-xs);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: var(--fs-md);
+  cursor: pointer;
+  user-select: none;
   transition:
     background-color var(--transition-fast) ease,
     color var(--transition-fast) ease;
 }
 
-.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:first-child {
-  padding-inline-start: var(--spacing-sm);
-  border-start-start-radius: var(--radius-sm);
-  border-end-start-radius: var(--radius-sm);
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:last-child {
-  border-start-end-radius: var(--radius-sm);
-  border-end-end-radius: var(--radius-sm);
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) {
-  --macro-row-bg: var(--selected-bg);
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) > td:not(:global(.meta-cell)) {
+.row:hover {
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.macroList :global(.audio-item-table) tr:global(.audio-item-row.selected) > td:first-child {
+.row[aria-selected="true"] {
+  background: var(--selected-bg);
   box-shadow: inset 2px 0 0 var(--accent-text);
-}
-
-@media (hover: hover) {
-  .macroList :global(.audio-item-table) tr:global(.audio-item-row:hover) {
-    --macro-row-bg: var(--bg-hover);
-  }
-
-  .macroList :global(.audio-item-table) tr:global(.audio-item-row:hover) > td {
-    color: var(--text-primary);
-  }
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row):has(:focus-visible) {
-  --macro-row-bg: var(--bg-hover);
-}
-
-.macroList :global(.item-name-cell) {
-  gap: 6px;
-  font-weight: var(--fw-regular);
-  line-height: var(--control-h-sm);
-  block-size: var(--control-h-sm);
-}
-
-.macroList :global(.audio-item-table) tr:global(.audio-item-row) > td:global(.meta-cell) {
-  padding-inline: var(--spacing-xs);
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-
-.macroList :global(.audio-item-table) td:global(.actions-cell) {
-  padding-inline: 0;
-  line-height: 0;
-}
-
-.macroList :global(.dropdown-toggle:hover),
-.macroList :global(.dropdown-toggle.active) {
-  background: transparent;
   color: var(--text-primary);
 }
 
-/* The row clips a ring drawn outside the button. */
-.macroList :global(.dropdown-toggle:focus-visible) {
+.row:focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
-/* === New macro: a dashed row at the end of the list, like the decks' "+" pill === */
-.newMacro {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  inline-size: calc(100% - var(--spacing-xs) * 2);
-  block-size: var(--control-h-sm);
-  margin: var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
-  padding-inline: var(--spacing-sm);
-  border: 1px dashed var(--border-color);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    color var(--transition-fast) ease;
+/* useDragSource's global classes. */
+.row:global(.dragging),
+.row:global(.dragging-multi) {
+  opacity: 0.5;
 }
 
-.newMacro svg {
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.label {
+  min-inline-size: 0;
+}
+
+.icon {
+  display: inline-block;
   flex: none;
+  inline-size: 1.25em;
   color: var(--macro-highlight);
 }
 
-.newMacro:hover:not(:disabled) {
-  border-color: var(--macro-highlight);
+.icon svg {
+  display: inline-block;
+  vertical-align: -0.125em;
+}
+
+.meta {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.play,
+.edit {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
   background: transparent;
+  color: var(--text-secondary);
+  line-height: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.play {
+  border: 1px solid var(--border-color);
   color: var(--text-primary);
 }
 
-.newMacro:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+.play svg,
+.edit svg {
+  display: block;
+}
+
+.play:hover:not(:disabled),
+.edit:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.play:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.row[data-playing] .play {
+  border-color: var(--macro-highlight);
+  color: var(--macro-highlight);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+/* The delete question holds names of up to 64 characters. */
+.question {
+  display: block;
+  max-inline-size: 28rem;
+  overflow-wrap: anywhere;
 }

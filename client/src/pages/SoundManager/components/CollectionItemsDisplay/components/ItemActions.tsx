@@ -17,6 +17,8 @@ interface ItemActionsProps extends AudioItemActions {
   onDeleteFiles?: (files: AudioFile[]) => void;
   /** Extra class on the trigger, for a host that places or reveals it. */
   triggerClassName?: string;
+  /** -1 for a host whose rows are one Tab stop and reach their buttons with the arrow keys. */
+  triggerTabIndex?: number;
   /** What a click on the row, pad or layer does, first in the menu: "Play", "Switch on". */
   primary?: readonly PrimaryCommand[];
 }
@@ -50,6 +52,7 @@ const ItemActions: React.FC<ItemActionsProps> = ({
   removeLabel = "Remove",
   onDeleteFiles,
   triggerClassName,
+  triggerTabIndex,
   primary = [],
 }) => {
   const { isOpen, isAtPointer, openAt, close, triggerRef, triggerProps, menuProps, itemProps } = useMenuButton();
@@ -100,6 +103,7 @@ const ItemActions: React.FC<ItemActionsProps> = ({
     <div className="item-actions">
       <button
         {...triggerProps}
+        tabIndex={triggerTabIndex}
         className={[
           "dropdown-toggle",
           isSmall && "dropdown-toggle--small",

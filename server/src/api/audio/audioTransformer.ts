@@ -4,6 +4,7 @@ import {
   CollectionDB,
   FolderDB,
   MacroDB,
+  MacroFileDB,
 } from "src/api/audio/types.js";
 import {
   FolderDTO,
@@ -14,7 +15,7 @@ import {
 
 // Transform raw database audio file without collection properties
 export function audioFileToDTO(
-  source: AudioFileDB | CollectionAudioFileDB
+  source: AudioFileDB | CollectionAudioFileDB | MacroFileDB
 ): AudioFileDTO {
   return {
     type: "audio",
@@ -35,45 +36,8 @@ export function audioFileToDTO(
   };
 }
 
+/** The macro alone; its count and duration still cover its sounds. */
 export function macroToDTO(macroDB: MacroDB): AudioMacroDTO {
-  // Parse the files field if it exists
-  let nestedFiles: AudioFileDTO[] = [];
-  
-  if (macroDB.files) {
-    try {
-      // Handle case where files is already an array of objects
-      if (Array.isArray(macroDB.files)) {
-        nestedFiles = macroDB.files.map((fileObj) =>
-          audioFileToDTO(fileObj)
-        );
-      } 
-      // Handle case where files is a string from GROUP_CONCAT in SQL
-      else if (typeof macroDB.files === 'string') {
-        // Convert the comma-separated JSON objects into a proper JSON array
-        const jsonArrayString = "[" + macroDB.files + "]";
-        
-        // Parse the entire array at once
-        const filesArray = JSON.parse(jsonArrayString);
-        
-        // Transform each nested file using audioFileToDTO
-        nestedFiles = filesArray.map((fileObj: CollectionAudioFileDB) =>
-          audioFileToDTO(fileObj)
-        );
-      }
-
-    } catch (error) {
-      console.error("Error parsing macro files:", error);
-      nestedFiles = [];
-    }
-  }
-
-
-  let MacroDuration = 0;
-  for (const file of nestedFiles) {
-    const fileDuration = (file.duration || 0) + (file.delay || 0) / 1000;
-    MacroDuration = Math.max(MacroDuration, fileDuration);
-  }
-
   return {
     id: macroDB.id,
     type: "macro",
@@ -81,13 +45,16 @@ export function macroToDTO(macroDB: MacroDB): AudioMacroDTO {
     name: macroDB.name,
     icon: macroDB.icon ?? undefined,
     description: macroDB.description ?? undefined,
-    volume: macroDB.volume || 1.0,
-    duration: MacroDuration,
+    volume: macroDB.volume,
+    duration: Math.max(0, ...macroDB.files.map(file => (file.duration ?? 0) + file.delay / 1000)),
     position: macroDB.position,
-    itemCount: macroDB.item_count,
-    items: nestedFiles,
+    itemCount: macroDB.files.length,
     createdAt: macroDB.created_at,
   };
+}
+
+export function macroWithItemsToDTO(macroDB: MacroDB): AudioMacroDTO {
+  return { ...macroToDTO(macroDB), items: macroDB.files.map(file => audioFileToDTO(file)) };
 }
 
 export function collectionToDTO(
@@ -116,7 +83,7 @@ export function collectionWithItemsToDTO(
   }
   const items = [
     ...source.files.map(file => ({ ...audioFileToDTO(file), itemType: 'file' as const })),
-    ...source.macros.map(macro => ({ ...macroToDTO(macro), itemType: 'macro' as const })),
+    ...source.macros.map(macro => ({ ...macroWithItemsToDTO(macro), itemType: 'macro' as const })),
   ];
   return { ...collection, items: items.sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
 }
