@@ -14,7 +14,7 @@ import itemRoutes from './api/compendium/items/itemRoutes.js';
 import pcCatalogRoutes from './api/compendium/pcCatalog/pcCatalogRoutes.js';
 import effectRoutes from './api/compendium/effects/effectRoutes.js';
 import { ruleRoutes, sourceRoutes, vocabularyRoutes } from './api/compendium/dnd5eLibrary/dnd5eLibraryRoutes.js';
-import { HttpError } from './api/HttpErrors.js';
+import { HttpError, NotFoundError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounters/encounterRoutes.js';
 import encounterLibraryRoutes from './api/encounters/library/libraryRoutes.js';
@@ -139,6 +139,11 @@ export function createApp() {
   app.use('/api/:system/entities', entityRoutes);
   app.use('/api/dnd5e/encounters/library', encounterLibraryRoutes);
   app.use('/api/:system/encounters', encounterRoutes);
+
+  // Stop unanswered API and media requests from falling through to the production SPA fallback.
+  app.use(['/api', '/audio', '/images'], (_req, _res, next) => {
+    next(new NotFoundError('Not found'));
+  });
 
   // Production Configuration
   // ----------------------
