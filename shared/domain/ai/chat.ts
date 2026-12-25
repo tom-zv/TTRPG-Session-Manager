@@ -53,6 +53,33 @@ export interface AiUserMessage {
   /** The notes pinned to the chat, by path: they go with every message. */
   pinned?: string[];
   pictures?: AiPicture[];
+  /**
+   * The prompt of the vault that `text` uses. The words stay as typed and the agent gets the prompt's text,
+   * unless it is `reviewed`: then `text` is that text itself, looked over before it was sent.
+   */
+  prompt?: { name: string; path: string; reviewed?: boolean };
+  /** The agent was to change nothing for this message. */
+  readOnly?: boolean;
+}
+
+/** The profile a chat was started with. Its note is read again when it is needed. */
+export interface AiChatProfile {
+  path: string;
+  name: string;
+  readOnly: boolean;
+}
+
+/** A model by its id, its name or a part of one. */
+export interface AiWantedModel {
+  spec: string;
+  /** What names it, in words for the GM. */
+  from: string;
+}
+
+/** Another agent that the chat goes on with from the next message. */
+export interface AiNextAgent {
+  providerId: string;
+  choice: AiModelChoice | null;
 }
 
 /** A picture of a message. Its bytes are read from the chat by the id. */
@@ -210,6 +237,12 @@ export interface AiChat extends AiChatSummary {
   /** Set again before each prompt. Null: the agent's own. */
   choice: AiModelChoice | null;
   usage: AiUsage | null;
+  /** Fixed with the first message. */
+  profile?: AiChatProfile;
+  /** Named by the first message's profile or prompt, and not found before the agent told its models. */
+  wantedModel?: AiWantedModel;
+  /** Chosen and waiting: the next message is answered by it. */
+  next?: AiNextAgent;
 }
 
 /** One change to a chat. `applyAiUpdate` applies it on the server and in every browser that watches. */
@@ -227,8 +260,16 @@ export type AiChatUpdate =
   | { type: "asks"; approval: AiApproval }
   | { type: "answered"; approvalId: string }
   | { type: "model"; model: AiModelInfo }
+  /** Any choice settles which model was wanted. */
   | { type: "choice"; choice: AiModelChoice | null }
+  | { type: "wantedModel"; wanted: AiWantedModel | null }
+  /** Null takes the waiting switch back. */
+  | { type: "next"; next: AiNextAgent | null }
+  /** From the message that comes with it on. What the agent before it told of model and context is gone. */
+  | { type: "agent"; providerId: string; choice: AiModelChoice | null }
   | { type: "usage"; usage: AiUsage }
+  /** Null when its note is gone: the chat goes on without one. */
+  | { type: "profile"; profile: AiChatProfile | null }
   /** All changes of an answer as they are now, also long after its end. */
   | { type: "changes"; answerId: string; changes: AiNoteChange[]; isMissingChanges?: boolean }
   | { type: "end"; outcome: AiOutcome; notice?: AiNotice };

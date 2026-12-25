@@ -13,6 +13,8 @@ export interface AiRenameDTO {
 /** Body of `POST /api/ai/chats`. */
 export interface AiNewChatDTO {
   area: AiAreaId;
+  /** The one the picker showed. Left out, or without a program, the one used last. */
+  providerId?: string;
 }
 
 /**
@@ -30,6 +32,19 @@ export interface AiPromptDTO {
    * `POST /api/ai/chats/:id/pictures?name=` with its bytes as the body, which answers an `AiPicture`.
    */
   pictures?: string[];
+  /** The path of the prompt whose text `text` is, looked over before sending: nothing is filled in again. */
+  prompt?: string;
+  /** Makes this message read-only. A profile or prompt can make it so without this. */
+  readOnly?: boolean;
+  /**
+   * The next three count for a chat's first message only. `profile` is the path of the one chosen by hand, or
+   * null for none; left out, the prompt's, then the note's, then the folder's counts.
+   */
+  profile?: string | null;
+  /** The note being read, whether or not it goes along: it says which profile applies. */
+  beside?: string;
+  /** The model was picked for this chat: no profile or prompt changes it. */
+  modelByHand?: boolean;
 }
 
 /** Body of `POST /api/ai/chats/:id/stop`. Names the answer, so that a late request does not stop the next one. */
@@ -45,6 +60,8 @@ export interface AiApprovalAnswerDTO {
 export interface AiProviderDTO {
   id: string;
   name: string;
+  /** What else `agent:` of a prompt or profile can call it. */
+  aliases: string[];
   /** Its program runs now. It starts with the first message and ends when it is idle. */
   isRunning: boolean;
   /** Why it cannot be used. Null does not mean that it is signed in: only a message shows that. */
@@ -62,10 +79,18 @@ export interface AiProviderDTO {
 export interface AiProvidersDTO {
   providers: AiProviderDTO[];
   favorites: AiModelRef[];
+  /** Who a new chat starts with. */
+  newChatProviderId: string;
 }
 
-/** Body of `POST /api/ai/chats/:id/choice`: what this chat answers with from the next message on. 409 during an answer. */
-export type AiChoiceDTO = AiModelChoice;
+/**
+ * Body of `POST /api/ai/chats/:id/choice`: what this chat answers with from the next message on. 409 during
+ * an answer. Another provider than the chat's waits for that message; the chat's own takes it back.
+ */
+export interface AiChoiceDTO extends AiModelChoice {
+  /** Left out, the chat's own. */
+  providerId?: string;
+}
 
 /** Body of `PUT /api/ai/choice`: the same for a chat that is not made yet. */
 export interface AiLastChoiceDTO extends AiModelChoice {

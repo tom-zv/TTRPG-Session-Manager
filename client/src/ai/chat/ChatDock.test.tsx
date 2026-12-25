@@ -1,9 +1,10 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiChangesResultDTO, AiPromptDTO } from "shared/DTO/ai/chats.js";
+import type { AiExpandResultDTO, AiLibraryDTO } from "shared/DTO/ai/library.js";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
 import type { AiChat, AiChatUpdate, AiNoteChange } from "shared/domain/ai/chat.js";
 import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
@@ -41,6 +42,9 @@ let prompts: AiPromptDTO[];
 let number: number;
 let refusePrompt: (() => Response) | null;
 const calls: string[] = [];
+/** What the vault offers, and what the server makes of a message that starts with `/`. */
+let library: AiLibraryDTO;
+let expanded: () => Response;
 const area: AiChatArea = {
   id: "notes", activeNote: { path: "Towns/Saltmere.md" }, notePaths: ["Towns/Saltmere.md"], assetPaths: [],
   openNote: vi.fn(), settle: vi.fn(async () => null), look: vi.fn(),
@@ -74,6 +78,8 @@ beforeEach(() => {
   number = 0;
   refusePrompt = null;
   calls.length = 0;
+  library = { prompts: [], profiles: [], matched: null };
+  expanded = () => json({ prompt: null } satisfies AiExpandResultDTO);
   vi.mocked(area.settle).mockResolvedValue(null);
   fakeSocket("/ai").autoAck(AiSocketEvents.WATCH, request => {
     const chat = chats.get((request as { chatId: string }).chatId);
@@ -82,6 +88,8 @@ beforeEach(() => {
   fakeSocket("/ai").autoAck(AiSocketEvents.WATCH_CHATS, () => ({ success: true, chats: [...chats.values()].map(statusOf) }));
   server.use(
     http.get("/api/ai/lock", () => json(lock)),
+    http.get("/api/ai/library", () => json(library)),
+    http.post("/api/ai/library/expand", () => expanded()),
     http.post("/api/ai/unlock", () => { lock = open; return json(lock); }),
     http.get("/api/ai/providers", () => json({ providers: [{ id: "claude", name: "Claude", isRunning: false, problem: null, models: [], commands: [], takesPictures: true, choice: null }], favorites: [] })),
     http.get("/api/ai/chats", () => json({ chats: [...chats.values()].filter(({ title }) => title !== null) })),
@@ -90,8 +98,9 @@ beforeEach(() => {
       return chat ? json({ run: "one", number, chat }) : apiError(404, "Chat not found");
     }),
     http.post("/api/ai/chats", () => {
-      chats.set("new", empty("new"));
-      return json({ run: "one", number, chat: chats.get("new") });
+      const id = chats.has("new") ? `new${chats.size}` : "new";
+      chats.set(id, empty(id));
+      return json({ run: "one", number, chat: chats.get(id) });
     }),
     http.post("/api/ai/chats/:id/prompts", async ({ request, params }) => {
       const prompt = await request.json() as AiPromptDTO;
@@ -359,6 +368,78 @@ describe("what goes with a message", () => {
     expect(sentAlong().getByRole("button", { name: "Gone (missing)" })).toBeDisabled();
   });
 
+  /** The next message waits until the notes are saved, so its chat is not made yet. */
+  function holdSending() {
+    let settle = (_: null) => {};
+    vi.mocked(area.settle).mockReturnValueOnce(new Promise<null>(resolve => { settle = resolve; }));
+    return () => act(async () => { settle(null); });
+  }
+  const clickNewChat = (user: UserEvent) => user.click(screen.getByRole("button", { name: "New chat", description: "New chat" }));
+
+  test("New chat right after the first message opens an empty one once that message has its chat", async () => {
+    const goOn = holdSending();
+    const user = show(notes);
+    await user.type(await input(), "Who leads the guild?{Enter}");
+    await clickNewChat(user);
+    expect(prompts).toEqual([]);
+    await goOn();
+    await waitFor(() => { expect(prompts.map(({ text }) => text)).toEqual(["Who leads the guild?"]); });
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: "New chat", selected: true })).toBeInTheDocument();
+    expect(await input()).toHaveValue("");
+    await user.type(await input(), "And the watch?{Enter}");
+    await waitFor(() => { expect(prompts.map(({ text }) => text)).toEqual(["Who leads the guild?", "And the watch?"]); });
+    // It was asked for once, so the second message stays where it is.
+    expect(await screen.findByRole("tab", { name: /^And the watch\?/, selected: true })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+  });
+
+  test("a second new chat that is sent while the first message is still on its way opens no third one", async () => {
+    const goOn = holdSending();
+    let arrive = () => {};
+    const user = show(notes);
+    server.use(http.post("/api/ai/chats/:id/prompts", () => new Promise<Response>(resolve => { arrive = () => resolve(new Response(null, { status: 204 })); }), { once: true }));
+    await user.type(await input(), "First{Enter}");
+    await clickNewChat(user);
+    await goOn();
+    await waitFor(() => { expect(screen.getAllByRole("tab")).toHaveLength(2); });
+    await user.type(await input(), "Second{Enter}");
+    expect(await screen.findByRole("tab", { name: /^Second/, selected: true })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    await act(async () => { arrive(); });
+  });
+
+  test("a new chat that was asked for is not opened over the tab the GM went to meanwhile", async () => {
+    localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
+    const user = show(notes);
+    await screen.findByText("Mirela leads it.");
+    await clickNewChat(user);
+    const goOn = holdSending();
+    await user.type(await input(), "First{Enter}");
+    await clickNewChat(user);
+    await user.click(screen.getByRole("tab", { name: "The guild" }));
+    await goOn();
+    await waitFor(() => { expect(prompts).toHaveLength(1); });
+    expect(screen.getByRole("tab", { name: "The guild" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "New chat" })).not.toBeInTheDocument();
+  });
+
+  test("what is typed and pasted before the new chat opens is there when it does, and is not sent", async () => {
+    const goOn = holdSending();
+    const user = show(notes);
+    await user.type(await input(), "First{Enter}");
+    await clickNewChat(user);
+    await user.type(await input(), " and more");
+    await user.paste({ files: [new File(["x"], "map.png", { type: "image/png" })], types: ["Files"], getData: () => "" } as unknown as DataTransfer);
+    await goOn();
+    await waitFor(() => { expect(prompts).toMatchObject([{ text: "First" }]); });
+    expect(prompts[0]!.pictures).toBeUndefined();
+    expect(await input()).toHaveValue(" and more");
+    expect(screen.getByRole("button", { name: "Remove map.png" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^First/ }));
+    expect(await input()).toHaveValue("");
+  });
+
   test("what was typed and pinned is kept by chat, over a change of tab, a reload and a failed send", async () => {
     localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
     const user = show(notes);
@@ -417,6 +498,15 @@ describe("what goes with a message", () => {
     await user.paste({ files: [new File(["x"], "map.png", { type: "image/png" })], types: ["Files"], getData: () => "" } as unknown as DataTransfer);
     expect(await screen.findByRole("alert")).toHaveTextContent("Claude takes no pictures.");
     expect(screen.queryByRole("button", { name: "Remove map.png" })).not.toBeInTheDocument();
+  });
+
+  test("an effort without a strength shows its name once", async () => {
+    const effort = { id: "effort", label: "Effort", kind: "effort", defaultId: "low", choices: ["Default", "Low", "High", "Max"].map(label => ({ id: label.toLowerCase(), label })) };
+    server.use(http.get("/api/ai/providers", () => json({ providers: [{ ...claude, models: [{ id: "large", name: "Large", options: [effort] }], choice: { modelId: "large", options: {} } }], favorites: [] })));
+    const user = show(notes);
+    await user.click(await screen.findByRole("button", { name: /^Model: Claude · Large/ }));
+    const efforts = await screen.findByRole("radiogroup", { name: "Effort" });
+    expect(within(efforts).getAllByRole("radio").map(({ textContent }) => textContent)).toEqual(["Default", "Lowdefault", "High", "Max"]);
   });
 
   test("the model and its effort are chosen with keys", async () => {
@@ -564,5 +654,263 @@ describe("the notes an answer changed", () => {
     localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
     show();
     expect(await screen.findByText(/may be missing from this list/)).toBeInTheDocument();
+  });
+});
+
+describe("the prompts and profiles of the vault", () => {
+  const profile = (name: string, path: string, rest: Partial<AiLibraryDTO["profiles"][number]> = {}) =>
+    ({ name, path, readOnly: false, problems: [], ...rest });
+  const models = [{ id: "large", name: "Large", options: [] }, { id: "small", name: "Small", options: [] }];
+  const offer = () => server.use(http.get("/api/ai/providers", () => json({
+    providers: [{ id: "claude", name: "Claude", isRunning: false, problem: null, models, commands: [{ name: "review", description: "Look over a note" }], takesPictures: true, choice: null }],
+    favorites: [],
+  })));
+
+  test("shows nothing of them where the vault has none", async () => {
+    show();
+    await input();
+    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+  });
+
+  test("a new chat shows the profile of the note, its model and that it is read-only, and another or none can be taken", async () => {
+    offer();
+    library = {
+      prompts: [], matched: "P/World/Table.md",
+      profiles: [profile("Table", "Agent Client/Profiles/Other/Table.md"), profile("Table", "P/World/Table.md", { model: "small", readOnly: true, problems: ["Its text was cut."] })],
+    };
+    library.profiles[1]!.path = "Agent Client/Profiles/World/Table.md";
+    library.matched = library.profiles[1]!.path;
+    const user = show();
+    const select = await screen.findByRole("combobox", { name: "Profile" });
+    await waitFor(() => expect(select).toHaveValue("Agent Client/Profiles/World/Table.md"));
+    // Two notes of one name are told apart.
+    expect(within(select).getAllByRole("option").map(option => option.textContent)).toEqual(["None", "Table (Other)", "Table (World)"]);
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
+    expect(screen.getByText("Its text was cut.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Model: Claude · Small/ })).toBeInTheDocument();
+    await user.selectOptions(select, "None");
+    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Model:/ })).not.toHaveAccessibleName(/Small/);
+    await user.type(await input(), "Hi{Enter}");
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(prompts[0]).toMatchObject({ profile: null, beside: "Towns/Saltmere.md" });
+  });
+
+  test("the list has the prompts beside the agent's commands, and the agent's own command wins over one of its name", async () => {
+    offer();
+    library.prompts = [
+      { name: "Canon check", command: "canon-check", path: "a", description: "Check it" },
+      { name: "Review", command: "review", path: "b", description: "Mine" },
+    ];
+    const user = show();
+    await user.type(await input(), "/");
+    const list = await screen.findByRole("listbox", { name: "Commands" });
+    await waitFor(() => expect(within(list).getAllByRole("option").map(option => option.textContent))
+      .toEqual(["/canon-checkPromptCheck it", "/reviewLook over a note"]));
+  });
+
+  test("a prompt that needs a note and gets none is not sent: the words stay, and the reason is said", async () => {
+    library.prompts = [{ name: "Recap", command: "recap", path: "r", description: "" }];
+    expanded = () => apiError(400, "This prompt is about a note. Open one, and send it along.");
+    const user = show();
+    await user.type(await input(), "/recap the duke{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This prompt is about a note.");
+    expect(await input()).toHaveValue("/recap the duke");
+    expect(prompts).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  test("a prompt to be looked over comes into the input, and is sent with its name and read-only", async () => {
+    library.prompts = [{ name: "Draft", command: "draft", path: "d", description: "", autoSend: false, readOnly: true }];
+    expanded = () => json({ prompt: { name: "Draft", path: "d", readOnly: true, text: "The full text." } } satisfies AiExpandResultDTO);
+    const user = show();
+    await user.type(await input(), "/draft {Enter}");
+    await waitFor(async () => expect(await input()).toHaveValue("The full text."));
+    expect(screen.getByText("Prompt: Draft · read-only")).toBeInTheDocument();
+    expect(prompts).toEqual([]);
+    await user.type(await input(), "{Enter}");
+    await waitFor(() => expect(prompts).toMatchObject([{ text: "The full text.", prompt: "d", readOnly: true }]));
+  });
+});
+
+describe("two agents", () => {
+  const agent = (id: string, name: string, models: { id: string; name: string; options: never[] }[], rest: object = {}) => ({
+    id, name, aliases: [`${id}-cli`], isRunning: false, problem: null, models, commands: [], takesPictures: true, choice: null, ...rest,
+  });
+  const claude = agent("claude", "Claude", [{ id: "large", name: "Large", options: [] }]);
+  const antigravity = agent("antigravity", "Antigravity", [{ id: "neon", name: "Neon", options: [] }]);
+  let chosen: { path: string; body: { providerId: string; modelId: string } }[];
+  let last: string;
+  let made: unknown[];
+  /** The server's side of a choice. */
+  const serve = (providers = [claude, antigravity]) => {
+    chosen = [];
+    last = "claude";
+    made = [];
+    server.use(
+      http.get("/api/ai/providers", () => json({
+        providers: providers.map(entry => {
+          const pick = chosen.findLast(({ body }) => body.providerId === entry.id)?.body;
+          return { ...entry, choice: pick ? { modelId: pick.modelId, options: {} } : null };
+        }),
+        favorites: [], newChatProviderId: last,
+      })),
+      http.post("/api/ai/chats", async ({ request }) => {
+        made.push(await request.json());
+        chats.set("new", empty("new"));
+        return json({ run: "one", number, chat: chats.get("new") });
+      }),
+      http.put("/api/ai/choice", async ({ request }) => {
+        const body = await request.json() as { providerId: string; modelId: string };
+        chosen.push({ path: "new", body });
+        last = body.providerId;
+        return new Response(null, { status: 204 });
+      }),
+      http.post("/api/ai/chats/:id/choice", async ({ request, params }) => {
+        const body = await request.json() as { providerId: string; modelId: string };
+        const { providerId, modelId } = body;
+        chosen.push({ path: String(params.id), body });
+        const id = String(params.id);
+        const choice = { modelId, options: {} };
+        if (providerId !== chats.get(id)!.providerId) tell(id, { type: "next", next: { providerId, choice } });
+        else {
+          tell(id, { type: "next", next: null });
+          tell(id, { type: "choice", choice });
+        }
+        return new Response(null, { status: 204 });
+      }),
+    );
+  };
+  const trigger = () => screen.findByRole("button", { name: /^Model: / });
+  async function pick(user: ReturnType<typeof show>, provider: string, model: string) {
+    await user.click(await trigger());
+    await user.click(await screen.findByRole("button", { name: provider }));
+    await user.click(await screen.findByRole("option", { name: model }));
+    await user.keyboard("{Escape}");
+  }
+  const openOld = () => localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["old"], shown: "old", unseen: [] }));
+
+  test("another agent's model waits for the next message, the button and the picker say so, and it is taken back", async () => {
+    serve();
+    openOld();
+    const user = show();
+    await screen.findByText("Who leads the guild?");
+    await pick(user, "Antigravity", "Neon");
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName("Model: Antigravity · Neon"));
+    expect(await trigger()).toHaveAttribute("data-switch", "true");
+    expect(await trigger()).toHaveAttribute("title", "Antigravity · Neon. Starts with your next message");
+    expect(chosen).toMatchObject([{ path: "old", body: { providerId: "antigravity", modelId: "neon" } }]);
+    expect(await screen.findByRole("combobox", { name: "Message Antigravity" })).toBeInTheDocument();
+    await user.click(await trigger());
+    expect(await screen.findByText("Your next message goes to Antigravity. It gets this chat so far as text.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await pick(user, "Claude", "Large");
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName("Model: Claude · Large"));
+    expect(await trigger()).not.toHaveAttribute("data-switch");
+    await user.click(await trigger());
+    expect(screen.queryByText(/Your next message goes to/)).not.toBeInTheDocument();
+  });
+
+  test("the line where the agent changed says that the conversation went along", async () => {
+    serve();
+    openOld();
+    chats.set("old", { ...old, providerId: "antigravity", messages: [...old.messages, { id: "s", role: "switch", label: "Large → Neon (Antigravity)", carried: true }] });
+    show();
+    expect(await screen.findByRole("separator", { name: "Large → Neon (Antigravity)" })).toHaveTextContent("Large → Neon (Antigravity)Context carried");
+  });
+
+  test("an agent without its program is dimmed, says why and what to run, and its models are not listed", async () => {
+    serve([claude, { ...antigravity, problem: { tone: "error", title: "Antigravity was not found", message: "The server cannot find agy.", command: "curl agy" } } as never]);
+    const user = show();
+    await user.click(await trigger());
+    const rail = await screen.findByRole("button", { name: "Antigravity: Antigravity was not found" });
+    expect(rail).toHaveAttribute("data-off", "true");
+    await user.click(rail);
+    expect(screen.getByText("The server cannot find agy. On the PC, run:")).toBeInTheDocument();
+    expect(screen.getByText("curl agy")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Neon" })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("combobox", { name: "Search models" }), "n");
+    expect(screen.queryByRole("option", { name: "Neon" })).not.toBeInTheDocument();
+  });
+
+  test("a new chat starts with the agent used last, and a pick for it is made with it", async () => {
+    serve();
+    last = "antigravity";
+    const user = show();
+    expect(await screen.findByRole("combobox", { name: "Message Antigravity" })).toBeInTheDocument();
+    await pick(user, "Claude", "Large");
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName("Model: Claude · Large"));
+    expect(chosen).toMatchObject([{ path: "new", body: { providerId: "claude" } }]);
+    await user.type(await input(), "Hi{Enter}");
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(made).toEqual([{ area: "notes", providerId: "claude" }]);
+  });
+
+  test("a profile that names an agent shows it for a new chat, until a model is picked by hand; an unknown one is said", async () => {
+    serve();
+    library = {
+      prompts: [], matched: "P/Table.md",
+      profiles: [{ name: "Table", path: "P/Table.md", agent: "Antigravity-CLI", model: "neon", readOnly: false, problems: [] }],
+    };
+    const user = show();
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName("Model: Antigravity · Neon"));
+    expect(screen.getByRole("combobox", { name: "Message Antigravity" })).toBeInTheDocument();
+    await pick(user, "Claude", "Large");
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName("Model: Claude · Large"));
+    await user.type(await input(), "Hi{Enter}");
+    await waitFor(() => expect(prompts).toMatchObject([{ modelByHand: true }]));
+
+    cleanup();
+    localStorage.clear();
+    localStorage.setItem("ttrpg:ai:chatShown", "true");
+    chats = new Map();
+    library.profiles[0]!.agent = "codex";
+    show();
+    expect(await screen.findByText("The agent “codex” is not known: Claude answers.")).toBeInTheDocument();
+    expect(await trigger()).not.toHaveAccessibleName(/Neon/);
+  });
+
+  test("the agent a profile names has its commands in the list, and judges a prompt of a command's name", async () => {
+    const command = (name: string) => ({ commands: [{ name, description: "Its own" }] });
+    serve([{ ...claude, ...command("review") }, { ...antigravity, ...command("plan") }] as never);
+    library = {
+      prompts: ["plan", "review"].map(name => ({ name, command: name, path: name, description: "Mine" })), matched: "P/Table.md",
+      profiles: [{ name: "Table", path: "P/Table.md", agent: "antigravity", readOnly: false, problems: [] }],
+    };
+    let judge: unknown;
+    server.use(http.post("/api/ai/library/expand", async ({ request }) => {
+      judge = await request.json();
+      return json({ prompt: { name: "review", path: "review", readOnly: false, text: "The full text." } } satisfies AiExpandResultDTO);
+    }));
+    const user = show();
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName(/Antigravity/));
+    await user.type(await screen.findByRole("combobox", { name: "Message Antigravity" }), "/");
+    const list = await screen.findByRole("listbox", { name: "Commands" });
+    await waitFor(() => expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual(["/reviewPromptMine", "/planIts own"]));
+    await user.type(await screen.findByRole("combobox", { name: "Message Antigravity" }), "review {Enter}");
+    await waitFor(async () => expect(await screen.findByRole("combobox", { name: "Message Antigravity" })).toHaveValue("The full text."));
+    expect(judge).toMatchObject({ providerId: "antigravity", text: "/review " });
+  });
+
+  test("a pick for a new chat that is not accepted goes back, also where the list cannot be read again", async () => {
+    serve();
+    library = {
+      prompts: [], matched: "P/Table.md",
+      profiles: [{ name: "Table", path: "P/Table.md", agent: "claude", readOnly: false, problems: [] }],
+    };
+    const user = show();
+    await waitFor(async () => expect(await trigger()).toHaveAccessibleName(/^Model: Claude/));
+    await user.click(await trigger());
+    server.use(http.put("/api/ai/choice", () => Response.error()), http.get("/api/ai/providers", () => Response.error()));
+    await user.click(await screen.findByRole("button", { name: "Antigravity" }));
+    await user.click(await screen.findByRole("option", { name: "Neon" }));
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Not chosen")).toBeInTheDocument();
+    expect(await trigger()).toHaveAccessibleName(/^Model: Claude/);
+    await user.type(await input(), "Hi{Enter}");
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(prompts[0]).not.toHaveProperty("modelByHand");
+    expect(made).toEqual([{ area: "notes", providerId: "claude" }]);
   });
 });

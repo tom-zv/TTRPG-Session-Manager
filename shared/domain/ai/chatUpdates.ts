@@ -54,6 +54,12 @@ export function endAnswer(answer: AiAnswer, end: Pick<Extract<AiChatUpdate, { ty
   };
 }
 
+function without(chat: AiChat, key: "profile" | "wantedModel" | "next"): AiChat {
+  const rest = { ...chat };
+  delete rest[key];
+  return rest;
+}
+
 /**
  * The chat after an update. Without an answer under way an update of one changes nothing, so a word
  * that arrives after the end cannot open it again. What became of its notes can change at any time.
@@ -75,9 +81,17 @@ export function applyAiUpdate(chat: AiChat, update: AiChatUpdate): AiChat {
     case "model":
       return { ...chat, model: update.model };
     case "choice":
-      return { ...chat, choice: update.choice };
+      return { ...without(chat, "wantedModel"), choice: update.choice };
+    case "wantedModel":
+      return update.wanted ? { ...chat, wantedModel: update.wanted } : without(chat, "wantedModel");
+    case "next":
+      return update.next ? { ...chat, next: update.next } : without(chat, "next");
+    case "agent":
+      return { ...without(without(chat, "wantedModel"), "next"), providerId: update.providerId, choice: update.choice, model: null, usage: null };
     case "usage":
       return { ...chat, usage: update.usage };
+    case "profile":
+      return update.profile ? { ...chat, profile: update.profile } : without(chat, "profile");
     case "changes":
       return {
         ...chat,

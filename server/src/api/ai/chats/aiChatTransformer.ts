@@ -16,14 +16,19 @@ export interface ChatDetails {
   model?: AiChat["model"];
   usage?: AiChat["usage"];
   choice?: AiChat["choice"];
+  profile?: AiChat["profile"];
+  wantedModel?: AiChat["wantedModel"];
+  next?: AiChat["next"];
+  /** A profile or prompt named its agent, and the GM picked none in it since. */
+  isAgentNamed?: boolean;
   /** The last answer failed. */
   failed?: boolean;
 }
 
 export const readDetails = (row: AgentChatDB): ChatDetails => readJsonObjectColumn(row.details) as ChatDetails;
 
-export const chatDetails = ({ model, usage, choice, state }: AiChat): string =>
-  JSON.stringify({ model, usage, choice, failed: state === "failed" } satisfies ChatDetails);
+export const chatDetails = ({ model, usage, choice, profile, wantedModel, next, state }: AiChat, isAgentNamed: boolean): string =>
+  JSON.stringify({ model, usage, choice, profile, wantedModel, next, ...(isAgentNamed && { isAgentNamed }), failed: state === "failed" } satisfies ChatDetails);
 
 /** Of a chat that is not in memory: nobody works on it. */
 export const rowToStatus = (row: AgentChatDB): AiChatStatus =>
@@ -34,6 +39,6 @@ export const messageFromRow = (row: AgentMessageDB): AiMessage =>
   ({ ...readJsonObjectColumn(row.content), id: row.id, role: row.role }) as AiMessage;
 
 export function chatFromRows(row: AgentChatDB, messages: AiMessage[]): AiChat {
-  const { model = null, usage = null, choice = null } = readDetails(row);
-  return { ...chatToSummary(row), state: restingState(messages), messages, approvals: [], model, choice, usage };
+  const { model = null, usage = null, choice = null, profile, wantedModel, next } = readDetails(row);
+  return { ...chatToSummary(row), state: restingState(messages), messages, approvals: [], model, choice, usage, ...(profile && { profile }), ...(wantedModel && { wantedModel }), ...(next && { next }) };
 }

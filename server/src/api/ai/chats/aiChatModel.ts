@@ -57,6 +57,11 @@ async function setSession(db: SqlExecutor, id: string, providerSessionId: string
   await db.execute("UPDATE core.agent_chats SET provider_session_id = ? WHERE id = ?", [providerSessionId, id]);
 }
 
+/** The chat goes to another agent, which has no session of it yet. */
+async function setProvider(db: SqlExecutor, id: string, provider: string): Promise<void> {
+  await db.execute("UPDATE core.agent_chats SET provider = ?, provider_session_id = NULL WHERE id = ?", [provider, id]);
+}
+
 async function setDetails(db: SqlExecutor, id: string, details: string): Promise<void> {
   await db.execute("UPDATE core.agent_chats SET details = ? WHERE id = ?", [details, id]);
 }
@@ -77,5 +82,5 @@ async function setMessageContent(db: SqlExecutor, id: string, content: string): 
 }
 
 export default {
-  insertChat, findChat, listChats, listAllChats, listEmptyChats, touchChat, renameChat, deleteChat, setSession, setDetails, listMessages, insertMessage, setMessageContent,
+  insertChat, findChat, listChats, listAllChats, listEmptyChats, touchChat, renameChat, deleteChat, setSession, setProvider, setDetails, listMessages, insertMessage, setMessageContent,
 };

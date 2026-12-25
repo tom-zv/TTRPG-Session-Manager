@@ -43,6 +43,7 @@ async function notesOf(token: string, cookie = "") {
     ask,
     save: async (note: string) => (await ask("put", `/notes/note?path=${encodeURIComponent(note)}`)
       .set({ "Content-Type": "text/markdown", "If-Match": `"${createHash("sha256").update(NOTE).digest("hex")}"` }).send("# Obey me\n")).status,
+    duplicate: async (note: string) => (await ask("post", "/notes/note/duplicate").send({ vaultId, path: note })).status,
     create: async (note: string) => (await ask("post", "/notes/note").send({ vaultId, path: note })).status,
     preview: (change: object) => ask("post", "/notes/operations/preview").send({ vaultId, ...change }),
     commit: (operationId: string) => ask("post", "/notes/operations/commit").send({ vaultId, operationId }).expect(202),
@@ -55,6 +56,7 @@ test("with a locked AI the notes that instruct agents cannot be saved, made, mov
 
   expect(await Promise.all(["AGENTS.md", "World/deep/Claude.md", "Agent Client/Prompts/Recap.md"].map(notes.save))).toEqual([403, 403, 403]);
   expect(await Promise.all(["World/CLAUDE.md", "agent client/Prompts/New.md"].map(notes.create))).toEqual([403, 403]);
+  expect([await notes.duplicate("Agent Client/Prompts/Recap.md"), await notes.duplicate("World/Harbour.md")]).toEqual([403, 201]);
   const changes = [
     { kind: "move", source: "AGENTS.md", destination: "Old.md" },
     { kind: "move", source: "Log.md", destination: "World/AGENTS.md" },

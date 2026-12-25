@@ -5,7 +5,7 @@ import { NotFoundError } from "src/api/HttpErrors.js";
 import { corePool } from "src/db.js";
 import { readChanges, settleDrafts } from "../changes/changeStore.js";
 import aiChatModel from "./aiChatModel.js";
-import { chatFromRows, messageContent, messageFromRow } from "./aiChatTransformer.js";
+import { chatDetails, chatFromRows, messageContent, messageFromRow, readDetails } from "./aiChatTransformer.js";
 
 /** A turn from its claim to its end. */
 export interface Turn {
@@ -38,8 +38,12 @@ export interface LiveChat {
   number: number;
   lastPosition: number;
   turn: Turn | null;
-  /** How many ended answers are still being stored. Until then the database is behind. */
+  /** A profile or prompt named its agent. Messages in it say nothing of which agent the GM uses. */
+  isAgentNamed: boolean;
+  /** How many writes are under way. Until they are done the database is behind. */
   storing: number;
+  /** Settles after the last write that has to keep its order. Never rejects. */
+  written: Promise<void>;
   /** It is being deleted: nothing more is told of it. */
   isDeleted: boolean;
 }
@@ -84,7 +88,7 @@ async function load(id: string): Promise<LiveChat> {
   chat.messages = chat.messages.map(message => (changes.has(message.id) ? { ...message, changes: changes.get(message.id) } as AiMessage : message));
   return {
     chat, userId: row.user_id, area: row.area as AiAreaId, sessionId: row.provider_session_id,
-    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, storing: 0, isDeleted: false,
+    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, isAgentNamed: readDetails(row).isAgentNamed === true, storing: 0, written: Promise.resolve(), isDeleted: false,
   };
 }
 
@@ -119,12 +123,24 @@ export async function getLiveChat(id: string, userId: number): Promise<LiveChat>
 /** Changes the chat and tells who watches. Both happen before anything else runs, so a snapshot and the updates after it fit. */
 export function applyToChat(live: LiveChat, update: AiChatUpdate): void {
   if (live.isDeleted) return;
-  const { state, title } = live.chat;
+  const { state, title, providerId } = live.chat;
   live.chat = applyAiUpdate(live.chat, update);
   live.number += 1;
   publisher.update({ chatId: live.chat.id, run: live.run, number: live.number, update });
-  if (live.chat.state !== state || live.chat.title !== title) publishStatus(live);
+  if (live.chat.state !== state || live.chat.title !== title || live.chat.providerId !== providerId) publishStatus(live);
 }
+
+/** Runs a write of this chat after those before it, so that an older one never lands on a newer. The chat stays in memory until then. */
+export function writeInOrder<T>(live: LiveChat, write: () => Promise<T>): Promise<T> {
+  live.storing += 1;
+  const result = live.written.then(write).finally(() => { live.storing -= 1; });
+  live.written = result.then(() => {}, () => {});
+  return result;
+}
+
+/** Stores the chat's details as they are when it is their turn. */
+export const storeDetails = (live: LiveChat): Promise<void> =>
+  writeInOrder(live, () => aiChatModel.setDetails(corePool, live.chat.id, chatDetails(live.chat, live.isAgentNamed)));
 
 /** Takes a deleted chat out of memory and tells that it is gone. */
 export function forgetDeleted(live: LiveChat): void {

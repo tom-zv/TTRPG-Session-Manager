@@ -4,6 +4,7 @@
  * Changed: written anew for this app's chat model, one way only, with sizes bounded and paths told
  * relative to the agent's folder.
  */
+import os from "node:os";
 import path from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { AiApproval, AiCommand, AiDiff, AiModelInfo, AiModelOption, AiPlanEntry, AiToolCall, AiToolKind } from "shared/domain/ai/chat.js";
@@ -26,6 +27,13 @@ const relativeTo = (folder: string, file: string): string => {
   const inside = path.relative(folder, path.resolve(folder, file));
   return inside && !inside.startsWith("..") && !path.isAbsolute(inside) ? inside : file;
 };
+
+/** The words of a call without the agent's folder. Some agents write a path as seen from the home folder. */
+function shortenTitle(title: string, folder: string): string {
+  const starts = [folder, path.relative(os.homedir(), folder)].filter(Boolean).map(start => start.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // Only where a path begins: the same names can stand within a path to somewhere else.
+  return title.replace(new RegExp(`(?<=^|[\\s"'\`(\\[{<=:,])(?:${starts.join("|")})/`, "g"), "");
+}
 
 const field = (value: unknown, name: string): unknown => (typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined);
 
@@ -53,7 +61,7 @@ function toToolCall(call: acp.ToolCallUpdate, folder: string): Partial<AiToolCal
   return {
     id: call.toolCallId,
     kind: call.kind ? KINDS[call.kind] ?? "other" : undefined,
-    title: call.title?.replaceAll(`${folder}/`, "").trim() || undefined,
+    title: (call.title && shortenTitle(call.title, folder).trim()) || undefined,
     state: call.status ? CALL_STATES[call.status] : undefined,
     command: typeof command === "string" ? command : undefined,
     places: places.length > 0 ? places : undefined,
@@ -86,7 +94,7 @@ export function toAgentUpdate(update: acp.SessionUpdate, folder: string): AgentU
 }
 
 /** A question of the agent, and the call it is about. */
-export function toApproval(id: string, { toolCall, options }: acp.RequestPermissionRequest, folder: string): { approval: AiApproval; call: AgentUpdate } {
+export function toApproval(id: string, { toolCall, options }: acp.RequestPermissionRequest, folder: string): { approval: AiApproval; call: Extract<AgentUpdate, { type: "tool" }> } {
   const call = toToolCall(toolCall, folder);
   return {
     approval: {

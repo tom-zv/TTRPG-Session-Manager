@@ -6,6 +6,7 @@ import { readAiChoice, readAiFavorites } from "shared/domain/users/preferences.j
 import { ValidationError } from "src/api/HttpErrors.js";
 import { aiCaller } from "../requireAi.js";
 import aiChatService from "./aiChatService.js";
+import type { Wishes } from "./messageSetup.js";
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
@@ -21,7 +22,7 @@ function readArea(value: unknown): AiAreaId {
   return value;
 }
 
-function readActiveNote(value: unknown): AiNoteContext | undefined {
+export function readActiveNote(value: unknown): AiNoteContext | undefined {
   if (value === undefined) return undefined;
   const path = read(value, "path");
   if (typeof path !== "string") throw new ValidationError("activeNote.path must be a text");
@@ -49,6 +50,25 @@ function readPromptText(value: unknown, hasPictures: boolean): string {
   if (typeof value !== "string" || (!value.trim() && !hasPictures)) throw new ValidationError("Write a message first");
   if (value.length > MAX_AI_PROMPT_LENGTH) throw new ValidationError(`A message has at most ${MAX_AI_PROMPT_LENGTH} characters`);
   return value;
+}
+
+function readFlag(value: unknown, field: string): true | undefined {
+  if (value !== undefined && typeof value !== "boolean") throw new ValidationError(`${field} must be true or false`);
+  return value || undefined;
+}
+
+function readWishes(body: unknown): Wishes {
+  const prompt = read(body, "prompt");
+  const profile = read(body, "profile");
+  const beside = read(body, "beside");
+  if (prompt !== undefined && typeof prompt !== "string") throw new ValidationError("prompt must be a path");
+  if (profile !== undefined && profile !== null && typeof profile !== "string") throw new ValidationError("profile must be a path or null");
+  if (beside !== undefined && typeof beside !== "string") throw new ValidationError("beside must be a path");
+  return {
+    prompt, profile, beside,
+    readOnly: readFlag(read(body, "readOnly"), "readOnly"),
+    modelByHand: readFlag(read(body, "modelByHand"), "modelByHand"),
+  };
 }
 
 function readPictureIds(value: unknown): string[] {
@@ -79,7 +99,9 @@ function readChoice(body: unknown) {
 
 async function chooseModel(req: Request, res: Response<void>, next: NextFunction) {
   try {
-    await aiChatService.chooseModel(aiCaller(req).user.id, readId(req.params.id, "chat"), readChoice(req.body));
+    const providerId = read(req.body, "providerId");
+    if (providerId !== undefined && typeof providerId !== "string") throw new ValidationError("providerId must be a text");
+    await aiChatService.chooseModel(aiCaller(req).user.id, readId(req.params.id, "chat"), readChoice(req.body), providerId);
     res.status(204).end();
   } catch (err) { next(err); }
 }
@@ -110,7 +132,9 @@ async function getChats(req: Request, res: Response<AiChatsDTO>, next: NextFunct
 
 async function createChat(req: Request, res: Response<AiChatSnapshot>, next: NextFunction) {
   try {
-    res.status(201).json(await aiChatService.createChat(aiCaller(req).user.id, readArea(read(req.body, "area"))));
+    const providerId = read(req.body, "providerId");
+    if (providerId !== undefined && typeof providerId !== "string") throw new ValidationError("providerId must be a text");
+    res.status(201).json(await aiChatService.createChat(aiCaller(req).user.id, readArea(read(req.body, "area")), providerId));
   } catch (err) { next(err); }
 }
 
@@ -145,7 +169,7 @@ async function sendPrompt(req: Request, res: Response<void>, next: NextFunction)
     await aiChatService.sendPrompt(aiCaller(req), readId(req.params.id, "chat"), {
       id: readId(read(req.body, "id"), "message"), role: "user", text: readPromptText(read(req.body, "text"), pictures.length > 0),
       ...(activeNote && { activeNote }), ...(pinned && { pinned }),
-    }, pictures);
+    }, pictures, readWishes(req.body));
     res.status(204).end();
   } catch (err) { next(err); }
 }

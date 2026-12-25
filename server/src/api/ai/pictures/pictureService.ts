@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AiPicture } from "shared/domain/ai/chat.js";
-import { getProvider } from "src/ai/providers.js";
+import { providerName } from "src/ai/providers.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { corePool, isMissingParentError } from "src/db.js";
 import { imageTypeOf } from "src/utils/imageBytes.js";
@@ -19,8 +19,12 @@ export async function refusesPictures(providerId: string, name: string): Promise
 
 async function addPicture(userId: number, chatId: string, name: string, data: Buffer): Promise<AiPicture> {
   const { chat } = await getLiveChat(chatId, userId);
-  const problem = await refusesPictures(chat.providerId, getProvider(chat.providerId).name);
-  if (problem) throw new ValidationError(problem);
+  // Before a chat's first message a profile or prompt can still say who answers: the message is judged then.
+  if (chat.messages.some(({ role }) => role === "user")) {
+    const providerId = chat.next?.providerId ?? chat.providerId;
+    const problem = await refusesPictures(providerId, providerName(providerId));
+    if (problem) throw new ValidationError(problem);
+  }
   const mime = imageTypeOf(data);
   if (!mime) throw new ValidationError("Only a PNG, JPEG, GIF or WebP picture can be added");
   const now = new Date();

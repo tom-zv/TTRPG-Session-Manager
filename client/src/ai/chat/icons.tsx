@@ -28,6 +28,13 @@ const PROVIDER_MARKS: Record<string, ReactNode> = {
       <path d="M8 2v12M2 8h12M3.75 3.75l8.5 8.5M12.25 3.75l-8.5 8.5" />
     </g>
   ),
+  antigravity: <path d="M8 2.25L13.25 13.25H10.6L8 7.5L5.4 13.25H2.75L8 2.25Z" fill="currentColor" />,
+  codex: (
+    <g stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
+      <path d="M8 1.75L13.4 4.88V11.12L8 14.25L2.6 11.12V4.88Z" />
+      <circle cx="8" cy="8" r="2.25" />
+    </g>
+  ),
 };
 const OTHER_MARK = <path d="M3 5l3 3-3 3M8.5 11.5H13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />;
 
@@ -39,6 +46,7 @@ export const ProviderIcon = ({ providerId, size = 14 }: { providerId: string; si
 
 /** The efforts that are a name and no strength. */
 const NAMED = new Set(["default", "auto", "max"]);
+export const isNamedEffort = (value: string): boolean => NAMED.has(value);
 const BARS_HEIGHT = 10;
 
 /** Signal bars for an effort, or its name where it stands outside the scale. */

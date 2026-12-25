@@ -17,6 +17,11 @@
   color: var(--text-primary);
 }
 
+.trigger[data-switch] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
 .trigger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -333,6 +338,15 @@
 .none code {
   overflow-wrap: anywhere;
   user-select: all;
+}
+
+.note {
+  margin: 0;
+  padding: var(--spacing-sm) 0.75rem;
+  border-top: 1px solid var(--border-color-dark);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
 }
 
 /* The panel can stand in a window of any width; the three columns need about 26rem. */

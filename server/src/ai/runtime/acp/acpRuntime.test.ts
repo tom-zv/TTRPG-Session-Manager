@@ -12,7 +12,7 @@ let agent: ScriptedAgent;
 let runtime: AgentRuntime;
 
 const makeRuntime = (timings = {}) => createAcpRuntime(
-  () => ({ path: agent.command, args: [], env: agentEnvironment({}), mode: "auto" }),
+  () => ({ path: agent.command, args: [], env: agentEnvironment({}), mode: "auto", askMode: "default" }),
   { startMs: 10_000, stopMs: 5000, idleMs: 60_000, ...timings },
 );
 const request = () => ({ folder, instructions: ["Write wikilinks."] });

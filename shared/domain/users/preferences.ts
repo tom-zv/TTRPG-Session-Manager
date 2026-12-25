@@ -59,6 +59,12 @@ export function readAiFavorites(value: unknown): AiModelRef[] | null {
 
 export const resolveAiFavorites = (preferences?: unknown): AiModelRef[] => readAiFavorites(aiPreferences(preferences).favorites) ?? [];
 
+/** The provider used last, as stored: it can be one that is not there any more. */
+export function resolveAiProvider(preferences: unknown): string | null {
+  const { provider } = aiPreferences(preferences);
+  return isId(provider) ? provider : null;
+}
+
 /** What was chosen last for this provider. */
 export function resolveAiChoice(preferences: unknown, providerId: string): AiModelChoice | null {
   const choices = aiPreferences(preferences).choices;
@@ -71,8 +77,11 @@ export interface UserPreferences {
   feedback?: Partial<CombatFeedback>;
   /** GM accounts only. */
   playViews?: PlayViews;
-  /** GM accounts only. Favourites and the last choice are written by the AI routes, not by a preferences patch. */
-  ai?: { enabled?: boolean; favorites?: AiModelRef[]; choices?: Record<string, AiModelChoice> };
+  /**
+   * GM accounts only. Favourites, the last choices and the provider used last are written by the AI routes,
+   * not by a preferences patch.
+   */
+  ai?: { enabled?: boolean; favorites?: AiModelRef[]; choices?: Record<string, AiModelChoice>; provider?: string };
 }
 
 export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback" | "ai"> & { playViews?: PlayViewsPatch };

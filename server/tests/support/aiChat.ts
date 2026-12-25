@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { io, type Socket } from "socket.io-client";
 import { vi } from "vitest";
+import type { AiPromptDTO } from "shared/DTO/ai/chats.js";
 import type { AiAnswer, AiChat, AiChatSnapshot, AiChatStatus, AiNumberedUpdate } from "shared/domain/ai/chat.js";
 import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
 import { AiSocketEvents, type AiChatGone, type AiWatchAck, type AiWatchChatsAck } from "shared/sockets/ai/types.js";
@@ -20,11 +21,13 @@ export const ORIGIN = "http://localhost:5173";
 export interface AiDesk {
   vault: string;
   scripted: ScriptedAgent;
+  /** The second agent, as Antigravity, with a folder and a log of its own. */
+  antigravity: ScriptedAgent;
   /** Ends every turn and program and takes the vault away. */
   clear: () => Promise<void>;
 }
 
-/** A vault with one note, and the scripted agent as Claude. */
+/** A vault with one note, and a scripted agent each as Claude and as Antigravity. */
 export async function setUpAiDesk(): Promise<AiDesk> {
   const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "ai-desk-")));
   const vault = path.join(folder, "vault");
@@ -32,9 +35,11 @@ export async function setUpAiDesk(): Promise<AiDesk> {
   await fs.writeFile(path.join(vault, "Towns/Saltmere.md"), "# Saltmere\n");
   const scripted = await installScriptedAgent(path.join(folder, "agent"));
   vi.stubEnv("AI_CLAUDE_COMMAND", scripted.command);
+  const antigravity = await installScriptedAgent(path.join(folder, "antigravity"));
+  vi.stubEnv("AI_ANTIGRAVITY_COMMAND", antigravity.command);
   vi.stubEnv("NOTES_VAULT_DIR", vault);
   return {
-    vault, scripted,
+    vault, scripted, antigravity,
     clear: async () => {
       const turns = findTurns().map(({ turn }) => turn);
       for (const turn of turns) turn.stop();
@@ -75,7 +80,7 @@ export async function newChat({ post }: AiBrowser): Promise<string> {
   return (body as AiChatSnapshot).chat.id;
 }
 
-export const send = (browser: AiBrowser, chatId: string, text: string, rest: { id?: string; activeNote?: { path: string } } = {}) =>
+export const send = (browser: AiBrowser, chatId: string, text: string, rest: Partial<Omit<AiPromptDTO, "text">> = {}) =>
   browser.post(`/api/ai/chats/${chatId}/prompts`, { id: randomUUID(), text, ...rest });
 
 export const readChat = async (browser: AiBrowser, chatId: string): Promise<AiChat> =>

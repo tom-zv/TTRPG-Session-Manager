@@ -103,8 +103,10 @@ interface Owner {
 
 const UserMessage = ({ message, area, userId, chatId }: { message: AiUserMessage; area: AiChatArea } & Owner) => (
   <div className={styles.user}>
-    {(message.activeNote || message.pinned) && (
+    {(message.activeNote || message.pinned || message.prompt?.reviewed || message.readOnly) && (
       <div className={styles.context}>
+        {message.prompt?.reviewed && <span className={styles.chip} title={message.prompt.path}>Prompt: {message.prompt.name}</span>}
+        {message.readOnly && <span className={styles.chip}>Read-only</span>}
         {message.activeNote && <NoteChip path={message.activeNote.path} label={contextLabel(message.activeNote)} area={area} />}
         {message.pinned?.map(path => <NoteChip key={path} path={path} label={noteName(path)} area={area} isPinned />)}
       </div>
@@ -159,6 +161,7 @@ export const Message = memo(function Message({ message, area, userId, chatId }: 
       return (
         <div className={styles.switch} role="separator" aria-label={message.label}>
           <span className={styles.switchLabel} title={message.label}>{message.label}</span>
+          {message.carried && <span className={styles.switchCarried}>Context carried</span>}
         </div>
       );
   }

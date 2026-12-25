@@ -1,5 +1,5 @@
 import type { AiModelChoice, AiModelInfo, AiModelOption, AiModelRef, AiOptionValue } from "shared/domain/ai/chat.js";
-import { resolveAiChoice, resolveAiFavorites, type UserPreferences } from "shared/domain/users/preferences.js";
+import { resolveAiChoice, resolveAiFavorites, resolveAiProvider, type UserPreferences } from "shared/domain/users/preferences.js";
 import { AgentError, type AgentRuntime, type AgentSettings } from "src/ai/runtime/agentRuntime.js";
 import userModel from "src/api/users/userModel.js";
 
@@ -9,6 +9,12 @@ export const readFavorites = async (userId: number): Promise<AiModelRef[]> => re
 
 export const readLastChoice = async (userId: number, providerId: string): Promise<AiModelChoice | null> =>
   resolveAiChoice(await read(userId), providerId);
+
+export const readLastProvider = async (userId: number): Promise<string | null> => resolveAiProvider(await read(userId));
+
+export async function writeLastProvider(userId: number, providerId: string): Promise<void> {
+  await userModel.patchPreferences(userId, { ai: { provider: providerId } });
+}
 
 export async function writeFavorites(userId: number, favorites: AiModelRef[]): Promise<void> {
   await userModel.patchPreferences(userId, { ai: { favorites } });
@@ -33,9 +39,19 @@ export interface AppliedChoice {
 /** The last setting of each session. After a stop it can still be under way. */
 const setting = new Map<string, Promise<unknown>>();
 
-/** Sets the session to the choice, after what an earlier turn still sets in it: before that its settings are not known. */
-export async function applyChoice(runtime: AgentRuntime, sessionId: string, choice: AiModelChoice | null, isStopped: () => boolean): Promise<AppliedChoice> {
-  const mine = (setting.get(sessionId) ?? Promise.resolve()).then(() => setChoice(runtime, sessionId, choice, isStopped));
+/**
+ * Sets the session to the choice and to the mode of this message, after what an earlier turn still sets in
+ * it: before that its settings are not known. Fails when a read-only message cannot be made one.
+ */
+export async function applyChoice(
+  runtime: AgentRuntime, sessionId: string, choice: AiModelChoice | null, isStopped: () => boolean, isReadOnly = false,
+): Promise<AppliedChoice> {
+  const mine = (setting.get(sessionId) ?? Promise.resolve()).then(async () => {
+    const applied = await setChoice(runtime, sessionId, choice, isStopped);
+    // Last, as another model can bring its own.
+    if (!isStopped()) await runtime.setMode(sessionId, isReadOnly);
+    return applied;
+  });
   const settled = mine.catch(() => {});
   setting.set(sessionId, settled);
   void settled.then(() => { if (setting.get(sessionId) === settled) setting.delete(sessionId); });

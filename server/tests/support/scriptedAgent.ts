@@ -14,6 +14,12 @@ export interface AgentBehaviour {
   /** Which of `large`, `small` and `locked` it offers. */
   models?: string[];
   takesPictures?: boolean;
+  /** The modes it offers, `default` and `auto` when left out. It asks in `default` and in `read-only`. */
+  modes?: string[];
+  /** Ends its turn as cancelled when its `change` or `ask` is refused, as Codex does, and leaves the call as it was. */
+  quitsWhenRefused?: boolean;
+  /** Its `change` tells no kind, and asks with the whole text before and after. */
+  isVague?: boolean;
   /** How long setting an option takes. */
   optionMs?: number;
   /** How long a word of the long answer, and a pretended command, take. */
@@ -24,17 +30,17 @@ export interface AgentBehaviour {
 export type AgentLogEntry =
   | { what: "start"; pid: number; env: Record<string, string> }
   | { what: "new"; sessionId: string; params: { cwd: string; systemPrompt?: { mode: string; content: { text: string }[] } } }
-  | { what: "resume"; params: { sessionId: string } }
+  | { what: "resume"; params: { sessionId: string; systemPrompt?: { mode: string; content: { text: string }[] } } }
   | { what: "option"; params: { sessionId: string; configId: string; value: string | boolean } }
   | { what: "cancel"; params: { sessionId: string } }
   | { what: "answered"; outcome: { outcome: string; optionId?: string } }
   | {
-    what: "prompt"; sessionId: string; texts: string[]; model: string; effort: string; fast: boolean;
+    what: "prompt"; sessionId: string; texts: string[]; mode: string; model: string; effort: string; fast: boolean;
     pictures: { mimeType: string; bytes: number }[];
   };
 
 export interface ScriptedAgent {
-  /** For `AI_CLAUDE_COMMAND`. */
+  /** For `AI_CLAUDE_COMMAND` or its like. */
   command: string;
   behave: (behaviour: AgentBehaviour) => Promise<void>;
   /** Makes it lose every conversation it had. */

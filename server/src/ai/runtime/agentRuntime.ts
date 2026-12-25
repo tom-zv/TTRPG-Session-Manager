@@ -61,8 +61,8 @@ export interface AgentPicture {
 /** What an agent tells during a turn. */
 export type AgentUpdate = Extract<AiChatUpdate, { type: "text" | "thinking" | "tool" | "plan" | "asks" | "model" | "usage" }>;
 
-/** How a turn ended that did not fail. `limit` and `declined` are ends the agent did not choose. */
-export type AgentTurnEnd = "done" | "stopped" | "limit" | "declined";
+/** How a turn ended that did not fail. `limit` and `declined` are ends the agent did not choose; `quit` when it broke off by itself. */
+export type AgentTurnEnd = "done" | "stopped" | "limit" | "declined" | "quit";
 
 /** One provider's agent. Its program starts when it is needed and ends when nobody used it for a while. */
 export interface AgentRuntime {
@@ -71,8 +71,18 @@ export interface AgentRuntime {
   resume(sessionId: string, request: AgentSessionRequest): Promise<AgentSession>;
   /** Whether the running program has this session open, so that it needs no `resume`. */
   hasOpen(sessionId: string): boolean;
-  /** Runs one turn. `onUpdate` is called until it settles and never after. */
-  prompt(sessionId: string, texts: readonly string[], onUpdate: (update: AgentUpdate) => void, pictures?: readonly AgentPicture[]): Promise<AgentTurnEnd>;
+  /**
+   * Runs one turn. `onUpdate` is called until it settles and never after. In a read-only one, what the agent
+   * asks for that would change files is refused without a question.
+   */
+  prompt(
+    sessionId: string, texts: readonly string[], onUpdate: (update: AgentUpdate) => void, pictures?: readonly AgentPicture[], isReadOnly?: boolean,
+  ): Promise<AgentTurnEnd>;
+  /**
+   * Puts the session in the mode it answers in: the usual one, or the one in which it asks before it changes
+   * anything. Fails with `refused` when a read-only session cannot be had.
+   */
+  setMode(sessionId: string, isReadOnly: boolean): Promise<void>;
   /**
    * Ends the turn: open questions are withdrawn, and an agent that goes on regardless is ended. While its
    * program answers other sessions too it is left running for those, and can still act for this turn.

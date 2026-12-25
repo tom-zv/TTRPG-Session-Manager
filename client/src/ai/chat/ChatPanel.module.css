@@ -59,6 +59,16 @@
   white-space: nowrap;
 }
 
+.profile {
+  min-width: 0;
+  padding: 0.3125rem 0.75rem;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .planLine {
   justify-content: flex-start;
   width: 100%;

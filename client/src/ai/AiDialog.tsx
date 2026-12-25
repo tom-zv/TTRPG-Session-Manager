@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AI_LOCK_SETUP_COMMAND, AI_STEP_MESSAGES } from "shared/domain/ai/lock.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
@@ -9,6 +10,8 @@ import { formatTime, UnlockForm } from "./UnlockForm.js";
 import { useAiProviders } from "./useAiProviders.js";
 import { useAiDevices, useAiLock } from "./useAiLock.js";
 import { useAiSwitch } from "./useAiSwitch.js";
+import { addAiStarterNotes } from "./aiApi.js";
+import { AI_KEYS } from "./keys.js";
 import styles from "./AiDialog.module.css";
 
 export interface AiDialogProps {
@@ -64,6 +67,7 @@ export const AiDialog = ({ userId, returnFocusRef, onClose }: AiDialogProps) => 
               </div>
               <FormErrorAlert error={lockNow.error?.message} />
               <Agents userId={userId} />
+              <StarterNotes userId={userId} />
               <Devices userId={userId} />
             </>
           )}
@@ -96,6 +100,26 @@ const Agents = ({ userId }: { userId: number }) => {
         ))}
       </ul>
     </section>
+  );
+};
+
+const StarterNotes = ({ userId }: { userId: number }) => {
+  const client = useQueryClient();
+  const add = useMutation({
+    mutationFn: addAiStarterNotes,
+    onSuccess: () => client.invalidateQueries({ queryKey: AI_KEYS.libraries(userId) }),
+  });
+  const added = add.data?.added;
+  return (
+    <div className={styles.lock}>
+      <div><Button size="sm" loading={add.isPending} onClick={() => add.mutate()}>Add prompts and profiles to the vault</Button></div>
+      <FormErrorAlert error={add.error?.message} />
+      {added && (
+        <p role="status" className={styles.hint}>
+          {added.length === 0 ? "They are all there already." : `Added: ${added.map(path => path.slice(path.lastIndexOf("/") + 1, -3)).join(", ")}.`}
+        </p>
+      )}
+    </div>
   );
 };
 

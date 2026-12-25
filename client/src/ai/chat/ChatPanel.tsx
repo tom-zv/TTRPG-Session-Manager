@@ -79,8 +79,11 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
   const [isSettings, setIsSettings] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const { chat, chatId, notice, isOffline, changes, shownTab } = shown;
-  const providerId = chat?.providerId ?? shown.providers[0]?.id ?? "";
-  const providerName = shown.providers.find(({ id }) => id === providerId)?.name ?? "the agent";
+  const nameOf = (id: string) => shown.providers.find(provider => provider.id === id)?.name ?? "the agent";
+  /** Who the next message goes to, and who answers in the chat as it is. */
+  const providerId = shown.models.selection.providerId;
+  const providerName = nameOf(providerId);
+  const answeringName = chat ? nameOf(chat.providerId) : providerName;
   const isOpen = lock?.step === null;
   const plan = chat && findLatestPlan(chat.messages);
   // With nothing to do the plan of an old answer is of no use.
@@ -147,6 +150,11 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
       {isOpen && (
         <div id="ai-chat-body" role="tabpanel" aria-labelledby={`ai-tab-${shownTab}`} className={styles.body}>
           {showsPlan && <PlanStrip key={`plan ${chatId}`} plan={plan} />}
+          {chat?.profile && chat.messages.length > 0 && (
+            <div className={styles.strip}>
+              <span className={styles.profile} title={chat.profile.path}>Profile: {chat.profile.name}{chat.profile.readOnly && " · read-only"}</span>
+            </div>
+          )}
           {changes.left.length > 0 && (
             <div className={styles.strip}>
               <button type="button" className={styles.review} aria-haspopup="dialog" onClick={() => setIsReview(true)}>
@@ -156,7 +164,7 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
             </div>
           )}
           {chatId !== null && chat && chat.messages.length > 0
-            ? <MessageList key={chatId} userId={userId} chat={chat} area={area} changes={changes} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
+            ? <MessageList key={chatId} userId={userId} chat={chat} area={area} changes={changes} providerName={answeringName} onContinue={() => void shown.goOn()} covered={covered} />
             : chatId !== null && !chat
               ? <p className={styles.reading} role="status">Reading the chat…</p>
               : (
@@ -175,6 +183,9 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
             area={area}
             providerName={providerName}
             models={shown.models}
+            prompts={shown.library.prompts}
+            commands={shown.library.commands}
+            newChat={shown.library.newChat}
             draft={shown.draft}
             onDraft={shown.setDraft}
             pictures={shown.pictures}
@@ -215,7 +226,7 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
           />
         </div>
       )}
-      <p className="visually-hidden" role="status">{isOpen && chat ? statusOf(chat, providerName, isOffline) : ""}</p>
+      <p className="visually-hidden" role="status">{isOpen && chat ? statusOf(chat, answeringName, isOffline) : ""}</p>
     </section>
   );
 };

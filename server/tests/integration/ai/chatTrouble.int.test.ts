@@ -50,11 +50,11 @@ describe("trouble with the agent", () => {
       await desk.scripted.behave({});
 
       vi.stubEnv("AI_CLAUDE_COMMAND", "/nowhere/agent");
-      expect((await browser.get("/api/ai/providers")).body).toMatchObject({ providers: [{ id: "claude", isRunning: false, problem: { title: "Claude was not found" } }] });
+      expect((await browser.get("/api/ai/providers")).body).toMatchObject({ providers: [{ id: "claude", isRunning: false, problem: { title: "Claude was not found" } }, { problem: null }, { id: "codex" }] });
       expect(await tryOnce("say: hello")).toMatchObject({ state: "failed", notice: { title: "Claude was not found", command: expect.stringContaining("npm install") } });
       vi.stubEnv("AI_CLAUDE_COMMAND", desk.scripted.command);
       expect(await tryOnce("say: hello")).toMatchObject({ state: "done" });
-      expect((await browser.get("/api/ai/providers")).body).toMatchObject({ providers: [{ isRunning: true, problem: null }] });
+      expect((await browser.get("/api/ai/providers")).body).toMatchObject({ providers: [{ isRunning: true, problem: null }, { isRunning: false }, { isRunning: false }] });
       // Neither what was asked nor what the program wrote reaches the server's log.
       expect(JSON.stringify(logged.mock.calls)).not.toMatch(/fell over|so far|hello/);
     } finally {

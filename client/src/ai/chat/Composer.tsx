@@ -1,12 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { LuArrowUp, LuPin, LuPlus, LuSquare, LuX } from "react-icons/lu";
-import { AI_PICTURE_TYPES, MAX_AI_PICTURE_BYTES, MAX_AI_PICTURES, MAX_AI_PINNED, MAX_AI_PROMPT_LENGTH, type AiChat, type AiNotice } from "shared/domain/ai/chat.js";
+import type { AiPromptInfo } from "shared/DTO/ai/library.js";
+import { AI_PICTURE_TYPES, MAX_AI_PICTURE_BYTES, MAX_AI_PICTURES, MAX_AI_PINNED, MAX_AI_PROMPT_LENGTH, type AiChat, type AiCommand, type AiNotice } from "shared/domain/ai/chat.js";
 import { Approval } from "./Approval.js";
 import { AddedPictures } from "./ImageStrip.js";
 import { ModelPicker } from "./ModelPicker.js";
 import type { ModelChoiceState } from "./useModelChoice.js";
 import type { AiChatArea } from "./area.js";
 import { Notice } from "./Notice.js";
+import { ProfileRow } from "./ProfileRow.js";
+import type { NewChatSetup } from "./useLibrary.js";
 import { linksIn, noteName } from "./noteLinks.js";
 import { suggest } from "./suggest.js";
 import type { Draft } from "./useChat.js";
@@ -23,6 +26,12 @@ interface ComposerProps {
   area: AiChatArea;
   providerName: string;
   models: ModelChoiceState;
+  /** The prompts of the vault that have a command to themselves. */
+  prompts: AiPromptInfo[];
+  /** The agent's own, which go before them. */
+  commands: AiCommand[];
+  /** Null once the chat has a message. */
+  newChat: NewChatSetup | null;
   draft: Draft;
   onDraft: (draft: Draft) => void;
   pictures: AddedPicture[];
@@ -43,7 +52,7 @@ interface ComposerProps {
 }
 
 export const Composer = ({
-  chat, area, providerName, models, draft, onDraft, pictures, onAddPictures, onRemovePicture, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
+  chat, area, providerName, models, prompts, commands, newChat, draft, onDraft, pictures, onAddPictures, onRemovePicture, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
 }: ComposerProps) => {
   const input = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
@@ -59,8 +68,7 @@ export const Composer = ({
   const approval = chat?.approvals[0];
   const waiting = (chat?.approvals.length ?? 1) - 1;
   const provider = models.providers.find(({ id }) => id === models.selection.providerId);
-  const commands = provider?.commands ?? [];
-  const suggestions = caret === null ? null : suggest(draft.text, caret, area.notePaths, commands);
+  const suggestions = caret === null ? null : suggest(draft.text, caret, area.notePaths, commands, prompts);
   const isSuggesting = suggestions !== null && suggestions.items.length > 0;
   const at = Math.min(marked, Math.max(0, (suggestions?.items.length ?? 1) - 1));
 
@@ -220,7 +228,7 @@ export const Composer = ({
               onMouseDown={event => event.preventDefault()}
               onClick={() => take(item.key)}
             >
-              <span className={styles.suggestionName}>{item.name}</span>
+              <span className={styles.suggestionName}>{item.name}{item.tag && <span className={styles.tag}>{item.tag}</span>}</span>
               <span className={styles.suggestionDetail}>{item.detail}</span>
             </li>
           ))}
@@ -228,6 +236,7 @@ export const Composer = ({
       )}
       {isOffline ? <Notice notice={OFFLINE} /> : notice && <Notice notice={notice} onClose={onCloseNotice} onRetry={isBusy ? undefined : onRetry} />}
       {problem && !isOffline && !notice && <Notice notice={{ tone: "error", title: "Not added", message: problem }} onClose={() => setProblem(null)} />}
+      {newChat && <ProfileRow setup={newChat} onChoose={profile => change({ profile })} />}
       <div
         className={styles.box}
         data-dropping={isDropping || undefined}
@@ -241,6 +250,18 @@ export const Composer = ({
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDropping(false); }}
         onDrop={onDrop}
       >
+        {draft.prompt && (
+          <div className={styles.context}>
+            <span className={styles.chip} data-pinned="">
+              <span className={styles.chipName} title={`This is the text of ${draft.prompt.path}`}>
+                Prompt: {draft.prompt.name}{draft.prompt.readOnly && " · read-only"}
+              </span>
+              <button type="button" className={styles.chipButton} title="Send the words as an ordinary message" aria-label="Take the prompt off the message" onClick={() => change({ prompt: undefined })}>
+                <LuX aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        )}
         {(showsActive || draft.pinned.length > 0) && (
           <div className={styles.context} role="group" aria-label="Sent with your message">
             {showsActive && (
@@ -303,7 +324,7 @@ export const Composer = ({
             aria-controls={isSuggesting ? listId : undefined}
             aria-activedescendant={isSuggesting ? `${listId}-${at}` : undefined}
             onChange={event => {
-              change({ text: event.target.value });
+              change({ text: event.target.value, ...(event.target.value === "" && { prompt: undefined }) });
               setCaret(event.target.selectionStart);
               setMarked(0);
             }}
@@ -341,6 +362,7 @@ export const Composer = ({
               selection={models.selection}
               providers={models.providers}
               favorites={models.favorites}
+              waiting={chat?.next ? { hasMessages: chat.messages.length > 0 } : null}
               disabled={isBusy}
               isRefreshing={models.isRefreshing}
               problem={models.refreshProblem}

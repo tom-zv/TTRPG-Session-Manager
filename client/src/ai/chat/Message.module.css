@@ -507,3 +507,8 @@ span.image[role="img"] {
   font-weight: var(--fw-medium);
   text-align: center;
 }
+
+.switchCarried {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}

@@ -7,6 +7,12 @@ export interface Draft {
   activeNoteOff: boolean;
   /** Sent with every message of this chat. */
   pinned: string[];
+  /** The profile a new chat was given by hand, by path, or null for none. */
+  profile?: string | null;
+  /** A model was picked for this new chat: no profile or prompt changes it. */
+  modelByHand?: boolean;
+  /** The words are the text of this prompt, put here to be looked over. */
+  prompt?: { name: string; path: string; readOnly: boolean };
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", activeNoteOff: false, pinned: [] };
@@ -24,9 +30,14 @@ const unstored = new Map<string, Drafts>();
 
 function toDraft(value: unknown): Draft | null {
   if (typeof value !== "object" || value === null) return null;
-  const { text, activeNoteOff, pinned } = value as Partial<Draft>;
+  const { text, activeNoteOff, pinned, profile, modelByHand, prompt } = value as Partial<Draft>;
   if (typeof text !== "string") return null;
-  return { text, activeNoteOff: activeNoteOff === true, pinned: Array.isArray(pinned) ? pinned.filter(path => typeof path === "string") : [] };
+  return {
+    text, activeNoteOff: activeNoteOff === true, pinned: Array.isArray(pinned) ? pinned.filter(path => typeof path === "string") : [],
+    ...((profile === null || typeof profile === "string") && { profile }),
+    ...(modelByHand === true && { modelByHand }),
+    ...(typeof prompt?.path === "string" && typeof prompt.name === "string" && { prompt: { name: prompt.name, path: prompt.path, readOnly: prompt.readOnly === true } }),
+  };
 }
 
 export function readDrafts(key: string): Drafts {
@@ -55,7 +66,8 @@ export function subscribeDrafts(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-const isEmpty = ({ text, activeNoteOff, pinned }: Draft) => !text && !activeNoteOff && pinned.length === 0;
+const isEmpty = ({ text, activeNoteOff, pinned, profile, modelByHand, prompt }: Draft) =>
+  !text && !activeNoteOff && pinned.length === 0 && profile === undefined && !modelByHand && !prompt;
 
 function store(key: string, drafts: Drafts): void {
   try {

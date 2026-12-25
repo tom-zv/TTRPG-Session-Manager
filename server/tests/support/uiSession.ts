@@ -68,6 +68,8 @@ async function session(): Promise<void> {
       ...(await installFakeObsidian(`${tmp}/obsidian`, `${tmp}/vault`)).env,
       // The chat talks to a stand-in too; what it understands is said in fixtures/scriptedAgent.mjs.
       AI_CLAUDE_COMMAND: (await installScriptedAgent(`${tmp}/agent`)).command,
+      AI_ANTIGRAVITY_COMMAND: (await installScriptedAgent(`${tmp}/agent-antigravity`)).command,
+      AI_CODEX_COMMAND: (await installScriptedAgent(`${tmp}/agent-codex`)).command,
     });
     await run('tests/support/uiSeed.ts');
     await run('tests/support/uiApp.ts');

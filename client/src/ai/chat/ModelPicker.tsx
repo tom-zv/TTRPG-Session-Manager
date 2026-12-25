@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { LuCheck, LuChevronDown, LuRefreshCw, LuStar } from "react-icons/lu";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
-import { EffortGlyph, ProviderIcon } from "./icons.js";
+import { EffortGlyph, isNamedEffort, ProviderIcon } from "./icons.js";
 import type { AiModel, AiModelOption, AiModelRef, AiOptionValue } from "shared/domain/ai/chat.js";
 import type { AiProviderDTO } from "shared/DTO/ai/chats.js";
 import styles from "./ModelPicker.module.css";
@@ -27,6 +27,8 @@ interface ModelPickerProps {
   selection: Selection;
   providers: AiProviderDTO[];
   favorites: AiModelRef[];
+  /** Another agent was chosen and waits for the next message; `hasMessages` when there is a conversation to take along. */
+  waiting: { hasMessages: boolean } | null;
   /** The model of a running answer cannot change. */
   disabled: boolean;
   isRefreshing: boolean;
@@ -40,7 +42,7 @@ interface ModelPickerProps {
 
 /** Provider, model and effort behind one button. */
 export const ModelPicker = (props: ModelPickerProps) => {
-  const { selection, providers, disabled } = props;
+  const { selection, providers, disabled, waiting } = props;
   const [isOpen, setIsOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -58,12 +60,13 @@ export const ModelPicker = (props: ModelPickerProps) => {
         ref={trigger}
         type="button"
         className={styles.trigger}
+        data-switch={waiting !== null || undefined}
         data-model-picker=""
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-controls={isOpen ? id : undefined}
         aria-label={`Model: ${label}`}
-        title={disabled ? "The model can be changed when the answer is over" : label}
+        title={disabled ? "The model can be changed when the answer is over" : waiting ? `${label}. Starts with your next message` : label}
         disabled={disabled}
         onClick={() => setIsOpen(open => !open)}
       >
@@ -83,7 +86,7 @@ export const ModelPicker = (props: ModelPickerProps) => {
 
 type Row = AiModelRef & { model: AiModel; provider: AiProviderDTO; isFavorite: boolean };
 
-const Choices = ({ selection, providers, favorites, isRefreshing, problem, onChooseModel, onChooseOption, onToggleFavorite, onRefresh }: ModelPickerProps) => {
+const Choices = ({ selection, providers, favorites, waiting, isRefreshing, problem, onChooseModel, onChooseOption, onToggleFavorite, onRefresh }: ModelPickerProps) => {
   const [rail, setRail] = useState(favorites.length > 0 ? FAVORITES : selection.providerId);
   const [query, setQuery] = useState("");
   const [marked, setMarked] = useState(0);
@@ -103,6 +106,7 @@ const Choices = ({ selection, providers, favorites, isRefreshing, problem, onCho
     .filter(row => wanted ? `${row.model.name} ${row.provider.name}`.toLowerCase().includes(wanted) : rail === FAVORITES ? row.isFavorite : row.providerId === rail);
   const at = Math.min(marked, Math.max(0, rows.length - 1));
   const model = findModel(providers, selection);
+  const to = providers.find(provider => provider.id === selection.providerId);
 
   const focusSide = () => {
     const target = side.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? side.current?.querySelector<HTMLElement>("button");
@@ -222,6 +226,7 @@ const Choices = ({ selection, providers, favorites, isRefreshing, problem, onCho
           {(!model || model.options.length === 0) && <p className={styles.none}>No settings for this model</p>}
         </div>
       </div>
+      {waiting?.hasMessages && to && <p className={styles.note} role="status">Your next message goes to {to.name}. It gets this chat so far as text.</p>}
     </>
   );
 };
@@ -241,7 +246,7 @@ const ModelOption = ({ option, value, onChange }: { option: AiModelOption; value
       <div className={styles.heading}>{option.label}</div>
       {option.choices.map(choice => (
         <button key={choice.id} type="button" role="radio" aria-checked={choice.id === chosen} className={styles.choice} title={choice.description} onClick={() => onChange(choice.id)}>
-          {option.kind === "effort" && <span className={styles.bars}>{choice.id !== "max" && <EffortGlyph option={option} value={choice.id} />}</span>}
+          {option.kind === "effort" && <span className={styles.bars}>{!isNamedEffort(choice.id) && <EffortGlyph option={option} value={choice.id} />}</span>}
           <span className={styles.choiceName}>{choice.label}</span>
           {choice.id === option.defaultId && <span className={styles.default}>default</span>}
           {choice.id === chosen && <LuCheck aria-hidden="true" />}

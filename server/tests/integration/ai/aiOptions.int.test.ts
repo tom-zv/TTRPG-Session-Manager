@@ -139,7 +139,8 @@ describe("the choice of a chat", () => {
     expect((await toldBeforePrompt("say: two\nwait: 1500"))?.model).toBe("large");
     expect(after.model?.name).toBe("Scripted Large");
     expect((await desk.scripted.log("option")).filter(({ params }) => params.configId === "model").map(({ params }) => params.value)).toEqual(["small", "large"]);
-  });
+    // Its waits alone take more than four seconds.
+  }, 10_000);
 
   test("cannot change during an answer", async () => {
     const browser = await openAiBrowser();

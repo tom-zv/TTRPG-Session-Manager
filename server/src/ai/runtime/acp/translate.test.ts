@@ -1,10 +1,34 @@
-import { describe, expect, it } from "vitest";
+import os from "node:os";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { findModeOption, toAgentUpdate, toApproval, toModelInfo } from "./translate.js";
 
 const VAULT = "/vault";
 const say = (text: string) => ({ type: "content" as const, content: { type: "text" as const, text } });
 
+afterEach(() => { vi.restoreAllMocks(); });
+
 describe("toAgentUpdate", () => {
+  it.each([
+    ["/mnt/d/vault", "File ../../mnt/d/vault/Towns/Saltmere.md"],
+    ["/home/gm/Notes/vault", "File Notes/vault/Towns/Saltmere.md"],
+    ["/home/gm/Notes/vault", "File /home/gm/Notes/vault/Towns/Saltmere.md"],
+  ])("leaves the folder %s out of the title %s", (folder, title) => {
+    vi.spyOn(os, "homedir").mockReturnValue("/home/gm");
+    expect(toAgentUpdate({ sessionUpdate: "tool_call", toolCallId: "1", title }, folder)).toMatchObject({ call: { title: "File Towns/Saltmere.md" } });
+  });
+
+  it.each([
+    ["/home/gm/Notes/vault", "Notes/vault/a.md", "a.md"],
+    ["/home/gm/Notes/vault", "Read 'Notes/vault/a.md' and \"/home/gm/Notes/vault/b.md\"", "Read 'a.md' and \"b.md\""],
+    ["/home/gm/Notes/vault", "Read /home/other/Notes/vault/a.md", "Read /home/other/Notes/vault/a.md"],
+    ["/vault", "Read /other/vault/a.md", "Read /other/vault/a.md"],
+    ["/mnt/d/vault", "Read ../../../mnt/d/vault/a.md", "Read ../../../mnt/d/vault/a.md"],
+    ["/mnt/d/my.vault", "Read /mnt/d/my.vault/a.md, not /mnt/d/my-vault/a.md", "Read a.md, not /mnt/d/my-vault/a.md"],
+  ])("takes the folder %s only from where a path begins: %s", (folder, title, shown) => {
+    vi.spyOn(os, "homedir").mockReturnValue("/home/gm");
+    expect(toAgentUpdate({ sessionUpdate: "tool_call", toolCallId: "1", title }, folder)).toMatchObject({ call: { title: shown } });
+  });
+
   it("tells paths relative to the agent's folder, and leaves those outside it whole", () => {
     expect(toAgentUpdate({
       sessionUpdate: "tool_call", toolCallId: "1", title: "Read /vault/Towns/Saltmere.md", kind: "read", status: "in_progress",

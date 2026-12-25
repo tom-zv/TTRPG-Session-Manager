@@ -20,7 +20,7 @@ const device = (id: number, label: string, current = false): AiDeviceDTO => ({
 /** The server's side: what the lock and the switch are now. Tests change them as the server would. */
 let state: { enabled: boolean; lock: AiLockDTO; devices: AiDeviceDTO[]; tries: AiUnlockRequestDTO[]; agent: AiProviderDTO };
 beforeEach(() => {
-  state = { enabled: true, lock: locked, devices: [device(1, "Chrome on Windows", true), device(2, "Safari on iOS")], tries: [], agent: { id: "claude", name: "Claude", isRunning: false, problem: null, models: [], commands: [], takesPictures: true, choice: null } };
+  state = { enabled: true, lock: locked, devices: [device(1, "Chrome on Windows", true), device(2, "Safari on iOS")], tries: [], agent: { id: "claude", name: "Claude", aliases: [], isRunning: false, problem: null, models: [], commands: [], takesPictures: true, choice: null } };
   server.use(
     http.get("/api/users/me/preferences", () => json({ preferences: { ai: { enabled: state.enabled } } })),
     http.patch("/api/users/me/preferences", async ({ request }) => {

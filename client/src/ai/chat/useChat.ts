@@ -4,19 +4,21 @@ import type { AiPromptDTO } from "shared/DTO/ai/chats.js";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
 import type { AiChat, AiChatState, AiChatStatus, AiNotice } from "shared/domain/ai/chat.js";
 import { runningAnswer } from "shared/domain/ai/chatUpdates.js";
+import { parseCommand } from "shared/domain/ai/library.js";
 import { AiSocketEvents } from "shared/sockets/ai/types.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { disconnectSocket, getSocket } from "src/services/SocketService/socket.js";
-import { AiChatError, answerAiApproval, createAiChat, deleteAiChat, getAiChat, getAiChats, renameAiChat, sendAiPrompt, stopAiAnswer } from "../aiApi.js";
+import { AiChatError, answerAiApproval, createAiChat, deleteAiChat, expandAiPrompt, getAiChat, getAiChats, renameAiChat, sendAiPrompt, stopAiAnswer } from "../aiApi.js";
 import { AI_KEYS } from "../keys.js";
 import type { AiChatArea } from "./area.js";
 import { createChatFeed, type ChatFeed, type FeedState } from "./chatFeed.js";
 import { draftsKey, EMPTY_DRAFT, readDrafts, subscribeDrafts, writeDraft, type Draft } from "./draftStore.js";
 import { createStatusFeed } from "./statusFeed.js";
 import {
-  closeTabs, fillNewTab, forgetChat, heardState, markOf, mostUrgent, NEW_TAB, openBehind, openTab, readTabs, seeShown, selectTab, writeTabs, type ChatMarkInfo,
+  closeTabs, fillNewTab, forgetChat, heardState, markOf, mostUrgent, NEW_TAB, openBehind, openTab, readTabs, seeShown, selectTab, writeTabs, type ChatMarkInfo, type Tabs,
 } from "./tabs.js";
 import { useChanges } from "./useChanges.js";
+import { useLibrary } from "./useLibrary.js";
 import { useModelChoice } from "./useModelChoice.js";
 import { usePictures } from "./usePictures.js";
 
@@ -46,7 +48,7 @@ interface ChatOptions {
   onRefused: () => void;
 }
 
-type SentAlong = Pick<AiPromptDTO, "activeNote" | "pinned" | "pictures">;
+type SentAlong = Omit<AiPromptDTO, "id" | "text">;
 
 const set = <T>(record: Readonly<Record<string, T>>, id: string, value: T | null): Record<string, T> => {
   const rest = Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
@@ -76,6 +78,8 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
   /** The messages on their way. Sent again they keep their id, so that nothing is ever asked twice. */
   const [sending, setSending] = useState<Readonly<Record<string, AiPromptDTO>>>({});
   const unconfirmed = useRef(new Map<string, AiPromptDTO>());
+  /** Another new chat was asked for while the one before it was still being made. */
+  const wantsAnother = useRef(false);
   const [feed, setFeed] = useState<ChatFeed | null>(null);
   /** The last reading of each chat of this connection, shown until the next snapshot comes. */
   const [known] = useState(() => new Map<string, AiChat>());
@@ -148,10 +152,21 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     setProblem(id, { tone: "error", title, message: error instanceof Error ? error.message : "Something went wrong. Try again." });
   };
 
+  const draft = drafts[shownTab] ?? EMPTY_DRAFT;
+  const setDraft = (next: Draft) => writeDraft(key, shownTab, next);
+  const library = useLibrary({ userId, isOpen, chat, chatId, draft, notePath: area.activeNote?.path });
+  const rereadLibrary = library.reread;
+
   const changes = useChanges({ userId, chatId, chat, area, onLocked: onRefused });
   const models = useModelChoice({
     userId, area: area.id, isOpen, chatId, chat, onLocked: onRefused,
     onFailed: error => fail(shownTab, "Not chosen", error),
+    preset: library.newChat && { providerId: library.newChat.agent?.id ?? null, modelId: library.newChat.modelId },
+    onPick: () => {
+      if (!library.newChat || draft.modelByHand) return () => {};
+      writeDraft(key, shownTab, now => ({ ...now, modelByHand: true }));
+      return () => writeDraft(key, shownTab, now => ({ ...now, modelByHand: undefined }));
+    },
   });
   const rereadProviders = useStableCallback(models.reread);
 
@@ -161,9 +176,11 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       onUpdate: update => {
         if (update.type === "tool" && (update.call.state === "done" || update.call.state === "failed")) look();
         if (update.type === "end" || update.type === "changes") look();
+        // The agent can have written a prompt or a profile.
+        if (update.type === "end" || update.type === "changes") rereadLibrary();
         if (update.type === "end" || update.type === "prompt") reread();
         // A session tells what its agent offers when it opens, and its commands a little later.
-        if (update.type === "working" || update.type === "choice" || update.type === "end") rereadProviders();
+        if (update.type === "working" || update.type === "choice" || update.type === "next" || update.type === "agent" || update.type === "end") rereadProviders();
       },
       onSnapshot: look,
       onGone: () => { if (chatId !== null) forget(chatId); },
@@ -176,7 +193,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       next.end();
       setFeed(null);
     };
-  }, [isOpen, chatId, known, forget, look, reread, rereadProviders, wasRefused]);
+  }, [isOpen, chatId, known, forget, look, reread, rereadProviders, rereadLibrary, wasRefused]);
 
   const dropSent = useStableCallback(pictures.removeSent);
 
@@ -186,15 +203,12 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
   useEffect(() => {
     if (!arrived) return;
     unconfirmed.current.delete(shownTab);
-    writeDraft(key, shownTab, now => (now.text === arrived.text ? { ...now, text: "" } : now));
+    writeDraft(key, shownTab, now => (now.text === arrived.text ? { ...now, text: "", prompt: undefined, profile: undefined, modelByHand: undefined } : now));
     dropSent(shownTab, arrived.pictures);
     setProblems(now => set(now, shownTab, null));
   }, [arrived, shownTab, key, dropSent]);
 
-  const draft = drafts[shownTab] ?? EMPTY_DRAFT;
-  const setDraft = (next: Draft) => writeDraft(key, shownTab, next);
-
-  async function send(tab: string, text: string, { activeNote, pinned, pictures: known }: SentAlong, isDraft: boolean): Promise<void> {
+  async function send(tab: string, text: string, { activeNote, pinned, pictures: known, ...wishes }: SentAlong, isDraft: boolean): Promise<void> {
     if (sending[tab]) return;
     const added = isDraft ? pictures.of(tab) : [];
     const before = unconfirmed.current.get(tab);
@@ -204,7 +218,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       const marked = at;
       setSending(now => set(now, marked, value));
     };
-    const words = { text, ...(activeNote && { activeNote }), ...(pinned?.length && { pinned }) };
+    const words = { ...wishes, text, ...(activeNote && { activeNote }), ...(pinned?.length && { pinned }) };
     // Busy from here on; its id is not known before the pictures are at the server.
     mark({ id: "", ...words });
     setProblem(tab, null);
@@ -212,13 +226,28 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       // The agent reads the files, so what is typed in them goes first.
       const unsettled = await area.settle();
       if (unsettled) return setProblem(at, { tone: "error", title: "Not sent", message: unsettled });
+      // A prompt that is to be looked over comes back as its text, and nothing is sent.
+      const providerId = models.baseProviderId;
+      if (isDraft && !wishes.prompt && library.commandsOf && parseCommand(text)) {
+        const { prompt } = await expandAiPrompt({ providerId: library.commandsOf, text, ...(activeNote && { activeNote }) });
+        if (prompt?.text !== undefined) {
+          const { name, path, readOnly, text: full } = prompt;
+          writeDraft(key, at, now => (now.text === text ? { ...now, text: full, prompt: { name, path, readOnly } } : now));
+          return;
+        }
+      }
       if (at === NEW_TAB) {
-        const id = (await createAiChat(area.id)).chat.id;
+        const id = (await createAiChat(area.id, providerId)).chat.id;
+        // Asked for once. The next message of a new chat can be on its way before this one has arrived.
+        const isAnother = wantsAnother.current;
+        wantsAnother.current = false;
         const typed = readDrafts(key)[NEW_TAB];
-        if (typed) writeDraft(key, id, typed);
-        writeDraft(key, NEW_TAB, null);
-        pictures.move(NEW_TAB, id);
-        setTabs(now => fillNewTab(now, id));
+        // What came after the message belongs to the chat that opens next.
+        const later = isAnother && typed ? (typed.text.startsWith(text) ? typed.text.slice(text.length) : typed.text) : "";
+        if (typed) writeDraft(key, id, isAnother ? { ...typed, text } : typed);
+        writeDraft(key, NEW_TAB, later ? { ...EMPTY_DRAFT, text: later } : null);
+        pictures.move(NEW_TAB, id, isAnother ? added : undefined);
+        setTabs(now => (isAnother ? openTab(fillNewTab(now, id), NEW_TAB) : fillNewTab(now, id)));
         mark(null);
         at = id;
         mark({ id: "", ...words });
@@ -232,7 +261,8 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       await sendAiPrompt(at, prompt);
       unconfirmed.current.delete(at);
       if (isDraft) {
-        writeDraft(key, at, now => (now.text === text ? { ...now, text: "" } : now));
+        // What was chosen for the first message is used up with it.
+        writeDraft(key, at, now => (now.text === text ? { ...now, text: "", prompt: undefined, profile: undefined, modelByHand: undefined } : now));
         pictures.removeSent(at, ids);
       }
     } catch (error) {
@@ -241,6 +271,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       const failedAt = at;
       if (!(error instanceof AiChatError && error.status === 404)) setTabs(now => openBehind(now, failedAt));
     } finally {
+      if (at === NEW_TAB) wantsAnother.current = false;
       mark(null);
     }
   }
@@ -249,8 +280,20 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     // A pinned note that is gone is not sent; the one being read is not sent twice.
     const pinned = draft.pinned.filter(path => area.notePaths.includes(path));
     const read = area.activeNote;
-    const isSent = read !== null && !draft.activeNoteOff && (read.lines !== undefined || !pinned.includes(read.path));
-    return send(shownTab, draft.text, { ...(isSent && { activeNote: read }), pinned }, true);
+    // A prompt is filled in with the note that goes along, so a pinned one is named too.
+    const typed = parseCommand(draft.text)?.command;
+    const isPrompt = library.prompts.some(({ command }) => command === typed);
+    const isSent = read !== null && !draft.activeNoteOff && (isPrompt || read.lines !== undefined || !pinned.includes(read.path));
+    const { newChat } = library;
+    return send(shownTab, draft.text, {
+      ...(isSent && { activeNote: read }), pinned,
+      ...(draft.prompt && { prompt: draft.prompt.path, ...(draft.prompt.readOnly && { readOnly: true }) }),
+      ...(newChat && {
+        ...(library.chosen !== undefined && { profile: library.chosen }),
+        ...(read && newChat.profiles.length > 0 && { beside: read.path }),
+        ...(draft.modelByHand && { modelByHand: true }),
+      }),
+    }, true);
   };
   const running = chat && runningAnswer(chat.messages);
   const last = chat?.messages.at(-1);
@@ -266,7 +309,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     return {
       id,
       title: (id === shownTab ? chat?.title : undefined) ?? status?.title ?? summary?.title ?? null,
-      providerId: status?.providerId ?? summary?.providerId ?? models.providers[0]?.id ?? "",
+      providerId: (id === NEW_TAB && shownTab === NEW_TAB ? models.selection.providerId : status?.providerId ?? summary?.providerId) ?? models.newChatProviderId,
       state,
       mark: markOf(state, tabs.unseen.includes(id)),
     };
@@ -274,9 +317,14 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
   /** A tab that is there already and has nothing in it. */
   const isEmptyChat = (id: string) => id === NEW_TAB || (statuses.get(id)?.title === null && statuses.get(id)?.state === "idle");
 
-  const select = (id: string) => setTabs(now => selectTab(now, id));
+  /** Whoever goes elsewhere wants no other new chat any more. */
+  const go = (change: (now: Tabs) => Tabs) => {
+    wantsAnother.current = false;
+    setTabs(change);
+  };
+  const select = (id: string) => go(now => selectTab(now, id));
   return {
-    shownTab, chatId, chat, changes, isOffline, draft, setDraft, notice,
+    shownTab, chatId, chat, changes, isOffline, draft, setDraft, notice, library,
     tabs: tabInfos,
     /** The most urgent mark of all chats, also of those that are closed. */
     mark: mostUrgent([
@@ -293,17 +341,18 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     isBusy: sending[shownTab] !== undefined || (running !== null && running !== undefined),
     canStop: Boolean(running),
     selectChat: select,
-    newChat: () => setTabs(now => {
-      if (isEmptyChat(now.shown)) return now;
-      return openTab(now, now.tabs.find(isEmptyChat) ?? NEW_TAB);
-    }),
-    openChat: (id: string) => setTabs(now => {
+    newChat: () => {
+      // The new tab is taken by a message on its way. It opens again once that one has a chat of its own.
+      if (sending[NEW_TAB]) wantsAnother.current = true;
+      else setTabs(now => (isEmptyChat(now.shown) ? now : openTab(now, now.tabs.find(isEmptyChat) ?? NEW_TAB)));
+    },
+    openChat: (id: string) => go(now => {
       // An empty chat makes room for the one that is opened.
       const isUntouched = now.shown === NEW_TAB && !readDrafts(key)[NEW_TAB] && pictures.of(NEW_TAB).length === 0;
       return openTab(now, id, isUntouched ? NEW_TAB : undefined);
     }),
-    closeChat: (id: string) => setTabs(now => closeTabs(now, [id])),
-    closeOthers: (id: string) => setTabs(now => selectTab(closeTabs(now, now.tabs.filter(tab => tab !== id)), id)),
+    closeChat: (id: string) => go(now => closeTabs(now, [id])),
+    closeOthers: (id: string) => go(now => selectTab(closeTabs(now, now.tabs.filter(tab => tab !== id)), id)),
     renameChat: async (id: string, title: string) => {
       try {
         await renameAiChat(id, title);
@@ -324,11 +373,14 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       return null;
     },
     send: sendDraft,
-    goOn: () => send(shownTab, GO_ON, {}, false),
+    goOn: () => send(shownTab, GO_ON, lastAsked?.role === "user" && lastAsked.readOnly ? { readOnly: true } : {}, false),
     /** Asks again what failed, or sends again what did not arrive. */
     retry: () => (problem ? sendDraft()
       : lastAsked?.role === "user"
-        ? send(shownTab, lastAsked.text, { ...lastAsked, pictures: lastAsked.pictures?.map(({ id }) => id) }, false) : Promise.resolve()),
+        ? send(shownTab, lastAsked.text, {
+          activeNote: lastAsked.activeNote, pinned: lastAsked.pinned, pictures: lastAsked.pictures?.map(({ id }) => id),
+          ...(lastAsked.prompt?.reviewed && { prompt: lastAsked.prompt.path }), ...(lastAsked.readOnly && { readOnly: true }),
+        }, false) : Promise.resolve()),
     closeNotice: () => {
       setProblem(shownTab, null);
       if (!problem && last) setClosed(now => new Set(now).add(last.id));
@@ -337,7 +389,11 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       if (!chatId || !running) return;
       try {
         await stopAiAnswer(chatId, running.id);
-        if (lastAsked?.role === "user") writeDraft(key, chatId, now => (now.text === "" ? { ...now, text: lastAsked.text } : now));
+        if (lastAsked?.role === "user") {
+          const { text, prompt, readOnly } = lastAsked;
+          const reviewed = prompt?.reviewed ? { name: prompt.name, path: prompt.path, readOnly: readOnly === true } : undefined;
+          writeDraft(key, chatId, now => (now.text === "" ? { ...now, text, prompt: reviewed } : now));
+        }
       } catch (error) {
         fail(chatId, "Not stopped", error);
       }

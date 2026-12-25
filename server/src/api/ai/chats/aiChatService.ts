@@ -2,16 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { AiProvidersDTO } from "shared/DTO/ai/chats.js";
 import type { AiAreaId, AiChatSnapshot, AiChatStatus, AiChatSummary, AiModelChoice, AiModelRef, AiUserMessage } from "shared/domain/ai/chat.js";
 import { getArea } from "src/ai/areas/areas.js";
-import { defaultProvider, describeFailure, describeProviders, getRuntime, isProviderId } from "src/ai/providers.js";
+import { describeFailure, describeProviders, getRuntime, isProviderId, newChatProvider } from "src/ai/providers.js";
 import { ConflictError, HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { corePool } from "src/db.js";
 import { readCatalog, settled } from "../catalog/catalogStore.js";
 import { removeOldPictures } from "../pictures/pictureService.js";
-import { readFavorites, readLastChoice, writeFavorites, writeLastChoice } from "../catalog/choiceService.js";
+import { readFavorites, readLastChoice, readLastProvider, writeFavorites, writeLastChoice, writeLastProvider } from "../catalog/choiceService.js";
 import type { AiCaller } from "../lock/aiLockService.js";
 import aiChatModel from "./aiChatModel.js";
-import { chatDetails, chatToSummary, rowToStatus } from "./aiChatTransformer.js";
-import { applyToChat, findLiveStatus, forgetDeleted, getLiveChat, publishStatus, takeSnapshot, type LiveChat } from "./liveChats.js";
+import { chatToSummary, rowToStatus } from "./aiChatTransformer.js";
+import { applyToChat, findLiveStatus, forgetDeleted, getLiveChat, publishStatus, storeDetails, takeSnapshot, writeInOrder, type LiveChat } from "./liveChats.js";
+import { isUnasked, type Wishes } from "./messageSetup.js";
 import { startTurn } from "./turns.js";
 
 /** One whose first message failed can still be open in a tab, with its words. */
@@ -31,12 +32,12 @@ async function removeEmptyChats(userId: number, before: Date): Promise<void> {
   }
 }
 
-async function createChat(userId: number, area: AiAreaId): Promise<AiChatSnapshot> {
+async function createChat(userId: number, area: AiAreaId, wanted?: string): Promise<AiChatSnapshot> {
   const now = new Date();
   const id = randomUUID();
   await removeEmptyChats(userId, new Date(now.getTime() - EMPTY_CHAT_LIFE_MS));
   await removeOldPictures(now);
-  const providerId = defaultProvider().id;
+  const providerId = newChatProvider(wanted ?? await readLastProvider(userId)).id;
   await aiChatModel.insertChat(corePool, { id, user_id: userId, area, provider: providerId, created_at: now });
   const choice = await readLastChoice(userId, providerId);
   if (choice) await aiChatModel.setDetails(corePool, id, JSON.stringify({ choice }));
@@ -81,7 +82,7 @@ async function getProviders(userId: number): Promise<AiProvidersDTO> {
     const { models, commands, takesPictures } = await readCatalog(state.id);
     return { ...state, models, commands, takesPictures, choice: await readLastChoice(userId, state.id) };
   }));
-  return { providers, favorites: await readFavorites(userId) };
+  return { providers, favorites: await readFavorites(userId), newChatProviderId: newChatProvider(await readLastProvider(userId)).id };
 }
 
 /** Asks the program what it offers now. It starts for this. */
@@ -98,24 +99,42 @@ async function refreshProvider(userId: number, providerId: string, area: AiAreaI
   return getProviders(userId);
 }
 
-/** What this chat answers with from the next message on. It is also what a new chat starts with. */
-async function chooseModel(userId: number, chatId: string, choice: AiModelChoice): Promise<void> {
+/**
+ * What this chat answers with from the next message on. It is also what a new chat starts with. Another
+ * provider only waits with the chat: nothing is started or written into it before that message.
+ */
+async function chooseModel(userId: number, chatId: string, choice: AiModelChoice, wanted?: string): Promise<void> {
   const live = await getLiveChat(chatId, userId);
   if (live.turn) throw new ConflictError("The model can be changed when the answer is over");
-  applyToChat(live, { type: "choice", choice });
-  await aiChatModel.setDetails(corePool, chatId, chatDetails(live.chat));
-  await writeLastChoice(userId, live.chat.providerId, choice);
+  const providerId = wanted ?? live.chat.providerId;
+  if (!isProviderId(providerId)) throw new NotFoundError("Unknown agent");
+  if (providerId !== live.chat.providerId) applyToChat(live, { type: "next", next: { providerId, choice } });
+  else {
+    if (live.chat.next) applyToChat(live, { type: "next", next: null });
+    applyToChat(live, { type: "choice", choice });
+  }
+  live.isAgentNamed = false;
+  const isForNewChats = isUnasked(live);
+  await storeDetails(live);
+  // Of two quick picks the later one counts here too.
+  await writeInOrder(live, async () => {
+    await writeLastChoice(userId, providerId, choice);
+    if (isForNewChats) await writeLastProvider(userId, providerId);
+  });
 }
 
 async function chooseForNewChats(userId: number, providerId: string, choice: AiModelChoice): Promise<void> {
   if (!isProviderId(providerId)) throw new NotFoundError("Unknown agent");
   await writeLastChoice(userId, providerId, choice);
+  await writeLastProvider(userId, providerId);
 }
 
 const setFavorites = (userId: number, favorites: AiModelRef[]): Promise<void> => writeFavorites(userId, favorites);
 
-async function sendPrompt(caller: AiCaller, chatId: string, message: AiUserMessage, pictureIds: readonly string[]): Promise<void> {
-  await startTurn(await getLiveChat(chatId, caller.user.id), message, caller.sessionToken, pictureIds);
+async function sendPrompt(caller: AiCaller, chatId: string, message: AiUserMessage, pictureIds: readonly string[], wishes: Wishes): Promise<void> {
+  const used = await startTurn(await getLiveChat(chatId, caller.user.id), message, caller.sessionToken, pictureIds, wishes);
+  // The message is on its way: a preference that cannot be written does not fail it.
+  if (used) await writeLastProvider(caller.user.id, used).catch(() => { console.error("The AI agent used last could not be stored"); });
 }
 
 /** Stops this answer. One that has ended by itself meanwhile is as good as stopped. */

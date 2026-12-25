@@ -42,8 +42,12 @@ export function usePictures() {
     /** Those that a message took. */
     removeSent: (tab: string, ids: AiPromptDTO["pictures"]) => removeWhere(tab, picture => ids?.includes(picture.saved ?? "") === true),
     forget: (tab: string) => removeWhere(tab, () => true),
-    /** A chat that was not made yet has its id now. */
-    move: (from: string, to: string) => setByTab(({ [from]: moved, ...rest }) => (moved ? { ...rest, [to]: moved } : rest)),
+    /** A chat that was not made yet has its id now. With `only`, the others stay where they are. */
+    move: (from: string, to: string, only?: readonly AddedPicture[]) => setByTab(({ [from]: moved, ...rest }) => {
+      if (!moved) return rest;
+      const goes = ({ id }: AddedPicture) => !only || only.some(picture => picture.id === id);
+      return { ...rest, [to]: moved.filter(goes), [from]: moved.filter(picture => !goes(picture)) };
+    }),
     /** Adds to the chat those that are not there yet and answers the ids of all, in order. */
     save: async (chatId: string, pictures: readonly AddedPicture[]): Promise<string[]> => {
       const ids: string[] = [];

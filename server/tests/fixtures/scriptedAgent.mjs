@@ -5,6 +5,7 @@
  *   say: text            think: text          wait: milliseconds
  *   plan: a, b           edit: path | text    (adds the text to the file)
  *   run: command         ask: command         (asks first; both only pretend)
+ *   change: path | text  (as `edit`; in the asking mode it asks first, and leaves out the call's kind)
  *   shell: path | text   remove: path         (as `edit` and as a deletion, by a command that names no note)
  *   crash                hang                 (until it is stopped)
  *   ignore               (goes on after a stop)
@@ -57,7 +58,7 @@ const configOptions = sessionId => {
   const select = (id, name, category, currentValue, values, names) =>
     ({ id, name, category, type: "select", currentValue, options: values.map(value => ({ value, name: names[value] })) });
   return [
-    select("mode", "Mode", "mode", mode, ["default", "auto"], { default: "Ask", auto: "Auto" }),
+    select("mode", "Mode", "mode", mode, behaviour().modes ?? ["default", "auto"], { default: "Ask", auto: "Auto", "read-only": "Read-only", agent: "Auto review" }),
     select("model", "Model", "model", model, behaviour().models ?? ["large", "small", "locked"], MODEL_NAMES),
     select("effort", "Effort", "thought_level", effort, EFFORTS[model], EFFORT_NAMES),
     ...(model === "large" ? [{ id: "fast", name: "Fast mode", type: "boolean", currentValue: fast }] : []),
@@ -67,6 +68,9 @@ const COMMANDS = [
   { name: "compact", description: "Make the conversation shorter" },
   { name: "review", description: "Look over a note", input: { hint: "the note to look over" } },
 ];
+
+/** Ends the turn as Codex does after a refusal: as cancelled, though nobody stopped it. */
+class Quit extends Error {}
 
 const LONG_ANSWER = `## What I found
 
@@ -93,6 +97,26 @@ async function follow(line, { sessionId, cwd, signal, client }) {
   const [, order, rest = ""] = /^(\w+)(?::\s*(.*))?$/.exec(line) ?? [];
   const id = randomUUID();
   switch (order) {
+    case "change": {
+      const [name, text] = rest.split("|").map(part => part.trim());
+      const file = path.join(cwd, name);
+      const { isVague } = behaviour();
+      await call(id, { title: `Edit ${file}`, ...(!isVague && { kind: "edit" }), status: "pending", locations: [{ path: file }] }, true);
+      const before = fs.readFileSync(file, "utf8");
+      if (["default", "read-only"].includes(stateOf(sessionId).mode)) {
+        const { outcome } = await client.request("session/request_permission", {
+          sessionId, toolCall: { toolCallId: id, ...(isVague && { content: [{ type: "diff", path: file, oldText: before, newText: `${before}${text}\n` }] }) },
+          options: [{ optionId: "once", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Deny", kind: "reject_once" }],
+        });
+        log({ what: "answered", outcome });
+        if (outcome.outcome !== "selected" || outcome.optionId === "no") {
+          if (behaviour().quitsWhenRefused) throw new Quit();
+          return call(id, { status: "failed" });
+        }
+      }
+      fs.appendFileSync(file, `${text}\n`);
+      return call(id, { status: "completed" });
+    }
     case "say": return update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${rest} ` } });
     case "think": return update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: rest } });
     case "wait": return wait(Number(rest), undefined, { signal });
@@ -136,6 +160,7 @@ async function follow(line, { sessionId, cwd, signal, client }) {
       log({ what: "answered", outcome });
       if (outcome.outcome === "cancelled") return;
       const isAllowed = outcome.optionId !== "no";
+      if (!isAllowed && behaviour().quitsWhenRefused) throw new Quit();
       await call(id, { status: isAllowed ? "completed" : "failed", rawOutput: isAllowed ? `ran ${rest}` : "The user said no" });
       return update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: isAllowed ? "It ran. " : "Then not. " } });
     }
@@ -149,10 +174,10 @@ async function follow(line, { sessionId, cwd, signal, client }) {
   }
 }
 
-const ORDER = /^(?:(?:say|think|wait|plan|edit|shell|remove|run|ask|late):|(?:crash|hang|ignore)$)/;
+const ORDER = /^(?:(?:say|think|wait|plan|edit|change|shell|remove|run|ask|late):|(?:crash|hang|ignore)$)/;
 
 /** What the user wrote, without what the app puts around it. */
-const userText = prompt => prompt.flatMap(({ type, text }) => (type === "text" && !text.startsWith("<") ? [text] : [])).at(-1) ?? "";
+const userText = prompt => prompt.flatMap(({ type, text }) => (type === "text" && !text.startsWith("<") && !text.startsWith("For this message, do not create") ? [text] : [])).at(-1) ?? "";
 
 const refuse = () => {
   if (behaviour().signedOut) throw acp.RequestError.authRequired();
@@ -206,9 +231,9 @@ acp.agent({ name: "scripted" })
   .onRequest("session/prompt", async ({ params, client }) => {
     refuse();
     const { sessionId, prompt } = params;
-    const { model, effort, fast } = stateOf(sessionId);
+    const { mode, model, effort, fast } = stateOf(sessionId);
     const pictures = prompt.filter(({ type }) => type === "image").map(({ mimeType, data }) => ({ mimeType, bytes: Buffer.from(data, "base64").length }));
-    log({ what: "prompt", sessionId, texts: prompt.flatMap(({ type, text }) => (type === "text" ? [text] : [])), model, effort, fast, pictures });
+    log({ what: "prompt", sessionId, texts: prompt.flatMap(({ type, text }) => (type === "text" ? [text] : [])), mode, model, effort, fast, pictures });
     const stop = new AbortController();
     stops.set(sessionId, stop);
     const turn = { sessionId, cwd: readJson("sessions.json", {})[sessionId].cwd, signal: stop.signal, client };
@@ -229,7 +254,7 @@ acp.agent({ name: "scripted" })
       await client.notify("session/update", { sessionId, update: { sessionUpdate: "usage_update", used: 24_000, size: 200_000 } });
       return { stopReason: stop.signal.aborted ? "cancelled" : "end_turn" };
     } catch (error) {
-      if (stop.signal.aborted) return { stopReason: "cancelled" };
+      if (stop.signal.aborted || error instanceof Quit) return { stopReason: "cancelled" };
       throw error;
     } finally {
       stops.delete(sessionId);

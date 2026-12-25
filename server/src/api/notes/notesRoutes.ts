@@ -65,7 +65,7 @@ router.post("/note", smallJsonBody, guardInstructionNote, notesController.create
 router.put("/note", noteBody, guardInstructionNote, notesController.putNote);
 router.get("/versions", notesController.getVersions);
 router.get("/versions/:id", notesController.getVersion);
-router.post("/note/duplicate", smallJsonBody, notesController.duplicateNote);
+router.post("/note/duplicate", smallJsonBody, guardInstructionNote, notesController.duplicateNote);
 router.post("/folder", smallJsonBody, notesController.createFolder);
 router.get("/asset", notesController.getAsset);
 router.post("/asset", imageBody, notesController.createAsset);

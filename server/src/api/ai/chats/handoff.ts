@@ -15,6 +15,17 @@ const CUT = "... [truncated]";
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=(?!\u2060)[^\s/]+(?:\s|$))/gu;
 export const quoteSlashCommands = (text: string): string => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
+/** A model that is only the agent's own choice says less than the agent's name. */
+const GENERIC_MODELS = new Set(["default", "auto", "unknown"]);
+const meant = (model: string | undefined): string | null => (model?.trim() && !GENERIC_MODELS.has(model.trim().toLowerCase()) ? model.trim() : null);
+
+/** The line where another agent takes over: "A → B", B with its agent's name unless it has it already. */
+export function formatSwitchLabel(from: { name: string; model?: string }, to: { name: string; model?: string }): string {
+  const model = meant(to.model);
+  const target = !model ? to.name : model.toLowerCase().includes(to.name.toLowerCase()) ? model : `${model} (${to.name})`;
+  return `${meant(from.model) ?? from.name} → ${target}`;
+}
+
 export const utf8ByteLength = (text: string): number => Buffer.byteLength(text, "utf8");
 
 /** A tool call in one line, without its diffs and output. */
@@ -25,9 +36,11 @@ function summarizeTool({ title, places, diffs, state }: AiToolCall): string {
 }
 
 /** What went with a message beside its words, a line each. */
-function sentAlong({ activeNote, pinned, pictures }: AiUserMessage): string[] {
+function sentAlong({ activeNote, pinned, pictures, prompt, readOnly }: AiUserMessage): string[] {
   const lines = activeNote?.lines;
   return [
+    ...(prompt && !prompt.reviewed ? [`(used the prompt “${prompt.name}”, the note ${prompt.path})`] : []),
+    ...(readOnly ? ["(read-only)"] : []),
     ...(pinned ? [`(pinned notes: ${pinned.join(", ")})`] : []),
     ...(activeNote ? [`(open note: ${activeNote.path}${lines ? `, marked lines ${lines.from}-${lines.to}` : ""})`] : []),
     ...(pictures ? [`(${pictures.length} ${pictures.length === 1 ? "picture" : "pictures"}, not given again)`] : []),

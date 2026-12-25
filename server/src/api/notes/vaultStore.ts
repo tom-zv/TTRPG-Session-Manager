@@ -131,7 +131,7 @@ const UNLISTABLE_FOLDER = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
  * followed. A root that cannot be listed is a 503; a child folder that cannot be listed fails the
  * walk unless `skipUnlistableFolders` is set, in which case it is left out and reported.
  */
-async function scanVault(root: string, limit: number, skipUnlistableFolders: boolean): Promise<VaultScan> {
+async function scanVault(root: string, limit: number, skipUnlistableFolders: boolean, from = root): Promise<VaultScan> {
   let unlistedFolders = 0;
   const folders: string[] = [];
 
@@ -180,7 +180,7 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
     return [{ path: rel, kind: isNote ? "note" : isPdfPath(rel) ? "pdf" : "image" }];
   };
 
-  const files = await walk(root);
+  const files = await walk(from);
   const ofKind = (kind: VaultFile["kind"]) => files.filter((file) => file.kind === kind).map((file) => file.path);
   const allNotes = ofKind("note");
   const notes = allNotes.slice(0, limit).sort(compareCaseInsensitive);
@@ -669,6 +669,25 @@ export async function readNoteText(root: string, notePath: string): Promise<stri
 export async function openVaultForReading(limit = MAX_TREE_NOTES) {
   const root = await vaultRoot();
   return { root, vaultId: vaultIdentity(root), ...await scanVault(root, limit, true) };
+}
+
+/**
+ * The notes below one folder of the vault, in path order; none when there is no such folder. A link to a
+ * folder is not followed, as in the tree.
+ */
+export async function listNotesIn(root: string, folder: string): Promise<string[]> {
+  const from = path.join(root, ...folder.split("/"));
+  if (await fs.realpath(from).catch(() => null) !== from) return [];
+  return (await scanVault(root, MAX_TREE_NOTES, true, from)).notes;
+}
+
+/** Whether a path that passed `validateNotePath` is a note of the vault under `root`. */
+export async function hasNote(root: string, notePath: string): Promise<boolean> {
+  try {
+    return (await fs.stat(await resolveVisible(root, notePath, NOTE_NOT_FOUND))).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Plain text around `index` in `line`, about EXCERPT_LENGTH characters, whitespace collapsed. */
