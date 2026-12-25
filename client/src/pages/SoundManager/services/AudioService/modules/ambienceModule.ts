@@ -105,6 +105,13 @@ export class AmbienceModule {
     emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
   }
 
+  /** Files were deleted from the library: fade them out, whichever scene runs. */
+  stopDeletedFiles(fileIds: readonly number[]): void {
+    const { runningCollectionId } = this;
+    if (runningCollectionId === null) return;
+    for (const id of fileIds) this.deactivateAmbienceFile(runningCollectionId, id);
+  }
+
   setFileVolume(collectionId: number, fileId: number, volume: number): void {
     if (volume < 0 || volume > 1 || collectionId !== this.runningCollectionId) return;
     const sound = this.sounds.get(fileId);

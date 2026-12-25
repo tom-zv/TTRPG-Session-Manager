@@ -6,6 +6,7 @@ import {
   isAudioFile,
   isAudioMacro,
   type AudioCollection,
+  type AudioFile,
   type AudioItem,
 } from "../../types/AudioItem.js";
 import { padIcon } from "../../utils/soundIcon.js";
@@ -36,6 +37,8 @@ type SoundPadProps = {
   onActivate: (event: React.MouseEvent<HTMLButtonElement>, item: AudioItem) => void;
   onEdit: (item: AudioItem) => void;
   removeItems: (items: AudioItem[]) => void;
+  /** Ctrl/Cmd-click on Remove: asks to delete the files from the library and disk. */
+  onDeleteFiles: (files: AudioFile[]) => void;
   /** When the collection was last fetched: a refetch ends the volume draft (see `useVolumeDraft`). */
   syncedAt: number;
 };
@@ -54,6 +57,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
   onActivate,
   onEdit,
   removeItems,
+  onDeleteFiles,
   syncedAt,
 }) => {
   const { updateAudioItemVolume } = useAudioItemControls();
@@ -106,6 +110,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
           collectionId={collection.id}
           selectedItems={selectedItems}
           removeItems={removeItems}
+          onDeleteFiles={onDeleteFiles}
           onEditClick={() => onEdit(item)}
           isSmall
         />

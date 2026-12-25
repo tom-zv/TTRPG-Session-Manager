@@ -1,3 +1,4 @@
+import { ambienceModule } from "../../../services/AudioService/playback.js";
 import { patchLibraryFile } from "../../files/useSoundLibrary.js";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { AudioCollection, AudioItem } from "../../../types/AudioItem.js";
@@ -163,6 +164,10 @@ export const useRemoveFromCollection = (type: CollectionType) => {
     }) => {
       const { collectionId, items } = vars;
       return await api.removeFilesFromCollection(collectionId, items);
+    },
+    onSuccess: (_data, { collectionId, items }) => {
+      // A layer loops until stopped, and its switch goes away with the membership.
+      if (type === "ambience") items.forEach(({ id }) => ambienceModule.deactivateAmbienceFile(collectionId, id));
     },
     onMutate: async ({ collectionId, items }) => {
       await queryClient.cancelQueries({

@@ -8,6 +8,7 @@ import {
 } from "../../api/collections/useCollectionQueries.js";
 import "./CollectionItemsDisplay.css";
 import { useCollectionMutations } from "./hooks/useCollectionActions.js";
+import { useDeleteFilesDialog } from "./hooks/useDeleteFilesDialog.js";
 import AudioItemEditDialog from "../../components/AudioItemEditDialog/AudioItemEditDialog.js";
 
 /* CollectionItemsDisplay Component
@@ -75,6 +76,8 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
     onRemoveSuccess: clearSelection,
   });
 
+  const { askToDelete, deleteDialogs } = useDeleteFilesDialog(clearSelection);
+
   // Check for virtual collections
   const isVirtualCollection = collection.id < 0;
 
@@ -98,6 +101,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       // Event handlers
       addItems: addItemsMutation, 
       removeItems: removeItemsMutation, 
+      onDeleteFiles: askToDelete,
       onItemSelect: isSelectable ? handleItemSelection : undefined,
       updateItemPosition: updateItemPositionsMutation, 
       // Create collection functionality
@@ -118,6 +122,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       showActions,
       addItemsMutation,
       removeItemsMutation,
+      askToDelete,
       updateItemPositionsMutation,
       handleItemSelection,
       isSelectable,
@@ -175,6 +180,8 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
           parentCollectionType={collection.audioType}
         />
       )}
+
+      {deleteDialogs}
     </div>
   );
 };

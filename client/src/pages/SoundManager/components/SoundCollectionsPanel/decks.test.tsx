@@ -6,10 +6,11 @@ import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsCon
 import { audioCollection, audioFile, controlSources, liveHowls, resolveAndLoad } from "src/test/audio.js";
 import { resetFakeHowls } from "src/test/fakes/howler.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { AudioProvider } from "../../services/AudioService/index.js";
+import { ambienceModule } from "../../services/AudioService/playback.js";
 import { resolveAudioSource } from "../../services/AudioService/utils/pathResolvers.js";
 import SoundCollectionsPanel from "./SoundCollectionsPanel.js";
 
@@ -32,6 +33,7 @@ const scenes = [
 beforeEach(async () => {
   localStorage.clear();
   installLayoutApis();
+  ambienceModule.reset();
   resetFakeHowls();
   controlSources(vi.mocked(resolveAudioSource));
   server.use(
@@ -126,4 +128,78 @@ it("saves a sound's icon as none, and as following the name again", async () => 
   await choose("No icon");
   await choose("Automatic");
   expect(sent).toEqual([{ icon: "none" }, { icon: null }]);
+});
+
+it("deletes a sound from the library on Ctrl-click of Remove, only after the question", async () => {
+  const user = userEvent.setup();
+  const deleted: unknown[] = [];
+  const removed = vi.fn();
+  server.use(
+    http.delete("/api/audio/files", async ({ request }) => {
+      deleted.push(await request.json());
+      return deleted.length === 1 ? apiError(500, "Disk is busy") : json({ success: true });
+    }),
+    http.delete("/api/audio/collections/*", () => { removed(); return json({}); }),
+  );
+  const ctrlRemove = async () => {
+    await user.click(await deck("Soundboard").findByRole("button", { name: "Actions for Latch clicks" }));
+    await user.keyboard("{Control>}");
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await user.keyboard("{/Control}");
+    return within(await screen.findByRole("dialog", { name: "Delete files" }));
+  };
+
+  await user.click((await ctrlRemove()).getByRole("button", { name: "Cancel" }));
+  expect(deleted).toEqual([]);
+
+  await user.click((await ctrlRemove()).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Disk is busy");
+  await user.click(screen.getByRole("button", { name: "OK" }));
+
+  await user.click((await ctrlRemove()).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(deleted).toEqual([{ fileIds: [12] }, { fileIds: [12] }]));
+  expect(removed).not.toHaveBeenCalled();
+});
+
+it("deletes a playing layer from the library on Ctrl-click of Remove, and its sound stops", async () => {
+  const user = userEvent.setup();
+  const deleted: unknown[] = [];
+  const forest = named("Forest", audioCollection(3, "ambience", [layer(22, "Brook", false)]));
+  server.use(http.delete("/api/audio/files", async ({ request }) => {
+    deleted.push(await request.json());
+    server.use(
+      http.get("/api/audio/collections/ambience", () => json([forest, scenes[1]])),
+      http.get("/api/audio/collections/ambience/3", () => json(forest)),
+    );
+    return json({ success: true });
+  }));
+  const ambience = deck("Ambience");
+  await user.click(ambience.getByRole("button", { name: "Play Forest" }));
+  await act(resolveAndLoad);
+  expect(liveHowls()).toHaveLength(1);
+
+  await user.click(ambience.getByRole("button", { name: "Actions for Birds" }));
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+  await user.keyboard("{/Control}");
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(ambience.queryByRole("switch", { name: "Birds" })).toBeNull());
+  expect(deleted).toEqual([{ fileIds: [21] }]);
+  // It fades out for a second before it is released.
+  await waitFor(() => expect(liveHowls()).toEqual([]), { timeout: 3000 });
+});
+
+it("stops a playing layer removed from its scene", async () => {
+  const user = userEvent.setup();
+  server.use(http.delete("/api/audio/collections/ambience/3/files/21", () => json({})));
+  const ambience = deck("Ambience");
+  await user.click(ambience.getByRole("button", { name: "Play Forest" }));
+  await act(resolveAndLoad);
+  expect(liveHowls()).toHaveLength(1);
+
+  await user.click(ambience.getByRole("button", { name: "Actions for Birds" }));
+  await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+  // It fades out for a second before it is released.
+  await waitFor(() => expect(liveHowls()).toEqual([]), { timeout: 3000 });
 });

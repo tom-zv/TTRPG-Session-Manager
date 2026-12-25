@@ -14,6 +14,7 @@ import type { AudioCollection, AudioItem } from "../../types/AudioItem.js";
 import AudioItemEditDialog from "../AudioItemEditDialog/AudioItemEditDialog.js";
 import CreateCollectionDialog from "../CreateCollectionDialog/CreateCollectionDialog.js";
 import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
+import { useDeleteFilesDialog } from "../CollectionItemsDisplay/hooks/useDeleteFilesDialog.js";
 import { useItemDragDrop } from "../CollectionItemsDisplay/hooks/useItemDragDrop.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds, type AddSounds } from "../SoundPicker/useAddSounds.js";
@@ -142,6 +143,7 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
   const { getAudioItemPlayState } = useAudioItemState();
   const { selectedItems, isSelected, selectWithModifiers, clearSelection } = useItemSelection(items);
   const [editing, setEditing] = useState<AudioItem | null>(null);
+  const { askToDelete, deleteDialogs } = useDeleteFilesDialog(clearSelection);
 
   const mutations = useCollectionMutations(collection.id, "sfx", { onRemoveSuccess: clearSelection });
   const latestMutations = useRef(mutations);
@@ -233,6 +235,7 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
                   onActivate={handleActivate}
                   onEdit={setEditing}
                   removeItems={removeItems}
+                  onDeleteFiles={askToDelete}
                   syncedAt={dataUpdatedAt}
                 />
               ))}
@@ -250,6 +253,8 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
           parentCollectionType="sfx"
         />
       )}
+
+      {deleteDialogs}
     </div>
   );
 };

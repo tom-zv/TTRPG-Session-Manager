@@ -65,8 +65,9 @@ export function removeLibraryFiles(client: QueryClient, ids: readonly number[]) 
   updateList<AudioFileUI>(client, soundLibraryKeys.files(), list => list.filter(file => !gone.has(file.id)));
 }
 
-/** Drops a folder, every folder below it and their files, as found in the cached folder list. */
-export function removeLibrarySubtree(client: QueryClient, folderId: number) {
+/** Drops a folder, every folder below it and their files, as found in the cached lists. Returns the
+ * ids of those files. */
+export function removeLibrarySubtree(client: QueryClient, folderId: number): number[] {
   const folders = client.getQueryData<Folder[]>(soundLibraryKeys.folders()) ?? [];
   const gone = new Set([folderId]);
   for (let grew = true; grew;) {
@@ -78,6 +79,9 @@ export function removeLibrarySubtree(client: QueryClient, folderId: number) {
       }
     }
   }
+  const files = client.getQueryData<AudioFileUI[]>(soundLibraryKeys.files()) ?? [];
+  const goneFileIds = files.filter(file => gone.has(file.folderId)).map(file => file.id);
   updateList<Folder>(client, soundLibraryKeys.folders(), list => list.filter(folder => !gone.has(folder.id)));
   updateList<AudioFileUI>(client, soundLibraryKeys.files(), list => list.filter(file => !gone.has(file.folderId)));
+  return goneFileIds;
 }

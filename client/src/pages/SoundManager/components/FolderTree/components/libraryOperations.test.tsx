@@ -10,6 +10,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { useCollectionQuery } from "../../../api/collections/useCollectionQueries.js";
 import { soundLibraryKeys } from "../../../api/files/useSoundLibrary.js";
+import { ambienceModule } from "../../../services/AudioService/playback.js";
 import type { AudioFileUI, Folder } from "../types.js";
 import { FolderTreeProvider } from "../context/FolderTreeContext.js";
 import FolderTree from "./FolderTree.js";
@@ -194,6 +195,7 @@ describe("renaming a folder", () => {
 describe("deleting", () => {
   test("a folder asks with its usage first; cancel changes nothing and confirm removes it with its files", async () => {
     const deletes: string[] = [];
+    const stopLayers = vi.spyOn(ambienceModule, "stopDeletedFiles");
     server.use(
       http.get("/api/audio/folders/10/usage", () => json({ folders: 2, files: 2, unscannedFiles: 1, memberships: 3 })),
       http.delete("/api/audio/folders/10", ({ request }) => {
@@ -215,6 +217,8 @@ describe("deleting", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(tree().queryByText("Cave")).toBeNull());
     expect(deletes).toEqual(["?contents=true"]);
+    expect(stopLayers.mock.calls).toEqual([[[101, 102]]]);
+    stopLayers.mockRestore();
     expect(queryClient.getQueryData<AudioFileUI[]>(soundLibraryKeys.files())).toEqual([]);
     expect(queryClient.getQueryData<Folder[]>(soundLibraryKeys.folders())!.map(f => f.id)).toEqual([1, 2, 11]);
     await waitFor(() => expect(playlistReads).toBe(2));

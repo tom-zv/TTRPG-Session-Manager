@@ -22,6 +22,8 @@ type AmbienceLayerProps = {
   onSelect: (event: React.MouseEvent, file: AudioFile) => boolean;
   onEdit: (file: AudioFile) => void;
   removeItems: (items: AudioItem[]) => void;
+  /** Ctrl/Cmd-click on Remove: asks to delete the files from the library and disk. */
+  onDeleteFiles: (files: AudioFile[]) => void;
   /** When the scene was last fetched: a refetch ends the volume draft (see `useVolumeDraft`). */
   syncedAt: number;
 };
@@ -41,6 +43,7 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
   onSelect,
   onEdit,
   removeItems,
+  onDeleteFiles,
   syncedAt,
 }) => {
   const stateId = useId();
@@ -93,6 +96,7 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
         collectionId={collection.id}
         selectedItems={selectedItems}
         removeItems={removeItems}
+        onDeleteFiles={onDeleteFiles}
         onEditClick={() => onEdit(file)}
         isSmall
       />

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import type { UpdateFolderRequestDTO } from "shared/DTO/audio/folders.js";
+import { ambienceModule } from "../../services/AudioService/playback.js";
 import { refreshCollectionQueries } from "../collections/refreshCollections.js";
 import { collectionKeys } from "../collections/useCollectionQueries.js";
 import { deleteFolder, updateFolder } from "../folderApi.js";
@@ -74,6 +75,8 @@ export const useDeleteFiles = () => {
     mutationFn: (vars: { fileIds: number[] }) => deleteAudioFiles(vars),
     onSuccess: (result, { fileIds }) => {
       removeLibraryFiles(queryClient, fileIds);
+      // A layer loops until stopped, and its switch goes away with the file.
+      ambienceModule.stopDeletedFiles(fileIds);
       refreshCollections(queryClient);
       reportCleanup(queryClient, result);
     },
@@ -85,7 +88,7 @@ export const useDeleteFolder = () => {
   return useMutation({
     mutationFn: (vars: { id: number; contents?: boolean }) => deleteFolder(vars.id, vars.contents),
     onSuccess: (result, { id }) => {
-      removeLibrarySubtree(queryClient, id);
+      ambienceModule.stopDeletedFiles(removeLibrarySubtree(queryClient, id));
       refreshCollections(queryClient);
       reportCleanup(queryClient, result);
     },

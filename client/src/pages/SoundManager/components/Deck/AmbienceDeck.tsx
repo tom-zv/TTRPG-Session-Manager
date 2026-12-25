@@ -15,6 +15,7 @@ import { isAudioFile, type AudioCollection, type AudioItem } from "../../types/A
 import AudioItemEditDialog from "../AudioItemEditDialog/AudioItemEditDialog.js";
 import CreateCollectionDialog from "../CreateCollectionDialog/CreateCollectionDialog.js";
 import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
+import { useDeleteFilesDialog } from "../CollectionItemsDisplay/hooks/useDeleteFilesDialog.js";
 import { useItemDragDrop } from "../CollectionItemsDisplay/hooks/useItemDragDrop.js";
 import { Equalizer } from "../Equalizer/Equalizer.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
@@ -154,6 +155,7 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
   const { getAudioItemPlayState } = useAudioItemState();
   const [editing, setEditing] = useState<AudioItem | null>(null);
   const { selectedItems, isSelected, selectWithModifiers, clearSelection } = useItemSelection(files);
+  const { askToDelete, deleteDialogs } = useDeleteFilesDialog(clearSelection);
 
   const mutations = useCollectionMutations(collection.id, "ambience", { onRemoveSuccess: clearSelection });
   const latestMutations = useRef(mutations);
@@ -264,6 +266,7 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
                     onSelect={handleSelect}
                     onEdit={setEditing}
                     removeItems={removeItems}
+                    onDeleteFiles={askToDelete}
                     syncedAt={dataUpdatedAt}
                   />
                 ))}
@@ -283,6 +286,8 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
           parentCollectionType="ambience"
         />
       )}
+
+      {deleteDialogs}
     </div>
   );
 };

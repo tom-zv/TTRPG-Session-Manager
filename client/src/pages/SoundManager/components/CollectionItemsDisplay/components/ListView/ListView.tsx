@@ -1,6 +1,6 @@
 import type { AudioDrag } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useRef, useState } from "react";
-import { AudioItemActions, AudioCollection, AudioItem } from "../../types.js";
+import type { AudioItemActions, AudioCollection, AudioFile, AudioItem } from "../../types.js";
 
 import { DragDropProps } from "src/types/dragDropProps.js";
 import { useItemDragDrop } from "../../hooks/useItemDragDrop.js";
@@ -21,6 +21,8 @@ interface ListViewProps extends AudioItemActions, DragDropProps<AudioDrag> {
   onItemSelect?: (e: React.MouseEvent, itemId: number) => void;
   onEditItem?: (itemId: number) => void;
   onPlayItem?: (item: AudioItem) => void;
+  /** Ctrl/Cmd-click on Remove: asks to delete the files from the library and disk. */
+  onDeleteFiles?: (files: AudioFile[]) => void;
 }
 
 const COLUMN_CLASS: Partial<Record<string, string>> = {
@@ -53,6 +55,7 @@ const ListView: React.FC<ListViewProps> = ({
   onPlayItem,
   addItems,
   removeItems,
+  onDeleteFiles,
   updateItemPosition,
   isDragSource = false,
   isReorderable = true,
@@ -178,6 +181,7 @@ const ListView: React.FC<ListViewProps> = ({
                         selectedItemIds,
                         items,
                         removeItems,
+                        onDeleteFiles,
                         onEditItem,
                         handlePlayItem,
                         playState === "playing",

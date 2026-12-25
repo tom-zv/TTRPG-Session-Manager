@@ -1,4 +1,5 @@
 import {
+  type AudioFile,
   AudioItem,
   AudioCollection,
   isAudioCollection,
@@ -77,6 +78,7 @@ export function renderCell(
   selectedItemIds: number[],
   items: AudioItem[],
   removeItems: ((items: AudioItem[]) => void) | undefined,
+  onDeleteFiles: ((files: AudioFile[]) => void) | undefined,
   onEditItem: ((itemId: number) => void) | undefined,
   handlePlayItem: (item: AudioItem) => void,
   playing: boolean,
@@ -205,6 +207,7 @@ export function renderCell(
             item={item}
             selectedItems={items.filter((i) => selectedItemIds.includes(i.id))}
             removeItems={removeItems}
+            onDeleteFiles={onDeleteFiles}
             onEditClick={onEditItem}
             isSmall
           />
