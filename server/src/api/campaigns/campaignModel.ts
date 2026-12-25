@@ -150,8 +150,8 @@ export async function getMembers(campaignId: number): Promise<CampaignMemberDB[]
 }
 
 /** Adding an existing member changes nothing. */
-export async function addMember(campaignId: number, userId: number): Promise<void> {
-  await corePool.execute<ResultSetHeader>(
+export async function addMember(campaignId: number, userId: number, db: SqlExecutor = corePool): Promise<void> {
+  await db.execute<ResultSetHeader>(
     `INSERT INTO core.campaign_members (campaign_id, user_id) VALUES (?, ?)
      ON DUPLICATE KEY UPDATE added_at = added_at`,
     [campaignId, userId],
@@ -272,6 +272,14 @@ export async function findCampaigns(db: PoolConnection, ids: number[]): Promise<
 /** Share-locks the campaign row, if it exists, until commit. */
 export async function lockCampaign(db: SqlExecutor, campaignId: number): Promise<void> {
   await db.execute("SELECT id FROM core.campaigns WHERE id = ? FOR SHARE", [campaignId]);
+}
+
+/** Whether the campaign is active, share-locked until commit, which orders the caller against an archive. */
+export async function lockActiveCampaign(db: SqlExecutor, campaignId: number): Promise<boolean> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT archived_at FROM core.campaigns WHERE id = ? FOR SHARE", [campaignId],
+  );
+  return rows[0]?.archived_at === null;
 }
 
 /** The listed campaigns that exist, share-locked in id order until commit. */

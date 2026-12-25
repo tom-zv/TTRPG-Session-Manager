@@ -35,6 +35,10 @@ async function createUser(isGM: boolean) {
 export const createGm = () => createUser(true);
 export const createPlayer = () => createUser(false);
 
+/** The code of a GM's open invitation to the campaign. */
+export const createInvitation = async (gm: { id: number }, campaignId: number): Promise<string> =>
+  (await campaignService.createInvitation(campaignId, gm.id)).code;
+
 /** A campaign created through the real service, with these players admitted. */
 export async function createCampaign(gm: { id: number }, options: { name?: string; members?: { id: number }[] } = {}) {
   const campaign = await campaignService.createCampaign(options.name ?? `campaign-${randomUUID().slice(0, 8)}`, null, null, gm.id);

@@ -5,7 +5,7 @@ import type { RowDataPacket } from "mysql2";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createApp } from "../../../src/app.js";
 import { corePool } from "../../../src/db.js";
-import { createGm, createPlayer, factoryPassword } from "../../support/factories.js";
+import { createCampaign, createGm, createInvitation, createPlayer, factoryPassword } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { startSocketServer } from "../../support/socket.js";
 
@@ -52,13 +52,17 @@ describe("guessing passwords", () => {
     expect([fromNew.status, respelled.status, fromKnown.status]).toEqual([429, 429, 200]);
   });
 
-  test("an address makes ten accounts, and a refused name is not one of them", async () => {
-    const register = (username: string) => agent.post("/api/auth/register")
-      .send({ username, password: "test-password", email: "player@example.test" });
-    await register("player-0").expect(201);
-    await register("player-0").expect(400);
-    for (let index = 1; index < 10; index += 1) await register(`player-${index}`).expect(201);
-    const refused = await register("player-10").expect(429);
+  test("an address makes ten accounts, and a refused name or invitation is not one of them", async () => {
+    const { user: gm } = await createGm();
+    const campaign = await createCampaign(gm);
+    const register = async (username: string, invitation?: string) => agent.post("/api/auth/register")
+      .send({ username, password: "test-password", email: "player@example.test", invitation: invitation ?? await createInvitation(gm, campaign.id) });
+    expect((await register("player-0")).status).toBe(201);
+    expect((await register("player-0")).status).toBe(400);
+    expect((await register("player-1", "no-such-code")).status).toBe(403);
+    for (let index = 1; index < 10; index += 1) expect((await register(`player-${index}`)).status).toBe(201);
+    const refused = await register("player-10");
+    expect(refused.status).toBe(429);
     expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
   });
 });

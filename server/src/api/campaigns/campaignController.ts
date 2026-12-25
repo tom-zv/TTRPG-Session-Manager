@@ -4,14 +4,15 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
-import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto } from "./campaignTransformer.js";
+import { campaignMemberToDto, campaignPartyMemberToDto, campaignToDto, invitationToDto } from "./campaignTransformer.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "../requestParams.js";
 import campaignService from "./campaignService.js";
 import encounterService from "../encounters/encounterService.js";
 import combatStatsService from "../encounters/stats/combatStatsService.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
-import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse, MemberPasswordResetResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignInvitationsResponse, CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CreatedInvitationResponse, CurrentEncounterResponse, EncounterHistoryResponse, MemberPasswordResetResponse } from "shared/DTO/campaigns/types.js";
+import { serverConfig } from "src/config/server-config.js";
 import { CampaignUpdateDB } from "./types.js";
 
 function readName(value: unknown): string {
@@ -212,6 +213,30 @@ async function resetMemberPassword(req: Request, res: Response, next: NextFuncti
   } catch (error) { next(error); }
 }
 
+async function listInvitations(req: Request, res: Response, next: NextFunction) {
+  try {
+    const invitations = await campaignService.listInvitations(parseId(req.params.id, "campaign ID"));
+    const body: CampaignInvitationsResponse = { invitations: invitations.map(invitationToDto) };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
+async function createInvitation(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = (req as AuthRequest).userSession!.userDb;
+    const { invitation, code } = await campaignService.createInvitation(parseId(req.params.id, "campaign ID"), user.id);
+    const body: CreatedInvitationResponse = { invitation: invitationToDto(invitation), code, appUrl: serverConfig.appPublicUrl };
+    res.status(201).json(body);
+  } catch (error) { next(error); }
+}
+
+async function revokeInvitation(req: Request, res: Response, next: NextFunction) {
+  try {
+    await campaignService.revokeInvitation(parseId(req.params.id, "campaign ID"), parseId(req.params.invitationId, "invitation ID"));
+    res.status(204).end();
+  } catch (error) { next(error); }
+}
+
 async function listParty(req: Request, res: Response, next: NextFunction) {
   try {
     const party = await campaignService.listParty(parseId(req.params.id, "campaign ID"));
@@ -255,6 +280,9 @@ export default {
   addMember,
   removeMember,
   resetMemberPassword,
+  listInvitations,
+  createInvitation,
+  revokeInvitation,
   listParty,
   addPartyMember,
   removePartyMember,

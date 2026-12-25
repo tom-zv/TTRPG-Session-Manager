@@ -73,6 +73,7 @@ beforeEach(() => {
     // Bram and Aria are Ashes' party; Cora is only in Brine's.
     http.get("/api/campaigns/:id/party", ({ params }) =>
       json({ party: Number(params.id) === ashes.id ? [member(aria), member(bram)] : [member(cora)] })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations: [] })),
     http.get("/api/campaigns/:id/members", ({ params }) => {
       const campaignId = Number(params.id);
       if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import authService from "./authService.js";
+import { ACCOUNT_LIMITS } from "shared/DTO/users/types.js";
 import { ValidationError } from "../HttpErrors.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { userSessionToDTO, userToDto } from "src/api/users/userTransformer.js";
@@ -54,15 +55,17 @@ export const registerUser = async (
   next: NextFunction
 ) => {
   try {
-    const { username, password, email } = req.body ?? {};
+    const { username, password, email, invitation } = req.body ?? {};
 
     if (typeof username !== "string" || !username ||
         typeof password !== "string" || !password ||
         typeof email !== "string" || !email) {
       throw new ValidationError("Missing required fields");
     }
+    if (username.length > ACCOUNT_LIMITS.username) throw new ValidationError(`User name is limited to ${ACCOUNT_LIMITS.username} characters`);
+    if (email.length > ACCOUNT_LIMITS.email) throw new ValidationError(`Email is limited to ${ACCOUNT_LIMITS.email} characters`);
 
-    const createdUser = await authService.registerUser({ username, password, email, isGM: false }, req.ip ?? "unknown");
+    const createdUser = await authService.registerInvitedPlayer({ username, password, email }, invitation, req.ip ?? "unknown");
 
     const userDTO = userToDto(createdUser);
 

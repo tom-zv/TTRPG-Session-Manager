@@ -54,3 +54,22 @@ CREATE TABLE
     CONSTRAINT fk_entity_campaigns_entity FOREIGN KEY (entity_id) REFERENCES core.entities (id) ON DELETE CASCADE,
     CONSTRAINT fk_entity_campaigns_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE
   );
+
+-- A GM's invitation to make one player account in a campaign. The code itself is only in the link the
+-- GM was shown once. Revoking deletes the row; a used one stays used even when its account is gone.
+CREATE TABLE
+  IF NOT EXISTS core.invitations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'sha256 of the code, in hex',
+    campaign_id INT NOT NULL,
+    created_by INT NULL COMMENT 'The GM who made it; informational',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    used_at TIMESTAMP NULL DEFAULT NULL,
+    used_by INT NULL COMMENT 'The account it made',
+    UNIQUE KEY uq_invitations_code_hash (code_hash),
+    KEY idx_invitations_campaign (campaign_id),
+    CONSTRAINT fk_invitations_campaign FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE,
+    CONSTRAINT fk_invitations_created_by FOREIGN KEY (created_by) REFERENCES core.users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_invitations_used_by FOREIGN KEY (used_by) REFERENCES core.users (id) ON DELETE SET NULL
+  );

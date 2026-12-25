@@ -55,6 +55,7 @@ beforeEach(() => {
   server.use(
     http.get("/api/campaigns", () => json({ campaigns: [testCampaign({ id: ASHES, name: "Ashes" }), testCampaign({ id: BRINE, name: "Brine" })] })),
     http.get("/api/campaigns/:id/party", () => json({ party: [] })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations: [] })),
     http.get("/api/campaigns/:id/members", () => json({ members: [] })),
     http.get("/api/campaigns/:id/stats", () => json({ partyStats: [], encounterTimeline: [] })),
     http.get("/api/campaigns/:id/current-encounter", ({ params }) =>

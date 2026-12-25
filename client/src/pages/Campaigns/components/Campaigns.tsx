@@ -29,6 +29,7 @@ import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
+import { Invitations } from "./Invitations.js";
 import { LevelPartyDialog } from "./LevelPartyDialog.js";
 import { ResetPasswordDialog } from "./ResetPasswordDialog.js";
 import styles from "./Campaigns.module.css";
@@ -55,7 +56,7 @@ export const Campaigns: React.FC = () => {
   const userId = useAuth().currentUser?.id ?? 0;
   // Players register, join and create characters while this page is hidden, or while the GM waits here for them.
   useReadWhileShown(isActive, [CAMPAIGN_KEYS.list(userId), CAMPAIGN_KEYS.parties(userId)]);
-  useReadWhileShown(isActive, [USER_KEYS.list(), CAMPAIGN_KEYS.rosters(userId)], WAITING_READ_MS);
+  useReadWhileShown(isActive, [USER_KEYS.list(), CAMPAIGN_KEYS.rosters(userId), CAMPAIGN_KEYS.invitationLists(userId)], WAITING_READ_MS);
   const active = campaigns?.filter((campaign) => !campaign.archived) ?? [];
   const archived = campaigns?.filter((campaign) => campaign.archived) ?? [];
   const [creating, setCreating] = useState(false);
@@ -353,6 +354,7 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
       {(add.error || remove.error) && (
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
       )}
+      {!readOnly && <Invitations campaign={campaign} />}
       {resetting && (
         <ResetPasswordDialog campaignId={campaign.id} member={resetting} returnFocusRef={resetRef} onClose={() => setResetting(null)} />
       )}

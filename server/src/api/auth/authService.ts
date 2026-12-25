@@ -2,57 +2,64 @@ import authModel from "./authModel.js";
 import userModel from "../users/userModel.js";
 import * as argon2 from "argon2";
 import crypto from 'crypto';
-import { corePool, withTransaction } from "src/db.js";
+import { corePool, isDuplicateEntryError, withTransaction, type SqlExecutor } from "src/db.js";
 import { announceAiLock, disconnectUserSockets } from "src/socket/index.js";
 import { HttpError, NotFoundError, UnauthorizedError, ValidationError } from "../HttpErrors.js";
 import { UserSessionDB } from "./types.js";
 import { beginLogin, beginRegistration, rememberAddress } from "./loginGuard.js";
+import { redeemInvitation, requireInvitation } from "./invitations.js";
 import { sessionEnd } from "./sessions.js";
 import aiLockModel from "../ai/lock/aiLockModel.js";
 import usersModel from "../users/userModel.js";
 import { UserDB } from "../users/types.js";
 
 
-export async function registerUser(UserData: {
-    username: string,
-    password: string,
-    email: string,
-    isGM: boolean,
-}, address?: string) : Promise<UserDB>{
-    const takeBack = address === undefined ? undefined : beginRegistration(address);
-    try {
-        return await createUser(UserData);
-    } catch (error) {
-        takeBack?.();
-        throw error;
-    }
+interface NewAccount {
+  username: string;
+  password: string;
+  email: string;
 }
 
-async function createUser(UserData: {
-    username: string,
-    password: string,
-    email: string,
-    isGM: boolean,
-}) : Promise<UserDB>{
-    
-    const user = await usersModel.getUserByUsername(UserData.username);
+/** An account made by a script or a test, a GM's too. It asks for no invitation, so no HTTP request may lead here. */
+export async function registerUser({ isGM, ...account }: NewAccount & { isGM: boolean }): Promise<UserDB> {
+  await refuseTakenName(account.username);
+  return insertUser(corePool, account, await argon2.hash(account.password), isGM);
+}
 
-    if (user) throw new ValidationError(`User name ${UserData.username} already exists`);
+/** Makes a player with a GM's invitation, as a member of its campaign. `address` is counted by the login guard. */
+export async function registerInvitedPlayer(account: NewAccount, code: unknown, address: string): Promise<UserDB> {
+  // Before the name, about which a stranger learns nothing, and before the slow hash.
+  const invitation = await requireInvitation(code);
+  const takeBack = beginRegistration(address);
+  try {
+    await refuseTakenName(account.username);
+    const passwordHash = await argon2.hash(account.password);
+    return await withTransaction(corePool, db =>
+      redeemInvitation(db, invitation, () => insertUser(db, account, passwordHash, false)));
+  } catch (error) {
+    takeBack();
+    throw error;
+  }
+}
 
-    const password_hash = await argon2.hash(UserData.password);
+const nameTaken = (username: string) => new ValidationError(`User name ${username} already exists`);
 
-    const insertId = await usersModel.insertUserRecord(UserData.username, password_hash, UserData.email, UserData.isGM);
+async function refuseTakenName(username: string): Promise<void> {
+  if (await usersModel.getUserByUsername(username)) throw nameTaken(username);
+}
 
-    if (!insertId) {
-        throw new Error("Failed to register user");
-    }
-
-    const createdUser = await usersModel.getUserById(insertId);
-    if (!createdUser) {
-        throw new Error("Failed to retrieve created user");
-    }
-    
-    return createdUser;
+async function insertUser(db: SqlExecutor, { username, email }: NewAccount, passwordHash: string, isGM: boolean): Promise<UserDB> {
+  let id: number;
+  try {
+    id = await usersModel.insertUserRecord(username, passwordHash, email, isGM, db);
+  } catch (error) {
+    // Somebody took the name since it was looked up.
+    if (isDuplicateEntryError(error)) throw nameTaken(username);
+    throw error;
+  }
+  const user = await usersModel.getUserById(id, db);
+  if (!user) throw new Error("Failed to retrieve created user");
+  return user;
 }
 
 /** Signs in from `address`, which the login guard counts. Without one (scripts, fixtures) nothing is counted. */
@@ -160,6 +167,7 @@ export async function resetPlayerPassword(userId: number): Promise<string> {
 
 export default {
   registerUser,
+  registerInvitedPlayer,
   login,
   logout,
   changePassword,

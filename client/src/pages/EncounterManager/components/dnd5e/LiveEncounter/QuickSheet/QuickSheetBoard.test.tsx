@@ -109,6 +109,7 @@ beforeEach(() => {
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ambush })),
     http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })),
     http.get("/api/campaigns/:id/party", () => json({ party: [] })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations: [] })),
     http.get("/api/campaigns/:id/members", () => json({ members: [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: TEMPLATES })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),

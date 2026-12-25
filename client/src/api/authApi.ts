@@ -26,12 +26,19 @@ export async function logout(token: string) {
   return true;
 }
 
+/** The invitation cannot be used any more, whatever else was entered. */
+export class InvitationRefusedError extends Error {}
+
+/** Makes a player account with the code of a GM's invitation. */
 export async function registerUser(userData: UserRegistrationDTO): Promise<User>{
   return requestJson<User>(`${AUTH_API_URL}/register`, 'Registration failed', {
     method: 'POST',
     headers: JSON_TYPE,
     credentials: 'same-origin',
     body: JSON.stringify(userData),
+  }, async (response, fallback) => {
+    const { message } = await readFailure(response, fallback);
+    return response.status === 403 ? new InvitationRefusedError(message) : new Error(message);
   });
 }
 

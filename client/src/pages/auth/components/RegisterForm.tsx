@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
-import { registerUser } from 'src/api/authApi.js';
+import { ACCOUNT_LIMITS } from 'shared/DTO/users/types.js';
+import { InvitationRefusedError, registerUser } from 'src/api/authApi.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { Button } from 'src/components/Button/Button.js';
 import styles from './Auth.module.css';
 
 interface RegisterFormProps {
+  /** The code of the GM's invitation. */
+  invitation: string;
+  /** The invitation cannot be used any more; the server's message. */
+  onRefused: (message: string) => void;
   /** The account exists, but signing in to it failed. */
   onNotSignedIn: () => void;
 }
 
-const RegisterForm: React.FC<RegisterFormProps> = ({ onNotSignedIn }) => {
+const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onNotSignedIn }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -35,8 +40,12 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ onNotSignedIn }) => {
 
     setIsLoading(true);
     try {
-      await registerUser({ username, password, email });
+      await registerUser({ invitation, username, password, email });
     } catch (err) {
+      if (err instanceof InvitationRefusedError) {
+        onRefused(err.message);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Registration failed');
       setIsLoading(false);
       return;
@@ -58,6 +67,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ onNotSignedIn }) => {
             id="username"
             type="text"
             autoComplete="username"
+            maxLength={ACCOUNT_LIMITS.username}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             disabled={isLoading}
@@ -70,6 +80,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ onNotSignedIn }) => {
             id="email"
             type="email"
             autoComplete="email"
+            maxLength={ACCOUNT_LIMITS.email}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={isLoading}

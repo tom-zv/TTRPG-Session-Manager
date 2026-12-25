@@ -7,16 +7,19 @@ import {
   archiveCampaign,
   addCampaignPartyMember,
   createCampaign,
+  createInvitation,
   getCurrentEncounter,
   getEncounterHistory,
   joinCampaign,
   listCampaignMembers,
   listCampaignParty,
   listCampaigns,
+  listInvitations,
   listJoinableCampaigns,
   removeCampaignMember,
   removeCampaignPartyMember,
   restoreCampaign,
+  revokeInvitation,
   updateCampaign,
 } from "../campaignsApi.js";
 import { refreshAllEntityTemplates } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
@@ -230,6 +233,38 @@ export function useAddCampaignMember(campaignId: number) {
 export function useRemoveCampaignMember(campaignId: number) {
   const invalidate = useInvalidateCampaigns();
   return useMutation({ mutationFn: (userId: number) => removeCampaignMember(campaignId, userId), onSuccess: invalidate });
+}
+
+/** The campaign's open invitations (GM). Others use them up, so each mount reads again. */
+export function useInvitations(campaignId: number) {
+  const userId = useAuth().currentUser?.id;
+  return useQuery({
+    queryKey: CAMPAIGN_KEYS.invitations(userId ?? 0, campaignId),
+    queryFn: ({ signal }) => listInvitations(campaignId, signal),
+    enabled: userId !== undefined,
+    refetchOnMount: "always",
+  });
+}
+
+function useReadInvitationsAgain(campaignId: number) {
+  const queryClient = useQueryClient();
+  const userId = useAuth().currentUser?.id ?? 0;
+  // After a failure too: its answer may be lost, or the invitation was used meanwhile.
+  return () => readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.invitations(userId, campaignId), exact: true });
+}
+
+/** `data` holds the code: `reset` forgets it. */
+export function useCreateInvitation(campaignId: number) {
+  return useMutation({
+    mutationFn: () => createInvitation(campaignId), onSettled: useReadInvitationsAgain(campaignId), gcTime: 0,
+  });
+}
+
+export function useRevokeInvitation(campaignId: number) {
+  return useMutation({
+    mutationFn: (invitationId: number) => revokeInvitation(campaignId, invitationId),
+    onSettled: useReadInvitationsAgain(campaignId),
+  });
 }
 
 function useRefreshCampaignParty(campaignId: number) {

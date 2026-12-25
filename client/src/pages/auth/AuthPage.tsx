@@ -1,22 +1,55 @@
-import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
 import LoginForm from './components/LoginForm.js';
 import RegisterForm from './components/RegisterForm.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
+import { Button } from 'src/components/Button/Button.js';
+import { forgetInvitation, invitationIn, storedInvitation, storeInvitation } from 'src/services/invitationLink.js';
 import styles from './components/Auth.module.css';
 
-type AuthMode = 'login' | 'register';
+/**
+ * The invitation of the link this page was opened with. The code is taken out of the address at once
+ * and kept for this tab until it is used or refused, or somebody is signed in.
+ */
+function useInvitation(isAuthenticated: boolean) {
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const [stored, setStored] = useState(storedInvitation);
+  const opened = invitationIn(hash);
 
-const MODES: { mode: AuthMode; label: string }[] = [
-  { mode: 'login', label: 'Log in' },
-  { mode: 'register', label: 'Register' },
-];
+  useEffect(() => {
+    if (isAuthenticated) {
+      forgetInvitation();
+    } else if (opened) {
+      storeInvitation(opened);
+      setStored(opened);
+      // The router's own history.replaceState: it must forget the code as the address does.
+      void navigate({ hash: '' }, { replace: true });
+    }
+  }, [isAuthenticated, opened, navigate]);
+
+  return {
+    invitation: opened ?? stored,
+    forget: () => { forgetInvitation(); setStored(null); },
+  };
+}
 
 const AuthPage: React.FC = () => {
-  const [mode, setMode] = useState<AuthMode>('login');
-  const [registered, setRegistered] = useState(false);
   const { isAuthenticated, isLoading } = useAuth();
+  const { invitation, forget } = useInvitation(isAuthenticated);
+  const [hasAccount, setHasAccount] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  // Another link opened in this tab starts at its form again.
+  const [shownFor, setShownFor] = useState(invitation);
+  if (invitation !== null && invitation !== shownFor) {
+    setShownFor(invitation);
+    setHasAccount(false);
+    setRegistered(false);
+    setRefusal(null);
+  }
 
   // If user is already authenticated, redirect to home
   if (isAuthenticated && !isLoading) {
@@ -32,33 +65,30 @@ const AuthPage: React.FC = () => {
           <p className={styles.tagline}>Music, encounters and rules for your table.</p>
         </header>
 
-        <div className={styles.modeSwitch} role="tablist" aria-label="Account">
-          {MODES.map(({ mode: option, label }) => (
-            <button
-              key={option}
-              type="button"
-              role="tab"
-              id={`auth-tab-${option}`}
-              aria-selected={mode === option}
-              aria-controls="auth-panel"
-              className={styles.modeTab}
-              onClick={() => { setMode(option); setRegistered(false); }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {invitation !== null && !hasAccount ? (
+          <section aria-label="Register">
+            <p className={styles.intro}>Your GM invited you. Make your account to join the campaign.</p>
+            <RegisterForm
+              invitation={invitation}
+              onRefused={message => { forget(); setRefusal(message); }}
+              onNotSignedIn={() => { forget(); setRegistered(true); }}
+            />
+          </section>
+        ) : (
+          <section aria-label="Log in">
+            {registered && <p className={styles.notice} role="status">Account created. Log in to continue.</p>}
+            {refusal && <p className={styles.error} role="alert">{refusal} If you already made your account with it, log in.</p>}
+            <LoginForm />
+          </section>
+        )}
 
-        <div id="auth-panel" role="tabpanel" aria-labelledby={`auth-tab-${mode}`}>
-          {mode === 'login' ? (
-            <>
-              {registered && <p className={styles.notice} role="status">Account created. Log in to continue.</p>}
-              <LoginForm />
-            </>
-          ) : (
-            <RegisterForm onNotSignedIn={() => { setMode('login'); setRegistered(true); }} />
-          )}
-        </div>
+        {invitation !== null ? (
+          <Button variant="ghost" size="lg" onClick={() => setHasAccount(!hasAccount)}>
+            {hasAccount ? 'Register with my invitation' : 'I already have an account'}
+          </Button>
+        ) : !registered && !refusal && (
+          <p className={styles.intro}>No account yet? Ask your GM for an invitation.</p>
+        )}
       </div>
     </main>
   );

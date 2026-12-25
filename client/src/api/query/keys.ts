@@ -16,6 +16,9 @@ export const CAMPAIGN_KEYS = {
   /** Every campaign's roster this account read. */
   rosters: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'members'] as const,
   members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.rosters(userId), campaignId] as const,
+  /** Every campaign's open invitations this GM read. */
+  invitationLists: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'invitations'] as const,
+  invitations: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.invitationLists(userId), campaignId] as const,
   /** Every campaign's party this account read. */
   parties: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'party'] as const,
   /** The party's player characters (GM). Template, controller and roster changes invalidate it. */

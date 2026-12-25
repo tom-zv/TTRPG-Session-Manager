@@ -25,6 +25,9 @@ router.get("/user-session", userAuth(), (req,res) => {
 
 router.post("/login", trimBodyStrings, authController.login);
 router.post("/logout", authController.logout);
+
+// POST /auth/register - Make a player account (body: UserRegistrationDTO) with a GM's invitation; 201 UserDTO.
+// Every invitation that cannot be used is the same 403, whether or not the name is taken.
 router.post("/register", trimBodyStrings, authController.registerUser);
 
 // PUT /auth/password - The signed-in user changes their own password (body: ChangePasswordDTO); 204.

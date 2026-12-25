@@ -13,6 +13,8 @@ export const testDatabaseEnv = {
   // Strictly for ephemeral local test containers; never used in other environments.
   DB_PASSWORD: 'ttrpg-test-only',
   NODE_ENV: 'test',
+  // Links a test or a browser session hands out never lead to the developer's own address.
+  APP_PUBLIC_URL: '',
   ...noVaultToolsEnv,
 };
 

@@ -87,6 +87,26 @@ export interface CampaignMembersResponse {
   members: CampaignMemberDTO[];
 }
 
+/** A link that makes one player account in the campaign: unused and not expired. The code is never in it. */
+export interface CampaignInvitationDTO {
+  id: number;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** `GET /api/campaigns/:id/invitations` (GM), newest first. */
+export interface CampaignInvitationsResponse {
+  invitations: CampaignInvitationDTO[];
+}
+
+/** `POST /api/campaigns/:id/invitations` (GM). The code is in this answer only. */
+export interface CreatedInvitationResponse {
+  invitation: CampaignInvitationDTO;
+  code: string;
+  /** The address players open the app at (`APP_PUBLIC_URL`), or null: then the GM's own address counts. */
+  appUrl: string | null;
+}
+
 /** An account that runs a party character, and whether it is on this campaign's roster. */
 export interface CampaignPartyControllerDTO {
   userId: number;

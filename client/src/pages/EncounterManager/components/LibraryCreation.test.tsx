@@ -51,6 +51,7 @@ beforeEach(() => {
   server.use(
     http.get("/api/campaigns", () => json({ campaigns: [{ id: 11, name: "Ashes", description: "", driveUrl: null, archived: false }] })),
     http.get("/api/campaigns/:id/party", () => json({ party: [{ entityId: 101, name: "Aria", controllers: [] }] })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations: [] })),
     http.get("/api/campaigns/:id/members", () => json({ members: [] })),
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: null })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: posts.length ? [north] : [] })),

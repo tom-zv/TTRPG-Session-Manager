@@ -1,8 +1,8 @@
 import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { Route, Routes } from "react-router-dom";
-import { expect, test } from "vitest";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { beforeEach, expect, test } from "vitest";
 import { AuthProvider, useAuth } from "src/app/contexts/AuthContext.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -12,19 +12,61 @@ import AuthPage from "./AuthPage.js";
 const newbie = testUser({ id: 5, username: "newbie", isGm: false });
 const Home = () => <p>Home of {useAuth().currentUser?.username}</p>;
 
+const LINK = "/login#invitation=the-code";
+const Address = () => { const { pathname, hash } = useLocation(); return <p>Address {pathname + hash}</p>; };
+
+const open = (route: string) => renderWithProviders(<AuthProvider><Address /><Routes>
+  <Route path="/login" element={<AuthPage />} />
+  <Route path="/" element={<Home />} />
+</Routes></AuthProvider>, { route });
+const address = () => screen.getByText(/^Address/).textContent;
+
+beforeEach(() => sessionStorage.clear());
+
 async function register() {
   const user = userEvent.setup();
-  renderWithProviders(<AuthProvider><Routes>
-    <Route path="/login" element={<AuthPage />} />
-    <Route path="/" element={<Home />} />
-  </Routes></AuthProvider>, { route: "/login" });
-  await user.click(await screen.findByRole("tab", { name: "Register" }));
-  await user.type(screen.getByLabelText("Username"), "newbie");
+  open(LINK);
+  await user.type(await screen.findByLabelText("Username"), "newbie");
   await user.type(screen.getByLabelText("Email"), "newbie@example.test");
   await user.type(screen.getByLabelText("Password"), "secret");
   await user.type(screen.getByLabelText("Confirm Password"), "secret");
   await user.click(screen.getByRole("button", { name: "Register" }));
 }
+
+test("without a link there is no Register form and no way to one", async () => {
+  open("/login");
+  expect(await screen.findByRole("button", { name: "Log in" })).toBeInTheDocument();
+  expect(screen.getByText(/Ask your GM for an invitation/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Email")).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+});
+
+test("the code leaves the address, a reload keeps the form, and an account holder can log in instead", async () => {
+  const user = userEvent.setup();
+  const page = open(LINK);
+  await waitFor(() => expect(address()).toBe("Address /login"));
+  expect(screen.getByLabelText("Email")).toBeInTheDocument();
+
+  page.unmount();
+  open("/login");
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "I already have an account" }));
+  expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Email")).toBeNull();
+});
+
+test("signed in already, the link only opens the app and nothing of it stays", async () => {
+  localStorage.setItem("sessionToken", "kept");
+  server.use(http.get("/api/auth/user-session", () => json({ user: newbie })));
+  const page = open(LINK);
+  await screen.findByText("Home of newbie");
+  expect(address()).toBe("Address /");
+
+  page.unmount();
+  localStorage.clear();
+  open("/login");
+  expect(await screen.findByText(/Ask your GM for an invitation/)).toBeInTheDocument();
+});
 
 test("registering signs the player in and opens Home, with no role choice offered or sent", async () => {
   const bodies: unknown[] = [];
@@ -44,7 +86,7 @@ test("registering signs the player in and opens Home, with no role choice offere
   await screen.findByText("Home of newbie");
   expect(localStorage.getItem("sessionToken")).toBe("new");
   expect(bodies).toEqual([
-    { username: "newbie", email: "newbie@example.test", password: "secret" },
+    { invitation: "the-code", username: "newbie", email: "newbie@example.test", password: "secret" },
     { username: "newbie", password: "secret" },
   ]);
 });
@@ -57,7 +99,8 @@ test("an account that was made but could not be signed in to says so and asks to
   await register();
 
   expect(await screen.findByRole("status")).toHaveTextContent("Account created. Log in to continue.");
-  expect(screen.getByRole("tab", { name: "Log in" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Email")).toBeNull();
 });
 
 test("a refused registration stays on the form and signs nobody in", async () => {
@@ -72,4 +115,14 @@ test("a refused registration stays on the form and signs nobody in", async () =>
   await waitFor(() => expect(screen.getByLabelText("Username")).toBeEnabled());
   expect(screen.getByLabelText("Username")).toHaveValue("newbie");
   expect(logins).toBe(0);
+});
+
+test("a refused invitation goes, with the server's reason, and leaves the way to log in", async () => {
+  server.use(http.post("/api/auth/register", () => apiError(403, "This invitation is no longer valid. Ask your GM for a new one.")));
+  await register();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This invitation is no longer valid. Ask your GM for a new one.");
+  expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Email")).toBeNull();
+  expect(sessionStorage).toHaveLength(0);
 });

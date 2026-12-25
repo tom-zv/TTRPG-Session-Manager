@@ -5,10 +5,12 @@ import { releaseCurrentEncounter } from "src/services/encounters/encounterSystem
 import { notifyPcSheetCampaignChanged, notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import campaignModel from "./campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "./currentEncounterModel.js";
+import invitationModel from "./invitationModel.js";
+import { newInvitationCode } from "../auth/invitations.js";
 import authService from "../auth/authService.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
-import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
+import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB, InvitationDB } from "./types.js";
 import { ConflictError, NotFoundError, ValidationError } from "../HttpErrors.js";
 
 const CAMPAIGN_NOT_FOUND = "Campaign not found";
@@ -159,6 +161,23 @@ async function resetMemberPassword(campaignId: number, userId: number): Promise<
   return authService.resetPlayerPassword(userId);
 }
 
+async function listInvitations(campaignId: number): Promise<InvitationDB[]> {
+  await requireCampaign(campaignId);
+  return invitationModel.getOpen(campaignId);
+}
+
+/** A new invitation and its code, returned only here: the table keeps a hash of it. */
+async function createInvitation(campaignId: number, createdBy: number): Promise<{ invitation: InvitationDB; code: string }> {
+  await requireActiveCampaign(campaignId);
+  const { code, hash } = newInvitationCode();
+  return { invitation: await invitationModel.insert(campaignId, hash, createdBy), code };
+}
+
+async function revokeInvitation(campaignId: number, id: number): Promise<void> {
+  await requireActiveCampaign(campaignId);
+  if (!(await invitationModel.removeOpen(campaignId, id))) throw new NotFoundError("This invitation is no longer open");
+}
+
 async function listParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
   await requireCampaign(campaignId);
   return campaignModel.getParty(campaignId);
@@ -199,6 +218,9 @@ export default {
   addMember,
   removeMember,
   resetMemberPassword,
+  listInvitations,
+  createInvitation,
+  revokeInvitation,
   listParty,
   addPartyMember,
   removePartyMember,

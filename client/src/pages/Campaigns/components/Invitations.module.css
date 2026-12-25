@@ -1,0 +1,51 @@
+.invitations {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.link p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.link .warning {
+  color: var(--warning);
+}
+
+.linkRow {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.linkRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.open {
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+
+.open li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}

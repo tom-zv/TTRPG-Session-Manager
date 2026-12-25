@@ -18,6 +18,13 @@ export type CampaignMemberDB = {
   added_at: string | Date;
 };
 
+export type InvitationDB = {
+  id: number;
+  campaign_id: number;
+  created_at: string | Date;
+  expires_at: string | Date;
+};
+
 export type CampaignUpdateDB = {
   name?: string;
   description?: string;

@@ -23,6 +23,17 @@ export function resolvePublicDir(env: NodeJS.ProcessEnv = process.env): string {
 
 const publicDir = resolvePublicDir();
 
+/** `APP_PUBLIC_URL`: where players open the app, as `https://host[:port]`, or null when it is not set. */
+export function resolveAppPublicUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = env.APP_PUBLIC_URL?.trim();
+  if (!value) return null;
+  const url = URL.canParse(value) ? new URL(value) : null;
+  if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
+    throw new Error(`APP_PUBLIC_URL must start with https:// or http://, got "${value}"`);
+  }
+  return url.origin;
+}
+
 
 // Database configuration
 export interface DatabaseConfig {
@@ -38,6 +49,8 @@ export interface ServerConfig {
   port: number;
   host: string;
   clientOrigin: string;
+  /** Where players open the app, for the links a GM gives them; null when not set. */
+  appPublicUrl: string | null;
   rootDir: string;
   /** Library root: every library path helper, multer and static `/audio` read it from here. */
   publicDir: string;
@@ -71,6 +84,7 @@ const getServerConfig = (): ServerConfig => {
     port: process.env.PORT ? parseInt(process.env.PORT) : 3000,
     host: process.env.HOST || '0.0.0.0',
     clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:3000',
+    appPublicUrl: resolveAppPublicUrl(),
     rootDir,
     publicDir,
     audioDir: path.join(publicDir, 'audio'),

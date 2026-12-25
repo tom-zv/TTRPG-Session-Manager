@@ -2,11 +2,14 @@ import type {
   CampaignAutomationDTO,
   UpdateCampaignAutomationDTO,
   CampaignDTO,
+  CampaignInvitationDTO,
+  CampaignInvitationsResponse,
   CampaignMemberDTO,
   CampaignMembersResponse,
   CampaignPartyMemberDTO,
   CampaignPartyResponse,
   CreateCampaignDTO,
+  CreatedInvitationResponse,
   CurrentEncounterDTO,
   CurrentEncounterResponse,
   EncounterHistoryResponse,
@@ -120,6 +123,20 @@ export async function removeCampaignMember(id: number, userId: number): Promise<
 /** Resets a player's password (GM) and signs them out everywhere; answers the temporary password. */
 export async function resetMemberPassword(id: number, userId: number): Promise<string> {
   return (await request<MemberPasswordResetResponse>(`/${id}/members/${userId}/password-reset`, { method: "POST" }, "Failed to reset the password")).temporaryPassword;
+}
+
+/** The campaign's open invitations (GM), newest first. */
+export async function listInvitations(id: number, signal?: AbortSignal): Promise<CampaignInvitationDTO[]> {
+  return (await request<CampaignInvitationsResponse>(`/${id}/invitations`, { signal }, "Failed to load invitations")).invitations;
+}
+
+/** Makes an invitation (GM). Its code is in this answer only. */
+export function createInvitation(id: number): Promise<CreatedInvitationResponse> {
+  return request<CreatedInvitationResponse>(`/${id}/invitations`, { method: "POST" }, "Failed to make an invitation");
+}
+
+export async function revokeInvitation(id: number, invitationId: number): Promise<void> {
+  await request<void>(`/${id}/invitations/${invitationId}`, { method: "DELETE" }, "Failed to revoke the invitation");
 }
 
 /** The campaign's party (GM): its player characters, each with the accounts that run it. */

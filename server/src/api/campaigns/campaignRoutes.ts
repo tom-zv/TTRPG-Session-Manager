@@ -61,6 +61,15 @@ router.delete("/:id/members/:userId", requireGm, campaignController.removeMember
 // their sessions; { temporaryPassword }, in this answer only. A GM account is 403.
 router.post("/:id/members/:userId/password-reset", requireGm, campaignController.resetMemberPassword);
 
+// GET /campaigns/:id/invitations - The open invitations, without their codes; { invitations }
+router.get("/:id/invitations", requireGm, campaignController.listInvitations);
+
+// POST /campaigns/:id/invitations - Make one; 201 CreatedInvitationResponse, the only answer with the code
+router.post("/:id/invitations", requireGm, campaignController.createInvitation);
+
+// DELETE /campaigns/:id/invitations/:invitationId - Revoke an open one; 204
+router.delete("/:id/invitations/:invitationId", requireGm, campaignController.revokeInvitation);
+
 // GET /campaigns/:id/party - The party's player characters with their controllers; { party }
 router.get("/:id/party", requireGm, campaignController.listParty);
 

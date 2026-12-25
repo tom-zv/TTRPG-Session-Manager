@@ -78,6 +78,7 @@ beforeEach(() => {
       return json({ encounters: encountersByCampaign[campaignId] ?? [] });
     }),
     http.get("/api/users", () => json({ users: [] })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations: [] })),
     http.get("/api/campaigns/:id/members", ({ params, request }) => {
       const user = requestUser(request);
       if (!user) return notSignedIn();
@@ -288,6 +289,17 @@ describe("campaign selection", () => {
       accounts.push({ id: 8, username: "orin", isGm: false });
       await waited();
       await waitFor(() => expect(picker().getByRole("option", { name: "orin" })).toBeInTheDocument());
+    });
+
+    test("an invitation somebody used leaves the GM's list while Campaigns is open", async () => {
+      let invitations = [{ id: 1, createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-08T10:00:00.000Z" }];
+      server.use(http.get(`/api/campaigns/${ashes.id}/invitations`, () => json({ invitations })));
+      renderShell("/campaigns", gm);
+      await screen.findByRole("button", { name: /^Revoke the invitation/ });
+
+      invitations = [];
+      await waited();
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Revoke the invitation/ })).toBeNull());
     });
   });
 

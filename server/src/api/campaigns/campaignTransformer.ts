@@ -1,12 +1,13 @@
 import type {
   CampaignDTO,
+  CampaignInvitationDTO,
   CampaignMemberDTO,
   CampaignPartyControllerDTO,
   CampaignPartyMemberDTO,
   CurrentEncounterDTO,
   PastEncounterDTO,
 } from "shared/DTO/campaigns/types.js";
-import type { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB } from "src/api/campaigns/types.js";
+import type { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, InvitationDB } from "src/api/campaigns/types.js";
 import { isPlainObject } from "shared/domain/encounters/settings.js";
 import type { EncounterDB } from "src/api/encounters/types.js";
 
@@ -29,6 +30,10 @@ export function campaignMemberToDto(member: CampaignMemberDB): CampaignMemberDTO
     username: member.username,
     addedAt: toIso(member.added_at),
   };
+}
+
+export function invitationToDto(invitation: InvitationDB): CampaignInvitationDTO {
+  return { id: invitation.id, createdAt: toIso(invitation.created_at), expiresAt: toIso(invitation.expires_at) };
 }
 
 function readControllers(value: unknown): CampaignPartyControllerDTO[] {

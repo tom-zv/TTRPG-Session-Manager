@@ -10,10 +10,10 @@ import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 type DbRow<T> = T & RowDataPacket;
 export type UserRow = DbRow<UserDB>;
 
-export async function getUserById(id: number): Promise<UserDB | null> {
-  const query = "SELECT * FROM users WHERE id = ?";
+export async function getUserById(id: number, db: SqlExecutor = corePool): Promise<UserDB | null> {
+  const query = "SELECT * FROM core.users WHERE id = ?";
 
-  const [rows] = await corePool.execute<UserRow[]>(query, [id]);
+  const [rows] = await db.execute<UserRow[]>(query, [id]);
 
   return rows[0] ?? null;
 }
@@ -37,12 +37,13 @@ export async function insertUserRecord(
   username: string,
   password_hash: string,
   email: string,
-  isGM: boolean
+  isGM: boolean,
+  db: SqlExecutor = corePool,
 ) {
   const query =
-    "INSERT INTO users (username, password_hash, email, is_gm) VALUES (?, ?, ?, ?)";
+    "INSERT INTO core.users (username, password_hash, email, is_gm) VALUES (?, ?, ?, ?)";
 
-  const [rows] = await corePool.execute<ResultSetHeader>(query, [
+  const [rows] = await db.execute<ResultSetHeader>(query, [
     username,
     password_hash,
     email,

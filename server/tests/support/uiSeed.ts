@@ -9,6 +9,7 @@ import type { Test } from 'supertest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { PlayerCharacterInput } from 'shared/domain/encounters/dnd5e/playerCharacter.js';
+import type { CreatedInvitationResponse } from 'shared/DTO/campaigns/types.js';
 import type { UserSessionDTO } from 'shared/DTO/auth/types.js';
 import { testDatabaseEnv, uiSessionPort } from './env.js';
 
@@ -50,18 +51,18 @@ async function signIn(username: string) {
   return { id: user.id, token: session.token };
 }
 
-// Accounts: the player registers like anyone else; the GM flag has no HTTP path.
+// The GM flag has no HTTP path.
 await registerUser({ ...UI_SEED.gm, password: UI_SEED.password, isGM: true });
-await http.post('/api/auth/register').send({ ...UI_SEED.player, password: UI_SEED.password }).expect(201);
 const gm = await signIn(UI_SEED.gm.username);
-const player = await signIn(UI_SEED.player.username);
 const asGm = (request: Test) => asToken(request, gm.token);
 
-// Campaign with the player admitted.
+// Campaign with the player, who registers by invitation like anyone else.
 const { campaign } = created<{ campaign: { id: number } }>(
   await asGm(http.post('/api/campaigns')).send({ name: UI_SEED.campaign }).expect(201),
 );
-await asGm(http.put(`/api/campaigns/${campaign.id}/members/${player.id}`)).expect(200);
+const { code } = created<CreatedInvitationResponse>(await asGm(http.post(`/api/campaigns/${campaign.id}/invitations`)).expect(201));
+await http.post('/api/auth/register').send({ ...UI_SEED.player, password: UI_SEED.password, invitation: code }).expect(201);
+const player = await signIn(UI_SEED.player.username);
 
 // The player's character, which joins the campaign party.
 const pcInput: PlayerCharacterInput = {

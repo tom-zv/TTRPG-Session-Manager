@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { CampaignDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignDTO, CampaignInvitationDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { PcPartyLevelGrant, PcPartyLevelRow } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -31,6 +31,7 @@ const CONTROLLERS: Record<number, { userId: number; username: string }[]> = {
 };
 
 let roster: CampaignMemberDTO[];
+let invitations: CampaignInvitationDTO[];
 let partyIds: number[];
 let partyWrites: string[];
 
@@ -44,12 +45,14 @@ const partyBody = (): { party: CampaignPartyMemberDTO[] } => ({
 
 beforeEach(() => {
   roster = [{ userId: 2, username: "bram-player", addedAt: "2026-11-01T00:00:00.000Z" }];
+  invitations = [];
   partyIds = [100, 102];
   partyWrites = [];
   server.use(
     http.get("/api/campaigns", () => json({ campaigns: [ashes] })),
     http.get("/api/users", () => json({ users: [] })),
     http.get("/api/campaigns/:id/members", () => json({ members: roster })),
+    http.get("/api/campaigns/:id/invitations", () => json({ invitations })),
     http.delete("/api/campaigns/:id/members/:userId", ({ params }) => {
       roster = roster.filter(member => member.userId !== Number(params.userId));
       return new Response(null, { status: 204 });
@@ -98,6 +101,69 @@ describe("resetting a player's password", () => {
     expect(screen.queryByText("abcd-efgh-jkmn")).toBeNull();
     await user.click(open);
     expect(screen.getByRole("button", { name: "Reset password" })).toBeInTheDocument();
+  });
+});
+
+describe("inviting a player", () => {
+  const invitation = (id: number): CampaignInvitationDTO =>
+    ({ id, createdAt: `2026-12-0${id}T10:00:00.000Z`, expiresAt: `2026-12-1${id}T10:00:00.000Z` });
+  const openOnes = () => screen.queryAllByRole("button", { name: /^Revoke the invitation/ });
+  const answerCreate = (appUrl: string | null) => server.use(
+    http.post("/api/campaigns/:id/invitations", () => {
+      invitations = [invitation(2), ...invitations];
+      return json({ invitation: invitation(2), code: "the-code", appUrl }, 201);
+    }),
+    http.delete("/api/campaigns/:id/invitations/:invitationId", ({ params }) => {
+      invitations = invitations.filter(each => each.id !== Number(params.invitationId));
+      return new Response(null, { status: 204 });
+    }),
+  );
+
+  test("shows the link once with Copy, lists the open invitations and revokes one", async () => {
+    const user = userEvent.setup();
+    invitations = [invitation(1)];
+    answerCreate("https://table.example.test");
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    await waitFor(() => expect(openOnes()).toHaveLength(1));
+    const invite = screen.getByRole("button", { name: "Invite a player" });
+
+    await user.click(invite);
+    const link = "https://table.example.test/login#invitation=the-code";
+    expect(await screen.findByRole("textbox", { name: "Invitation link" })).toHaveValue(link);
+    expect(screen.queryByText(/opens only on this PC/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText(/^Copied\./)).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(link);
+    await waitFor(() => expect(openOnes()).toHaveLength(2));
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("textbox", { name: "Invitation link" })).toBeNull();
+    await waitFor(() => expect(invite).toHaveFocus());
+
+    await user.click(openOnes()[1]);
+    await waitFor(() => expect(openOnes()).toHaveLength(1));
+    expect(invitations.map(each => each.id)).toEqual([2]);
+  });
+
+  test("says so when the link opens only on this PC, and takes a revoked link away", async () => {
+    const user = userEvent.setup();
+    answerCreate(null);
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    await user.click(await screen.findByRole("button", { name: "Invite a player" }));
+
+    expect(await screen.findByRole("textbox", { name: "Invitation link" }))
+      .toHaveValue(`${window.location.origin}/login#invitation=the-code`);
+    expect(screen.getByRole("alert")).toHaveTextContent(/opens only on this PC.*APP_PUBLIC_URL/);
+    await waitFor(() => expect(openOnes()).toHaveLength(1));
+    await user.click(openOnes()[0]);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Invitation link" })).toBeNull());
+  });
+
+  test("an archived campaign offers none", async () => {
+    server.use(http.get("/api/campaigns", () => json({ campaigns: [{ ...ashes, archived: true }] })));
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    await screen.findByText("bram-player");
+    expect(screen.queryByRole("button", { name: "Invite a player" })).toBeNull();
   });
 });
 
