@@ -348,3 +348,147 @@ test("Browser Back drops the question which note is meant, and the link asks aga
   await user.click(link);
   expect(await screen.findByRole("dialog", { name: "Which note?" })).toBeVisible();
 });
+
+test("A pair callout groups consecutive inner callouts in source order, caps columns at four, and leaves text between them full width.", () => {
+  renderNote(
+    [
+      "> [!pair] Round 1",
+      "> > [!round] The moving target",
+      "> > The crowd falls silent.",
+      ">",
+      "> > [!ruling] Ruling",
+      "> > DC 14 Perception, then an attack against AC 15.",
+      "",
+      "> [!pair] Interlude",
+      "> > [!tip] Left",
+      "> > One.",
+      ">",
+      "> Full-width divider between inner callouts.",
+      ">",
+      "> > [!warning] Right",
+      "> > Two.",
+      "",
+      "> [!pair] Five beats",
+      "> > [!round] A",
+      "> > 1",
+      ">",
+      "> > [!round] B",
+      "> > 2",
+      ">",
+      "> > [!round] C",
+      "> > 3",
+      ">",
+      "> > [!round] D",
+      "> > 4",
+      ">",
+      "> > [!round] E",
+      "> > 5",
+    ].join("\n"),
+  );
+
+  const pairs = screen.getAllByRole("complementary").filter(el => el.dataset.callout === "pair");
+  expect(pairs).toHaveLength(3);
+
+  const [first, second, third] = pairs;
+  expect(first).toHaveAttribute("data-pair", "");
+  const firstGroups = first.querySelectorAll("[data-pair-cols]");
+  expect(firstGroups).toHaveLength(1);
+  expect(firstGroups[0]).toHaveAttribute("data-pair-cols", "2");
+  const innerFirst = within(firstGroups[0] as HTMLElement).getAllByRole("complementary");
+  expect(innerFirst.map(el => el.dataset.callout)).toEqual(["round", "ruling"]);
+  expect(innerFirst[0]).toHaveTextContent("The moving target");
+  expect(innerFirst[1]).toHaveTextContent("Ruling");
+  // Source order in DOM: round precedes ruling.
+  expect(innerFirst[0].compareDocumentPosition(innerFirst[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // Text between inner callouts stays outside the grid groups in source order.
+  expect(second).toHaveAttribute("data-pair", "");
+  const secondGroups = second.querySelectorAll("[data-pair-cols]");
+  expect(secondGroups).toHaveLength(2);
+  expect(secondGroups[0]).toHaveAttribute("data-pair-cols", "1");
+  expect(secondGroups[1]).toHaveAttribute("data-pair-cols", "1");
+  const middle = within(second).getByText("Full-width divider between inner callouts.");
+  expect(middle.closest("[data-pair-cols]")).toBeNull();
+  expect(secondGroups[0].compareDocumentPosition(middle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(middle.compareDocumentPosition(secondGroups[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // Five consecutive inner callouts cap at 4 columns so the fifth wraps.
+  expect(third).toHaveAttribute("data-pair", "");
+  const thirdGroups = third.querySelectorAll("[data-pair-cols]");
+  expect(thirdGroups).toHaveLength(1);
+  expect(thirdGroups[0]).toHaveAttribute("data-pair-cols", "4");
+  expect(within(thirdGroups[0] as HTMLElement).getAllByRole("complementary")).toHaveLength(5);
+});
+
+test("A pair callout without inner callouts renders as an ordinary callout.", () => {
+  renderNote(
+    [
+      "> [!pair] Plain pair",
+      "> Just prose.",
+      ">",
+      "> > Plain nested quote, not a callout.",
+    ].join("\n"),
+  );
+
+  const [callout] = screen.getAllByRole("complementary");
+  expect(callout).toHaveAttribute("data-callout", "pair");
+  expect(callout).not.toHaveAttribute("data-pair");
+  expect(callout.querySelector("[data-pair-cols]")).toBeNull();
+  expect(within(callout).getByText("Plain nested quote, not a callout.").closest("blockquote")).not.toBeNull();
+});
+
+test("A paired round carries cues, tables, lists, and embeds without disturbing source lines or headings.", async () => {
+  server.use(
+    http.get("/api/notes/note", ({ request }) => {
+      const target = new URL(request.url).searchParams.get("path");
+      if (target === "Campaign/Rules.md") {
+        return HttpResponse.json({ path: "Campaign/Rules.md", content: "Embedded archery rule.", hash: "h-rules" });
+      }
+      return apiError(404, "Not found");
+    }),
+  );
+
+  renderNote(
+    [
+      "# Archery Contest",
+      "",
+      "> [!pair] Round 1",
+      "> > [!round] The moving target",
+      "> > The crowd falls silent. %%ttrpg Drums :: playlist:12%%",
+      "> >",
+      "> > %%ttrpg Fanfare :: sfx:4%%",
+      "> >",
+      "> > Watch %%ttrpg[%%the target%%ttrpg] Aim :: sfx:5%% closely. %%ttrpg-side Wind :: ambience:2%%",
+      "> >",
+      "> > | Distance | AC |",
+      "> > | --- | --- |",
+      "> > | 30 ft | 12 |",
+      ">",
+      "> > [!ruling] Ruling",
+      "> > - DC 14 Perception",
+      "> > - Attack against AC 15",
+      "> >",
+      "> > ![[Rules]]",
+      "",
+      "## Aftermath",
+    ].join("\n"),
+    { notePaths: ["Campaign/Rules.md"] },
+  );
+
+  const pair = screen.getAllByRole("complementary").find(el => el.dataset.callout === "pair")!;
+  expect(pair).toHaveAttribute("data-pair", "");
+  expect(within(pair).getByRole("button", { name: "Drums" })).toBeVisible();
+  expect(within(pair).getByRole("button", { name: "Fanfare" })).toBeVisible();
+  expect(within(pair).getByRole("button", { name: "Aim" })).toBeVisible();
+  expect(within(pair).getByRole("button", { name: "Wind" })).toBeVisible();
+  expect(within(pair).getByRole("columnheader", { name: "Distance" })).toBeVisible();
+  expect(within(pair).getByRole("cell", { name: "30 ft" })).toBeVisible();
+  expect(within(pair).getByText("DC 14 Perception")).toBeVisible();
+  expect(within(pair).getByText("Attack against AC 15")).toBeVisible();
+  expect(await within(pair).findByText("Embedded archery rule.")).toBeVisible();
+
+  // Source lines inside the pair and on headings outside stay accurate.
+  expect(within(pair).getByText(/Watch/).closest("[data-source-line]")).toHaveAttribute("data-source-line", "9");
+  expect(screen.getByRole("heading", { name: "Archery Contest" })).toHaveAttribute("data-heading-line", "1");
+  expect(screen.getByRole("heading", { name: "Aftermath" })).toHaveAttribute("data-heading-line", "21");
+});

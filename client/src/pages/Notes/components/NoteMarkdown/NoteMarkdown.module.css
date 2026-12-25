@@ -348,6 +348,26 @@
   box-shadow: var(--shadow-sm);
 }
 
+/* The way to a picture's description, over its corner. */
+.picture {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+}
+
+.describeButton {
+  position: absolute;
+  top: var(--spacing-xs);
+  right: var(--spacing-xs);
+  transition: opacity var(--transition-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picture:not(:hover, :focus-within) > .describeButton {
+    opacity: 0;
+  }
+}
+
 .columnLayout {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
@@ -402,6 +422,77 @@
 
 .callout[data-callout="quote"] {
   --callout-color: var(--text-tertiary);
+}
+
+.callout[data-callout="round"] {
+  --callout-color: var(--accent-text);
+}
+
+.callout[data-callout="ruling"] {
+  --callout-color: var(--warning);
+}
+
+.callout[data-pair] {
+  --callout-color: var(--border-color-light);
+
+  /* Below the margin cues of the text above: it is wide enough to reach under them. */
+  clear: right;
+  max-width: none;
+  background: color-mix(in srgb, var(--bg-secondary) 60%, var(--bg-primary));
+}
+
+.pairGroup {
+  --pair-cols: 1;
+
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.pairGroup:last-child {
+  margin-bottom: 0;
+}
+
+.pairGroup > .callout {
+  flex: 0 0 calc((100% - (var(--pair-cols) - 1) * var(--spacing-md)) / var(--pair-cols));
+  max-width: none;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+@container note-reader (min-width: 38rem) {
+  .pairGroup[data-pair-cols="2"],
+  .pairGroup[data-pair-cols="3"],
+  .pairGroup[data-pair-cols="4"] {
+    --pair-cols: 2;
+  }
+}
+
+@container note-reader (min-width: 46rem) {
+  .pairGroup[data-pair-cols="3"],
+  .pairGroup[data-pair-cols="4"] {
+    --pair-cols: 3;
+  }
+
+  /* Two-column reading halves the available width, so pairs stack until each column is wide enough. */
+  [data-columns="2"] > .markdown .pairGroup[data-pair-cols] {
+    --pair-cols: 1;
+  }
+}
+
+@container note-reader (min-width: 52rem) {
+  [data-columns="1"] > .markdown .pairGroup[data-pair-cols="4"] {
+    --pair-cols: 4;
+  }
+}
+
+@container note-reader (min-width: 76rem) {
+  [data-columns="2"] > .markdown .pairGroup[data-pair-cols="2"],
+  [data-columns="2"] > .markdown .pairGroup[data-pair-cols="3"],
+  [data-columns="2"] > .markdown .pairGroup[data-pair-cols="4"] {
+    --pair-cols: 2;
+  }
 }
 
 .calloutHeader {
@@ -576,7 +667,7 @@
  * lines. It starts at the line its marker is in, and floats keep clear of each other by themselves.
  */
 @container note-reader (min-width: 48rem) {
-  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout) .actionWrap[data-form="side"] {
+  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout:not([data-pair])) .actionWrap[data-form="side"] {
     --side-gap: 1rem;
     --side-width: calc(min(52rem, 100cqw) - 74ch - var(--side-gap));
 
@@ -586,16 +677,47 @@
     margin: -0.1rem calc(-1 * (var(--side-width) + var(--side-gap) + var(--side-inset, 0px))) 0.25rem 0;
   }
 
-  [data-columns="1"] > .markdown > :is(blockquote, .callout) {
+  [data-columns="1"] > .markdown > :is(blockquote, .callout:not([data-pair])) {
     --side-inset: calc(var(--spacing-md) + 1px);
   }
 
-  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout) .action[data-form="side"] {
+  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout:not([data-pair])) .action[data-form="side"] {
     margin: 0;
     padding: 0.2rem 0.65rem;
     border-radius: var(--radius-md);
     font-size: var(--fs-sm);
   }
+}
+
+/* Words that refer to a record which was not found, or could not be asked for. */
+.unresolvedReference.unresolvedReference {
+  color: inherit;
+  text-decoration-color: var(--text-tertiary);
+}
+
+.referenceState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.referenceState p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+}
+
+.referenceState .referenceName {
+  padding-right: 1.5rem;
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.actionWrap[data-reference][data-landed] > [role="button"] {
+  --cue-color: var(--accent-secondary);
+
+  animation: cueLanded 1.4s ease-out;
 }
 
 /* A cue that was just placed. */
@@ -827,7 +949,7 @@
     break-after: avoid;
   }
 
-  [data-columns="2"] > .markdown :is(.sectionHeading:has(> h1), table, .columnLayout) {
+  [data-columns="2"] > .markdown :is(.sectionHeading:has(> h1), table, .columnLayout):not(:where(.callout *)) {
     column-span: all;
   }
 
@@ -917,8 +1039,8 @@
   font-size: var(--fs-sm);
 }
 
-/* The two-column rules reach into a passage; inside its frame nothing spans the columns. */
-.markdown .embed :is(.sectionHeading, h1, h2, h3, h4, h5, h6, table, .columnLayout) {
+/* The two-column rules reach into a passage or callout; inside their frame nothing spans the columns. */
+.markdown :is(.embed, .callout) :is(.sectionHeading, h1, h2, h3, h4, h5, h6, table, .columnLayout) {
   column-span: none;
 }
 

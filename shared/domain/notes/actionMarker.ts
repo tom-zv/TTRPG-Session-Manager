@@ -1,5 +1,5 @@
 import { isSupportedSystem } from "../encounters/coreEncounter.js";
-import type { NoteAction, NoteActionForm, NoteEffect, NoteEffectType, ParseResult } from "./types.js";
+import type { CompendiumReference, CompendiumReferenceKind, NoteAction, NoteActionForm, NoteEffect, NoteEffectType, ParseResult } from "./types.js";
 
 export const MAX_EFFECTS_PER_ACTION = 10;
 export const MAX_LABEL_LENGTH = 80;
@@ -11,6 +11,9 @@ const SINGLE_EFFECT_TYPES: readonly NoteEffectType[] = ["playlist", "ambience", 
 
 /** The first " :: " (a "::" with whitespace on both sides); a body may also start with ":: ". */
 const LABEL_SEPARATOR = /(?:^|\s)::(?:\s|$)/;
+
+const REFERENCE_KINDS: readonly CompendiumReferenceKind[] = ["creature", "item", "spell"];
+const isReferenceKind = (text: string): text is CompendiumReferenceKind => (REFERENCE_KINDS as readonly string[]).includes(text);
 
 const DIGITS = /^[0-9]+$/;
 const LINE_BREAK = /[\r\n]/;
@@ -90,7 +93,9 @@ export function parseEffect(text: string): ParseResult<NoteEffect> {
       return { ok: true, value: { type, system, id } };
     }
     default:
-      return fail(`Unknown effect '${type}'`);
+      return isReferenceKind(type)
+        ? fail(`${type}: a reference has to wrap words of the text`)
+        : fail(`Unknown effect '${type}'`);
   }
 }
 
@@ -206,4 +211,49 @@ export function formatLinkCloseMarker(action: NoteAction): string {
   const label = action.label.trim();
   const head = label === "" ? "%%ttrpg]" : `%%ttrpg] ${label}`;
   return `${head} :: ${formatEffects(action.effects)}%%`;
+}
+
+/** Why a name or source cannot be written into a marker, or null. */
+function referencePartProblem(what: string, text: string): string | null {
+  const held = ["%%", "::", ";", "|"].find(part => text.includes(part));
+  if (held) return `${what} holds “${held}”, which a reference cannot`;
+  if (LINE_BREAK.test(text)) return `${what} holds a line break, which a reference cannot`;
+  // Before the marker's own `|` or `%%` these would read as something else.
+  if (/[\\%]$/.test(text)) return `${what} ends with “${text.slice(-1)}”, which a reference cannot`;
+  return null;
+}
+
+/** Why this record cannot be referred to, or null. Such a name is refused, never altered. */
+export function referenceProblem({ name, source }: CompendiumReference): string | null {
+  if (!name.trim()) return "The name is empty";
+  return referencePartProblem("The name", name.trim()) ?? (source ? referencePartProblem("The source", source.trim()) : null);
+}
+
+/**
+ * Reads what follows "%%ttrpg]" as a reference, i.e. " :: creature:Bandit Captain|MM". Null when it
+ * names no record of the Compendium, so that it is read as an action.
+ */
+export function parseReferenceBody(body: string): ParseResult<CompendiumReference> | null {
+  const separator = LABEL_SEPARATOR.exec(body);
+  if (!separator) return null;
+  const pieces = body.slice(separator.index + separator[0].length).split(";").map(piece => /^\s*(\w+):(.*)$/s.exec(piece));
+  const kinds = pieces.map(piece => (piece && isReferenceKind(piece[1]!) ? piece[1] : null));
+  if (kinds.every(kind => kind === null)) return null;
+  if (pieces.length > 1) {
+    return fail(kinds.every(kind => kind !== null) ? "Only one reference in a link" : "A reference has to stand alone in its link");
+  }
+  if (body.slice(0, separator.index).trim()) return fail("A reference has no label of its own");
+
+  // In a table row the bar is written `\|`.
+  const [name = "", source, ...rest] = pieces[0]![2]!.split(/\\?\|/).map(part => part.trim());
+  if (rest.length > 0) return fail("A reference has one “|”, before its source");
+  const reference: CompendiumReference = { kind: kinds[0]!, name, ...(source && { source }) };
+  const problem = referenceProblem(reference);
+  return problem ? fail(problem) : { ok: true, value: reference };
+}
+
+/** "%%ttrpg] :: creature:Bandit Captain|MM%%"; in a table row the bar is escaped. */
+export function formatReferenceCloseMarker({ kind, name, source }: CompendiumReference, inTable: boolean): string {
+  const bar = inTable ? "\\|" : "|";
+  return `%%ttrpg] :: ${kind}:${name.trim()}${source?.trim() ? bar + source.trim() : ""}%%`;
 }

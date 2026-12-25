@@ -23,6 +23,7 @@ import {
   type TableEdit,
   type TableLine,
 } from "shared/domain/notes/markdownTable.js";
+import { buildPairedRoundEdit, type PairedRoundEdit } from "shared/domain/notes/pairedBlock.js";
 import type { ParseResult } from "shared/domain/notes/types.js";
 import { isObsidianBlocked } from "./notePreviews.js";
 
@@ -40,6 +41,8 @@ export interface EditorTableState {
 }
 
 const CODE_OR_HTML_NODE = /^(?:FencedCode|CodeBlock|HTMLBlock|CommentBlock)$/;
+export const CODE_NODE = /^(?:FencedCode|CodeBlock|InlineCode)$/;
+export const COMMENT_NODE = /^(?:CommentBlock|Comment)$/;
 const CONTAINER_NODE = /^(?:Blockquote|ListItem)$/;
 const TABLE_ROW_NODE = /^(?:TableHeader|TableDelimiter|TableRow)$/;
 
@@ -47,14 +50,14 @@ const NEW_TABLE_TEXT = "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |";
 const NEW_TABLE_FIRST_CELL_START = 2;
 const NEW_TABLE_FIRST_CELL_END = 10;
 
-function ancestorMatching(node: SyntaxNode | null, pattern: RegExp): SyntaxNode | null {
+export function ancestorMatching(node: SyntaxNode | null, pattern: RegExp): SyntaxNode | null {
   for (let current = node; current; current = current.parent) {
     if (pattern.test(current.name)) return current;
   }
   return null;
 }
 
-function treeTo(state: EditorState, upto: number) {
+export function treeTo(state: EditorState, upto: number) {
   const existing = syntaxTree(state);
   if (existing.length >= upto) return existing;
   return ensureSyntaxTree(state, upto, 250) ?? existing;
@@ -313,6 +316,53 @@ export function insertEditorTable(view: EditorView): ParseResult<void> {
       tableStart + NEW_TABLE_FIRST_CELL_START,
       tableStart + NEW_TABLE_FIRST_CELL_END,
     ),
+    userEvent: "input.tool",
+    annotations: isolateHistory.of("full"),
+    scrollIntoView: true,
+  });
+  view.focus();
+  return { ok: true, value: undefined };
+}
+
+/** What Insert round does at the selection. The menu shows its error as the reason, so the two always agree. */
+function roundEdit(state: EditorState): ParseResult<PairedRoundEdit> {
+  const { from, to, empty } = state.selection.main;
+  for (const pos of [from, to]) {
+    const table = findEditorTableAt(state, pos);
+    if (table && (empty || (pos > table.range.start && pos < table.range.end))) {
+      return { ok: false, error: "Cannot insert a round inside a table" };
+    }
+  }
+  const built = buildPairedRoundEdit(state.doc.toString(), from, to, "\n");
+  if (!built.ok) return built;
+  // Code and HTML comments that only the Markdown parser knows, such as code in a list item or a quote.
+  for (const pos of [from, to, built.value.from, built.value.to]) {
+    const tree = treeTo(state, state.doc.lineAt(pos).to);
+    for (const [pattern, name] of [[CODE_NODE, "code"], [COMMENT_NODE, "a comment"]] as const) {
+      const node = ancestorMatching(tree.resolveInner(pos, -1), pattern);
+      if (node && node.from < pos && pos < node.to) return { ok: false, error: `Cannot insert a round inside ${name}` };
+    }
+  }
+  return built;
+}
+
+/** Why Insert round is refused at the selection, or null. Reads the whole note: ask when the menu opens. */
+export function editorRoundBlockedReason(state: EditorState): string | null {
+  const edit = roundEdit(state);
+  return edit.ok ? null : edit.error;
+}
+
+/** Inserts a paired round/ruling callout block at the caret or around the selection as one undo step. */
+export function insertEditorRound(view: EditorView): ParseResult<void> {
+  if (view.state.readOnly || view.composing || view.compositionStarted) {
+    return { ok: false, error: "The note cannot be edited right now" };
+  }
+  const built = roundEdit(view.state);
+  if (!built.ok) return built;
+  const { from: spliceFrom, to: spliceTo, insert, selection } = built.value;
+  view.dispatch({
+    changes: { from: spliceFrom, to: spliceTo, insert },
+    selection: EditorSelection.range(selection.start, selection.end),
     userEvent: "input.tool",
     annotations: isolateHistory.of("full"),
     scrollIntoView: true,

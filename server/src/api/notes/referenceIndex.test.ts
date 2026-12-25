@@ -66,3 +66,19 @@ test("A missing block is told apart from one that exists, also for a link within
     ["Two words", "resolved"],
   ]);
 });
+
+test("A link to a PDF is resolved, missing or ambiguous like a link to a note.", async () => {
+  await put("Rules/Core.pdf", "%PDF-");
+  await put("A/Map.pdf", "%PDF-");
+  await put("B/Map.pdf", "%PDF-");
+  await put("a.md", "[[Core.pdf#page=12|rules]] [[Gone.pdf]] [[Map.pdf]] [x](Rules/Core.pdf#page=3)\n");
+
+  const { references } = await listReferences();
+
+  expect(references.map(({ kind, status }) => [kind, status])).toEqual([
+    ["pdf", "resolved"],
+    ["pdf", "missing"],
+    ["pdf", "ambiguous"],
+    ["pdf", "resolved"],
+  ]);
+});

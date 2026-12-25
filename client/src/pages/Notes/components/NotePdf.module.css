@@ -1,0 +1,31 @@
+.dialog {
+  width: min(72rem, calc(100vw - 32px));
+  height: calc(100vh - min(10vh, 72px) - 16px);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  height: 100%;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.viewer {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+
+.message {
+  margin: 0;
+  color: var(--text-secondary);
+}

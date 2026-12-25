@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { listHeadings, scanActions } from "./actionScanner.js";
+import { isFoundAction, listHeadings, scanActions } from "./actionScanner.js";
 
 const marker = "%%ttrpg Bells :: sfx:41%%";
 const open = "%%ttrpg[%%";
@@ -34,7 +34,7 @@ test("A link pair wraps a phrase; the action takes the close marker's label, or 
   const { actions, problems } = scanActions(source);
 
   expect(problems).toEqual([]);
-  expect(actions.map(action => [action.form, action.action])).toEqual([
+  expect(actions.filter(isFoundAction).map(action => [action.form, action.action])).toEqual([
     ["link", { label: "Ring now", effects: [bell] }],
     ["link", { label: "the old\r\nbell", effects: [bell] }],
   ]);
@@ -136,8 +136,8 @@ test("Windows line endings and a leading BOM give the same actions with offsets 
   const windowsText = "\uFEFF" + lines.join("\r\n");
   const windows = scanActions(windowsText);
   expect(windows.problems).toEqual([]);
-  expect(windows.actions.map(({ form, action }) => ({ form, action }))).toEqual(
-    unix.actions.map(({ form, action }) => ({ form, action })),
+  expect(windows.actions.filter(isFoundAction).map(({ form, action }) => ({ form, action }))).toEqual(
+    unix.actions.filter(isFoundAction).map(({ form, action }) => ({ form, action })),
   );
   expect(windows.actions.map(({ range }) => windowsText.slice(range.start, range.end))).toEqual([marker, other]);
   expect(windows.actions[0].range.start).toBe(1);
@@ -151,4 +151,31 @@ test("Headings are listed outside code fences with the offset where a new line c
     { level: 4, text: "The keep", line: 5, insertOffset: source.indexOf("####### Too deep") },
     { level: 2, text: "Return", line: 8, insertOffset: source.length },
   ]);
+});
+
+test("Block, inline, side, link and shelf cues inside nested pair callouts scan with exact forms and offsets.", () => {
+  const source = [
+    "> [!pair] Round 1",
+    "> > [!round] The moving target",
+    `> > ${marker}`,
+    `> > Crowd cheers ${marker} loudly.`,
+    "> > Watch %%ttrpg[%%the target%%ttrpg] Aim :: sfx:41%% closely.",
+    "> > Listen.%%ttrpg-side Wind :: sfx:41%%",
+    ">",
+    "> > [!ruling] Ruling",
+    "> > DC 14 Perception.",
+    "",
+    "%%ttrpg-shelf Curtain :: sfx:41%%",
+  ].join("\n");
+
+  const { actions, problems } = scanActions(source);
+  expect(problems).toEqual([]);
+  expect(actions.map(item => item.form)).toEqual(["block", "inline", "link", "side", "shelf"]);
+  expect(source.slice(actions[0].range.start, actions[0].range.end)).toBe(marker);
+  expect(actions.filter(isFoundAction)[2].action.label).toBe("Aim");
+  expect(source.slice(actions[2].wrapped!.start, actions[2].wrapped!.end)).toBe("the target");
+});
+
+test("A cue alone on its line behind a non-breaking space is a block cue.", () => {
+  expect(scanActions(`Text\n\u00A0${marker}\n`).actions[0].form).toBe("block");
 });

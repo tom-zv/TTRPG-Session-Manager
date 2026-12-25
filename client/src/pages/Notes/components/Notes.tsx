@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator, type LayoutChangedMeta } from "react-resizable-panels";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -35,6 +35,7 @@ import {
   type NotePane as Pane,
 } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
+import { NotePdf, PdfLinksContext, pdfState, readPdfState } from "./NotePdf.js";
 import { NoteTree, type VaultView } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
 import { vaultFolders } from "../services/vaultFolders.js";
@@ -289,7 +290,9 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
 export const Notes: FC = () => {
   const { currentUser, isLoading } = useAuth();
   const isGm = currentUser?.isGm === true;
-  const isActive = useLocation().pathname === "/notes";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isActive = location.pathname === "/notes";
   const enabled = isActive && isGm;
   const accountId = currentUser ? String(currentUser.id) : null;
   // Pane layout can remount a body. A tab's session follows its id until the tab closes.
@@ -571,6 +574,27 @@ export const Notes: FC = () => {
     }
   }, [tabSessions]);
 
+  const pdfPaths = tree.data?.pdfs;
+  const { pushOver } = workspace;
+  const pdf = isActive ? readPdfState(location.state, pdfPaths) : null;
+  const isPdfOpen = pdf !== null;
+  const pdfLink = useRef<HTMLElement | null>(null);
+  const pdfLinks = useMemo(() => ({
+    pdfPaths,
+    open: (path: string, page: number | null, link: HTMLElement | null) => {
+      pdfLink.current = link;
+      pushOver(pdfState({ path, page }));
+    },
+  }), [pdfPaths, pushOver]);
+  // One step back for one PDF: a second press before the step has rendered would leave the note too.
+  const closedPdf = useRef<string | null>(null);
+  const closePdf = useStableCallback(() => {
+    if (closedPdf.current === location.key) return;
+    closedPdf.current = location.key;
+    navigate(-1);
+  });
+  useEffect(() => { closedPdf.current = null; }, [location.key]);
+
   const askingLeave = workspace.leaveQuestion !== null;
   const workspaceRef = useRef<HTMLDivElement>(null);
   // A note address followed from another page asks with focus outside Notes, where the dialog has
@@ -593,11 +617,15 @@ export const Notes: FC = () => {
       event.preventDefault();
       // Leaving the note would discard a half-built action; an open leave question waits for its answer.
       if (askingLeave || document.querySelector("[data-picker-unsaved]")) return;
+      if (isPdfOpen) {
+        if (event.button === 3) closePdf();
+        return;
+      }
       navigateNoteHistory(activePaneId, event.button === 3 ? "back" : "forward");
     };
     window.addEventListener("mouseup", onSideButton, true);
     return () => window.removeEventListener("mouseup", onSideButton, true);
-  }, [activePaneId, askingLeave, enabled, navigateNoteHistory]);
+  }, [activePaneId, askingLeave, closePdf, enabled, isPdfOpen, navigateNoteHistory]);
 
   useEffect(() => {
     if (enabled && !wasEnabled.current) void refresh();
@@ -1056,26 +1084,29 @@ export const Notes: FC = () => {
             moreButtonRef={moreButtonRef}
           />
           <div className={styles.tabWorkspace}>
-            <NoteSavingContext.Provider value={saving}>
-              {hasSplit ? (
-                <SplitNotePanes
-                  key={owner ? `${owner.accountId}:${owner.vaultId}` : ""}
-                  isActive={isActive}
-                  panes={panes}
-                  activePaneId={activePaneId}
-                  activatePane={workspace.activatePane}
-                  renderPane={renderPane}
-                  widths={widths}
-                  onWidths={(next, { isUserInteraction }) => {
-                    widths.current = next;
-                    if (isUserInteraction) keepSoon();
-                  }}
-                />
-              ) : renderPane(pane, 0)}
-            </NoteSavingContext.Provider>
+            <PdfLinksContext.Provider value={pdfLinks}>
+              <NoteSavingContext.Provider value={saving}>
+                {hasSplit ? (
+                  <SplitNotePanes
+                    key={owner ? `${owner.accountId}:${owner.vaultId}` : ""}
+                    isActive={isActive}
+                    panes={panes}
+                    activePaneId={activePaneId}
+                    activatePane={workspace.activatePane}
+                    renderPane={renderPane}
+                    widths={widths}
+                    onWidths={(next, { isUserInteraction }) => {
+                      widths.current = next;
+                      if (isUserInteraction) keepSoon();
+                    }}
+                  />
+                ) : renderPane(pane, 0)}
+              </NoteSavingContext.Provider>
+            </PdfLinksContext.Provider>
           </div>
         </div>
       </div>
+      {pdf && <NotePdf key={location.key} {...pdf} returnFocusRef={pdfLink} onClose={closePdf} />}
       <ConfirmDialog
         isOpen={askedReplace !== null}
         title="Replace open draft?"

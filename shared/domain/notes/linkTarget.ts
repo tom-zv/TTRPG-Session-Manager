@@ -16,6 +16,20 @@ export function readPassageHash(hash: string): string | undefined {
   }
 }
 
+/** A page number as typed: digits only, from 1. Null for anything else. */
+export function parsePageNumber(text: string): number | null {
+  return /^[1-9]\d{0,5}$/.test(text) ? Number(text) : null;
+}
+
+/**
+ * The page `#page=12` names, as Obsidian writes it, also with more after an `&`. The number is all that
+ * is ever taken from a PDF link's `#…`.
+ */
+export function readPdfPage(fragment: string | undefined): number | null {
+  const page = fragment?.split("&").find(part => part.startsWith("page="));
+  return page === undefined ? null : parsePageNumber(page.slice("page=".length));
+}
+
 /**
  * A heading's words with markup, comments and action markers stripped. A link in it reads as what
  * it shows, or with `targets` as where it points.

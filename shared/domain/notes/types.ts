@@ -16,6 +16,18 @@ export interface NoteAction {
   effects: NoteEffect[];
 }
 
+export type CompendiumReferenceKind = "creature" | "item" | "spell";
+
+/**
+ * A record of the Compendium that words of a note refer to. By name and source, like a `{@creature}`
+ * mention, because an import gives the records other IDs. It runs nothing, so it is no `NoteAction`.
+ */
+export interface CompendiumReference {
+  kind: CompendiumReferenceKind;
+  name: string;
+  source?: string;
+}
+
 /**
  * Where a marker sits: alone on a line, inside a line, wrapped around a phrase, inside a line but
  * shown in the margin beside it, or on the note's shelf (kept with the note, outside its text).

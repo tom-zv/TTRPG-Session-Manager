@@ -346,10 +346,10 @@ async function browseType(user: UserEvent, type: string) {
   return dialog;
 }
 
-test("Insert action puts the playlist picked by name in a block marker at a line start and an inline marker mid-line.", async () => {
+test("Insert action puts the playlist picked by name in a block marker at a line start, quoted like its place, and an inline marker mid-line.", async () => {
   const user = userEvent.setup();
   // Windows line endings: text area offsets differ from offsets in the note.
-  const content = "\uFEFFIntro.\r\n\r\nThe room is dark.\r\n";
+  const content = "\uFEFFIntro.\r\n\r\nThe room is dark.\r\n\r\n> [!pair] One\r\n> > [!round] A\r\n>\r\n> > [!ruling] B\r\n";
   const state = vault(content);
   catalogs();
   const { text } = await openEditor(user);
@@ -369,11 +369,14 @@ test("Insert action puts the playlist picked by name in a block marker at a line
   await insert("Enter");
   selectNoteText(text, noteText(text).indexOf(" is dark"));
   await insert("Look");
+  // Before a quoted line the cue takes the quote marks, so that the round keeps its ruling.
+  selectNoteText(text, noteText(text).indexOf("> > [!ruling]"));
+  await insert("Rule");
   await user.click(button("Save and view"));
 
   await waitFor(() => expect(state.saves).toHaveLength(1));
   expect(sent(state)[0].body).toEqual(bytes(
-    "\uFEFFIntro.\r\n\r\n%%ttrpg Enter :: playlist:3%%\r\nThe room%%ttrpg Look :: playlist:3%% is dark.\r\n",
+    "\uFEFFIntro.\r\n\r\n%%ttrpg Enter :: playlist:3%%\r\nThe room%%ttrpg Look :: playlist:3%% is dark.\r\n\r\n> [!pair] One\r\n> > [!round] A\r\n>\r\n> %%ttrpg Rule :: playlist:3%%\r\n>\r\n> > [!ruling] B\r\n",
   ));
 });
 
@@ -1429,16 +1432,20 @@ test("Table toolbar appears in a table, marks impossible commands aria-disabled 
   vault(initial);
   const { text } = await openEditor(user);
 
-  // Outside the table: no table toolbar, Insert table is enabled.
+  // Outside the table: no table toolbar, Insert table in Insert menu is enabled.
   selectNoteText(text, 2);
   expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+  await user.click(button("Insert"));
   expect(button("Insert table")).not.toHaveAttribute("aria-disabled");
+  await user.keyboard("{Escape}");
 
   // Inside header cell: toolbar appears; Row above and Delete row are aria-disabled with reasons.
   selectNoteText(text, initial.indexOf("Name"));
   const toolbar = screen.getByRole("group", { name: "Table commands" });
+  await user.click(button("Insert"));
   expect(button("Insert table")).toHaveAttribute("aria-disabled", "true");
   expect(button("Insert table")).toHaveAttribute("title", expect.stringMatching(/table/i));
+  await user.keyboard("{Escape}");
 
   const rowAbove = within(toolbar).getByRole("button", { name: "Row above" });
   const deleteRow = within(toolbar).getByRole("button", { name: "Delete row" });
@@ -1498,7 +1505,7 @@ test("A narrow pane keeps the table commands behind one button that stays open b
     await user.click(button("Table"));
     selectNoteText(text, 2);
     expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
-    expect(button("Insert table")).toBeInTheDocument();
+    expect(button("Insert")).toBeInTheDocument();
   } finally {
     header.remove();
   }
@@ -1509,15 +1516,68 @@ test("Insert table puts in a 2-column, 2-row table with a blank line before it a
   vault("Heading\n```\ncode\n```");
   const { text } = await openEditor(user);
 
-  // Inside code block: aria-disabled with reason.
+  // Inside code block: aria-disabled with reason in the Insert menu.
   selectNoteText(text, 12);
+  await user.click(button("Insert"));
   expect(button("Insert table")).toHaveAttribute("aria-disabled", "true");
   expect(button("Insert table")).toHaveAttribute("title", expect.stringMatching(/code/i));
+  await user.keyboard("{Escape}");
 
   // On Heading line: inserts below with a blank line before it.
   selectNoteText(text, 3);
+  await user.click(button("Insert"));
   await user.click(button("Insert table"));
   expect(noteText(text)).toBe("Heading\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n```\ncode\n```");
+});
+
+test("Insert menu works by keyboard, inserts a paired round around a selection as one undo step, and says why it is refused.", async () => {
+  const user = userEvent.setup();
+  const initial = "---\ntitle: Contest\n---\nIntro.\nThe crowd falls silent.\nAfter.\n```\ncode\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote %%aside%% end\n";
+  vault(initial);
+  const { text } = await openEditor(user);
+
+  // Open Insert menu with keyboard, navigate with ArrowDown/ArrowUp/Home/End, Escape returns focus to trigger.
+  const trigger = button("Insert");
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(button("Insert round")).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(button("Insert picture or PDF")).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(button("From the Compendium…")).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(button("Insert table")).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(button("Insert template")).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(button("Insert round")).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: "Insert commands" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+
+  // Refused with its reason; the item stays there and does nothing.
+  selectNoteText(text, initial.indexOf("aside") + 1);
+  await user.click(trigger);
+  expect(button("Insert round")).toHaveAttribute("aria-disabled", "true");
+  expect(button("Insert round")).toHaveAttribute("title", expect.stringMatching(/comment/i));
+  await user.click(button("Insert round"));
+  expect(noteText(text)).toBe(initial);
+  await user.keyboard("{Escape}");
+
+  // Selecting prose wraps it as the round's body, leaves all other bytes untouched, and undoes in one step.
+  const selStart = initial.indexOf("The crowd falls silent.");
+  const selEnd = selStart + "The crowd falls silent.".length;
+  selectNoteText(text, selStart, selEnd);
+  await user.click(trigger);
+  await user.click(button("Insert round"));
+
+  const afterInsert = noteText(text);
+  expect(afterInsert).toContain("> [!pair] Round\n> > [!round] Round\n> > The crowd falls silent.\n>\n> > [!ruling] Ruling\n> > ");
+  expect(afterInsert.startsWith(initial.slice(0, selStart))).toBe(true);
+  expect(afterInsert.endsWith(initial.slice(selEnd))).toBe(true);
+
+  await user.keyboard("{Control>}z{/Control}");
+  expect(noteText(text)).toBe(initial);
 });
 
 test("Link completion keeps Tab and Enter first inside a table cell.", async () => {

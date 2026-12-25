@@ -76,8 +76,8 @@ async function checkPassages(root: string, references: NoteReferenceDTO[]): Prom
  * once its links are taken, so the answer holds only short excerpts.
  */
 export async function listReferences(limit = MAX_TREE_NOTES): Promise<NoteReferencesResponseDTO> {
-  const { root, vaultId, notes, assets, omittedNotes, unlistedFolders } = await openVaultForReading(limit);
-  const vault: VaultPaths = { notePaths: notes, assetPaths: assets };
+  const { root, vaultId, notes, assets, pdfs, omittedNotes, unlistedFolders } = await openVaultForReading(limit);
+  const vault: VaultPaths = { notePaths: notes, assetPaths: assets, pdfPaths: pdfs };
   const perNote = await mapNotes(notes, async notePath => {
     const content = await readNoteText(root, notePath);
     return content === null ? null : linksOf(notePath, content, vault);

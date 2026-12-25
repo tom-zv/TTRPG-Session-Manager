@@ -34,7 +34,7 @@ const SIDE_MIN_WIDTH = 48;
 /** What the drop mark leaves between the text and the margin's cues; the style's `--side-gap`. */
 const SIDE_GAP = 16;
 /** Blocks whose text a margin cue can stand beside. */
-const SIDE_BLOCKS = "p, ul, ol, blockquote, [data-callout]";
+const SIDE_BLOCKS = "p, ul, ol, blockquote, [data-callout]:not([data-pair])";
 
 const EMPHASIS = "strong, em, b, i";
 /** Rendered text that is not note text a cue can wrap or split. */

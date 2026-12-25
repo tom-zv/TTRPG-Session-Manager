@@ -189,6 +189,28 @@ test("A cue dragged out of the text onto the shelf leaves its phrase behind and 
   expect(await shelf().findByRole("button", { name: "Creak" })).toBeEnabled();
 });
 
+test("A reference to the Compendium moves to other words only: its old words stay, and neither a gap nor the shelf takes it.", async () => {
+  const user = userEvent.setup();
+  const source = "Then %%ttrpg[%%he%%ttrpg] :: creature:Orc|MM%% meets.\r\n\r\nOnly Orla.\r\n\r\n%%ttrpg-shelf Creak :: sfx:41%%\r\n";
+  const state = vault(source);
+  const layout = fakeLayout();
+  renderView();
+  const reference = await screen.findByRole("button", { name: "he" });
+
+  drag(reference, shelf().getByRole("button", { name: "Creak" }));
+  act(putDownCue);
+  drag(reference, body(), { clientX: 700, clientY: layout.over("Orla").clientY });
+  act(putDownCue);
+  expect(state.saves).toEqual([]);
+  drag(reference, body(), layout.over("Orla"));
+
+  const moved = source.replace("%%ttrpg[%%he%%ttrpg] :: creature:Orc|MM%%", "he").replace("Orla", "%%ttrpg[%%Orla%%ttrpg] :: creature:Orc|MM%%");
+  await waitFor(() => expect(state.saves).toEqual([moved]));
+  expect(await screen.findByText("Linked “Orla”")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(state.saves[1]).toBe(source));
+});
+
 test("Move places a cue with the keyboard alone, and Escape puts it back.", async () => {
   const user = userEvent.setup();
   const state = vault(`One.\n\nTwo.\n\nThree.\n\n${shelved}\n`);

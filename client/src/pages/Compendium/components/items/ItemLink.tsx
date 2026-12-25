@@ -71,7 +71,7 @@ type ItemPreviewProps = {
   summary: ItemSummary;
 };
 
-const ItemPreview: React.FC<ItemPreviewProps> = ({ viewer, visit, summary }) => {
+export const ItemPreview: React.FC<ItemPreviewProps> = ({ viewer, visit, summary }) => {
   const query = useQuery(itemPreviewQuery(viewer, visit, summary.id));
   // Registered categories and rarities read as their labels once the terms load.
   useVocabulary();

@@ -8,11 +8,14 @@ import { textareaValue } from "../../../hooks/useNoteDraft.js";
 import type { EditorPlace, NoteSurface, SurfaceEdit, SurfaceSettings } from "../../../services/noteSurface.js";
 import { markdownKeys } from "./noteCommands.js";
 import { noteLanguage } from "./noteLanguage.js";
+import { linkBlockedReason } from "./noteInsert.js";
 import { cueAt, notePreviews, setPreviewSettings, type PreviewHost } from "./notePreviews.js";
 import { noteSearch, searchKeys } from "./noteSearch.js";
 import { adoptSource, editSource, fromOutside, lineEndingOf, noteSource, sourceOf, withLineEnding } from "./noteSource.js";
 import {
+  editorRoundBlockedReason,
   editorTableState,
+  insertEditorRound,
   insertEditorTable,
   runEditorTableCommand,
   type EditorTableState,
@@ -177,6 +180,13 @@ function extensions(place: EditorPlace, host: Host, source: string, settings: Su
           const cue = state.readOnly ? null : cueAt(state);
           if (cue) events.current?.editCue(cue, null);
           return cue !== null;
+        },
+      },
+      {
+        key: "Alt-k",
+        run: ({ state }) => {
+          if (!state.readOnly) events.current?.insertReference();
+          return true;
         },
       },
       ...markdownKeys,
@@ -365,4 +375,23 @@ export function insertTableIn(surface: NoteSurface): ParseResult<void> {
   const view = views.get(surface);
   if (!view) return { ok: false, error: "The editor is not open" };
   return insertEditorTable(view);
+}
+
+/** Why a round cannot be inserted at the selection of `surface`, or null. */
+export function roundBlockedReasonOf(surface: NoteSurface): string | null {
+  const view = views.get(surface);
+  return view ? editorRoundBlockedReason(view.state) : "The editor is not open";
+}
+
+/** Why no link or picture can go where the caret is, or null when one can. */
+export function linkBlockedReasonOf(surface: NoteSurface): string | null {
+  const view = views.get(surface);
+  return view ? linkBlockedReason(view.state) : null;
+}
+
+/** Inserts a paired round/ruling callout block at the caret or around the selection of `surface`. */
+export function insertRoundIn(surface: NoteSurface): ParseResult<void> {
+  const view = views.get(surface);
+  if (!view) return { ok: false, error: "The editor is not open" };
+  return insertEditorRound(view);
 }

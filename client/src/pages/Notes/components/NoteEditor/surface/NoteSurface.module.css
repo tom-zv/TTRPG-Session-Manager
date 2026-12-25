@@ -109,6 +109,10 @@
   --chip-color: var(--macro-highlight);
 }
 
+.chip[data-reference] {
+  --chip-color: var(--accent-secondary);
+}
+
 .chipIcons {
   display: inline-flex;
   flex-shrink: 0;

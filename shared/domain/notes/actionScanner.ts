@@ -1,5 +1,5 @@
-import { parseActionBody } from "./actionMarker.js";
-import type { NoteAction, NoteActionForm } from "./types.js";
+import { parseActionBody, parseReferenceBody } from "./actionMarker.js";
+import type { CompendiumReference, NoteAction, NoteActionForm } from "./types.js";
 
 /** Half-open offsets in the source text, including any BOM and original line endings. */
 export interface SourceRange { start: number; end: number }
@@ -13,6 +13,22 @@ export interface FoundAction {
   wrapped?: SourceRange;
   close?: SourceRange;
 }
+
+/** Words that refer to a record of the Compendium: a link pair that holds a reference and runs nothing. */
+export interface FoundCompendiumReference {
+  form: "reference";
+  reference: CompendiumReference;
+  /** The whole pair, from open marker to close marker. */
+  range: SourceRange;
+  open: SourceRange;
+  wrapped: SourceRange;
+  close: SourceRange;
+}
+
+/** Everything a valid marker or pair can be. Only a `FoundAction` can run. */
+export type FoundMarker = FoundAction | FoundCompendiumReference;
+
+export const isFoundAction = (found: FoundMarker): found is FoundAction => found.form !== "reference";
 
 export interface MarkerProblem {
   range: SourceRange;
@@ -101,7 +117,6 @@ export function scanObsidianSpans(text: string): ObsidianSpan[] {
     }
 
     const inlineEnds = codeEnds(content);
-    const firstText = content.search(/\S/);
     const lastTextEnd = content.trimEnd().length;
     for (let match = delimiters.exec(content); match; match = delimiters.exec(content)) {
       if (match[0] !== "%%") {
@@ -123,7 +138,7 @@ export function scanObsidianSpans(text: string): ObsidianSpan[] {
         kind: "comment",
         start: start + match.index,
         end: start + delimiters.lastIndex,
-        standalone: match.index === firstText && delimiters.lastIndex === lastTextEnd,
+        standalone: /^(?:[^\S\r\n]*>)*[^\S\r\n]*$/.test(content.slice(0, match.index)) && delimiters.lastIndex === lastTextEnd,
         singleLine: true,
       });
     }
@@ -190,8 +205,9 @@ const ACTION_MARKER = /^%%ttrpg(?=\[%%$|\]|\s|%%$|-(?:side|shelf)(?:\s|%%$))/;
 export const namedForm = (marker: string) =>
   /^%%ttrpg-(side|shelf)/.exec(marker)?.[1] as "side" | "shelf" | undefined;
 
-export function scanActions(text: string): { actions: FoundAction[]; problems: MarkerProblem[] } {
-  const actions: FoundAction[] = [];
+/** The cues and Compendium references of a note, in order, and the markers that are neither. */
+export function scanActions(text: string): { actions: FoundMarker[]; problems: MarkerProblem[] } {
+  const actions: FoundMarker[] = [];
   const problems: MarkerProblem[] = [];
   let open: { range: SourceRange; nested: boolean } | undefined;
 
@@ -219,19 +235,16 @@ export function scanActions(text: string): { actions: FoundAction[]; problems: M
       }
       const wrapped = { start: open.range.end, end: range.start };
       const phrase = text.slice(wrapped.start, wrapped.end).trim();
-      const parsed = parseActionBody(marker.slice("%%ttrpg]".length, -2), { labelOptional: true });
+      const body = marker.slice("%%ttrpg]".length, -2);
+      const parsed = parseReferenceBody(body) ?? parseActionBody(body, { labelOptional: true });
       if (open.nested || !phrase || !parsed.ok) {
         const reason = open.nested ? "Links cannot be nested" : parsed.ok ? "Link text is empty" : parsed.error;
         problems.push({ range: open.range, reason }, { range, reason });
       } else {
-        actions.push({
-          form: "link",
-          action: { ...parsed.value, label: parsed.value.label || phrase },
-          range: { start: open.range.start, end: range.end },
-          open: open.range,
-          wrapped,
-          close: range,
-        });
+        const pair = { range: { start: open.range.start, end: range.end }, open: open.range, wrapped, close: range };
+        actions.push("kind" in parsed.value
+          ? { form: "reference", reference: parsed.value, ...pair }
+          : { form: "link", action: { ...parsed.value, label: parsed.value.label || phrase }, ...pair });
       }
       open = undefined;
     } else {

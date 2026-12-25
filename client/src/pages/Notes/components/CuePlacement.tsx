@@ -3,7 +3,7 @@ import { FiCornerUpLeft, FiEdit3, FiFileText, FiLink2, FiX, FiZap } from "react-
 import type { FoundAction } from "shared/domain/notes/actionScanner.js";
 import { Button } from "src/components/Button/Button.js";
 import type { PlacedNotice } from "../hooks/useCuePlacement.js";
-import type { CarriedCue } from "../services/cueCarry.js";
+import type { Carried } from "../services/cueCarry.js";
 import { linkAllowed } from "../services/linkCompletion.js";
 import { selectedPhrase, touchesEmbed, type CueTarget, type RenderedNote, type TargetRect } from "../services/cueTargets.js";
 import styles from "./CuePlacement.module.css";
@@ -145,7 +145,7 @@ export function SelectionCue({ renderedRef, disabled, shelf, onMake, onUse, onMa
 
 /** What is being placed, or what was just placed with a way back. */
 export function CuePlacementBar({ placing, notice, onCancel, onUndo, onDismiss }: {
-  placing: CarriedCue | null;
+  placing: Carried | null;
   notice: PlacedNotice | null;
   onCancel: () => void;
   onUndo: () => void;
@@ -157,10 +157,14 @@ export function CuePlacementBar({ placing, notice, onCancel, onUndo, onDismiss }
         {placing ? (
           <>
             <span className={styles.barText}>
-              Placing <strong>{placing.action.label}</strong>
+              Placing <strong>{placing.kind === "cue" ? placing.action.label : placing.words}</strong>
               <span className={styles.barHint}>
-                Click a word, a gap, or beside or between paragraphs. <kbd>↑</kbd> <kbd>↓</kbd> to step,{" "}
-                <kbd>→</kbd> for beside, <kbd>Enter</kbd> to place.
+                {placing.kind === "reference" ? "Click the words it should be on." : (
+                  <>
+                    Click a word, a gap, or beside or between paragraphs. <kbd>↑</kbd> <kbd>↓</kbd> to step,{" "}
+                    <kbd>→</kbd> for beside, <kbd>Enter</kbd> to place.
+                  </>
+                )}
               </span>
             </span>
             <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>

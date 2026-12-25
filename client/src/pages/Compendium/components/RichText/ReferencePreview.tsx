@@ -59,13 +59,22 @@ export const RetryButton: React.FC<RetryButtonProps> = ({ shown, busy, onRetry, 
   );
 };
 
+/** A mention made of the words of a running text, which wrap with it and can be dragged. */
+export interface PhraseTrigger {
+  className?: string;
+  /** Nothing opens, and what is open closes: something is being moved over the text. */
+  previewsOff?: boolean;
+  onDragStart?: (event: React.DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
+}
+
 type ReferencePreviewProps = {
   /** The popover's accessible name, e.g. the spell's or item's name. */
   label: string;
   /** Accessible name of the pinned preview's close button. */
   closeLabel: string;
   /** Starts loading the details the preview shows. */
-  prefetch: () => void;
+  prefetch?: () => void;
   /** The mention's text. */
   children: React.ReactNode;
   /** The preview's content, rendered only while it is open; useClosePreview closes it. */
@@ -74,17 +83,19 @@ type ReferencePreviewProps = {
   preferSide?: boolean;
   /** A mention inside a sentence: it takes the room of its words, whatever its host does to buttons. */
   inText?: boolean;
+  /** Browsers keep a `<button>` in one piece, so these words are a span that acts as one. */
+  phrase?: PhraseTrigger;
 };
 
 /**
  * A mention with a preview. Hover (after a short delay) or keyboard focus shows it; click,
  * Enter or a tap pins it until Escape, a click outside or its close button.
  */
-export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview, preferSide, inText }) => {
+export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, closeLabel, prefetch, children, preview, preferSide, inText, phrase }) => {
   const popoverId = useId();
   const reader = useContext(ReaderMemory)?.store;
   const lineage = useContext(Lineage);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const openTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -167,52 +178,80 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
 
   const cancelClose = () => window.clearTimeout(closeTimer.current);
   const pinned = mode === "pinned";
+  const isOff = phrase?.previewsOff === true;
+  if (isOff && mode !== "closed") setMode("closed");
+  useEffect(() => {
+    if (isOff) clearTimers();
+  }, [isOff]);
+
+  const activate = (byKeyboard: boolean) => {
+    if (isOff) return;
+    clearTimers();
+    if (pinned) {
+      close();
+      return;
+    }
+    focusOnPin.current = byKeyboard;
+    open("pinned");
+  };
+  const triggerProps: React.HTMLAttributes<HTMLElement> = {
+    "aria-expanded": mode !== "closed",
+    "aria-controls": mode !== "closed" ? popoverId : undefined,
+    "aria-haspopup": "dialog",
+    onPointerEnter: event => {
+      if (event.pointerType !== "mouse" || isOff) return;
+      cancelClose();
+      if (mode === "closed" && !releaseDismissal.current) openTimer.current = window.setTimeout(() => {
+        prefetch?.();
+        open("peek");
+      }, OPEN_DELAY);
+    },
+    onPointerLeave: event => {
+      if (event.pointerType !== "mouse") return;
+      releaseHover();
+      scheduleClose();
+    },
+    onFocus: event => {
+      if (isOff) return;
+      prefetch?.();
+      // Back puts the focus on the mention it left from: that is no request to read it again.
+      if (mode === "closed" && !reader?.restoringFocus() && event.currentTarget.matches(":focus-visible")) open("peek");
+    },
+    onBlur: event => {
+      const next = event.relatedTarget;
+      const intoPopover = next instanceof Node && document.getElementById(popoverId)?.contains(next);
+      if (mode === "peek" && !intoPopover) close();
+    },
+    onClick: event => activate(event.detail === 0),
+  };
 
   return (
     <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={styles.trigger}
-        data-mention={inText || undefined}
-        aria-expanded={mode !== "closed"}
-        aria-controls={mode !== "closed" ? popoverId : undefined}
-        aria-haspopup="dialog"
-        onPointerEnter={event => {
-          if (event.pointerType !== "mouse") return;
-          cancelClose();
-          if (mode === "closed" && !releaseDismissal.current) openTimer.current = window.setTimeout(() => {
-            prefetch();
-            open("peek");
-          }, OPEN_DELAY);
-        }}
-        onPointerLeave={event => {
-          if (event.pointerType !== "mouse") return;
-          releaseHover();
-          scheduleClose();
-        }}
-        onFocus={event => {
-          prefetch();
-          // Back puts the focus on the mention it left from: that is no request to read it again.
-          if (mode === "closed" && !reader?.restoringFocus() && event.currentTarget.matches(":focus-visible")) open("peek");
-        }}
-        onBlur={event => {
-          const next = event.relatedTarget;
-          const intoPopover = next instanceof Node && document.getElementById(popoverId)?.contains(next);
-          if (mode === "peek" && !intoPopover) close();
-        }}
-        onClick={event => {
-          clearTimers();
-          if (pinned) {
-            close();
-            return;
-          }
-          focusOnPin.current = event.detail === 0; // keyboard activation
-          open("pinned");
-        }}
-      >
-        {children}
-      </button>
+      {phrase ? (
+        <span
+          {...triggerProps}
+          ref={triggerRef}
+          role="button"
+          tabIndex={0}
+          className={`${styles.trigger} ${phrase.className ?? ""}`}
+          data-phrase=""
+          onKeyDown={event => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            // Space would scroll the text.
+            event.preventDefault();
+            if (!event.repeat) activate(true);
+          }}
+          draggable={phrase.onDragStart !== undefined}
+          onDragStart={phrase.onDragStart}
+          onDragEnd={phrase.onDragEnd}
+        >
+          {children}
+        </span>
+      ) : (
+        <button {...triggerProps} ref={triggerRef as React.RefObject<HTMLButtonElement | null>} type="button" className={styles.trigger} data-mention={inText || undefined}>
+          {children}
+        </button>
+      )}
       {mode !== "closed" && (
         <Popover
           id={popoverId}

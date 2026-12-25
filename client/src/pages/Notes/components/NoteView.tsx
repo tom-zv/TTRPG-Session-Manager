@@ -15,13 +15,15 @@ import {
 } from "react-icons/fi";
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
-import { moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
+import { deleteAction, moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
+import { describePicture, pictureAt } from "shared/domain/notes/fileLink.js";
 import { findPassageLine } from "shared/domain/notes/linkTarget.js";
 import { spliceLink } from "shared/domain/notes/linkText.js";
-import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
+import { referenceWords, replaceReference, rewordReference } from "shared/domain/notes/referenceEdit.js";
+import { isFoundAction, listHeadings, scanActions, scanObsidianSpans, type FoundAction, type FoundCompendiumReference, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
-import type { ActionPlacement, NoteAction } from "shared/domain/notes/types.js";
+import type { ActionPlacement, CompendiumReference, NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -47,7 +49,7 @@ import {
   type NoteEditSession,
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
-import { replaceSource, showPassage, type Passage } from "../services/noteSurface.js";
+import { replaceSource, showPassage, type Passage, type ReferenceEdit } from "../services/noteSurface.js";
 import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "./CreateLinkedNote.js";
@@ -59,8 +61,12 @@ import { HistoryNotice } from "./NoteHistory/HistoryNotice.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
 import { LinkPopover } from "./NoteLinkList.js";
+import { PictureDescription } from "./PictureDescription.js";
+import { nameReference } from "./NoteMarkdown/CompendiumReference.js";
 import { NoteMarkdown } from "./NoteMarkdown/NoteMarkdown.js";
 import { NoteLinkContext } from "./NoteMarkdown/NotePreview.js";
+import { ReferencePicker } from "./ReferencePicker.js";
+import { ReferenceWords } from "./ReferenceWords.js";
 
 /**
  * A one-time request for the tab that shows `path`: reveal a source line in the rendered note,
@@ -301,8 +307,11 @@ function readOutline(container: HTMLElement) {
 
 /** The outline of a draft being edited, from its source headings, so it follows the text as typed. */
 const sourceOutline = (text: string) =>
-  nestOutline(listHeadings(text).flatMap(({ level, text: label, line }) =>
-    label ? [{ line: String(line), label, level }] : []));
+  nestOutline(listHeadings(text).flatMap(({ level, text: heading, line }) => {
+    // Without markers and comments, as it reads.
+    const label = heading.replace(/%%.*?%%/g, "").trim();
+    return label ? [{ line: String(line), label, level }] : [];
+  }));
 
 function OutlineList({ headings, onSelect }: { headings: OutlineHeading[]; onSelect: (line: string) => void }) {
   return (
@@ -377,6 +386,12 @@ export function NoteView({
   const [dialog, setDialog] = useState<DialogState | null>(null);
   /** Selected text being turned into a note link, with the version its offsets were read from. */
   const [linking, setLinking] = useState<{ path: string; hash: string; phrase: CueTarget; anchor: PopoverAnchor } | null>(null);
+  /** The picture whose description is being edited: its link's offset, in the version it was read from. */
+  const [describing, setDescribing] = useState<{ path: string; hash: string; offset: number; picture: string; description: string } | null>(null);
+  /** The reference that gets another record or other words, in the version it was read from. */
+  const [rereferring, setRereferring] = useState<{
+    path: string; hash: string; target: FoundCompendiumReference; words: string; edit: "record" | "words";
+  } | null>(null);
   /** A missing link whose note is being created. */
   const [creating, setCreating] = useState<{ path: string; name: string; embed: boolean } | null>(null);
   /** The note whose history is open. */
@@ -390,7 +405,10 @@ export function NoteView({
   const [localFailure, setLocalFailure] = useState<ActionEditFailure | null>(null);
   const failure = tabSession ? tabSession.state.failure : localFailure;
   const setFailure = tabSession?.updateFailure ?? setLocalFailure;
-  const edits = useNoteEdits(dialog?.path ?? linking?.path ?? path, dialog?.hash ?? linking?.hash ?? note.data?.hash);
+  const edits = useNoteEdits(
+    dialog?.path ?? linking?.path ?? describing?.path ?? rereferring?.path ?? path,
+    dialog?.hash ?? linking?.hash ?? describing?.hash ?? rereferring?.hash ?? note.data?.hash,
+  );
   const renderedRef = useRef<RenderedNote | null>(null);
   // Open while it holds something, until the GM opens or closes it.
   const [shelfChoice, setShelfChoice] = useState<boolean | null>(null);
@@ -686,6 +704,8 @@ export function NoteView({
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || !isActivePane || currentEdit || dialog.path !== path)) setDialog(null);
   if (linking && (!isActive || !isActivePane || currentEdit || linking.path !== path)) setLinking(null);
+  if (describing && (!isActive || !isActivePane || currentEdit || describing.path !== path)) setDescribing(null);
+  if (rereferring && (!isActive || !isActivePane || currentEdit || rereferring.path !== path)) setRereferring(null);
   if (creating && (!isActive || currentEdit || creating.path !== path)) setCreating(null);
 
   if (historyOf !== null && (!isActive || historyOf !== path)) setHistoryOf(null);
@@ -799,6 +819,50 @@ export function NoteView({
     }, `Linked “${phrase.phrase}”`);
   };
 
+  const openDescription = (offset: number) => {
+    if (!note.data) return;
+    const { content, hash, path: notePath } = note.data;
+    const found = pictureAt(content, offset, { notePaths, assetPaths }, notePath);
+    setFailure(found.ok ? null : { path: notePath, error: `${found.error}. Nothing was changed.` });
+    if (found.ok) setDescribing({ path: notePath, hash, offset, picture: found.value.path, description: found.value.description });
+  };
+
+  /** Writes the description into the version it was opened on; a note changed since is refused. */
+  const saveDescription = (description: string): string | null => {
+    if (!describing || !note.data) return "The note is not loaded";
+    const { offset, path: fromPath, hash } = describing;
+    const change = (content: string) => describePicture(content, offset, description, { notePaths, assetPaths }, fromPath);
+    const tried = note.data.hash === hash ? change(note.data.content) : null;
+    if (tried && !tried.ok) return tried.error;
+    setDescribing(null);
+    setFailure(null);
+    void cuePlacement.commitText(change, description.trim() ? "Description saved" : "Description taken away");
+    return null;
+  };
+
+  const editReference = (target: FoundCompendiumReference, edit: ReferenceEdit) => {
+    if (!note.data) return;
+    const { content, hash, path: notePath } = note.data;
+    setFailure(null);
+    if (edit === "remove") void cuePlacement.commitText(text => deleteAction(text, target), "Reference removed, the words stay");
+    else setRereferring({ path: notePath, hash, target, words: referenceWords(content, target), edit });
+  };
+
+  /** Writes the change into the version it was opened on; a note changed since is refused. */
+  const saveReference = (message: string, change: (content: string, target: FoundCompendiumReference) => ParseResult<string>): string | null => {
+    if (!rereferring || !note.data) return "The note is not loaded";
+    const { target, hash } = rereferring;
+    const tried = note.data.hash === hash ? change(note.data.content, target) : null;
+    if (tried && !tried.ok) return tried.error;
+    setRereferring(null);
+    setFailure(null);
+    void cuePlacement.commitText(content => change(content, target), message);
+    return null;
+  };
+  const saveWords = (words: string) => saveReference("Words changed", (content, target) => rewordReference(content, target, words));
+  const saveRecord = (reference: CompendiumReference) =>
+    saveReference(`Now refers to ${nameReference(reference)}`, (content, target) => replaceReference(content, target, reference));
+
   const save = async (action: NoteAction) => {
     if (!dialog) return;
     setDialog(null);
@@ -842,7 +906,7 @@ export function NoteView({
     ? dialogAction(dialog.target, note.data.content)
     : null;
 
-  const cues = useMemo(() => note.data ? scanActions(note.data.content).actions : [], [note.data]);
+  const cues = useMemo(() => note.data ? scanActions(note.data.content).actions.filter(isFoundAction) : [], [note.data]);
   const actionCount = cues.length;
   const shelf = useMemo(() => cues.filter(cue => cue.form === "shelf"), [cues]);
   const shelfOpen = shelfChoice ?? shelf.length > 0;
@@ -1047,7 +1111,7 @@ export function NoteView({
               editsDisabled={edits.pending}
               canShelve={cuePlacement.canShelve}
               isOver={cuePlacement.overShelf}
-              isGiving={cuePlacement.carried !== null && !cuePlacement.canShelve}
+              isGiving={cuePlacement.carried?.kind === "cue" && !cuePlacement.canShelve}
               asStrip={twoColumns}
               dropHandlers={cuePlacement.shelfHandlers}
               onShelve={cuePlacement.shelve}
@@ -1184,6 +1248,8 @@ export function NoteView({
                       onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
                       onEditAction={(target, button) => open(button, { target })}
                       onDeleteAction={target => void remove(target)}
+                      onDescribePicture={openDescription}
+                      onEditReference={editReference}
                       onPickUpAction={cuePlacement.pickUp}
                       onPutDownAction={putDown}
                       onCreateNote={editable && linksCanBeMissing && onOpenNewTab
@@ -1198,13 +1264,13 @@ export function NoteView({
                 {(cuePlacement.target ?? phraseTarget ?? linking?.phrase) && (
                   <CueTargetMark
                     target={(cuePlacement.target ?? phraseTarget ?? linking?.phrase)!}
-                    effect={cuePlacement.carried?.action.effects[0]?.type}
+                    effect={cuePlacement.carried?.kind === "cue" ? cuePlacement.carried.action.effects[0]?.type : undefined}
                   />
                 )}
                 {editable && (
                   <SelectionCue
                     renderedRef={renderedRef}
-                    disabled={!isActive || dialog !== null || linking !== null || cuePlacement.carried !== null || edits.pending}
+                    disabled={!isActive || dialog !== null || linking !== null || describing !== null || rereferring !== null || cuePlacement.carried !== null || edits.pending}
                     shelf={shelf}
                     onMake={openForPhrase}
                     onMakeLink={openLinkFor}
@@ -1270,6 +1336,34 @@ export function NoteView({
           content={note.data.content}
           onPick={writeSelectionLink}
           onClose={() => setLinking(null)}
+        />
+      )}
+      {describing && (
+        <PictureDescription
+          path={describing.picture}
+          initial={describing.description}
+          returnFocusRef={titleRef}
+          onSave={saveDescription}
+          onClose={() => setDescribing(null)}
+        />
+      )}
+      {rereferring?.edit === "record" && (
+        <ReferencePicker
+          title="Choose again"
+          words={rereferring.words}
+          current={rereferring.target.reference}
+          returnFocusRef={titleRef}
+          onPick={saveRecord}
+          onClose={() => setRereferring(null)}
+        />
+      )}
+      {rereferring?.edit === "words" && (
+        <ReferenceWords
+          reference={rereferring.target.reference}
+          initial={rereferring.words}
+          returnFocusRef={titleRef}
+          onSave={saveWords}
+          onClose={() => setRereferring(null)}
         />
       )}
       {creating && (

@@ -1,0 +1,28 @@
+/* Global CSS loads after CSS modules, so `.dialog` is doubled to outrank the Dialog's own rules. */
+.dialog.dialog {
+  width: min(38rem, calc(100vw - 2rem));
+  max-height: min(34rem, 80vh);
+}
+
+.dialog.dialog > :global(.dialog-content) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.words,
+.error {
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.words {
+  color: var(--text-secondary);
+}
+
+.error {
+  color: var(--danger-text);
+}

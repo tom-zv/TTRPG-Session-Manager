@@ -1,12 +1,18 @@
-import { scanActions, scanObsidianSpans } from "./actionScanner.js";
-import type { FoundAction } from "./actionScanner.js";
-import { nameOf, parseWikiTarget, resolveVaultImage, resolveWikiTarget, WIKILINK } from "./noteReferences.js";
+import { isFoundAction, scanActions, scanObsidianSpans } from "./actionScanner.js";
+import type { FoundAction, FoundCompendiumReference } from "./actionScanner.js";
+import { readEmbedText } from "./fileLink.js";
+import { readPdfPage } from "./linkTarget.js";
+import { nameOf, parseWikiTarget, resolveVaultImage, resolveWikiTarget, WIKILINK, type LinkResolution } from "./noteReferences.js";
 
 export interface PrepareContext {
   /** Vault-relative path of the note being shown, used to resolve relative links. */
   notePath: string;
   notePaths: string[];
   assetPaths: string[];
+  /** Given with `pdfUrl`; without them a link to a PDF is text. */
+  pdfPaths?: readonly string[];
+  /** For a link to a PDF: the files it can mean, none when it is missing, and the page it names. */
+  pdfUrl?: (candidates: string[], page: number | null) => string;
   assetUrl: (path: string) => string;
   /** `fragment` is what the link names after `#`: a heading chain or a `^block` ID. */
   noteUrl: (path: string, fragment?: string) => string;
@@ -25,6 +31,7 @@ export interface PrepareContext {
 
 export type PreparedAction =
   | ({ kind: "action" } & FoundAction)
+  | ({ kind: "reference" } & FoundCompendiumReference)
   | { kind: "invalid"; reason: string; range: { start: number; end: number } };
 
 export interface PreparedNote {
@@ -34,12 +41,16 @@ export interface PreparedNote {
   actionLinkOffsets: number[];
   /** For each character of `markdown`, its offset in the note, or -1 for generated text. */
   sourceOffsets: number[];
+  /** Where a picture of the vault starts in `markdown`, with where its link starts in the note. */
+  pictures: ReadonlyMap<number, number>;
 }
 
-/** Text with each character's offset in the note, or -1 for generated text. */
+/** Text with each character's offset in the note, or -1 for generated text; see `pictureFrom`. */
 interface Tracked { text: string; offsets: number[] }
 
 const GENERATED = -1;
+/** The `!` of a rewritten picture is generated, and still tells where the picture came from. */
+const pictureFrom = (offset: number) => -2 - offset;
 const generated = (text: string): Tracked => ({ text, offsets: Array<number>(text.length).fill(GENERATED) });
 const fromSource = (text: string, start: number): Tracked =>
   ({ text, offsets: Array.from({ length: text.length }, (_unused, index) => start + index) });
@@ -66,7 +77,12 @@ function replaceTracked(
     keep(end, match.index);
     const replacement = replace(match);
     const kept = opaque ? -1 : match[0].indexOf(replacement);
-    if (kept < 0) pieces.push(generated(replacement));
+    if (kept < 0) {
+      const piece = generated(replacement);
+      const from = tracked.offsets[match.index]!;
+      if (from >= 0 && replacement.startsWith("![")) piece.offsets[0] = pictureFrom(from);
+      pieces.push(piece);
+    }
     else keep(match.index + kept, match.index + kept + replacement.length);
     end = match.index + match[0].length;
   }
@@ -83,6 +99,10 @@ function escapePlainText(text: string): string {
   return text.replace(/[\\[\]*_~<>#]/g, "\\$&");
 }
 
+/** The files a link can mean: one, several to choose from, or none. */
+export const resolvedPaths = (resolution: LinkResolution): string[] =>
+  resolution.status === "resolved" ? [resolution.path] : resolution.status === "ambiguous" ? resolution.candidates : [];
+
 function rewriteWikiLink(embed: boolean, contents: string, alias: string | undefined, context: PrepareContext, inLabel: boolean): string {
   const link = parseWikiTarget(contents, alias !== undefined);
   const { target, fragment, rawFragment } = link;
@@ -94,13 +114,22 @@ function rewriteWikiLink(embed: boolean, contents: string, alias: string | undef
   if (embed && kind === "image") {
     const name = nameOf(target);
     if (inLabel) return name;
+    const { description, size } = readEmbedText(alias);
+    // Escaped, the pipe before the width does not end a table's cell.
+    const shown = escapeLabel(description.trim() || name) + (size === null ? "" : "\\|" + size);
     // An image cannot ask which one is meant, so it shows the first.
     const path = resolution?.status === "resolved" ? resolution.path
       : resolution?.status === "ambiguous" ? resolution.candidates[0] : undefined;
-    return path ? "![" + escapeLabel(name) + "](" + context.assetUrl(path) + ")" : escapePlainText(name);
+    return path ? "![" + shown + "](" + context.assetUrl(path) + ")" : escapePlainText(name);
   }
 
   if (inLabel) return label;
+  if (kind === "pdf" && resolution && context.pdfUrl) {
+    const page = readPdfPage(fragment);
+    // An embedded PDF is a link too: the reader never shows the document inside a note.
+    const shown = alias?.trim() || (page === null ? target : `${target}, page ${page}`);
+    return "[" + escapeLabel(shown) + "](" + context.pdfUrl(resolvedPaths(resolution), page) + ")";
+  }
   if (kind !== "note" || !resolution) return escapePlainText(label);
   if (embed && resolution.status === "resolved" && context.embedUrl) {
     return "[" + escapeLabel(label) + "](" + context.embedUrl(resolution.path, fragment) + ")";
@@ -146,7 +175,8 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
   const scanned = scanActions(text);
   const actions: PreparedAction[] = [
     // A shelved action is no part of the text: its marker is left out like any other comment.
-    ...scanned.actions.filter(action => action.form !== "shelf").map(action => ({ kind: "action" as const, ...action })),
+    ...scanned.actions.filter(action => action.form !== "shelf").map((found): PreparedAction =>
+      isFoundAction(found) ? { kind: "action", ...found } : { kind: "reference", ...found }),
     ...scanned.problems.map(problem => ({ kind: "invalid" as const, ...problem })),
   ];
   actions.sort((a, b) => a.range.start - b.range.start);
@@ -199,16 +229,22 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
     appendThrough(item.range.start);
     actionLinkOffsets.push(markdownLength);
     append(generated("["));
-    if (item.kind === "action" && item.wrapped) {
+    if (item.kind !== "invalid" && item.wrapped) {
       offset = item.wrapped.start;
       appendThrough(item.wrapped.end, true);
     } else {
       append(generated(item.kind === "action" ? escapeLabel(item.action.label) : "invalid action"));
     }
-    append(generated("](ttrpg-action:" + index + ")"));
+    append(generated((item.kind === "reference" ? "](ttrpg-reference:" : "](ttrpg-action:") + index + ")"));
     offset = item.range.end;
   }
   appendThrough(text.length);
-  const { text: markdown, offsets: sourceOffsets } = joinTracked(chunks);
-  return { markdown, actions, actionLinkOffsets, sourceOffsets };
+  const { text: markdown, offsets } = joinTracked(chunks);
+  const pictures = new Map<number, number>();
+  const sourceOffsets = offsets.map((from, at) => {
+    if (from >= GENERATED) return from;
+    pictures.set(at, pictureFrom(from));
+    return GENERATED;
+  });
+  return { markdown, actions, actionLinkOffsets, sourceOffsets, pictures };
 }

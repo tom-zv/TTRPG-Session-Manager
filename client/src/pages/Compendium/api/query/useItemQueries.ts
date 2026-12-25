@@ -102,6 +102,34 @@ const fitsResolveLimits = (ref: ItemRef) =>
 
 const resolvedData = (results: UseQueryResult<ItemResolveResult>[]) => results.map(result => result.data);
 
+/** The distinct references of a document, in batches of at most ITEM_RESOLVE_LIMIT. One the server would refuse is left out. */
+export function itemBatches(refs: readonly ItemRef[]): ResolveBatch[] {
+  const unique = new Map<string, ItemRef>();
+  for (const ref of refs) {
+    const key = itemRefKey(ref);
+    if (unique.has(key) || !fitsResolveLimits(ref)) continue;
+    const source = ref.source?.trim();
+    unique.set(key, { name: ref.name.trim(), ...(source ? { source } : {}) });
+  }
+  const keys = [...unique.keys()].sort();
+  const result: ResolveBatch[] = [];
+  for (let start = 0; start < keys.length; start += ITEM_RESOLVE_LIMIT) {
+    const batchKeys = keys.slice(start, start + ITEM_RESOLVE_LIMIT);
+    result.push({ keys: batchKeys, refs: batchKeys.map(key => unique.get(key)!) });
+  }
+  return result;
+}
+
+/** The read of one batch, dropped with the last document that shows it. */
+// The keys say which references are asked for.
+// eslint-disable-next-line @tanstack/query/exhaustive-deps
+export const itemBatchQuery = (viewer: ItemViewer, visit: ReferenceVisitKey, batch: ResolveBatch) => ({
+  queryKey: ITEM_KEYS.resolve(viewer, visit, batch.keys),
+  queryFn: ({ signal }: { signal: AbortSignal }) => ItemApi.resolve(batch.refs, viewer.campaignId, signal),
+  staleTime: Infinity,
+  gcTime: 0,
+});
+
 /**
  * The catalog items that a document's {@item} references name, as this viewer may see them, keyed
  * by itemRefKey. Distinct references go to the server in batches of at most ITEM_RESOLVE_LIMIT.
@@ -117,31 +145,11 @@ export function useItemReferences(
   visit: ReferenceVisitKey,
   refs: readonly ItemRef[]
 ): ReadonlyMap<string, ItemSummary> {
-  const batches = useMemo(() => {
-    const unique = new Map<string, ItemRef>();
-    for (const ref of refs) {
-      const key = itemRefKey(ref);
-      if (unique.has(key) || !fitsResolveLimits(ref)) continue;
-      const source = ref.source?.trim();
-      unique.set(key, { name: ref.name.trim(), ...(source ? { source } : {}) });
-    }
-    const keys = [...unique.keys()].sort();
-    const result: ResolveBatch[] = [];
-    for (let start = 0; start < keys.length; start += ITEM_RESOLVE_LIMIT) {
-      const batchKeys = keys.slice(start, start + ITEM_RESOLVE_LIMIT);
-      result.push({ keys: batchKeys, refs: batchKeys.map(key => unique.get(key)!) });
-    }
-    return result;
-  }, [refs]);
+  const batches = useMemo(() => itemBatches(refs), [refs]);
 
   const answers = useQueries({
     queries: viewer && canReadItems(viewer)
-      ? batches.map(batch => ({
-        queryKey: ITEM_KEYS.resolve(viewer, visit, batch.keys),
-        queryFn: ({ signal }: { signal: AbortSignal }) => ItemApi.resolve(batch.refs, viewer.campaignId, signal),
-        staleTime: Infinity,
-        gcTime: 0,
-      }))
+      ? batches.map(batch => itemBatchQuery(viewer, visit, batch))
       : [],
     combine: resolvedData,
   });

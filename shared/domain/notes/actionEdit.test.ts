@@ -10,7 +10,7 @@ import {
   replaceProblem,
   wrapAsLink,
 } from "./actionEdit.js";
-import { listHeadings, scanActions } from "./actionScanner.js";
+import { isFoundAction, listHeadings, scanActions } from "./actionScanner.js";
 import type { NoteAction, ParseResult } from "./types.js";
 
 const bell: NoteAction = { label: "Bell", effects: [{ type: "sfx", id: 41 }] };
@@ -24,7 +24,7 @@ function value(result: ParseResult<string>): string {
   return result.value;
 }
 
-const found = (text: string, index = 0) => scanActions(text).actions[index];
+const found = (text: string, index = 0) => scanActions(text).actions.filter(isFoundAction)[index];
 const afterHeading = (text: string) => listHeadings(text)[0].insertOffset;
 
 test("Inserting a block action puts the marker on its own line after the heading and leaves every other byte alone.", () => {
@@ -281,5 +281,92 @@ describe("placing and moving actions", () => {
     const text = `One ${marker}\n\nTwo\n`;
     const stale = found(text);
     expect(moveAction("New line\n" + text, stale, { at: "shelf" }).ok).toBe(false);
+  });
+
+  test("Cues inserted, moved and deleted inside a nested pair callout keep the quote marks of their place.", () => {
+    const pair = [
+      "> [!pair] Round 1",
+      "> > [!round] The moving target",
+      "> > First line.",
+      "> > Second line.",
+      ">",
+      "> > [!ruling] Ruling",
+      "> > DC 14 Perception.",
+      "",
+    ].join("\n");
+    const gong: NoteAction = { label: "Gong", effects: [{ type: "sfx", id: 9 }] };
+
+    // Row inserted between two lines inside a nested round gets `> > ` and quoted blank separators.
+    const withRow = value(placeAction(pair, { at: "row", offset: pair.indexOf("> > Second line.") }, bell));
+    expect(withRow).toBe(
+      [
+        "> [!pair] Round 1",
+        "> > [!round] The moving target",
+        "> > First line.",
+        "> >",
+        `> > ${marker}`,
+        "> >",
+        "> > Second line.",
+        ">",
+        "> > [!ruling] Ruling",
+        "> > DC 14 Perception.",
+        "",
+      ].join("\n"),
+    );
+    expect(found(withRow).form).toBe("block");
+
+    // Dropping beside a block cue inside a round (before or after) keeps `> > `.
+    const besideBefore = value(placeAction(withRow, { at: "beside", offset: withRow.indexOf(`> > ${marker}`) }, gong));
+    expect(besideBefore).toContain(`> > %%ttrpg Gong :: sfx:9%%\n> > ${marker}\n`);
+    const afterLine = withRow.indexOf(`> > ${marker}\n`) + `> > ${marker}\n`.length;
+    const besideAfter = value(placeAction(withRow, { at: "beside", offset: afterLine }, gong));
+    expect(besideAfter).toContain(`> > ${marker}\n> > %%ttrpg Gong :: sfx:9%%\n`);
+
+    // Moving the block cue inside the round to the shelf removes its quoted line and extra quoted blank line.
+    const movedToShelf = value(moveAction(withRow, found(withRow), { at: "shelf" }));
+    expect(movedToShelf).toBe(
+      [
+        "> [!pair] Round 1",
+        "> > [!round] The moving target",
+        "> > First line.",
+        "> >",
+        "> > Second line.",
+        ">",
+        "> > [!ruling] Ruling",
+        "> > DC 14 Perception.",
+        "",
+        shelved,
+        "",
+      ].join("\n"),
+    );
+
+    // Deleting a block cue inside a nested quote removes the whole quoted marker line (no stray `> >`).
+    const deleted = value(deleteAction(withRow, found(withRow)));
+    expect(deleted).not.toContain(marker);
+    expect(deleted).toBe(
+      [
+        "> [!pair] Round 1",
+        "> > [!round] The moving target",
+        "> > First line.",
+        "> >",
+        "> >",
+        "> > Second line.",
+        ">",
+        "> > [!ruling] Ruling",
+        "> > DC 14 Perception.",
+        "",
+      ].join("\n"),
+    );
+
+    // Inline, side, and link cues inside a round also insert, move, and delete cleanly with CRLF.
+    const crlf = pair.replace(/\n/g, "\r\n");
+    const withInline = value(placeAction(crlf, { at: "text", offset: crlf.indexOf("First") + "First".length }, bell));
+    expect(withInline).toContain(`> > First${marker} line.\r\n`);
+    const withLink = value(placeAction(crlf, at(crlf, "Perception"), bell));
+    expect(withLink).toContain("> > DC 14 %%ttrpg[%%Perception%%ttrpg] Bell :: sfx:41%%.\r\n");
+    expect(value(deleteAction(withLink, found(withLink)))).toBe(crlf);
+    const withSide = value(placeAction(crlf, { at: "side", offset: crlf.indexOf("Second line.") + "Second line.".length }, bell));
+    expect(withSide).toContain("> > Second line.%%ttrpg-side Bell :: sfx:41%%\r\n");
+    expect(value(deleteAction(withSide, found(withSide)))).toBe(crlf);
   });
 });

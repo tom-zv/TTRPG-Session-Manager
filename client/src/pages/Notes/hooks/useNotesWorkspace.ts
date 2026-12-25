@@ -302,17 +302,31 @@ export function useNotesWorkspace(
     return () => window.removeEventListener("popstate", recheckReturnedNote);
   }, [isActive, location, urlAddress, urlPath]);
 
+  const addressFor = (tab: NoteTab | undefined) => {
+    const fragment = tab?.arrival?.fragment;
+    const search = withNote(searchParams, tab?.path ?? null).toString();
+    return { pathname: "/notes", search: search && "?" + search, hash: fragment ? passageHash(fragment) : "" };
+  };
+
   /** Point the address at the active tab of `shown`, with its passage in the hash. */
   const writeAddress = useStableCallback((shown: NotesWorkspaceState, replace: boolean) => {
     const tab = getActiveTab(shown);
-    const fragment = tab?.arrival?.fragment;
-    const search = withNote(searchParams, tab?.path ?? null).toString();
-    const to = { pathname: "/notes", search: search && "?" + search, hash: fragment ? passageHash(fragment) : "" };
+    const to = addressFor(tab);
     if (!replace) return void navigate(to);
     const noteEntry = Math.random().toString(36).slice(2);
     // Recorded now: a link followed in the same click pushes over this entry before it renders.
     if (tab) entries.set(noteEntry, entryOf(tab, positionOf));
     navigate(to, { replace, state: { noteEntry } });
+  });
+
+  /**
+   * Adds a history entry with the same address for something shown over the page, named by `state`. Back
+   * leaves it and finds the note at the passage it was read at.
+   */
+  const pushOver = useStableCallback((over: object) => {
+    const tab = getActiveTab(latest.current);
+    if (tab) entries.set(entryId(location), entryOf(tab, positionOf));
+    navigate(addressFor(tab), { state: over });
   });
 
   // Back at /notes without a note in the address: restore the active tab's.
@@ -569,6 +583,7 @@ export function useNotesWorkspace(
     leaveQuestion,
     /** What the address names now, whether or not the workspace shows it yet. */
     address: { path: urlPath, fragment: urlFragment },
+    pushOver,
     takeState,
     isUntouched,
     hasChanged,

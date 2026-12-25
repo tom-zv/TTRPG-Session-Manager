@@ -20,8 +20,6 @@ import {
   FiColumns,
   FiCopy,
   FiFileText,
-  FiGrid,
-  FiLayers,
   FiLink,
   FiRefreshCw,
   FiRotateCcw,
@@ -30,11 +28,14 @@ import {
 } from "react-icons/fi";
 import { createPortal, flushSync } from "react-dom";
 import { useLocation } from "react-router-dom";
-import { insertBlockAction, insertInlineAction, replaceAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
-import { scanActions, type FoundAction } from "shared/domain/notes/actionScanner.js";
+import { deleteAction, insertBlockAction, insertInlineAction, placeAction, replaceAction, wrapAsLink } from "shared/domain/notes/actionEdit.js";
+import { isFoundAction, scanActions, type FoundAction, type FoundCompendiumReference } from "shared/domain/notes/actionScanner.js";
+import { describePicture, encodePath, pictureAt, relativePathTo, spliceFile } from "shared/domain/notes/fileLink.js";
 import { isTableRow, spliceLink } from "shared/domain/notes/linkText.js";
 import { isImageTarget, resolveVaultImage, resolveWikiTarget } from "shared/domain/notes/noteReferences.js";
-import type { NoteAction, ParseResult } from "shared/domain/notes/types.js";
+import { insertReference, referenceWords, replaceReference, rewordReference } from "shared/domain/notes/referenceEdit.js";
+import type { CompendiumReference, NoteAction, ParseResult } from "shared/domain/notes/types.js";
+import { isPdfPath } from "shared/domain/notes/vaultPath.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -55,19 +56,25 @@ import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../serv
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "../CreateLinkedNote.js";
 import { LinkListbox, linkOptionId, LinkPopover } from "../NoteLinkList.js";
+import { PictureDescription } from "../PictureDescription.js";
+import { ReferencePicker } from "../ReferencePicker.js";
+import { ReferenceWords } from "../ReferenceWords.js";
 import {
   replaceSource,
   type ImageLookup,
   type NoteSurface,
+  type ReferenceEdit,
   type SurfaceEdit,
   type SurfaceEvents,
   type SurfaceSettings,
 } from "../../services/noteSurface.js";
 import { useSourceMode } from "../../services/sourceMode.js";
 import { actionTrigger } from "./actionTrigger.js";
+import { InsertMenu } from "./InsertMenu.js";
 import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
 import { TableMenu, TableToolbar } from "./TableToolbar.js";
 import { TemplateDialog } from "./TemplateDialog.js";
+import { VaultFilePicker, type PickedFile } from "./VaultFilePicker.js";
 import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
 import type { EditorTableState, TableCommand } from "./surface/noteSurface.js";
 import { ConflictDialog, type Conflict } from "../NoteHistory/ConflictDialog.js";
@@ -149,6 +156,32 @@ interface TemplateInsertion {
   end: number;
   isEmptyNote: boolean;
 }
+
+/** The open **Insert picture or PDF** dialog: the draft it was opened on, and the selection as offsets in the shown text. */
+interface FileInsertion {
+  source: string;
+  sessionId: symbol;
+  start: number;
+  end: number;
+  /** The selected words, when a link can have them. */
+  label?: string;
+}
+
+/** A picture whose description is being edited: its link's offset in the draft it was opened on. */
+interface Describing {
+  source: string;
+  sessionId: symbol;
+  offset: number;
+  picture: string;
+  description: string;
+}
+
+/** Words about to refer to a record of the Compendium, or a reference being changed, in the draft it was opened on. */
+type Referring = { source: string; sessionId: symbol } & (
+  /** Offsets in the source, and the selected words, if any. */
+  | { edit: "insert"; start: number; end: number; words?: string }
+  | { edit: "record" | "words"; target: FoundCompendiumReference; words: string }
+);
 
 /** Text a link label cannot hold. */
 const NOT_A_LABEL = /[[\]|\r\n]/;
@@ -245,22 +278,7 @@ const comparePaths = (a: string, b: string) => {
   return lowerA < lowerB ? -1 : lowerA > lowerB ? 1 : a < b ? -1 : a > b ? 1 : 0;
 };
 
-const encodePathSegment = (segment: string) =>
-  encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
-
-function imageLink(notePath: string, assetPath: string): string {
-  const noteSegments = notePath.split("/");
-  const assetSegments = assetPath.split("/");
-  noteSegments.pop();
-  let shared = 0;
-  while (shared < noteSegments.length && shared < assetSegments.length
-    && noteSegments[shared] === assetSegments[shared]) shared += 1;
-  const relative = [
-    ...Array<string>(noteSegments.length - shared).fill(".."),
-    ...assetSegments.slice(shared),
-  ];
-  return "![](" + relative.map(encodePathSegment).join("/") + ")";
-}
+const imageLink = (notePath: string, assetPath: string) => `![](${encodePath(relativePathTo(assetPath, notePath))})`;
 
 function pastedImage(data: DataTransfer): { file: File; contentType: NoteImageContentType } | null {
   for (const item of Array.from(data.items)) {
@@ -277,8 +295,10 @@ function insertAtCursor(text: string, offset: number, action: NoteAction): Parse
   const textStart = sourceOffset(text, 0);
   let lineStart = offset;
   while (lineStart > textStart && !/[\r\n]/.test(text.charAt(lineStart - 1))) lineStart -= 1;
-  return text.slice(lineStart, offset).trim()
-    ? insertInlineAction(text, offset, action)
+  if (text.slice(lineStart, offset).trim()) return insertInlineAction(text, offset, action);
+  // Between two quoted lines the cue takes their quote marks, so that a quote or round stays whole.
+  return /^[ \t]*>/.test(text.slice(lineStart))
+    ? placeAction(text, { at: "row", offset: lineStart }, action)
     : insertBlockAction(text, lineStart, action);
 }
 
@@ -328,12 +348,15 @@ export function NoteEditor({
   const [command, setCommand] = useState<LinkCommand | null>(null);
   const [creating, setCreating] = useState<Creating | null>(null);
   const [templateDialog, setTemplateDialog] = useState<TemplateInsertion | null>(null);
+  const [filePicker, setFilePicker] = useState<FileInsertion | null>(null);
+  const [describing, setDescribing] = useState<Describing | null>(null);
+  const [referring, setReferring] = useState<Referring | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
   const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
   /** Something was started on the text as it is. Neither a newer file nor an autosave comes between. */
   const isHolding = isCovered || pasteSnapshot.state?.kind === "uploading" || asking !== null
-    || [insertion, command, creating, templateDialog, conflict].some(open => open !== null);
+    || [insertion, command, creating, templateDialog, filePicker, describing, referring, conflict].some(open => open !== null);
   /** The file may hold a text that was sent. Until that is known, this text is unsaved whatever it equals. */
   const isUnsettled = session.autosaving || session.unanswered.length > 0;
   // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
@@ -413,6 +436,9 @@ export function NoteEditor({
   if (templateDialog && !(listOwner && templateDialog.sessionId === session.id && templateDialog.source === draft)) {
     setTemplateDialog(null);
   }
+  if (filePicker && !(listOwner && filePicker.sessionId === session.id && filePicker.source === draft)) setFilePicker(null);
+  if (describing && !(listOwner && describing.sessionId === session.id && describing.source === draft)) setDescribing(null);
+  if (referring && !(listOwner && referring.sessionId === session.id && referring.source === draft)) setReferring(null);
 
   const context = useMemo(
     () => (completion ? linkContext(completion.source, completion.caret, completion.label) : null),
@@ -697,7 +723,7 @@ export function NoteEditor({
   };
 
   /** Opens the picker on an action of the text, to change it in place. */
-  const editCue: SurfaceEvents["editCue"] = ({ from }, button) => {
+  const editCue: SurfaceEvents["editCue"] = ({ from }, button): void => {
     const { surface } = place;
     if (!surface || isBusy() || surface.isComposing()) return;
     if (insertion) {
@@ -708,6 +734,7 @@ export function NoteEditor({
     const start = sourceOffset(source, from);
     const editing = scanActions(source).actions.find(({ range }) => range.start === start);
     if (!editing) return;
+    if (!isFoundAction(editing)) return editReference({ from }, "record");
     updateStatus({ error: null });
     const anchor = surface.anchorAt(from);
     setInsertion({
@@ -1012,7 +1039,7 @@ export function NoteEditor({
   const { vault } = links;
   const imageFor = useCallback<ImageLookup>((embed, target) => {
     if (!vault) return undefined;
-    if (!embed) return resolveVaultImage(target, vault.assetPaths, path) ?? (isImageTarget(target) ? null : undefined);
+    if (!embed) return resolveVaultImage(target, vault.assetPaths, path, true) ?? (isImageTarget(target) ? null : undefined);
     const { kind, resolution } = resolveWikiTarget(true, { target, hasHash: false }, vault, path);
     if (kind !== "image") return undefined;
     if (resolution?.status === "resolved") return resolution.path;
@@ -1095,6 +1122,18 @@ export function NoteEditor({
     syncTableState(surface, editor);
   };
 
+  const insertNewRound = () => {
+    const { surface } = place;
+    if (!surface || !editor || isBusy() || surface.isComposing()) return;
+    const result = editor.insertRoundIn(surface);
+    if (!result.ok) {
+      updateStatus({ error: result.error });
+    } else {
+      updateStatus({ error: null });
+    }
+    syncTableState(surface, editor);
+  };
+
   const openTemplateDialog = () => {
     const { surface } = place;
     if (!surface || isBusy() || surface.isComposing()) return;
@@ -1131,6 +1170,173 @@ export function NoteEditor({
     syncTableState(surface, editor);
   };
 
+  const openFilePicker = () => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    const source = surface.source();
+    const { start, end } = surface.selection();
+    const selected = textareaValue(source).slice(start, end);
+    const label = selected.trim();
+    updateStatus({ error: null });
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setFilePicker({
+      source,
+      sessionId: session.id,
+      start,
+      end,
+      ...(label && !NOT_A_LABEL.test(label) && { label }),
+    });
+  };
+
+  /** Puts the file where the caret was. A picture goes behind selected text; a PDF's link takes it as its words. */
+  const insertFile = ({ path: filePath, description, page }: PickedFile): string | null => {
+    const { surface } = place;
+    if (!filePicker || !vault || !surface) return "The list of files is not loaded";
+    if (isBusy() || surface.isComposing()) return "The note is saving or reloading";
+    const { source, label } = filePicker;
+    if (source !== surface.source()) return "The note changed while the dialog was open";
+    let { start, end } = filePicker;
+    if (label !== undefined && isPdfPath(filePath)) {
+      start += textareaValue(source).slice(start, end).indexOf(label);
+      end = start + label.length;
+    } else {
+      start = end;
+    }
+    const spliced = spliceFile(source, {
+      range: { start: sourceOffset(source, start), end: sourceOffset(source, end) },
+      path: filePath,
+      fromPath: path,
+      vault,
+      description,
+      page,
+      ...(start !== end && { label }),
+    });
+    if (!spliced.ok) return spliced.error;
+    setFilePicker(null);
+    surface.editSource(spliced.value.source, textareaValue(spliced.value.source.slice(0, spliced.value.range.end)).length);
+    return null;
+  };
+
+  const openDescription: SurfaceEvents["describePicture"] = from => {
+    const { surface } = place;
+    if (!surface || !vault || isBusy() || surface.isComposing()) return;
+    const source = surface.source();
+    const offset = sourceOffset(source, from);
+    const found = pictureAt(source, offset, vault, path);
+    updateStatus({ error: found.ok ? null : `${found.error}. Nothing was changed.` });
+    if (!found.ok) return;
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setDescribing({ source, sessionId: session.id, offset, picture: found.value.path, description: found.value.description });
+  };
+
+  const saveDescription = (description: string): string | null => {
+    const { surface } = place;
+    if (!describing || !vault || !surface) return "The list of files is not loaded";
+    if (isBusy() || surface.isComposing()) return "The note is saving or reloading";
+    if (describing.source !== surface.source()) return "The note changed while the dialog was open";
+    const described = describePicture(describing.source, describing.offset, description, vault, path);
+    if (!described.ok) return described.error;
+    setDescribing(null);
+    if (described.value !== describing.source) surface.editSource(described.value);
+    return null;
+  };
+
+  const fileBlockedReason = () => {
+    const { surface } = place;
+    if (composing) return "Finish composing text first";
+    if (!surface || !editor) return null;
+    if (!vault) return "The list of files is not loaded";
+    const source = surface.source();
+    return editor.linkBlockedReasonOf(surface)
+      ?? (linkAllowed(source, sourceOffset(source, surface.selection().end)) ? null : "Cannot insert inside code, a comment or an action");
+  };
+
+  /** Where a reference goes: around the selected words without the spaces beside them, or at the caret. */
+  const referencePlace = (surface: NoteSurface) => {
+    const source = surface.source();
+    let { start, end } = surface.selection();
+    const selected = textareaValue(source).slice(start, end);
+    const words = selected.trim();
+    start = words ? start + selected.indexOf(words) : end;
+    end = start + words.length;
+    return { source, start: sourceOffset(source, start), end: sourceOffset(source, end), ...(words && { words }) };
+  };
+
+  const referenceBlockedReason = () => {
+    const { surface } = place;
+    if (composing) return "Finish composing text first";
+    if (!surface || !editor) return null;
+    const blocked = editor.linkBlockedReasonOf(surface);
+    if (blocked) return blocked;
+    const { source, start, end } = referencePlace(surface);
+    // Whether any record could go here.
+    const tried = insertReference(source, { start, end }, "Name", { kind: "creature", name: "Name" });
+    return tried.ok ? null : tried.error;
+  };
+
+  const openReferencePicker = () => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    const blocked = referenceBlockedReason();
+    updateStatus({ error: blocked && `${blocked}. Nothing was inserted.` });
+    if (blocked) return;
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setReferring({ ...referencePlace(surface), sessionId: session.id, edit: "insert" });
+  };
+
+  const editReference = ({ from }: { from: number }, edit: ReferenceEdit) => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    const source = surface.source();
+    const start = sourceOffset(source, from);
+    const target = scanActions(source).actions.find(({ range }) => range.start === start);
+    if (target?.form !== "reference") return;
+    updateStatus({ error: null });
+    if (edit === "remove") {
+      const removed = deleteAction(source, target);
+      if (!removed.ok) return updateStatus({ error: `${removed.error}. Nothing was changed.` });
+      surface.editSource(removed.value);
+      surface.focus();
+      return;
+    }
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setReferring({ source, sessionId: session.id, edit, target, words: referenceWords(source, target) });
+  };
+
+  /** One undo step on the draft the dialog was opened on, or the reason why nothing was written. */
+  const writeReference = (change: (from: Referring) => ParseResult<{ text: string; caret?: number }>): string | null => {
+    const { surface } = place;
+    if (!referring || !surface) return "The editor is not open";
+    if (isBusy() || surface.isComposing()) return "The note is saving or reloading";
+    if (referring.source !== surface.source()) return "The note changed while the dialog was open";
+    const written = change(referring);
+    if (!written.ok) return written.error;
+    setReferring(null);
+    const { text, caret } = written.value;
+    if (text !== referring.source) surface.editSource(text, caret);
+    return null;
+  };
+  const asText = (result: ParseResult<string>): ParseResult<{ text: string }> =>
+    (result.ok ? { ok: true, value: { text: result.value } } : result);
+
+  const pickReference = (reference: CompendiumReference) => writeReference(from => {
+    if (from.edit !== "insert") return asText(replaceReference(from.source, from.target, reference));
+    const written = insertReference(from.source, from, reference.name, reference);
+    if (!written.ok) return written;
+    const { source, range } = written.value;
+    return { ok: true, value: { text: source, caret: textareaValue(source.slice(0, range.end)).length } };
+  });
+  const saveReferenceWords = (words: string) => writeReference(from =>
+    asText(from.edit === "insert" ? { ok: true, value: from.source } : rewordReference(from.source, from.target, words)));
+
   const events: SurfaceEvents = {
     // No list or picker opens while text is composed.
     edited: edit => {
@@ -1157,6 +1363,9 @@ export function NoteEditor({
     },
     scrolled: () => { if (isActive) place.surface?.rememberScroll(); },
     editCue,
+    insertReference: openReferencePicker,
+    editReference,
+    describePicture: openDescription,
     slot: slots.set,
   };
 
@@ -1379,35 +1588,22 @@ export function NoteEditor({
         >
           {label("Make action link")}
         </Button>
-        {tableTools && isCompact ? (
-          // In a table there is nothing to insert: its commands take the place, so that nothing else moves.
-          <TableMenu {...tableTools} focusText={focusText} />
-        ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            className={styles.softDisabled}
-            icon={<FiGrid aria-hidden="true" />}
-            title={tableState?.insertTableDisabledReason ?? "Insert table"}
-            disabled={disabled || !editor}
-            aria-disabled={Boolean(tableState?.insertTableDisabledReason) || undefined}
-            onClick={insertNewTable}
-          >
-            {label("Insert table")}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<FiLayers aria-hidden="true" />}
-          title="Insert template"
-          disabled={disabled || !editor || composing}
-          aria-haspopup="dialog"
-          aria-expanded={templateDialog !== null}
-          onClick={openTemplateDialog}
-        >
-          {label("Insert template")}
-        </Button>
+        <InsertMenu
+          disabled={disabled || !editor}
+          label={label("Insert")}
+          roundBlockedReason={() => composing ? "Finish composing text first" : place.surface && editor ? editor.roundBlockedReasonOf(place.surface) : null}
+          fileBlockedReason={fileBlockedReason}
+          referenceBlockedReason={referenceBlockedReason}
+          insertTableDisabledReason={composing ? "Finish composing text first" : (tableState?.insertTableDisabledReason ?? null)}
+          insertTemplateDisabledReason={composing ? "Finish composing text first" : null}
+          onInsertRound={insertNewRound}
+          onInsertFile={openFilePicker}
+          onInsertReference={openReferencePicker}
+          onInsertTable={insertNewTable}
+          onInsertTemplate={openTemplateDialog}
+          focusText={focusText}
+        />
+        {tableTools && isCompact && <TableMenu {...tableTools} focusText={focusText} />}
         <Button
           size="sm"
           variant="ghost"
@@ -1724,6 +1920,47 @@ export function NoteEditor({
           returnFocusRef={textBox}
           onInsert={insertTemplateText}
           onClose={() => setTemplateDialog(null)}
+        />
+      )}
+      {filePicker && vault && (
+        <VaultFilePicker
+          notePath={path}
+          vaultId={links.vaultId}
+          imagePaths={vault.assetPaths}
+          pdfPaths={vault.pdfPaths ?? []}
+          isCut={links.truncated}
+          label={filePicker.label}
+          returnFocusRef={textBox}
+          onInsert={insertFile}
+          onClose={() => setFilePicker(null)}
+        />
+      )}
+      {describing && (
+        <PictureDescription
+          path={describing.picture}
+          initial={describing.description}
+          returnFocusRef={textBox}
+          onSave={saveDescription}
+          onClose={() => setDescribing(null)}
+        />
+      )}
+      {referring && referring.edit !== "words" && (
+        <ReferencePicker
+          title={referring.edit === "insert" ? "From the Compendium" : "Choose again"}
+          words={referring.words}
+          current={referring.edit === "insert" ? undefined : referring.target.reference}
+          returnFocusRef={textBox}
+          onPick={pickReference}
+          onClose={() => setReferring(null)}
+        />
+      )}
+      {referring?.edit === "words" && (
+        <ReferenceWords
+          reference={referring.target.reference}
+          initial={referring.words}
+          returnFocusRef={textBox}
+          onSave={saveReferenceWords}
+          onClose={() => setReferring(null)}
         />
       )}
       <ActionDialog

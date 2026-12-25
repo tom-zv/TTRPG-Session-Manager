@@ -1,0 +1,28 @@
+.dialog {
+  width: min(30rem, calc(100vw - 32px));
+}
+
+.form {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.hint,
+.error {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.hint {
+  color: var(--text-secondary);
+}
+
+.error {
+  color: var(--danger-text);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}

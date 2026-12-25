@@ -19,7 +19,7 @@ export interface LinkQuery {
 export function useLinkRows(query: LinkQuery | null, fromPath: string, content: string, canCreate: boolean) {
   const tree = useNoteTree({ enabled: false }).data;
   const vault = useMemo<VaultPaths | null>(
-    () => (tree?.configured ? { notePaths: tree.notes.map(note => note.path), assetPaths: tree.assets } : null),
+    () => (tree?.configured ? { notePaths: tree.notes.map(note => note.path), assetPaths: tree.assets, pdfPaths: tree.pdfs ?? [] } : null),
     [tree],
   );
   const target = query?.target ?? "";

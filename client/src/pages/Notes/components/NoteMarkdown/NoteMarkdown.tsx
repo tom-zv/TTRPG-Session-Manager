@@ -24,24 +24,32 @@ import remarkGfm from "remark-gfm";
 import {
   listHeadings,
   type FoundAction,
+  type FoundCompendiumReference,
+  type FoundMarker,
   type MarkerProblem,
 } from "shared/domain/notes/actionScanner.js";
-import { readPassageHash, type PassageRange } from "shared/domain/notes/linkTarget.js";
-import { resolveVaultImage } from "shared/domain/notes/noteReferences.js";
-import { prepareObsidianMarkdown, type PreparedAction } from "shared/domain/notes/obsidian.js";
+import { readPictureText } from "shared/domain/notes/fileLink.js";
+import { parsePageNumber, readPassageHash, readPdfPage, type PassageRange } from "shared/domain/notes/linkTarget.js";
+import { resolvePdfDestination, resolveVaultImage } from "shared/domain/notes/noteReferences.js";
+import { prepareObsidianMarkdown, resolvedPaths } from "shared/domain/notes/obsidian.js";
 import { Button } from "src/components/Button/Button.js";
+import type { CompendiumReference as Reference } from "shared/domain/notes/types.js";
 import type { RenderedNote } from "../../services/cueTargets.js";
+import type { ReferenceEdit } from "../../services/noteSurface.js";
 import { NOTE_LINK_STATE } from "../../services/workspaceState.js";
-import { ActionControl } from "./ActionControl.js";
+import { ActionControl, type PreparedCue } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
+import { CompendiumReference } from "./CompendiumReference.js";
 import { LinkChooser } from "./LinkChooser.js";
+import { PdfLinksContext } from "../NotePdf.js";
 import { NoteLink, NoteLinkContext } from "./NotePreview.js";
 import { EmbedScopeContext, NoteEmbed, type EmbedScope } from "./NoteEmbed.js";
 import styles from "./NoteMarkdown.module.css";
 import { noteHtmlSchema, rehypeEmbeds, rehypeNormalizeNoteHtml } from "./noteHtml.js";
 import {
   ASSET_PREFIX, assetUrl, CHOOSE_PREFIX, chooseUrl, CREATE_PREFIX, createUrl, EMBED_PREFIX, embedUrl, NOTE_PREFIX, noteUrl,
+  PDF_PREFIX, pdfUrl,
 } from "./noteUrls.js";
 import { parseCallout } from "./parseCallout.js";
 import { rehypePassage, WHOLE_NOTE } from "./passageRange.js";
@@ -60,8 +68,12 @@ interface NoteMarkdownProps {
   onAddAction?: (offset: number, headingLabel: string, button: HTMLElement) => void;
   onEditAction?: (target: FoundAction | MarkerProblem, button: HTMLElement) => void;
   onDeleteAction?: (target: FoundAction | MarkerProblem) => void;
-  /** An action starts to move; see `ActionControl`. */
-  onPickUpAction?: (target: FoundAction, event?: DragEvent<HTMLElement>) => void;
+  /** `offset` is where the picture's link starts in `content`. */
+  onDescribePicture?: (offset: number) => void;
+  /** Another record, other words or no reference was asked for. */
+  onEditReference?: (target: FoundCompendiumReference, edit: ReferenceEdit) => void;
+  /** An action or reference starts to move; see `ActionControl`. */
+  onPickUpAction?: (target: FoundMarker, event?: DragEvent<HTMLElement>) => void;
   onPutDownAction?: () => void;
   /**
    * A link to a missing note was followed. Given only while a note that is not found really is
@@ -77,7 +89,7 @@ interface NoteMarkdownProps {
 
 type Editing = Pick<
   NoteMarkdownProps,
-  "editable" | "editsDisabled" | "onAddAction" | "onEditAction" | "onDeleteAction" | "onPickUpAction" | "onPutDownAction"
+  "editable" | "editsDisabled" | "onAddAction" | "onEditAction" | "onDeleteAction" | "onDescribePicture" | "onEditReference" | "onPickUpAction" | "onPutDownAction"
 >;
 
 // A context, so a change of handlers does not remount the actions and lose their run state.
@@ -102,7 +114,7 @@ const AddActionButton: FC<{ offset: number; headingLabel: string }> = ({ offset,
 };
 
 interface MarkedActionProps {
-  action: PreparedAction;
+  action: PreparedCue;
   children?: ReactNode;
 }
 
@@ -123,11 +135,62 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
   );
 };
 
-const ACTION_SCHEME = "ttrpg-action:";
+const NO_REFERENCES: readonly Reference[] = [];
+/** Every reference of the note shown, looked up together. */
+const ReferencesContext = createContext(NO_REFERENCES);
 
-/** A link waiting for the GM to say which note it means. */
+const MarkedReference: FC<{ found: FoundCompendiumReference; words: string; children: ReactNode }> = ({ found, words, children }) => {
+  const { editable, editsDisabled, onEditReference, onPickUpAction, onPutDownAction } = useContext(EditingContext);
+  const { previewsOff = false } = useContext(NoteLinkContext);
+  return (
+    <CompendiumReference
+      found={found}
+      all={useContext(ReferencesContext)}
+      words={words}
+      previewsOff={previewsOff}
+      editable={editable && onEditReference !== undefined}
+      editsDisabled={editsDisabled}
+      onEdit={edit => onEditReference?.(found, edit)}
+      onPickUp={onPickUpAction && (event => onPickUpAction(found, event))}
+      onPutDown={onPutDownAction}
+    >
+      {children}
+    </CompendiumReference>
+  );
+};
+
+/** A picture of the note, with the way to its description while the note can be edited. */
+const NotePicture: FC<{ src?: string; alt?: string; width?: number | string; offset?: number }> = ({ src, alt = "", width, offset }) => {
+  const { editable, editsDisabled, onDescribePicture } = useContext(EditingContext);
+  const text = readPictureText(alt);
+  const picture = <AuthImage src={src} alt={text.description} width={width ?? text.width} />;
+  if (!editable || !onDescribePicture || offset === undefined) return picture;
+  return (
+    <span className={styles.picture}>
+      {picture}
+      <Button
+        variant="secondary"
+        size="sm"
+        className={styles.describeButton}
+        aria-label={text.description ? `Edit description of ${text.description}` : "Edit description"}
+        disabled={editsDisabled}
+        aria-haspopup="dialog"
+        onClick={() => onDescribePicture(offset)}
+      >
+        Edit description
+      </Button>
+    </span>
+  );
+};
+
+const ACTION_SCHEME = "ttrpg-action:";
+const REFERENCE_SCHEME = "ttrpg-reference:";
+
+/** A link waiting for the GM to say which file it means. */
 interface Choice {
   candidates: string[];
+  /** Given for a PDF: the page to open it at, or null. */
+  pdfPage?: number | null;
   fragment: string | undefined;
   newTab: boolean;
   /** The text the link was in: another note or a new version of it drops the question. */
@@ -200,10 +263,11 @@ function textSpans(element: Element): string | undefined {
  * `data-source-end-line`, one-based), so a search hit's line can be found in the rendered note.
  * The prepared Markdown keeps every original line break, so its lines are the note's lines.
  * Top-level blocks also get `data-block-line` and `data-block-end`, and elements with text
- * `data-text-at`, for `cueTargets.ts` to find a dropped cue's place.
+ * `data-text-at`, for `cueTargets.ts` to find a dropped cue's place. A picture that is no link
+ * gets `data-picture-at`, its offset in the prepared Markdown.
  */
 function rehypeSourceLines() {
-  function mark(parent: Root | Element): void {
+  function mark(parent: Root | Element, inLink: boolean): void {
     for (const child of parent.children) {
       if (child.type !== "element") continue;
       const { position } = child;
@@ -216,10 +280,11 @@ function rehypeSourceLines() {
         child.properties.dataBlockEnd = position.end.line;
       }
       child.properties.dataTextAt = textSpans(child);
-      mark(child);
+      if (child.tagName === "img" && !inLink) child.properties.dataPictureAt = position?.start.offset;
+      mark(child, inLink || child.tagName === "a");
     }
   }
-  return mark;
+  return (root: Root) => mark(root, false);
 }
 
 type SourceLineProps = {
@@ -231,16 +296,71 @@ type SourceLineProps = {
 
 const CALLOUT_MARKER = /^\[![\w-]+\][+-]?[ \t]*/;
 
+function readCallout(node: ExtraProps["node"]) {
+  const firstElement = node?.children.find(child => child.type === "element");
+  return firstElement?.type === "element" && firstElement.tagName === "p" && firstElement.children[0]?.type === "text"
+    ? parseCallout(textOf(firstElement))
+    : null;
+}
+
+function isCalloutElement(child: ReactNode): boolean {
+  return (
+    isValidElement<{ node?: ExtraProps["node"] }>(child)
+    && child.type === NoteBlockquote
+    && readCallout(child.props.node) !== null
+  );
+}
+
+const isWhitespaceNode = (child: ReactNode) =>
+  child === null || child === undefined || (typeof child === "string" && child.trim() === "");
+
+/**
+ * Groups consecutive direct child callouts of a `pair` callout into side-by-side rows while
+ * keeping any text or other blocks between them at full width in source order.
+ * Returns `isPair: false` when there are no direct child callouts, so it renders as an ordinary callout.
+ */
+function groupPairBlocks(items: ReactNode[]): { isPair: boolean; content: ReactNode[] } {
+  if (!items.some(isCalloutElement)) return { isPair: false, content: items };
+
+  const content: ReactNode[] = [];
+  let run: ReactNode[] = [];
+  let pendingWhitespace: ReactNode[] = [];
+  let groupIndex = 0;
+
+  const flushRun = () => {
+    if (run.length === 0) return;
+    content.push(
+      <div key={`pair-group-${groupIndex++}`} className={styles.pairGroup} data-pair-cols={Math.min(run.length, 4)}>
+        {run}
+      </div>,
+    );
+    run = [];
+  };
+
+  for (const item of items) {
+    if (isCalloutElement(item)) {
+      pendingWhitespace = [];
+      run.push(item);
+    } else if (isWhitespaceNode(item)) {
+      if (run.length > 0) pendingWhitespace.push(item);
+      else content.push(item);
+    } else {
+      flushRun();
+      content.push(...pendingWhitespace, item);
+      pendingWhitespace = [];
+    }
+  }
+  flushRun();
+  content.push(...pendingWhitespace);
+  return { isPair: true, content };
+}
+
 const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode } & SourceLineProps> = ({
   node,
   children,
   ...sourceLines
 }) => {
-  const firstElement = node?.children.find(child => child.type === "element");
-  const callout =
-    firstElement?.type === "element" && firstElement.tagName === "p" && firstElement.children[0]?.type === "text"
-      ? parseCallout(textOf(firstElement))
-      : null;
+  const callout = readCallout(node);
   if (!callout) return <blockquote {...sourceLines}>{children}</blockquote>;
 
   const blocks = Children.toArray(children);
@@ -260,14 +380,17 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode } & S
   const anchor = titleLine === undefined ? null : (
     <span key="source-line" data-source-line={titleLine} data-source-end-line={titleLine} data-source-anchor="" />
   );
+  const bodyBlocks = [...blocks.slice(0, index), body, ...blocks.slice(index + 1)];
+  const grouped = callout.type === "pair" ? groupPairBlocks(bodyBlocks) : { isPair: false, content: bodyBlocks };
   return (
     <Callout
       type={callout.type}
       title={anchor ? [anchor, ...titleContent] : titleContent}
+      pair={grouped.isPair}
       blockLine={sourceLines["data-block-line"]}
       blockEnd={sourceLines["data-block-end"]}
     >
-      {[...blocks.slice(0, index), body, ...blocks.slice(index + 1)]}
+      {grouped.content}
     </Callout>
   );
 };
@@ -284,6 +407,7 @@ function headingText(node: HastChild): string {
 export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, onRendered, onCreateNote, passage, ...editing }) => {
   const readOnly = passage !== undefined;
   const { inPreview = false } = useContext(NoteLinkContext);
+  const { pdfPaths, open: openPdf } = useContext(PdfLinksContext);
   const range = passage ? passage.range ?? WHOLE_NOTE : null;
   const rangeStart = range?.start;
   const rangeEnd = range?.end;
@@ -309,33 +433,44 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
   const markdownRef = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const choiceLink = useRef<HTMLElement | null>(null);
-  const { markdown, actions, actionLinkOffsets, sourceOffsets } = useMemo(
+  const { markdown, actions, actionLinkOffsets, sourceOffsets, pictures } = useMemo(
     () =>
       prepareObsidianMarkdown(content, {
         notePath: path,
         notePaths,
         assetPaths,
+        ...(pdfPaths && { pdfPaths, pdfUrl }),
         assetUrl,
         noteUrl,
         chooseUrl,
         embedUrl,
         ...(canCreate && { createUrl }),
       }),
-    [path, content, notePaths, assetPaths, canCreate],
+    [path, content, notePaths, assetPaths, pdfPaths, canCreate],
   );
 
   // By line, since quoted, raw HTML and setext headings do not take a block marker.
   const headings = useMemo(() => new Map(listHeadings(content).map(heading => [heading.line, heading.insertOffset])), [content]);
 
+  const references = useMemo(() => {
+    const found = actions.flatMap(action => (action.kind === "reference" ? [action.reference] : []));
+    return found.length > 0 ? found : NO_REFERENCES;
+  }, [actions]);
+
   const urlTransform: UrlTransform = (url, key, node) => {
     const offset = node.position?.start.offset;
-    if (key === "href" && url.startsWith(ACTION_SCHEME)) {
-      const index = Number(url.slice(ACTION_SCHEME.length));
+    const scheme = [ACTION_SCHEME, REFERENCE_SCHEME].find(known => url.startsWith(known));
+    if (key === "href" && scheme) {
+      const index = Number(url.slice(scheme.length));
       // Only links generated at a scanner-recognized marker's location may run actions.
-      return offset !== undefined && actionLinkOffsets[index] === offset && url === ACTION_SCHEME + index ? url : "";
+      return offset !== undefined && actionLinkOffsets[index] === offset && url === scheme + index ? url : "";
     }
-    if (key === "href" && (url.startsWith(CHOOSE_PREFIX) || url.startsWith(CREATE_PREFIX) || url.startsWith(EMBED_PREFIX))) return url;
+    if (key === "href" && (url.startsWith(CHOOSE_PREFIX) || url.startsWith(CREATE_PREFIX) || url.startsWith(EMBED_PREFIX) || url.startsWith(PDF_PREFIX))) return url;
     if (/^(?:https?:|mailto:)/i.test(url) || url.startsWith(NOTE_PREFIX) || url.startsWith(ASSET_PREFIX)) return url;
+    if (key === "href" && pdfPaths) {
+      const pdf = resolvePdfDestination(url, { notePaths, assetPaths, pdfPaths }, path);
+      if (pdf) return pdfUrl(resolvedPaths(pdf.resolution), readPdfPage(pdf.fragment));
+    }
     if (key === "src" && node.tagName === "img" && offset !== undefined && markdown[offset] === "<") {
       const resolved = resolveVaultImage(url, assetPaths, path, true);
       if (resolved) {
@@ -372,9 +507,14 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       a: ({ href, children, node }) => {
         // The URL filter turns a blocked link into "": keep its text, drop the link.
         if (!href) return <span>{children}</span>;
+        if (href.startsWith(REFERENCE_SCHEME)) {
+          const found = actions[Number(href.slice(REFERENCE_SCHEME.length))];
+          if (readOnly || found?.kind !== "reference") return <span>{children}</span>;
+          return <MarkedReference found={found} words={node ? textOf(node).replace(/\s+/g, " ").trim() : ""}>{children}</MarkedReference>;
+        }
         if (href.startsWith(ACTION_SCHEME)) {
           const action = actions[Number(href.slice(ACTION_SCHEME.length))];
-          return action ? (
+          return action && action.kind !== "reference" ? (
             readOnly
               ? <ActionControl action={action} inert>{children}</ActionControl>
               : <MarkedAction action={action}>{children}</MarkedAction>
@@ -413,6 +553,34 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
                 event.preventDefault();
                 ask(event.currentTarget, true);
               }}
+            >
+              {children}
+            </a>
+          );
+        }
+        if (href.startsWith(PDF_PREFIX)) {
+          const asked = new URLSearchParams(href.slice(PDF_PREFIX.length));
+          const candidates = asked.getAll("path").filter(candidate => pdfPaths?.includes(candidate));
+          if (candidates.length === 0) {
+            return <span className={styles.missingLink} title="This PDF is not in the vault">{children}<span className="visually-hidden"> (missing PDF)</span></span>;
+          }
+          // The document would open over the preview or dialog it was asked from.
+          if (inPreview) return <span>{children}</span>;
+          const page = parsePageNumber(asked.get("page") ?? "");
+          return (
+            <a
+              className={styles.noteLink}
+              href="#"
+              aria-haspopup="dialog"
+              data-span={span}
+              onClick={event => {
+                event.preventDefault();
+                if (candidates.length === 1) return openPdf(candidates[0]!, page, event.currentTarget);
+                choiceLink.current = event.currentTarget;
+                setChoice({ candidates, pdfPage: page, fragment: undefined, newTab: false, content });
+              }}
+              onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+              onAuxClick={event => { if (event.button === 1) event.preventDefault(); }}
             >
               {children}
             </a>
@@ -476,10 +644,17 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
           </a>
         );
       },
-      img: ({ src, alt, width }) => <AuthImage src={typeof src === "string" ? src : undefined} alt={alt} width={width} />,
+      img: ({ src, alt, width, node }) => (
+        <NotePicture
+          src={typeof src === "string" ? src : undefined}
+          alt={alt}
+          width={width}
+          offset={pictures.get(Number(node?.properties.dataPictureAt ?? NaN))}
+        />
+      ),
       blockquote: NoteBlockquote,
     };
-  }, [actions, assetPaths, content, headings, inPreview, notePaths, readOnly]);
+  }, [actions, assetPaths, content, headings, inPreview, notePaths, openPdf, pdfPaths, pictures, readOnly]);
 
   const rehypePlugins = useMemo<Options["rehypePlugins"]>(() => [
     rehypeRaw,
@@ -497,7 +672,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
   }, [components, content, markdown, onRendered, readOnly, sourceOffsets]);
 
   return (
-    <EditingContext.Provider value={editing}>
+    <EditingContext.Provider value={editing}><ReferencesContext.Provider value={references}>
       <EmbedScopeContext.Provider value={outerScope ?? ownScope}>
         <div ref={markdownRef} className={styles.markdown}>
           <ReactMarkdown
@@ -512,13 +687,19 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       </EmbedScopeContext.Provider>
       {choice && choice.content === content && (
         <LinkChooser
-          candidates={choice.candidates.filter(candidate => notePaths.includes(candidate))}
-          addressOf={target => noteUrl(target, choice.fragment)}
+          {...(choice.pdfPage === undefined ? {
+            candidates: choice.candidates.filter(candidate => notePaths.includes(candidate)),
+            addressOf: (target: string) => noteUrl(target, choice.fragment),
+          } : {
+            title: "Which PDF?",
+            candidates: choice.candidates,
+            onChoose: (target: string) => openPdf(target, choice.pdfPage ?? null, choiceLink.current),
+          })}
           newTab={choice.newTab}
           returnFocusRef={choiceLink}
           onClose={() => setChoice(null)}
         />
       )}
-    </EditingContext.Provider>
+    </ReferencesContext.Provider></EditingContext.Provider>
   );
 };

@@ -32,6 +32,10 @@
   white-space: inherit;
 }
 
+.trigger[data-phrase] {
+  box-decoration-break: clone;
+}
+
 .trigger:focus-visible,
 .closeButton:focus-visible,
 .compendiumLink:focus-visible {

@@ -16,9 +16,11 @@ import {
   MAX_NOTE_BYTES,
   MAX_TREE_NOTES,
   assetContentType,
+  isPdfPath,
   validateAssetPath,
   validateFolderPath,
   validateNotePath,
+  validateServedPath,
 } from "shared/domain/notes/vaultPath.js";
 import { diskNameProblem, newNameProblem } from "shared/domain/notes/vaultName.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -105,12 +107,13 @@ async function resolveVisible(root: string, rel: string, notFoundMessage: string
 interface VaultFile {
   /** Vault-relative. */
   path: string;
-  isNote: boolean;
+  kind: "note" | "image" | "pdf";
 }
 
 interface VaultScan {
   notes: string[];
   assets: string[];
+  pdfs: string[];
   folders: string[];
   /** The note limit cut the list. */
   truncated: boolean;
@@ -124,7 +127,7 @@ interface VaultScan {
 const UNLISTABLE_FOLDER = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
 
 /**
- * Walks the visible notes and images under the canonical `root`. Directory symlinks are never
+ * Walks the visible notes, images and PDFs under the canonical `root`. Directory symlinks are never
  * followed. A root that cannot be listed is a 503; a child folder that cannot be listed fails the
  * walk unless `skipUnlistableFolders` is set, in which case it is left out and reported.
  */
@@ -161,7 +164,7 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
     }
 
     const isNote = entry.name.endsWith(".md");
-    if (isNote ? validateNotePath(rel) : validateAssetPath(rel)) return [];
+    if (isNote ? validateNotePath(rel) : validateServedPath(rel)) return [];
 
     if (entry.isSymbolicLink()) {
       try {
@@ -174,21 +177,23 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
     } else if (!entry.isFile()) {
       return [];
     }
-    return [{ path: rel, isNote }];
+    return [{ path: rel, kind: isNote ? "note" : isPdfPath(rel) ? "pdf" : "image" }];
   };
 
   const files = await walk(root);
-  const allNotes = files.filter((file) => file.isNote).map((file) => file.path);
+  const ofKind = (kind: VaultFile["kind"]) => files.filter((file) => file.kind === kind).map((file) => file.path);
+  const allNotes = ofKind("note");
   const notes = allNotes.slice(0, limit).sort(compareCaseInsensitive);
-  const assets = files.filter((file) => !file.isNote).map((file) => file.path).sort(compareCaseInsensitive);
+  const assets = ofKind("image").sort(compareCaseInsensitive);
+  const pdfs = ofKind("pdf").sort(compareCaseInsensitive);
   folders.sort(compareCaseInsensitive);
-  return { notes, assets, folders, truncated: allNotes.length > limit, omittedNotes: allNotes.length - notes.length, unlistedFolders };
+  return { notes, assets, pdfs, folders, truncated: allNotes.length > limit, omittedNotes: allNotes.length - notes.length, unlistedFolders };
 }
 
 export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {
   const dir = getVaultDir();
   if (dir === null) {
-    return { configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false };
+    return { configured: false, vaultId: null, notes: [], folders: [], assets: [], pdfs: [], truncated: false };
   }
 
   let root: string;
@@ -198,9 +203,9 @@ export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {
     throw new HttpError(503, VAULT_UNAVAILABLE);
   }
 
-  const { notes, assets, folders, truncated } = await scanVault(root, limit, false);
+  const { notes, assets, pdfs, folders, truncated } = await scanVault(root, limit, false);
   const noteEntries: NoteTreeEntryDTO[] = notes.map((notePath) => ({ path: notePath }));
-  return { configured: true, vaultId: vaultIdentity(root), notes: noteEntries, folders, assets, truncated };
+  return { configured: true, vaultId: vaultIdentity(root), notes: noteEntries, folders, assets, pdfs, truncated };
 }
 
 export async function readNote(notePath: string): Promise<NoteDTO> {
@@ -270,15 +275,30 @@ export async function writeNote(
   return { path: notePath, content, hash: hashContent(bytes) };
 }
 
+const PDF_SIGNATURE = Buffer.from("%PDF-", "latin1");
+
+/** Whether the file starts as a PDF does, whatever its name says. */
+async function startsAsPdf(abs: string): Promise<boolean> {
+  const handle = await fs.open(abs, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(PDF_SIGNATURE.length), 0, PDF_SIGNATURE.length, 0);
+    return bytesRead === PDF_SIGNATURE.length && buffer.equals(PDF_SIGNATURE);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** An image or PDF of the vault, to be served. */
 export async function resolveAsset(
   assetPath: string,
 ): Promise<{ absolutePath: string; contentType: string }> {
-  const problem = validateAssetPath(assetPath);
+  const problem = validateServedPath(assetPath);
   if (problem) throw new ValidationError(problem);
 
   const abs = await resolveInside(assetPath, "Asset not found");
   const stats = await fs.stat(abs);
   if (!stats.isFile()) throw new NotFoundError("Asset not found");
+  if (isPdfPath(assetPath) && !(await startsAsPdf(abs))) throw new HttpError(415, "This file is not a PDF");
   return { absolutePath: abs, contentType: assetContentType(assetPath) };
 }
 

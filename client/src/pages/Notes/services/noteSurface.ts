@@ -3,7 +3,7 @@
  * edited, so this file may import only its types.
  */
 import type { EditorState, StateEffect } from "@codemirror/state";
-import type { NoteEffect } from "shared/domain/notes/types.js";
+import type { CompendiumReferenceKind, NoteEffect } from "shared/domain/notes/types.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { textareaValue, type LineEnding } from "../hooks/useNoteDraft.js";
 
@@ -32,7 +32,9 @@ export interface SurfaceEdit {
 /** A place in the text that shows something React renders. */
 export type SurfaceSlot =
   | { kind: "icons"; effects: NoteEffect["type"][] }
-  | { kind: "picture"; path: string };
+  | { kind: "reference"; to: CompendiumReferenceKind }
+  /** `describe` asks for the picture's description. */
+  | { kind: "picture"; path: string; describe: () => void };
 
 export interface SurfaceEvents {
   edited: (edit: SurfaceEdit) => void;
@@ -48,8 +50,17 @@ export interface SurfaceEvents {
   scrolled: () => void;
   /** Opens the action picker on the action at these offsets. */
   editCue: (range: { from: number; to: number }, button: HTMLElement | null) => void;
+  /** Asks for a record of the Compendium for the selected words, or to put its name at the caret. */
+  insertReference: () => void;
+  /** Another record, other words or no reference for the pair at these offsets. */
+  editReference: (range: { from: number; to: number }, edit: ReferenceEdit) => void;
+  /** Asks for the description of the picture whose link starts at this offset. */
+  describePicture: (from: number) => void;
   slot: (element: HTMLElement, slot: SurfaceSlot | null) => void;
 }
+
+/** What can be changed about a reference; `remove` keeps its words. */
+export type ReferenceEdit = "record" | "words" | "remove";
 
 /** What the page decides about the editor, given again whenever it changes. */
 export interface SurfaceSettings {

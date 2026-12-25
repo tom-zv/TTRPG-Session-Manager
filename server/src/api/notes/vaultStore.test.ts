@@ -53,10 +53,10 @@ describe("vault store", () => {
 
   test("with no vault configured the tree is empty and says it is not configured", async () => {
     delete process.env.NOTES_VAULT_DIR;
-    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
+    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], pdfs: [], truncated: false });
 
     process.env.NOTES_VAULT_DIR = "   ";
-    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
+    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], pdfs: [], truncated: false });
   });
 
   test("with a configured directory that does not exist, listing fails with a 503", async () => {
@@ -88,6 +88,7 @@ describe("vault store", () => {
       ],
       folders: ["campaign", "campaign/maps"],
       assets: ["banner.jpg", "Campaign.png", "campaign/maps/Tavern.PNG"],
+      pdfs: [],
       truncated: false,
     });
   });
@@ -130,7 +131,7 @@ describe("vault store", () => {
     expect(tree.assets).toEqual([]);
   });
 
-  test("files that are neither notes nor allowed images are not listed", async () => {
+  test("files that are neither notes, allowed images nor PDFs are not listed, and PDFs have a list of their own", async () => {
     await put("note.md");
     await put("logo.svg");
     await put("rules.pdf");
@@ -145,6 +146,7 @@ describe("vault store", () => {
 
     expect(tree.notes).toEqual([{ path: "note.md" }]);
     expect(tree.assets).toEqual(["photo.webp"]);
+    expect(tree.pdfs).toEqual(["rules.pdf"]);
   });
 
   test("the tree is cut at the note limit and reports that it was truncated", async () => {

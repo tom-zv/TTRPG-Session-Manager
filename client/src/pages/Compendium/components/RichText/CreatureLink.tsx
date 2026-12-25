@@ -36,14 +36,13 @@ type CreatureLinkProps = { viewer: ItemViewer; creature: EntityIdentity; childre
 export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, children }) => {
   const queryClient = useQueryClient();
   const visit = useContext(ReferenceVisit);
-  const query = creatureQuery(queryClient, viewer, visit, creature.templateId);
   return (
     <ReferencePreview
       inText
       label={creature.name}
       closeLabel="Close creature preview"
-      prefetch={() => void queryClient.prefetchQuery(query)}
-      preview={<CreaturePreview query={query} creature={creature} />}
+      prefetch={() => void queryClient.prefetchQuery(creatureQuery(queryClient, viewer, visit, creature.templateId))}
+      preview={<CreaturePreview viewer={viewer} creature={creature} />}
     >
       {children}
     </ReferencePreview>
@@ -51,8 +50,10 @@ export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, ch
 };
 
 /** The stat line only; the whole stat block is on the creature's page. */
-const CreaturePreview: React.FC<{ query: CreatureQuery; creature: EntityIdentity }> = ({ query: options, creature }) => {
-  const query = useQuery(options);
+export const CreaturePreview: React.FC<{ viewer: ItemViewer; creature: EntityIdentity }> = ({ viewer, creature }) => {
+  const queryClient = useQueryClient();
+  const visit = useContext(ReferenceVisit);
+  const query = useQuery(creatureQuery(queryClient, viewer, visit, creature.templateId));
   const entity = query.data;
   return (
     <RecordPreview

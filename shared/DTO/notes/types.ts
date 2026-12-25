@@ -17,6 +17,8 @@ export interface NoteTreeDTO {
   folders?: string[];
   /** Image attachments the viewer may show (ASSET_EXTENSIONS), sorted. */
   assets: string[];
+  /** The PDFs, sorted. A server from before they were listed leaves it out. */
+  pdfs?: string[];
   /** True when more than MAX_TREE_NOTES notes exist and the list was cut. */
   truncated: boolean;
 }
@@ -154,7 +156,7 @@ export type NoteReferenceStatus =
   | "missing-anchor"
   /** The note exists but could not be read, so its heading or block was not looked for. */
   | "unchecked"
-  /** A target the app cannot check: a PDF, canvas or other file, or a path out of the vault. */
+  /** A target the app cannot check: a canvas or other file, or a path out of the vault. */
   | "unsupported";
 
 /** One occurrence of a link in a note. */
@@ -164,7 +166,7 @@ export interface NoteReferenceDTO {
   /** One-based source line. */
   line: number;
   syntax: "wikilink" | "embed" | "markdown" | "markdown-image";
-  kind: "note" | "image" | "file";
+  kind: "note" | "image" | "pdf" | "file";
   /** As written, without `#…`; empty for a link within its own note. */
   target: string;
   /** What follows `#`: a heading chain or a `^block` ID. */

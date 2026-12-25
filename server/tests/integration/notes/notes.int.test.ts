@@ -49,6 +49,7 @@ test("a GM gets the tree with the vault's notes and images and without dot folde
     notes: [{ path: "Campaign/Session 1.md" }, { path: "Index.md" }],
     folders: ["Campaign", "maps"],
     assets: ["maps/town.png"],
+    pdfs: [],
     truncated: false,
   });
 });
@@ -118,7 +119,7 @@ test("with no vault configured the tree says so and a note request fails with 50
   const gm = await createGm();
 
   const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
-  expect(tree.body).toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
+  expect(tree.body).toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], pdfs: [], truncated: false });
 
   const note = await asToken(agent.get("/api/notes/note"), gm.token)
     .query({ path: "Index.md" })
@@ -179,6 +180,47 @@ test("an image is served with an image content type, nosniff and a sandbox polic
     .expect("Content-Type", /^application\/json\b/)
     .expect("Content-Range", `bytes */${PNG_BYTES.length}`);
   expect(unsatisfiable.body).toEqual({ message: expect.any(String) });
+});
+
+test("a PDF is listed and served to the GM alone, in ranges too, and never from a hidden folder or outside the vault", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const pdf = Buffer.from("%PDF-1.4\n% made up\n%%EOF\n");
+  await writeVaultFile("Rules/Core rules.PDF", pdf);
+  await writeVaultFile("Rules/page.pdf", "<!doctype html><script>alert(1)</script>");
+  await writeVaultFile(".obsidian/hidden.pdf", pdf);
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "outside-"));
+  await fs.writeFile(path.join(outside, "secret.pdf"), pdf);
+  await fs.symlink(path.join(outside, "secret.pdf"), path.join(vault, "Rules", "linked.pdf"));
+  const ask = (assetPath: string, token = gm.token) =>
+    asToken(agent.get("/api/notes/asset"), token).query({ path: assetPath });
+
+  try {
+    const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
+    expect(tree.body).toMatchObject({ assets: ["maps/town.png"], pdfs: ["Rules/Core rules.PDF", "Rules/page.pdf"] });
+
+    const whole = await ask("Rules/Core rules.PDF").buffer(true).expect(200).expect("Content-Type", "application/pdf");
+    expect(whole.headers).toMatchObject({
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox",
+      "cache-control": "private, max-age=0, must-revalidate",
+    });
+    expect(whole.body).toEqual(pdf);
+    const part = await ask("Rules/Core rules.PDF").set("Range", "bytes=0-4").expect(206)
+      .expect("Content-Range", `bytes 0-4/${pdf.length}`);
+    expect(part.body).toEqual(Buffer.from("%PDF-"));
+
+    await agent.get("/api/notes/asset").query({ path: "Rules/Core rules.PDF" }).expect(401);
+    await ask("Rules/Core rules.PDF", (await createPlayer()).token).expect(403);
+    expect((await ask("Rules/page.pdf").expect(415)).body).toEqual({ message: "This file is not a PDF" });
+    for (const refused of [".obsidian/hidden.pdf", "../secret.pdf", "Rules/linked.pdf", "Rules/gone.pdf"]) {
+      const response = await ask(refused);
+      expect([400, 403, 404]).toContain(response.status);
+      expect(response.body).toEqual({ message: expect.any(String) });
+    }
+  } finally {
+    await fs.rm(outside, { recursive: true, force: true });
+  }
 });
 
 test("asking for a note as an asset, or an svg, is a 400", async () => {

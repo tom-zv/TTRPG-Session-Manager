@@ -56,23 +56,6 @@
   cursor: pointer;
 }
 
-.thumbnail {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 3.5rem;
-  height: 3.5rem;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-}
-
-.thumbnail img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
 .path {
   flex: 1;
   min-width: 0;

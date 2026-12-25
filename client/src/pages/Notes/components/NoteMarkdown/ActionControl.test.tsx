@@ -3,7 +3,6 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { useState } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { PreparedAction } from "shared/domain/notes/obsidian.js";
 import { useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { getActiveQueryClient } from "src/QueryProvider.js";
 import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
@@ -13,7 +12,7 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser, type ProviderOptions } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
-import { ActionControl } from "./ActionControl.js";
+import { ActionControl, type PreparedCue } from "./ActionControl.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
 
 // Playback itself is proven with the audio commands; here they are the boundary.
@@ -225,7 +224,7 @@ test("A cue that starts an ambience whose layers are all off says so, and one th
   await waitFor(() => expect(messageAfter(button)).toBe(""));
 });
 
-const prepared = (label: string): PreparedAction => ({
+const prepared = (label: string): PreparedCue => ({
 kind: "action",
 form: "block",
 action: { label, effects: [{ type: "sfx", id: 4 }] },

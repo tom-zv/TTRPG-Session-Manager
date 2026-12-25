@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { FiImage } from "react-icons/fi";
 import type { NoteImageDTO, NoteOperationLinkDTO } from "shared/DTO/notes/types.js";
 import { MAX_TRASH_SOURCES } from "shared/DTO/notes/types.js";
@@ -6,39 +6,12 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useNoteImages } from "../api/query/useNoteQueries.js";
-import { count, formatSize } from "../services/vaultText.js";
-import { AuthImage } from "./NoteMarkdown/AuthImage.js";
-import { assetUrl } from "./NoteMarkdown/noteUrls.js";
+import { count, formatSize, usesText } from "../services/vaultText.js";
+import { Thumbnail } from "./Thumbnail.js";
 import { Issues } from "./VaultIssues.js";
 import type { TrashRequest } from "./VaultTrash.js";
 import moveStyles from "./VaultMove.module.css";
 import styles from "./VaultImages.module.css";
-
-/** Loads its picture once it comes near the visible part of the list. */
-function Thumbnail({ path }: { path: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [isNear, setIsNear] = useState(false);
-  useEffect(() => {
-    if (!ref.current) return;
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      setIsNear(true);
-      observer.disconnect();
-    }, { rootMargin: "100px" });
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, []);
-  // The row's label names it.
-  return <span ref={ref} className={styles.thumbnail} aria-hidden="true">{isNear && <AuthImage src={assetUrl(path)} />}</span>;
-}
-
-/** "Used in 2 notes", with a canvas counted apart: it cannot be opened here. */
-function usesText(uses: readonly NoteOperationLinkDTO[]): string {
-  const paths = [...new Set(uses.map(use => use.path))];
-  const notes = paths.filter(path => path.endsWith(".md")).length;
-  const canvases = paths.length - notes;
-  return `Used in ${[notes > 0 && count(notes, "note"), canvases > 0 && count(canvases, "canvas", "canvases")].filter(Boolean).join(" and ")}`;
-}
 
 interface ImageRowProps {
   image: NoteImageDTO;

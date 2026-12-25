@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import { moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
-import { scanActions, type FoundAction } from "shared/domain/notes/actionScanner.js";
+import { isFoundAction, scanActions, type FoundMarker } from "shared/domain/notes/actionScanner.js";
+import { moveReference, placeReference, referenceWords } from "shared/domain/notes/referenceEdit.js";
 import type { ActionPlacement, NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { isEditableTarget } from "src/services/keyboard/shortcuts.js";
-import { isCueDrag, pickUpCue, putDownCue, startCueDrag, useCarriedCue, type CarriedCue } from "../services/cueCarry.js";
+import { isCueDrag, pickUpCue, putDownCue, startCueDrag, startReferenceDrag, useCarriedCue, type Carried } from "../services/cueCarry.js";
 import { besideRow, rowTargets, targetAt, type CueTarget, type RenderedNote } from "../services/cueTargets.js";
 import type { EditStatus } from "./useNoteEdits.js";
 
@@ -41,13 +42,15 @@ const placedMessage = (placement: ActionPlacement, phrase?: string) => {
   }
 };
 
-/** Where the placed action is now: of the ones that say the same, the nearest to where it was put. */
-function findLanded(content: string, action: NoteAction, placement: ActionPlacement): number | undefined {
+/** What a marker does or names, to know it again in another place. */
+const contentOf = (found: FoundMarker) => JSON.stringify(isFoundAction(found) ? found.action.effects : found.reference);
+
+/** Where the placed marker is now: of the ones that say the same, the nearest to where it was put. */
+function findLanded(content: string, placed: string, placement: ActionPlacement): number | undefined {
   if (placement.at === "shelf") return undefined;
   const wanted = placement.at === "phrase" ? placement.start : placement.offset;
-  const effects = JSON.stringify(action.effects);
   return scanActions(content).actions
-    .filter(found => found.form !== "shelf" && JSON.stringify(found.action.effects) === effects)
+    .filter(found => found.form !== "shelf" && contentOf(found) === placed)
     .map(found => found.range.start)
     .sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0];
 }
@@ -81,10 +84,13 @@ export function useCuePlacement({
   const placing = enabled && carried?.mode === "place";
   const target = enabled && carried ? shownTarget : null;
 
-  const isMove = (cue: CarriedCue, copy: boolean) => !copy && cue.from.path === path;
+  const isMove = (cue: Carried, copy: boolean) => !copy && cue.from.path === path;
 
   /** The note's text with `cue` at `placement`. */
-  const write = (content: string, cue: CarriedCue, placement: ActionPlacement, copy: boolean) => {
+  const write = (content: string, cue: Carried, placement: ActionPlacement, copy: boolean) => {
+    if (cue.kind === "reference") {
+      return isMove(cue, copy) ? moveReference(content, cue.from.target, placement) : placeReference(content, placement, cue.reference);
+    }
     if (isMove(cue, copy)) return moveAction(content, cue.from.target, placement);
     // It takes the name of the next phrase instead.
     const unnamed = cue.namedByPhrase && placement.at === "phrase";
@@ -92,7 +98,7 @@ export function useCuePlacement({
   };
 
   /** The place under the pointer, or null where the cue cannot go or already is. */
-  const aim = (x: number, y: number, cue: CarriedCue, copy: boolean): CueTarget | null => {
+  const aim = (x: number, y: number, cue: Carried, copy: boolean): CueTarget | null => {
     const rendered = renderedRef.current;
     if (!note || !rendered || rendered.content !== note.content) return null;
     const found = targetAt(rendered, x, y);
@@ -101,7 +107,7 @@ export function useCuePlacement({
     return result.ok && result.value !== note.content ? found : null;
   };
 
-  const show = (event: { clientX: number; clientY: number }, cue: CarriedCue, copy: boolean): CueTarget | null => {
+  const show = (event: { clientX: number; clientY: number }, cue: Carried, copy: boolean): CueTarget | null => {
     // Drags report several times a second without moving; a scroll moves the text under the pointer.
     const at = [event.clientX, event.clientY, bodyRef.current?.scrollTop, copy, note?.hash].join();
     if (at === aimed.current.at) return aimed.current.target;
@@ -116,8 +122,10 @@ export function useCuePlacement({
     setTarget(null);
   };
 
-  const commit = async (
-    action: NoteAction,
+  /** `placed` is the marker's `contentOf`; a cue that could not be written is offered as `action`. */
+  const commitMarker = async (
+    placed: string,
+    action: NoteAction | undefined,
     placement: ActionPlacement,
     change: (content: string) => ParseResult<string>,
     { phrase, focus = false }: { phrase?: string; focus?: boolean } = {},
@@ -133,10 +141,17 @@ export function useCuePlacement({
       path: notePath,
       previous,
       hash: status.saved.hash,
-      landedAt: findLanded(status.saved.content, action, placement),
+      landedAt: findLanded(status.saved.content, placed, placement),
       focus,
     });
   };
+
+  const commit = (
+    action: NoteAction,
+    placement: ActionPlacement,
+    change: (content: string) => ParseResult<string>,
+    options?: { phrase?: string; focus?: boolean },
+  ) => commitMarker(JSON.stringify(action.effects), action, placement, change, options);
 
   /** A change that is not a cue, such as a link made from selected text, with the same way back. */
   const commitText = async (change: (content: string) => ParseResult<string>, message: string) => {
@@ -150,26 +165,40 @@ export function useCuePlacement({
     }
   };
 
-  const put = (cue: CarriedCue, placement: ActionPlacement, options: { copy?: boolean; phrase?: string; focus?: boolean } = {}) => {
+  const put = (cue: Carried, placement: ActionPlacement, options: { copy?: boolean; phrase?: string; focus?: boolean } = {}) => {
     const { copy = false, ...rest } = options;
     putDownCue();
     clearTarget();
     setOverShelf(false);
     // The marker's offsets are from the version it was picked up from.
     if (note && isMove(cue, copy) && cue.from.hash !== note.hash) {
-      onResult(note.path, { error: "changed" }, cue.action);
+      onResult(note.path, { error: "changed" }, cue.kind === "cue" ? cue.action : undefined);
       return;
     }
-    void commit(cue.action, placement, content => write(content, cue, placement, copy), rest);
+    const placed = JSON.stringify(cue.kind === "cue" ? cue.action.effects : cue.reference);
+    void commitMarker(placed, cue.kind === "cue" ? cue.action : undefined, placement, content => write(content, cue, placement, copy), rest);
   };
 
   /** `event` for a drag; without it the cue is picked up, to be placed with a click or the keyboard. */
-  const pickUp = (found: FoundAction, event?: DragEvent<HTMLElement>) => {
+  const pickUp = (found: FoundMarker, event?: DragEvent<HTMLElement>) => {
     if (!note) return;
-    if (event) startCueDrag(event, found.action);
     clearTarget();
     setNotice(null);
+    if (!isFoundAction(found)) {
+      const words = referenceWords(note.content, found);
+      if (event) startReferenceDrag(event, found.reference, words);
+      pickUpCue({
+        kind: "reference",
+        mode: event ? "drag" : "place",
+        reference: found.reference,
+        words,
+        from: { path: note.path, hash: note.hash, target: found },
+      });
+      return;
+    }
+    if (event) startCueDrag(event, found.action);
     pickUpCue({
+      kind: "cue",
       mode: event ? "drag" : "place",
       action: found.action,
       namedByPhrase: found.wrapped !== undefined
@@ -180,7 +209,7 @@ export function useCuePlacement({
 
   const wantsCopy = (event: { ctrlKey: boolean; altKey: boolean; metaKey: boolean }) =>
     event.ctrlKey || event.altKey || event.metaKey;
-  const dropEffect = (cue: CarriedCue, copy: boolean) => (isMove(cue, copy) ? "move" : "copy");
+  const dropEffect = (cue: Carried, copy: boolean) => (isMove(cue, copy) ? "move" : "copy");
 
   const bodyHandlers = {
     onDragOver: (event: DragEvent<HTMLElement>) => {
@@ -217,7 +246,7 @@ export function useCuePlacement({
     },
   };
 
-  const canShelve = enabled && carried !== null
+  const canShelve = enabled && carried?.kind === "cue"
     && !(carried.from.path === path && carried.from.target.form === "shelf");
   const shelfHandlers = {
     onDragOver: (event: DragEvent<HTMLElement>) => {

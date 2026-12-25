@@ -12,6 +12,8 @@ export interface QuickEntry {
   name: string;
   /** The second line: what it is. */
   detail: string;
+  /** The book of a Compendium record. */
+  source?: string;
   /** Tells apart rows that read the same; a note's path already does. */
   id?: number;
   aliases?: readonly string[];
@@ -21,6 +23,9 @@ export interface QuickEntry {
   /** Where it opens. */
   to: { pathname: string; search: string };
 }
+
+/** The parts of an entry's second line. */
+export const line = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 
 /** Weaker than every name match. */
 const ALIAS_SCORE = 4;

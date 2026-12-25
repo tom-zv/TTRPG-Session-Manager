@@ -17,7 +17,7 @@ function open(source: string, given: Partial<SurfaceSettings> = {}, handlers: Pa
   const place = createEditorPlace();
   const events = {
     edited: vi.fn<SurfaceEvents["edited"]>(), selected: vi.fn(), keyPressed: () => false, pasted: () => false, typing: () => false,
-    composing: vi.fn<SurfaceEvents["composing"]>(), scrolled: vi.fn(), editCue: vi.fn<SurfaceEvents["editCue"]>(), slot: vi.fn<SurfaceEvents["slot"]>(), ...handlers,
+    composing: vi.fn<SurfaceEvents["composing"]>(), scrolled: vi.fn(), editCue: vi.fn<SurfaceEvents["editCue"]>(), insertReference: vi.fn(), editReference: vi.fn<SurfaceEvents["editReference"]>(), describePicture: vi.fn<SurfaceEvents["describePicture"]>(), slot: vi.fn<SurfaceEvents["slot"]>(), ...handlers,
   };
   place.events.current = events;
   const settings: SurfaceSettings = { readOnly: false, lineEnding: "\n", sourceMode: false, imageFor: () => undefined, attributes: {}, ...given };

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { findPassageLine, findPassageRange, passageHash, readPassageHash } from "./linkTarget.js";
+import { findPassageLine, findPassageRange, parsePageNumber, passageHash, readPassageHash } from "./linkTarget.js";
 
 const lines = (...text: string[]) => text.join("\r\n");
 
@@ -98,4 +98,9 @@ test("A block ID's passage is its paragraph, its list item with what is nested i
   expect(findPassageRange(source, "^code")).toEqual({ start: 22, end: 25 });
   expect(findPassageRange(source, "^table")).toEqual({ start: 27, end: 31 });
   expect(findPassageRange(source, "^inner")).toEqual({ start: 34, end: 35 });
+});
+
+test("A typed page is a whole number from 1 up; anything else is refused.", () => {
+  expect([parsePageNumber("1"), parsePageNumber("12")]).toEqual([1, 12]);
+  for (const text of ["0", "-1", "12&x", "text", "1.5", "012", "", "1e3", "9999999"]) expect(parsePageNumber(text)).toBeNull();
 });

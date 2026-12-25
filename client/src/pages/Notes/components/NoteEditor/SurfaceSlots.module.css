@@ -1,0 +1,17 @@
+.picture {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+}
+
+.describe {
+  position: absolute;
+  top: var(--spacing-xs);
+  right: var(--spacing-xs);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picture:not(:hover, :focus-within) > .describe {
+    opacity: 0;
+  }
+}

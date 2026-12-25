@@ -1,59 +1,19 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { IconType } from "react-icons";
 import { FiCornerUpLeft } from "react-icons/fi";
-import {
-  GiBackpack, GiCrossedSwords, GiMonsterGrasp, GiPerson, GiScrollUnfurled, GiSpellBook, GiVisoredHelm,
-} from "react-icons/gi";
-import { Badge } from "src/components/Badge/Badge.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { emptyView, enterHint, PickerBrowser, type PickerRow, type PickerView } from "../Picker/PickerBrowser.js";
-import { highlightMatch, PickerRowContent } from "../Picker/pickerParts.js";
-import pickerStyles from "../Picker/Picker.module.css";
-import { rankEntries, repeatedRows, type QuickEntry, type QuickKind } from "./rankEntries.js";
+import { emptyView, PickerBrowser, type PickerRow, type PickerView } from "../Picker/PickerBrowser.js";
+import { ENTRY_ICONS, EntryRow } from "./EntryRow.js";
+import { rankEntries, repeatedRows, type QuickEntry } from "./rankEntries.js";
 import { entryKeyFor, opened, sectionName, wayBack, type ReturnMemory, type ReturnPlace } from "./returnPlace.js";
 import { useQuickOpenEntries } from "./useQuickOpenEntries.js";
 import styles from "./QuickOpen.module.css";
-
-const ICONS: Record<QuickKind, IconType> = {
-  encounter: GiCrossedSwords,
-  pc: GiVisoredHelm,
-  npc: GiPerson,
-  creature: GiMonsterGrasp,
-  spell: GiSpellBook,
-  item: GiBackpack,
-  note: GiScrollUnfurled,
-};
 
 const HINTS = [
   { keys: ["↑", "↓"], label: "Move" },
   { keys: ["Enter"], label: "Open" },
   { keys: ["Esc"], label: "Close" },
 ];
-
-interface EntryRowProps {
-  Icon: IconType;
-  title: string;
-  query: string;
-  detail: string;
-  hidden?: boolean;
-  id?: number;
-}
-
-/** Its own component, so only the listed rows do the highlighting. */
-const EntryRow = memo(function EntryRow({ Icon, title, query, detail, hidden, id }: EntryRowProps) {
-  return (
-    <PickerRowContent
-      lead={<span className={`${pickerStyles.kind} ${pickerStyles.rowIcon}`}><Icon aria-hidden="true" /></span>}
-      title={highlightMatch(title, query)}
-      secondary={detail}
-    >
-      {id !== undefined && <span className={pickerStyles.rowMeta}>#{id}</span>}
-      {hidden && <Badge appearance="outline">Hidden</Badge>}
-      {enterHint}
-    </PickerRowContent>
-  );
-});
 
 export interface QuickOpenProps {
   /** The one remembered way back, kept by the caller while the box is closed. */
@@ -122,7 +82,7 @@ export function QuickOpen({ memory, returnFocusTo, onClose }: QuickOpenProps) {
     name: entry.name,
     content: (
       <EntryRow
-        Icon={ICONS[entry.kind]}
+        Icon={ENTRY_ICONS[entry.kind]}
         title={entry.name}
         query={view.query}
         detail={entry.detail}

@@ -29,3 +29,14 @@ export function useSpellResolver(options: { enabled?: boolean } = {}) {
   );
   return { resolve, isLoading, error, retry: refetch, isFetching, hasSpells: (spells?.length ?? 0) > 0 };
 }
+
+/** The one spell a reference means, as creatures and items resolve: null when none or several have its name. */
+export function onlySpell(spells: SpellSummary[], ref: SpellRef): SpellSummary | null {
+  const lookup = lookupFor(spells);
+  const name = ref.name.trim().toLowerCase();
+  const source = ref.source?.trim().toLowerCase();
+  const fitting = (named: SpellSummary[] = []) => named.filter(spell => !source || spell.source.toLowerCase() === source);
+  const byName = fitting(lookup.byName.get(name));
+  const candidates = byName.length > 0 ? byName : fitting(lookup.byAlias.get(name));
+  return candidates.length > 1 ? null : resolveSpell(lookup, ref) ?? null;
+}

@@ -9,7 +9,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MAX_OPEN_NOTES, type NoteChangesDTO } from "shared/DTO/notes/types.js";
 import {
-  validateAssetPath,
+  validateServedPath,
   validateNotePath,
 } from "shared/domain/notes/vaultPath.js";
 import { HttpError } from "src/api/HttpErrors.js";
@@ -149,7 +149,7 @@ interface Walked {
   moved: boolean;
 }
 
-/** The visible notes, images and folders, as the note list sees them. */
+/** The visible notes, images, PDFs and folders, as the note list sees them. */
 async function walkVault(
   root: string,
   previous: ReadonlyMap<string, Entry>,
@@ -187,7 +187,7 @@ async function walkVault(
           return;
         }
         const isNote = dirent.name.endsWith(".md");
-        if (isNote ? validateNotePath(childRel) : validateAssetPath(childRel)) return;
+        if (isNote ? validateNotePath(childRel) : validateServedPath(childRel)) return;
         if (!dirent.isFile() && !dirent.isSymbolicLink()) return;
         const entry = await limit(() => statFile(root, childAbs, dirent.isSymbolicLink()));
         if (typeof entry === "object") walked.found.set(childRel, entry);

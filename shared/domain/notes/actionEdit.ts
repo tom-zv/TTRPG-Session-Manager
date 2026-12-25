@@ -3,17 +3,18 @@ import {
   formatLinkCloseMarker,
   formatLinkOpenMarker,
   formatMarkerAs,
+  formatReferenceCloseMarker,
   validateAction,
 } from "./actionMarker.js";
-import { namedForm, scanActions, scanObsidianSpans } from "./actionScanner.js";
-import type { FoundAction, MarkerProblem, SourceRange } from "./actionScanner.js";
+import { isFoundAction, namedForm, scanActions, scanObsidianSpans } from "./actionScanner.js";
+import type { FoundAction, FoundMarker, MarkerProblem, SourceRange } from "./actionScanner.js";
 import type { ActionPlacement, NoteAction, NoteActionForm, ParseResult } from "./types.js";
 
 /** Characters after which a space before a removed marker is no longer needed. */
 const NO_SPACE_BEFORE = /^[ \t\r\n.,;:!?)\]]?$/;
 const SPACE = /^[ \t]$/;
-const BLANK_LINE = /(?:\r\n|\r(?!\n)|\n)[ \t]*[\r\n]/;
-const STALE = "The note no longer has that marker";
+export const BLANK_LINE = /(?:\r\n|\r(?!\n)|\n)[ \t]*[\r\n]/;
+export const STALE = "The note no longer has that marker";
 
 const fail = (error: string): ParseResult<string> => ({ ok: false, error });
 
@@ -24,6 +25,38 @@ function lineEnding(text: string): string {
 
 const bomLength = (text: string) => Number(text.startsWith("﻿"));
 
+/** A line prefix containing only blockquote markers and horizontal whitespace. */
+const QUOTE_ONLY_PREFIX = /^(?:[^\S\r\n]*>)*[^\S\r\n]*$/;
+const LEADING_QUOTE_PREFIX = /^((?:[ \t]*>)+[ \t]*)/;
+
+function quoteDepthOf(line: string): number {
+  const prefix = LEADING_QUOTE_PREFIX.exec(line)?.[1] ?? "";
+  let depth = 0;
+  for (const ch of prefix) if (ch === ">") depth += 1;
+  return depth;
+}
+
+/** Leading quote marks of `line`, normalized with a single trailing space when non-empty. */
+function quoteLinePrefix(line: string): string {
+  const raw = LEADING_QUOTE_PREFIX.exec(line)?.[1] ?? "";
+  if (!raw) return "";
+  return /[ \t]$/.test(raw) ? raw : raw + " ";
+}
+
+/** Leading `depth` quote marks from `line`, normalized for a content line or a blank separator line. */
+function quotePrefixAtDepth(line: string, depth: number, blank: boolean): string {
+  if (depth <= 0) return "";
+  let pos = 0;
+  let seen = 0;
+  while (pos < line.length && seen < depth) {
+    const match = /^[ \t]*>[ \t]?/.exec(line.slice(pos));
+    if (!match) break;
+    pos += match[0].length;
+    seen += 1;
+  }
+  const raw = line.slice(0, pos);
+  return blank ? raw.trimEnd() : /[ \t]$/.test(raw) ? raw : raw + " ";
+}
 /** A line of only `=` or `-` would underline the marker line above it into a setext heading. */
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*(?:\r\n|\r|\n|$)/;
 
@@ -63,6 +96,13 @@ function validatedLink(action: NoteAction, phrase: string): ParseResult<NoteActi
 
 const sameAction = (a: NoteAction, b: NoteAction) => formatActionMarker(a) === formatActionMarker(b);
 
+/** Whether two markers say the same, wherever they are. */
+export const sameMarker = (a: FoundMarker, b: FoundMarker) =>
+  isFoundAction(a) && isFoundAction(b)
+    ? a.form === b.form && sameAction(a.action, b.action)
+    : !isFoundAction(a) && !isFoundAction(b)
+      && formatReferenceCloseMarker(a.reference, false) === formatReferenceCloseMarker(b.reference, false);
+
 interface Expected {
   start: number;
   forms: readonly NoteActionForm[];
@@ -77,6 +117,7 @@ function checked(result: string, expected: Expected): ParseResult<string> {
   const written = actions.some(
     found =>
       found.range.start === expected.start &&
+      isFoundAction(found) &&
       expected.forms.includes(found.form) &&
       sameAction(found.action, expected.action),
   );
@@ -87,7 +128,7 @@ function checked(result: string, expected: Expected): ParseResult<string> {
   return fail(problem?.reason ?? "An action cannot go at that position");
 }
 
-const splice = (text: string, range: SourceRange, insert: string) =>
+export const splice = (text: string, range: SourceRange, insert: string) =>
   text.slice(0, range.start) + insert + text.slice(range.end);
 
 /** Inserts a block marker as its own line at `offset` (a line start, e.g. Heading.insertOffset). */
@@ -176,16 +217,12 @@ export function wrapAsLink(text: string, start: number, end: number, action: Not
 }
 
 /** The marker in `text` that `found` describes; null when the text has changed under it. */
-function locate(text: string, found: FoundAction): FoundAction | null {
-  return (
-    scanActions(text).actions.find(
-      current =>
-        current.form === found.form &&
-        current.range.start === found.range.start &&
-        current.range.end === found.range.end &&
-        sameAction(current.action, found.action),
-    ) ?? null
+export function locate<Found extends FoundMarker>(text: string, found: Found): Found | null {
+  const current = scanActions(text).actions.find(
+    ({ range }) => range.start === found.range.start && range.end === found.range.end,
   );
+  // The same marker is of the same variant.
+  return current && sameMarker(current, found) ? current as Found : null;
 }
 
 /** Rewrites one found action with new label and effects, keeping its form and position. */
@@ -264,7 +301,7 @@ function removeMarker(text: string, range: SourceRange, trimSpace: boolean): str
   const rest = /^[^\r\n]*/.exec(text.slice(range.end))![0];
   let lineEnd = range.end + rest.length;
 
-  if (!text.slice(lineStart, range.start).trim() && !rest.trim()) {
+  if (QUOTE_ONLY_PREFIX.test(text.slice(lineStart, range.start)) && !rest.trim()) {
     const lineBreak = /^(?:\r\n|\r|\n)/.exec(text.slice(lineEnd))?.[0];
     if (lineBreak) lineEnd += lineBreak.length;
     // The last line has no break of its own: take the one before it.
@@ -282,8 +319,8 @@ function removeMarker(text: string, range: SourceRange, trimSpace: boolean): str
   return splice(text, { start, end }, "");
 }
 
-/** Block: removes the whole line. Inline: removes the marker and one adjacent space. Link: removes both markers and keeps the wrapped phrase. */
-export function deleteAction(text: string, found: FoundAction): ParseResult<string> {
+/** Block: removes the whole line. Inline: removes the marker and one adjacent space. Link or reference: removes both markers and keeps the wrapped phrase. */
+export function deleteAction(text: string, found: FoundMarker): ParseResult<string> {
   const current = locate(text, found);
   if (!current) return fail(STALE);
   if (current.open && current.close) {
@@ -315,9 +352,18 @@ const restOfLine = (text: string, offset: number) => /^[^\r\n]*(?:\r\n|\r|\n)?/.
 const followsText = (text: string, offset: number) =>
   offset > bomLength(text) && text.slice(lineStartAt(text, offset - (text.slice(0, offset).endsWith("\r\n") ? 2 : 1)), offset).trim() !== "";
 
+/** The line ending just before `offset` (without its trailing line break), or "" at start of text. */
+function previousLineOf(text: string, offset: number): string {
+  if (offset <= bomLength(text)) return "";
+  const breakLen = text.slice(0, offset).endsWith("\r\n") ? 2 : /[\r\n]$/.test(text.slice(0, offset)) ? 1 : 0;
+  const end = offset - breakLen;
+  return text.slice(lineStartAt(text, end), end);
+}
+
 /**
  * Inserts a block marker as a paragraph of its own at a line start or the end of the text. Blank
  * lines are added where a neighbouring line would otherwise take the marker into its own block.
+ * Inside a blockquote (both neighbouring lines quoted), keeps the shared quote marks.
  */
 function insertRow(text: string, offset: number, action: NoteAction): ParseResult<string> {
   const valid = validated(action);
@@ -328,12 +374,65 @@ function insertRow(text: string, offset: number, action: NoteAction): ParseResul
   if (!atLineStart && offset !== text.length) return fail("A block action goes at the start of a line");
 
   const eol = lineEnding(text);
-  const lead = (atLineStart ? "" : eol) + (!atLineStart || followsText(text, offset) ? eol : "");
   const next = restOfLine(text, offset);
-  const tail = offset === text.length ? (atLineStart ? eol : "") : eol + (next.trim() ? eol : "");
+  const nextContent = next.replace(/(?:\r\n|\r|\n)$/, "");
+  const prevContent = atLineStart ? previousLineOf(text, offset) : text.slice(lineStartAt(text, offset), offset);
+  const sharedDepth = atLineStart ? Math.min(quoteDepthOf(prevContent), quoteDepthOf(nextContent)) : 0;
+  const prefix = sharedDepth > 0 ? quotePrefixAtDepth(nextContent, sharedDepth, false) : "";
+  const blankLine = sharedDepth > 0 ? quotePrefixAtDepth(nextContent, sharedDepth, true) : "";
+  const prevHasText = sharedDepth > 0 ? !QUOTE_ONLY_PREFIX.test(prevContent) : (!atLineStart || followsText(text, offset));
+  const nextHasText = sharedDepth > 0 ? !QUOTE_ONLY_PREFIX.test(nextContent) : next.trim() !== "";
+
+  const lead = (atLineStart ? "" : eol) + (prevHasText ? blankLine + eol : "");
+  const tail = offset === text.length ? (atLineStart ? eol : "") : eol + (nextHasText ? blankLine + eol : "");
   const before = scanActions(text);
-  return checked(splice(text, { start: offset, end: offset }, lead + formatActionMarker(valid.value) + tail), {
-    start: offset + lead.length,
+  return checked(splice(text, { start: offset, end: offset }, lead + prefix + formatActionMarker(valid.value) + tail), {
+    start: offset + lead.length + prefix.length,
+    forms: ["block"],
+    action: valid.value,
+    actionCount: before.actions.length + 1,
+    maxProblems: before.problems.length,
+  });
+}
+
+/**
+ * Inserts a block marker beside an existing block action at `offset`, preserving that block
+ * action's leading quote marks when it sits inside a blockquote or callout.
+ */
+function insertBeside(text: string, offset: number, action: NoteAction): ParseResult<string> {
+  const valid = validated(action);
+  if (!valid.ok) return valid;
+  const refused = offsetError(text, offset);
+  if (refused) return fail(refused);
+  const atLineStart = isLineStart(text, offset);
+  if (!atLineStart && offset !== text.length) return fail("A block action goes at the start of a line");
+
+  const before = scanActions(text);
+  const blockLinePrefix = (line: string, lineOffset: number) => {
+    const lineEnd = lineOffset + line.length;
+    const hasBlock = before.actions.some(
+      found => found.form === "block" && found.range.start >= lineOffset && found.range.end <= lineEnd,
+    );
+    return hasBlock ? quoteLinePrefix(line) : "";
+  };
+
+  let prefix = "";
+  if (atLineStart && offset < text.length) {
+    const currentLine = restOfLine(text, offset).replace(/(?:\r\n|\r|\n)$/, "");
+    prefix = blockLinePrefix(currentLine, offset);
+  }
+  if (!prefix && offset > bomLength(text)) {
+    const prevLine = atLineStart ? previousLineOf(text, offset) : text.slice(lineStartAt(text, offset), offset);
+    const prevBreak = atLineStart ? (text.slice(0, offset).endsWith("\r\n") ? 2 : 1) : 0;
+    prefix = blockLinePrefix(prevLine, offset - prevBreak - prevLine.length);
+  }
+
+  const eol = lineEnding(text);
+  const marker = prefix + formatActionMarker(valid.value);
+  const separator = SETEXT_UNDERLINE.test(text.slice(offset)) ? eol + eol : eol;
+  const inserted = atLineStart ? marker + separator : eol + marker;
+  return checked(splice(text, { start: offset, end: offset }, inserted), {
+    start: (atLineStart ? offset : offset + eol.length) + prefix.length,
     forms: ["block"],
     action: valid.value,
     actionCount: before.actions.length + 1,
@@ -385,7 +484,7 @@ export function highlightAt(text: string, offset: number): SourceRange | null {
  * The exact place a placement means. Markers inside a highlight would leave its `==` showing, so it
  * takes in or clears all of it. A cue beside a line goes below the ones already there.
  */
-function settle(text: string, placement: ActionPlacement): ActionPlacement {
+export function settle(text: string, placement: ActionPlacement): ActionPlacement {
   if (placement.at === "text" || placement.at === "side") {
     let offset = highlightAt(text, placement.offset)?.end ?? placement.offset;
     if (placement.at === "side") {
@@ -416,7 +515,7 @@ export function placeAction(text: string, wanted: ActionPlacement, action: NoteA
     case "row":
       return insertRow(text, placement.offset, action);
     case "beside":
-      return insertBlockAction(text, placement.offset, action);
+      return insertBeside(text, placement.offset, action);
     case "shelf":
       return insertShelfAction(text, action);
   }
@@ -458,7 +557,13 @@ export function moveAction(text: string, found: FoundAction, wanted: ActionPlace
     // The row's own blank line goes too, so moving a cue about does not leave gaps behind.
     const gap = lineStartAt(placed.value, moved.range.start);
     const next = restOfLine(result, gap);
-    if (gap > bomLength(result) && next !== "" && !next.trim() && !followsText(result, gap)) {
+    const nextContent = next.replace(/(?:\r\n|\r|\n)$/, "");
+    const prevContent = previousLineOf(result, gap);
+    const sameQuoteBlank =
+      QUOTE_ONLY_PREFIX.test(nextContent)
+      && QUOTE_ONLY_PREFIX.test(prevContent)
+      && quoteDepthOf(nextContent) === quoteDepthOf(prevContent);
+    if (gap > bomLength(result) && next !== "" && sameQuoteBlank) {
       result = splice(result, { start: gap, end: gap + next.length }, "");
     }
   }

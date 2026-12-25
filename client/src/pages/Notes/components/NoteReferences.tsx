@@ -32,8 +32,8 @@ const UNSUPPORTED_REASONS: Record<NoteUnsupportedReferenceDTO["syntax"], string>
 function reasonFor({ status, kind, fragment }: NoteReferenceDTO): string | undefined {
   switch (status) {
     case "resolved": return undefined;
-    case "ambiguous": return kind === "image" ? "Ambiguous image" : "Ambiguous";
-    case "missing": return kind === "image" ? "Missing image" : "Missing note";
+    case "ambiguous": return kind === "image" ? "Ambiguous image" : kind === "pdf" ? "Ambiguous PDF" : "Ambiguous";
+    case "missing": return kind === "image" ? "Missing image" : kind === "pdf" ? "Missing PDF" : "Missing note";
     case "missing-anchor": return fragment?.startsWith("^") ? "Missing block" : "Missing heading";
     case "unchecked": return "Note could not be read";
     case "unsupported": return "File or path not checked";

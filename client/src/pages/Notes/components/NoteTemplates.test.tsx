@@ -272,6 +272,7 @@ describe("Insert template dialog in NoteEditor", () => {
     const selStart = shown.indexOf("ReplaceMe");
     selectNoteText(textbox, selStart, selStart + "ReplaceMe".length);
 
+    await user.click(screen.getByRole("button", { name: "Insert" }));
     await user.click(screen.getByRole("button", { name: "Insert template" }));
     const dialog = await screen.findByRole("dialog", { name: "Insert template" });
 
@@ -341,6 +342,7 @@ describe("Insert template dialog in NoteEditor", () => {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const textbox = await screen.findByRole("textbox", { name: "Note text" });
 
+    await user.click(screen.getByRole("button", { name: "Insert" }));
     await user.click(screen.getByRole("button", { name: "Insert template" }));
     const dialog = await screen.findByRole("dialog", { name: "Insert template" });
     expect(await within(dialog).findByRole("heading", { name: "Blank" })).toBeInTheDocument();
@@ -374,10 +376,11 @@ describe("Insert template dialog in NoteEditor", () => {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const textbox = await screen.findByRole("textbox", { name: "Note text" });
 
-    const button = screen.getByRole("button", { name: "Insert template" });
-    expect(button).not.toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Insert" }));
+    const templateButton = screen.getByRole("button", { name: "Insert template" });
+    expect(templateButton).not.toHaveAttribute("aria-disabled");
 
     composeNoteText(textbox, "a");
-    await waitFor(() => expect(button).toBeDisabled());
+    await waitFor(() => expect(templateButton).toHaveAttribute("aria-disabled", "true"));
   });
 });

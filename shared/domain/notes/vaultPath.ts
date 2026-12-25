@@ -43,6 +43,9 @@ function validateVaultPath(path: string): string | null {
   return null;
 }
 
+/** Whether a file name or path ends as a PDF does. PDFs are no images: ASSET_EXTENSIONS leaves them out. */
+export const isPdfPath = (path: string): boolean => extensionOf(path) === "pdf";
+
 /** Returns an error message, or null when `path` is an acceptable vault-relative note path. */
 export function validateNotePath(path: unknown): string | null {
   if (typeof path !== "string") return "Path must be a non-empty string";
@@ -68,7 +71,13 @@ export function validateAssetPath(path: unknown): string | null {
   return null;
 }
 
+/** A file `GET /asset` may serve: an image or a PDF. */
+export function validateServedPath(path: unknown): string | null {
+  return typeof path === "string" && isPdfPath(path) ? validateVaultPath(path) : validateAssetPath(path);
+}
+
 export function assetContentType(path: string): string {
+  if (isPdfPath(path)) return "application/pdf";
   const extension = extensionOf(path);
   return isAssetExtension(extension) ? CONTENT_TYPES[extension] : "application/octet-stream";
 }

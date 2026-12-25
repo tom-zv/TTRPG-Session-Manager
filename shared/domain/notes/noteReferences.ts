@@ -3,7 +3,7 @@
  * inventory both resolve through here, so a link the reader follows is never reported broken.
  */
 import { scanObsidianSpans, type SourceRange } from "./actionScanner.js";
-import { ASSET_EXTENSIONS } from "./vaultPath.js";
+import { ASSET_EXTENSIONS, isPdfPath } from "./vaultPath.js";
 
 export type LinkResolution =
   /** `exact`: the link names the file by its path (or is a link within the same note). */
@@ -15,12 +15,14 @@ export type LinkResolution =
 export interface VaultPaths {
   notePaths: readonly string[];
   assetPaths: readonly string[];
+  /** The PDFs, for a caller that opens or checks links to them. Without it such a link is a `file`. */
+  pdfPaths?: readonly string[];
   /** The other files of the vault, for a caller that has to know where links to them lead. */
   otherPaths?: readonly string[];
 }
 
-/** What a link points at. A `file` is something the app does not open (PDF, canvas, audio…). */
-export type ReferenceKind = "note" | "image" | "file";
+/** What a link points at. A `file` is something the app does not open (canvas, audio…). */
+export type ReferenceKind = "note" | "image" | "pdf" | "file";
 
 export interface ReferenceTarget {
   kind: ReferenceKind;
@@ -165,9 +167,10 @@ export function resolveNoteLink(target: string, notePaths: readonly string[], fr
 /** What a link to neither a note nor an image points at, or null when it names no such file. */
 function resolveOther(
   target: string,
-  { otherPaths }: VaultPaths,
+  { pdfPaths, otherPaths }: VaultPaths,
   resolve: (paths: readonly string[]) => LinkResolution,
 ): ReferenceTarget | null {
+  if (pdfPaths && isPdfPath(target)) return { kind: "pdf", resolution: resolve(pdfPaths) };
   const resolution = otherPaths ? resolve(otherPaths) : null;
   if (resolution && resolution.status !== "missing") return { kind: "file", resolution };
   return FILE_EXTENSIONS.has(extensionOf(target)) ? { kind: "file", resolution } : null;
@@ -269,6 +272,14 @@ function resolveDestination(destination: string, vault: VaultPaths, fromPath: st
     if (file) return file;
   }
   return { kind, resolution };
+}
+
+/** The PDF a Markdown or HTML link destination names, with what follows its `#`; null when it names none. */
+export function resolvePdfDestination(destination: string, vault: VaultPaths, fromPath: string) {
+  if (OUTSIDE_LINK.test(destination)) return null;
+  const [file = "", fragment] = destination.split(/#(.*)/s, 2);
+  const { kind, resolution } = resolveDestination(file, vault, fromPath);
+  return kind === "pdf" && resolution ? { resolution, fragment } : null;
 }
 
 export function resolveReference(reference: FoundReference, vault: VaultPaths, fromPath: string): ReferenceTarget {

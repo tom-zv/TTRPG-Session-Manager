@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { composeNoteText, editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
 import { createEditorPlace, type SurfaceEvents, type SurfaceSettings } from "../../../services/noteSurface.js";
-import { createNoteSurface, insertTableIn, runTableCommand, tableStateOf } from "./noteSurface.js";
+import { createNoteSurface, insertRoundIn, insertTableIn, roundBlockedReasonOf, runTableCommand, tableStateOf } from "./noteSurface.js";
 import { findEditorTableAt } from "./noteTable.js";
 
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -24,7 +24,7 @@ function open(source: string, given: Partial<SurfaceSettings> = {}, handlers: Pa
     composing: vi.fn<SurfaceEvents["composing"]>(),
     scrolled: vi.fn(),
     editCue: vi.fn<SurfaceEvents["editCue"]>(),
-    slot: vi.fn<SurfaceEvents["slot"]>(),
+    insertReference: vi.fn(), editReference: vi.fn<SurfaceEvents["editReference"]>(), describePicture: vi.fn<SurfaceEvents["describePicture"]>(), slot: vi.fn<SurfaceEvents["slot"]>(),
     ...handlers,
   };
   place.events.current = events;
@@ -262,6 +262,66 @@ describe("Insert table command", () => {
     selectNoteText(ctx.field, 2);
     expect(tableStateOf(ctx.surface)?.insertTableDisabledReason).toMatch(/table/i);
     expect(insertTableIn(ctx.surface).ok).toBe(false);
+  });
+});
+
+describe("Insert round command", () => {
+  test("inserts a paired round block at the caret or around a selection as one undo step and keeps CRLF", () => {
+    // At caret in a CRLF note
+    let ctx = open("Intro.\r\nOutro.\r\n");
+    selectNoteText(ctx.field, "Intro.\n".length);
+    expect(insertRoundIn(ctx.surface)).toEqual({ ok: true, value: undefined });
+    const [s, e] = noteSelection(ctx.field);
+    expect(noteText(ctx.field).slice(s, e)).toBe("Round");
+    expect(ctx.surface.source()).toContain("Intro.\r\n\r\n> [!pair] Round\r\n> > [!round] Round\r\n");
+    undo(editorOf(ctx.field));
+    expect(ctx.surface.source()).toBe("Intro.\r\nOutro.\r\n");
+    close();
+
+    // Wrapping a selection keeps untouched bytes outside the selection and undoes in one step
+    ctx = open("Before.\nThe crowd falls silent.\nAfter.");
+    const selStart = "Before.\n".length;
+    const selEnd = selStart + "The crowd falls silent.".length;
+    selectNoteText(ctx.field, selStart, selEnd);
+    expect(insertRoundIn(ctx.surface)).toEqual({ ok: true, value: undefined });
+    expect(noteText(ctx.field)).toBe(
+      [
+        "Before.",
+        "",
+        "> [!pair] Round",
+        "> > [!round] Round",
+        "> > The crowd falls silent.",
+        ">",
+        "> > [!ruling] Ruling",
+        "> > ",
+        "",
+        "After.",
+      ].join("\n"),
+    );
+    undo(editorOf(ctx.field));
+    expect(noteText(ctx.field)).toBe("Before.\nThe crowd falls silent.\nAfter.");
+    close();
+  });
+
+  test("refuses a caret or a cut in a table and code in a list, and takes a whole table", () => {
+    const table = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+    const note = `Intro\n\n${table}\n\n- item\n\n      code here\n`;
+    const { field, surface } = open(note);
+    const at = note.indexOf(table);
+    for (const [from, to, reason] of [
+      [at + 2, at + 2, /table/], [note.indexOf("| 1 |") + 2, note.indexOf("| 1 |") + 2, /table/], [0, at + 5, /table/],
+      [note.indexOf("code"), note.indexOf("code") + 2, /code/],
+    ] as const) {
+      selectNoteText(field, from, to);
+      expect(roundBlockedReasonOf(surface)).toMatch(reason);
+      expect(insertRoundIn(surface).ok).toBe(false);
+      expect(noteText(field)).toBe(note);
+    }
+    selectNoteText(field, at, at + table.length);
+    expect(roundBlockedReasonOf(surface)).toBeNull();
+    expect(insertRoundIn(surface).ok).toBe(true);
+    expect(noteText(field)).toContain("> > | A | B |\n> > | --- | --- |\n> > | 1 | 2 |\n>\n");
+    close();
   });
 });
 

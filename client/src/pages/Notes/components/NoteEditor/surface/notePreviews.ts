@@ -5,11 +5,11 @@
 import { codeFolding, foldGutter, foldService } from "@codemirror/language";
 import { Facet, RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Extension, type Range, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
-import { listHeadings, scanActions, scanObsidianSpans, type FoundAction } from "shared/domain/notes/actionScanner.js";
+import { isFoundAction, listHeadings, scanActions, scanObsidianSpans, type FoundAction, type FoundCompendiumReference, type FoundMarker } from "shared/domain/notes/actionScanner.js";
 import { isImageTarget, scanReferences } from "shared/domain/notes/noteReferences.js";
-import type { NoteAction } from "shared/domain/notes/types.js";
+import type { CompendiumReference, NoteAction } from "shared/domain/notes/types.js";
 import { describeEffect } from "../../../services/actionRunner.js";
-import type { ImageLookup, SurfaceEvents } from "../../../services/noteSurface.js";
+import type { ImageLookup, ReferenceEdit, SurfaceEvents, SurfaceSlot } from "../../../services/noteSurface.js";
 import styles from "./NoteSurface.module.css";
 
 /** A longer note is scanned again when typing pauses, not on every key. */
@@ -35,28 +35,21 @@ const pointerDone = StateEffect.define<null>();
 const effectTypes = (action: NoteAction) => [...new Set(action.effects.map(effect => effect.type))];
 const summary = (action: NoteAction) => action.effects.map(describeEffect).join(" + ");
 
-class CueChip extends WidgetType {
-  constructor(readonly host: PreviewHost, readonly label: string, readonly action: NoteAction, readonly form: FoundAction["form"], readonly start: number) {
+/** Stands for a marker. A click puts the caret into the marker's text, which then shows. */
+abstract class Chip extends WidgetType {
+  /** `start` is where in the marker the click goes. */
+  constructor(readonly host: PreviewHost, readonly label: string, readonly start: number) {
     super();
   }
 
-  override eq(other: CueChip) {
-    // `start` only tells where the click goes, relative to the chip.
-    return other.label === this.label && other.form === this.form && other.start === this.start
-      && JSON.stringify(other.action.effects) === JSON.stringify(this.action.effects);
-  }
-
-  toDOM(view: EditorView) {
+  protected draw(view: EditorView, icons: SurfaceSlot, iconCount: number, title: string): HTMLElement {
     const chip = document.createElement("span");
     chip.className = styles.chip!;
-    chip.dataset.form = this.form;
-    chip.dataset.effect = this.action.effects[0]?.type ?? "sfx";
-    chip.title = `${summary(this.action)}. Click to show its text.`;
-    const icons = chip.appendChild(document.createElement("span"));
-    const types = effectTypes(this.action);
-    icons.className = styles.chipIcons!;
-    icons.style.width = `${types.length * 1.2 - 0.2}em`;
-    this.host.events.current?.slot(icons, { kind: "icons", effects: types });
+    chip.title = `${title}. Click to show its text.`;
+    const slot = chip.appendChild(document.createElement("span"));
+    slot.className = styles.chipIcons!;
+    slot.style.width = `${iconCount * 1.2 - 0.2}em`;
+    this.host.events.current?.slot(slot, icons);
     if (this.label) chip.append(this.label);
     chip.addEventListener("mousedown", event => {
       if (event.button !== 0) return;
@@ -70,6 +63,44 @@ class CueChip extends WidgetType {
 
   override destroy(chip: HTMLElement) {
     this.host.events.current?.slot(chip.firstElementChild as HTMLElement, null);
+  }
+}
+
+class CueChip extends Chip {
+  constructor(host: PreviewHost, label: string, readonly action: NoteAction, readonly form: FoundAction["form"], start: number) {
+    super(host, label, start);
+  }
+
+  override eq(other: CueChip) {
+    // `start` only tells where the click goes, relative to the chip.
+    return other.label === this.label && other.form === this.form && other.start === this.start
+      && JSON.stringify(other.action.effects) === JSON.stringify(this.action.effects);
+  }
+
+  toDOM(view: EditorView) {
+    const types = effectTypes(this.action);
+    const chip = this.draw(view, { kind: "icons", effects: types }, types.length, summary(this.action));
+    chip.dataset.form = this.form;
+    chip.dataset.effect = types[0] ?? "sfx";
+    return chip;
+  }
+}
+
+/** What the words before it refer to. The record is not looked up here: the reader does that. */
+class ReferenceChip extends Chip {
+  constructor(host: PreviewHost, label: string, readonly reference: CompendiumReference) {
+    super(host, label, "%%ttrpg]".length);
+  }
+
+  override eq(other: ReferenceChip) {
+    return other.label === this.label && JSON.stringify(other.reference) === JSON.stringify(this.reference);
+  }
+
+  toDOM(view: EditorView) {
+    const { kind, name, source } = this.reference;
+    const chip = this.draw(view, { kind: "reference", to: kind }, 1, `Refers to the ${kind} ${name}${source ? `, ${source}` : ""}`);
+    chip.dataset.reference = kind;
+    return chip;
   }
 }
 
@@ -97,6 +128,45 @@ class CueEditButton extends WidgetType {
       this.host.events.current?.editCue({ from: to - this.length, to }, button);
     });
     return button;
+  }
+
+  override ignoreEvent() { return true; }
+}
+
+const REFERENCE_EDITS: readonly { edit: ReferenceEdit; text: string; title: string }[] = [
+  { edit: "record", text: "Choose again", title: "Choose another creature, item or spell (Alt+Enter)" },
+  { edit: "words", text: "Edit words", title: "Edit the words" },
+  { edit: "remove", text: "Remove", title: "Remove the reference and keep the words" },
+];
+
+class ReferenceButtons extends WidgetType {
+  constructor(readonly host: PreviewHost, readonly name: string, readonly length: number) {
+    super();
+  }
+
+  override eq(other: ReferenceButtons) {
+    return other.name === this.name && other.length === this.length;
+  }
+
+  toDOM(view: EditorView) {
+    const group = document.createElement("span");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", `Reference to ${this.name}`);
+    for (const { edit, text, title } of REFERENCE_EDITS) {
+      const button = group.appendChild(document.createElement("button"));
+      button.type = "button";
+      button.className = `btn btn-secondary btn-sm ${styles.editCue}`;
+      button.textContent = text;
+      button.title = title;
+      if (edit !== "remove") button.setAttribute("aria-haspopup", "dialog");
+      // The caret stays in the text.
+      button.addEventListener("mousedown", event => event.preventDefault());
+      button.addEventListener("click", () => {
+        const to = view.posAtDOM(group);
+        this.host.events.current?.editReference({ from: to - this.length, to }, edit);
+      });
+    }
+    return group;
   }
 
   override ignoreEvent() { return true; }
@@ -133,7 +203,15 @@ class Picture extends WidgetType {
     frame.className = styles.picture!;
     if (this.path) {
       const slot = frame.appendChild(document.createElement("div"));
-      this.host.events.current?.slot(slot, { kind: "picture", path: this.path });
+      this.host.events.current?.slot(slot, {
+        kind: "picture",
+        path: this.path,
+        describe: () => {
+          // The picture stands under its link, which has the line to itself.
+          const line = view.state.doc.lineAt(view.posAtDOM(frame));
+          this.host.events.current?.describePicture(line.from + line.text.search(/\S/));
+        },
+      });
       // The picture gets its height once it has loaded.
       const observer = new ResizeObserver(() => view.requestMeasure());
       observer.observe(frame);
@@ -151,9 +229,9 @@ class Picture extends WidgetType {
   }
 }
 
-/** A cue or an invalid marker, over its whole range. */
+/** A cue, a reference or an invalid marker, over its whole range. */
 class Marker extends RangeValue {
-  constructor(readonly found: { action: FoundAction } | { reason: string }) {
+  constructor(readonly found: { marker: FoundMarker } | { reason: string }) {
     super();
   }
 
@@ -209,14 +287,27 @@ function scan(state: EditorState, host: PreviewHost, { sourceMode, imageFor }: P
 
   const { actions, problems } = scanActions(text);
   const cueStarts = new Set<number>();
+  const showReference = ({ reference, open, wrapped, close }: FoundCompendiumReference) => {
+    const isNamed = text.slice(wrapped.start, wrapped.end).trim() === reference.name;
+    fixed.push(
+      hidden.range(open.start, open.end),
+      cuePhrase.range(wrapped.start, wrapped.end),
+      Decoration.replace({ widget: new ReferenceChip(host, isNamed ? "" : reference.name, reference) }).range(close.start, close.end),
+    );
+  };
   for (const found of actions) {
-    const { range, open, wrapped, close, action, form } = found;
-    markers.push(new Marker({ action: found }).range(range.start, range.end));
+    const { range, open, wrapped, close } = found;
+    markers.push(new Marker({ marker: found }).range(range.start, range.end));
     for (const part of open && close ? [open, close] : [range]) cueStarts.add(part.start);
     if (sourceMode) {
       for (const part of open && close ? [open, close] : [range]) fixed.push(comment.range(part.start, part.end));
       continue;
     }
+    if (!isFoundAction(found)) {
+      showReference(found);
+      continue;
+    }
+    const { action, form } = found;
     if (open && wrapped && close) {
       const phrase = text.slice(wrapped.start, wrapped.end).trim();
       fixed.push(hidden.range(open.start, open.end), cuePhrase.range(wrapped.start, wrapped.end));
@@ -297,11 +388,15 @@ function atCaret(state: EditorState, host: PreviewHost, { markers, fixed }: Pick
       shown = shown.update({ add: [Decoration.widget({ widget: new ProblemReason(found.reason), side: 1 }).range(to)] });
       return;
     }
+    const { marker } = found;
+    const buttons = isFoundAction(marker)
+      ? new CueEditButton(host, marker.action.label, to - from)
+      : new ReferenceButtons(host, marker.reference.name, to - from);
     shown = shown.update({
       filterFrom: from,
       filterTo: to,
-      filter: (start, end, value) => start < from || end > to || value.spec.widget?.constructor !== CueChip && value !== hidden,
-      add: [activeCue.range(from, to), Decoration.widget({ widget: new CueEditButton(host, found.action.action.label, to - from), side: 1 }).range(to)],
+      filter: (start, end, value) => start < from || end > to || !(value.spec.widget instanceof Chip) && value !== hidden,
+      add: [activeCue.range(from, to), Decoration.widget({ widget: buttons, side: 1 }).range(to)],
       sort: true,
     });
   });
@@ -318,7 +413,7 @@ function mapped(value: Previews, transaction: Transaction): Previews {
     markers.between(from, to, (start, end) => { if (start < to && end > from || start < from && end > from) touched = true; });
     if (!touched) return;
     markers = markers.update({ filterFrom: from, filterTo: to, filter: untouched });
-    fixed = fixed.update({ filterFrom: from, filterTo: to, filter: (start, end, { spec }) => untouched(start, end) || !(spec.widget instanceof CueChip) });
+    fixed = fixed.update({ filterFrom: from, filterTo: to, filter: (start, end, { spec }) => untouched(start, end) || !(spec.widget instanceof Chip) });
   });
   return {
     ...value,
@@ -428,7 +523,7 @@ export function notePreviews(host: PreviewHost, settings: PreviewSettings): Exte
   ];
 }
 
-/** The action or invalid marker the caret is at. */
+/** The action or reference the caret is at. */
 export function cueAt(state: EditorState): { from: number; to: number } | null {
   const { head } = state.selection.main;
   const action = scanActions(state.doc.toString()).actions.find(({ range }) => range.start <= head && head <= range.end);

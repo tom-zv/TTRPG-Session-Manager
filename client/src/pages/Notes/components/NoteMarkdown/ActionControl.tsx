@@ -21,8 +21,11 @@ import { useRunState } from "../../hooks/useActionRunner.js";
 import { describeEffect } from "../../services/actionRunner.js";
 import styles from "./NoteMarkdown.module.css";
 
+/** A reference to the Compendium is no action: nothing here can be given one. */
+export type PreparedCue = Exclude<PreparedAction, { kind: "reference" }>;
+
 interface ActionControlProps {
-  action: PreparedAction;
+  action: PreparedCue;
   /** Link form only: the wrapped phrase, shown in place of the label. */
   children?: ReactNode;
   /** Shows Edit and Delete beside the action or invalid chip. */

@@ -41,7 +41,7 @@ test("A missing note keeps a link that creates it, when the reader can create; a
 test("An image embed becomes an image pointing at the asset URL; a missing image becomes its name.", () => {
   const source = "![[market.PNG|300]]\n![[Images/Market.png]]\n![[lost.webp|150]]";
   expect(prepareObsidianMarkdown(source, context).markdown).toBe(
-    "![market.PNG](/api/notes/asset?path=Session%2FMarket.png)\n" +
+    "![market.PNG\\|300](/api/notes/asset?path=Session%2FMarket.png)\n" +
     "![Market.png](/api/notes/asset?path=Images%2FMarket.png)\nlost.webp",
   );
 });
@@ -55,6 +55,15 @@ test("A Markdown image is found beside the note, by its bare name anywhere, or b
   expect(shown("![m](Maps/Deep/cave.png)")).toBe(`![m]${asset("Maps/Deep/cave.png")})`);
   expect(shown("![m](Market.png)")).toBe(`![m]${asset("Session/Market.png")})`);
   expect(shown("![m](Deep/cave.png)")).toBe("![m](Deep/cave.png)");
+});
+
+test("An embed's words and width go along, and each picture tells where its link starts in the note.", () => {
+  const source = "\uFEFFSee ![[Images/Market.png|The square|300x200]] and\r\n%%x%%![m|200](Market.png) ![out](https://example.org/a.png)";
+  const { markdown, pictures, sourceOffsets } = prepareObsidianMarkdown(source, context);
+  expect(markdown).toContain("See ![The square\\|300x200](/api/notes/asset?path=Images%2FMarket.png) and");
+  expect([...pictures].map(([at, from]) => [markdown.slice(at, at + 3), source.slice(from, from + 5)]))
+    .toEqual([["![T", "![[Im"], ["![m", "![m|2"]]);
+  expect(Math.min(...sourceOffsets)).toBe(-1);
 });
 
 test("A note embed becomes a one-line stub with a link.", () => {
@@ -119,4 +128,21 @@ test("An embed of one existing note is marked for the reader to show, with its p
     embedUrl: (path, fragment) => "embed:" + encodeURIComponent(path) + (fragment ? "#" + fragment : ""),
   });
   expect(prepared.markdown).toBe("[Market](embed:Session%2FMarket.md#Stalls) [Here](embed:Session%2FStart.md#Here) Gone");
+});
+
+test("A link or embed of a PDF leads to that file at a page number, and nothing else of its address goes along.", () => {
+  const pdfs: PrepareContext = {
+    ...context,
+    pdfPaths: ["Rules/Core rules.pdf", "A/Map.pdf", "B/Map.pdf"],
+    pdfUrl: (paths, page) => `pdf:${paths.join("&")}:${page}`,
+  };
+  const shown = (source: string) => prepareObsidianMarkdown(source, pdfs).markdown;
+  expect(shown("[[core rules.pdf]] ![[Rules/Core rules.pdf]]")).toBe("[core rules.pdf](pdf:Rules/Core rules.pdf:null) [Rules/Core rules.pdf](pdf:Rules/Core rules.pdf:null)");
+  expect(shown("[[Core rules.pdf#page=12|the rules]] [[Core rules.pdf#page=12]]"))
+    .toBe("[the rules](pdf:Rules/Core rules.pdf:12) [Core rules.pdf, page 12](pdf:Rules/Core rules.pdf:12)");
+  for (const page of ["0", "-1", "twelve", "1.5", ""]) {
+    expect(shown(`[[Core rules.pdf#page=${page}|x]]`)).toBe("[x](pdf:Rules/Core rules.pdf:null)");
+  }
+  expect(shown("[[Core rules.pdf#page=12&zoom=400&toolbar=0|x]]")).toBe("[x](pdf:Rules/Core rules.pdf:12)");
+  expect(shown("[[Map.pdf]] [[Gone.pdf]]")).toBe("[Map.pdf](pdf:A/Map.pdf&B/Map.pdf:null) [Gone.pdf](pdf::null)");
 });

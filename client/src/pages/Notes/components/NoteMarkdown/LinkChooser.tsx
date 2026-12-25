@@ -8,8 +8,11 @@ import styles from "./NoteMarkdown.module.css";
 
 interface LinkChooserProps {
   candidates: string[];
+  title?: string;
   /** The address of a candidate, with the link's `#…`. */
-  addressOf: (path: string) => string;
+  addressOf?: (path: string) => string;
+  /** Takes the choice instead of its address being followed. */
+  onChoose?: (path: string) => void;
   /** Ctrl/Cmd or middle click: the choice opens in a new browser tab, as other note links do. */
   newTab: boolean;
   /** The link that was followed, which takes focus back on Cancel. */
@@ -17,8 +20,8 @@ interface LinkChooserProps {
   onClose: () => void;
 }
 
-/** Asks which note a link means. Cancel leaves the address, history and scroll as they were. */
-export const LinkChooser: FC<LinkChooserProps> = ({ candidates, addressOf, newTab, returnFocusRef, onClose }) => {
+/** Asks which file a link means. Cancel leaves the address, history and scroll as they were. */
+export const LinkChooser: FC<LinkChooserProps> = ({ candidates, title = "Which note?", addressOf, onChoose, newTab, returnFocusRef, onClose }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -34,8 +37,12 @@ export const LinkChooser: FC<LinkChooserProps> = ({ candidates, addressOf, newTa
   }, [location.key, navigationType, onClose]);
 
   const choose = (path: string) => {
-    const address = addressOf(path);
+    const address = addressOf?.(path);
     onClose();
+    if (address === undefined) {
+      onChoose?.(path);
+      return;
+    }
     if (newTab) {
       window.open(address, "_blank", "noopener");
       return;
@@ -57,7 +64,7 @@ export const LinkChooser: FC<LinkChooserProps> = ({ candidates, addressOf, newTa
     <Dialog
       isOpen
       onClose={onClose}
-      title="Which note?"
+      title={title}
       initialFocusRef={firstRef}
       returnFocusRef={returnFocusRef}
       keepScrollOnReturn
