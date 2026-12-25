@@ -1,4 +1,4 @@
-import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type {
   NoteBackupDTO,
@@ -12,6 +12,7 @@ import type {
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
 import { reportHistory } from "../../services/historyNotice.js";
+import { writeInTurn, writesSettled, writesStarted } from "../../services/noteWrites.js";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
 
@@ -29,6 +30,8 @@ export function useNoteTree({ enabled }: QueryControl) {
     queryFn: ({ signal }) => NotesApi.getTree(signal),
     staleTime: Infinity,
     enabled,
+    // Without the list the vault is not known and nothing is saved, so a page that had it asks on.
+    refetchInterval: ({ state }) => (state.status === "error" && state.data !== undefined ? 5000 : false),
   });
 }
 
@@ -59,14 +62,41 @@ export function useRefreshNotes() {
   }, [queryClient]);
 }
 
-/** The file as it is now, replacing the cached note. */
+const reads = new WeakMap<QueryClient, Map<string, Promise<unknown>>>();
+
+async function readAgain(queryClient: QueryClient, path: string): Promise<NoteDTO> {
+  for (;;) {
+    await writesSettled(queryClient, path);
+    const writes = writesStarted(queryClient, path);
+    try {
+      // A read already on its way may be older than this request.
+      await queryClient.cancelQueries({ queryKey: NOTE_KEYS.note(path), exact: true });
+      const note = await queryClient.fetchQuery(noteQuery(path));
+      // A save started meanwhile cancelled the read, which then answers with the text from before.
+      if (writesStarted(queryClient, path) === writes) return note;
+    } catch (error) {
+      if (!isCancelledError(error) || writesStarted(queryClient, path) === writes) throw error;
+    }
+  }
+}
+
+/**
+ * The file as it is now, replacing the cached note. It waits for the saves under way, and two of these
+ * reads run one after the other, because the second would cancel the first.
+ */
+export function reloadNote(queryClient: QueryClient, path: string): Promise<NoteDTO> {
+  let last = reads.get(queryClient);
+  if (!last) reads.set(queryClient, last = new Map());
+  const before = last.get(path);
+  const read = before ? before.then(() => readAgain(queryClient, path)) : readAgain(queryClient, path);
+  const over = read.then(() => {}, () => {}).then(() => { if (last.get(path) === over) last.delete(path); });
+  last.set(path, over);
+  return read;
+}
+
 export function useReloadNote() {
   const queryClient = useQueryClient();
-  return async (path: string) => {
-    // A read already on its way may be older than this request.
-    await queryClient.cancelQueries({ queryKey: NOTE_KEYS.note(path), exact: true });
-    return queryClient.fetchQuery(noteQuery(path));
-  };
+  return (path: string) => reloadNote(queryClient, path);
 }
 
 async function restart(queryClient: QueryClient, queryKey: readonly string[]) {
@@ -85,34 +115,43 @@ export const refreshReferences = (queryClient: QueryClient) =>
   Promise.all([restart(queryClient, NOTE_KEYS.allReferences()), refreshBackups(queryClient)]);
 
 /** Find and the link check read the files' text, so a write makes both out of date. */
-function refreshTextQueries(queryClient: QueryClient) {
+export function refreshTextQueries(queryClient: QueryClient) {
   void restart(queryClient, NOTE_KEYS.searches());
   void refreshReferences(queryClient);
 }
 
+export interface NoteWrite { path: string; content: string; baseHash: string; reason?: NoteSaveReason }
+
 /**
- * Saves a note, `reason` saying what for. The answer is the note alone: why its old text could not be
- * kept goes to `historyNotice`, which the note's view shows.
+ * Sends a note's text. Every save of the app comes through here, inside `writeInTurn`. The answer is the
+ * note alone: why its old text could not be kept goes to `historyNotice`, which the note's view shows.
+ * `onSaved` runs in the same tick as the change of the cache, so nobody sees one without the other.
  */
+export async function putNote(
+  queryClient: QueryClient,
+  { path, content, baseHash, reason }: NoteWrite,
+  onSaved?: (note: NoteDTO) => void,
+): Promise<NoteDTO> {
+  const filter = { queryKey: NOTE_KEYS.note(path), exact: true };
+  // A read already on its way would put the older text and hash back after the save.
+  await queryClient.cancelQueries(filter);
+  const { historyProblem, ...saved } = await NotesApi.saveNote(path, content, baseHash, reason);
+  reportHistory(path, historyProblem ?? null);
+  // The same for a read started while saving; cancelling it restores what it started from.
+  await queryClient.cancelQueries(filter);
+  // The tree holds only paths, which a save does not change.
+  queryClient.setQueryData(NOTE_KEYS.note(saved.path), saved);
+  onSaved?.(saved);
+  refreshTextQueries(queryClient);
+  void restart(queryClient, NOTE_KEYS.versions(saved.path));
+  return saved;
+}
+
+/** Saves a note, `reason` saying what for. The editor saves through `services/noteSaver.ts`. */
 export function useSaveNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ path, content, baseHash, reason }: { path: string; content: string; baseHash: string; reason?: NoteSaveReason }): Promise<NoteDTO> => {
-      const filter = { queryKey: NOTE_KEYS.note(path), exact: true };
-      // A read already on its way would put the older text and hash back after the save.
-      await queryClient.cancelQueries(filter);
-      const { historyProblem, ...saved } = await NotesApi.saveNote(path, content, baseHash, reason);
-      reportHistory(path, historyProblem ?? null);
-      // The same for a read started while saving; cancelling it restores what it started from.
-      await queryClient.cancelQueries(filter);
-      return saved;
-    },
-    // The tree holds only paths, which a save does not change.
-    onSuccess: (note) => {
-      queryClient.setQueryData(NOTE_KEYS.note(note.path), note);
-      refreshTextQueries(queryClient);
-      void restart(queryClient, NOTE_KEYS.versions(note.path));
-    },
+    mutationFn: (write: NoteWrite) => writeInTurn(queryClient, write.path, () => putNote(queryClient, write)),
   });
 }
 
@@ -136,6 +175,9 @@ export function useNoteVersion(path: string, id: string | null) {
     retry: false,
   });
 }
+
+/** True when a request failed without an answer of the app's server, so that it may have worked all the same. */
+export const isUnanswered = (error: unknown): boolean => !(error instanceof NotesApiError) || error.status >= 500;
 
 /** True when a save was refused because the file changed since it was read. */
 export function isNoteChangedError(error: unknown): boolean {

@@ -188,6 +188,13 @@ describe("what a save keeps", () => {
     expect((await textsOf("Log.md"))[0]).toBe("from Obsidian");
   });
 
+  test("a save by hand of a text that was autosaved keeps that text from being thinned out", async () => {
+    await save("Log.md", "one", "autosave");
+    await save("Log.md", "one");
+    await save("Log.md", "two", "autosave");
+    expect(await textsOf("Log.md")).toEqual(["one", "[[Captain]]\n"]);
+  });
+
   test("what the app wrote to a name before another note got it says nothing about that note", async () => {
     await save("Crew/Cook.md", "cook 2");
     await move("Crew/Cook.md", "Crew/Chef.md");
@@ -213,16 +220,19 @@ describe("a moved note", () => {
 
   test("lists what was kept while the log could not be read just after the move", async () => {
     await save("Crew/Captain.md", "captain 2");
+    // One earlier day of the log lies on a bad sector.
+    const damaged = path.join(logFolder(), `${new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)}.jsonl`);
+    await writeFile(damaged, "");
+    const realOpen = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (target, flags, mode) => {
+      if (String(target) === damaged) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return realOpen(target, flags, mode);
+    });
     await move("Crew/Captain.md", "Crew/Skipper.md");
-    // Forget that the move was recorded, and take the log away for one save.
-    await restart();
-    const day = path.join(logFolder(), "2020-01-01.jsonl");
-    await fs.rm(path.join(logFolder(), (await readdir(logFolder()))[0]!)).catch(() => {});
-    await mkdir(day);
     await save("Crew/Skipper.md", "captain 3");
-    await fs.rmdir(day);
-    await save("Crew/Skipper.md", "captain 4");
-    expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 3", "captain 2"]);
+    spy.mockRestore();
+    await restart();
+    expect(await textsOf("Crew/Skipper.md")).toEqual(["captain 2", "captain 1"]);
   });
 
   test("two notes that swap names through a third keep their own versions", async () => {

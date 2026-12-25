@@ -169,6 +169,24 @@ test("A restore whose answer is lost is not called undone, and the comparison sh
   await waitFor(async () => expect(noteText(await box("The note now"))).toBe("old"));
 });
 
+test("A restore answered with a server error may have worked, and it is said when the file cannot be read again.", async () => {
+  const user = userEvent.setup();
+  const state = vault("G.md", "now", ["old"]);
+  await openNote("G.md");
+  await openHistory(user);
+  await box("The note now");
+  server.use(http.put("/api/notes/note", () => {
+    state.write("old");
+    return apiError(502, "Bad gateway");
+  }));
+  server.use(http.get("/api/notes/note", () => apiError(503, "Down")));
+  await user.click(button("Restore this version"));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("not known whether the text was restored");
+  expect(alert).toHaveTextContent("could not be read again");
+  expect(noteText(await box("The note now"))).toBe("now");
+});
+
 test("An empty history and a missing backup folder say why.", async () => {
   const user = userEvent.setup();
   const state = vault("E.md", "now");

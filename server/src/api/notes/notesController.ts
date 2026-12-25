@@ -1,6 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import type { NextFunction, Request, Response } from "express";
-import { MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteOperationRecovery, type NoteSaveReason } from "shared/DTO/notes/types.js";
+import { MAX_OPEN_NOTES, MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteChangesRequestDTO, type NoteOperationRecovery, type NoteSaveReason } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import notesService from "./notesService.js";
@@ -60,6 +60,31 @@ function readTextField(req: Request, field: string): string {
 async function getTree(_req: Request, res: Response, next: NextFunction) {
   try {
     res.status(200).json(await notesService.getTree());
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** What `POST /changes` asks; 400 unless `cursor` is a text or absent and `open` lists note paths. */
+function readChangesRequest(req: Request): NoteChangesRequestDTO {
+  const body: unknown = req.body;
+  const read = (field: string): unknown => (typeof body === "object" && body !== null ? Reflect.get(body, field) : undefined);
+  const cursor = read("cursor") ?? undefined;
+  if (cursor !== undefined && typeof cursor !== "string") throw new ValidationError("cursor must be a text");
+  const open = read("open");
+  if (!Array.isArray(open) || open.length > MAX_OPEN_NOTES) {
+    throw new ValidationError(`open must be a list of at most ${MAX_OPEN_NOTES} note paths`);
+  }
+  for (const path of open as unknown[]) {
+    const problem = validateNotePath(path);
+    if (problem) throw new ValidationError(problem);
+  }
+  return { ...(cursor !== undefined && { cursor }), open: open as string[] };
+}
+
+async function getChanges(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getChanges(readChangesRequest(req)));
   } catch (err) {
     next(err);
   }
@@ -310,6 +335,7 @@ async function recoverBackup(req: Request, res: Response, next: NextFunction) {
 
 export default {
   getTree,
+  getChanges,
   getNote,
   getAsset,
   putNote,

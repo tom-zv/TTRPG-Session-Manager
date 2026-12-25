@@ -126,6 +126,30 @@ test("with no vault configured the tree says so and a note request fails with 50
   expect(note.body).toEqual({ message: expect.any(String) });
 });
 
+test("a GM asks what changed on disk since the last answer, and bad requests are refused before anything is looked at", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const ask = (body: object, token = gm.token) => asToken(agent.post("/api/notes/changes"), token).send(body);
+
+  const first = await ask({ open: ["Index.md"] }).expect(200);
+  expect(first.body).toEqual({
+    vaultId: expect.stringMatching(/^[a-f0-9]{64}$/), cursor: expect.any(String), changed: [], added: [], removed: [], rescan: true,
+  });
+  await writeVaultFile("Index.md", "# Changed in Obsidian\n");
+  const second = await ask({ cursor: first.body.cursor, open: ["Index.md"] }).expect(200);
+  expect(second.body).toMatchObject({ changed: ["Index.md"], added: [], removed: [], rescan: false });
+  const third = await ask({ cursor: second.body.cursor, open: ["Index.md"] }).expect(200);
+  expect(third.body).toMatchObject({ changed: [], rescan: false });
+
+  // 40 long paths fit.
+  await ask({ open: Array.from({ length: 40 }, (_, index) => `${"x".repeat(200)}/${"y".repeat(200)}/${index}.md`) }).expect(200);
+  for (const body of [{}, { open: "Index.md" }, { open: ["../Index.md"] }, { open: [7] }, { open: [], cursor: 7 }, { open: Array(41).fill("Index.md") }]) {
+    await ask(body).expect(400);
+  }
+  await ask({ open: [] }, (await createPlayer()).token).expect(403);
+  await agent.post("/api/notes/changes").send({ open: [] }).expect(401);
+});
+
 test("an image is served with an image content type, nosniff and a sandbox policy", async () => {
   const agent = createHttpAgent();
   const gm = await createGm();

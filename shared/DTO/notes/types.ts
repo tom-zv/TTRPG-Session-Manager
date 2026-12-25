@@ -29,6 +29,32 @@ export interface NoteDTO {
   hash: string;
 }
 
+/** How many open notes `POST /api/notes/changes` looks at on every call. */
+export const MAX_OPEN_NOTES = 40;
+
+/** Body of `POST /api/notes/changes`. */
+export interface NoteChangesRequestDTO {
+  /** From the last answer, unchanged; left out on the first call. */
+  cursor?: string;
+  /** The notes the GM has open, looked at on every call; at most `MAX_OPEN_NOTES`. */
+  open: string[];
+}
+
+/** Answer of `POST /api/notes/changes`: what is different on disk since `cursor`, the app's own saves included. */
+export interface NoteChangesDTO {
+  vaultId: string;
+  /** Opaque. Send it back on the next call. */
+  cursor: string;
+  /** Files only. */
+  changed: string[];
+  /** Files and folders. A note can be `removed` in one answer and `added` in the next. */
+  added: string[];
+  /** Files and folders. */
+  removed: string[];
+  /** The lists cannot be given in full: read everything again. The lists are empty then. */
+  rescan: boolean;
+}
+
 /** What a save is for: the `reason` query value of `PUT /api/notes/note`, `save` when it is left out. */
 export type NoteSaveReason = "save" | "autosave" | "cue" | "restore";
 

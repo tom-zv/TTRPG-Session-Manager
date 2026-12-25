@@ -11,6 +11,7 @@ import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
+import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { NotesApi } from "../api/notesApi.js";
 import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
 import {
@@ -20,8 +21,10 @@ import {
   useDraftRecovery,
   type DraftRecoverySnapshot,
 } from "../hooks/useDraftRecovery.js";
+import { NoteSavingContext, useAutosave } from "../hooks/useAutosave.js";
 import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
+import { useVaultChanges } from "../hooks/useVaultChanges.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { currentPathOf, isGoneAfter } from "../services/movedPaths.js";
 import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
@@ -301,7 +304,8 @@ export const Notes: FC = () => {
   /** The open draft the GM is asked to make way for a recovered one. */
   const [replacing, setReplacing] = useState<{ record: DraftRecoveryRecord; paneId: string; tabId: string; keepsCopy: boolean } | null>(null);
   const positionOf = (tabId: string) => tabSessions.get(tabId)?.reader.position() ?? TOP_POSITION;
-  const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave, positionOf);
+  const settleDrafts = useRef<(tabIds: Iterable<string>) => Promise<boolean> | null>(() => null);
+  const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave, positionOf, tabIds => settleDrafts.current(tabIds));
   const { navigateNoteHistory } = workspace;
   const { panes, activePaneId } = workspace.state;
   const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);
@@ -333,6 +337,26 @@ export const Notes: FC = () => {
     [accountId, isGm, vaultId],
   );
   const recovery = useDraftRecovery(recoveryController, { scope: recoveryScope, tabSessions });
+  const saving = useAutosave({
+    tabSessions,
+    shownTabIds: enabled ? panes.flatMap(({ activeTabId }) => activeTabId ?? []) : [],
+    currentVaultId: vaultId,
+    beginSave: recoveryController.beginSave,
+  });
+  const { autosave } = saving;
+  useLayoutEffect(() => { settleDrafts.current = autosave.flush; }, [autosave]);
+  useVaultChanges({
+    enabled: enabled && vaultId !== null,
+    vaultId,
+    tabSessions,
+    openPaths: () => {
+      const tabs = panes.flatMap(owner => owner.tabs.map(tab => ({ path: tab.path, isShown: tab.id === owner.activeTabId })));
+      return [...tabs.filter(tab => tab.isShown), ...tabs.filter(tab => !tab.isShown)]
+        // An address can name anything. The server refuses the whole question for one path that is no note.
+        .flatMap(({ path }) => (path !== null && validateNotePath(path) === null ? path : []));
+    },
+    onApplied: autosave.wake,
+  });
   // A question about a tab that has closed, or a recovered draft no longer listed, is void and forgotten.
   const askedReplace = replacing
     && panes.some(owner => owner.id === replacing.paneId && owner.tabs.some(tab => tab.id === replacing.tabId))
@@ -364,11 +388,20 @@ export const Notes: FC = () => {
   const vaultFolderPaths = useMemo(() => vaultFolders(notes ?? [], tree.data?.folders), [notes, tree.data?.folders]);
   const addToVault = useAddToVault();
   const [vaultRequest, setVaultRequest] = useState<VaultRequest | null>(null);
+  const nextRequest = useRef(0);
   /** The row to focus when what was asked to be removed is gone. */
   const rowAfterTrash = useRef<string | null>(null);
   const requestChange = (request: VaultRequest, next: string | null = null) => {
-    rowAfterTrash.current = next;
-    setVaultRequest(request);
+    const asked = nextRequest.current += 1;
+    // A draft that only waits for its countdown is saved first, or the change would be refused for it.
+    const saves = [...sessionStore.getDirtyTabIds()].flatMap(tabId => autosave.flush([tabId]) ?? []);
+    const ask = () => {
+      if (nextRequest.current !== asked) return;
+      rowAfterTrash.current = next;
+      setVaultRequest(request);
+    };
+    if (saves.length === 0) ask();
+    else void Promise.all(saves).then(ask);
   };
   const [focusEntry, setFocusEntry] = useState<{ path: string } | null>(null);
   const operations = useNoteOperations({ enabled });
@@ -462,10 +495,21 @@ export const Notes: FC = () => {
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    // One by one, so that a draft that waits for the GM does not hold up the others.
+    const saveNow = () => [...sessionStore.getDirtyTabIds()].map(tabId => autosave.flush([tabId]));
+    // The save may not get out any more. Then the draft is recovered from this browser, or the GM is asked.
+    const warn = (event: BeforeUnloadEvent) => {
+      const isSaving = saveNow().every(save => save !== null);
+      if (!isSaving || recoveryController.describeLeave([...sessionStore.getDirtyTabIds()]) !== "recoverable") event.preventDefault();
+    };
+    const hidden = () => { if (document.visibilityState === "hidden") void saveNow(); };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasUnsavedChanges]);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [autosave, hasUnsavedChanges, recoveryController, sessionStore]);
 
   useEffect(() => {
     writeRecentPaths(recentPaths);
@@ -901,15 +945,17 @@ export const Notes: FC = () => {
             moreButtonRef={moreButtonRef}
           />
           <div className={styles.tabWorkspace}>
-            {hasSplit ? (
-              <SplitNotePanes
-                isActive={isActive}
-                panes={panes}
-                activePaneId={activePaneId}
-                activatePane={workspace.activatePane}
-                renderPane={renderPane}
-              />
-            ) : renderPane(pane, 0)}
+            <NoteSavingContext.Provider value={saving}>
+              {hasSplit ? (
+                <SplitNotePanes
+                  isActive={isActive}
+                  panes={panes}
+                  activePaneId={activePaneId}
+                  activatePane={workspace.activatePane}
+                  renderPane={renderPane}
+                />
+              ) : renderPane(pane, 0)}
+            </NoteSavingContext.Provider>
           </div>
         </div>
       </div>

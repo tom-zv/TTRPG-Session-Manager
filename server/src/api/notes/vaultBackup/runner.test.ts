@@ -154,7 +154,10 @@ test("what was asked for just before the vault is reorganised does not start whi
   // Each has passed its first look and still waits for the backup folder.
   const asked = [runner.createBackup(id), runner.verifyBackup(id, backupId), runner.recoverToNewFolder(id, backupId)];
   const release = runner.holdBackups("The vault is busy");
-  for (const answer of asked) await expect(answer).rejects.toMatchObject({ statusCode: 409, body: { code: "vault-busy" } });
+  // Together: any of them can be refused first.
+  for (const answer of await Promise.allSettled(asked)) {
+    expect(answer).toMatchObject({ status: "rejected", reason: { statusCode: 409, body: { code: "vault-busy" } } });
+  }
   expect(await runner.createBackupBeforeChange(id)).toMatchObject({ contents: { reason: "before-change" } });
   release();
 });

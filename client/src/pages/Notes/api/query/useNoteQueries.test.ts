@@ -6,7 +6,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
 import { NOTE_KEYS } from "./keys.js";
-import { isNoteChangedError, useCreateNote, useNoteReferences, useNoteSearch, useNoteTree, useRefreshNotes, useSaveNote } from "./useNoteQueries.js";
+import { isNoteChangedError, useCreateNote, useNoteReferences, useNoteSearch, useNoteTree, useOpenNote, useRefreshNotes, useReloadNote, useSaveNote } from "./useNoteQueries.js";
 
 const PATH = "Campaign/Session 1.md";
 const before: NoteDTO = { path: PATH, content: "# Before\n", hash: "a".repeat(64) };
@@ -65,6 +65,58 @@ test('a save that the server answers with 412 is recognised as "the note changed
   await waitFor(() => expect(result.current.error).toMatchObject({ status: 404 }));
 
   expect(isNoteChangedError(result.current.error)).toBe(false);
+});
+
+/** Reads and saves that answer when told to, each read with the file as it was when it was asked for. */
+function slowVault() {
+  let file = before;
+  const reads: (() => void)[] = [];
+  const writes: (() => void)[] = [];
+  server.use(
+    http.get("/api/notes/note", async () => {
+      const read = file;
+      await new Promise<void>(resolve => { reads.push(resolve); });
+      return json(read);
+    }),
+    http.put("/api/notes/note", async () => {
+      await new Promise<void>(resolve => { writes.push(resolve); });
+      file = after;
+      return json(after);
+    }),
+  );
+  return { reads, writes };
+}
+
+test("A read begun while a save is under way does not put the older text back", async () => {
+  const { reads, writes } = slowVault();
+  const { result, queryClient } = renderHookWithProviders(() => ({ save: useSaveNote(), open: useOpenNote() }));
+  queryClient.setQueryData(NOTE_KEYS.note(PATH), before);
+  const saved = result.current.save.mutateAsync(draft);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  const opened = result.current.open(PATH);
+  await waitFor(() => expect(reads).toHaveLength(1));
+  writes[0]!();
+  await act(() => saved);
+  reads[0]!();
+  await act(async () => { await opened; });
+  expect(queryClient.getQueryData(NOTE_KEYS.note(PATH))).toEqual(after);
+});
+
+test("A read begun before a save and answered after it gives the text of the save", async () => {
+  const { reads, writes } = slowVault();
+  const { result, queryClient } = renderHookWithProviders(() => ({ save: useSaveNote(), reload: useReloadNote() }));
+  queryClient.setQueryData(NOTE_KEYS.note(PATH), before);
+  const reloaded = result.current.reload(PATH);
+  await waitFor(() => expect(reads).toHaveLength(1));
+  const saved = result.current.save.mutateAsync(draft);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  writes[0]!();
+  await act(() => saved);
+  reads[0]!();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  reads[1]!();
+  expect(await reloaded).toEqual(after);
+  expect(queryClient.getQueryData(NOTE_KEYS.note(PATH))).toEqual(after);
 });
 
 test("A created note is cached under its path straight away and the tree is marked for a new read.", async () => {

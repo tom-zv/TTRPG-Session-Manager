@@ -4,6 +4,8 @@ import type {
   NoteBackupDTO,
   NoteBackupRequestDTO,
   NoteBackupsDTO,
+  NoteChangesDTO,
+  NoteChangesRequestDTO,
   NoteConflictCode,
   NoteDTO,
   NoteImagesDTO,
@@ -52,6 +54,10 @@ function requestJson<T>(url: string, failure: string, init?: RequestInit): Promi
 export const NotesApi = {
   getTree(signal?: AbortSignal): Promise<NoteTreeDTO> {
     return requestJson(BASE + "/tree", "Failed to load the notes tree", { signal });
+  },
+  /** What is different on disk since the last answer. It can wait for a look at the whole vault. */
+  checkChanges(body: NoteChangesRequestDTO, signal?: AbortSignal): Promise<NoteChangesDTO> {
+    return requestJson(BASE + "/changes", "Failed to look for changes", { method: "POST", body: JSON.stringify(body), signal });
   },
   getNote(path: string, signal?: AbortSignal): Promise<NoteDTO> {
     return requestJson(BASE + "/note?path=" + encodeURIComponent(path), "Failed to load the note", { signal });

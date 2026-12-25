@@ -2,7 +2,7 @@ import { redo, undo } from "@codemirror/commands";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { formatActionMarker } from "shared/domain/notes/actionMarker.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -12,6 +12,9 @@ import { composeNoteText, editorOf, noteText, selectNoteText } from "src/test/no
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe } from "src/test/routerProbe.js";
 import { Notes } from "./Notes.js";
+
+// These cases are about drafts that wait for the GM. Autosave has its own in Autosave.test.tsx.
+beforeEach(() => localStorage.setItem("ttrpg:notes:autosave", "off"));
 
 const noteDto = (path: string, content: string, hash = "hash-1"): NoteDTO => ({ path, content, hash });
 

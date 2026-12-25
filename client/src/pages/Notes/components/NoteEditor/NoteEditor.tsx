@@ -25,6 +25,7 @@ import {
   FiLink,
   FiRefreshCw,
   FiRotateCcw,
+  FiSave,
   FiZap,
 } from "react-icons/fi";
 import { createPortal, flushSync } from "react-dom";
@@ -39,13 +40,16 @@ import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
-import { NotesApiError } from "../../api/notesApi.js";
 import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNoteImage.js";
 import { NOTE_KEYS } from "../../api/query/keys.js";
-import { isNoteChangedError, refreshReferences, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
+import { refreshReferences, useReloadNote } from "../../api/query/useNoteQueries.js";
 import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDraftRecovery.js";
 import { sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
-import { rebindToVault, withDraft, type NoteEditSession } from "../../services/noteTabSession.js";
+import { useNoteSaving } from "../../hooks/useAutosave.js";
+import { useAutosaveMode } from "../../services/autosaveMode.js";
+import { autosaveProblem, isChangedOnDisk, vaultProblem, type EditHandle } from "../../services/noteSaver.js";
+import { isWriting, writesSettled } from "../../services/noteWrites.js";
+import { isEditDirty, NOTHING_PENDING, rebindToVault, withDraft, withText, type NoteEditSession } from "../../services/noteTabSession.js";
 import { linkCount, useLinkRows } from "../../hooks/useLinkRows.js";
 import { existingLink, linkAllowed, linkContext, type LinkRow } from "../../services/linkCompletion.js";
 import { ActionDialog } from "../ActionDialog/ActionDialog.js";
@@ -82,6 +86,8 @@ interface NoteEditorProps {
   commandsSlot?: HTMLElement | null;
   /** Seed the initial undo step from `session.draft.saved` when opening a newly templated note. */
   initialUndoFromEmpty?: boolean;
+  /** A dialog of the view around it is open over the text, which then stays as it is. */
+  isCovered?: boolean;
   /** Why the note could not be read, shown with the editor's other notices. */
   loadError?: string | null;
 }
@@ -286,8 +292,8 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 /** Longer notes are counted when typing pauses. */
 const COUNT_AT_ONCE = 100_000;
 
-/** Up to this header width the table commands stand behind one button; as icons the whole bar takes about 790px. */
-const COMPACT_COMMANDS_WIDTH = 900;
+/** Up to this header width the table commands stand behind one button; as icons the whole bar takes about 830px. */
+const COMPACT_COMMANDS_WIDTH = 980;
 
 /** The Markdown editor for one note. Mount it with the note's path as its key. */
 export function NoteEditor({
@@ -299,6 +305,7 @@ export function NoteEditor({
   onOpenNewTab,
   commandsSlot,
   initialUndoFromEmpty = false,
+  isCovered = false,
   loadError,
 }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
@@ -315,14 +322,29 @@ export function NoteEditor({
   }, [updateSession]);
   const { path, busy, saved, changedOnDisk, restoreWarning, error, copy, place } = session;
   const [composing, setComposing] = useState(false);
+  const [insertion, setInsertion] = useState<Insertion | null>(null);
+  const [completion, setCompletion] = useState<Completion | null>(null);
+  const [command, setCommand] = useState<LinkCommand | null>(null);
+  const [creating, setCreating] = useState<Creating | null>(null);
+  const [templateDialog, setTemplateDialog] = useState<TemplateInsertion | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
+  const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
+  /** Something was started on the text as it is. Neither a newer file nor an autosave comes between. */
+  const isHolding = isCovered || pasteSnapshot.state?.kind === "uploading" || asking !== null
+    || [insertion, command, creating, templateDialog, conflict].some(open => open !== null);
+  /** The file may hold a text that was sent. Until that is known, this text is unsaved whatever it equals. */
+  const isUnsettled = session.autosaving || session.unanswered.length > 0;
   // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
   const settledNote = useRef(note);
-  if (!composing && !place.surface?.isComposing()) settledNote.current = note;
-  const { draft, baseHash, eol, isDirty, setDraft, reset, markSaved } = useStoredNoteDraft(settledNote.current, session.draft, updateDraft);
+  if (!composing && !place.surface?.isComposing() && !isHolding && !isUnsettled) settledNote.current = note;
+  const { draft, eol, isDirty: isTextChanged, reset } = useStoredNoteDraft(isUnsettled ? undefined : settledNote.current, session.draft, updateDraft);
+  const isDirty = isTextChanged || isEditDirty(session);
   type Status = Pick<NoteEditSession, "busy" | "saved" | "changedOnDisk" | "restoreWarning" | "error" | "copy">;
   const updateStatus = (next: Partial<Status>) => updateSession(current => ({ ...current, ...next }));
   const recovery = useDraftRecoveryContext();
-  const saveNote = useSaveNote();
+  const { saver, autosave } = useNoteSaving();
+  const [isAutosaveOn, setAutosaveOn] = useAutosaveMode();
   const reloadNote = useReloadNote();
   const [editor, setEditor] = useState(loadedSurface);
   const [editorFailure, setEditorFailure] = useState<string | null>(null);
@@ -335,12 +357,6 @@ export function NoteEditor({
   const [hasSelection, setHasSelection] = useState(false);
   const [tableState, setTableState] = useState<EditorTableState | null>(null);
   const [isCompact, setIsCompact] = useState(false);
-  const [insertion, setInsertion] = useState<Insertion | null>(null);
-  const [completion, setCompletion] = useState<Completion | null>(null);
-  const [command, setCommand] = useState<LinkCommand | null>(null);
-  const [creating, setCreating] = useState<Creating | null>(null);
-  const [templateDialog, setTemplateDialog] = useState<TemplateInsertion | null>(null);
-  const [conflict, setConflict] = useState<Conflict | null>(null);
   /** A picture that finishes uploading waits then, so the compared draft stays as it is. */
   const comparing = useRef(false);
   useLayoutEffect(() => { comparing.current = conflict !== null; });
@@ -356,6 +372,7 @@ export function NoteEditor({
   const waitingSave = useRef<{ close: boolean } | null>(null);
   const handledPasteEvents = useRef(new WeakSet<object>());
   const mountedRef = useRef(true);
+  const latestSessionRef = useRef(session);
   const latestSessionIdRef = useRef(session.id);
   const latestDraftRef = useRef(draft);
   const latestRevisionRef = useRef(session.revision);
@@ -366,6 +383,7 @@ export function NoteEditor({
   const lastSelectionRef = useRef<[number, number] | null>(null);
   useLayoutEffect(() => {
     if (latestActiveRef.current && !isActive) activeRevisionRef.current += 1;
+    latestSessionRef.current = session;
     latestSessionIdRef.current = session.id;
     latestRevisionRef.current = session.revision;
     latestBusyRef.current = busy;
@@ -376,6 +394,11 @@ export function NoteEditor({
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  useLayoutEffect(() => {
+    autosave?.hold(session.id, isHolding);
+    return () => autosave?.hold(session.id, false);
+  }, [autosave, isHolding, session.id]);
 
   // The picker is rendered in a portal and must close when the editor is hidden.
   if (insertion && !isActive) setInsertion(null);
@@ -518,9 +541,8 @@ export function NoteEditor({
 
   const currentVaultId = recovery?.currentVaultId ?? null;
   // A draft loaded from a vault can only be saved while the workspace confirms that exact vault.
-  const vaultChanged = session.vaultId !== null && currentVaultId !== null && currentVaultId !== session.vaultId;
-  const vaultUnverified = recovery !== null && session.vaultId !== null && currentVaultId === null;
-  const vaultBlocked = vaultChanged || vaultUnverified;
+  const vaultBlocked = recovery !== null && vaultProblem(session, currentVaultId) !== null;
+  const vaultChanged = vaultBlocked && currentVaultId !== null;
   const checking = session.restoreChecking;
   /** True while a save or reload is under way, including one started earlier in this render. */
   const isBusy = () => inFlight.current || comparing.current || latestBusyRef.current !== null;
@@ -555,6 +577,22 @@ export function NoteEditor({
     }
   };
 
+  /** This edit for the saver, which also works on it after this view is gone. */
+  const editHandle = (): EditHandle => ({
+    read: () => {
+      let latest: NoteEditSession | undefined;
+      updateSession(current => {
+        latest = current;
+        return current;
+      });
+      // React can put the look above off; the view knows the latest text then.
+      if (latest) return latest;
+      const { current } = latestSessionRef;
+      return withText(current, latestDraftRef.current);
+    },
+    update: updateSession,
+  });
+
   // A refused save is never retried, and never sent with a newer hash than the draft's. A restored
   // draft waits for its check on disk, and a draft of another vault is never sent to this one.
   const save = (close = false) => {
@@ -565,33 +603,18 @@ export function NoteEditor({
       return;
     }
     return run("saving", async () => {
-      // A change during the save makes a newer revision, whose recovery copy must outlive this save.
-      const started = draftMark();
-      const clearRecoveryCopy = recovery?.beginSave(session.draftId);
-      try {
-        const savedNote = await saveNote.mutateAsync({ path, content: started.draft, baseHash });
-        const unchanged = unchangedSince(started);
-        markSaved(savedNote);
-        clearRecoveryCopy?.(started.revision);
-        updateStatus({ saved: true, changedOnDisk: false, restoreWarning: null, copy: null });
-        // A newer edit or an image still waiting to be inserted keeps the editor open.
-        const paste = pasteEntries.get(session.id);
-        if (close && unchanged && !paste?.inFlight && !paste?.snapshot.state) {
-          clearPasteSession(session.id);
-          onClose();
-        }
-      } catch (failure) {
-        if (isNoteChangedError(failure)) updateStatus({ changedOnDisk: true });
-        // Moved or deleted elsewhere: saving cannot bring it back, so the text is offered for copying.
-        else if (failure instanceof NotesApiError && failure.status === 404) updateStatus({ restoreWarning: "missing" });
-        else updateStatus({ error: "Your changes were not saved: " + messageOf(failure, "Failed to save the note") });
+      const outcome = await saver.save(editHandle(), "save");
+      // A newer edit or an image still waiting to be inserted keeps the editor open.
+      const paste = pasteEntries.get(session.id);
+      if (close && outcome.kind === "saved" && outcome.text === latestDraftRef.current && !paste?.inFlight && !paste?.snapshot.state) {
+        clearPasteSession(session.id);
+        onClose();
       }
     });
   };
 
-  /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
-  const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
-  const question = asking && asking.sessionId === session.id && asking.path === path ? asking.kind : null;
+  // Void once a save that took long has worked after all: nothing is left to discard.
+  const question = asking && isDirty && asking.sessionId === session.id && asking.path === path ? asking.kind : null;
   if (asking && !question) setAsking(null);
 
   const reload = () => {
@@ -600,11 +623,14 @@ export function NoteEditor({
   };
 
   const reloadNow = () => {
-    const started = draftMark();
     // Reloading reads the vault the workspace shows now, so the draft belongs to it afterwards.
     const reloadVaultId = currentVaultId;
+    const asked = latestDraftRef.current;
     void run("reloading", async () => {
       try {
+        // An autosave that is under way changes the draft's base. Nothing can be typed meanwhile.
+        await writesSettled(queryClient, path);
+        const started = { ...draftMark(), draft: asked };
         const loaded = await reloadNote(path);
         if (!unchangedSince(started)) {
           updateStatus({ error: "The note was not reloaded because your text changed while it loaded. Your latest text is kept." });
@@ -613,8 +639,9 @@ export function NoteEditor({
         reset(loaded);
         updateSession(current => ({
           ...(reloadVaultId !== null && current.vaultId !== reloadVaultId ? rebindToVault(current, reloadVaultId) : current),
-          changedOnDisk: false,
-          restoreWarning: null,
+          ...NOTHING_PENDING,
+          replacedTexts: [],
+          unanswered: [],
           copy: null,
         }));
       } catch (failure) {
@@ -627,7 +654,8 @@ export function NoteEditor({
   const compareWithDisk = () => run("reloading", async () => {
     try {
       const disk = await reloadNote(path);
-      setConflict({ sessionId: session.id, disk, draft: latestDraftRef.current, saved: session.draft.saved, eol });
+      const { saved: startedFrom } = editHandle().read()!.draft;
+      setConflict({ sessionId: session.id, disk, draft: latestDraftRef.current, saved: startedFrom, eol });
     } catch (failure) {
       updateStatus({ error: "The note on disk could not be read: " + messageOf(failure, "Failed to load the note") });
     }
@@ -638,7 +666,16 @@ export function NoteEditor({
     if (!conflict || conflict.draft !== latestDraftRef.current || !replaceSource(place, text)) return false;
     const { disk } = conflict;
     updateDraft(current => ({ ...current, draft: text, saved: disk.content, baseHash: disk.hash, seen: null }));
-    updateStatus({ changedOnDisk: false, restoreWarning: null, error: null, copy: null });
+    updateSession(current => ({
+      ...current,
+      ...NOTHING_PENDING,
+      unconfirmed: true,
+      // Undo brings the text from before back, and with it takes what was on disk out again.
+      replacedTexts: [...current.replacedTexts, textareaValue(conflict.draft)],
+      unanswered: [],
+      error: null,
+      copy: null,
+    }));
     return true;
   };
 
@@ -776,7 +813,8 @@ export function NoteEditor({
   const keepEdit = (source: string) => {
     latestDraftRef.current = source;
     sentDrafts.current.push(source);
-    setDraft(source);
+    draftRevisionRef.current += 1;
+    updateSession(current => withText(current, source));
   };
 
   /** Takes an edit into the draft, and opens or follows a list or the picker where it was typed. */
@@ -1206,19 +1244,35 @@ export function NoteEditor({
     syncTableState(surface, editor);
   }, [composing, draft, editor, place]);
 
-  const statusText = busy === "saving"
+  // A file read between an own save and this render is marked as seen without being shown.
+  useLayoutEffect(() => {
+    const held = settledNote.current;
+    if (!held || held !== note || held.path !== path || held.hash === session.draft.baseHash) return;
+    if (isDirty || busy !== null || isWriting(queryClient, path)) return;
+    if (queryClient.getQueryData(NOTE_KEYS.note(path)) === held) reset(held);
+  });
+
+  /** Read before a save was refused. While one is under way it decides nothing. */
+  const differsOnDisk = isDirty && !session.changedOnDisk && restoreWarning === null && isChangedOnDisk(session, note);
+  const pausedBy = !isAutosaveOn || !isDirty || !autosave
+    ? null
+    : autosaveProblem(session, currentVaultId, note) ?? (session.retry && `${session.retry.reason}, next try in ${session.retry.seconds} s`);
+
+  const statusText = busy === "saving" || session.autosaving
     ? "Saving…"
     : busy === "reloading"
       ? "Reloading…"
       : checking
         ? "Checking note on disk…"
-        : isDirty
-        ? "Unsaved changes"
-        : saved
-          ? "Saved"
-          : "";
+        : pausedBy !== null
+          ? "Autosave paused"
+          : isDirty
+            ? "Unsaved changes"
+            : saved
+              ? "Saved"
+              : "";
 
-  const statusTone = busy || checking
+  const statusTone = busy || checking || session.autosaving
     ? "busy"
     : isDirty
       ? "dirty"
@@ -1227,20 +1281,40 @@ export function NoteEditor({
         : undefined;
 
   const discard = () => {
+    if (!isWriting(queryClient, path)) return discardNow();
+    // What an autosave is sending cannot be called back; the rest goes once it has answered.
+    void run("reloading", async () => {
+      await writesSettled(queryClient, path);
+      discardNow();
+    });
+  };
+
+  const discardNow = () => {
     // Discard is final: the local recovery copy goes too, so it cannot come back on reload.
     // A failure to remove it is reported by the workspace.
     recovery?.discard(session.draftId);
-    reset(note ?? { path, content: session.draft.saved, hash: baseHash });
-    updateStatus({ error: null, changedOnDisk: false, restoreWarning: null, copy: null });
+    const { draft: kept } = editHandle().read()!;
+    reset(queryClient.getQueryData<NoteDTO>(NOTE_KEYS.note(path)) ?? note ?? { path, content: kept.saved, hash: kept.baseHash });
+    updateSession(current => ({ ...current, ...NOTHING_PENDING, replacedTexts: [], unanswered: [], error: null, copy: null }));
   };
 
   const backToNote = () => {
-    if (isDirty) setAsking({ kind: "back", sessionId: session.id, path });
-    else backToNoteNow();
+    if (!isDirty) return closeNow();
+    const saving = autosave?.flushEdit(session.id) ?? null;
+    if (!saving) return setAsking({ kind: "back", sessionId: session.id, path });
+    void saving.then(isSaved => {
+      if (!mountedRef.current || latestSessionIdRef.current !== session.id) return;
+      if (isSaved) closeNow();
+      else if (latestActiveRef.current) setAsking({ kind: "back", sessionId: session.id, path });
+    });
   };
 
-  const backToNoteNow = () => {
+  const discardAndClose = () => {
     if (isDirty) recovery?.discard(session.draftId);
+    closeNow();
+  };
+
+  const closeNow = () => {
     clearPasteSession(session.id);
     onClose();
   };
@@ -1268,7 +1342,14 @@ export function NoteEditor({
 
   const commands = (
     <div className={styles.commands} role="group" aria-label="Editing commands">
-      <p className={styles.status} data-tone={statusTone} role="status">
+      {/* Read out only what the GM asked for or has to know, not every autosave. */}
+      <p
+        className={styles.status}
+        data-tone={statusTone}
+        role="status"
+        aria-live={isAutosaveOn && autosave && pausedBy === null && busy === null ? "off" : undefined}
+        title={pausedBy ? `Autosave paused: ${pausedBy}` : undefined}
+      >
         {statusText && <span className={styles.statusText}>{statusText}</span>}
       </p>
       <div className={styles.commandGroup}>
@@ -1376,6 +1457,18 @@ export function NoteEditor({
         >
           {label("Back to note")}
         </Button>
+        {autosave && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<FiSave aria-hidden="true" />}
+            title={isAutosaveOn ? "Autosave is on: changes are saved two seconds after you stop typing" : "Autosave is off"}
+            aria-pressed={isAutosaveOn}
+            onClick={() => setAutosaveOn(!isAutosaveOn)}
+          >
+            {label("Autosave")}
+          </Button>
+        )}
         <Button
           variant="primary"
           size="sm"
@@ -1471,12 +1564,14 @@ export function NoteEditor({
               </div>
             )}
 
-            {!vaultBlocked && (changedOnDisk || restoreWarning) && (
-              <div role="alert" className={styles.problemCard}>
+            {!vaultBlocked && (changedOnDisk || restoreWarning || differsOnDisk) && (
+              <div role={differsOnDisk ? "status" : "alert"} className={differsOnDisk ? styles.noticeCard : styles.problemCard}>
                 <div className={styles.problemHeader}>
                   <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
                   <p>
-                    {changedOnDisk
+                    {differsOnDisk
+                      ? "This note changed on disk after you started writing. Your text is kept here and not saved over it."
+                      : changedOnDisk
                       ? "This note changed on disk. Your changes were not saved."
                       : restoreWarning === "changed"
                         ? "This note changed on disk after this draft was started. Saving it will be refused, so the other version stays. Reload the note or copy your text."
@@ -1484,12 +1579,12 @@ export function NoteEditor({
                   </p>
                 </div>
                 <div className={styles.problemActions}>
-                  {(changedOnDisk || restoreWarning === "changed") && isDirty && (
+                  {(differsOnDisk || changedOnDisk || restoreWarning === "changed") && isDirty && (
                     <Button size="sm" variant="primary" icon={<FiColumns aria-hidden="true" />} disabled={disabled || checking || !editor} onClick={() => void compareWithDisk()}>
                       Compare
                     </Button>
                   )}
-                  {(changedOnDisk || restoreWarning === "changed") && (
+                  {(differsOnDisk || changedOnDisk || restoreWarning === "changed") && (
                     <Button size="sm" icon={<FiRefreshCw aria-hidden="true" />} disabled={disabled} onClick={reload}>
                       Reload
                     </Button>
@@ -1563,8 +1658,8 @@ export function NoteEditor({
           <span>
             {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
           </span>
-          <span role="status">
-            {recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
+          <span role="status" className={styles.footerNote} title={pausedBy ?? undefined}>
+            {pausedBy !== null ? `Autosave paused: ${pausedBy}` : recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
               ? "Recovery copy kept in this browser"
               : ""}
           </span>
@@ -1665,7 +1760,7 @@ export function NoteEditor({
         onConfirm={() => {
           setAsking(null);
           if (question === "reload") reloadNow();
-          else if (question === "back") backToNoteNow();
+          else if (question === "back") discardAndClose();
         }}
       />
     </>

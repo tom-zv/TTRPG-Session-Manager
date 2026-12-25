@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
   FiBookOpen,
@@ -20,6 +20,7 @@ import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/a
 import { findPassageLine } from "shared/domain/notes/linkTarget.js";
 import { spliceLink } from "shared/domain/notes/linkText.js";
 import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
+import type { NoteDTO } from "shared/DTO/notes/types.js";
 import type { ActionPlacement, NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -31,11 +32,13 @@ import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote, useNoteTree, useReloadNote } from "../api/query/useNoteQueries.js";
 import { useCuePlacement } from "../hooks/useCuePlacement.js";
 import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
-import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
 import type { CueTarget, RenderedNote } from "../services/cueTargets.js";
 import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
+import { movedLine } from "../services/movedPassage.js";
 import {
+  isEditDirty,
+  NOTHING_PENDING,
   startNoteEdit,
   startRestoredNoteEdit,
   withDraft,
@@ -194,6 +197,30 @@ function restorePosition(body: HTMLElement, { scrollTop, passage }: ReaderPositi
   body.scrollTop += rect.top + passage.into * rect.height - body.getBoundingClientRect().top - passage.offset;
 }
 
+interface PassageKeeperProps {
+  content: string;
+  /** Where the reader is, or null when it is to stay as it is. */
+  read: () => ReaderPosition | null;
+  /** Puts the reader back after `content` replaced `before`. */
+  restore: (position: ReaderPosition, before: string) => void;
+  children: ReactNode;
+}
+
+/** Keeps the passage in view when the file's text is replaced. Only a class can measure the text that is about to go. */
+class PassageKeeper extends Component<PassageKeeperProps> {
+  override getSnapshotBeforeUpdate(previous: PassageKeeperProps): ReaderPosition | null {
+    return previous.content === this.props.content ? null : this.props.read();
+  }
+
+  override componentDidUpdate(previous: PassageKeeperProps, _state: unknown, position: ReaderPosition | null) {
+    if (position) this.props.restore(position, previous.content);
+  }
+
+  override render() {
+    return this.props.children;
+  }
+}
+
 interface NoteViewProps {
   path: string | null;
   /** Where the latest navigation put this tab. */
@@ -326,7 +353,7 @@ export function NoteView({
   const updateEdit = tabSession?.updateEdit ?? setLocalEdit;
   const currentEdit = editSession?.path === path ? editSession : null;
   if (localEdit && !currentEdit) setLocalEdit(null);
-  const unsaved = currentEdit !== null && isNoteDraftDirty(currentEdit.draft);
+  const unsaved = isEditDirty(currentEdit);
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
   const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number; of: RenderedNote | null }>({ sections: [], count: 0, of: null });
   const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
@@ -545,7 +572,10 @@ export function NoteView({
     if (note.data && !currentEdit) {
       let started = startNoteEdit(note.data, vaultId);
       if (pendingIntent.initialDraft && pendingIntent.initialDraft !== started.draft.saved) {
-        started = withDraft(started, { ...started.draft, draft: pendingIntent.initialDraft });
+        started = {
+          ...withDraft(started, { ...started.draft, draft: pendingIntent.initialDraft }),
+          templateText: pendingIntent.initialDraft,
+        };
         undoBaseFor.current = started.id;
       }
       focusEditorFor.current = { id: started.id, passage: null };
@@ -560,8 +590,10 @@ export function NoteView({
    */
   const checkRestoredDraft = async (restored: NoteEditSession) => {
     let found: Partial<Pick<NoteEditSession, "restoreWarning" | "error">>;
+    let onDisk: NoteDTO | null = null;
     try {
       const current = await reloadNote(restored.path);
+      onDisk = current;
       found = { restoreWarning: current.hash === restored.draft.baseHash ? null : "changed" };
     } catch (failure) {
       if (failure instanceof NotesApiError && failure.status === 404) {
@@ -575,6 +607,16 @@ export function NoteView({
     updateEdit(current => {
       if (current?.id !== restored.id) return current;
       const sameBase = current.draft.baseHash === restored.draft.baseHash;
+      // Its last save had reached the file before the page went away.
+      if (sameBase && onDisk?.content === current.draft.draft) {
+        return {
+          ...withDraft(current, { ...current.draft, saved: onDisk.content, baseHash: onDisk.hash, seen: null }),
+          ...NOTHING_PENDING,
+          unanswered: [],
+          restoreChecking: false,
+          saved: true,
+        };
+      }
       return { ...current, ...(sameBase || found.error ? found : {}), restoreChecking: false };
     });
   };
@@ -609,6 +651,24 @@ export function NoteView({
     setOutline({ ...readOutline(rendered.container), of: rendered });
   }, []);
 
+  const readPosition = (): ReaderPosition | null => {
+    const body = bodyRef.current;
+    // The top of a note stays its top, and a hidden tab has no heights to measure.
+    if (!body?.clientHeight || body.scrollTop === 0) return null;
+    return { scrollTop: body.scrollTop, passage: historyPassage(body) };
+  };
+  const keepPosition = ({ scrollTop, passage }: ReaderPosition, before: string) => {
+    const body = bodyRef.current;
+    if (!body || !note.data) return;
+    const line = passage && movedLine(before, note.data.content, passage.line);
+    const kept: ReaderPosition = {
+      scrollTop,
+      passage: passage && line !== null ? { ...passage, line, end: line + passage.end - passage.line } : null,
+    };
+    holdLanding(() => restorePosition(body, kept));
+    readerPosition?.remember(body, historyPassage(body));
+  };
+
   const scrollToHeading = (line: string) => {
     if (currentEdit) return showPassage(currentEdit.place, { line: Number(line) });
     const target = bodyRef.current?.querySelector(`[data-heading-line="${line}"]`);
@@ -628,7 +688,7 @@ export function NoteView({
   };
   const shownTextOf = (edit: NoteEditSession | null): ShownText | null =>
     edit
-      ? { content: edit.draft.draft, hash: edit.draft.baseHash, isDirty: isNoteDraftDirty(edit.draft) }
+      ? { content: edit.draft.draft, hash: edit.draft.baseHash, isDirty: isEditDirty(edit) }
       : note.data ? { content: note.data.content, hash: note.data.hash, isDirty: false } : null;
   const latestEdit = () => {
     const edit = tabSession ? tabSession.getSnapshot().edit : localEdit;
@@ -1015,6 +1075,7 @@ export function NoteView({
                 session={currentEdit}
                 updateSession={updateCurrentEdit}
                 isVisible={isVisible}
+                isCovered={historyOf !== null}
                 onClose={closeEditor}
                 onOpenNewTab={onOpenNewTab}
                 commandsSlot={commandsSlot}
@@ -1103,26 +1164,28 @@ export function NoteView({
             ) : (
               <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"} ref={watchSheet}>
                 <NoteLinkContext.Provider value={linkOptions}>
-                  <NoteMarkdown
-                    path={note.data.path}
-                    content={note.data.content}
-                    notePaths={notePaths}
-                    assetPaths={assetPaths}
-                    editable={editable}
-                    editsDisabled={edits.pending}
-                    onRendered={noteRendered}
-                    onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
-                    onEditAction={(target, button) => open(button, { target })}
-                    onDeleteAction={target => void remove(target)}
-                    onPickUpAction={cuePlacement.pickUp}
-                    onPutDownAction={putDown}
-                    onCreateNote={editable && linksCanBeMissing && onOpenNewTab
-                      ? (name, embed, link) => {
-                        createReturnRef.current = link;
-                        setCreating({ path: note.data.path, name, embed });
-                      }
-                      : undefined}
-                  />
+                  <PassageKeeper key={note.data.path} content={note.data.content} read={readPosition} restore={keepPosition}>
+                    <NoteMarkdown
+                      path={note.data.path}
+                      content={note.data.content}
+                      notePaths={notePaths}
+                      assetPaths={assetPaths}
+                      editable={editable}
+                      editsDisabled={edits.pending}
+                      onRendered={noteRendered}
+                      onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
+                      onEditAction={(target, button) => open(button, { target })}
+                      onDeleteAction={target => void remove(target)}
+                      onPickUpAction={cuePlacement.pickUp}
+                      onPutDownAction={putDown}
+                      onCreateNote={editable && linksCanBeMissing && onOpenNewTab
+                        ? (name, embed, link) => {
+                          createReturnRef.current = link;
+                          setCreating({ path: note.data.path, name, embed });
+                        }
+                        : undefined}
+                    />
+                  </PassageKeeper>
                 </NoteLinkContext.Provider>
                 {(cuePlacement.target ?? phraseTarget ?? linking?.phrase) && (
                   <CueTargetMark

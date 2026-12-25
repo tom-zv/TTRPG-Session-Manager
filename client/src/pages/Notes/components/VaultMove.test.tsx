@@ -185,6 +185,22 @@ test("An unsaved draft of an affected note holds the move, also one begun after 
   expect(sentTo("/operations/commit")).toEqual([]);
 });
 
+test("With autosave a draft that waits for its countdown is saved before the move is asked for", async () => {
+  const order: string[] = [];
+  server.use(http.put("/api/notes/note", async ({ request }) => {
+    order.push(await request.text(), `previews: ${sentTo("/operations/preview").length}`);
+    return json({ path: captain, content: "My draft", hash: "hash-2" });
+  }));
+  const user = await open(noteUrl(captain));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  setNoteText(await screen.findByRole("textbox", { name: "Note text" }), "My draft");
+  drag(row("Captain"), folderRow("Maps")).drop();
+  await waitFor(() => expect(sentTo("/operations/preview")).toHaveLength(1));
+  expect(order).toEqual(["My draft", "previews: 0"]);
+  expect(await dialog().findByRole("button", { name: "Move" })).toBeEnabled();
+  expect(dialog().queryByText(/unsaved changes here/)).toBeNull();
+});
+
 test("An edit without changes ends when its note was rewritten, so its tab is not marked as unsaved", async () => {
   const user = await open(noteUrl(captain));
   await user.click(await screen.findByRole("button", { name: "Edit" }));

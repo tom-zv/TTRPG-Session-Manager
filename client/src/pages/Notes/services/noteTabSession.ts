@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import type { NoteDTO } from "shared/DTO/notes/types.js";
-import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, type DraftState } from "../hooks/useNoteDraft.js";
+import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, textareaValue, type DraftState } from "../hooks/useNoteDraft.js";
 import type { EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
 import { createEditorPlace, type EditorPlace } from "./noteSurface.js";
@@ -41,6 +41,23 @@ export interface NoteEditSession {
   draft: DraftState;
   checkpoint: DraftCheckpoint;
   busy: "saving" | "reloading" | null;
+  /** An autosave is on its way. Unlike `busy` it locks nothing. */
+  autosaving: boolean;
+  /**
+   * Nobody has decided yet that this text goes to the disk: it was recovered, taken over from a
+   * comparison, or its note was gone for a while. Only a save by the GM writes it.
+   */
+  unconfirmed: boolean;
+  /** What the editor showed before each **Use this text**. Undo can bring it back, without what was on disk. */
+  replacedTexts: readonly string[];
+  /** The text a template put in, which is not saved by itself while nothing else was typed. */
+  templateText: string | null;
+  /** Texts that were sent and whose answer never came, oldest first. The file may hold one of them. */
+  unanswered: readonly { text: string; revision: number }[];
+  /** Why the server refuses this text. Autosave sends nothing until the GM decides. */
+  refused: string | null;
+  /** Autosave failed and tries again. */
+  retry: { reason: string; seconds: number } | null;
   saved: boolean;
   changedOnDisk: boolean;
   /** Found when a recovered draft was opened: the file changed since the draft's base, or is gone. */
@@ -84,8 +101,12 @@ export interface NoteTabSession {
 
 export type NoteTabSessionControl = NoteTabSession & { state: NoteTabState };
 
+/**
+ * Whether the edit holds text that may not be in the file. While a save is on its way, or after its answer
+ * was lost, the file can hold what was sent, so even the text last known as saved counts.
+ */
 export function isEditDirty(edit: NoteEditSession | null) {
-  return edit !== null && isNoteDraftDirty(edit.draft);
+  return edit !== null && (isNoteDraftDirty(edit.draft) || edit.autosaving || edit.unanswered.length > 0);
 }
 
 export function createNoteTabSessions() {
@@ -161,6 +182,16 @@ export function newDraftId(): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** What a save, a reload or a discard settles. */
+export const NOTHING_PENDING = {
+  unconfirmed: false,
+  templateText: null,
+  refused: null,
+  retry: null,
+  changedOnDisk: false,
+  restoreWarning: null,
+} satisfies Partial<NoteEditSession>;
+
 export const NO_CHECKPOINT: DraftCheckpoint = { stored: null, failure: null, lastStored: null };
 
 function editSession(
@@ -180,9 +211,11 @@ function editSession(
     draft,
     checkpoint,
     busy: null,
+    autosaving: false,
+    ...NOTHING_PENDING,
+    replacedTexts: [],
+    unanswered: [],
     saved: false,
-    changedOnDisk: false,
-    restoreWarning: null,
     restoreChecking: false,
     error: null,
     copy: null,
@@ -210,6 +243,9 @@ export function startRestoredNoteEdit(record: DraftRecoveryRecord): NoteEditSess
       { stored: revision, failure: null, lastStored: { draftId, revision, draft, saved, baseHash } },
     ),
     restoreChecking: true,
+    unconfirmed: true,
+    // Such a copy was kept because the outcome of a save was not known, which is still so.
+    unanswered: draft === saved ? [{ text: draft, revision }] : [],
   };
 }
 
@@ -221,11 +257,28 @@ export function rebindToVault(session: NoteEditSession, vaultId: string): NoteEd
   return { ...session, vaultId, draftId: newDraftId(), revision: 0, checkpoint: NO_CHECKPOINT };
 }
 
-/** `session` with `draft`; a change to the text, saved text or base hash is a new revision. */
+/**
+ * `session` with `draft`; a change to the text, saved text or base hash is a new revision. An edit without
+ * changes that takes another file starts afresh, so nothing said about the earlier one holds.
+ */
 export function withDraft(session: NoteEditSession, draft: DraftState): NoteEditSession {
   if (draft === session.draft) return session;
   const changed = draft.draft !== session.draft.draft
     || draft.saved !== session.draft.saved
     || draft.baseHash !== session.draft.baseHash;
-  return { ...session, draft, revision: changed ? session.revision + 1 : session.revision };
+  const isNewFile = !isEditDirty(session) && !isNoteDraftDirty(draft) && draft.baseHash !== session.draft.baseHash;
+  return {
+    ...session,
+    ...(isNewFile && NOTHING_PENDING),
+    draft,
+    revision: changed ? session.revision + 1 : session.revision,
+  };
+}
+
+/** `session` with a text from its editor. */
+export function withText(session: NoteEditSession, text: string): NoteEditSession {
+  const next = withDraft(session, { ...session.draft, draft: text });
+  // Compared as shown, since undo does not always bring back a BOM that differed.
+  if (next.unconfirmed || next.replacedTexts.length === 0 || !next.replacedTexts.includes(textareaValue(text))) return next;
+  return { ...next, unconfirmed: true };
 }

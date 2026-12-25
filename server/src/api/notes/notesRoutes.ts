@@ -48,13 +48,15 @@ function jsonBody(limit: number | string, tooLarge: string): express.RequestHand
 const noteBody = rawBody("text/markdown", "1mb", "Note is larger than 1 MB");
 const imageBody = rawBody(["image/png", "image/jpeg"], MAX_PASTED_IMAGE_BYTES, "Image is larger than 8 MiB");
 const smallJsonBody = jsonBody("16kb", "Request body is too large");
-// Up to 100 long paths of things to remove.
-const previewJsonBody = jsonBody("512kb", "Request body is too large");
+// Up to 100 long paths of things to remove, or 40 of open notes.
+const pathsJsonBody = jsonBody("512kb", "Request body is too large");
 
 // Base route - api/notes (GM only)
 const router = express.Router();
 router.use(userAuth(), requireGm);
 router.get("/tree", notesController.getTree);
+// It changes nothing: a POST because the paths of the open notes do not fit in an address.
+router.post("/changes", pathsJsonBody, notesController.getChanges);
 router.get("/search", notesController.search);
 router.get("/references", notesController.getReferences);
 router.get("/note", notesController.getNote);
@@ -68,7 +70,7 @@ router.get("/asset", notesController.getAsset);
 router.post("/asset", imageBody, notesController.createAsset);
 router.get("/operations", notesController.getOperations);
 router.post("/operations/connection", smallJsonBody, notesController.checkConnection);
-router.post("/operations/preview", previewJsonBody, notesController.previewOperation);
+router.post("/operations/preview", pathsJsonBody, notesController.previewOperation);
 router.post("/operations/commit", smallJsonBody, notesController.commitOperation);
 router.post("/operations/recover", smallJsonBody, notesController.recoverOperation);
 router.get("/trash", notesController.getTrash);

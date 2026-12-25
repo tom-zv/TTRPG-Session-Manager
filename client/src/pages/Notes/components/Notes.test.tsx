@@ -1,7 +1,7 @@
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteReferenceDTO, NoteReferencesResponseDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import type { User } from "src/api/types.js";
@@ -25,6 +25,9 @@ import {
 import { createNoteTabSessions, startNoteEdit, startRestoredNoteEdit, withDraft } from "../services/noteTabSession.js";
 import * as noteMarkdown from "./NoteMarkdown/NoteMarkdown.js";
 import { Notes } from "./Notes.js";
+
+// These cases are about drafts that wait for the GM. Autosave has its own in Autosave.test.tsx.
+beforeEach(() => localStorage.setItem("ttrpg:notes:autosave", "off"));
 
 const atlas = "Campaign/Atlas & Coast.md";
 const session = "Campaign/Archive/Session One.md";

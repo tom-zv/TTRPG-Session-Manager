@@ -5,8 +5,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
-import { NotesApiError } from "../../api/notesApi.js";
-import { isNoteChangedError, useNoteVersion, useNoteVersions, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
+import { isNoteChangedError, isUnanswered, useNoteVersion, useNoteVersions, useReloadNote, useSaveNote } from "../../api/query/useNoteQueries.js";
 import { formatSize } from "../../services/vaultText.js";
 import { CompareView } from "./CompareView.js";
 import styles from "./NoteHistory.module.css";
@@ -77,13 +76,15 @@ export function HistoryDialog({ path, shown, getShown, blocked, onUseInDraft, re
       await saveNote.mutateAsync({ path, content, baseHash: shown.hash, reason: "restore" });
       onClose();
     } catch (failure) {
+      const isRead = isNoteChangedError(failure) || isUnanswered(failure)
+        ? await reloadNote(path).then(() => true, () => false)
+        : false;
+      const unread = "The note could not be read again either, so the comparison may show an older text. Close this and look again later.";
       if (isNoteChangedError(failure)) {
-        setProblem("The note changed on disk, so nothing was restored. Look at the comparison with its new text and try again.");
-        await reloadNote(path).catch(() => {});
-      } else if (!(failure instanceof NotesApiError)) {
-        // No answer came. The save may have worked all the same, which the file tells.
-        setProblem("No answer came from the server, so it is not known whether the text was restored. Look at the comparison before you try again.");
-        await reloadNote(path).catch(() => {});
+        setProblem(`The note changed on disk, so nothing was restored. ${isRead ? "Look at the comparison with its new text and try again." : unread}`);
+      } else if (isUnanswered(failure)) {
+        // The save may have worked all the same, which the file tells.
+        setProblem(`No answer came from the server, so it is not known whether the text was restored. ${isRead ? "Look at the comparison before you try again." : unread}`);
       } else {
         setProblem(`Nothing was restored: ${messageOf(failure, "Failed to save the note")}`);
       }
@@ -180,7 +181,7 @@ export function HistoryDialog({ path, shown, getShown, blocked, onUseInDraft, re
       <ConfirmDialog
         isOpen={asking !== null}
         title="Replace your unsaved text?"
-        message="This note has unsaved changes. The old text takes their place in the editor and is not saved yet. Undo brings your text back."
+        message="This note has unsaved changes. The old text takes their place in the editor. Undo brings your text back."
         confirmLabel="Replace"
         onCancel={() => setAsking(null)}
         onConfirm={() => { if (asking !== null) putInDraft(asking); }}

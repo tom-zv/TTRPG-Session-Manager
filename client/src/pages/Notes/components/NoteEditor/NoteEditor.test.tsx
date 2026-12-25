@@ -55,6 +55,8 @@ const bytes = (text: string) => [...new TextEncoder().encode(text)];
 const sent = (state: ReturnType<typeof vault>) =>
   state.saves.map(save => ({ ifMatch: save.ifMatch, body: [...new Uint8Array(save.body)] }));
 
+// These cases are about drafts that wait for the GM. Autosave has its own in Autosave.test.tsx.
+beforeEach(() => localStorage.setItem("ttrpg:notes:autosave", "off"));
 beforeEach(() => installLayoutApis());
 afterEach(() => {
   vi.restoreAllMocks();
@@ -683,7 +685,7 @@ test("A delayed paste with a moved selection offers current-caret insertion inst
   expect(noteText(text)).toBe("Alpha beta gamma." + insertedLink);
 });
 
-test("A refreshed same-length draft with an unchanged caret offers insertion without reverting its text", async () => {
+test("A file changed on disk during an upload waits for the picture, which then makes the text a draft with a notice", async () => {
   const user = userEvent.setup();
   vault("Before after.");
   const response = deferred();
@@ -703,13 +705,14 @@ test("A refreshed same-length draft with an unchanged caret offers insertion wit
       hash: "hash-newer",
     } satisfies NoteDTO);
   });
-  await waitFor(() => expect(noteText(text)).toBe("Newest after."));
-  selectNoteText(text, 7, 12);
+  // Until the page has drawn with the new file.
+  await act(() => new Promise(resolve => { setTimeout(resolve, 50); }));
+  expect(noteText(text)).toBe("Before after.");
   expect(noteSelection(text)).toEqual([7, 12]);
 
   await act(async () => response.resolve());
-  expect(await screen.findByRole("button", { name: "Insert at cursor" })).toBeVisible();
-  expect(noteText(text)).toBe("Newest after.");
+  expect(await screen.findByText(/changed on disk after you started writing/)).toBeVisible();
+  expect(noteText(text)).toBe(`Before ${insertedLink}.`);
 });
 
 test("A hidden editor offers manual insertion after a delayed paste rather than inserting in a switched pane", async () => {
@@ -919,8 +922,8 @@ test("Each draft change is a new revision of one draft id through remounts; Save
   await typeNoteText(user, field(), " Three.");
   await user.click(button("Discard"));
   expect(control.discard).toHaveBeenCalledWith(draftId);
-  // Discard shows the note it was given, which this harness never refreshes.
-  expect(noteText(field())).toBe("One.");
+  // Discard goes back to the text last saved.
+  expect(noteText(field())).toBe("One. Two.");
   expect(latest!.draftId).toBe(draftId);
   expect(latest!.revision).toBeGreaterThan(6);
 });

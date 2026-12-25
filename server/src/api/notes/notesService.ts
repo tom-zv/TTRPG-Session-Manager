@@ -2,6 +2,8 @@ import type {
   NoteAssetUploadDTO,
   NoteBackupDTO,
   NoteBackupsDTO,
+  NoteChangesDTO,
+  NoteChangesRequestDTO,
   NoteDTO,
   NoteImagesDTO,
   NotePathDTO,
@@ -23,6 +25,7 @@ import { checkConnection, commitOperation, getOperations, previewOperation, reco
 import { listReferences } from "./referenceIndex.js";
 import { listImages } from "./trash/images.js";
 import { listTrash } from "./trash/listTrash.js";
+import { checkVault } from "./vaultChanges/vaultChanges.js";
 import { createBackup, getBackups, recoverToNewFolder, startDailyBackup, verifyBackup } from "./vaultBackup/runner.js";
 import {
   createNote as createVaultNote,
@@ -51,6 +54,10 @@ async function getTree(): Promise<NoteTreeDTO> {
   return listVault();
 }
 
+async function getChanges(request: NoteChangesRequestDTO): Promise<NoteChangesDTO> {
+  return checkVault(request);
+}
+
 async function getNote(notePath: string): Promise<NoteDTO> {
   return readNote(notePath);
 }
@@ -67,8 +74,9 @@ async function saveNote(notePath: string, content: string, expectedHash: string,
       isNew = true;
       historyProblem = await history.keep(notePath, replaced, reason);
     });
-    // The same bytes again do not make a text from outside the app's own.
-    if (isNew) history.wrote(notePath, note.hash, reason);
+    // An autosave of the same bytes does not make a text from outside the app's own. A save by hand does:
+    // the GM saw the text and kept it.
+    if (isNew || reason !== "autosave") history.wrote(notePath, note.hash, reason);
     return { ...note, historyProblem };
   });
 }
@@ -174,6 +182,7 @@ async function recover(vaultId: string, backupId: string): Promise<NoteRecoveryD
 
 export default {
   getTree,
+  getChanges,
   getNote,
   getAsset,
   saveNote,

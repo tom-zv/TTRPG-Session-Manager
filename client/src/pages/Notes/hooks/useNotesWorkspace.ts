@@ -202,12 +202,15 @@ function followAddress(
  * Closing a dirty tab or pane asks before the draft is dropped. `describeLeave` says whether those
  * drafts stay recoverable, which the question then tells the GM.
  * The question is `leaveQuestion`, one at a time: a new request replaces it. What a request does once
- * the GM agrees runs then; without a draft it runs at once, in the caller's tick.
+ * the GM agrees runs then; without a draft it runs at once, in the caller's tick. `settleDrafts` saves
+ * the drafts being left first, so the GM is asked only when that was not possible.
  */
 export function useNotesWorkspace(
   dirtyTabIds: ReadonlySet<string> = new Set(),
   describeLeave?: (tabIds: string[]) => LeaveProtection,
   positionOf: PositionOf = () => TOP_POSITION,
+  /** Resolves to true once these tabs have no unsaved changes. Null when their drafts wait for the GM. */
+  settleDrafts?: (tabIds: string[]) => Promise<boolean> | null,
 ) {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -328,8 +331,31 @@ export function useNotesWorkspace(
     ? pending : null;
   if (pending && !asked) setPending(null);
 
+  type Leave = Pick<PendingLeave, "replacesActive" | "heldPath" | "onLeave" | "onStay">;
+  /** The leave that waits for its drafts to be saved. */
+  const settling = useRef<Leave | null>(null);
+  /** Leaves the tabs once their drafts are saved, or asks. Only the last leave asked for counts. */
+  const ask = useStableCallback((paneId: string, tabIds: string[], leave: Leave) => {
+    const before = settling.current;
+    settling.current = null;
+    if (before && !(before.heldPath !== undefined && leave.heldPath !== undefined)) before.onStay?.();
+    const saving = settleDrafts?.(tabIds) ?? null;
+    if (!saving) return askNow(paneId, tabIds, leave);
+    settling.current = leave;
+    void saving.then(isSaved => {
+      if (settling.current !== leave) return;
+      settling.current = null;
+      const pane = latest.current.panes.find(({ id }) => id === paneId);
+      if (!pane || !tabIds.every(id => pane.tabs.some(tab => tab.id === id))) return;
+      if (leave.replacesActive && pane.activeTabId !== tabIds[0]) return;
+      if (!isSaved) askNow(paneId, tabIds, leave);
+      // A followed address is no longer held without a draft, and is followed by itself.
+      else if (leave.heldPath === undefined) leave.onLeave();
+    });
+  });
+
   /** Ask before leaving the tabs; a question already open is replaced, and the GM stays where that one asked. */
-  const ask = useStableCallback((paneId: string, tabIds: string[], leave: Pick<PendingLeave, "replacesActive" | "heldPath" | "onLeave" | "onStay">) => {
+  const askNow = useStableCallback((paneId: string, tabIds: string[], leave: Leave) => {
     const question: PendingLeave = { ...leave, paneId, tabIds, protection: describeLeaveRef.current?.(tabIds) ?? "unavailable" };
     const previous = pendingRef.current;
     pendingRef.current = question;

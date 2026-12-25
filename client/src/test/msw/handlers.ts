@@ -1,6 +1,6 @@
 import { http, HttpResponse, type JsonBodyType } from "msw";
 import { BUILT_IN_VOCABULARY, type RuleResolveRequest, type VocabularyKind, type VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
-import type { NoteBackupsDTO, NoteOperationsDTO } from "shared/DTO/notes/types.js";
+import type { NoteBackupsDTO, NoteChangesDTO, NoteOperationsDTO } from "shared/DTO/notes/types.js";
 import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { EntityResolveRequest } from "shared/domain/dnd5e/references.js";
 
@@ -35,6 +35,9 @@ export const handlers = [
     vaultId: "fixture-vault", vaultAvailable: true, location: "unset", locationProblem: null,
     running: null, dailyFailure: null, storedBytes: 0, backups: [],
   } satisfies NoteBackupsDTO)),
+  http.post("/api/notes/changes", () => HttpResponse.json({
+    vaultId: "fixture-vault", cursor: "fixture-cursor", changed: [], added: [], removed: [], rescan: false,
+  } satisfies NoteChangesDTO)),
   http.get("/api/notes/operations", () =>
     HttpResponse.json({ vaultId: "fixture-vault", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
