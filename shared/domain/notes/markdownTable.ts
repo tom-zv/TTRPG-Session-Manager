@@ -537,6 +537,95 @@ function tableEol(table: MarkdownTable, preferred?: string, defaultEol = "\n"): 
   return table.header.eol || table.delimiter.eol || defaultEol;
 }
 
+/** What a cell is to hold instead of the text in `range`, and where the caret stands in it. */
+export interface CellText {
+  column: number;
+  /** A stretch of the cell without its pipes, usually its content range. */
+  range: SourceRange;
+  text: string;
+  caret: number;
+}
+
+export interface CellSplice extends SourceSplice {
+  /** Where the caret goes, counted from the start of the cell's `range`, in the new text. */
+  caret: number;
+  /** The start of the cell's `range` before the edit. */
+  from: number;
+}
+
+/** Puts a backslash before every pipe that has none, so none of them ends the cell. */
+function escapeCellPipes(text: string): string {
+  let escaped = "";
+  let copied = 0;
+  for (const pipe of findUnescapedPipes(text)) {
+    escaped += `${text.slice(copied, pipe)}\\`;
+    copied = pipe;
+  }
+  return escaped + text.slice(copied);
+}
+
+/** The text of a cell as it is shown: without the backslash of its pipes, and with its line breaks. */
+export function shownCellText(text: string): string {
+  return text.replace(/\\([\\|])/g, (whole, escaped: string) => (escaped === "|" ? "|" : whole)).replace(/<br[ \t]*\/?>/gi, "\n");
+}
+
+/** The shortest splice that turns `before`, which starts at `start`, into `after`. */
+function shortestSplice(start: number, before: string, after: string): SourceSplice {
+  const shorter = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < shorter && before[head] === after[head]) head += 1;
+  if (/[\uD800-\uDBFF]/.test(before[head - 1] ?? "")) head -= 1;
+  let tail = 0;
+  while (tail < shorter - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  if (/[\uDC00-\uDFFF]/.test(before[before.length - tail] ?? "")) tail -= 1;
+  return { start: start + head, end: start + before.length - tail, text: after.slice(head, after.length - tail) };
+}
+
+/**
+ * Writes new text into cells of one row, so that the row keeps its cells: pipes are escaped, line
+ * breaks become `<br>`, and a row without outer pipes gets the one that an empty cell at its edge,
+ * or a start such as `# `, needs.
+ */
+export function writeTableCells(row: TableRow, cells: readonly CellText[]): CellSplice[] {
+  const written = cells.map(({ column, range, text, caret }) => {
+    const inCell = (part: string) => part.replace(/\r\n|\r|\n/g, "<br>");
+    const before = escapeCellPipes(inCell(text.slice(0, caret)));
+    let next = escapeCellPipes(inCell(text));
+    // The pipe that ends the cell must not be escaped by a backslash before it.
+    if (endsWithOddBackslashes(next) && sliceRow(row, range.end, range.end + 1) === "|") next += " ";
+    return { column, range, next, caret: before.length, lead: "" };
+  });
+  const last = written.find(({ column }) => column === row.cells.length - 1);
+  if (last && !row.hasTrailingPipe && !last.next.trim()) last.next += " |";
+  const first = written.find(({ column }) => column === 0);
+  if (first && !row.hasLeadingPipe) {
+    const rest = row.text.slice(row.prefix.length);
+    const at = first.range.start - row.lineRange.start - row.prefix.length;
+    const nextRest = rest.slice(0, at) + first.next + rest.slice(at + first.range.end - first.range.start);
+    const isEmpty = !first.next.trim() || (first === last && first.next === " |");
+    if (isEmpty || startsUnsafeWithoutLeadingPipe(nextRest)) first.lead = "| ";
+  }
+  return written.map(({ range, next, caret, lead }) => ({
+    ...shortestSplice(range.start, sliceRow(row, range.start, range.end), lead + next),
+    from: range.start,
+    caret: lead.length + caret,
+  }));
+}
+
+/** Gives a row with too few cells the missing ones, with `text` in the one at `column`. */
+export function completeTableRow(table: MarkdownTable, row: TableRow, column: number, text: string): CellSplice {
+  const last = row.cells.at(-1)!;
+  const from = row.hasTrailingPipe ? last.range.end + 1 : last.contentRange.end;
+  const content = escapeCellPipes(text.replace(/\r\n|\r|\n/g, "<br>"));
+  let added = row.hasTrailingPipe ? "" : " |";
+  let caret = 0;
+  for (let missing = row.cells.length; missing < table.columnCount; missing += 1) {
+    if (missing === column) caret = added.length + 1 + content.length;
+    added += missing === column && content ? ` ${content} |` : "  |";
+  }
+  return { start: from, end: from, text: added, from, caret };
+}
+
 /** Inserts an empty row above or below the row at `offset`. */
 export function insertTableRow(
   table: MarkdownTable,

@@ -237,7 +237,7 @@ interface NoteViewProps {
   recentPaths?: string[];
   onSelectNote?: (path: string) => void;
   /** Opens a note in a new tab of this pane, in the editor when `edit` is set. */
-  onOpenNewTab?: (path: string, edit: boolean) => void;
+  onOpenNewTab?: (path: string, edit: boolean, fragment?: string) => void;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   twoColumns?: boolean;
@@ -1150,6 +1150,7 @@ export function NoteView({
                 isCovered={historyOf !== null}
                 onClose={closeEditor}
                 onOpenNewTab={onOpenNewTab}
+                onOpenBeside={onOpenBeside}
                 commandsSlot={commandsSlot}
                 initialUndoFromEmpty={currentEdit.id === undoBaseFor.current}
                 loadError={note.isError ? note.error.message : null}

@@ -85,18 +85,8 @@ function isInCodeOrHtml(state: EditorState, pos: number): boolean {
   );
 }
 
-/**
- * Finds the GFM table containing `pos` using CodeMirror's syntax tree and the cached Obsidian
- * blocked spans, without scanning the whole note.
- */
-export function findEditorTableAt(state: EditorState, pos: number): MarkdownTable | null {
-  if (pos < 0 || pos > state.doc.length) return null;
-  if (isObsidianBlocked(state, pos)) return null;
-
-  const tableNode = tableNodeAt(state, pos);
-  if (!tableNode) return null;
-  if (isObsidianBlocked(state, tableNode.from)) return null;
-
+/** Reads the table of a `Table` node of the syntax tree. */
+export function tableOfNode(state: EditorState, tableNode: SyntaxNode): MarkdownTable | null {
   const inContainer = ancestorMatching(tableNode.parent, CONTAINER_NODE) !== null;
   const lines: TableLine[] = [];
   const docLength = state.doc.length;
@@ -123,7 +113,22 @@ export function findEditorTableAt(state: EditorState, pos: number): MarkdownTabl
     });
   }
 
-  const table = parseTableFromLines(lines);
+  return parseTableFromLines(lines);
+}
+
+/**
+ * Finds the GFM table containing `pos` using CodeMirror's syntax tree and the cached Obsidian
+ * blocked spans, without scanning the whole note.
+ */
+export function findEditorTableAt(state: EditorState, pos: number): MarkdownTable | null {
+  if (pos < 0 || pos > state.doc.length) return null;
+  if (isObsidianBlocked(state, pos)) return null;
+
+  const tableNode = tableNodeAt(state, pos);
+  if (!tableNode) return null;
+  if (isObsidianBlocked(state, tableNode.from)) return null;
+
+  const table = tableOfNode(state, tableNode);
   if (!table) return null;
   if (pos < table.range.start || pos > table.range.end) return null;
   return table;
@@ -236,9 +241,14 @@ export function tableEnter(view: EditorView): boolean {
   return true;
 }
 
-/** Shift+Enter does nothing inside a table. */
+/** Shift+Enter breaks the line inside a cell. */
 export function tableShiftEnter(view: EditorView): boolean {
-  return activeTableForKeys(view) !== null;
+  const found = activeTableForKeys(view);
+  if (!found) return false;
+  const { from, to } = view.state.selection.main;
+  const { start, end } = found.table.delimiter.lineRange;
+  if (to < start || from > end) view.dispatch(view.state.replaceSelection("<br>"), { userEvent: "input", scrollIntoView: true });
+  return true;
 }
 
 /** Executes a table toolbar edit as one atomic transaction and undo step. */

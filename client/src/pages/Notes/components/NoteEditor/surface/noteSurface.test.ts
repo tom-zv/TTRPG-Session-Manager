@@ -264,3 +264,52 @@ test("An embed the app never shows as a picture says nothing under its line.", (
   const { parent } = open("![[Plan.svg]]\nend");
   expect(parent).not.toHaveTextContent("Looking for");
 });
+
+test("A link shows its words and keeps its syntax back until the caret or a selection end touches it.", () => {
+  const source = [
+    "ask [[Crew/Captain#Secrets|the captain]] now", "[[Harbor#Market]] [[#Docks]] ![[Log#^id]]", "[words](note.md) [site](https://a.example) <https://b.example>",
+    "| [[Captain\\|the captain]] |", "![[Map.png]] `[[code]]` %%[[comment]]%% [picture](Map.png)", "end",
+  ].join("\n");
+  const { field, shown, settings, surface } = open(source, { imageFor: () => undefined });
+  const closed = [
+    "ask the captain now", "Harbor Docks Log", "words site <https://b.example>",
+    "| the captain |", "![[Map.png]] `[[code]]` %%[[comment]]%% [picture](Map.png)", "end",
+  ];
+  selectNoteText(field, source.indexOf("end"));
+  expect(shown()).toEqual(closed);
+
+  for (const touch of [source.indexOf("[["), source.indexOf("]]") + 2]) {
+    selectNoteText(field, touch);
+    expect(shown()[0]).toBe("ask [[Crew/Captain#Secrets|the captain]] now");
+    expect(shown()[1]).toBe(closed[1]);
+  }
+  // Either end of a selection opens its link.
+  for (const [anchor, head] of [[source.indexOf("words") + 1, source.indexOf("end")], [source.indexOf("end"), source.indexOf("words") + 1]]) {
+    selectNoteText(field, anchor!, head);
+    expect(shown()[2]).toBe("[words](note.md) site <https://b.example>");
+    selectNoteText(field, source.indexOf("end"));
+  }
+
+  surface.configure({ ...settings, sourceMode: true });
+  expect(shown()).toEqual(source.split("\n"));
+  expect(surface.source()).toBe(source);
+});
+
+test("A missing link looks different, a link to no file the app opens stays text, and new lists keep caret and undo.", async () => {
+  const { field, parent, surface, settings, user } = open("[[Gone]] and [[Sound.mp3]] x", { linkKind: ({ target }) => (target === "Gone" ? "missing" : null) });
+  const links = () => [...parent.querySelectorAll("[data-link]")].map(link => [link.textContent, link.className]);
+  await typeNoteText(user, field, "y");
+  expect(links()).toEqual([["Gone", expect.stringContaining("missingLink")]]);
+  surface.configure({ ...settings, linkKind: () => "link" });
+  expect(links()).toEqual([["Gone", expect.stringContaining("noteLink")], ["Sound.mp3", expect.stringContaining("noteLink")]]);
+  expect(noteSelection(field)[0]).toBe("[[Gone]] and [[Sound.mp3]] xy".length);
+  undo(editorOf(field));
+  expect(surface.source()).toBe("[[Gone]] and [[Sound.mp3]] x");
+});
+
+test("Typing in the words of a link in a long note keeps its text in sight before the note is read again.", async () => {
+  const link = "[[Crew/Captain|the captain]]";
+  const { field, parent, user } = open(`${link}\n${"Fog over the harbor.\n".repeat(3100)}`);
+  await typeNoteText(user, field, "y", link.indexOf("captain]]"));
+  expect(parent.querySelector(".cm-line")).toHaveTextContent("[[Crew/Captain|the ycaptain]]");
+});

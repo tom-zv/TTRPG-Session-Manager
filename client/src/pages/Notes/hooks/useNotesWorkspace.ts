@@ -100,6 +100,8 @@ export interface OpenNoteOptions {
   paneId?: string;
   toIndex?: number;
   onOpen?: () => void;
+  /** The passage to show in the note: a heading chain or a `^block` ID. */
+  fragment?: string;
 }
 
 /**
@@ -498,12 +500,20 @@ export function useNotesWorkspace(
    * Open a note in a pane (the active one by default). `replace-active` is the plain click, which
    * asks first when it would replace a draft. `onOpen` runs once the note is that pane's active tab.
    */
-  const openNote = (path: string, mode: OpenMode = "replace-active", { paneId, toIndex, onOpen }: OpenNoteOptions = {}) => {
+  const openNote = (path: string, mode: OpenMode = "replace-active", { paneId, toIndex, onOpen, fragment }: OpenNoteOptions = {}) => {
     const current = latest.current;
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return;
     const open = () => {
-      commit(s => openNoteInPane(s, pane.id, path, mode, toIndex, { positionOf }));
+      commit(s => {
+        const there = s.panes.find(p => p.id === pane.id)?.tabs.find(tab => tab.path === path);
+        const opened = openNoteInPane(s, pane.id, path, mode, toIndex, {
+          positionOf,
+          ...(fragment !== undefined && !there && { arrival: { fragment } }),
+        });
+        // A tab that was already there keeps where it was read, for Back.
+        return there && fragment !== undefined ? showPassage(opened, pane.id, there.id, { fragment }, positionOf) : opened;
+      });
       onOpen?.();
     };
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);

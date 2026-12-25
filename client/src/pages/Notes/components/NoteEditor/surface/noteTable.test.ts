@@ -102,7 +102,7 @@ describe("Syntax-tree table discovery (09-R1)", () => {
 });
 
 describe("Keyboard navigation and edits in tables", () => {
-  test("Tab and Shift+Tab select adjacent cells, Tab in last cell adds a row, Enter moves down or leaves below, Shift+Enter does nothing", async () => {
+  test("Tab and Shift+Tab select adjacent cells, Tab in last cell adds a row, Enter moves down or leaves below", async () => {
     const source = "| Name | Role |\n| --- | --- |\n| Mira | Scout |\n";
     const { field, surface, user } = open(source);
 
@@ -126,11 +126,6 @@ describe("Keyboard navigation and edits in tables", () => {
     await user.keyboard("{Enter}");
     [start, end] = noteSelection(field);
     expect(noteText(field).slice(start, end)).toBe("Scout");
-
-    // Shift+Enter does nothing in a table.
-    const beforeShiftEnter = noteText(field);
-    await user.keyboard("{Shift>}{Enter}{/Shift}");
-    expect(noteText(field)).toBe(beforeShiftEnter);
 
     // Tab in the last cell (Scout) appends a new row as one undo step.
     await user.keyboard("{Tab}");

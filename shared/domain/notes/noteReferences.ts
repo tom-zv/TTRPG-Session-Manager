@@ -415,3 +415,72 @@ export function scanReferences(source: string): { references: FoundReference[]; 
   const byStart = (a: { range: SourceRange }, b: { range: SourceRange }) => a.range.start - b.range.start;
   return { references: references.sort(byStart), unsupported: unsupported.sort(byStart) };
 }
+
+/** A link out of the vault. `label` is what a Markdown link shows; an address alone is its own words. */
+export interface WebLink {
+  range: SourceRange;
+  label?: SourceRange;
+  url: string;
+}
+
+const WEB_SCHEME = /^(?:https?:|mailto:)/i;
+const HTML_TAG = /<\/?[a-z][a-z\d-]*(?=[\s/>])[^<>]*>/gi;
+/** An address in angle brackets, or a bare one as GFM reads it. */
+const WEB_ADDRESS = /<((?:https?|mailto):[^\s<>\0]*)>|(?<![\p{L}\p{N}_/.])(?:https?:\/\/|www\.)[^\s<\0]+/giu;
+
+/** A bare address without the punctuation that ends the sentence around it. */
+function trimAddress(address: string): string {
+  let end = address.length;
+  for (; end > 0; end--) {
+    const last = address[end - 1]!;
+    if ("?!.,:;*_~'\"".includes(last)) continue;
+    const head = address.slice(0, end);
+    if (last !== ")" || head.split("(").length >= head.split(")").length) break;
+  }
+  return address.slice(0, end);
+}
+
+/** The ranges in order, those that overlap as one. */
+function joined(ranges: SourceRange[]): SourceRange[] {
+  const result: SourceRange[] = [];
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
+    const last = result.at(-1);
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else result.push({ start, end });
+  }
+  return result;
+}
+
+/** The web and mail links of a note's text, in source order: what `scanReferences` leaves out. */
+export function scanWebLinks(source: string): WebLink[] {
+  const { visible } = visibleText(source);
+  const found: WebLink[] = [];
+  const wikilinks = Array.from(visible.matchAll(WIKILINK), match => ({ start: match.index, end: match.index + match[0].length }));
+  let rest = blank(visible, wikilinks, "\u0001");
+
+  const markdown: SourceRange[] = [];
+  for (const match of rest.matchAll(MARKDOWN_LINK)) {
+    if (isEscaped(rest, match.index)) continue;
+    const [whole, bang, label = "", angled, bare] = match;
+    const range = { start: match.index, end: match.index + whole.length };
+    markdown.push(range);
+    const url = (angled ?? bare ?? "").trim();
+    const start = range.start + bang!.length + 1;
+    if (!bang && WEB_SCHEME.test(url)) found.push({ range, label: { start, end: start + label.length }, url });
+  }
+  const others = [HTML_TAG, REFERENCE_DEFINITION].flatMap(pattern =>
+    Array.from(rest.matchAll(pattern), match => ({ start: match.index, end: match.index + match[0].length })));
+  rest = blank(rest, joined([...markdown, ...wikilinks, ...others]), "\0");
+
+  for (const match of rest.matchAll(WEB_ADDRESS)) {
+    const [whole, angled] = match;
+    const address = angled ?? trimAddress(whole);
+    const length = angled === undefined ? address.length : whole.length;
+    if (!/^(?:https?:\/\/|mailto:|www\.)./i.test(address)) continue;
+    found.push({
+      range: { start: match.index, end: match.index + length },
+      url: /^www\./i.test(address) ? "http://" + address : address,
+    });
+  }
+  return found.sort((a, b) => a.range.start - b.range.start);
+}

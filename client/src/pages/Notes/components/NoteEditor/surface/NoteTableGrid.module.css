@@ -1,0 +1,131 @@
+/* A table in the text editor. It follows the reader's tables in NoteMarkdown.module.css. */
+
+/* Padding, not margins: the editor cannot measure those of an element around lines. */
+.table {
+  box-sizing: border-box;
+  width: min(100%, var(--width) + var(--indent, 0ch));
+  padding: var(--spacing-xs) 0;
+  padding-inline-start: var(--indent, 0);
+  overflow: auto hidden;
+  /* A wide table must not widen the note. */
+  contain: inline-size;
+}
+
+/* The editor draws only the rows near the view: these edges are not the table's. */
+.table:global(.cm-wrapper-partial-top) {
+  padding-top: 0;
+}
+
+.table:global(.cm-wrapper-partial-bottom) {
+  padding-bottom: 0;
+}
+
+.quoted {
+  border-inline-start: 2px solid var(--border-color-dark);
+}
+
+.table > .row {
+  display: grid;
+  grid-template-columns: var(--columns);
+  min-width: var(--least);
+}
+
+/* What the editor puts beside the missing cells to hold a caret is no cell. */
+.table > .row > :global(.cm-widgetBuffer) {
+  position: absolute;
+}
+
+.table > .delimiter {
+  height: 0;
+  overflow: hidden;
+}
+
+.cell {
+  display: block;
+  grid-row: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.4rem 0.85rem;
+  border-bottom: 1px solid var(--border-color-dark);
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-weight: var(--fw-regular);
+  text-align: left;
+}
+
+/* Beside text it would let a long first word go to a line of its own. */
+.cell:not(.empty) > :global(.cm-widgetBuffer) {
+  position: absolute;
+}
+
+.head {
+  border-top: 1px solid var(--border-color-dark);
+  background: var(--bg-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.even {
+  background: color-mix(in srgb, var(--bg-secondary) 45%, transparent);
+}
+
+.center {
+  text-align: center;
+}
+
+.right {
+  text-align: right;
+}
+
+.first {
+  border-inline-start: 1px solid var(--border-color-dark);
+}
+
+.last {
+  border-inline-end: 1px solid var(--border-color-dark);
+}
+
+.head.first {
+  border-start-start-radius: var(--radius-md);
+}
+
+.head.last {
+  border-start-end-radius: var(--radius-md);
+}
+
+.bottom.first {
+  border-end-start-radius: var(--radius-md);
+}
+
+.bottom.last {
+  border-end-end-radius: var(--radius-md);
+}
+
+.extra {
+  border: 1px dashed var(--border-color-dark);
+  color: var(--text-tertiary);
+}
+
+/* The document has no place in a missing cell, so its caret is drawn here. */
+.atMissing {
+  caret-color: transparent;
+}
+
+:global(.cm-focused) .atMissing::after {
+  grid-row: 1;
+  grid-column: var(--missing);
+  height: 1.2em;
+  margin: 0.65rem 0.85rem;
+  border-inline-start: 1px solid var(--text-primary);
+  pointer-events: none;
+  content: "";
+  animation: missing-caret 1.1s steps(1) infinite;
+}
+
+@keyframes missing-caret {
+  50% {
+    visibility: hidden;
+  }
+}

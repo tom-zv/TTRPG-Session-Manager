@@ -10,7 +10,7 @@ import type { EditorPlace, NoteSurface, SurfaceEdit, SurfaceSettings } from "../
 import { markdownKeys } from "./noteCommands.js";
 import { noteLanguage } from "./noteLanguage.js";
 import { linkBlockedReason } from "./noteInsert.js";
-import { cueAt, notePreviews, setPreviewSettings, type PreviewHost } from "./notePreviews.js";
+import { cueAt, linkAtCaret, notePreviews, setPreviewSettings, type PreviewHost } from "./notePreviews.js";
 import { noteSearch, searchKeys } from "./noteSearch.js";
 import { adoptSource, editSource, fromOutside, insertInSource, lineEndingOf, noteSource, sourceOf, withLineEnding } from "./noteSource.js";
 import {
@@ -22,6 +22,8 @@ import {
   type EditorTableState,
   type TableCommand,
 } from "./noteTable.js";
+import { tableGrid } from "./noteTableGrid.js";
+import { tableGuard } from "./noteTableGuard.js";
 import "./NoteSurface.module.css";
 
 export type { EditorTableState, TableCommand };
@@ -134,6 +136,7 @@ function extensions(place: EditorPlace, host: Host, source: string, settings: Su
     attributesField,
     noteLanguage,
     notePreviews(host, settings),
+    [tableGrid(host, settings), tableGuard(host)],
     noteSearch,
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ "aria-label": "Note text" }),
@@ -178,9 +181,16 @@ function extensions(place: EditorPlace, host: Host, source: string, settings: Su
       {
         key: "Alt-Enter",
         run: ({ state }) => {
-          const cue = state.readOnly ? null : cueAt(state);
-          if (cue) events.current?.editCue(cue, null);
-          return cue !== null;
+          // A cue or reference at the caret keeps the key, also inside a link's words.
+          const cue = cueAt(state);
+          if (cue) {
+            if (state.readOnly) return false;
+            events.current?.editCue(cue, null);
+            return true;
+          }
+          const link = linkAtCaret(state);
+          if (link) events.current?.followLink?.(link);
+          return link !== null;
         },
       },
       {
@@ -274,7 +284,7 @@ export function createNoteSurface(
     configure(next) {
       const effects: StateEffect<unknown>[] = [];
       if (next.readOnly !== view.state.readOnly) effects.push(readOnly.reconfigure(EditorState.readOnly.of(next.readOnly)));
-      if (next.sourceMode !== settings?.sourceMode || next.imageFor !== settings.imageFor) effects.push(setPreviewSettings.of(next));
+      if (next.sourceMode !== settings?.sourceMode || next.imageFor !== settings.imageFor || next.linkKind !== settings.linkKind) effects.push(setPreviewSettings.of(next));
       if (JSON.stringify(next.attributes) !== JSON.stringify(view.state.field(attributesField))) effects.push(setAttributes.of(next.attributes));
       settings = next;
       if (effects.length) view.dispatch({ effects });
@@ -323,6 +333,19 @@ export function createNoteSurface(
       place.scroll = view.scrollSnapshot();
     },
     focus: () => element.focus({ preventScroll: true }),
+    placeCaret(offset) {
+      element.focus({ preventScroll: true });
+      view.dispatch({ selection: { anchor: offset }, userEvent: "select", scrollIntoView: true });
+    },
+    textBox(from, to) {
+      const length = view.state.doc.length;
+      const start = view.coordsAtPos(Math.min(from, length), 1);
+      const end = view.coordsAtPos(Math.min(to, length), -1);
+      const box = scrollDOM.getBoundingClientRect();
+      if (!start || !end || start.bottom <= box.top || start.top >= box.bottom) return null;
+      // Over two lines, the first one.
+      return { left: start.left, right: end.top < start.bottom ? end.right : start.right, top: start.top, bottom: start.bottom };
+    },
     restoreScroll() {
       scrollDOM.scrollTop = place.scrollTop;
       if (place.scroll) view.dispatch({ effects: place.scroll });

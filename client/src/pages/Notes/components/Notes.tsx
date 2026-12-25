@@ -1002,8 +1002,9 @@ export const Notes: FC = () => {
           ...viewProps,
           onSelectNote: next => selectNote(next, owner.id),
           // A note made from a link, or one found to exist, opens beside the note that names it.
-          onOpenNewTab: (next, edit) => workspace.openNote(next, "new-tab", {
+          onOpenNewTab: (next, edit, fragment) => workspace.openNote(next, "new-tab", {
             paneId: owner.id,
+            fragment,
             onOpen: edit ? () => requestIntent({ kind: "edit", path: next }) : undefined,
           }),
           intent: owner.id === activePaneId ? intent : null,

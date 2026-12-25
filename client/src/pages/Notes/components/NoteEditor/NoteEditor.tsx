@@ -71,6 +71,7 @@ import {
 } from "../../services/noteSurface.js";
 import { useSourceMode } from "../../services/sourceMode.js";
 import { actionTrigger } from "./actionTrigger.js";
+import { linkKindIn, useEditorLinks } from "./EditorLinks.js";
 import { InsertMenu } from "./InsertMenu.js";
 import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
 import { TableMenu, TableToolbar } from "./TableToolbar.js";
@@ -90,8 +91,10 @@ interface NoteEditorProps {
   updateSession: Dispatch<SetStateAction<NoteEditSession>>;
   isVisible?: boolean;
   onClose: () => void;
-  /** Opens a note in a new tab of this pane, in the editor when `edit` is set. */
-  onOpenNewTab?: (path: string, edit: boolean) => void;
+  /** Opens a note in a new tab of this pane, in the editor when `edit` is set, at `fragment`. */
+  onOpenNewTab?: (path: string, edit: boolean, fragment?: string) => void;
+  /** Shows a linked passage in the pane beside. */
+  onOpenBeside?: (path: string, fragment: string | undefined) => void;
   /** Where the editing commands go, such as the note's header; they stay above the text without it. */
   commandsSlot?: HTMLElement | null;
   /** Seed the initial undo step from `session.draft.saved` when opening a newly templated note. */
@@ -148,6 +151,8 @@ interface Creating {
   name: string;
   embed: boolean;
   label?: string;
+  /** Asked for by following the link, which is written already. */
+  isWritten?: boolean;
 }
 
 /** The open **Insert template** dialog: the draft and selection it was opened on. */
@@ -326,6 +331,7 @@ export function NoteEditor({
   isVisible = true,
   onClose,
   onOpenNewTab,
+  onOpenBeside,
   commandsSlot,
   initialUndoFromEmpty = false,
   isCovered = false,
@@ -534,7 +540,9 @@ export function NoteEditor({
     // The dialog has to be gone for the text to take the focus and the link.
     flushSync(() => setCreating(null));
     const vault = links.vault;
-    if (vault && !isBusy() && mountedRef.current && latestSessionIdRef.current === from.sessionId
+    if (from.isWritten) {
+      // The link leads there already.
+    } else if (vault && !isBusy() && mountedRef.current && latestSessionIdRef.current === from.sessionId
       && latestDraftRef.current === from.source) {
       writeLink({ path: notePath, parts: { target: from.name } }, from, { ...vault, notePaths: [...vault.notePaths, notePath] });
     } else {
@@ -1050,6 +1058,22 @@ export function NoteEditor({
     // The reader shows the first of several too.
     return resolution?.status === "ambiguous" ? resolution.candidates[0]! : null;
   }, [path, vault]);
+  const linkKind = useMemo(() => linkKindIn(vault, links.truncated, path), [links.truncated, path, vault]);
+  const editorLinks = useEditorLinks({
+    path,
+    place,
+    draft,
+    vault,
+    isCut: links.truncated,
+    previewsOff: !isActive || disabled || composing || isCovered || completion !== null || command !== null || creating !== null
+      || insertion !== null || conflict !== null || templateDialog !== null || filePicker !== null || describing !== null
+      || referring !== null || recapping !== null || question !== null,
+    isActive,
+    onOpenNewTab,
+    onOpenBeside,
+    onCreate: (name, embed) => setCreating({ source: draft, sessionId: session.id, start: 0, end: 0, name, embed, isWritten: true }),
+    onProblem: problem => updateStatus({ error: problem }),
+  });
   const activeOption = context && links.active ? linkOptionId(listId, links.active) : null;
   const attributes = useMemo((): Record<string, string> => ({
     ...(disabled && { "aria-readonly": "true" }),
@@ -1057,7 +1081,7 @@ export function NoteEditor({
     ...(activeOption && { "aria-activedescendant": activeOption }),
   }), [activeOption, context, disabled, listId]);
   const settings = (): SurfaceSettings =>
-    ({ readOnly: disabled || inFlight.current, lineEnding: eol, sourceMode, imageFor, attributes });
+    ({ readOnly: disabled || inFlight.current, lineEnding: eol, sourceMode, imageFor, linkKind, attributes });
   const configureEditor = () => place.surface?.configure(settings());
 
   // The header the commands stand in is as wide as the pane.
@@ -1375,6 +1399,7 @@ export function NoteEditor({
   const events: SurfaceEvents = {
     // No list or picker opens while text is composed.
     edited: edit => {
+      editorLinks.interrupt();
       if (edit.composing) keepEdit(edit.source);
       else takeEdit(edit);
       syncTableState();
@@ -1387,6 +1412,7 @@ export function NoteEditor({
       lastSelectionRef.current = [selection.start, selection.end];
       setHasSelection(selection.start !== selection.end);
       followCaret(selection);
+      editorLinks.selected(selection);
       syncTableState();
     },
     keyPressed: takeListKey,
@@ -1396,7 +1422,13 @@ export function NoteEditor({
       if (active) setComposing(true);
       else endComposition();
     },
-    scrolled: () => { if (isActive) place.surface?.rememberScroll(); },
+    scrolled: () => {
+      editorLinks.scrolled();
+      if (isActive) place.surface?.rememberScroll();
+    },
+    followLink: editorLinks.follow,
+    hoverLink: editorLinks.hover,
+    pressed: editorLinks.interrupt,
     editCue,
     insertReference: openReferencePicker,
     editReference,
@@ -1891,6 +1923,7 @@ export function NoteEditor({
           </span>
         </div>
       </div>
+      {editorLinks.layers}
       <span className="visually-hidden" aria-live="polite">{context ? linkCount(links) : ""}</span>
       {context && (
         <Popover

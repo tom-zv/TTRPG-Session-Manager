@@ -3,7 +3,7 @@ import { insertNewline, isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, type ChangeSpec, type EditorState, type Line } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
-import { tableEnter, tableShiftEnter, tableTab } from "./noteTable.js";
+import { findEditorTableAt, tableEnter, tableShiftEnter, tableTab } from "./noteTable.js";
 
 const LINE_START = /^((?:[ \t]*>)*[ \t]*)(?:([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?)?/;
 
@@ -96,6 +96,14 @@ function markable(line: Line, from: number, to: number): { from: number; to: num
   return start < end ? { from: start, to: end } : null;
 }
 
+/** A mark cannot reach from one table cell into the next. */
+function markableParts(state: EditorState, line: Line): { from: number; to: number }[] {
+  const table = findEditorTableAt(state, line.to);
+  if (!table) return [line];
+  const cells = table.rows.find(row => row.line === line.number)?.cells ?? [];
+  return cells.map(({ contentRange: { start, end } }) => ({ from: start, to: end }));
+}
+
 /** How many `*` stand on both sides of a range, inside it or around it. */
 function starsAround(text: string, from: number, to: number) {
   const inside = Math.min(/^\**/.exec(text.slice(from, to))![0].length, /\**$/.exec(text.slice(from, to))![0].length);
@@ -116,12 +124,13 @@ const toggleMark = (mark: "**" | "*"): Command => ({ state, dispatch }) => {
       const change = has(outside)
         ? { changes: [{ from: main.head - mark.length, to: main.head + mark.length }] }
         : { changes: { from: main.head, insert: mark + mark }, selection: { anchor: main.head + mark.length } };
-      dispatch(state.update({ ...change, userEvent: "input", annotations: isolateHistory.of("before") }));
+      dispatch(state.update({ ...change, userEvent: "input.mark", annotations: isolateHistory.of("before") }));
       return true;
     }
     ranges = [word];
   } else {
-    ranges = selectedLines(state).flatMap(line => markable(line, main.from, main.to) ?? []);
+    ranges = selectedLines(state).flatMap(line => markableParts(state, line).flatMap(({ from, to }) =>
+      markable(line, Math.max(main.from, from), Math.min(main.to, to)) ?? []));
   }
   if (!ranges.length) return true;
   const parts = ranges.map(range => {
@@ -137,13 +146,15 @@ const toggleMark = (mark: "**" | "*"): Command => ({ state, dispatch }) => {
       : [{ from: from - width, to: from }, { from: to, to: to + width }];
   });
   const set = state.changes(changes);
-  // The marked words stay selected, without the marks and spaces around them.
-  const start = set.mapPos(parts[0]!.from, 1);
-  const end = set.mapPos(parts.at(-1)!.to, -1);
+  // The marked words stay selected, without the marks and spaces around them. Of several stretches the marks
+  // are selected too: they stand on both sides of each, and the next press has to find them all.
+  const side = parts.length > 1 ? -1 : 1;
+  const start = set.mapPos(parts[0]!.from, side);
+  const end = set.mapPos(parts.at(-1)!.to, side === 1 ? -1 : 1);
   const selection = main.empty
     ? EditorSelection.cursor(set.mapPos(main.head, main.head === ranges[0]!.to ? -1 : 1))
     : main.anchor < main.head ? EditorSelection.range(start, end) : EditorSelection.range(end, start);
-  dispatch(state.update({ changes: set, selection, userEvent: "input", annotations: isolateHistory.of("full") }));
+  dispatch(state.update({ changes: set, selection, userEvent: "input.mark", annotations: isolateHistory.of("full") }));
   return true;
 };
 

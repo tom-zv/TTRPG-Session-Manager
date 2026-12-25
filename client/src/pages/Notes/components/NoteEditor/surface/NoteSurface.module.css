@@ -254,3 +254,44 @@ button.folded {
 .searchClose {
   margin-inline-start: auto;
 }
+
+/* A link as the reader shows one. Its colour wins over that of the Markdown in it. */
+.noteLink,
+.missingLink,
+.webLink {
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.noteLink {
+  background: rgba(var(--accent-primary-rgb), 0.1);
+  color: var(--accent-text);
+}
+
+.noteLink:hover {
+  background: rgba(var(--accent-primary-rgb), 0.22);
+}
+
+.missingLink {
+  border: 1px dashed currentcolor;
+  color: var(--text-secondary);
+}
+
+.webLink {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(var(--accent-text-rgb), 0.45);
+  text-underline-offset: 2px;
+}
+
+.noteLink *,
+.missingLink *,
+.webLink * {
+  color: inherit;
+}
+
+/* With its text showing, a click places the caret. */
+.openLink,
+.openLink * {
+  cursor: text;
+}

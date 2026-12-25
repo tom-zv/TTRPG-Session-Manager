@@ -3,6 +3,7 @@
  * edited, so this file may import only its types.
  */
 import type { EditorState, StateEffect } from "@codemirror/state";
+import type { FoundReference } from "shared/domain/notes/noteReferences.js";
 import type { CompendiumReferenceKind, NoteEffect } from "shared/domain/notes/types.js";
 import type { AddedLine } from "shared/domain/notes/sessionLog.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
@@ -29,6 +30,22 @@ export interface SurfaceEdit {
   /** Part of an unfinished IME composition. */
   composing: boolean;
 }
+
+/** A link in the text. Offsets are the document's. */
+export interface EditorLink {
+  /** The whole link. */
+  from: number;
+  to: number;
+  /** The words it shows while its syntax is hidden. */
+  textFrom: number;
+  textTo: number;
+  /** A link into the vault, as written; a link out of it has `url` instead. */
+  reference?: Pick<FoundReference, "syntax" | "target" | "fragment">;
+  url?: string;
+}
+
+/** How a link into the vault is shown: as one, as one to a missing file, or as no link at all. */
+export type LinkKind = (reference: NonNullable<EditorLink["reference"]>) => "link" | "missing" | null;
 
 /** A place in the text that shows something React renders. */
 export type SurfaceSlot =
@@ -58,6 +75,12 @@ export interface SurfaceEvents {
   /** Asks for the description of the picture whose link starts at this offset. */
   describePicture: (from: number) => void;
   slot: (element: HTMLElement, slot: SurfaceSlot | null) => void;
+  /** A link was clicked, or Alt+Enter pressed in it. */
+  followLink?: (link: EditorLink) => void;
+  /** The pointer is on a link now, or on none. */
+  hoverLink?: (link: EditorLink | null) => void;
+  /** A mouse button went down in the text. */
+  pressed?: () => void;
 }
 
 /** What can be changed about a reference; `remove` keeps its words. */
@@ -71,6 +94,8 @@ export interface SurfaceSettings {
   sourceMode: boolean;
   /** The vault image a link shows, `null` when the vault does not have it, `undefined` when unknown. */
   imageFor: ImageLookup;
+  /** What a link into the vault leads to; without it every link but a picture's is one. */
+  linkKind?: LinkKind;
   /** ARIA attributes of the text box while a suggestion list is open. */
   attributes: Record<string, string>;
 }
@@ -101,6 +126,10 @@ export interface NoteSurface {
   /** A popup anchor at an offset. It follows the text as the editor scrolls. */
   anchorAt: (offset: number) => PopoverAnchor;
   focus: () => void;
+  /** Puts the caret at an offset, in view, and takes the focus. */
+  placeCaret: (offset: number) => void;
+  /** Where the words of a link stand on screen, their first line only; null once scrolled out of view. */
+  textBox: (from: number, to: number) => Pick<DOMRect, "left" | "right" | "top" | "bottom"> | null;
   rememberScroll: () => void;
   restoreScroll: () => void;
   destroy: () => void;

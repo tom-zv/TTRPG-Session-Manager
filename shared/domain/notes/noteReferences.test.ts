@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { resolveNoteLink, resolveReference, scanReferences, type VaultPaths } from "./noteReferences.js";
+import { resolveNoteLink, resolveReference, scanReferences, scanWebLinks, type VaultPaths } from "./noteReferences.js";
 
 const vault: VaultPaths = {
   notePaths: ["Crew/Captain.md", "Fleet/Captain.md", "Fleet/Log.md", "Places/Harbor.md", "case/Map.md", "case/map.md"],
@@ -95,4 +95,20 @@ test("An unclosed bracket above a long list of links does not slow the scan.", (
   // Backtracking would double the time per link, so 40 of them would never finish.
   const links = Array.from({ length: 40 }, (_unused, index) => `- [Track ${index}](Harbor.md)`);
   expect(scanReferences(["[ see also", ...links].join("\n")).references).toHaveLength(40);
+});
+
+test("Web and mail addresses are found, bare, angled or behind words, and not in code, comments, pictures or HTML.", () => {
+  const source = [
+    "See https://a.example/x_(y). (www.b.example), <mailto:vex@c.example> [the [old] site](<https://d.example/e f>)",
+    "[file](Harbor.md) [app](obsidian://open) ![map](https://e.example/map.png) `https://code.example`",
+    "%% https://hidden.example %% <a href=\"https://html.example\">x</a> [[https://wiki.example]]",
+    "[ref]: https://definition.example",
+  ].join("\n");
+  expect(scanWebLinks(source).map(({ range, label, url }) =>
+    [source.slice(range.start, range.end), label ? source.slice(label.start, label.end) : null, url])).toEqual([
+    ["https://a.example/x_(y)", null, "https://a.example/x_(y)"],
+    ["www.b.example", null, "http://www.b.example"],
+    ["<mailto:vex@c.example>", null, "mailto:vex@c.example"],
+    ["[the [old] site](<https://d.example/e f>)", "the [old] site", "https://d.example/e f"],
+  ]);
 });

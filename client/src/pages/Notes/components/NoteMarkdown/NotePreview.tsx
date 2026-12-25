@@ -1,5 +1,6 @@
 import {
-  createContext, useContext, useEffect, useId, useRef, useState, type FC, type KeyboardEvent, type ReactNode,
+  createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type FC, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject,
 } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
@@ -71,8 +72,174 @@ const PreviewBody: FC<PreviewProps> = ({ path, fragment, notePaths, assetPaths }
 };
 
 /** Open beside, where the screen has room for panes side by side. */
-const BesideButton: FC<{ onPress: () => void }> = ({ onPress }) =>
+export const BesideButton: FC<{ onPress: () => void }> = ({ onPress }) =>
   useMediaQuery(NARROW_PANES_QUERY) ? null : <Button size="sm" variant="ghost" onClick={onPress}>Open beside</Button>;
+
+interface PreviewOptions {
+  /** No preview shows, and none that was on its way opens. */
+  off: boolean;
+  /** The keyboard focus is on the link or in its preview, which then stays. */
+  holdsFocus: () => boolean;
+  /** Whether a node is part of the link that was rested on. */
+  isOnTrigger: (node: Node) => boolean;
+}
+
+/**
+ * When the preview of a link is open: after a rest on the link, while the pointer or the focus is
+ * on either, one at a time in the page, and not again after the GM closed it until they have left.
+ */
+export function usePreview({ off, holdsFocus, isOnTrigger }: PreviewOptions) {
+  const [open, setOpen] = useState(false);
+  const isOpen = useRef(false);
+  const openTimer = useRef<number | undefined>(undefined);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const hovered = useRef(false);
+  /** Closed by the GM: it stays closed until the pointer or the focus leaves and returns. */
+  const dismissed = useRef(false);
+  // The timers ask what is so when they fire.
+  const latest = useRef({ off, holdsFocus, isOnTrigger });
+  useLayoutEffect(() => { latest.current = { off, holdsFocus, isOnTrigger }; });
+
+  const [preview] = useState(() => {
+    const close = () => {
+      window.clearTimeout(openTimer.current);
+      window.clearTimeout(closeTimer.current);
+      // A panel that goes from under the pointer reports no leave.
+      hovered.current = false;
+      isOpen.current = false;
+      setOpen(false);
+    };
+    const scheduleOpen = () => {
+      window.clearTimeout(closeTimer.current);
+      if (dismissed.current || latest.current.off || isOpen.current) return;
+      window.clearTimeout(openTimer.current);
+      openTimer.current = window.setTimeout(() => {
+        if (closeOpenPreview !== close) closeOpenPreview?.();
+        closeOpenPreview = close;
+        isOpen.current = true;
+        setOpen(true);
+      }, PREVIEW_DELAY);
+    };
+    const scheduleClose = () => {
+      window.clearTimeout(openTimer.current);
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = window.setTimeout(() => {
+        if (!hovered.current && !latest.current.holdsFocus()) close();
+      }, CLOSE_DELAY);
+    };
+    const dismiss = () => {
+      dismissed.current = true;
+      if (hovered.current) {
+        // With the pointer on the panel the link gets no leave either: it is off the link once it moves elsewhere.
+        document.addEventListener("pointermove", ({ target }) => {
+          if (!(target instanceof Node && latest.current.isOnTrigger(target))) dismissed.current = false;
+        }, { once: true });
+      }
+      close();
+    };
+    return {
+      close,
+      scheduleOpen,
+      scheduleClose,
+      dismiss,
+      /** Something else took over: a preview the pointer was waiting for or had open stays closed. */
+      interrupt: () => (hovered.current ? dismiss() : close()),
+      enterLink() {
+        hovered.current = true;
+        scheduleOpen();
+      },
+      leaveLink() {
+        hovered.current = false;
+        dismissed.current = false;
+        scheduleClose();
+      },
+      blurLink() {
+        dismissed.current = false;
+        scheduleClose();
+      },
+      enterPanel() {
+        hovered.current = true;
+        window.clearTimeout(closeTimer.current);
+      },
+      leavePanel() {
+        hovered.current = false;
+        scheduleClose();
+      },
+    };
+  });
+
+  useEffect(() => () => {
+    preview.close();
+    if (closeOpenPreview === preview.close) closeOpenPreview = null;
+  }, [preview]);
+  if (off && open) setOpen(false);
+  useEffect(() => {
+    if (!off) return;
+    window.clearTimeout(openTimer.current);
+    isOpen.current = false;
+  }, [off]);
+
+  return { ...preview, open: open && !off };
+}
+
+interface PreviewCardProps extends PreviewProps {
+  id: string;
+  anchorRef: RefObject<PopoverAnchor | null>;
+  preview: ReturnType<typeof usePreview>;
+  panelRef: RefObject<HTMLDivElement | null>;
+  /** The buttons beside the title. */
+  actions: ReactNode;
+  onKeyDown?: (event: KeyboardEvent) => void;
+  onMouseDown?: (event: MouseEvent) => void;
+  onClickCapture?: (event: MouseEvent) => void;
+  onClick?: (event: MouseEvent) => void;
+}
+
+/** The passage a link leads to, over the page. */
+export const PreviewCard: FC<PreviewCardProps> = ({
+  id, anchorRef, preview, panelRef, actions, path, fragment, notePaths, assetPaths, onKeyDown, onMouseDown, onClickCapture, onClick,
+}) => {
+  const title = passageTitle(path, fragment);
+  return (
+    <Popover
+      id={id}
+      label={`Preview of ${title}`}
+      anchorRef={anchorRef}
+      maxHeight={440}
+      className={styles.preview}
+      onClose={fromKeyboard => (fromKeyboard ? preview.dismiss() : preview.close())}
+      onPointerEnter={preview.enterPanel}
+      onPointerLeave={preview.leavePanel}
+      onKeyDown={onKeyDown}
+    >
+      {/* The listeners watch the controls inside; the div itself is not one. */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+      <div
+        ref={panelRef}
+        className={styles.previewPanel}
+        onBlur={preview.scheduleClose}
+        onMouseDown={onMouseDown}
+        onClickCapture={onClickCapture}
+        onClick={onClick}
+      >
+        <header className={styles.previewHeader}>
+          <div className={styles.previewName}>
+            <p className={styles.previewTitle}>{title}</p>
+            <p className={styles.previewFolder}>
+              {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Vault root"}
+            </p>
+          </div>
+          {actions}
+        </header>
+        <EmbedScopeContext.Provider value={null}>
+          <NoteLinkContext.Provider value={{ inPreview: true }}>
+            <PreviewBody path={path} fragment={fragment} notePaths={notePaths} assetPaths={assetPaths} />
+          </NoteLinkContext.Provider>
+        </EmbedScopeContext.Provider>
+      </div>
+    </Popover>
+  );
+};
 
 interface NoteLinkProps extends PreviewProps {
   to: string;
@@ -87,65 +254,17 @@ interface NoteLinkProps extends PreviewProps {
  */
 export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, assetPaths, className, span, children }) => {
   const { previewsOff = false, onOpenBeside, inPreview = false } = useContext(NoteLinkContext);
-  const [open, setOpen] = useState(false);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
-  const openTimer = useRef<number | undefined>(undefined);
-  const closeTimer = useRef<number | undefined>(undefined);
-  const hovered = useRef(false);
-  /** Closed by the GM: it stays closed until the pointer or the focus leaves and returns. */
-  const dismissed = useRef(false);
-
-  const [close] = useState(() => () => {
-    window.clearTimeout(openTimer.current);
-    window.clearTimeout(closeTimer.current);
-    // A panel that goes from under the pointer reports no leave.
-    hovered.current = false;
-    setOpen(false);
-  });
-  const dismiss = () => {
-    dismissed.current = true;
-    if (hovered.current) {
-      // With the pointer on the panel the link gets no leave either: it is off the link once it moves elsewhere.
-      document.addEventListener("pointermove", ({ target }) => {
-        if (!(target instanceof Node && linkRef.current?.contains(target))) dismissed.current = false;
-      }, { once: true });
-    }
-    close();
-  };
 
   const holdsFocus = () => {
     const active = document.activeElement;
     return active !== null && (active === linkRef.current || panelRef.current?.contains(active) === true);
   };
-  const scheduleOpen = () => {
-    window.clearTimeout(closeTimer.current);
-    if (dismissed.current || previewsOff || open) return;
-    window.clearTimeout(openTimer.current);
-    openTimer.current = window.setTimeout(() => {
-      if (closeOpenPreview !== close) closeOpenPreview?.();
-      closeOpenPreview = close;
-      setOpen(true);
-    }, PREVIEW_DELAY);
-  };
-  const scheduleClose = () => {
-    window.clearTimeout(openTimer.current);
-    window.clearTimeout(closeTimer.current);
-    closeTimer.current = window.setTimeout(() => {
-      if (!hovered.current && !holdsFocus()) close();
-    }, CLOSE_DELAY);
-  };
-
-  useEffect(() => () => {
-    close();
-    if (closeOpenPreview === close) closeOpenPreview = null;
-  }, [close]);
-  if (previewsOff && open) setOpen(false);
-  useEffect(() => {
-    if (previewsOff) window.clearTimeout(openTimer.current);
-  }, [previewsOff]);
+  const preview = usePreview({ off: previewsOff, holdsFocus, isOnTrigger: node => linkRef.current?.contains(node) === true });
+  const { open, dismiss } = preview;
 
   // The popover focuses its anchor on Escape. That must not pull the focus out of an editor elsewhere.
   const anchorRef = useRef<PopoverAnchor>({
@@ -167,22 +286,13 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
       data-span={span}
       tabIndex={inPreview ? -1 : undefined}
       onPointerEnter={inPreview ? undefined : event => {
-        if (event.pointerType === "touch") return;
-        hovered.current = true;
-        scheduleOpen();
+        if (event.pointerType !== "touch") preview.enterLink();
       }}
-      onPointerLeave={inPreview ? undefined : () => {
-        hovered.current = false;
-        dismissed.current = false;
-        scheduleClose();
-      }}
+      onPointerLeave={inPreview ? undefined : preview.leaveLink}
       onFocus={inPreview ? undefined : event => {
-        if (isFocusVisible(event.currentTarget)) scheduleOpen();
+        if (isFocusVisible(event.currentTarget)) preview.scheduleOpen();
       }}
-      onBlur={inPreview ? undefined : () => {
-        dismissed.current = false;
-        scheduleClose();
-      }}
+      onBlur={inPreview ? undefined : preview.blurLink}
       onClick={inPreview ? undefined : dismiss}
       onAuxClick={inPreview ? undefined : dismiss}
       onDragStart={inPreview ? undefined : dismiss}
@@ -209,48 +319,30 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
     else dismiss();
   };
 
-  const title = passageTitle(path, fragment);
   return (
     <>
       {link}
-      {open && !previewsOff && (
-        <Popover
+      {open && (
+        <PreviewCard
           id={panelId}
-          label={`Preview of ${title}`}
           anchorRef={anchorRef}
-          maxHeight={440}
-          className={styles.preview}
-          onClose={fromKeyboard => (fromKeyboard ? dismiss() : close())}
-          onPointerEnter={() => {
-            hovered.current = true;
-            window.clearTimeout(closeTimer.current);
-          }}
-          onPointerLeave={() => {
-            hovered.current = false;
-            scheduleClose();
-          }}
+          preview={preview}
+          panelRef={panelRef}
+          path={path}
+          fragment={fragment}
+          notePaths={notePaths}
+          assetPaths={assetPaths}
           onKeyDown={leaveByTab}
-        >
-          <div
-            ref={panelRef}
-            className={styles.previewPanel}
-            onBlur={scheduleClose}
-            // A link followed here is followed from the pane of the link that was rested on.
-            onClickCapture={event => {
-              if (inLink(event.target)) linkRef.current?.focus({ preventScroll: true });
-            }}
-            // Only once the link has acted: closing removes it, and the browser would load its address.
-            onClick={event => {
-              if (inLink(event.target)) dismiss();
-            }}
-          >
-            <header className={styles.previewHeader}>
-              <div className={styles.previewName}>
-                <p className={styles.previewTitle}>{title}</p>
-                <p className={styles.previewFolder}>
-                  {path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Vault root"}
-                </p>
-              </div>
+          // A link followed here is followed from the pane of the link that was rested on.
+          onClickCapture={event => {
+            if (inLink(event.target)) linkRef.current?.focus({ preventScroll: true });
+          }}
+          // Only once the link has acted: closing removes it, and the browser would load its address.
+          onClick={event => {
+            if (inLink(event.target)) dismiss();
+          }}
+          actions={(
+            <>
               <Button ref={openRef} size="sm" onClick={() => linkRef.current?.click()}>Open</Button>
               {onOpenBeside && (
                 <BesideButton
@@ -260,14 +352,9 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
                   }}
                 />
               )}
-            </header>
-            <EmbedScopeContext.Provider value={null}>
-              <NoteLinkContext.Provider value={{ inPreview: true }}>
-                <PreviewBody path={path} fragment={fragment} notePaths={notePaths} assetPaths={assetPaths} />
-              </NoteLinkContext.Provider>
-            </EmbedScopeContext.Provider>
-          </div>
-        </Popover>
+            </>
+          )}
+        />
       )}
     </>
   );
