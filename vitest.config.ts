@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { NO_DATABASE_PORT, noBackupEnv, testDatabaseEnv, workerPorts } from './server/tests/support/env.js';
@@ -8,8 +9,9 @@ const shared = fromRoot('./shared');
 
 export default defineConfig({
   test: {
-    // Concurrent jsdom workers can exhaust memory on high-core-count machines.
-    maxWorkers: 8,
+    // Concurrent jsdom workers can exhaust memory on high-core-count machines. More workers than
+    // CPUs (CI has 4) finish no sooner, but slow each test down until it reaches its time limit.
+    maxWorkers: Math.min(8, availableParallelism()),
     coverage: {
       provider: 'v8',
     },

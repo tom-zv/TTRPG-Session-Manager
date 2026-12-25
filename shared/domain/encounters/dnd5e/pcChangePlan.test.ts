@@ -3194,10 +3194,11 @@ describe("a feat taken for an improvement follows its class level when a level m
     expect(homes(back)).toEqual(feats.map(() => []));
   });
 
-  test("every change there and back that loses no feat ends where it began", () => {
+  // Split by the first level's class: all orders in one case come close to the time limit on CI.
+  test.each([["Bard", 0], ["Wizard", 1]])("every change there and back that loses no feat ends where it began, from a first level of %s", (_name, first) => {
     const wrong: string[] = [];
     let compared = 0;
-    for (let mask = 0; mask < 2 ** 7; mask += 1) {
+    for (let mask = first; mask < 2 ** 7; mask += 2) {
       const order = [...Array(7).keys()].map(bit => mask >> bit & 1 ? "w" : "b").join("");
       const feats = [...order].flatMap((letter, index) => {
         const rank = [...order.slice(0, index + 1)].filter(row => row === letter).length;
