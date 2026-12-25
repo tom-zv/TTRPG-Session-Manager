@@ -3,6 +3,7 @@ import { history, historyKeymap, isolateHistory, standardKeymap } from "@codemir
 import { foldCode, unfoldCode } from "@codemirror/language";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Text, type Transaction } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
+import type { ParseResult } from "shared/domain/notes/types.js";
 import { textareaValue } from "../../../hooks/useNoteDraft.js";
 import type { EditorPlace, NoteSurface, SurfaceEdit, SurfaceSettings } from "../../../services/noteSurface.js";
 import { markdownKeys } from "./noteCommands.js";
@@ -10,7 +11,18 @@ import { noteLanguage } from "./noteLanguage.js";
 import { cueAt, notePreviews, setPreviewSettings, type PreviewHost } from "./notePreviews.js";
 import { noteSearch, searchKeys } from "./noteSearch.js";
 import { adoptSource, editSource, fromOutside, lineEndingOf, noteSource, sourceOf, withLineEnding } from "./noteSource.js";
+import {
+  editorTableState,
+  insertEditorTable,
+  runEditorTableCommand,
+  type EditorTableState,
+  type TableCommand,
+} from "./noteTable.js";
 import "./NoteSurface.module.css";
+
+export type { EditorTableState, TableCommand };
+
+const views = new WeakMap<NoteSurface, EditorView>();
 
 const readOnly = new Compartment();
 const undoHistory = new Compartment();
@@ -29,6 +41,8 @@ interface Host extends PreviewHost {
   timer: number | undefined;
   /** Where the last view stood when it was taken away with the focus in its text. */
   focusedIn: HTMLElement | null;
+  /** Suppresses `report` while seeding the initial undo step of a templated draft. */
+  initializing: boolean;
 }
 
 const hosts = new WeakMap<EditorPlace, Host>();
@@ -36,7 +50,7 @@ const hosts = new WeakMap<EditorPlace, Host>();
 /** One host per place: the state kept through a pane move goes on calling the same one. */
 function hostOf(place: EditorPlace): Host {
   let host = hosts.get(place);
-  if (!host) hosts.set(place, host = { events: place.events, composing: false, tabLeaves: false, timer: undefined, focusedIn: null });
+  if (!host) hosts.set(place, host = { events: place.events, composing: false, tabLeaves: false, timer: undefined, focusedIn: null, initializing: false });
   return host;
 }
 
@@ -90,6 +104,7 @@ function extensions(place: EditorPlace, host: Host, source: string, settings: Su
     events.current?.composing(true);
   };
   const report = ({ view, transactions, state, selectionSet, docChanged }: ViewUpdate) => {
+    if (host.initializing) return;
     if (host.composing !== isComposingIn(view)) syncComposing(view, host);
     const edits = transactions.filter(transaction => transaction.docChanged);
     if (place.scroll && docChanged) for (const { changes } of edits) place.scroll = place.scroll?.map(changes) ?? null;
@@ -176,17 +191,33 @@ function extensions(place: EditorPlace, host: Host, source: string, settings: Su
 /** One-based line of the document, kept inside it. */
 const lineAt = (doc: Text, line: number) => doc.line(Math.min(Math.max(line, 1), doc.lines));
 
-export function createNoteSurface(parent: HTMLElement, place: EditorPlace, source: string, given: SurfaceSettings): NoteSurface {
+export function createNoteSurface(
+  parent: HTMLElement,
+  place: EditorPlace,
+  source: string,
+  given: SurfaceSettings,
+  initialBase?: string,
+): NoteSurface {
   const host = hostOf(place);
   host.composing = false;
   const kept = place.state && sourceOf(place.state) === source ? place.state : null;
+  const seedFromBase = !kept && initialBase !== undefined && initialBase !== source;
   // A state kept from an earlier view has the previews of then.
   let settings = kept ? null : given;
+  const initialSource = seedFromBase ? initialBase : source;
   const view = new EditorView({
     parent,
-    state: kept ?? EditorState.create({ doc: textareaValue(source), extensions: extensions(place, host, source, given) }),
+    state: kept ?? EditorState.create({ doc: textareaValue(initialSource), extensions: extensions(place, host, initialSource, given) }),
     ...(kept && place.scroll && { scrollTo: place.scroll as StateEffect<never> }),
   });
+  if (seedFromBase) {
+    host.initializing = true;
+    try {
+      view.dispatch({ ...editSource(view.state, source), selection: { anchor: 0 }, userEvent: "input.tool" });
+    } finally {
+      host.initializing = false;
+    }
+  }
   const { contentDOM: element, scrollDOM } = view;
 
   // Page shortcuts are single keys. A chip or its button is not a text field to them.
@@ -285,6 +316,7 @@ export function createNoteSurface(parent: HTMLElement, place: EditorPlace, sourc
       if (place.scroll) view.dispatch({ effects: place.scroll });
     },
     destroy() {
+      views.delete(surface);
       place.state = view.state;
       place.surface = null;
       window.clearTimeout(host.timer);
@@ -295,6 +327,7 @@ export function createNoteSurface(parent: HTMLElement, place: EditorPlace, sourc
       window.clearTimeout(host.timer);
     },
   };
+  views.set(surface, view);
   surface.configure(given);
   place.surface = surface;
   place.state = null;
@@ -312,4 +345,24 @@ export function createNoteSurface(parent: HTMLElement, place: EditorPlace, sourc
     surface.placeCaretAtLine(pending.passage.line ?? 1, pending.passage.top ?? null, focus);
   }
   return surface;
+}
+
+/** Table toolbar state at the caret of `surface`, computed from CodeMirror's syntax tree. */
+export function tableStateOf(surface: NoteSurface): EditorTableState | null {
+  const view = views.get(surface);
+  return view ? editorTableState(view.state) : null;
+}
+
+/** Runs a table toolbar command as one atomic transaction and undo step. */
+export function runTableCommand(surface: NoteSurface, command: TableCommand): ParseResult<void> {
+  const view = views.get(surface);
+  if (!view) return { ok: false, error: "The editor is not open" };
+  return runEditorTableCommand(view, command);
+}
+
+/** Inserts a new 2-column, 2-row GFM table at the caret of `surface`. */
+export function insertTableIn(surface: NoteSurface): ParseResult<void> {
+  const view = views.get(surface);
+  if (!view) return { ok: false, error: "The editor is not open" };
+  return insertEditorTable(view);
 }

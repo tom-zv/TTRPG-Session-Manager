@@ -3,6 +3,7 @@ import { insertNewline, isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, type ChangeSpec, type EditorState, type Line } from "@codemirror/state";
 import type { Command, KeyBinding } from "@codemirror/view";
+import { tableEnter, tableShiftEnter, tableTab } from "./noteTable.js";
 
 const LINE_START = /^((?:[ \t]*>)*[ \t]*)(?:([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?)?/;
 
@@ -147,8 +148,13 @@ const toggleMark = (mark: "**" | "*"): Command => ({ state, dispatch }) => {
 };
 
 export const markdownKeys: readonly KeyBinding[] = [
-  // Not CodeMirror's own Enter, which also tidies spaces around the caret.
-  { key: "Enter", run: view => view.state.readOnly || continueMarkup(view) || insertNewline(view), shift: view => view.state.readOnly || insertNewline(view) },
+  // A table comes first: its header can stand on a list item's own line, which the list keys would split or indent.
+  {
+    key: "Enter",
+    run: view => view.state.readOnly || tableEnter(view) || continueMarkup(view) || insertNewline(view),
+    shift: view => view.state.readOnly || tableShiftEnter(view) || insertNewline(view),
+  },
+  { key: "Tab", run: tableTab("next"), shift: tableTab("previous") },
   { key: "Tab", run: indentList(true), shift: indentList(false) },
   { key: "Mod-b", run: toggleMark("**"), preventDefault: true },
   { key: "Mod-i", run: toggleMark("*"), preventDefault: true },

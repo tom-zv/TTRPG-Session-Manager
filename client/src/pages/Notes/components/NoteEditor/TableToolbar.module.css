@@ -1,0 +1,70 @@
+.toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.divider {
+  width: 1px;
+  height: 1.1rem;
+  margin-inline: 2px;
+  background: var(--border-color-dark);
+}
+
+.button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: var(--control-h-sm);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  line-height: 0;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.button svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.button:hover:not([aria-disabled="true"]) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.danger:hover:not([aria-disabled="true"]) {
+  background: rgba(var(--danger-rgb), 0.14);
+  color: var(--danger-text);
+}
+
+.button[aria-pressed="true"] {
+  background: rgba(var(--accent-primary-rgb), 0.16);
+  border-color: rgba(var(--accent-primary-rgb), 0.35);
+  color: var(--accent-text);
+}
+
+.button[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.menu {
+  width: max-content;
+  padding: var(--spacing-xs);
+}
+
+/* Marks the button as the table's own while the caret is in one. */
+.menuButton {
+  background: rgba(var(--accent-primary-rgb), 0.16);
+  color: var(--accent-text);
+}

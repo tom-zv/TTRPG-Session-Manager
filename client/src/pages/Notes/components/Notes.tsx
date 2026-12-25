@@ -10,6 +10,8 @@ import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
+import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
+import { NotesApi } from "../api/notesApi.js";
 import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
 import {
   createDraftRecoveryController,
@@ -505,10 +507,24 @@ export const Notes: FC = () => {
   };
 
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
-  const createAndOpen = async (path: string) => {
+  const createAndOpen = async (path: string, templatePath?: string) => {
+    let initialDraft: string | undefined;
+    if (templatePath) {
+      try {
+        const template = await NotesApi.getNote(templatePath);
+        const filled = fillTemplate(template.content, { title: noteTitleFromPath(path) });
+        initialDraft = filled.startsWith("\uFEFF") ? filled.slice(1) : filled;
+      } catch (failure) {
+        throw new Error(
+          "Could not read template: " + (failure instanceof Error ? failure.message : "Failed to load the template"),
+        );
+      }
+    }
     // The ID of the vault whose folders the form listed.
     const created = await createNote.mutateAsync({ path, vaultId: tree.data?.vaultId ?? "" });
-    workspace.openNote(created.path, "replace-active", { onOpen: () => requestIntent({ kind: "edit", path: created.path }) });
+    workspace.openNote(created.path, "replace-active", {
+      onOpen: () => requestIntent({ kind: "edit", path: created.path, ...(initialDraft !== undefined && { initialDraft }) }),
+    });
   };
 
   const addEntry = async (kind: "folder" | "duplicate", path: string) =>

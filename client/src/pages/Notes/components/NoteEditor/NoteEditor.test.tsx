@@ -1405,3 +1405,113 @@ test("Find closes the open link list.", async () => {
   expect(screen.getByRole("textbox", { name: "Find" })).toHaveFocus();
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
+
+test("Table toolbar appears in a table, marks impossible commands aria-disabled with their reason, and edits as one undo step.", async () => {
+  const user = userEvent.setup();
+  const initial = "Intro\n\n| Name | HP |\n| --- | ---: |\n| Goblin | 7 |\n";
+  vault(initial);
+  const { text } = await openEditor(user);
+
+  // Outside the table: no table toolbar, Insert table is enabled.
+  selectNoteText(text, 2);
+  expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+  expect(button("Insert table")).not.toHaveAttribute("aria-disabled");
+
+  // Inside header cell: toolbar appears; Row above and Delete row are aria-disabled with reasons.
+  selectNoteText(text, initial.indexOf("Name"));
+  const toolbar = screen.getByRole("group", { name: "Table commands" });
+  expect(button("Insert table")).toHaveAttribute("aria-disabled", "true");
+  expect(button("Insert table")).toHaveAttribute("title", expect.stringMatching(/table/i));
+
+  const rowAbove = within(toolbar).getByRole("button", { name: "Row above" });
+  const deleteRow = within(toolbar).getByRole("button", { name: "Delete row" });
+  expect(rowAbove).toHaveAttribute("aria-disabled", "true");
+  expect(rowAbove).toHaveAttribute("title", expect.stringMatching(/header/i));
+  expect(deleteRow).toHaveAttribute("aria-disabled", "true");
+  expect(deleteRow).toHaveAttribute("title", expect.stringMatching(/header/i));
+  await user.click(deleteRow);
+  expect(noteText(text)).toBe(initial);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  // Clicking Align center updates delimiter and sets aria-pressed.
+  await user.click(within(toolbar).getByRole("button", { name: "Align center" }));
+  expect(noteText(text)).toBe("Intro\n\n| Name | HP |\n| :---: | ---: |\n| Goblin | 7 |\n");
+  expect(within(toolbar).getByRole("button", { name: "Align center" })).toHaveAttribute("aria-pressed", "true");
+
+  // Delete column leaves 1 column, then Delete column becomes aria-disabled with reason.
+  await user.click(within(toolbar).getByRole("button", { name: "Delete column" }));
+  expect(noteText(text)).toBe("Intro\n\n| HP |\n| ---: |\n| 7 |\n");
+  const deleteCol = within(toolbar).getByRole("button", { name: "Delete column" });
+  expect(deleteCol).toHaveAttribute("aria-disabled", "true");
+  expect(deleteCol).toHaveAttribute("title", expect.stringMatching(/last column/i));
+
+  // Moving back outside hides the table toolbar.
+  selectNoteText(text, 2);
+  expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+});
+
+test("A narrow pane keeps the table commands behind one button that stays open between commands.", async () => {
+  const user = userEvent.setup();
+  const initial = "Intro\n\n| Name | HP |\n| --- | --- |\n| Goblin | 7 |\n";
+  const note = vault(initial).file;
+  const header = document.body.appendChild(document.createElement("header"));
+  const slot = header.appendChild(document.createElement("div"));
+  vi.spyOn(header, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 40));
+  function HeaderEditor() {
+    const [session, setSession] = useState(() => startNoteEdit(note));
+    return <NoteEditor note={note} session={session} updateSession={setSession} onClose={vi.fn()} commandsSlot={slot} />;
+  }
+  try {
+    renderWithProviders(<HeaderEditor />, { route: "/notes", user: testUser() });
+    const text = await screen.findByRole("textbox", { name: "Note text" });
+    expect(screen.queryByRole("button", { name: "Table" })).not.toBeInTheDocument();
+
+    selectNoteText(text, initial.indexOf("Goblin"));
+    expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+    await user.click(button("Table"));
+    const commands = screen.getByRole("group", { name: "Table commands" });
+    await user.click(within(commands).getByRole("button", { name: "Row below" }));
+    await user.click(within(commands).getByRole("button", { name: "Align right" }));
+    expect(noteText(text)).toBe("Intro\n\n| Name | HP |\n| ---: | --- |\n| Goblin | 7 |\n|  |  |\n");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+    expect(text).toHaveFocus();
+
+    await user.click(button("Table"));
+    selectNoteText(text, 2);
+    expect(screen.queryByRole("group", { name: "Table commands" })).not.toBeInTheDocument();
+    expect(button("Insert table")).toBeInTheDocument();
+  } finally {
+    header.remove();
+  }
+});
+
+test("Insert table puts in a 2-column, 2-row table with a blank line before it and is refused in code.", async () => {
+  const user = userEvent.setup();
+  vault("Heading\n```\ncode\n```");
+  const { text } = await openEditor(user);
+
+  // Inside code block: aria-disabled with reason.
+  selectNoteText(text, 12);
+  expect(button("Insert table")).toHaveAttribute("aria-disabled", "true");
+  expect(button("Insert table")).toHaveAttribute("title", expect.stringMatching(/code/i));
+
+  // On Heading line: inserts below with a blank line before it.
+  selectNoteText(text, 3);
+  await user.click(button("Insert table"));
+  expect(noteText(text)).toBe("Heading\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n```\ncode\n```");
+});
+
+test("Link completion keeps Tab and Enter first inside a table cell.", async () => {
+  const user = userEvent.setup();
+  const initial = "| NPC | Note |\n| --- | --- |\n|  | ok |\n";
+  const { text } = await openLinkEditor(user, initial);
+  selectNoteText(text, initial.indexOf("|  |") + 2);
+  await user.keyboard("[[[[");
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+  await user.keyboard("{Tab}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(noteText(text)).toContain("[[");
+  expect(noteText(text)).toContain("| ok |");
+});

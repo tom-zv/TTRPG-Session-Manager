@@ -19,6 +19,8 @@ import {
   FiCode,
   FiCopy,
   FiFileText,
+  FiGrid,
+  FiLayers,
   FiLink,
   FiRefreshCw,
   FiRotateCcw,
@@ -51,8 +53,11 @@ import { LinkListbox, linkOptionId, LinkPopover } from "../NoteLinkList.js";
 import type { ImageLookup, NoteSurface, SurfaceEdit, SurfaceEvents, SurfaceSettings } from "../../services/noteSurface.js";
 import { useSourceMode } from "../../services/sourceMode.js";
 import { actionTrigger } from "./actionTrigger.js";
-import { createSlots, SurfaceSlots } from "./SurfaceSlots.js";
+import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
+import { TableMenu, TableToolbar } from "./TableToolbar.js";
+import { TemplateDialog } from "./TemplateDialog.js";
 import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
+import type { EditorTableState, TableCommand } from "./surface/noteSurface.js";
 import linkStyles from "../NoteLinkList.module.css";
 import styles from "./NoteEditor.module.css";
 
@@ -66,6 +71,8 @@ interface NoteEditorProps {
   onOpenNewTab?: (path: string, edit: boolean) => void;
   /** Where the editing commands go, such as the note's header; they stay above the text without it. */
   commandsSlot?: HTMLElement | null;
+  /** Seed the initial undo step from `session.draft.saved` when opening a newly templated note. */
+  initialUndoFromEmpty?: boolean;
   /** Why the note could not be read, shown with the editor's other notices. */
   loadError?: string | null;
 }
@@ -116,6 +123,15 @@ interface Creating {
   name: string;
   embed: boolean;
   label?: string;
+}
+
+/** The open **Insert template** dialog: the draft and selection it was opened on. */
+interface TemplateInsertion {
+  source: string;
+  sessionId: symbol;
+  start: number;
+  end: number;
+  isEmptyNote: boolean;
 }
 
 /** Text a link label cannot hold. */
@@ -261,8 +277,21 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 /** Longer notes are counted when typing pauses. */
 const COUNT_AT_ONCE = 100_000;
 
+/** Up to this header width the table commands stand behind one button; as icons the whole bar takes about 790px. */
+const COMPACT_COMMANDS_WIDTH = 900;
+
 /** The Markdown editor for one note. Mount it with the note's path as its key. */
-export function NoteEditor({ note, session, updateSession, isVisible = true, onClose, onOpenNewTab, commandsSlot, loadError }: NoteEditorProps) {
+export function NoteEditor({
+  note,
+  session,
+  updateSession,
+  isVisible = true,
+  onClose,
+  onOpenNewTab,
+  commandsSlot,
+  initialUndoFromEmpty = false,
+  loadError,
+}: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
   const pasteSnapshot = usePasteSession(session.id);
@@ -295,10 +324,13 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   // State lags behind a second call made before the next render.
   const inFlight = useRef(false);
   const [hasSelection, setHasSelection] = useState(false);
+  const [tableState, setTableState] = useState<EditorTableState | null>(null);
+  const [isCompact, setIsCompact] = useState(false);
   const [insertion, setInsertion] = useState<Insertion | null>(null);
   const [completion, setCompletion] = useState<Completion | null>(null);
   const [command, setCommand] = useState<LinkCommand | null>(null);
   const [creating, setCreating] = useState<Creating | null>(null);
+  const [templateDialog, setTemplateDialog] = useState<TemplateInsertion | null>(null);
   /** Set by Escape until the next `[[`. */
   const dismissed = useRef(false);
   /** A selection the first `[` replaced, to be put back after the second, and the text that `[` left. */
@@ -342,6 +374,9 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
   }
   if (creating && !(isActive && creating.sessionId === session.id)) setCreating(null);
   if (command && !(listOwner && command.sessionId === session.id && command.source === draft)) setCommand(null);
+  if (templateDialog && !(listOwner && templateDialog.sessionId === session.id && templateDialog.source === draft)) {
+    setTemplateDialog(null);
+  }
 
   const context = useMemo(
     () => (completion ? linkContext(completion.source, completion.caret, completion.label) : null),
@@ -936,9 +971,115 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     ({ readOnly: disabled || inFlight.current, lineEnding: eol, sourceMode, imageFor, attributes });
   const configureEditor = () => place.surface?.configure(settings());
 
+  // The header the commands stand in is as wide as the pane.
+  useLayoutEffect(() => {
+    const header = commandsSlot?.parentElement;
+    if (!header) return;
+    const measure = () => {
+      const { width } = header.getBoundingClientRect();
+      if (width > 0) setIsCompact(width <= COMPACT_COMMANDS_WIDTH);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [commandsSlot]);
+
+  const syncTableState = (surface: NoteSurface | null = place.surface, loaded = editor) => {
+    const next = surface && loaded ? loaded.tableStateOf(surface) : null;
+    setTableState(current => {
+      if (current === next) return current;
+      if (
+        current
+        && next
+        && current.inTable === next.inTable
+        && current.insertTableDisabledReason === next.insertTableDisabledReason
+        && current.actions?.alignment === next.actions?.alignment
+        && current.actions?.insertRowAbove === next.actions?.insertRowAbove
+        && current.actions?.insertRowBelow === next.actions?.insertRowBelow
+        && current.actions?.deleteRow === next.actions?.deleteRow
+        && current.actions?.insertColumnLeft === next.actions?.insertColumnLeft
+        && current.actions?.insertColumnRight === next.actions?.insertColumnRight
+        && current.actions?.deleteColumn === next.actions?.deleteColumn
+        && current.actions?.setAlignment === next.actions?.setAlignment
+      ) {
+        return current;
+      }
+      return next;
+    });
+  };
+
+  const runTableCommand = (command: TableCommand) => {
+    const { surface } = place;
+    if (!surface || !editor || isBusy() || surface.isComposing()) return;
+    const result = editor.runTableCommand(surface, command);
+    if (!result.ok) {
+      updateStatus({ error: result.error });
+    } else {
+      updateStatus({ error: null });
+    }
+    syncTableState(surface, editor);
+  };
+
+  const focusText = useCallback(() => place.surface?.focus(), [place]);
+
+  const insertNewTable = () => {
+    const { surface } = place;
+    if (!surface || !editor || isBusy() || surface.isComposing()) return;
+    if (tableState?.insertTableDisabledReason) return;
+    const result = editor.insertTableIn(surface);
+    if (!result.ok) {
+      updateStatus({ error: result.error });
+    } else {
+      updateStatus({ error: null });
+    }
+    syncTableState(surface, editor);
+  };
+
+  const openTemplateDialog = () => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    const source = surface.source();
+    const { start, end } = surface.selection();
+    updateStatus({ error: null });
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setTemplateDialog({
+      source,
+      sessionId: session.id,
+      start,
+      end,
+      isEmptyNote: textareaValue(source).length === 0,
+    });
+  };
+
+  const insertTemplateText = (text: string) => {
+    if (!templateDialog) return;
+    const target = templateDialog;
+    setTemplateDialog(null);
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) {
+      updateStatus({ error: "Nothing was inserted while the note was saving, reloading, or composing." });
+      return;
+    }
+    if (target.source !== latestDraftRef.current) {
+      updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
+      return;
+    }
+    updateStatus({ error: null });
+    surface.replace(target.start, target.end, text);
+    syncTableState(surface, editor);
+  };
+
   const events: SurfaceEvents = {
     // No list or picker opens while text is composed.
-    edited: edit => { if (edit.composing) keepEdit(edit.source); else takeEdit(edit); },
+    edited: edit => {
+      if (edit.composing) keepEdit(edit.source);
+      else takeEdit(edit);
+      syncTableState();
+    },
     selected: () => {
       const selection = place.surface?.selection();
       if (!selection) return;
@@ -947,6 +1088,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
       lastSelectionRef.current = [selection.start, selection.end];
       setHasSelection(selection.start !== selection.end);
       followCaret(selection);
+      syncTableState();
     },
     keyPressed: takeListKey,
     pasted: pasteImage,
@@ -973,24 +1115,32 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     return () => { waiting = false; };
   }, [editor, loadAttempt]);
 
-  const shown = useRef({ place, settings });
+  const shown = useRef({ place, settings, initialBase: initialUndoFromEmpty ? session.draft.saved : undefined });
   useLayoutEffect(() => {
     // Another edit of the same note, such as a restored draft, takes over this view.
     if (shown.current.place !== place) latestDraftRef.current = draft;
-    shown.current = { place, settings };
+    shown.current = { place, settings, initialBase: initialUndoFromEmpty ? session.draft.saved : undefined };
   });
   useLayoutEffect(() => {
     if (!editor || !frame.current) return;
     const { events: handlers } = place;
-    const surface: NoteSurface = editor.createNoteSurface(frame.current, place, latestDraftRef.current, shown.current.settings());
+    const surface: NoteSurface = editor.createNoteSurface(
+      frame.current,
+      place,
+      latestDraftRef.current,
+      shown.current.settings(),
+      shown.current.initialBase,
+    );
     textBox.current = surface.element;
     sentDrafts.current = [];
     lastSelectionRef.current = [surface.selection().start, surface.selection().end];
     setHasSelection(lastSelectionRef.current[0] !== lastSelectionRef.current[1]);
+    syncTableState(surface, editor);
     return () => {
       surface.destroy();
       // Its text is in the session; a composition or a save that waited for it ends with this view.
       setComposing(false);
+      setTableState(null);
       waitingSave.current = null;
       handlers.current = null;
       textBox.current = null;
@@ -1020,6 +1170,7 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     sentDrafts.current = [];
     latestDraftRef.current = draft;
     surface.adopt(draft);
+    syncTableState(surface, editor);
   }, [composing, draft, editor, place]);
 
   const statusText = busy === "saving"
@@ -1076,6 +1227,12 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
     </label>
   );
 
+  const tableTools = tableState?.inTable && tableState.actions && {
+    actions: tableState.actions,
+    busyReason: disabled ? "Saving or reloading the note" : composing ? "Finish composing text first" : null,
+    onCommand: runTableCommand,
+  };
+
   const commands = (
     <div className={styles.commands} role="group" aria-label="Editing commands">
       <p className={styles.status} data-tone={statusTone} role="status">
@@ -1118,6 +1275,35 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
         >
           {label("Make action link")}
         </Button>
+        {tableTools && isCompact ? (
+          // In a table there is nothing to insert: its commands take the place, so that nothing else moves.
+          <TableMenu {...tableTools} focusText={focusText} />
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.softDisabled}
+            icon={<FiGrid aria-hidden="true" />}
+            title={tableState?.insertTableDisabledReason ?? "Insert table"}
+            disabled={disabled || !editor}
+            aria-disabled={Boolean(tableState?.insertTableDisabledReason) || undefined}
+            onClick={insertNewTable}
+          >
+            {label("Insert table")}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FiLayers aria-hidden="true" />}
+          title="Insert template"
+          disabled={disabled || !editor || composing}
+          aria-haspopup="dialog"
+          aria-expanded={templateDialog !== null}
+          onClick={openTemplateDialog}
+        >
+          {label("Insert template")}
+        </Button>
         <Button
           size="sm"
           variant="ghost"
@@ -1129,6 +1315,12 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
           {label("Source")}
         </Button>
       </div>
+      {tableTools && !isCompact && (
+        <>
+          <span className={styles.commandDivider} aria-hidden="true" />
+          <TableToolbar {...tableTools} />
+        </>
+      )}
       <span className={styles.commandDivider} aria-hidden="true" />
       <div className={styles.commandGroup}>
         <Button
@@ -1389,6 +1581,18 @@ export function NoteEditor({ note, session, updateSession, isVisible = true, onC
             onOpenNewTab?.(notePath, false);
           }}
           onClose={() => setCreating(null)}
+        />
+      )}
+      {templateDialog && (
+        <TemplateDialog
+          isOpen
+          notePath={path}
+          notePaths={vault?.notePaths ?? []}
+          assetPaths={vault?.assetPaths ?? []}
+          isEmptyNote={templateDialog.isEmptyNote}
+          returnFocusRef={textBox}
+          onInsert={insertTemplateText}
+          onClose={() => setTemplateDialog(null)}
         />
       )}
       <ActionDialog

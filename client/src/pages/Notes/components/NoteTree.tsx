@@ -17,6 +17,7 @@ import {
 import { LuTextSearch } from "react-icons/lu";
 import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
+import { listTemplates, type TemplateEntry } from "shared/domain/notes/noteTemplate.js";
 import { validateFolderPath, validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
@@ -74,7 +75,8 @@ interface NewEntryFormProps {
   what: "note" | "folder";
   folders: string[];
   initialFolder: string;
-  onCreate: (path: string) => Promise<void>;
+  templates?: TemplateEntry[];
+  onCreate: (path: string, templatePath?: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -82,10 +84,11 @@ interface NewEntryFormProps {
  * Names a new note or folder in an existing folder. The name stays in the field after a refusal (an existing
  * note, a missing folder) so the GM can correct it; creating never writes over an existing file.
  */
-function NewEntryForm({ what, folders, initialFolder, onCreate, onClose }: NewEntryFormProps) {
+function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClose }: NewEntryFormProps) {
   const id = useId();
   const [folder, setFolder] = useState(initialFolder);
   const [name, setName] = useState("");
+  const [templatePath, setTemplatePath] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const fileName = name.trim() && (what === "note" ? noteFileName(name) : name.trim());
@@ -102,7 +105,7 @@ function NewEntryForm({ what, folders, initialFolder, onCreate, onClose }: NewEn
     setError(null);
     setPending(true);
     try {
-      await onCreate(path);
+      await onCreate(path, what === "note" && templatePath ? templatePath : undefined);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : `The ${what} could not be created`);
     } finally {
@@ -157,6 +160,26 @@ function NewEntryForm({ what, folders, initialFolder, onCreate, onClose }: NewEn
           }}
         />
       </label>
+      {what === "note" && templates && templates.length > 0 && (
+        <label className={styles.newNoteField} htmlFor={id + "-template"}>
+          <span>Template</span>
+          <select
+            id={id + "-template"}
+            value={templatePath}
+            onChange={event => {
+              setTemplatePath(event.target.value);
+              setError(null);
+            }}
+          >
+            <option value="">None</option>
+            {templates.map(entry => (
+              <option key={entry.path} value={entry.path}>
+                {entry.name} ({entry.folder})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {fileName && <p className={styles.newNotePath}>Creates <code>{path}</code></p>}
       {error && <p id={id + "-error"} className={styles.newNoteError} role="alert">{error}</p>}
       <div className={styles.newNoteActions}>
@@ -311,7 +334,7 @@ type NoteTreeProps = {
   onRefresh?: () => void;
   isRefreshing?: boolean;
   /** Creates the note at `path` and opens it; rejects with the reason it was not created. */
-  onCreateNote?: (path: string) => Promise<void>;
+  onCreateNote?: (path: string, templatePath?: string) => Promise<void>;
   /** Makes a folder; rejects with the reason it was not made. */
   onCreateFolder?: (path: string) => Promise<void>;
   /** Copies a note and answers the copy's path. */
@@ -373,6 +396,7 @@ export function NoteTree({
   const findButtonRef = useRef<HTMLButtonElement>(null);
   const referencesButtonRef = useRef<HTMLButtonElement>(null);
   const folders = useMemo(() => vaultFolders(notes, listedFolders), [listedFolders, notes]);
+  const templates = useMemo(() => listTemplates(notes.map(note => note.path)), [notes]);
   const shownImages = useMemo(() => (showImages ? images : []), [images, showImages]);
   const root = useMemo(() => groupEntries(folders, notes, shownImages), [folders, notes, shownImages]);
   const selectedFolder = folderOf(selectedPath);
@@ -627,14 +651,15 @@ export function NoteTree({
             what={panel.what}
             folders={folders}
             initialFolder={panel.folder}
-            onCreate={async path => {
+            templates={panel.what === "note" ? templates : undefined}
+            onCreate={async (path, templatePath) => {
               if (panel.what === "folder") {
                 await onCreateFolder?.(path);
                 setPanel(FILES);
                 setAwaited(path);
                 return;
               }
-              await onCreateNote(path);
+              await onCreateNote(path, templatePath);
               setPanel(FILES);
               setExpanded(false);
             }}

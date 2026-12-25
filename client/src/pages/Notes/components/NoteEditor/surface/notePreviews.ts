@@ -3,7 +3,7 @@
  * and colours for Obsidian's own syntax. All of it is read by the shared scanners, never here.
  */
 import { codeFolding, foldGutter, foldService } from "@codemirror/language";
-import { RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Extension, type Range, type Transaction } from "@codemirror/state";
+import { Facet, RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Extension, type Range, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { listHeadings, scanActions, scanObsidianSpans, type FoundAction } from "shared/domain/notes/actionScanner.js";
 import { isImageTarget, scanReferences } from "shared/domain/notes/noteReferences.js";
@@ -166,9 +166,16 @@ class Foldable extends RangeValue {
 }
 const foldable = new Foldable();
 
+/** A frontmatter or Obsidian comment range where Markdown table syntax is inert. */
+class BlockedSpan extends RangeValue {
+  override eq() { return true; }
+}
+const blockedSpan = new BlockedSpan();
+
 interface Previews extends PreviewSettings {
   markers: RangeSet<Marker>;
   folds: RangeSet<Foldable>;
+  blocked: RangeSet<BlockedSpan>;
   /** Everything that does not depend on the caret. */
   fixed: DecorationSet;
   /** `fixed` without the chips at the caret, plus what the caret adds. */
@@ -186,11 +193,12 @@ const frontmatter = Decoration.line({ class: styles.frontmatter });
 const codeLine = Decoration.line({ class: styles.codeLine });
 const hidden = Decoration.replace({});
 
-function scan(state: EditorState, host: PreviewHost, { sourceMode, imageFor }: PreviewSettings): Pick<Previews, "markers" | "folds" | "fixed"> {
+function scan(state: EditorState, host: PreviewHost, { sourceMode, imageFor }: PreviewSettings): Pick<Previews, "markers" | "folds" | "blocked" | "fixed"> {
   const { doc } = state;
   const text = doc.toString();
   const markers: Range<Marker>[] = [];
   const folds: Range<Foldable>[] = [];
+  const blocked: Range<BlockedSpan>[] = [];
   const fixed: Range<Decoration>[] = [];
   const lineStyle = (from: number, to: number, style: Decoration) => {
     for (let line = doc.lineAt(from); ; line = doc.line(line.number + 1)) {
@@ -226,13 +234,23 @@ function scan(state: EditorState, host: PreviewHost, { sourceMode, imageFor }: P
   }
 
   for (const span of scanObsidianSpans(text)) {
-    if (span.kind === "frontmatter") lineStyle(span.start, span.end, frontmatter);
-    else if (span.kind === "fence") {
+    if (span.kind === "frontmatter") {
+      lineStyle(span.start, span.end, frontmatter);
+      if (span.end > span.start) blocked.push(blockedSpan.range(span.start, span.end));
+    } else if (span.kind === "fence") {
       lineStyle(span.start, span.end, codeLine);
       const first = doc.lineAt(span.start);
       const last = doc.lineAt(text[span.end - 1] === "\n" ? span.end - 1 : span.end);
       if (last.number - first.number > LONG_FENCE + 1) folds.push(foldable.range(first.to, last.to));
-    } else if (span.kind !== "code" && !cueStarts.has(span.start)) fixed.push(comment.range(span.start, span.end));
+    } else if (span.kind !== "code") {
+      if (!cueStarts.has(span.start)) fixed.push(comment.range(span.start, span.end));
+      if (
+        span.end > span.start
+        && (span.kind === "unclosedComment" || (span.kind === "comment" && (!span.singleLine || span.standalone)))
+      ) {
+        blocked.push(blockedSpan.range(span.start, span.end));
+      }
+    }
   }
 
   const headings = listHeadings(text);
@@ -262,7 +280,12 @@ function scan(state: EditorState, host: PreviewHost, { sourceMode, imageFor }: P
     if (path === undefined && !isImageTarget(target)) continue;
     fixed.push(Decoration.widget({ widget: new Picture(host, target, path), block: true, side: 1 }).range(line.to));
   }
-  return { markers: RangeSet.of(markers, true), folds: RangeSet.of(folds, true), fixed: Decoration.set(fixed, true) };
+  return {
+    markers: RangeSet.of(markers, true),
+    folds: RangeSet.of(folds, true),
+    blocked: RangeSet.of(blocked, true),
+    fixed: Decoration.set(fixed, true),
+  };
 }
 
 /** Shows the cue the caret is at as its text, with a way to edit it. */
@@ -297,7 +320,28 @@ function mapped(value: Previews, transaction: Transaction): Previews {
     markers = markers.update({ filterFrom: from, filterTo: to, filter: untouched });
     fixed = fixed.update({ filterFrom: from, filterTo: to, filter: (start, end, { spec }) => untouched(start, end) || !(spec.widget instanceof CueChip) });
   });
-  return { ...value, markers, fixed, folds: value.folds.map(transaction.changes), shown: value.shown.map(transaction.changes), stale: true };
+  return {
+    ...value,
+    markers,
+    fixed,
+    folds: value.folds.map(transaction.changes),
+    blocked: value.blocked.map(transaction.changes),
+    shown: value.shown.map(transaction.changes),
+    stale: true,
+  };
+}
+
+const blockedSpans = Facet.define<RangeSet<BlockedSpan>, RangeSet<BlockedSpan>>({
+  combine: values => values[0] ?? RangeSet.empty,
+});
+
+/** True when `pos` falls inside frontmatter or a blocking Obsidian `%% %%` comment, without rescanning the note. */
+export function isObsidianBlocked(state: EditorState, pos: number): boolean {
+  let found = false;
+  state.facet(blockedSpans).between(pos, pos, (from, to) => {
+    if (pos >= from && pos < to) found = true;
+  });
+  return found;
 }
 
 export function notePreviews(host: PreviewHost, settings: PreviewSettings): Extension {
@@ -321,7 +365,10 @@ export function notePreviews(host: PreviewHost, settings: PreviewSettings): Exte
       else if (settle || (transaction.selection && !transaction.isUserEvent("select.pointer"))) next = { ...next, shown: atCaret(state, host, next) };
       return next;
     },
-    provide: self => EditorView.decorations.from(self, value => value.shown),
+    provide: self => [
+      EditorView.decorations.from(self, value => value.shown),
+      blockedSpans.from(self, value => value.blocked),
+    ],
   });
 
   const upkeep = ViewPlugin.define(view => {

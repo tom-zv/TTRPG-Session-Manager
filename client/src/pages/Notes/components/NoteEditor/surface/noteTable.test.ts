@@ -1,0 +1,300 @@
+import { redo, undo } from "@codemirror/commands";
+import { fireEvent } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { composeNoteText, editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
+import { createEditorPlace, type SurfaceEvents, type SurfaceSettings } from "../../../services/noteSurface.js";
+import { createNoteSurface, insertTableIn, runTableCommand, tableStateOf } from "./noteSurface.js";
+import { findEditorTableAt } from "./noteTable.js";
+
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+
+let close = () => undefined as void;
+beforeEach(() => { document.body.replaceChildren(); });
+afterEach(() => close());
+
+function open(source: string, given: Partial<SurfaceSettings> = {}, handlers: Partial<SurfaceEvents> = {}) {
+  const place = createEditorPlace();
+  const events: SurfaceEvents = {
+    edited: vi.fn<SurfaceEvents["edited"]>(),
+    selected: vi.fn(),
+    keyPressed: () => false,
+    pasted: () => false,
+    typing: () => false,
+    composing: vi.fn<SurfaceEvents["composing"]>(),
+    scrolled: vi.fn(),
+    editCue: vi.fn<SurfaceEvents["editCue"]>(),
+    slot: vi.fn<SurfaceEvents["slot"]>(),
+    ...handlers,
+  };
+  place.events.current = events;
+  const settings: SurfaceSettings = {
+    readOnly: false,
+    lineEnding: source.includes("\r\n") ? "\r\n" : "\n",
+    sourceMode: false,
+    imageFor: () => undefined,
+    attributes: {},
+    ...given,
+  };
+  const parent = document.body.appendChild(document.createElement("div"));
+  const surface = createNoteSurface(parent, place, source, settings);
+  close = () => surface.destroy();
+  const field = surface.element;
+  return { surface, place, events, parent, field, user: userEvent.setup() };
+}
+
+describe("Syntax-tree table discovery (09-R1)", () => {
+  test("finds plain, quoted, callout, list and pipeless tables from CodeMirror's syntax tree", () => {
+    const samples: Array<[string, string, string, string]> = [
+      ["plain", "| Name | HP |\n| --- | ---: |\n| Goblin | 7 |\n", "Goblin", ""],
+      ["callout", "> [!note] Tavern\n> | Item | Cost |\n> | --- | ---: |\n> | Ale | 2 cp |\n", "Ale", "> "],
+      ["bullet list", "- | Item | Qty |\n  | --- | --- |\n  | Rope | 1 |\n", "Rope", "  "],
+      ["ordered list", "1. Supplies:\n\n   | Item | Qty |\n   | --- | --- |\n   | Torch | 4 |\n", "Torch", "   "],
+      ["quote + list", "> - | A | B |\n>   | --- | --- |\n>   | 1 | 2 |\n", "1", ">   "],
+      ["pipeless", "A | B\n--- | ---\n1 | 2\n", "1", ""],
+    ];
+
+    for (const [label, source, needle, expectedPrefix] of samples) {
+      const { field } = open(source);
+      const view = editorOf(field);
+      const table = findEditorTableAt(view.state, source.indexOf(needle));
+      expect([label, table?.continuationPrefix]).toEqual([label, expectedPrefix]);
+      close();
+    }
+  });
+
+  test("ignores table-like syntax in code fences, indented code, HTML blocks, frontmatter and Obsidian comments", () => {
+    const cases: Array<[string, string, string]> = [
+      ["backtick fence", "```\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```\n", "1"],
+      ["tilde fence", "~~~\n| a | b |\n| --- | --- |\n| 1 | 2 |\n~~~\n", "1"],
+      ["quoted fence", "> ```\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> ```\n", "1"],
+      ["list fence", "- ```\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  ```\n", "1"],
+      ["indented code", "    | a | b |\n    | --- | --- |\n    | 1 | 2 |\n", "1"],
+      ["frontmatter", "---\nnote: |\n  | a | b |\n  | --- | --- |\n---\n", "a"],
+      ["multiline Obsidian comment", "%%\n| a | b |\n| --- | --- |\n| 1 | 2 |\n%%\n", "1"],
+      ["unclosed Obsidian comment", "%%\n| a | b |\n| --- | --- |\n| 1 | 2 |\n", "1"],
+      ["HTML comment", "<!--\n| a | b |\n| --- | --- |\n| 1 | 2 |\n-->\n", "1"],
+      ["HTML block div", "<div>\n| a | b |\n| --- | --- |\n| 1 | 2 |\n</div>\n", "1"],
+      ["HTML block pre", "<pre>\n\n| a | b |\n| --- | --- |\n</pre>\n", "a"],
+      ["HTML type 7 span", "<span>\n| a | b |\n| --- | --- |\n</span>\n", "a"],
+    ];
+
+    for (const [label, source, needle] of cases) {
+      const { field } = open(source);
+      const view = editorOf(field);
+      expect([label, findEditorTableAt(view.state, source.indexOf(needle))]).toEqual([label, null]);
+      close();
+    }
+
+    // Blank line ends Type 6 HTML block, so a table after it is found.
+    const afterDiv = "<div>\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n</div>\n";
+    const { field } = open(afterDiv);
+    expect(findEditorTableAt(editorOf(field).state, afterDiv.indexOf("1"))).not.toBeNull();
+  });
+
+  test("stops a quoted table before a standalone Obsidian comment line", () => {
+    const source = "> | A | B |\n> | --- | --- |\n> %% note %%\n";
+    const { field } = open(source);
+    const view = editorOf(field);
+    expect(findEditorTableAt(view.state, source.indexOf("A"))?.body).toHaveLength(0);
+    expect(findEditorTableAt(view.state, source.indexOf("note"))).toBeNull();
+  });
+});
+
+describe("Keyboard navigation and edits in tables", () => {
+  test("Tab and Shift+Tab select adjacent cells, Tab in last cell adds a row, Enter moves down or leaves below, Shift+Enter does nothing", async () => {
+    const source = "| Name | Role |\n| --- | --- |\n| Mira | Scout |\n";
+    const { field, surface, user } = open(source);
+
+    // Tab from Name selects Role.
+    selectNoteText(field, source.indexOf("Name"));
+    await user.keyboard("{Tab}");
+    let [start, end] = noteSelection(field);
+    expect(noteText(field).slice(start, end)).toBe("Role");
+
+    // Tab from Role jumps over delimiter to Mira.
+    await user.keyboard("{Tab}");
+    [start, end] = noteSelection(field);
+    expect(noteText(field).slice(start, end)).toBe("Mira");
+
+    // Shift+Tab returns to Role.
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    [start, end] = noteSelection(field);
+    expect(noteText(field).slice(start, end)).toBe("Role");
+
+    // Enter from Role goes down to Scout.
+    await user.keyboard("{Enter}");
+    [start, end] = noteSelection(field);
+    expect(noteText(field).slice(start, end)).toBe("Scout");
+
+    // Shift+Enter does nothing in a table.
+    const beforeShiftEnter = noteText(field);
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(noteText(field)).toBe(beforeShiftEnter);
+
+    // Tab in the last cell (Scout) appends a new row as one undo step.
+    await user.keyboard("{Tab}");
+    expect(noteText(field)).toBe("| Name | Role |\n| --- | --- |\n| Mira | Scout |\n|  |  |\n");
+
+    // Enter in the last row leaves the table below it.
+    await user.keyboard("{Enter}");
+    const [afterLeave] = noteSelection(field);
+    expect(tableStateOf(surface)?.inTable).toBe(false);
+    expect(afterLeave).toBe(noteText(field).length);
+
+    // Undo takes back the line below, then the added row in one step; redo brings it back.
+    undo(editorOf(field));
+    undo(editorOf(field));
+    expect(noteText(field)).toBe(source);
+    redo(editorOf(field));
+    expect(noteText(field)).toBe("| Name | Role |\n| --- | --- |\n| Mira | Scout |\n|  |  |\n");
+  });
+
+  test("Enter in a quoted table moves down and leaves the table below it without splitting cells", async () => {
+    const source = "> | Item | Cost |\n> | --- | --- |\n> | Ale | 2 cp |";
+    const { field, surface, user } = open(source);
+
+    selectNoteText(field, source.indexOf("Item"));
+    await user.keyboard("{Enter}");
+    const [start, end] = noteSelection(field);
+    expect(noteText(field).slice(start, end)).toBe("Ale");
+
+    await user.keyboard("{Enter}");
+    expect(noteText(field)).toBe("> | Item | Cost |\n> | --- | --- |\n> | Ale | 2 cp |\n> \n> ");
+    expect(tableStateOf(surface)?.inTable).toBe(false);
+  });
+
+  test.each([
+    ["at the end of the note", "| A |\n| --- |\n| x |", "| A |\n| --- |\n| x |\n\nProse"],
+    ["before a last line break", "| A |\n| --- |\n| x |\n", "| A |\n| --- |\n| x |\n\nProse"],
+    ["above other text", "| A |\n| --- |\n| x |\n\nAfter", "| A |\n| --- |\n| x |\n\nProseAfter"],
+    ["right above a heading", "| A |\n| --- |\n| x |\n## Next", "| A |\n| --- |\n| x |\n\nProse\n## Next"],
+    ["in a quote", "> | A |\n> | --- |\n> | x |\n>\n> After", "> | A |\n> | --- |\n> | x |\n>\n> ProseAfter"],
+  ])("text typed after leaving a table %s is not a row of it", async (_where, source, expected) => {
+    const { field, user } = open(source);
+    await typeNoteText(user, field, "{Enter}Prose", source.indexOf("x"));
+    expect(noteText(field)).toBe(expected);
+    expect(findEditorTableAt(editorOf(field).state, expected.indexOf("Prose"))).toBeNull();
+  });
+
+  test("Enter and Tab move between cells when the header stands on a list item's line", async () => {
+    const source = "- | A | B |\n  | --- | --- |\n  | x | y |\n";
+    const { field, user } = open(source);
+    await typeNoteText(user, field, "{Tab}{Enter}", source.indexOf("A"));
+    expect(noteText(field)).toBe(source);
+    expect(noteText(field).slice(...noteSelection(field))).toBe("y");
+  });
+
+  test("Escape then Tab leaves the editor even from inside a table", async () => {
+    const source = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    const { field, user } = open(source);
+    await typeNoteText(user, field, "{Escape}", source.indexOf("1"));
+    expect(fireEvent.keyDown(field, { key: "Tab", keyCode: 9 })).toBe(true);
+    expect(noteText(field)).toBe(source);
+  });
+
+  test("preserves BOM, CRLF and mixed line breaks outside edited cells across edits and undo", () => {
+    const source = "\uFEFFIntro\r\n\n| A | B |\r\n| --- | --- |\n| 1 | 2 |\r\nOutro";
+    const { field, surface } = open(source);
+
+    selectNoteText(field, noteText(field).indexOf("B"));
+    expect(runTableCommand(surface, { kind: "deleteColumn" })).toEqual({ ok: true, value: undefined });
+    expect(surface.source()).toBe("\uFEFFIntro\r\n\n| A |\r\n| --- |\n| 1 |\r\nOutro");
+
+    // One undo step restores the exact original bytes including mixed line breaks and BOM.
+    undo(editorOf(field));
+    expect(surface.source()).toBe(source);
+  });
+
+  test("does nothing while readOnly or composing", async () => {
+    const source = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    const { field, surface, user } = open(source, { readOnly: true });
+    selectNoteText(field, source.indexOf("2"));
+    await user.keyboard("{Tab}");
+    expect(noteText(field)).toBe(source);
+    expect(runTableCommand(surface, { kind: "insertRow", position: "below" }).ok).toBe(false);
+    close();
+
+    const active = open(source);
+    selectNoteText(active.field, source.indexOf("1"));
+    composeNoteText(active.field, "x");
+    expect(runTableCommand(active.surface, { kind: "insertRow", position: "below" }).ok).toBe(false);
+    expect(insertTableIn(active.surface).ok).toBe(false);
+  });
+});
+
+describe("Insert table command", () => {
+  test("inserts a 2-column, 2-row table at an empty line or below the caret's line with a blank line before it", () => {
+    // At line 1 (empty)
+    let ctx = open("");
+    expect(insertTableIn(ctx.surface)).toEqual({ ok: true, value: undefined });
+    expect(noteText(ctx.field)).toBe("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |");
+    let [s, e] = noteSelection(ctx.field);
+    expect(noteText(ctx.field).slice(s, e)).toBe("Column 1");
+    undo(editorOf(ctx.field));
+    expect(noteText(ctx.field)).toBe("");
+    close();
+
+    // Below a non-empty line
+    ctx = open("Session notes");
+    selectNoteText(ctx.field, 4);
+    expect(insertTableIn(ctx.surface)).toEqual({ ok: true, value: undefined });
+    expect(noteText(ctx.field)).toBe("Session notes\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |");
+    close();
+
+    // Text right below stays text, not a row of the new table
+    for (const [source, caret] of [["first\nsecond", 2], ["top\n\nsecond", 4]] as const) {
+      ctx = open(source);
+      selectNoteText(ctx.field, caret);
+      expect(insertTableIn(ctx.surface).ok).toBe(true);
+      expect(noteText(ctx.field)).toMatch(/\|  \|  \|\n\nsecond$/);
+      close();
+    }
+
+    // Refused inside code or inside an existing table
+    ctx = open("```\ncode\n```");
+    selectNoteText(ctx.field, 5);
+    expect(tableStateOf(ctx.surface)?.insertTableDisabledReason).toMatch(/code/i);
+    expect(insertTableIn(ctx.surface).ok).toBe(false);
+    close();
+
+    ctx = open("| A | B |\n| --- | --- |\n| 1 | 2 |");
+    selectNoteText(ctx.field, 2);
+    expect(tableStateOf(ctx.surface)?.insertTableDisabledReason).toMatch(/table/i);
+    expect(insertTableIn(ctx.surface).ok).toBe(false);
+  });
+});
+
+describe("Caret-move locality in a 1 MiB note (09-R2 / 09-R7)", () => {
+  test("caret moves do not read the whole note as a string", () => {
+    const chunk = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Session notes line.\n";
+    const repeats = Math.ceil((1024 * 1024) / chunk.length);
+    const bigNote =
+      chunk.repeat(Math.floor(repeats / 2)) +
+      "\n| Name | Role | HP |\n| --- | --- | ---: |\n| Mira | Scout | 24 |\n\n" +
+      chunk.repeat(Math.floor(repeats / 2));
+
+    expect(bigNote.length).toBeGreaterThan(1024 * 1024);
+    const { field, surface } = open(bigNote);
+    const tablePos = bigNote.indexOf("Mira");
+
+    // Warm the tree up to the table once.
+    selectNoteText(field, tablePos);
+    expect(tableStateOf(surface)?.inTable).toBe(true);
+
+    const docToString = vi.spyOn(editorOf(field).state.doc, "toString");
+    const offsets = [
+      tablePos,
+      tablePos + 7,
+      tablePos + 15,
+      tablePos - 100,
+      tablePos + 200,
+    ];
+    for (const target of offsets) {
+      selectNoteText(field, target);
+      const state = tableStateOf(surface);
+      expect(state?.inTable).toBe(target >= tablePos && target <= tablePos + 15);
+    }
+    expect(docToString).not.toHaveBeenCalled();
+  });
+});

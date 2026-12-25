@@ -38,6 +38,7 @@ import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
 import {
   startNoteEdit,
   startRestoredNoteEdit,
+  withDraft,
   type ActionEditFailure,
   type NoteEditSession,
   type NoteTabSessionControl,
@@ -64,7 +65,7 @@ import { NoteLinkContext } from "./NoteMarkdown/NotePreview.js";
 export type NoteIntent = NoteIntentRequest & { token: number };
 export type NoteIntentRequest = { path: string } & (
   | { kind: "reveal"; line: number }
-  | { kind: "edit" }
+  | { kind: "edit"; initialDraft?: string }
   | { kind: "restore"; record: DraftRecoveryRecord }
 );
 
@@ -530,11 +531,16 @@ export function NoteView({
   });
 
   // A passive effect: a new tab's session only accepts changes once the page has committed it.
+  const undoBaseFor = useRef<symbol | null>(null);
   useEffect(() => {
     const pendingIntent = pendingIntentFor("edit");
-    if (!pendingIntent || (!note.data && !note.isError)) return;
+    if (pendingIntent?.kind !== "edit" || (!note.data && !note.isError)) return;
     if (note.data && !currentEdit) {
-      const started = startNoteEdit(note.data, vaultId);
+      let started = startNoteEdit(note.data, vaultId);
+      if (pendingIntent.initialDraft && pendingIntent.initialDraft !== started.draft.saved) {
+        started = withDraft(started, { ...started.draft, draft: pendingIntent.initialDraft });
+        undoBaseFor.current = started.id;
+      }
       focusEditorFor.current = { id: started.id, passage: null };
       updateEdit(started);
     }
@@ -965,6 +971,7 @@ export function NoteView({
                 onClose={closeEditor}
                 onOpenNewTab={onOpenNewTab}
                 commandsSlot={commandsSlot}
+                initialUndoFromEmpty={currentEdit.id === undoBaseFor.current}
                 loadError={note.isError ? note.error.message : null}
               />
             ) : path === null ? (
