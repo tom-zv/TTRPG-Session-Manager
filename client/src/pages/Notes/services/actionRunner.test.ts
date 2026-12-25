@@ -14,6 +14,7 @@ const fakeDeps = () => ({
   encounterPath: (id: number) => `/encounter-manager/4/${id}`,
   navigate: vi.fn<ActionRunnerDeps["navigate"]>(),
   silentAmbience: vi.fn<ActionRunnerDeps["silentAmbience"]>(),
+  isSameSession: vi.fn<ActionRunnerDeps["isSameSession"]>(() => true),
 });
 
 const playlist: NoteEffect = { type: "playlist", id: 3, trackIndex: 2 };
@@ -113,4 +114,38 @@ test("An ambience mix is passed on with its files and described by their number.
   expect(await run(deps, mix)).toEqual([{ effect: mix, ok: true }]);
   expect(deps.ensureAmbiencePlaying).toHaveBeenCalledWith(5, [41, 42]);
   expect(describeEffect(mix)).toBe("Ambience #5 (2 sounds)");
+});
+
+test("Once the session changes, the run stops with one message and skips later effects.", async () => {
+  let sameSession = true;
+  const deps = fakeDeps();
+  deps.isSameSession.mockImplementation(() => sameSession);
+  deps.retriggerSfxFile.mockImplementation(async () => {
+    sameSession = false;
+    return ok;
+  });
+
+  expect(await run(deps, sound, playlist, encounter)).toEqual([
+    { effect: sound, ok: true },
+    { effect: playlist, ok: false, reason: "unavailable", message: "Session changed. Reload the page." },
+  ]);
+  expect(deps.ensurePlaylistPlaying).not.toHaveBeenCalled();
+  expect(deps.encounterExists).not.toHaveBeenCalled();
+  expect(deps.navigate).not.toHaveBeenCalled();
+
+  // An effect that already failed because the session changed stops the run without repeating the message.
+  sameSession = true;
+  const second = fakeDeps();
+  second.isSameSession.mockImplementation(() => sameSession);
+  second.retriggerSfxFile.mockImplementation(async () => {
+    sameSession = false;
+    return { ok: false, reason: "unavailable", message: "Session changed. Reload the page." };
+  });
+
+  expect(await run(second, sound, playlist, encounter)).toEqual([
+    { effect: sound, ok: false, reason: "unavailable", message: "Session changed. Reload the page." },
+  ]);
+  expect(second.ensurePlaylistPlaying).not.toHaveBeenCalled();
+  expect(second.encounterExists).not.toHaveBeenCalled();
+  expect(second.navigate).not.toHaveBeenCalled();
 });

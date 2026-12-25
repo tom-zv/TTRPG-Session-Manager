@@ -99,8 +99,7 @@ test("after another tab replaced the session, an encounter action sends nothing,
   expect(askedAs).toEqual([]);
   expect(queryClient.getQueryData(key)).toHaveLength(2);
   expect(currentUrl()).toBe("/notes");
-  // The effects after it still run.
-  expect(audio.retriggerSfxFile).toHaveBeenCalledWith(41);
+  expect(audio.retriggerSfxFile).not.toHaveBeenCalled();
 });
 
 test("a session replaced while the check is on its way opens nothing", async () => {

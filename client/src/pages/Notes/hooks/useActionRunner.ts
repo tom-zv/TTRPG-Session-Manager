@@ -74,6 +74,7 @@ function useActionRunner(): (action: NoteAction) => Promise<EffectOutcome[]> {
           if (!ambience || ambience.items?.some(item => isAudioFile(item) && item.active)) return undefined;
           return `${ambience.name} is on, but every layer is off`;
         },
+        isSameSession: () => localStorage.getItem("sessionToken") === sessionToken,
       }),
     [queryClient, navigate, userId, campaignId, sessionToken],
   );

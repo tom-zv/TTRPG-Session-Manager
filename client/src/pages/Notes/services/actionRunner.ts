@@ -1,5 +1,6 @@
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { NoteAction, NoteEffect, NoteEffectType } from "shared/domain/notes/types.js";
+import { SessionChangedError } from "src/api/campaignsApi.js";
 import type {
   CommandResult,
   ensureAmbiencePlaying,
@@ -7,6 +8,8 @@ import type {
   retriggerMacro,
   retriggerSfxFile,
 } from "src/pages/SoundManager/services/AudioService/index.js";
+
+const SESSION_CHANGED_MESSAGE = new SessionChangedError().message;
 
 export type EffectOutcome =
   /** `notice`: it ran, and there is something the GM should know about it. */
@@ -25,6 +28,8 @@ export interface ActionRunnerDeps {
   navigate: (to: string) => void;
   /** Why an ambience that was just started on its saved layers is silent, if it is. */
   silentAmbience: (id: number) => string | undefined;
+  /** Whether the session that opened this run is still stored. */
+  isSameSession: () => boolean;
 }
 
 const EFFECT_NAMES: Record<NoteEffectType, string> = {
@@ -56,6 +61,9 @@ async function startEffect(effect: NoteEffect, deps: ActionRunnerDeps): Promise<
       if (!(await deps.encounterExists(effect.system, effect.id))) {
         return { ok: false, reason: "missing", message: `${describeEffect(effect)} no longer exists` };
       }
+      if (!deps.isSameSession()) {
+        return { ok: false, reason: "unavailable", message: SESSION_CHANGED_MESSAGE };
+      }
       deps.navigate(deps.encounterPath(effect.id));
       return { ok: true };
   }
@@ -79,9 +87,21 @@ async function runEffect(effect: NoteEffect, deps: ActionRunnerDeps): Promise<Ef
   return { effect, ok: false, reason: result.reason, message };
 }
 
-/** Runs the effects one after another. A failure is reported in its outcome and the rest still run. */
+/**
+ * Runs the effects one after another. An ordinary failure is reported in its outcome and the rest
+ * still run; once the session that opened the run is no longer stored, the run stops with one
+ * session-changed outcome.
+ */
 export async function runAction(action: NoteAction, deps: ActionRunnerDeps): Promise<EffectOutcome[]> {
   const outcomes: EffectOutcome[] = [];
-  for (const effect of action.effects) outcomes.push(await runEffect(effect, deps));
+  for (const effect of action.effects) {
+    if (!deps.isSameSession()) {
+      outcomes.push({ effect, ok: false, reason: "unavailable", message: SESSION_CHANGED_MESSAGE });
+      break;
+    }
+    const outcome = await runEffect(effect, deps);
+    outcomes.push(outcome);
+    if (!outcome.ok && outcome.message === SESSION_CHANGED_MESSAGE) break;
+  }
   return outcomes;
 }

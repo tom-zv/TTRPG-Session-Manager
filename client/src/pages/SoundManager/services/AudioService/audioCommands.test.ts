@@ -16,6 +16,7 @@ import {
   type CommandResult,
 } from "./audioCommands.js";
 import { ambienceModule, playlistModule, sfxModule } from "./playback.js";
+import { endGmAudioSession } from "./session.js";
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
 
@@ -308,4 +309,85 @@ test("A sound or macro that does not exist is reported as missing.", async () =>
     message: "Macro #7 no longer exists",
   });
   expect(liveHowls()).toEqual([]);
+});
+
+test("A sound whose lookup finishes after the session changed is refused and does not play.", async () => {
+  localStorage.setItem("sessionToken", "gm-1");
+  const requested = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  server.use(
+    http.get("/api/audio/files/41", async () => {
+      requested.resolve();
+      await gate.promise;
+      return json(fileDto(41));
+    }),
+  );
+
+  try {
+    const pending = retriggerSfxFile(41);
+    await requested.promise;
+    localStorage.setItem("sessionToken", "gm-2");
+    gate.resolve();
+
+    await expect(settle(pending)).resolves.toEqual({
+      ok: false,
+      reason: "unavailable",
+      message: "Session changed. Reload the page.",
+    });
+    expect(FakeHowl.instances).toEqual([]);
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("A cached, invalidated collection whose refetch is cancelled at sign-out does not revert and play.", async () => {
+  localStorage.setItem("sessionToken", "gm-1");
+  server.use(serveCollection("playlist", 3, [fileDto(1)]));
+  await expect(settle(ensurePlaylistPlaying(3))).resolves.toEqual({ ok: true });
+  playlistModule.reset();
+  resetFakeHowls();
+
+  const requested = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let refetchStarted = false;
+  const onResponse = ({ request }: { request: Request }) => {
+    if (refetchStarted && new URL(request.url).pathname === "/api/audio/collections/playlist/3") {
+      finished.resolve();
+    }
+  };
+  server.events.on("response:mocked", onResponse);
+  server.use(
+    http.get("/api/audio/collections/playlist/3", async () => {
+      refetchStarted = true;
+      requested.resolve();
+      await gate.promise;
+      return json({ id: 3, name: "playlist-3", itemCount: 1, items: [fileDto(5)] });
+    }),
+  );
+
+  try {
+    await queryClient.invalidateQueries({ queryKey: collectionKeys.collection("playlist", 3) });
+    const pending = ensurePlaylistPlaying(3);
+    await requested.promise;
+
+    localStorage.removeItem("sessionToken");
+    endGmAudioSession(queryClient);
+
+    // Settled before the held refetch answers: proves `cancelQueries` reverted to the cached playlist.
+    await expect(settle(pending)).resolves.toEqual({
+      ok: false,
+      reason: "unavailable",
+      message: "Session changed. Reload the page.",
+    });
+    expect(FakeHowl.instances).toEqual([]);
+  } finally {
+    gate.resolve();
+    if (refetchStarted) {
+      await finished.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    server.events.removeListener("response:mocked", onResponse);
+  }
+  expect(FakeHowl.instances).toEqual([]);
 });

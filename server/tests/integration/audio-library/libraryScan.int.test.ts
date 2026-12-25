@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { RowDataPacket } from "mysql2";
 import { describe, expect, test, vi } from "vitest";
 import fileModel from "../../../src/api/audio/files/fileModel.js";
 import { FOLDERS } from "../../../src/api/audio/folders/constants.js";
@@ -16,6 +17,18 @@ const realLibrary = useTempLibrary();
 async function moveAudio(from: string, to: string) {
   await fs.mkdir(path.dirname(libraryPath(to)), { recursive: true });
   await fs.rename(libraryPath(from), libraryPath(to));
+}
+
+/** Every row a scan could remove or change, with ids, settings, memberships and order. */
+async function libraryRows() {
+  const rows: Record<string, RowDataPacket[]> = {};
+  for (const [table, order] of [
+    ["folders", "id"], ["files", "id"], ["collections", "id"], ["collection_files", "collection_id, position"],
+    ["sfx_macros", "id"], ["sfx_macro_files", "macro_id, file_id"],
+  ]) {
+    [rows[table]] = await audioPool.query<RowDataPacket[]>(`SELECT * FROM ${table} ORDER BY ${order}`);
+  }
+  return rows;
 }
 
 describe("scanning keeps the identity of moved files", () => {
@@ -98,8 +111,9 @@ describe("scanning keeps the identity of moved files", () => {
     const { scan, agent, token, createPlaylist } = await session();
     await writeAudio("music/Battle/a.wav");
     await scan();
-    const before = await fileRows();
-    const members = await createPlaylist([before[0].id]);
+    const [a] = await fileRows();
+    await createPlaylist([a.id]);
+    const before = await libraryRows();
 
     // Without the abort, a.wav would be deleted as missing and `Locked` added.
     await fs.rm(libraryPath("music/Battle/a.wav"));
@@ -108,13 +122,12 @@ describe("scanning keeps the identity of moved files", () => {
     try {
       const response = await asToken(agent.post("/api/audio/files/scan"), token);
       expect(response.status).toBeGreaterThanOrEqual(500);
+      expect(response.text).not.toContain(path.dirname(libraryPath("")));
     } finally {
       await fs.chmod(libraryPath("music/Locked"), 0o755);
     }
 
-    expect(await fileRows()).toEqual(before);
-    expect(await folderId("Locked")).toBeUndefined();
-    expect(await members()).toEqual([{ id: before[0].id, position: 0 }]);
+    expect(await libraryRows()).toEqual(before);
   });
 
   test("a second scan started while one runs waits for it and finds nothing left to add", async () => {
@@ -124,6 +137,72 @@ describe("scanning keeps the identity of moved files", () => {
     expect(results.map((result) => result.filesAdded).sort()).toEqual([0, 4]);
     expect(results.map((result) => result.foldersAdded).sort()).toEqual([0, 1]);
     expect(await fileRows()).toHaveLength(4);
+  });
+});
+
+describe("a missing built-in folder", () => {
+  test.each([
+    { name: "a populated folder", missing: "music", named: "audio/music" },
+    { name: "the empty upload folder", missing: "upload", named: "audio/upload" },
+    { name: "the whole library", missing: "", named: "audio" },
+  ])("stops the scan and changes nothing: $name", async ({ missing, named }) => {
+    const { agent, token, scan, createPlaylist } = await session();
+    await writeAudio("music/Battle/a.wav");
+    await writeAudio("music/b.wav", wav(3));
+    await writeAudio("sfx/gone.wav");
+    await scan();
+    const [a, b, gone] = await fileRows();
+    await createPlaylist([b.id, gone.id, a.id]);
+    await audioPool.execute("UPDATE collection_files SET volume = 0.25 WHERE file_id = ?", [a.id]);
+    await audioPool.execute("UPDATE files SET icon = 'GiDrum' WHERE id = ?", [b.id]);
+    await audioPool.execute("INSERT INTO sfx_macros (id, name) VALUES (1, 'Charge')");
+    await audioPool.execute(
+      "INSERT INTO sfx_macro_files (macro_id, file_id, delay, volume) VALUES (1, ?, 250, 0.5)", [a.id],
+    );
+    const before = await libraryRows();
+
+    // Changes elsewhere that a healthy scan would write: a removed file, a new folder and file.
+    await fs.rm(libraryPath("sfx/gone.wav"));
+    await writeAudio("ambience/Rain/new.wav");
+    const aside = path.join(path.dirname(libraryPath("")), "aside");
+    await fs.rename(libraryPath(missing), aside);
+
+    const refused = await asToken(agent.post("/api/audio/files/scan"), token).expect(409);
+    expect(refused.body.message).toContain(`"${named}"`);
+    expect(refused.text).not.toContain(path.dirname(libraryPath("")));
+    expect(await libraryRows()).toEqual(before);
+    await expect(fs.access(libraryPath(missing))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await fs.rename(aside, libraryPath(missing));
+    expect(await scan()).toEqual({
+      filesAdded: 1, filesDeleted: 1, filesMoved: 0, foldersAdded: 1, foldersDeleted: 0, skipped: [],
+    });
+    await asToken(agent.post("/api/audio/files/upload"), token)
+      .attach("files", wav(1), { filename: "later.wav", contentType: "audio/wav" })
+      .expect(201);
+
+    const after = await libraryRows();
+    expect(after.folders).toEqual([...before.folders, expect.objectContaining({ name: "Rain" })]);
+    expect(after.files).toEqual([
+      ...before.files.filter(({ id }) => id !== gone.id),
+      expect.objectContaining({ rel_path: "audio/ambience/Rain/new.wav" }),
+      expect.objectContaining({ rel_path: "audio/upload/later.wav", folder_id: FOLDERS.UPLOAD }),
+    ]);
+    expect(after.collection_files.map(({ file_id, volume }) => ({ file_id, volume }))).toEqual(
+      before.collection_files.filter(({ file_id }) => file_id !== gone.id)
+        .map(({ file_id, volume }) => ({ file_id, volume })),
+    );
+    expect(after.sfx_macro_files).toEqual(before.sfx_macro_files);
+  });
+
+  test("any other missing folder is still removed with its contents", async () => {
+    const { scan } = await session();
+    const { folders } = await libraryRows();
+    await writeAudio("music/Battle/Boss/a.wav");
+    await scan();
+    await fs.rm(libraryPath("music/Battle"), { recursive: true });
+    expect(await scan()).toMatchObject({ filesDeleted: 1, foldersAdded: 0 });
+    expect(await libraryRows()).toMatchObject({ folders, files: [] });
   });
 });
 

@@ -19,6 +19,8 @@ import { toRelativePath } from "src/utils/path-utils.js";
 import * as mm from "music-metadata";
 import fileModel, { FileInsertData } from "src/api/audio/files/fileModel.js";
 import folderModel from "src/api/audio/folders/folderModel.js";
+import { isBaseFolder } from "src/api/audio/folders/constants.js";
+import { ConflictError } from "src/api/HttpErrors.js";
 import libraryLockModel from "src/api/audio/libraryLockModel.js";
 import { PoolConnection } from "mysql2/promise";
 
@@ -87,6 +89,13 @@ async function scanLibrary(): Promise<ScanResult> {
       connection
     );
 
+    // A missing base folder is an unavailable part of the library, not a removal: uploads use its
+    // id, and everything below it would lose its rows. Throwing also undoes the folders added above.
+    const missingBaseFolders = Array.from(pathToExistingFolderMap)
+      .filter(([, folder]) => !folder.found && isBaseFolder(folder.id))
+      .map(([relPath]) => relPath);
+    if (missingBaseFolders.length > 0) throw missingBaseFoldersError(missingBaseFolders);
+
     const newFiles = fileArray.length > 0 ? await fetchFileDurations(fileArray) : [];
     const missingFiles = Array.from(pathToExistingFileMap.values()).flat().filter((file) => !file.found);
 
@@ -121,6 +130,15 @@ async function scanLibrary(): Promise<ScanResult> {
       filesAdded, filesDeleted, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
     };
   });
+}
+
+/** Names the folders by library path; the host path stays out of the answer. */
+function missingBaseFoldersError(relPaths: string[]): ConflictError {
+  const names = relPaths.map((relPath) => `"${relPath.replaceAll(path.sep, "/")}"`).join(", ");
+  const [noun, verb, pronoun] = relPaths.length === 1 ? ["folder", "is", "it"] : ["folders", "are", "them"];
+  return new ConflictError(
+    `Scan stopped: the library ${noun} ${names} ${verb} missing on disk. Nothing was changed. Restore ${pronoun}, then scan again.`
+  );
 }
 
 /**
@@ -230,7 +248,11 @@ async function scanFsAndBuildInsertArray(
 
     // A directory that cannot be read aborts the scan. Skipping it would leave everything below
     // it marked as missing, and the scan would delete those rows and their collection memberships.
-    const entries: Dirent[] = await fs.readdir(dirPath, { withFileTypes: true });
+    const entries: Dirent[] = await fs.readdir(dirPath, { withFileTypes: true }).catch((error: unknown) => {
+      // The library root, or a base folder that went away after its parent was listed.
+      const isMissing = error instanceof Error && "code" in error && error.code === "ENOENT";
+      throw isMissing && isBaseFolder(folderId) ? missingBaseFoldersError([rel_path]) : error;
+    });
 
     for (const entry of entries) {
       const entryPath = path.join(dirPath, entry.name);

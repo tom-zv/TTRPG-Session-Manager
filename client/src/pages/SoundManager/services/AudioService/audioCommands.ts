@@ -1,3 +1,4 @@
+import { inSession } from "src/api/campaignsApi.js";
 import { getActiveQueryClient } from "src/QueryProvider.js";
 import { collectionKeys, getApiForType } from "../../api/collections/useCollectionQueries.js";
 import { getAudioFile } from "../../api/files/fileApi.js";
@@ -23,9 +24,13 @@ const startOutcome = (result: StartResult, target: string): CommandResult =>
   result === "failed" ? unavailable(`${target} could not be played`) : ok;
 
 /** `target` names what was asked for, for example "Playlist #3". */
-async function runCommand(target: string, command: () => Promise<CommandResult>): Promise<CommandResult> {
+async function runCommand(
+  target: string,
+  command: (sessionToken: string | null) => Promise<CommandResult>,
+): Promise<CommandResult> {
+  const sessionToken = localStorage.getItem("sessionToken");
   try {
-    return await command();
+    return await command(sessionToken);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("Status: 404")) {
@@ -38,18 +43,25 @@ async function runCommand(target: string, command: () => Promise<CommandResult>)
 /**
  * The cached collection, fetched first if the Sound Manager never opened it or an edit has
  * invalidated it since (`fetchQuery`, not `ensureQueryData`, which returns invalidated data as is).
+ * Runs inside `inSession` so a sign-out cancel that reverts to cached data is still refused.
  */
-const ensureCollection = (type: "playlist" | "ambience" | "macro", id: number) =>
-  getActiveQueryClient().fetchQuery({
-    queryKey: collectionKeys.collection(type, id),
-    queryFn: () => getApiForType(type).getCollectionById(id, true),
-  });
+const ensureCollection = (
+  type: "playlist" | "ambience" | "macro",
+  id: number,
+  sessionToken: string | null,
+) =>
+  inSession(sessionToken, () =>
+    getActiveQueryClient().fetchQuery({
+      queryKey: collectionKeys.collection(type, id),
+      queryFn: () => getApiForType(type).getCollectionById(id, true),
+    }),
+  );
 
 /** Plays the playlist if it is not already playing; with a track index, plays that track. */
 export async function ensurePlaylistPlaying(id: number, trackIndex?: number): Promise<CommandResult> {
   const target = `Playlist #${id}`;
-  return runCommand(target, async () => {
-    const playlist = await ensureCollection("playlist", id);
+  return runCommand(target, async (sessionToken) => {
+    const playlist = await ensureCollection("playlist", id, sessionToken);
     const tracks = (playlist.items ?? []).filter(isAudioFile);
     if (tracks.length === 0) return unavailable(`${target} has no tracks`);
     const track = tracks[trackIndex ?? 0];
@@ -73,8 +85,8 @@ export async function ensurePlaylistPlaying(id: number, trackIndex?: number): Pr
  */
 export async function ensureAmbiencePlaying(id: number, fileIds?: number[]): Promise<CommandResult> {
   const target = `Ambience #${id}`;
-  return runCommand(target, async () => {
-    const collection = await ensureCollection("ambience", id);
+  return runCommand(target, async (sessionToken) => {
+    const collection = await ensureCollection("ambience", id, sessionToken);
     const members = (collection.items ?? []).filter(isAudioFile);
 
     let files: AudioFile[] | null = null;
@@ -102,8 +114,8 @@ export async function ensureAmbiencePlaying(id: number, fileIds?: number[]): Pro
 /** Plays the sound; a copy that is still sounding is stopped first. */
 export async function retriggerSfxFile(fileId: number): Promise<CommandResult> {
   const target = `Sound #${fileId}`;
-  return runCommand(target, async () => {
-    const dto = await getAudioFile(fileId);
+  return runCommand(target, async (sessionToken) => {
+    const dto = await inSession(sessionToken, () => getAudioFile(fileId));
     const file: AudioFile = {
       type: "file",
       id: fileId,
@@ -122,8 +134,8 @@ export async function retriggerSfxFile(fileId: number): Promise<CommandResult> {
 /** Plays the macro; a running copy is stopped first. */
 export async function retriggerMacro(macroId: number): Promise<CommandResult> {
   const target = `Macro #${macroId}`;
-  return runCommand(target, async () => {
-    const macro = (await ensureCollection("macro", macroId)) as AudioMacro;
+  return runCommand(target, async (sessionToken) => {
+    const macro = (await ensureCollection("macro", macroId, sessionToken)) as AudioMacro;
     // `playMacro` replaces a running copy.
     return startOutcome(await sfxModule.playMacro(macro), target);
   });

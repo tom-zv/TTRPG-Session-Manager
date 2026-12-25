@@ -10,7 +10,7 @@ import type { FolderDB, AudioFileDB } from "../types.js";
 import fs from "fs/promises";
 import { toAbsolutePath, toRelativePath } from "../../../utils/path-utils.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
-import { FOLDERS } from "./constants.js";
+import { FOLDERS, isBaseFolder } from "./constants.js";
 import libraryLockModel from "../libraryLockModel.js";
 import { audioPool, isDuplicateEntryError, withTransaction } from "../../../db.js";
 
@@ -103,8 +103,7 @@ async function createFolderLocked(
 }
 
 function assertMutable(id: number) {
-  const seedIds: number[] = Object.values(FOLDERS);
-  if (seedIds.includes(id)) throw new ValidationError("The base library folders cannot be changed");
+  if (isBaseFolder(id)) throw new ValidationError("The base library folders cannot be changed");
 }
 
 async function walkFolder(directory: string, visit: (entry: Dirent, fullPath: string) => void) {

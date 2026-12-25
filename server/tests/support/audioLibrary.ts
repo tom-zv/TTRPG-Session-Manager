@@ -19,7 +19,7 @@ export function useTempLibrary() {
     vi.stubEnv("TTRPG_PUBLIC_DIR", libraryRoot);
     const publicDir = resolvePublicDir(process.env);
     Object.assign(serverConfig, { publicDir, audioDir: path.join(publicDir, "audio") });
-    // The seed folders' directories: a scan deletes a seed row whose directory is missing.
+    // The seed folders' directories: a scan stops when one is missing.
     for (const folder of ["music", "sfx", "ambience", "upload"]) {
       await fs.mkdir(path.join(serverConfig.audioDir, folder), { recursive: true });
     }
