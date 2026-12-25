@@ -209,11 +209,39 @@
   display: flex;
   gap: 2px;
   max-width: 100%;
-  padding: 2px;
-  border-radius: var(--radius-md);
+  padding: 3px;
+  border-radius: calc(var(--radius-sm) + 3px);
   background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
   transform: translateY(calc(-100% - 6px));
+}
+
+.selectionBar > button {
+  padding-inline: 0.5rem 0.6rem;
+  border-radius: var(--radius-sm);
+}
+
+.selectionBar > button > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.selectionBar > button:not(.selectionCue) {
+  color: var(--text-primary);
+}
+
+/* The shelf's cues, apart from what makes something new. */
+.selectionBar > :not(.selectionCue):has(+ .selectionCue) {
+  position: relative;
+  margin-inline-end: 7px;
+}
+
+.selectionBar > :not(.selectionCue):has(+ .selectionCue)::after {
+  position: absolute;
+  inset: 0.4rem -5px 0.4rem auto;
+  width: 1px;
+  background: var(--border-color-dark);
+  content: "";
 }
 
 .selectionCue {

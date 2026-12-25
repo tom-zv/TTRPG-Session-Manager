@@ -210,7 +210,8 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
       />
       <Button
         ref={trashRef}
-        variant="danger-ghost" size="sm" iconOnly icon={<FiTrash2 aria-hidden="true" />}
+        variant="ghost" size="sm" iconOnly icon={<FiTrash2 aria-hidden="true" />}
+        className={styles.actionDelete}
         aria-label={`Delete action ${name}`}
         title={`Delete action ${name}`}
         disabled={editsDisabled}

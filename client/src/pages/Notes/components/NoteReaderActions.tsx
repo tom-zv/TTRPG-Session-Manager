@@ -16,6 +16,8 @@ export interface NoteReaderAction {
   disabled?: boolean;
   /** Without its name while the header is wide enough for a row of buttons. */
   iconOnly?: boolean;
+  /** The main action: last in the row, in the corner where the editor has Save, and first in the menu. */
+  isMain?: boolean;
   className?: string;
 }
 
@@ -55,7 +57,8 @@ export function NoteReaderActions({ actions, isActive, onClosePicker }: {
     }
   }, [open]);
 
-  const buttons = actions.map(action => {
+  const ordered = compact ? actions : [...actions].sort((a, b) => Number(a.isMain ?? false) - Number(b.isMain ?? false));
+  const buttons = ordered.map(action => {
     const iconOnly = !compact && (action.iconOnly || action.pressed !== undefined);
     return (
       <Button
@@ -68,7 +71,7 @@ export function NoteReaderActions({ actions, isActive, onClosePicker }: {
         title={action.title ?? action.label}
         aria-pressed={action.pressed}
         disabled={action.disabled}
-        className={[styles.readerAction, action.className].filter(Boolean).join(" ")}
+        className={[styles.readerAction, action.isMain && styles.readerMainAction, action.className].filter(Boolean).join(" ")}
         onClick={event => {
           // Compact options unmount on selection. Keep the picker beside the persistent trigger.
           const anchor = compact ? triggerRef.current : event.currentTarget;

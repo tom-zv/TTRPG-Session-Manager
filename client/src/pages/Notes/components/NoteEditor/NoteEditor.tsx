@@ -16,14 +16,13 @@ import {
   FiAlertTriangle,
   FiArrowLeft,
   FiCheck,
+  FiClock,
   FiCode,
   FiColumns,
   FiCopy,
-  FiFileText,
   FiLink,
   FiRefreshCw,
   FiRotateCcw,
-  FiSave,
   FiZap,
 } from "react-icons/fi";
 import { createPortal, flushSync } from "react-dom";
@@ -98,12 +97,24 @@ interface NoteEditorProps {
   onOpenBeside?: (path: string, fragment: string | undefined) => void;
   /** Where the editing commands go, such as the note's header; they stay above the text without it. */
   commandsSlot?: HTMLElement | null;
+  /** Opens the note's earlier versions; without it there is no such command. */
+  onOpenHistory?: (button: HTMLButtonElement) => void;
   /** Seed the initial undo step from `session.draft.saved` when opening a newly templated note. */
   initialUndoFromEmpty?: boolean;
   /** A dialog of the view around it is open over the text, which then stays as it is. */
   isCovered?: boolean;
   /** Why the note could not be read, shown with the editor's other notices. */
   loadError?: string | null;
+}
+
+/** The bolt over a line, as an action link is drawn in the text. */
+function ActionLinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13 2 5 11.5h6L10 18l8-9.5h-6z" />
+      <path d="M4 22h16" />
+    </svg>
+  );
 }
 
 /** An open action picker, with the draft its offsets were read from. */
@@ -334,6 +345,7 @@ export function NoteEditor({
   onOpenNewTab,
   onOpenBeside,
   commandsSlot,
+  onOpenHistory,
   initialUndoFromEmpty = false,
   isCovered = false,
   loadError,
@@ -1634,30 +1646,6 @@ export function NoteEditor({
         >
           {label("Insert action")}
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<FiFileText aria-hidden="true" />}
-          title="Link to note"
-          disabled={disabled || !editor}
-          aria-haspopup="dialog"
-          aria-expanded={command !== null}
-          onClick={event => openLinkCommand(event.currentTarget)}
-        >
-          {label("Link to note")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<FiLink aria-hidden="true" />}
-          title="Make action link"
-          disabled={disabled || !hasSelection}
-          aria-haspopup="dialog"
-          aria-expanded={insertion?.inline === false && insertion.asLink === true}
-          onClick={event => openPicker(true, event.currentTarget)}
-        >
-          {label("Make action link")}
-        </Button>
         <InsertMenu
           disabled={disabled || !editor}
           label={label("Insert")}
@@ -1675,24 +1663,71 @@ export function NoteEditor({
           onInsertRecap={openRecapDialog}
           focusText={focusText}
         />
-        {tableTools && isCompact && <TableMenu {...tableTools} focusText={focusText} />}
         <Button
           size="sm"
           variant="ghost"
+          iconOnly
+          icon={<FiLink aria-hidden="true" />}
+          aria-label="Link to note"
+          title="Link to note"
+          disabled={disabled || !editor}
+          aria-haspopup="dialog"
+          aria-expanded={command !== null}
+          onClick={event => openLinkCommand(event.currentTarget)}
+        />
+        <Button
+          size="sm"
+          variant="ghost"
+          iconOnly
+          icon={<ActionLinkIcon />}
+          aria-label="Make action link"
+          title="Make action link from the selected text"
+          disabled={disabled || !hasSelection}
+          aria-haspopup="dialog"
+          aria-expanded={insertion?.inline === false && insertion.asLink === true}
+          onClick={event => openPicker(true, event.currentTarget)}
+        />
+        {tableTools && isCompact && <TableMenu {...tableTools} focusText={focusText} />}
+      </div>
+      {tableTools && !isCompact && <TableToolbar {...tableTools} />}
+      <span className={styles.commandDivider} aria-hidden="true" />
+      <div className={styles.commandGroup}>
+        <Button
+          size="sm"
+          variant="ghost"
+          iconOnly
           icon={<FiCode aria-hidden="true" />}
+          aria-label="Source"
           title="Source mode: show the text without pictures and cue chips"
           aria-pressed={sourceMode}
           onClick={() => setSourceMode(!sourceMode)}
-        >
-          {label("Source")}
-        </Button>
+        />
+        {onOpenHistory && (
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            icon={<FiClock aria-hidden="true" />}
+            aria-label="History"
+            title="Earlier versions of this note"
+            disabled={busy !== null}
+            onClick={event => onOpenHistory(event.currentTarget)}
+          />
+        )}
+        {autosave && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.autosave}
+            icon={<span className={styles.switch} aria-hidden="true" />}
+            title={isAutosaveOn ? "Autosave is on: changes are saved two seconds after you stop typing" : "Autosave is off"}
+            aria-pressed={isAutosaveOn}
+            onClick={() => setAutosaveOn(!isAutosaveOn)}
+          >
+            {label("Autosave")}
+          </Button>
+        )}
       </div>
-      {tableTools && !isCompact && (
-        <>
-          <span className={styles.commandDivider} aria-hidden="true" />
-          <TableToolbar {...tableTools} />
-        </>
-      )}
       <span className={styles.commandDivider} aria-hidden="true" />
       <div className={styles.commandGroup}>
         <Button
@@ -1715,21 +1750,10 @@ export function NoteEditor({
         >
           {label("Back to note")}
         </Button>
-        {autosave && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<FiSave aria-hidden="true" />}
-            title={isAutosaveOn ? "Autosave is on: changes are saved two seconds after you stop typing" : "Autosave is off"}
-            aria-pressed={isAutosaveOn}
-            onClick={() => setAutosaveOn(!isAutosaveOn)}
-          >
-            {label("Autosave")}
-          </Button>
-        )}
         <Button
           variant="primary"
           size="sm"
+          className={styles.save}
           icon={<FiCheck aria-hidden="true" />}
           title="Save and view"
           disabled={disabled || checking || vaultBlocked}

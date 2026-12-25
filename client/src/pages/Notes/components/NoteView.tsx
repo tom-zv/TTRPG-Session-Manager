@@ -2,11 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
-  FiBookOpen,
   FiClock,
-  FiCompass,
-  FiEdit3,
-  FiFileText,
+  FiEdit2,
   FiInbox,
   FiList,
   FiSidebar,
@@ -59,6 +56,7 @@ import { CueShelf } from "./CueShelf.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import { HistoryDialog, type ShownText } from "./NoteHistory/HistoryDialog.js";
 import { HistoryNotice } from "./NoteHistory/HistoryNotice.js";
+import { NoteOutline, type OutlineHeading } from "./NoteOutline.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
 import { LinkPopover } from "./NoteLinkList.js";
@@ -268,13 +266,6 @@ type DialogTarget =
 /** An open action picker, with its button and the note version its offset or target was read from. */
 type DialogState = { path: string; hash: string; anchor: PopoverAnchor } & DialogTarget;
 
-interface OutlineHeading {
-  line: string;
-  label: string;
-  level: number;
-  children: OutlineHeading[];
-}
-
 /** A link's own label is optional: its phrase is the label when it has none. */
 function dialogAction(target: FoundAction, content: string): { initial: NoteAction; labelOptional: boolean } {
   if (!target.wrapped) return { initial: target.action, labelOptional: false };
@@ -314,27 +305,30 @@ const sourceOutline = (text: string) =>
     return label ? [{ line: String(line), label, level }] : [];
   }));
 
-function OutlineList({ headings, onSelect }: { headings: OutlineHeading[]; onSelect: (line: string) => void }) {
+const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
+const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
+
+/** Notes to open from the start page. */
+function NoteList({ title, paths, onSelect }: { title: string; paths: readonly string[]; onSelect: (path: string) => void }) {
+  if (paths.length === 0) return null;
   return (
-    <ul className={styles.outlineList}>
-      {headings.map(({ line, label, children }) => (
-        <li key={line}>
-          <button
-            type="button"
-            className={styles.outlineItem}
-            onClick={() => onSelect(line)}
-          >
-            {label}
-          </button>
-          {children.length > 0 && <OutlineList headings={children} onSelect={onSelect} />}
-        </li>
-      ))}
-    </ul>
+    <div>
+      <h3 className={styles.quickHeading}>{title}</h3>
+      <ul className={styles.quickList}>
+        {paths.map(path => (
+          <li key={path}>
+            <button type="button" className={styles.quickRow} onClick={() => onSelect(path)}>
+              <span className={styles.quickRowTitle}>{noteTitleOf(path)}</span>
+              <span className={styles.quickRowFolder}>{noteFolderOf(path).replaceAll("/", " › ") || "Vault root"}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-const noteTitleOf = (notePath: string) => notePath.split("/").at(-1)?.replace(/\.md$/, "") ?? notePath;
-const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "");
+const NO_HEADINGS: OutlineHeading[] = [];
 
 /** The width a note keeps for itself, and that of the outline beside it (14rem). */
 const NOTE_NEEDS_PX = 700;
@@ -1024,8 +1018,9 @@ export function NoteView({
   const readerActions: NoteReaderAction[] = [
     ...(showEdit ? [{
       label: "Edit",
-      icon: <FiEdit3 aria-hidden="true" />,
+      icon: <FiEdit2 aria-hidden="true" />,
       title: "Edit note (e)",
+      isMain: true,
       disabled: !note.data || note.isError || edits.pending,
       onClick: openEditor,
     }, {
@@ -1057,6 +1052,7 @@ export function NoteView({
       title: "Use two columns when the pane is wide enough (c)",
       pressed: twoColumns,
       onClick: onToggleColumns,
+      className: styles.viewStart,
     }] : []),
     ...(showOutlineToggle ? [{
       label: "Outline",
@@ -1108,14 +1104,6 @@ export function NoteView({
             actions={readerActions}
             isActive={isActive && isActivePane}
             onClosePicker={addingAtTop ? () => setDialog(null) : undefined}
-          />
-        )}
-        {editable && currentEdit && (
-          <Button
-            variant="ghost" size="sm" iconOnly icon={<FiClock aria-hidden="true" />}
-            aria-label="History" title="Earlier versions of this note"
-            disabled={currentEdit.busy !== null}
-            onClick={event => openHistory(event.currentTarget)}
           />
         )}
         {/* The editor puts its commands here, where Edit was. */}
@@ -1204,73 +1192,22 @@ export function NoteView({
                 onOpenNewTab={onOpenNewTab}
                 onOpenBeside={onOpenBeside}
                 commandsSlot={commandsSlot}
+                onOpenHistory={editable ? openHistory : undefined}
                 initialUndoFromEmpty={currentEdit.id === undoBaseFor.current}
                 loadError={note.isError ? note.error.message : null}
               />
             ) : path === null ? (
               <div className={styles.emptyWelcome}>
-                <div className={styles.welcomeHero}>
-                  <div className={styles.welcomeEmblem} aria-hidden="true">
-                    <FiBookOpen />
-                  </div>
+                <div>
                   <h2 className={styles.welcomeTitle}>Select a note</h2>
-                  <p className={styles.welcomeSubtitle}>
-                    Browse your Obsidian vault on the left, or press <kbd>/</kbd> to jump straight to a note during the session.
-                  </p>
+                  <ul className={styles.welcomeKeys}>
+                    <li><kbd>/</kbd> Filter by name</li>
+                    <li><kbd>Shift F</kbd> Find in the text</li>
+                    <li><kbd>N</kbd> New note</li>
+                  </ul>
                 </div>
-
-                {onSelectNote && recentPaths.length > 0 && (
-                  <div className={styles.quickSection}>
-                    <h3 className={styles.quickHeading}>
-                      <FiClock aria-hidden="true" />
-                      Recently opened
-                    </h3>
-                    <div className={styles.quickGrid}>
-                      {recentPaths.map(notePath => {
-                        const folder = noteFolderOf(notePath);
-                        return (
-                          <button
-                            key={notePath}
-                            type="button"
-                            className={styles.quickCard}
-                            onClick={() => onSelectNote(notePath)}
-                          >
-                            <FiFileText className={styles.quickCardIcon} aria-hidden="true" />
-                            <span className={styles.quickCardText}>
-                              <span className={styles.quickCardTitle}>{noteTitleOf(notePath)}</span>
-                              {folder && <span className={styles.quickCardFolder}>{folder}</span>}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {onSelectNote && rootNotes.length > 0 && (
-                  <div className={styles.quickSection}>
-                    <h3 className={styles.quickHeading}>
-                      <FiCompass aria-hidden="true" />
-                      Quick access
-                    </h3>
-                    <div className={styles.quickGrid}>
-                      {rootNotes.map(notePath => (
-                        <button
-                          key={notePath}
-                          type="button"
-                          className={styles.quickCard}
-                          onClick={() => onSelectNote(notePath)}
-                        >
-                          <FiFileText className={styles.quickCardIcon} aria-hidden="true" />
-                          <span className={styles.quickCardText}>
-                            <span className={styles.quickCardTitle}>{noteTitleOf(notePath)}</span>
-                            <span className={styles.quickCardFolder}>Vault root</span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {onSelectNote && <NoteList title="Recently opened" paths={recentPaths} onSelect={onSelectNote} />}
+                {onSelectNote && <NoteList title="Quick access" paths={rootNotes} onSelect={onSelectNote} />}
               </div>
             ) : note.isPending ? (
               <div className={styles.noteSkeleton} role="status" aria-label="Loading note…">
@@ -1364,10 +1301,12 @@ export function NoteView({
         </div>
 
         {showOutline && (
-          <nav className={styles.outlineRail} aria-label="On this page">
-            <p className={styles.outlineTitle}>On this page</p>
-            <OutlineList headings={shownOutline?.sections ?? []} onSelect={scrollToHeading} />
-          </nav>
+          <NoteOutline
+            headings={shownOutline?.sections ?? NO_HEADINGS}
+            bodyRef={bodyRef}
+            follows={!currentEdit}
+            onSelect={scrollToHeading}
+          />
         )}
       </div>
 

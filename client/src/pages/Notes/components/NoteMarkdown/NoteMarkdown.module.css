@@ -1,8 +1,22 @@
+/*
+ * The width of a line of text. Registered, so it is measured once, in the body's type, and a passage in
+ * another type is as wide and leaves its margin cues as much room.
+ */
+@property --note-text {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 600px;
+}
+
 .markdown {
+  /* The story's voice: titles and what is read aloud. The chat, which draws answers with this too, sets its own. */
+  --voice: var(--note-voice, var(--font-serif));
+  --note-text: 74ch;
+
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: var(--fs-md);
-  line-height: 1.7;
+  font-size: var(--fs-lead);
+  line-height: 1.65;
   color: var(--text-secondary);
 }
 
@@ -11,7 +25,7 @@
 }
 
 .markdown p {
-  max-width: 74ch;
+  max-width: var(--note-text);
   margin-bottom: var(--spacing-md);
   color: var(--text-secondary);
 }
@@ -27,47 +41,62 @@
 
 /* ===== Headings ===== */
 .markdown h1 {
-  font-size: var(--fs-2xl);
-  font-weight: var(--fw-bold);
-  letter-spacing: -0.025em;
+  font-family: var(--voice);
+  font-size: 2.35em;
+  font-weight: var(--fw-medium);
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
   color: var(--text-primary);
 }
 
 .markdown h2 {
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-semibold);
-  letter-spacing: -0.02em;
+  font-family: var(--voice);
+  font-size: 1.6em;
+  font-weight: var(--fw-medium);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
   color: var(--text-primary);
 }
 
 .markdown h3 {
-  font-size: var(--fs-lg);
+  font-size: 1.12em;
   font-weight: var(--fw-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.005em;
   color: var(--text-primary);
 }
 
 .markdown h4,
 .markdown h5,
 .markdown h6 {
-  font-size: var(--fs-base);
+  font-size: 1em;
   font-weight: var(--fw-semibold);
-  color: color-mix(in srgb, var(--text-primary) 88%, var(--accent-text));
+  color: color-mix(in srgb, var(--text-primary) 82%, var(--text-tertiary));
 }
 
-.markdown h1,
-.markdown h2 {
-  padding-bottom: var(--spacing-xs);
-  border-bottom: 1px solid var(--border-color-dark);
-}
 
 .sectionHeading {
   display: flex;
   align-items: baseline;
   gap: var(--spacing-sm);
   margin-top: var(--spacing-lg);
-  margin-bottom: var(--spacing-sm);
+  margin-bottom: var(--spacing-xs);
   scroll-margin-top: var(--spacing-lg);
+}
+
+.sectionHeading:has(> h1) {
+  margin-bottom: 0.75rem;
+}
+
+/* Space, not a rule, sets a section apart. */
+.sectionHeading:has(> h2) {
+  margin-top: 2.25rem;
+  margin-bottom: var(--spacing-sm);
+}
+
+.sectionHeading:has(> h1) + .sectionHeading {
+  margin-top: var(--spacing-md);
 }
 
 .markdown > .sectionHeading:first-child {
@@ -75,16 +104,37 @@
 }
 
 .sectionHeading > :first-child {
-  flex: 1;
   min-width: 0;
   margin-bottom: 0;
 }
 
+/* The outline of the cue it would put here. */
 .sectionAddButton {
   flex-shrink: 0;
+  align-self: center;
+  gap: 0.3rem;
+  min-height: 1.5rem;
+  padding: 0 0.65rem 0 0.5rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-pill);
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
-  transition: opacity var(--transition-fast) ease, color var(--transition-fast) ease;
+  transition:
+    opacity var(--transition-fast) ease,
+    border-color var(--transition-fast) ease,
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
+}
+
+.sectionAddButton > svg {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.sectionAddButton:hover:not(:disabled) {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--accent-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -93,22 +143,38 @@
   }
 }
 
+/* A passage shown inside another note or over it is not a page of its own. */
+:is(.embed, .callout, .previewBody) :is(h1, h2) {
+  font-size: 1.35em;
+}
+
+:is(.embed, .callout, .previewBody) h1 {
+  font-size: 1.6em;
+}
+
+:is(.embed, .callout, .previewBody) .sectionHeading:has(> :is(h1, h2)) {
+  margin-block: var(--spacing-md) var(--spacing-xs);
+}
+
 /* ===== Links ===== */
 .noteLink {
-  padding: 0.05rem 0.25rem;
-  border-radius: var(--radius-sm);
-  background: rgba(var(--accent-primary-rgb), 0.1);
+  border-radius: 2px;
   color: var(--accent-text);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: rgba(var(--accent-text-rgb), 0.3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
   transition:
     background-color var(--transition-fast) ease,
+    box-shadow var(--transition-fast) ease,
     color var(--transition-fast) ease;
 }
 
 .noteLink:hover {
-  background: rgba(var(--accent-primary-rgb), 0.22);
+  background: rgba(var(--accent-primary-rgb), 0.2);
+  box-shadow: 0 0 0 3px rgba(var(--accent-primary-rgb), 0.2);
   color: var(--text-primary);
-  text-decoration: none;
+  text-decoration-color: transparent;
 }
 
 /* ===== "Which note?" for a link that could mean several ===== */
@@ -147,22 +213,23 @@
   font-size: var(--fs-xs);
 }
 
-/* A note that does not exist: dashed, unfilled and marked, so it differs by more than colour. */
+/* A note that does not exist: dashed and marked, so it differs by more than colour. */
 .missingLink {
-  padding: 0.05rem 0.25rem;
-  border: 1px dashed currentcolor;
-  border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  text-decoration: none;
+  text-decoration: underline dashed;
+  text-decoration-color: var(--text-tertiary);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
 }
 
 .missingLink:hover {
   color: var(--text-primary);
-  text-decoration: none;
+  text-decoration: underline dashed;
 }
 
 .missingMark {
   margin-inline-start: 0.2em;
+  color: var(--text-tertiary);
   vertical-align: -0.1em;
 }
 
@@ -178,10 +245,18 @@
   text-decoration-color: var(--text-primary);
 }
 
+/* It leaves the vault. A link around a picture needs no mark. */
+.externalLink:not(:has(img))::after {
+  margin-inline-start: 0.15em;
+  color: var(--text-tertiary);
+  font-size: 0.8em;
+  content: "↗" / "";
+}
+
 /* ===== Lists & Task Lists ===== */
 .markdown ul,
 .markdown ol {
-  max-width: 74ch;
+  max-width: var(--note-text);
   margin-bottom: var(--spacing-md);
   padding-left: var(--spacing-lg);
 }
@@ -202,25 +277,39 @@
 
 .markdown li::marker {
   color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown :global(.contains-task-list) {
-  padding-left: var(--spacing-xs);
+  padding-left: 0;
   list-style-type: none;
 }
 
+/* The box hangs before the text, so a second line starts under the first. */
 .markdown :global(.task-list-item) {
+  --task-box: 1.05em;
+
+  padding-left: calc(var(--task-box) + 0.4em);
   list-style-type: none;
 }
 
-.markdown :global(.task-list-item) input {
-  margin-right: var(--spacing-sm);
-  vertical-align: middle;
+.markdown :global(.task-list-item) input[type="checkbox"] {
+  width: var(--task-box);
+  height: var(--task-box);
+  margin: 0 0.15em 0 calc(-1 * var(--task-box) - 0.4em);
+  appearance: none;
+  border: 1.5px solid var(--border-color-light);
+  border-radius: var(--radius-sm);
+  vertical-align: -0.17em;
+}
+
+.markdown :global(.task-list-item) input[type="checkbox"]:checked {
+  border-color: transparent;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E") center / 100% border-box no-repeat border-box color-mix(in srgb, var(--success) 75%, var(--bg-primary));
 }
 
 .markdown :global(.task-list-item):has(> input:checked) {
   color: var(--text-tertiary);
-  text-decoration: line-through;
 }
 
 .markdown li > p {
@@ -229,10 +318,11 @@
 
 /* ===== Horizontal Rule ===== */
 .markdown hr {
+  max-width: var(--note-text);
+  height: 1px;
   margin: var(--spacing-xl) 0;
   border: none;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--border-color-dark) 15%, var(--border-color-dark) 85%, transparent);
+  background: linear-gradient(90deg, var(--border-color), transparent 85%);
 }
 
 /* ===== Tables ===== */
@@ -247,53 +337,35 @@
 
 .markdown th,
 .markdown td {
-  padding: 0.55rem 0.85rem;
+  padding: 0.5rem 1.25rem 0.5rem 0.75rem;
   border-bottom: 1px solid var(--border-color-dark);
   text-align: left;
+  vertical-align: top;
 }
 
 .markdown th {
-  border-top: 1px solid var(--border-color-dark);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
+  border-bottom-color: var(--border-color-light);
+  color: var(--text-tertiary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
-.markdown th:first-child {
-  border-left: 1px solid var(--border-color-dark);
-  border-top-left-radius: var(--radius-md);
+.markdown td {
+  font-variant-numeric: tabular-nums;
 }
 
-.markdown th:last-child {
-  border-right: 1px solid var(--border-color-dark);
-  border-top-right-radius: var(--radius-md);
+/* The first column names the row. */
+.markdown td:first-child {
+  color: var(--text-primary);
 }
 
-.markdown tbody tr:nth-child(even) {
-  background: color-mix(in srgb, var(--bg-secondary) 45%, transparent);
+.markdown tbody tr {
+  transition: background-color var(--transition-fast) ease;
 }
 
 .markdown tbody tr:hover {
-  background: var(--bg-hover);
-}
-
-.markdown td:first-child {
-  border-left: 1px solid var(--border-color-dark);
-}
-
-.markdown td:last-child {
-  border-right: 1px solid var(--border-color-dark);
-}
-
-.markdown tbody tr:last-child td:first-child {
-  border-bottom-left-radius: var(--radius-md);
-}
-
-.markdown tbody tr:last-child td:last-child {
-  border-bottom-right-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
 }
 
 /* ===== Code ===== */
@@ -326,13 +398,23 @@
 
 /* ===== Blockquotes ===== */
 .markdown blockquote {
-  max-width: 74ch;
+  max-width: var(--note-text);
   margin: 0 0 var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-left: 3px solid var(--border-color-light);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  padding: 0.15rem var(--spacing-md) 0.15rem 1.25rem;
+  border-left: 2px solid var(--border-color);
   color: var(--text-secondary);
+}
+
+.markdown blockquote,
+.markdown blockquote > p {
+  color: color-mix(in srgb, var(--text-primary) 88%, var(--text-tertiary));
+  font-family: var(--voice);
+  font-size: 1.1em;
+  line-height: 1.55;
+}
+
+.markdown blockquote > p {
+  font-size: inherit;
 }
 
 .markdown blockquote > :last-child {
@@ -394,13 +476,12 @@
 .callout {
   --callout-color: var(--accent-secondary);
 
-  max-width: 74ch;
-  margin: 0 0 var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid color-mix(in srgb, var(--callout-color) 28%, transparent);
-  border-left: 3px solid var(--callout-color);
+  max-width: var(--note-text);
+  margin: 0 0 1.25rem;
+  padding: 0.75rem var(--spacing-md);
+  border: 1px solid color-mix(in srgb, var(--callout-color) 20%, transparent);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--callout-color) 9%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--callout-color) 8%, transparent);
 }
 
 .callout[data-callout="note"],
@@ -421,7 +502,32 @@
 }
 
 .callout[data-callout="quote"] {
-  --callout-color: var(--text-tertiary);
+  --callout-color: var(--enc-gold);
+
+  margin-block: 1.5rem;
+  padding: 1rem 1.5rem 1.1rem;
+  border-width: 1px 0;
+  border-color: color-mix(in srgb, var(--callout-color) 45%, transparent);
+  border-radius: 0;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--callout-color) 11%, transparent), color-mix(in srgb, var(--callout-color) 4%, transparent));
+}
+
+/* Boxed text, as adventures print it: the GM's eye finds what to read aloud before anything else. */
+.callout[data-callout="quote"] > .calloutBody,
+.callout[data-callout="quote"] > .calloutBody > p {
+  color: color-mix(in srgb, var(--text-primary) 90%, var(--callout-color));
+  font-family: var(--voice);
+  line-height: 1.5;
+}
+
+.callout[data-callout="quote"] > .calloutBody {
+  font-size: 1.22em;
+}
+
+.callout[data-callout="quote"] > .calloutHeader .calloutTitle {
+  color: var(--callout-color);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.02em;
 }
 
 .callout[data-callout="round"] {
@@ -438,7 +544,10 @@
   /* Below the margin cues of the text above: it is wide enough to reach under them. */
   clear: right;
   max-width: none;
-  background: color-mix(in srgb, var(--bg-secondary) 60%, var(--bg-primary));
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
 }
 
 .pairGroup {
@@ -498,8 +607,8 @@
 .calloutHeader {
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
-  margin-bottom: var(--spacing-xs);
+  gap: var(--spacing-sm);
+  margin-bottom: 0.35rem;
 }
 
 .callout:not(:has(.calloutBody)) .calloutHeader {
@@ -522,6 +631,7 @@
   color: var(--text-primary);
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
+  line-height: 1.4;
 }
 
 .calloutBody > :last-child {
@@ -546,23 +656,22 @@
 
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.55rem;
   max-width: 100%;
-  padding: 0.4rem 0.85rem;
-  border: 1px solid color-mix(in srgb, var(--cue-color) 42%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--cue-color) 13%, var(--bg-secondary));
+  padding: 0.3rem 0.85rem 0.3rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--cue-color) 26%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--cue-color) 10%, transparent);
   color: var(--text-primary);
+  font-family: var(--font-base);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   text-align: left;
   overflow-wrap: anywhere;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
   transition:
     background-color var(--transition-fast) ease,
     border-color var(--transition-fast) ease,
-    transform var(--transition-fast) ease,
-    box-shadow var(--transition-fast) ease;
+    transform var(--transition-fast) ease;
 }
 
 .action[data-effect="playlist"] {
@@ -586,14 +695,12 @@
 }
 
 .action:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--cue-color) 75%, transparent);
-  background: color-mix(in srgb, var(--cue-color) 22%, var(--bg-secondary));
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  border-color: color-mix(in srgb, var(--cue-color) 60%, transparent);
+  background: color-mix(in srgb, var(--cue-color) 18%, transparent);
 }
 
 .action:active:not(:disabled) {
-  transform: translateY(0);
+  transform: scale(0.98);
 }
 
 .action[data-state="success"] {
@@ -603,9 +710,10 @@
 
 /* Without a margin to stand in, a margin cue is an inline one. */
 .action:is([data-form="inline"], [data-form="side"]) {
+  gap: 0.25rem;
   min-height: 0;
   margin: 0 0.15rem;
-  padding: 0.1rem 0.55rem;
+  padding: 0.1rem 0.6rem 0.1rem 0.4rem;
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
   box-shadow: none;
@@ -619,6 +727,7 @@
   border-radius: var(--radius-sm);
   background: none;
   color: var(--cue-color);
+  font-family: inherit;
   font-size: inherit;
   font-weight: var(--fw-medium);
   text-align: inherit;
@@ -669,7 +778,7 @@
 @container note-reader (min-width: 48rem) {
   [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout:not([data-pair])) .actionWrap[data-form="side"] {
     --side-gap: 1rem;
-    --side-width: calc(min(52rem, 100cqw) - 74ch - var(--side-gap));
+    --side-width: calc(min(52rem, 100cqw) - var(--note-text) - var(--side-gap));
 
     float: right;
     clear: right;
@@ -677,8 +786,16 @@
     margin: -0.1rem calc(-1 * (var(--side-width) + var(--side-gap) + var(--side-inset, 0px))) 0.25rem 0;
   }
 
-  [data-columns="1"] > .markdown > :is(blockquote, .callout:not([data-pair])) {
+  [data-columns="1"] > .markdown > .callout:not([data-pair]) {
     --side-inset: calc(var(--spacing-md) + 1px);
+  }
+
+  [data-columns="1"] > .markdown > blockquote {
+    --side-inset: var(--spacing-md);
+  }
+
+  [data-columns="1"] > .markdown > .callout[data-callout="quote"] {
+    --side-inset: 1.5rem;
   }
 
   [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout:not([data-pair])) .action[data-form="side"] {
@@ -740,14 +857,27 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--cue-color) 22%, transparent);
+  background: color-mix(in srgb, var(--cue-color) 24%, transparent);
   color: var(--cue-color);
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
 }
 
-.action:is([data-form="inline"], [data-form="side"]) .actionTriggerIcon {
+/* A block cue is the one to hit without looking: its button lights up. */
+.action[data-form="block"]:not([data-inert], [data-state="success"]):hover .actionTriggerIcon {
+  background: var(--cue-color);
+  color: var(--bg-deep);
+}
+
+.action:not([data-state="success"]) .actionTriggerIcon svg {
+  fill: currentcolor;
+}
+
+.action:is([data-form="inline"], [data-form="side"], [data-form="shelf"]) .actionTriggerIcon {
   width: 0.95rem;
   height: 0.95rem;
   background: none;
@@ -770,10 +900,8 @@
 .actionEffectIcons {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  margin-left: 0.25rem;
-  padding-left: 0.45rem;
-  border-left: 1px solid var(--border-subtle);
+  gap: 0.35rem;
+  opacity: 0.85;
 }
 
 .effectPip {
@@ -829,16 +957,42 @@
   display: none;
 }
 
+/* The same small tray beside a cue on its own line, over one in the text and in the shelf. */
 .actionEditCluster {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
   transition: opacity var(--transition-fast) ease;
+}
+
+.actionWrap[data-form="block"] > .actionEditCluster {
+  box-shadow: none;
+}
+
+.actionEditCluster > button {
+  width: 1.625rem;
+  min-width: 1.625rem;
+  min-height: 1.5rem;
+  border-radius: var(--radius-sm);
+}
+
+.actionEditCluster > button > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.actionEditCluster > .actionDelete:hover:not(:disabled) {
+  background: rgba(var(--danger-rgb), 0.16);
+  color: var(--danger-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .actionWrap:not(:hover, :focus-within) .actionEditCluster {
-    opacity: 0.35;
+    opacity: 0;
   }
 }
 
@@ -860,9 +1014,6 @@
 .actionWrap[data-cue-range]:is([data-form="link"], [data-form="inline"], [data-form="side"], [data-form="shelf"]) > .actionEditCluster {
   position: absolute;
   z-index: var(--z-raised);
-  border-radius: var(--radius-md);
-  background: var(--surface-popover);
-  box-shadow: var(--shadow-popover);
 }
 
 .actionWrap[data-cue-range]:is([data-form="link"], [data-form="inline"], [data-form="side"], [data-form="shelf"]):not(:hover, :focus-within) > .actionEditCluster {
@@ -889,6 +1040,7 @@
 
 .action[data-form="shelf"] {
   padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-md);
 }
 
 @container note-area (min-width: 73rem) {
@@ -975,9 +1127,9 @@
 
 /* ===== Embedded and previewed passages ===== */
 .embed {
-  max-width: 74ch;
+  max-width: var(--note-text);
   margin: 0 0 var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: 0.75rem var(--spacing-md);
   border: 1px solid var(--border-color-dark);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--bg-secondary) 40%, transparent);

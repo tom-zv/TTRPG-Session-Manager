@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { FiBookOpen, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
+import { FiBookOpen, FiChevronDown, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import styles from "./InsertMenu.module.css";
@@ -180,6 +180,7 @@ export function InsertMenu({
         }}
       >
         {label}
+        <FiChevronDown className={styles.caret} aria-hidden="true" />
       </Button>
       {opened && (
         <Popover id={id} label="Insert" anchorRef={anchorRef} className={styles.menu} onClose={() => setOpened(null)}>

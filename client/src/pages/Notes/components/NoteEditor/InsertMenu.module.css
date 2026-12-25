@@ -1,7 +1,7 @@
 .menu {
   width: max-content;
-  min-width: 12rem;
-  max-width: 18rem;
+  min-width: 15rem;
+  max-width: 20rem;
   padding: var(--spacing-xs);
 }
 
@@ -18,7 +18,7 @@
   justify-content: flex-start;
   gap: 2px;
   width: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 0.4rem 0.6rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -39,9 +39,10 @@
 }
 
 .itemRow {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: 0.6rem;
+  width: 100%;
 }
 
 .itemIcon {
@@ -51,8 +52,8 @@
 }
 
 .itemIcon svg {
-  width: 0.9rem;
-  height: 0.9rem;
+  width: 1rem;
+  height: 1rem;
 }
 
 .itemLabel {
@@ -60,13 +61,25 @@
 }
 
 .itemKeys {
-  margin-inline-start: var(--spacing-sm);
+  margin-inline-start: auto;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-sm);
   color: var(--text-tertiary);
+  font-family: inherit;
   font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.caret.caret {
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-inline: -0.1rem -0.15rem;
+  color: var(--text-tertiary);
 }
 
 .itemReason {
-  padding-inline-start: calc(0.9rem + var(--spacing-xs));
+  padding-inline-start: 1.6rem;
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   line-height: var(--lh-tight);

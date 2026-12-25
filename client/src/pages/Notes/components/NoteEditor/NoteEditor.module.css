@@ -22,7 +22,7 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--spacing-xs);
-  max-width: 100%;
+  width: 100%;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -35,13 +35,53 @@
 
 .commandGroup {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
 }
 
-.commandGroup [aria-pressed="true"] {
+.commandGroup [aria-pressed="true"]:not(.autosave) {
   background: var(--selected-bg);
   color: var(--accent-text);
+}
+
+.commandGroup > .save {
+  margin-inline-start: 0.4rem;
+  padding-inline: 0.6rem 0.8rem;
+}
+
+/* A setting, not a command: a switch that shows how it stands. */
+.switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  box-sizing: border-box;
+  width: 1.5rem;
+  height: 0.875rem;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--border-color);
+  transition: background-color var(--transition-fast) ease;
+}
+
+.switch::before {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  content: "";
+  transition:
+    transform var(--transition-fast) ease,
+    background-color var(--transition-fast) ease;
+}
+
+.autosave[aria-pressed="true"] > .switch {
+  background: var(--accent-primary);
+}
+
+.autosave[aria-pressed="true"] > .switch::before {
+  background: var(--text-on-accent);
+  transform: translateX(0.625rem);
 }
 
 .commandDivider {
@@ -51,41 +91,52 @@
   background: var(--border-color-dark);
 }
 
+/* Beside the note's name; the free room after it takes up its changes, so no button moves. */
 .status {
-  /* Wide enough for every routine state, so that an autosave moves no button. */
-  min-width: 9rem;
-  margin: 0 var(--spacing-xs) 0 0;
-  padding: 0.15rem 0.55rem;
-  border-radius: var(--radius-pill);
+  --tone: var(--text-tertiary);
+
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 auto 0 var(--spacing-xs);
+  color: var(--text-tertiary);
   font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  text-align: center;
   white-space: nowrap;
 }
 
+.status::before {
+  flex-shrink: 0;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--tone);
+  content: "";
+  transition: background-color var(--transition-duration) ease;
+}
+
 .status[data-tone="dirty"] {
-  background: rgba(var(--warning-rgb), 0.16);
-  color: var(--warning);
+  --tone: var(--warning);
 }
 
 .status[data-tone="saved"] {
-  background: rgba(var(--success-rgb), 0.16);
-  color: var(--success);
+  --tone: var(--success);
 }
 
 .status[data-tone="busy"] {
-  background: rgba(var(--accent-primary-rgb), 0.16);
-  color: var(--accent-text);
+  --tone: var(--accent-text);
+}
+
+/* Something is wrong, which a dot alone may not tell. */
+.status[title] {
+  color: var(--warning);
 }
 
 .status:empty {
   visibility: hidden;
 }
 
-/* With the table toolbar the labels take about 1690px. */
-@container note-pane (max-width: 1740px) {
+/* With the table toolbar the labels, the note's name and its state take about 1500px. */
+@container note-pane (max-width: 1500px) {
   .commands:has([data-table-toolbar]) .commandLabel {
     position: absolute;
     width: 1px;
@@ -95,13 +146,17 @@
     white-space: nowrap;
   }
 
-  .commands:has([data-table-toolbar]) .commandDivider {
-    margin-inline: 0;
+  .commands:has([data-table-toolbar]) .commandGroup > button:not(.save) {
+    padding-inline: 0.375rem;
+  }
+
+  .commands:has([data-table-toolbar]) .commandGroup > .save {
+    padding-inline: 0.65rem;
   }
 }
 
-/* Panes too narrow for all labels (they take about 1380px) keep every command, as icons named by their hidden labels. */
-@container note-pane (max-width: 1460px) {
+/* Panes too narrow for the labels (with the name and the state, about 1180px) keep every command, as icons named by their hidden labels. */
+@container note-pane (max-width: 1180px) {
   .commandLabel {
     position: absolute;
     width: 1px;
@@ -111,15 +166,12 @@
     white-space: nowrap;
   }
 
-  .commandDivider {
-    margin-inline: 0;
-  }
-}
-
-/* The smallest panes also take the room inside the buttons. */
-@container note-pane (max-width: 480px) {
-  .commandGroup button {
+  .commandGroup > button:not(.save) {
     padding-inline: 0.375rem;
+  }
+
+  .commandGroup > .save {
+    padding-inline: 0.65rem;
   }
 }
 
@@ -127,11 +179,6 @@
 @container note-pane (max-width: 680px) {
   .status {
     position: relative;
-    width: 0.6rem;
-    min-width: 0;
-    height: 0.6rem;
-    padding: 0;
-    background: currentcolor;
   }
 
   .statusText {
@@ -291,14 +338,16 @@
 .surface :global(.cm-editor .cm-scroller) {
   overflow: auto;
   font-family: inherit;
-  font-size: var(--fs-md);
-  line-height: 1.7;
+  font-size: var(--fs-lead);
+  line-height: 1.65;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
 }
 
 /* Room below the end lets the last lines scroll clear of the notices. */
 .surface :global(.cm-editor .cm-content) {
   min-width: 0;
-  padding-block: var(--spacing-xl) max(var(--spacing-2xl), 40cqb);
+  padding-block: 2.25rem max(var(--spacing-2xl), 40cqb);
   padding-inline: 0 max(var(--note-editor-gutter), 100% - var(--note-editor-measure));
   caret-color: var(--text-primary);
 }
@@ -355,6 +404,7 @@
   padding: var(--spacing-xs) 0;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
+  transition: border-color var(--transition-duration) ease;
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -368,7 +418,7 @@
 }
 
 .editor:has(.surface :global(.cm-content:focus)) .editorFooter {
-  border-top-color: var(--focus-ring);
+  border-top-color: color-mix(in srgb, var(--focus-ring) 55%, transparent);
 }
 
 .shortcutHint {
@@ -378,11 +428,10 @@
 }
 
 .shortcutHint kbd {
-  padding: 0.05rem 0.35rem;
+  padding: 0 0.35rem;
   border: 1px solid var(--border-color-dark);
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
   color: var(--text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: inherit;
   font-size: var(--fs-xs);
 }

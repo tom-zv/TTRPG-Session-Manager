@@ -1,13 +1,70 @@
+/* Newsreader (SIL Open Font License, ../fonts/OFL.txt). It loads with this page alone; see --font-serif. */
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin-ext-normal.woff2") format("woff2");
+  unicode-range: U+100-130, U+134-148, U+14A-151, U+154-17E, U+18F, U+192, U+1A0-1A1, U+1AF-1B0, U+1C4-1CC, U+1E6-1E7, U+1EA-1EB, U+1FA-21B, U+22A-22D, U+230-233, U+237, U+259, U+1E80-1E85, U+1E9E, U+1EF2-1EF9, U+2020, U+20A1, U+20A3-20A4, U+20A6-20A7, U+20A9, U+20AB, U+20AD, U+20B1-20B2, U+20B5, U+20B9-20BA, U+20BC-20BD;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin-ext-italic.woff2") format("woff2");
+  unicode-range: U+100-130, U+134-148, U+14A-151, U+154-17E, U+18F, U+192, U+1A0-1A1, U+1AF-1B0, U+1C4-1CC, U+1E6-1E7, U+1EA-1EB, U+1FA-21B, U+22A-22D, U+230-233, U+237, U+259, U+1E80-1E85, U+1E9E, U+1EF2-1EF9, U+2020, U+20A1, U+20A3-20A4, U+20A6-20A7, U+20A9, U+20AB, U+20AD, U+20B1-20B2, U+20B5, U+20B9-20BA, U+20BC-20BD;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin-normal.woff2") format("woff2");
+  unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin-italic.woff2") format("woff2");
+  unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215;
+}
+
+/*
+ * The page a note lies on is the lightest surface, and what surrounds it steps back. The selected
+ * tab, the header under it and the note are that one surface.
+ */
 .workspace {
+  --note-page: color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary));
+  --note-chrome: color-mix(in srgb, var(--bg-primary) 70%, var(--bg-deep));
+  --note-line: color-mix(in srgb, var(--border-color-dark) 75%, transparent);
+  --panel-header-height: 2.75rem;
+
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg-primary);
+  background: var(--note-page);
 }
 
 .besideChat {
   height: 100%;
+}
+
+/* Every icon in a control of this page is one size, whatever the size of the words beside it. */
+:where(.workspace :global(.btn)) > svg {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+}
+
+.workspace :where(:global(.btn-sm)) {
+  gap: 0.4rem;
 }
 
 .centeredState {
@@ -41,7 +98,7 @@
 
 .columns {
   display: grid;
-  grid-template-columns: clamp(15rem, 22vw, 20rem) minmax(0, 1fr);
+  grid-template-columns: clamp(16.5rem, 22vw, 20rem) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -56,8 +113,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border-color-dark);
-  background: color-mix(in srgb, var(--bg-secondary) 82%, var(--bg-deep));
+  border-right: 1px solid var(--note-line);
+  background: var(--note-chrome);
 }
 
 .finder[data-collapsed="true"] {
@@ -70,24 +127,16 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--spacing-xs) var(--spacing-sm);
-  min-height: var(--panel-header-height);
-  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.6rem var(--spacing-sm) var(--spacing-xs) var(--spacing-md);
 }
 
 .vaultTitleGroup {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--spacing-sm);
   flex-shrink: 0;
 }
 
-.vaultIcon {
-  flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
-  color: var(--accent-text);
-}
 
 .vaultTitle {
   margin: 0;
@@ -98,14 +147,9 @@
 }
 
 .vaultCount {
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-pill);
-  background: var(--bg-tertiary);
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
 }
 
 .vaultActions {
@@ -130,8 +174,38 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: var(--spacing-sm);
-  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm) 0;
+  gap: var(--spacing-sm);
+}
+
+/* What the panel shows: the vault's files, a search of their text, or their links. */
+.panelSwitch {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-tertiary) 55%, transparent);
+}
+
+.panelSwitch > .panelChoice {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 1.625rem;
+  padding-inline: 0.25rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+}
+
+.panelSwitch > .panelChoice:hover {
+  background: none;
+  color: var(--text-primary);
+}
+
+.panelSwitch > .panelChoice[aria-pressed="true"] {
+  background: var(--bg-hover);
+  box-shadow: 0 1px 2px var(--shadow);
+  color: var(--text-primary);
 }
 
 .searchWrap {
@@ -150,12 +224,16 @@
 }
 
 .searchInput {
-  height: var(--control-h-sm);
-  padding: 0 2rem 0 2rem;
-  border-color: var(--border-color-dark);
+  height: 2rem;
+  padding: 0 2rem;
+  border-color: transparent;
   border-radius: var(--radius-md);
-  background: var(--bg-primary);
+  background: var(--note-page);
   font-size: var(--fs-sm);
+}
+
+.searchInput:hover:not(:focus) {
+  border-color: var(--border-color-dark);
 }
 
 .searchInput::-webkit-search-cancel-button {
@@ -180,15 +258,14 @@
 
 .searchHint {
   position: absolute;
-  right: 0.45rem;
-  padding: 0.05rem 0.35rem;
+  right: 0.5rem;
+  padding: 0 0.35rem;
   border: 1px solid var(--border-color-dark);
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
   color: var(--text-tertiary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: inherit;
   font-size: var(--fs-xs);
-  line-height: 1.3;
+  line-height: 1.4;
   pointer-events: none;
 }
 
@@ -211,7 +288,18 @@
   min-width: 0;
 }
 
-.imagesSwitch[aria-pressed="true"] {
+/* As tall as the filter it narrows, and set in the same ground. */
+.filterRow > .imagesSwitch {
+  width: 2rem;
+  height: 2rem;
+  background: var(--note-page);
+}
+
+.filterRow > .imagesSwitch:hover {
+  background: var(--bg-hover);
+}
+
+.filterRow > .imagesSwitch[aria-pressed="true"] {
   background: var(--selected-bg);
   color: var(--accent-text);
 }
@@ -231,8 +319,9 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  padding-top: var(--spacing-xs);
-  padding-bottom: var(--spacing-md);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color-dark) transparent;
+  padding-bottom: var(--spacing-lg);
 }
 
 .entries {
@@ -241,8 +330,8 @@
 }
 
 .folder > .entries {
-  margin-left: 0.7rem;
-  padding-left: var(--spacing-xs);
+  margin-left: 0.9rem;
+  padding-left: 0.35rem;
   border-left: 1px solid var(--border-subtle);
   transition: border-color var(--transition-fast) ease;
 }
@@ -297,11 +386,10 @@
   width: 0.9rem;
   height: 0.9rem;
   color: var(--text-tertiary);
-  transition: color var(--transition-fast) ease;
 }
 
-.folder[open] > .folderSummary .folderIcon {
-  color: var(--accent-text);
+.folder[open] > .folderSummary {
+  color: var(--text-primary);
 }
 
 .noteButton {
@@ -334,16 +422,6 @@
   font-weight: var(--fw-medium);
 }
 
-.noteButton[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.3rem;
-  bottom: 0.3rem;
-  width: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-text);
-}
 
 .entryName {
   display: inline-flex;
@@ -357,10 +435,12 @@
   width: 0.85rem;
   height: 0.85rem;
   color: var(--text-tertiary);
+  opacity: 0.75;
 }
 
 .noteButton[aria-current="true"] .noteIcon {
   color: var(--accent-text);
+  opacity: 1;
 }
 
 .entryLabel {
@@ -397,11 +477,10 @@
 .newNoteForm {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-color-dark);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
+  gap: var(--spacing-sm);
+  padding: 0.75rem;
+  border-radius: var(--radius-lg);
+  background: var(--note-page);
 }
 
 .newNoteField {
@@ -415,8 +494,14 @@
 
 .newNoteField select,
 .newNoteField input {
-  height: var(--control-h-sm);
+  height: 2rem;
+  padding-block: 0;
   font-size: var(--fs-sm);
+}
+
+.newNoteForm :is(select, input) {
+  border-color: var(--border-color-dark);
+  background-color: var(--note-chrome);
 }
 
 .newNotePath,
@@ -500,6 +585,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color-dark) transparent;
   padding-bottom: var(--spacing-md);
 }
 
@@ -507,8 +594,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border-radius: var(--radius-sm);
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
   cursor: pointer;
@@ -571,8 +658,7 @@
 
 /* ===== Document Reader Pane ===== */
 .tabWorkspace {
-  --notes-tab-bar-height: calc(var(--control-h-sm) + 2 * var(--spacing-xs));
-  --note-reader-header-bg: color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-primary));
+  --notes-tab-bar-height: 2.375rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -613,19 +699,11 @@
 }
 
 .resizeHandle {
-  --handle-line: var(--border-color);
-  --notes-chrome-height: calc(var(--notes-tab-bar-height) + var(--panel-header-height));
+  --handle-line: var(--border-color-dark);
   width: 10px;
   background:
-    linear-gradient(var(--handle-line), var(--handle-line)) center / 2px 100% no-repeat,
-    linear-gradient(
-      to bottom,
-      var(--bg-secondary) 0 calc(var(--notes-tab-bar-height) - 1px),
-      var(--border-color-dark) calc(var(--notes-tab-bar-height) - 1px) var(--notes-tab-bar-height),
-      var(--note-reader-header-bg) var(--notes-tab-bar-height) calc(var(--notes-chrome-height) - 1px),
-      var(--border-color-dark) calc(var(--notes-chrome-height) - 1px) var(--notes-chrome-height),
-      var(--bg-primary) var(--notes-chrome-height)
-    );
+    linear-gradient(var(--handle-line), var(--handle-line)) center / 1px 100% no-repeat,
+    linear-gradient(to bottom, var(--note-chrome) var(--notes-tab-bar-height), var(--note-page) var(--notes-tab-bar-height));
   cursor: col-resize;
 }
 
@@ -634,6 +712,7 @@
 .resizeHandle[data-separator="active"],
 .resizeHandle[data-separator="focus"] {
   --handle-line: var(--accent-text);
+  background-size: 2px 100%, auto;
 }
 
 .paneSwitcher {
@@ -658,23 +737,15 @@
 }
 
 .tabBar {
-  --note-tab-bar-surface: var(--bg-secondary);
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
   min-width: 0;
   height: var(--notes-tab-bar-height);
   padding-inline: var(--spacing-xs);
-  background:
-    linear-gradient(var(--border-color-dark), var(--border-color-dark)) bottom / 100% 1px no-repeat,
-    var(--note-tab-bar-surface);
+  background: var(--note-chrome);
 }
 
-.tabBar[data-active-pane="true"] {
-  --note-tab-bar-surface:
-    linear-gradient(to right, transparent, rgba(var(--accent-primary-rgb), 0.06) 14% 86%, transparent),
-    var(--bg-secondary);
-}
 
 .paneActions {
   display: flex;
@@ -690,12 +761,12 @@
 .tabList {
   display: flex;
   align-self: stretch;
-  gap: var(--spacing-xs);
+  gap: 2px;
   min-width: 0;
   overflow-y: hidden;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-block-start: var(--spacing-xs);
+  padding-block-start: 0.375rem;
 }
 
 .tabItem {
@@ -703,33 +774,36 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  max-inline-size: min(15rem, 100%);
-  border: 1px solid transparent;
-  border-bottom: 0;
+  max-inline-size: min(16rem, 100%);
+  padding-inline-end: 2px;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease;
 }
 
 .tabItem:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--note-page) 60%, transparent);
+  color: var(--text-secondary);
 }
 
 .tabItem[data-selected="true"] {
-  border-color: var(--border-color);
-  background: var(--note-reader-header-bg);
+  background: var(--note-page);
   color: var(--text-primary);
 }
 
-.tabBar:not([data-active-pane="false"]) .tabItem[data-selected="true"] {
-  color: var(--accent-text);
+/* With several panes, the one that keys and the explorer act on. */
+.tabBar[data-active-pane="false"] .tabItem[data-selected="true"] {
+  color: var(--text-secondary);
 }
 
-.tabBar:not([data-active-pane="false"]) .tabItem[data-selected="true"]::before {
+.tabBar[data-active-pane="true"] .tabItem[data-selected="true"]::before {
   content: "";
   position: absolute;
-  inset: 0 var(--spacing-sm) auto;
-  height: 1px;
-  border-radius: var(--radius-pill);
+  inset: 0 var(--radius-md) auto;
+  height: 2px;
+  border-radius: 0 0 var(--radius-pill) var(--radius-pill);
   background: var(--accent-text);
   pointer-events: none;
 }
@@ -737,10 +811,10 @@
 .tabButton {
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: 0.4rem;
   min-width: 0;
   min-height: var(--control-h-sm);
-  padding-inline: var(--spacing-sm) var(--spacing-xs);
+  padding-inline: 0.75rem var(--spacing-xs);
   color: inherit;
   font-size: var(--fs-sm);
   user-select: none;
@@ -748,10 +822,25 @@
 
 .tabCloseButton {
   flex-shrink: 0;
+  width: 1.375rem;
+  min-width: 1.375rem;
+  min-height: 1.375rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
 }
 
-.tabBar[data-compact] .tabCloseButton,
-.tabBar[data-compact] .tabButton > svg {
+.tabCloseButton > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tabItem:not([data-selected="true"], :hover, :focus-within) .tabCloseButton {
+    opacity: 0;
+  }
+}
+
+.tabBar[data-compact] .tabCloseButton {
   display: none;
 }
 
@@ -821,7 +910,6 @@
   outline-offset: -2px;
 }
 
-.tabButton svg,
 .dirtyDot {
   flex-shrink: 0;
 }
@@ -853,7 +941,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg-primary);
+  background: var(--note-page);
+  timeline-scope: --note-scroll;
 }
 
 .readerHeader {
@@ -863,10 +952,24 @@
   justify-content: space-between;
   gap: var(--spacing-sm);
   height: var(--panel-header-height);
-  padding: var(--spacing-sm) var(--spacing-lg);
-  border-bottom: 1px solid var(--border-color-dark);
-  background: var(--note-reader-header-bg, var(--bg-secondary));
-  backdrop-filter: blur(8px);
+  padding: 0 var(--spacing-md) 0 0.6rem;
+  border-bottom: 1px solid var(--note-line);
+}
+
+/* At its top a note runs on from the header. The line comes once text goes under it. */
+@supports (timeline-scope: --note-scroll) {
+  .reader:has(> .readerStage .documentBody[data-editing="false"]) > .readerHeader {
+    border-bottom-color: transparent;
+    animation: headerLine linear both;
+    animation-timeline: --note-scroll;
+    animation-range: 0 2rem;
+  }
+}
+
+@keyframes headerLine {
+  to {
+    border-bottom-color: var(--note-line);
+  }
 }
 
 .readerHeader[data-blank] {
@@ -880,9 +983,14 @@
 .readerHeaderLead {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
+  gap: 0.4rem;
   flex: 1;
   min-width: 0;
+}
+
+/* While the note is edited its state stands beside its name, and the commands take the rest. */
+.readerHeader:has(> .editorCommands:not([hidden])) > .readerHeaderLead {
+  flex: 0 1 auto;
 }
 
 .readerHeaderLead > button {
@@ -893,7 +1001,39 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: 2px;
+}
+
+/* The corner keeps the main action: Edit here, Save and view once the note is edited. */
+.readerHeaderActions > .readerMainAction {
+  margin-inline-start: 0.6rem;
+  padding-inline: 0.7rem 0.8rem;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.readerMainAction > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.readerHeaderActions > .readerMainAction:hover:not(:disabled) {
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+
+/* How the note is shown, apart from what can be done to it. */
+.readerHeaderActions > .viewStart {
+  margin-inline-start: 0.8rem;
+}
+
+.readerHeaderActions > .viewStart::before {
+  position: absolute;
+  left: -0.5rem;
+  width: 1px;
+  height: 1rem;
+  background: var(--border-color-dark);
+  content: "";
 }
 
 .paneGroup .readerHeader {
@@ -902,7 +1042,7 @@
 
 .editorCommands {
   display: flex;
-  flex-shrink: 0;
+  flex: 1 0 auto;
   align-items: center;
   min-width: 0;
 }
@@ -925,6 +1065,10 @@
   justify-content: flex-start;
 }
 
+.readerAction {
+  position: relative;
+}
+
 .readerAction[aria-pressed="true"] {
   background: var(--selected-bg);
   color: var(--accent-text);
@@ -932,13 +1076,14 @@
 
 .documentName {
   display: flex;
-  gap: var(--spacing-xs);
+  gap: 0.35rem;
   min-width: 0;
   margin: 0;
   overflow: hidden;
   color: var(--text-tertiary);
   font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-regular);
+  line-height: 1.6;
   white-space: nowrap;
 }
 
@@ -953,16 +1098,34 @@
   flex-shrink: 100;
 }
 
-.cueBadge {
+.documentFilename {
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+}
+
+.readerHeaderLead > .cueBadge {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   flex-shrink: 0;
+  margin-inline-start: 0.35rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  font-weight: var(--fw-regular);
 }
 
 .cueBadge svg {
   width: 0.75rem;
   height: 0.75rem;
+}
+
+/* The name goes last. */
+@container note-pane (max-width: 640px) {
+  .readerHeaderLead > .cueBadge {
+    display: none;
+  }
 }
 
 /* ===== Failure & Saving Bars ===== */
@@ -1069,7 +1232,17 @@
 }
 
 .documentBody {
+  --note-measure: 52rem;
   --note-document-gutter: clamp(var(--spacing-md), 4vw, var(--spacing-2xl));
+
+  /*
+   * The sheet stands in the middle while the cue shelf (16rem and its margins) fits beside it, and moves
+   * left where it would not. The editor starts at the same place, so neither the shelf nor Edit moves the text.
+   */
+  --note-document-start: max(
+    var(--note-document-gutter),
+    min((100% - var(--note-measure)) / 2, 100% - var(--note-measure) - 18rem)
+  );
 
   container-type: size;
   container-name: note-reader;
@@ -1077,7 +1250,16 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--spacing-xl) var(--note-document-gutter);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+  scroll-timeline: --note-scroll block;
+  padding-block: 2.25rem var(--spacing-xl);
+  padding-inline: var(--note-document-start) var(--note-document-gutter);
+}
+
+.documentBody:has(> .documentSheet[data-columns="2"]),
+.documentBody:has(> .emptyWelcome) {
+  --note-document-start: var(--note-document-gutter);
 }
 
 .paneGroup .documentBody {
@@ -1093,9 +1275,21 @@
 
 .documentSheet {
   position: relative;
-  max-width: 52rem;
+  max-width: var(--note-measure);
   margin: 0;
-  padding-bottom: var(--spacing-2xl);
+  padding-bottom: 20cqh;
+  animation: noteIn 0.18s ease-out;
+}
+
+/* Opacity alone: the page measures the note to place it while this runs. */
+@keyframes noteIn {
+  from {
+    opacity: 0;
+  }
+}
+
+.documentSheet[data-columns="2"] {
+  margin-inline: auto;
 }
 
 @container note-reader (min-width: 46rem) {
@@ -1109,189 +1303,156 @@
   width: 14rem;
   flex-shrink: 0;
   overflow-y: auto;
-  padding: var(--spacing-lg) var(--spacing-md);
-  border-left: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-secondary) 35%, var(--bg-primary));
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color-dark) transparent;
+  padding: 2.4rem var(--spacing-md) var(--spacing-lg) var(--spacing-xs);
 }
 
 .paneGroup .outlineRail {
   width: min(14rem, 28%);
-  padding-inline: var(--spacing-sm);
 }
 
 .outlineTitle {
-  margin: 0 0 var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm) 0.85rem;
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: var(--fw-medium);
 }
 
-.outlineList {
-  display: grid;
-  gap: 2px;
-  border-left: 1px solid var(--border-subtle);
-}
-
-.outlineList .outlineList {
-  margin-inline-start: var(--spacing-sm);
+.outlineRail > .outlineList {
+  box-shadow: inset 1px 0 var(--border-color-dark);
 }
 
 .outlineItem {
+  position: relative;
   display: block;
   width: 100%;
-  padding: 0.25rem var(--spacing-sm);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 0.22rem 0.25rem 0.22rem calc(0.85rem + var(--outline-depth, 0) * 0.75rem);
+  border-radius: 0;
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-regular);
-  line-height: 1.4;
+  line-height: 1.45;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 .outlineItem:hover {
-  background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.outlineItem::before {
+  position: absolute;
+  inset: 0.2rem auto 0.2rem 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-text);
+  content: "";
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition:
+    opacity var(--transition-duration) ease,
+    transform var(--transition-duration) ease;
+}
+
+.outlineItem[aria-current] {
+  color: var(--text-primary);
+}
+
+.outlineItem[aria-current]::before {
+  opacity: 1;
+  transform: none;
 }
 
 /* ===== Welcome Empty State ===== */
 .emptyWelcome {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xl);
-  max-width: 42rem;
-  margin: clamp(1rem, 6vh, 4rem) auto 0;
-}
-
-.welcomeHero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: var(--spacing-xl) var(--spacing-lg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  background:
-    radial-gradient(circle at 50% 0%, rgba(var(--accent-primary-rgb), 0.14), transparent 65%),
-    var(--bg-secondary);
-}
-
-.welcomeEmblem {
   display: grid;
-  place-items: center;
-  width: 3.25rem;
-  height: 3.25rem;
-  margin-bottom: var(--spacing-md);
-  border: 1px solid rgba(var(--accent-text-rgb), 0.3);
-  border-radius: var(--radius-lg);
-  background: rgba(var(--accent-primary-rgb), 0.14);
-  color: var(--accent-text);
-  box-shadow: 0 8px 24px rgba(var(--accent-primary-rgb), 0.18);
-}
-
-.welcomeEmblem svg {
-  width: 1.5rem;
-  height: 1.5rem;
+  gap: 2.25rem;
+  max-width: 34rem;
+  margin: clamp(1rem, 12vh, 8rem) auto 0;
+  animation: noteIn 0.25s ease-out;
 }
 
 .welcomeTitle {
-  margin: 0 0 var(--spacing-xs);
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-semibold);
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 2.25em;
+  font-weight: var(--fw-medium);
+  letter-spacing: -0.015em;
   color: var(--text-primary);
 }
 
-.welcomeSubtitle {
-  max-width: 32rem;
-  margin: 0;
+.welcomeKeys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-lg);
+  margin-top: 0.75rem;
   color: var(--text-secondary);
   font-size: var(--fs-md);
 }
 
-.welcomeSubtitle kbd {
-  padding: 0.1rem 0.4rem;
+.welcomeKeys > li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.welcomeKeys kbd {
+  min-width: 1.4rem;
+  padding: 0 0.4rem;
   border: 1px solid var(--border-color);
+  border-bottom-width: 2px;
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
   color: var(--text-primary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: inherit;
   font-size: var(--fs-xs);
-}
-
-.quickSection {
-  display: grid;
-  gap: var(--spacing-sm);
+  line-height: 1.5;
+  text-align: center;
 }
 
 .quickHeading {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  margin: 0;
+  margin: 0 0 var(--spacing-xs);
   color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
 }
 
-.quickHeading svg {
-  width: 0.85rem;
-  height: 0.85rem;
+.quickList {
+  border-top: 1px solid var(--note-line);
 }
 
-.quickGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
-  gap: var(--spacing-sm);
-}
-
-.quickCard {
+.quickRow {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: flex-start;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid var(--border-color-dark);
-  border-radius: var(--radius-lg);
-  background: var(--bg-secondary);
+  gap: var(--spacing-md);
+  width: 100%;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--note-line);
+  border-radius: 0;
   text-align: left;
   transition:
     background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    transform var(--transition-fast) ease;
+    padding var(--transition-fast) ease;
 }
 
-.quickCard:hover {
-  border-color: rgba(var(--accent-text-rgb), 0.45);
-  background: var(--bg-tertiary);
-  transform: translateY(-1px);
+.quickRow:hover {
+  padding-inline-start: 0.75rem;
+  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
 }
 
-.quickCardIcon {
-  flex-shrink: 0;
-  width: 0.95rem;
-  height: 0.95rem;
-  margin-top: 0.2rem;
-  color: var(--accent-text);
-}
-
-.quickCardText {
-  display: grid;
-  gap: 2px;
+.quickRowTitle {
+  flex: 1;
   min-width: 0;
-}
-
-.quickCardTitle {
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   font-weight: var(--fw-medium);
   overflow-wrap: anywhere;
 }
 
-.quickCardFolder {
+.quickRowFolder {
+  max-width: 45%;
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
@@ -1301,8 +1462,7 @@
 .noteSkeleton {
   display: grid;
   gap: var(--spacing-md);
-  max-width: 52rem;
-  margin: 0 auto;
+  max-width: var(--note-measure);
 }
 
 .skeletonTitle {
@@ -1360,12 +1520,8 @@
 /* ===== Responsive ===== */
 @container note-pane (max-width: 420px) {
   .documentFolder,
-  .cueBadge {
+  .readerHeaderLead > .cueBadge {
     display: none;
-  }
-
-  .welcomeHero {
-    padding: var(--spacing-sm);
   }
 
   .welcomeTitle,

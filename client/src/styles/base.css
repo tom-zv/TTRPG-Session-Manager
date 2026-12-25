@@ -4,6 +4,8 @@
 
   /* ===== Typography ===== */
   --font-base: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  /* Titles of a note and what is read aloud from it. Newsreader comes with the Notes page. */
+  --font-serif: 'Newsreader', ui-serif, Georgia, 'Times New Roman', serif;
   --font-size-base: 16px;
   --line-height-base: 1.6;
 

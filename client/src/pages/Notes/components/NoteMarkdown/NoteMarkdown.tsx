@@ -16,7 +16,7 @@ import {
 } from "react";
 import type { Element, Root } from "hast";
 import ReactMarkdown, { type Components, type ExtraProps, type Options, type UrlTransform } from "react-markdown";
-import { FiFilePlus } from "react-icons/fi";
+import { FiFilePlus, FiZap } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -103,12 +103,13 @@ const AddActionButton: FC<{ offset: number; headingLabel: string }> = ({ offset,
       variant="ghost"
       size="sm"
       className={styles.sectionAddButton}
+      icon={<FiZap aria-hidden="true" />}
       aria-label={`Add action under ${headingLabel}`}
       disabled={editsDisabled}
       aria-haspopup="dialog"
       onClick={event => onAddAction?.(offset, headingLabel, event.currentTarget)}
     >
-      + Add action
+      Add action
     </Button>
   );
 };

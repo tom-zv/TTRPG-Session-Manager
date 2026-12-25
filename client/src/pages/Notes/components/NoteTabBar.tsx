@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { FiArrowLeft, FiArrowRight, FiChevronDown, FiColumns, FiFileText, FiPlus, FiX } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiChevronDown, FiColumns, FiPlus, FiX } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -232,7 +232,6 @@ export function NoteTabBar({
                 onClick={() => onSelectTab(tab.id)}
                 onKeyDown={event => onTabKeyDown(event, index)}
               >
-                <FiFileText aria-hidden="true" />
                 <span className={styles.tabName}>{name}</span>
                 {dirty && <span className={styles.dirtyDot} aria-hidden="true" />}
               </button>

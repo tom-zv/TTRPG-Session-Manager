@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FiAlignCenter, FiAlignLeft, FiAlignRight, FiGrid, FiMinus } from "react-icons/fi";
+import { FiAlignCenter, FiAlignLeft, FiAlignRight, FiGrid, FiSlash } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import type { TableActionState, TableAlignment } from "shared/domain/notes/markdownTable.js";
@@ -15,7 +15,7 @@ interface TableToolbarProps {
 
 function RowAboveIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2" y="9" width="12" height="5" rx="1" />
       <path d="M8 2v4M6 4h4" />
     </svg>
@@ -24,7 +24,7 @@ function RowAboveIcon() {
 
 function RowBelowIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2" y="2" width="12" height="5" rx="1" />
       <path d="M8 10v4M6 12h4" />
     </svg>
@@ -33,7 +33,7 @@ function RowBelowIcon() {
 
 function DeleteRowIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2" y="3" width="12" height="4.5" rx="1" />
       <path d="M6 10.5l4 4M10 10.5l-4 4" />
     </svg>
@@ -42,7 +42,7 @@ function DeleteRowIcon() {
 
 function ColLeftIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="9" y="2" width="5" height="12" rx="1" />
       <path d="M4 6v4M2 8h4" />
     </svg>
@@ -51,7 +51,7 @@ function ColLeftIcon() {
 
 function ColRightIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2" y="2" width="5" height="12" rx="1" />
       <path d="M12 6v4M10 8h4" />
     </svg>
@@ -60,7 +60,7 @@ function ColRightIcon() {
 
 function DeleteColIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2.5" y="2" width="4.5" height="12" rx="1" />
       <path d="M10.5 6l4 4M14.5 6l-4 4" />
     </svg>
@@ -101,7 +101,7 @@ const ALIGNMENTS: ReadonlyArray<{ value: TableAlignment; label: string; icon: Re
   { value: "left", label: "Align left", icon: <FiAlignLeft aria-hidden="true" /> },
   { value: "center", label: "Align center", icon: <FiAlignCenter aria-hidden="true" /> },
   { value: "right", label: "Align right", icon: <FiAlignRight aria-hidden="true" /> },
-  { value: "none", label: "No alignment", icon: <FiMinus aria-hidden="true" /> },
+  { value: "none", label: "No alignment", icon: <FiSlash aria-hidden="true" /> },
 ];
 
 /** Compact toolbar for editing the Markdown table at the caret; stands inline with the editor commands. */

@@ -9,13 +9,21 @@
   font-weight: var(--fw-bold);
 }
 
+.h1,
+.h2 {
+  font-family: var(--font-serif);
+  font-weight: var(--fw-medium);
+}
+
 .h1 {
-  font-size: 1.6em;
-  line-height: var(--lh-tight);
+  font-size: 1.95em;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 
 .h2 {
-  font-size: 1.35em;
+  font-size: 1.5em;
+  letter-spacing: -0.01em;
   line-height: var(--lh-tight);
 }
 
@@ -264,8 +272,11 @@ button.folded {
 }
 
 .noteLink {
-  background: rgba(var(--accent-primary-rgb), 0.1);
   color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(var(--accent-text-rgb), 0.3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
 }
 
 .noteLink:hover {
@@ -273,8 +284,10 @@ button.folded {
 }
 
 .missingLink {
-  border: 1px dashed currentcolor;
   color: var(--text-secondary);
+  text-decoration: underline dashed;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 0.22em;
 }
 
 .webLink {

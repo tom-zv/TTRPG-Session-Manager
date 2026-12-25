@@ -2,7 +2,6 @@ import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, use
 import {
   FiArchive,
   FiBookmark,
-  FiBookOpen,
   FiChevronRight,
   FiChevronsUp,
   FiFilePlus,
@@ -10,14 +9,12 @@ import {
   FiFolder,
   FiFolderPlus,
   FiImage,
-  FiLink,
   FiMoreHorizontal,
   FiRefreshCw,
   FiSearch,
   FiTrash2,
   FiX,
 } from "react-icons/fi";
-import { LuTextSearch } from "react-icons/lu";
 import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
 import type { FilledFields } from "shared/domain/notes/sessionFields.js";
@@ -607,7 +604,6 @@ export function NoteTree({
     >
       <div className={styles.vaultHeader}>
         <div className={styles.vaultTitleGroup}>
-          <FiBookOpen className={styles.vaultIcon} aria-hidden="true" />
           <h1 className={styles.vaultTitle}>Notes</h1>
           <span className={styles.vaultCount} title={`${notes.length} notes in vault`}>
             {notes.length}
@@ -639,33 +635,6 @@ export function NoteTree({
               aria-expanded={panel.kind === "create" && panel.what === "folder"}
               title="New folder"
               onClick={() => toggleForm("folder")}
-            />
-          )}
-          {onOpenSearchHit && (
-            <Button
-              ref={findButtonRef}
-              variant="ghost"
-              size="sm"
-              iconOnly
-              icon={<LuTextSearch aria-hidden="true" />}
-              aria-label="Find in notes"
-              aria-pressed={panel.kind === "find"}
-              aria-keyshortcuts="Shift+F"
-              title="Find in notes (Shift+F)"
-              onClick={() => togglePanel("find")}
-            />
-          )}
-          {vaultId && onOpenSearchHit && (
-            <Button
-              ref={referencesButtonRef}
-              variant="ghost"
-              size="sm"
-              iconOnly
-              icon={<FiLink aria-hidden="true" />}
-              aria-label="References"
-              aria-pressed={panel.kind === "references"}
-              title="References: links to this note and broken links"
-              onClick={() => togglePanel("references")}
             />
           )}
           {panel.kind === "files" && !search && root.folders.size > 0 && (
@@ -721,6 +690,46 @@ export function NoteTree({
       </button>
 
       <div id={filterId + "-panel"} className={styles.finderPanel}>
+        {onOpenSearchHit && (
+          <div className={styles.panelSwitch} role="group" aria-label="What the explorer shows">
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles.panelChoice}
+              aria-pressed={panel.kind === "files" || panel.kind === "create"}
+              title="Files of the vault"
+              onClick={() => setPanel(FILES)}
+            >
+              Files
+            </Button>
+            <Button
+              ref={findButtonRef}
+              variant="ghost"
+              size="sm"
+              className={styles.panelChoice}
+              aria-label="Find in notes"
+              aria-pressed={panel.kind === "find"}
+              aria-keyshortcuts="Shift+F"
+              title="Find in notes (Shift+F)"
+              onClick={() => togglePanel("find")}
+            >
+              Find
+            </Button>
+            {vaultId && (
+              <Button
+                ref={referencesButtonRef}
+                variant="ghost"
+                size="sm"
+                className={styles.panelChoice}
+                aria-pressed={panel.kind === "references"}
+                title="References: links to this note and broken links"
+                onClick={() => togglePanel("references")}
+              >
+                References
+              </Button>
+            )}
+          </div>
+        )}
         {panel.kind === "create" && onCreateNote && (
           <NewEntryForm
             // Opened again for another folder, the form starts over.

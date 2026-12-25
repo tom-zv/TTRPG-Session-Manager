@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { FiCornerUpLeft, FiEdit3, FiFileText, FiLink2, FiX, FiZap } from "react-icons/fi";
+import { FiCornerUpLeft, FiEdit2, FiLink, FiLink2, FiX, FiZap } from "react-icons/fi";
 import type { FoundAction } from "shared/domain/notes/actionScanner.js";
 import { Button } from "src/components/Button/Button.js";
 import type { PlacedNotice } from "../hooks/useCuePlacement.js";
@@ -117,11 +117,11 @@ export function SelectionCue({ renderedRef, disabled, shelf, onMake, onUse, onMa
         </Button>
       )}
       {linkable ? (
-        <Button variant="ghost" size="sm" icon={<FiFileText aria-hidden="true" />} onClick={() => onMakeLink(target)}>
+        <Button variant="ghost" size="sm" icon={<FiLink aria-hidden="true" />} onClick={() => onMakeLink(target)}>
           Make link
         </Button>
       ) : (
-        <Button variant="ghost" size="sm" icon={<FiEdit3 aria-hidden="true" />} onClick={onEditPassage}>
+        <Button variant="ghost" size="sm" icon={<FiEdit2 aria-hidden="true" />} onClick={onEditPassage}>
           Edit at passage
         </Button>
       )}
