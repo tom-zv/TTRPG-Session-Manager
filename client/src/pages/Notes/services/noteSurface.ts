@@ -4,6 +4,7 @@
  */
 import type { EditorState, StateEffect } from "@codemirror/state";
 import type { CompendiumReferenceKind, NoteEffect } from "shared/domain/notes/types.js";
+import type { AddedLine } from "shared/domain/notes/sessionLog.js";
 import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { textareaValue, type LineEnding } from "../hooks/useNoteDraft.js";
 
@@ -88,6 +89,8 @@ export interface NoteSurface {
   replace: (from: number, to: number, text: string, caret?: number) => void;
   /** Takes a change that was worked out on `source`, byte for byte, as one undo step. */
   editSource: (next: string, caret?: number) => void;
+  /** Puts a line into the text as one undo step, wherever the caret is, and leaves caret, selection, focus and scroll alone. */
+  addLine: (line: AddedLine) => void;
   /** Shows a text from outside. What was undone or could be undone before does not apply to it. */
   adopt: (source: string) => void;
   configure: (settings: SurfaceSettings) => void;

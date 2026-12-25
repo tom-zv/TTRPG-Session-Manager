@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Response } from "supertest";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, CombatEventRecord, EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { aggregateCombatEvents } from "shared/domain/encounters/dnd5e/combatEvents.js";
@@ -13,7 +14,8 @@ import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
-import { encounterEntity } from "../../fixtures/encounters.js";
+import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
+import { damage, encounterEntity, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -510,6 +512,35 @@ describe("campaign statistics", () => {
 
     const gmCampaign = (await campaignStatsOf(agent, gm, campaignId).expect(200)).body as CampaignCombatStats;
     expect(gmCampaign.enemySummary.topThreats.map((row) => row.name)).toEqual(["Lurker", "Wolf", "Goblin"]);
+  });
+
+  test("the GM's read tells who was out of the players' sight at the End, and a player's read has no such field", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const id = await createEncounter(gm, campaignId, "Ambush");
+    const { templateId } = await createEntity(agent, gm, "Bandit", "creature");
+    const bandit = (instanceId: number, displayName: string, hidden = false) => encounterEntity(instanceId, { templateId, displayName, hidden });
+    await setPhase(id, "running", 1, [
+      bandit(0, "Seen"), bandit(1, "Stays hidden", true), bandit(2, "Revealed", true), bandit(3, "Left hidden", true), bandit(4, "Left in sight"),
+    ]);
+    const apply = async (event: DnD5eEncounterEvent) => {
+      const engine = await loadEncounterEngine(id);
+      await engine.dispatch(encounterRequest([event], { encounterId: id, baseVersion: engine.snapshot().version }), gm.user);
+    };
+    await apply(damage(1, 2));
+    await apply(damage(3, 2));
+    await apply({ type: "setHidden", values: { targetId: 2, hidden: false } });
+    await apply(removeEntity(3));
+    await apply(removeEntity(4));
+    expect((await statsOf(agent, gm, id).expect(200)).body).not.toHaveProperty("hiddenAtEnd");
+    await apply({ type: "endCombat", values: {} });
+
+    const gmSeen = (await statsOf(agent, gm, id).expect(200)).body as EncounterCombatStats;
+    expect([...gmSeen.hiddenAtEnd!].sort()).toEqual([1, 3]);
+    const seen = (await statsOf(agent, player, id).expect(200)).body as EncounterCombatStats;
+    expect(Object.keys(seen)).toEqual([
+      "encounterId", "runId", "campaignId", "encounterName", "phase", "totalRounds", "sideTotals", "combatants", "attribution", "events",
+    ]);
+    expect(JSON.stringify(seen)).not.toMatch(/hidden/i);
   });
 
   test("a character counts every finished fight they stood in, also one where nothing of theirs was recorded", async () => {

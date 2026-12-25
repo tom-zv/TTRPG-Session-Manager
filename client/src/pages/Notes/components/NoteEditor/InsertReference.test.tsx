@@ -88,7 +88,7 @@ test("From the Insert menu a spell's own name goes in at the caret; a name no no
   const { user, text } = await edit("Cast .", 5);
   await user.click(screen.getByRole("button", { name: "Insert" }));
   const names = within(screen.getByRole("group", { name: "Insert commands" })).getAllByRole("button").map(button => button.getAttribute("aria-label"));
-  expect(names).toEqual(["Insert round", "Insert picture or PDF", "From the Compendium…", "Insert table", "Insert template"]);
+  expect(names).toEqual(["Insert round", "Insert picture or PDF", "From the Compendium…", "Insert table", "Insert template", "Recap of a fight…"]);
   await user.click(screen.getByRole("button", { name: "From the Compendium…" }));
   await search();
   await user.keyboard("vane");

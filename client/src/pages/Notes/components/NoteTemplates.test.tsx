@@ -9,7 +9,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { composeNoteText, editorOf, noteText, selectNoteText } from "src/test/noteText.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { RouterProbe } from "src/test/routerProbe.js";
 import { Notes } from "./Notes.js";
 
@@ -382,5 +382,86 @@ describe("Insert template dialog in NoteEditor", () => {
 
     composeNoteText(textbox, "a");
     await waitFor(() => expect(templateButton).toHaveAttribute("aria-disabled", "true"));
+  });
+});
+
+describe("Session fields of a template", () => {
+  const template = "Templates/Session.md";
+  const content = "{{party}} in {{campaign}}, after {{last session}}\n";
+  const party = [{ entityId: 4, name: "Mira", controllers: [] }, { entityId: 2, name: "Tor", controllers: [] }];
+
+  function openVault(answerParty: () => Response) {
+    const files = new Map([[template, content], ["Session 11.md", "Eleven"]]);
+    const created: string[] = [];
+    server.use(
+      http.get("/api/notes/tree", () => json<NoteTreeDTO>({
+        configured: true, vaultId: "vault-1", notes: [...files.keys()].map(path => ({ path })), assets: [], truncated: false,
+      })),
+      http.get("/api/notes/operations", () => json({ operation: null })),
+      http.get("/api/notes/note", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return files.has(path) ? json(noteDto(path, files.get(path)!)) : apiError(404, "Note not found");
+      }),
+      http.post("/api/notes/note", async ({ request }) => {
+        const { path } = await request.json() as { path: string };
+        created.push(path);
+        files.set(path, "");
+        return json(noteDto(path, ""), 201);
+      }),
+      http.get("/api/campaigns/:id/party", answerParty),
+    );
+    installLayoutApis();
+    installMatchMedia(1280);
+    renderWithProviders(<><Notes /><RouterProbe /></>, {
+      route: "/notes", user: testUser({ isGm: true }), campaigns: [testCampaign({ name: "Ashes" })],
+    });
+    return created;
+  }
+
+  test("A new note is filled with the party, the campaign and a link to the session before", async () => {
+    const user = userEvent.setup();
+    openVault(() => json({ party }));
+    await user.click(await screen.findByRole("button", { name: "New note…" }));
+    const form = screen.getByRole("form", { name: "New note" });
+    await user.type(within(form).getByLabelText("Name"), "Session 12");
+    await user.selectOptions(within(form).getByLabelText("Template"), template);
+    // Pressed before the party is read.
+    await user.click(within(form).getByRole("button", { name: "Create" }));
+    const textbox = await screen.findByRole("textbox", { name: "Note text" });
+    expect(noteText(textbox)).toBe("Mira, Tor in Ashes, after [[Session 11]]\n");
+  });
+
+  test("A party that cannot be read is named before the note is created, and trying again fills it", async () => {
+    const user = userEvent.setup();
+    let isDown = true;
+    const created = openVault(() => (isDown ? apiError(503, "Down") : json({ party })));
+    await user.click(await screen.findByRole("button", { name: "New note…" }));
+    const form = screen.getByRole("form", { name: "New note" });
+    await user.type(within(form).getByLabelText("Name"), "Session 12");
+    await user.selectOptions(within(form).getByLabelText("Template"), template);
+    expect(await within(form).findByText(/could not be loaded/)).toHaveTextContent("{{party}}");
+    expect(created).toEqual([]);
+    isDown = false;
+    await user.click(within(form).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(form).queryByText(/could not be loaded/)).toBeNull());
+    await waitFor(() => expect(within(form).getByRole("button", { name: "Create" })).toBeEnabled());
+    await user.click(within(form).getByRole("button", { name: "Create" }));
+    expect(noteText(await screen.findByRole("textbox", { name: "Note text" }))).toContain("Mira, Tor in Ashes");
+  });
+
+  test("The dialog inserts a template with the field whose request failed left as written", async () => {
+    const user = userEvent.setup();
+    openVault(() => apiError(503, "Down"));
+    await user.click(await screen.findByRole("button", { name: "Session 11" }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const textbox = await screen.findByRole("textbox", { name: "Note text" });
+    selectNoteText(textbox, 0, noteText(textbox).length);
+    await user.click(screen.getByRole("button", { name: "Insert" }));
+    await user.click(screen.getByRole("button", { name: "Insert template" }));
+    const dialog = await screen.findByRole("dialog", { name: "Insert template" });
+    expect(await within(dialog).findByText(/could not be loaded/)).toHaveTextContent("{{party}}");
+    expect(within(dialog).getByText(/no earlier note/)).toHaveTextContent("{{last session}}");
+    await user.click(within(dialog).getByRole("button", { name: "Insert" }));
+    expect(noteText(textbox)).toBe("{{party}} in Ashes, after {{last session}}\n");
   });
 });

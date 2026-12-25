@@ -8,6 +8,7 @@ import {
   Annotation, EditorState, MapMode, StateEffect, StateField,
   type ChangeDesc, type ChangeSet, type ChangeSpec, type Extension, type TransactionSpec,
 } from "@codemirror/state";
+import type { AddedLine } from "shared/domain/notes/sessionLog.js";
 import { bomLength, sourceLocator, textareaValue, type LineEnding } from "../../../hooks/useNoteDraft.js";
 
 interface NoteSource {
@@ -165,6 +166,14 @@ export function editSource(state: EditorState, next: string): TransactionSpec {
     annotations: isolateHistory.of("full"),
   };
 }
+
+/** `added` put into the source at `at`, giving `source`: one undo step that leaves the caret and the selection with their text. */
+export const insertInSource = (state: EditorState, { source, at, added }: AddedLine): TransactionSpec => ({
+  changes: { from: textareaValue(sourceOf(state).slice(0, at)).length, insert: state.toText(shownBreaks(added)) },
+  effects: exactSource.of(source),
+  annotations: isolateHistory.of("full"),
+  userEvent: "input.tool",
+});
 
 /** The changes that turn `before` into `after`, leaving the lines at the `keep` offsets alone if both have them. */
 function changesKeeping(before: string, after: string, keep: readonly number[], base = 0): ChangeSpec[] {

@@ -1,0 +1,39 @@
+.gaps {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-md);
+  background: rgba(var(--warning-rgb), 0.12);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+}
+
+.gaps > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.gaps p,
+.gaps ul {
+  margin: 0;
+}
+
+.gaps ul {
+  padding-left: var(--spacing-md);
+}
+
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.waiting {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}

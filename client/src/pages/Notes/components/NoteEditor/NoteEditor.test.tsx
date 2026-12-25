@@ -1548,7 +1548,7 @@ test("Insert menu works by keyboard, inserts a paired round around a selection a
   await user.keyboard("{ArrowDown}");
   expect(button("Insert table")).toHaveFocus();
   await user.keyboard("{End}");
-  expect(button("Insert template")).toHaveFocus();
+  expect(button("Recap of a fight…")).toHaveFocus();
   await user.keyboard("{Home}");
   expect(button("Insert round")).toHaveFocus();
   await user.keyboard("{Escape}");

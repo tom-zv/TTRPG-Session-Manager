@@ -11,6 +11,21 @@ type Profiles = ReadonlyMap<number, IdentityProfile>;
 
 const PLAYER = { userId: undefined, isGm: false };
 
+/** Who was out of the players' sight: hidden or waiting now, or when they last left. */
+export function membersOutOfSight(state: DnD5eEncounterState, history: readonly ActionRecord[]): Set<number> {
+  const outOfSight = new Set<number>();
+  const present = new Set(state.entityStates.map(member => member.instanceId));
+  for (const action of history) {
+    for (const change of action.changes) {
+      if (change.scope !== "entity" || change.after || present.has(change.instanceId)) continue;
+      if (isVisibleTo(PLAYER, change.before)) outOfSight.delete(change.instanceId);
+      else outOfSight.add(change.instanceId);
+    }
+  }
+  for (const member of state.entityStates) if (!isVisibleTo(PLAYER, member)) outOfSight.add(member.instanceId);
+  return outOfSight;
+}
+
 /**
  * Everyone the run knows, as they stand now or stood when they left, with the last identity players were
  * given for them. That is the board's own while the fight runs, and the one recorded by End afterwards, so
@@ -22,14 +37,7 @@ export function runMembers(state: DnD5eEncounterState, history: readonly ActionR
   roleInEvents: (instanceId: number) => IdentityProfile["role"] | undefined) {
   const members = new Map<number, DnD5eEntityState>();
   const recorded = new Map<number, ActionParticipant>();
-  const outOfSight = new Set<number>();
-  const present = new Set(state.entityStates.map(member => member.instanceId));
   for (const action of history) {
-    for (const change of action.changes) {
-      if (change.scope !== "entity" || change.after || present.has(change.instanceId)) continue;
-      if (isVisibleTo(PLAYER, change.before)) outOfSight.delete(change.instanceId);
-      else outOfSight.add(change.instanceId);
-    }
     // A reversal repeats the participants of its older targets.
     if (action.reversal) continue;
     for (const participant of action.participants) recorded.set(participant.instanceId, participant);
@@ -39,10 +47,7 @@ export function runMembers(state: DnD5eEncounterState, history: readonly ActionR
       else if (!change.before) members.set(change.instanceId, change.after);
     }
   }
-  for (const member of state.entityStates) {
-    members.set(member.instanceId, member);
-    if (!isVisibleTo(PLAYER, member)) outOfSight.add(member.instanceId);
-  }
+  for (const member of state.entityStates) members.set(member.instanceId, member);
   const roleThen = (id: number) => recorded.get(id)?.role ?? roleInEvents(id);
   const board = playerIdentities(state, profiles, roleThen);
   return {
@@ -50,7 +55,7 @@ export function runMembers(state: DnD5eEncounterState, history: readonly ActionR
     /** The role on record in this fight, or undefined when nothing tells. */
     roleThen,
     /** Hidden or waiting now, or when they last left. Nothing about them reaches a player. */
-    outOfSight,
+    outOfSight: membersOutOfSight(state, history),
     /** Undefined when nothing left tells, as for someone who left before actions were kept. */
     identity(instanceId: number): PublicIdentity | undefined {
       const member = members.get(instanceId);

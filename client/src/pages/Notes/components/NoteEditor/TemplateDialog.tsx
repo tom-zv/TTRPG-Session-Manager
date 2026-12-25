@@ -10,6 +10,8 @@ import {
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useNote } from "../../api/query/useNoteQueries.js";
+import { useSessionFields } from "../../hooks/useSessionFields.js";
+import { FieldGaps } from "../FieldGaps.js";
 import { EmbedScopeContext } from "../NoteMarkdown/NoteEmbed.js";
 import { NoteMarkdown } from "../NoteMarkdown/NoteMarkdown.js";
 import { NoteLinkContext } from "../NoteMarkdown/NotePreview.js";
@@ -59,11 +61,15 @@ export function TemplateDialog({
   const selectedPath = selected?.path ?? null;
   const templateNote = useNote(selectedPath, { enabled: isOpen && selectedPath !== null });
 
+  const fields = useSessionFields(templateNote.data?.content ?? null, notePath);
+  const { values } = fields;
+
   const prepared = useMemo(() => {
     if (!templateNote.data || !selectedPath) return null;
     const filled = fillTemplate(templateNote.data.content, {
       title: noteTitleFromPath(notePath),
       now: openedAt,
+      fields: values,
     });
     const result = isEmptyNote
       ? { content: filled.startsWith("\uFEFF") ? filled.slice(1) : filled, stripped: false }
@@ -79,9 +85,9 @@ export function TemplateDialog({
       frontmatterStripped: result.stripped,
       brokenLinks,
     };
-  }, [assetPaths, isEmptyNote, notePath, notePaths, openedAt, selectedPath, templateNote.data]);
+  }, [assetPaths, isEmptyNote, notePath, notePaths, openedAt, selectedPath, templateNote.data, values]);
 
-  const canInsert = prepared !== null && !templateNote.isError && !templateNote.isPending;
+  const canInsert = prepared !== null && !templateNote.isError && !templateNote.isPending && !fields.isLoading;
 
   return (
     <Dialog
@@ -152,6 +158,8 @@ export function TemplateDialog({
                   <span>The template&apos;s properties block will be left out because this note is not empty.</span>
                 </p>
               )}
+
+              <FieldGaps fields={fields} />
 
               {prepared && prepared.brokenLinks.length > 0 && (
                 <p className={styles.warning} role="status">

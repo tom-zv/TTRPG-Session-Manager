@@ -34,6 +34,7 @@ import { describePicture, encodePath, pictureAt, relativePathTo, spliceFile } fr
 import { isTableRow, spliceLink } from "shared/domain/notes/linkText.js";
 import { isImageTarget, resolveVaultImage, resolveWikiTarget } from "shared/domain/notes/noteReferences.js";
 import { insertReference, referenceWords, replaceReference, rewordReference } from "shared/domain/notes/referenceEdit.js";
+import { hasRecap, type PlacedRecap } from "shared/domain/notes/recapBlock.js";
 import type { CompendiumReference, NoteAction, ParseResult } from "shared/domain/notes/types.js";
 import { isPdfPath } from "shared/domain/notes/vaultPath.js";
 import type { NoteDTO, NoteTreeDTO } from "shared/DTO/notes/types.js";
@@ -73,6 +74,7 @@ import { actionTrigger } from "./actionTrigger.js";
 import { InsertMenu } from "./InsertMenu.js";
 import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
 import { TableMenu, TableToolbar } from "./TableToolbar.js";
+import { RecapDialog, type RecapPlace } from "./RecapDialog.js";
 import { TemplateDialog } from "./TemplateDialog.js";
 import { VaultFilePicker, type PickedFile } from "./VaultFilePicker.js";
 import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
@@ -351,12 +353,13 @@ export function NoteEditor({
   const [filePicker, setFilePicker] = useState<FileInsertion | null>(null);
   const [describing, setDescribing] = useState<Describing | null>(null);
   const [referring, setReferring] = useState<Referring | null>(null);
+  const [recapping, setRecapping] = useState<RecapPlace & { sessionId: symbol } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
   const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
   /** Something was started on the text as it is. Neither a newer file nor an autosave comes between. */
   const isHolding = isCovered || pasteSnapshot.state?.kind === "uploading" || asking !== null
-    || [insertion, command, creating, templateDialog, filePicker, describing, referring, conflict].some(open => open !== null);
+    || [insertion, command, creating, templateDialog, filePicker, describing, referring, recapping, conflict].some(open => open !== null);
   /** The file may hold a text that was sent. Until that is known, this text is unsaved whatever it equals. */
   const isUnsettled = session.autosaving || session.unanswered.length > 0;
   // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
@@ -438,6 +441,7 @@ export function NoteEditor({
   }
   if (filePicker && !(listOwner && filePicker.sessionId === session.id && filePicker.source === draft)) setFilePicker(null);
   if (describing && !(listOwner && describing.sessionId === session.id && describing.source === draft)) setDescribing(null);
+  if (recapping && !(listOwner && recapping.sessionId === session.id && recapping.source === draft)) setRecapping(null);
   if (referring && !(listOwner && referring.sessionId === session.id && referring.source === draft)) setReferring(null);
 
   const context = useMemo(
@@ -1337,6 +1341,37 @@ export function NoteEditor({
   const saveReferenceWords = (words: string) => writeReference(from =>
     asText(from.edit === "insert" ? { ok: true, value: from.source } : rewordReference(from.source, from.target, words)));
 
+  const recapBlocked = (surface: NoteSurface) => editor?.linkBlockedReasonOf(surface, { asBlock: true }) ?? null;
+  const recapBlockedReason = () => {
+    const { surface } = place;
+    if (composing) return "Finish composing text first";
+    // One that is there already can be brought up to date from anywhere in the note.
+    return surface && !hasRecap(surface.source()) ? recapBlocked(surface) : null;
+  };
+
+  const openRecapDialog = () => {
+    const { surface } = place;
+    if (!surface || isBusy() || surface.isComposing()) return;
+    const source = surface.source();
+    updateStatus({ error: null });
+    setInsertion(null);
+    setCompletion(null);
+    setCommand(null);
+    setRecapping({ source, offset: sourceOffset(source, surface.selection().end), blocked: recapBlocked(surface), sessionId: session.id });
+  };
+
+  const writeRecap = (placed: ParseResult<PlacedRecap>): string | null => {
+    const { surface } = place;
+    if (!placed.ok) return placed.error;
+    if (!recapping || !surface) return "The editor is not open";
+    if (isBusy() || surface.isComposing()) return "The note is saving or reloading";
+    if (recapping.source !== surface.source()) return "The note changed while the dialog was open";
+    setRecapping(null);
+    const { source, range } = placed.value;
+    surface.editSource(source, textareaValue(source.slice(0, range.end)).length);
+    return null;
+  };
+
   const events: SurfaceEvents = {
     // No list or picker opens while text is composed.
     edited: edit => {
@@ -1594,6 +1629,7 @@ export function NoteEditor({
           roundBlockedReason={() => composing ? "Finish composing text first" : place.surface && editor ? editor.roundBlockedReasonOf(place.surface) : null}
           fileBlockedReason={fileBlockedReason}
           referenceBlockedReason={referenceBlockedReason}
+          recapBlockedReason={recapBlockedReason}
           insertTableDisabledReason={composing ? "Finish composing text first" : (tableState?.insertTableDisabledReason ?? null)}
           insertTemplateDisabledReason={composing ? "Finish composing text first" : null}
           onInsertRound={insertNewRound}
@@ -1601,6 +1637,7 @@ export function NoteEditor({
           onInsertReference={openReferencePicker}
           onInsertTable={insertNewTable}
           onInsertTemplate={openTemplateDialog}
+          onInsertRecap={openRecapDialog}
           focusText={focusText}
         />
         {tableTools && isCompact && <TableMenu {...tableTools} focusText={focusText} />}
@@ -1921,6 +1958,9 @@ export function NoteEditor({
           onInsert={insertTemplateText}
           onClose={() => setTemplateDialog(null)}
         />
+      )}
+      {recapping && (
+        <RecapDialog place={recapping} notePath={path} returnFocusRef={textBox} onWrite={writeRecap} onClose={() => setRecapping(null)} />
       )}
       {filePicker && vault && (
         <VaultFilePicker

@@ -3,6 +3,7 @@ import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLoc
 import { Group, Panel, Separator, type LayoutChangedMeta } from "react-resizable-panels";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignLoadFailure, useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
@@ -10,8 +11,9 @@ import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
-import type { NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
+import type { NoteDTO, NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { fillTemplate, noteTitleFromPath } from "shared/domain/notes/noteTemplate.js";
+import { sessionFieldsIn } from "shared/domain/notes/sessionFields.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { NotesApi } from "../api/notesApi.js";
 import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
@@ -29,6 +31,7 @@ import { useVaultChanges } from "../hooks/useVaultChanges.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { currentPathOf, isGoneAfter } from "../services/movedPaths.js";
 import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
+import { renameSessionNotes, setSessionNote, useSessionNote } from "../services/sessionNote.js";
 import { loadWorkspace, MAX_SAVED_RECENT, restoreWorkspace, saveWorkspace, takeOverOldRecents, toRecord } from "../services/savedWorkspace.js";
 import {
   createInitialWorkspace, findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION,
@@ -36,7 +39,8 @@ import {
 } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NotePdf, PdfLinksContext, pdfState, readPdfState } from "./NotePdf.js";
-import { NoteTree, type VaultView } from "./NoteTree.js";
+import { NoteTree, type ChosenTemplate, type VaultView } from "./NoteTree.js";
+import { SessionLog } from "./SessionLog.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
 import { vaultFolders } from "../services/vaultFolders.js";
 import { VaultBackups } from "./VaultBackups.js";
@@ -550,10 +554,11 @@ export const Notes: FC = () => {
     // Asked now: a draft restored in this very commit is not in `dirtyTabIds` yet.
     const byGm = ownOperations.current.has(lastChange!.id);
     renamePaths(rename, sessionStore.getDirtyTabIds(), byGm);
+    if (recoveryScope) renameSessionNotes(recoveryScope, rename);
     if (byGm && recentPaths.some(path => rename(path) !== path)) keepSoon();
     setRecentPaths(current => (current.some(path => rename(path) !== path) ? [...new Set(current.map(rename))] : current));
     // A tab that held a draft follows once that is gone.
-  }, [dirtyTabIds, keepSoon, lastChange, panes, recentPaths, rename, renamePaths, sessionStore, tabSessions]);
+  }, [dirtyTabIds, keepSoon, lastChange, panes, recentPaths, recoveryScope, rename, renamePaths, sessionStore, tabSessions]);
 
   const unsavedPaths = () => [...tabSessions.values()].flatMap(session => {
     const { edit } = session.getSnapshot();
@@ -718,18 +723,24 @@ export const Notes: FC = () => {
   };
 
   /** Creating and the first save are separate, so a repeated create can only be refused, never overwrite. */
-  const createAndOpen = async (path: string, templatePath?: string) => {
+  const createAndOpen = async (path: string, chosen?: ChosenTemplate) => {
     let initialDraft: string | undefined;
-    if (templatePath) {
+    if (chosen) {
+      const { values, gaps } = chosen.fields;
+      let template: NoteDTO;
       try {
-        const template = await NotesApi.getNote(templatePath);
-        const filled = fillTemplate(template.content, { title: noteTitleFromPath(path) });
-        initialDraft = filled.startsWith("\uFEFF") ? filled.slice(1) : filled;
+        template = await NotesApi.getNote(chosen.path);
       } catch (failure) {
         throw new Error(
           "Could not read template: " + (failure instanceof Error ? failure.message : "Failed to load the template"),
         );
       }
+      // The form read an older text, or none, so it did not tell about this field.
+      if (sessionFieldsIn(template.content).some(field => values[field] === undefined && !gaps.some(gap => gap.field === field))) {
+        throw new Error("The template changed since it was read. Press Create again");
+      }
+      const filled = fillTemplate(template.content, { title: noteTitleFromPath(path), fields: values });
+      initialDraft = filled.startsWith("\uFEFF") ? filled.slice(1) : filled;
     }
     // The ID of the vault whose folders the form listed.
     const created = await createNote.mutateAsync({ path, vaultId: tree.data?.vaultId ?? "" });
@@ -740,6 +751,17 @@ export const Notes: FC = () => {
 
   const addEntry = async (kind: "folder" | "duplicate", path: string) =>
     (await addToVault.mutateAsync({ kind, path, vaultId: tree.data?.vaultId ?? "" })).path;
+
+  const { ready: isCampaignKnown, campaignId } = useCampaignScope();
+  const campaignFailure = useCampaignLoadFailure();
+  const sessionNote = useSessionNote(recoveryScope, campaignId);
+  const useForSession = (path: string): string | null => {
+    if (!isCampaignKnown || campaignFailure || !recoveryScope) {
+      return "This session's note was not set, because your campaigns or the vault are not loaded.";
+    }
+    setSessionNote(recoveryScope, campaignId, path);
+    return null;
+  };
 
   const cycleTab = (delta: 1 | -1) => {
     if (pane.tabs.length < 2) return false;
@@ -887,14 +909,23 @@ export const Notes: FC = () => {
     );
   }
 
+  const sessionLog = accountId !== null && <SessionLog key={accountId} accountId={accountId} tabSessions={tabSessions} autosave={autosave} />;
+  /** Another state of the page, with the session log at the same place, so that a line being typed outlives the change. */
+  const inPlace = (content: ReactNode) => (
+    <DraftRecoveryContext.Provider value={recovery.editorControl}>
+      {sessionLog}
+      {content}
+    </DraftRecoveryContext.Provider>
+  );
+
   if (isOpening) {
-    return (
+    return inPlace(
       <div className={styles.centeredState}>
         <div className={styles.loadingCard} role="status">
           <FiBookOpen className={styles.loadingIcon} aria-hidden="true" />
           <p className={styles.status}>Loading notes…</p>
         </div>
-      </div>
+      </div>,
     );
   }
 
@@ -911,7 +942,7 @@ export const Notes: FC = () => {
   );
 
   if (tree.isError && !hasUnsavedChanges) {
-    return (
+    return inPlace(
       <div className={styles.workspace}>
         {vaultBackups}
         <div className={styles.centeredState}>
@@ -928,20 +959,20 @@ export const Notes: FC = () => {
             <p className={styles.error} role="alert">{tree.error.message}</p>
           </EmptyState>
         </div>
-      </div>
+      </div>,
     );
   }
 
   // A failed or changed tree must not take an unsaved draft off the page.
   if (!tree.data?.configured && !hasUnsavedChanges) {
-    return (
+    return inPlace(
       <div className={styles.centeredState}>
         <EmptyState icon={<FiFolder />} title="Connect your Obsidian vault">
           <p>
             Set <code>NOTES_VAULT_DIR</code> in <code>server/.env</code> to the path of your Obsidian vault, then restart the server.
           </p>
         </EmptyState>
-      </div>
+      </div>,
     );
   }
 
@@ -1010,6 +1041,7 @@ export const Notes: FC = () => {
 
   return (
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
+      {sessionLog}
       <div className={styles.workspace} ref={workspaceRef} onScrollCapture={() => { if (isHandsOn.current) keepSoon(); }}>
         {(tree.isError || tree.data?.configured) && vaultBackups}
         <VaultTrash
@@ -1075,6 +1107,8 @@ export const Notes: FC = () => {
             onCreateNote={createAndOpen}
             onCreateFolder={async path => void await addEntry("folder", path)}
             onDuplicateNote={path => addEntry("duplicate", path)}
+            onUseForSession={useForSession}
+            sessionNotePath={sessionNote.path}
             onMoveEntry={requestChange}
             focusEntry={focusEntry}
             onOpenSearchHit={openSearchHit}

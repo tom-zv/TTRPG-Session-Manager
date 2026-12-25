@@ -155,6 +155,8 @@ export interface EncounterCombatStats {
   events: CombatEventRecord[];
   /** For a player's board of a fight that ended before identities were kept: who in sight its records say was a PC. */
   recordedPcs?: number[];
+  /** GM only, once the fight has ended: the instances players could not see at the End, or when they left before it. */
+  hiddenAtEnd?: number[];
 }
 
 export interface CampaignCombatStats {

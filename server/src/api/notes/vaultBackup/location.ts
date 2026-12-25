@@ -37,7 +37,7 @@ export interface BackupContext {
   store: string | null;
 }
 
-export const LOCATION_UNSET = "No backup folder is configured";
+export const LOCATION_UNSET = "No backup folder is configured (NOTES_BACKUP_DIR in server/.env)";
 
 function backupDir(): string | null {
   return process.env.NOTES_BACKUP_DIR?.trim() || null;

@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { FiBookOpen, FiColumns, FiGrid, FiImage, FiLayers, FiPlus } from "react-icons/fi";
+import { FiBookOpen, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import styles from "./InsertMenu.module.css";
@@ -20,6 +20,7 @@ interface InsertMenuProps {
   roundBlockedReason: () => string | null;
   fileBlockedReason: () => string | null;
   referenceBlockedReason: () => string | null;
+  recapBlockedReason: () => string | null;
   insertTableDisabledReason: string | null;
   insertTemplateDisabledReason: string | null;
   onInsertRound: () => void;
@@ -27,6 +28,7 @@ interface InsertMenuProps {
   onInsertReference: () => void;
   onInsertTable: () => void;
   onInsertTemplate: () => void;
+  onInsertRecap: () => void;
   /** Returns focus to the editor text when closed after a pointer open. */
   focusText: () => void;
 }
@@ -42,8 +44,8 @@ interface MenuItem {
 }
 
 /**
- * The editor's Insert menu: puts rounds, pictures and PDFs, references to the Compendium, tables and templates behind one
- * button at every width, following the TableMenu popover pattern.
+ * The editor's Insert menu: puts rounds, pictures and PDFs, references to the Compendium, tables, templates and recaps of
+ * fights behind one button at every width, following the TableMenu popover pattern.
  */
 export function InsertMenu({
   disabled,
@@ -51,6 +53,7 @@ export function InsertMenu({
   roundBlockedReason,
   fileBlockedReason,
   referenceBlockedReason,
+  recapBlockedReason,
   insertTableDisabledReason,
   insertTemplateDisabledReason,
   onInsertRound,
@@ -58,6 +61,7 @@ export function InsertMenu({
   onInsertReference,
   onInsertTable,
   onInsertTemplate,
+  onInsertRecap,
   focusText,
 }: InsertMenuProps) {
   const id = useId();
@@ -67,6 +71,7 @@ export function InsertMenu({
   const [roundReason, setRoundReason] = useState<string | null>(null);
   const [fileReason, setFileReason] = useState<string | null>(null);
   const [referenceReason, setReferenceReason] = useState<string | null>(null);
+  const [recapReason, setRecapReason] = useState<string | null>(null);
 
   if (opened && disabled) setOpened(null);
 
@@ -124,6 +129,13 @@ export function InsertMenu({
       disabledReason: insertTemplateDisabledReason,
       onActivate: onInsertTemplate,
     },
+    {
+      key: "recap",
+      label: "Recap of a fight…",
+      icon: <FiList aria-hidden="true" />,
+      disabledReason: recapReason,
+      onActivate: onInsertRecap,
+    },
   ];
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -162,6 +174,7 @@ export function InsertMenu({
             setRoundReason(roundBlockedReason());
             setFileReason(fileBlockedReason());
             setReferenceReason(referenceBlockedReason());
+            setRecapReason(recapBlockedReason());
           }
           setOpened(opened ? null : event.detail === 0 ? "keyboard" : "pointer");
         }}

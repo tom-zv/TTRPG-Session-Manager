@@ -1,6 +1,7 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   FiArchive,
+  FiBookmark,
   FiBookOpen,
   FiChevronRight,
   FiChevronsUp,
@@ -19,15 +20,19 @@ import {
 import { LuTextSearch } from "react-icons/lu";
 import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
+import type { FilledFields } from "shared/domain/notes/sessionFields.js";
 import { listTemplates, type TemplateEntry } from "shared/domain/notes/noteTemplate.js";
 import { validateFolderPath, validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
+import { useNote } from "../api/query/useNoteQueries.js";
 import { useFolderDrop } from "../hooks/useFolderDrop.js";
+import { useSessionFields } from "../hooks/useSessionFields.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
 import { ancestorFolders, vaultFolders } from "../services/vaultFolders.js";
+import { FieldGaps } from "./FieldGaps.js";
 import { NoteReferences } from "./NoteReferences.js";
 import { NoteSearch } from "./NoteSearch.js";
 import { VAULT_MENU_LOOK, VaultCommandContext, VaultEntryRow, type VaultCommand, type VaultEntryKind } from "./VaultEntryRow.js";
@@ -75,12 +80,18 @@ function noteFileName(name: string): string {
   return trimmed.endsWith(".md") ? trimmed : trimmed + ".md";
 }
 
+/** A template and the values its form had for it. */
+export interface ChosenTemplate {
+  path: string;
+  fields: FilledFields;
+}
+
 interface NewEntryFormProps {
   what: "note" | "folder";
   folders: string[];
   initialFolder: string;
   templates?: TemplateEntry[];
-  onCreate: (path: string, templatePath?: string) => Promise<void>;
+  onCreate: (path: string, template?: ChosenTemplate) => Promise<void>;
   onClose: () => void;
 }
 
@@ -95,12 +106,17 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
   const [templatePath, setTemplatePath] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const template = useNote(templatePath || null, { enabled: templatePath !== "" });
   const fileName = name.trim() && (what === "note" ? noteFileName(name) : name.trim());
   const path = folder ? `${folder}/${fileName}` : fileName;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!fileName || pending) return;
+  const fields = useSessionFields(fileName ? template.data?.content ?? null : null, path);
+  const isReading = templatePath !== "" && template.isFetching || fields.isLoading;
+
+  /** Create was pressed before the template and its values were read. */
+  const [isWanted, setIsWanted] = useState(false);
+
+  const create = async () => {
     const invalid = what === "note" ? validateNotePath(path) : validateFolderPath(path);
     if (invalid) {
       setError(invalid);
@@ -109,13 +125,30 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
     setError(null);
     setPending(true);
     try {
-      await onCreate(path, what === "note" && templatePath ? templatePath : undefined);
+      await onCreate(path, what === "note" && templatePath ? { path: templatePath, fields } : undefined);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : `The ${what} could not be created`);
+      // It can have changed since it was read for this form.
+      if (templatePath) void template.refetch();
     } finally {
       setPending(false);
     }
   };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!fileName || pending) return;
+    if (isReading) setIsWanted(true);
+    else void create();
+  };
+  const createNow = useStableCallback(() => void create());
+  const hasGaps = fields.gaps.length > 0;
+  useEffect(() => {
+    if (!isWanted || isReading) return;
+    setIsWanted(false);
+    // A field that stays as written is told before the note is made.
+    if (!hasGaps) createNow();
+  }, [createNow, hasGaps, isReading, isWanted]);
 
   return (
     // Escape anywhere in the form cancels it.
@@ -123,7 +156,7 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
     <form
       className={styles.newNoteForm}
       aria-label={what === "note" ? "New note" : "New folder"}
-      onSubmit={event => void submit(event)}
+      onSubmit={submit}
       onKeyDown={event => {
         if (event.key !== "Escape") return;
         event.preventDefault();
@@ -137,6 +170,7 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
           value={folder}
           onChange={event => {
             setFolder(event.target.value);
+            setIsWanted(false);
             setError(null);
           }}
         >
@@ -160,6 +194,7 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
           aria-describedby={error ? id + "-error" : undefined}
           onChange={event => {
             setName(event.target.value);
+            setIsWanted(false);
             setError(null);
           }}
         />
@@ -172,6 +207,7 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
             value={templatePath}
             onChange={event => {
               setTemplatePath(event.target.value);
+              setIsWanted(false);
               setError(null);
             }}
           >
@@ -184,11 +220,12 @@ function NewEntryForm({ what, folders, initialFolder, templates, onCreate, onClo
           </select>
         </label>
       )}
+      <FieldGaps fields={fields} />
       {fileName && <p className={styles.newNotePath}>Creates <code>{path}</code></p>}
       {error && <p id={id + "-error"} className={styles.newNoteError} role="alert">{error}</p>}
       <div className={styles.newNoteActions}>
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="primary" size="sm" loading={pending} disabled={!fileName}>Create</Button>
+        <Button type="submit" variant="primary" size="sm" loading={pending || isWanted} disabled={!fileName}>Create</Button>
       </div>
     </form>
   );
@@ -207,6 +244,9 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
+/** Read by the rows themselves, which are memoized through the whole tree. */
+const SessionNoteContext = createContext<string | null>(null);
+
 type NoteEntryProps = {
   path: string;
   isSelected: boolean;
@@ -216,6 +256,7 @@ type NoteEntryProps = {
 };
 
 const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: NoteEntryProps) {
+  const isSessionNote = useContext(SessionNoteContext) === path;
   const name = fileName(path).replace(/\.md$/, "");
   const separator = path.lastIndexOf("/");
   const folder = search !== undefined && separator !== -1 ? path.slice(0, separator) : "";
@@ -226,6 +267,8 @@ const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: 
         className={styles.noteButton}
         aria-label={folder ? `${name}, ${folder}` : undefined}
         aria-current={isSelected ? "true" : undefined}
+        aria-description={isSessionNote ? "This session's note" : undefined}
+        title={isSessionNote ? "This session's note" : undefined}
         draggable
         {...row}
         onDragStart={event => {
@@ -242,7 +285,9 @@ const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: 
         }}
       >
         <span className={styles.entryName}>
-          <FiFileText className={styles.noteIcon} aria-hidden="true" />
+          {isSessionNote
+            ? <FiBookmark className={styles.noteIcon} aria-hidden="true" />
+            : <FiFileText className={styles.noteIcon} aria-hidden="true" />}
           <span className={styles.entryLabel}>{search !== undefined ? highlightMatch(name, search) : name}</span>
         </span>
         {folder && <span className={styles.noteFolder}>{folder}</span>}
@@ -354,11 +399,15 @@ type NoteTreeProps = {
   onRefresh?: () => void;
   isRefreshing?: boolean;
   /** Creates the note at `path` and opens it; rejects with the reason it was not created. */
-  onCreateNote?: (path: string, templatePath?: string) => Promise<void>;
+  onCreateNote?: (path: string, template?: ChosenTemplate) => Promise<void>;
   /** Makes a folder; rejects with the reason it was not made. */
   onCreateFolder?: (path: string) => Promise<void>;
   /** Copies a note and answers the copy's path. */
   onDuplicateNote?: (path: string) => Promise<string>;
+  /** Makes a note the one the session log goes into, or tells why it cannot. */
+  onUseForSession?: (path: string) => string | null;
+  /** That note, which its row is marked as. */
+  sessionNotePath?: string | null;
   /** Asks to rename, move or remove an entry. `next` is the row to focus when it is gone. */
   onMoveEntry?: (request: VaultRequest, next?: string | null) => void;
   /** An entry to bring into view and focus once the tree lists it; a new object each time. */
@@ -387,6 +436,8 @@ export function NoteTree({
   onCreateNote,
   onCreateFolder,
   onDuplicateNote,
+  onUseForSession,
+  sessionNotePath = null,
   onMoveEntry,
   focusEntry = null,
   onOpenSearchHit,
@@ -478,6 +529,7 @@ export function NoteTree({
       case "duplicate":
         return void onDuplicateNote?.(path).then(setAwaited, (error: unknown) =>
           setNotice(error instanceof Error ? error.message : "The note could not be duplicated"));
+      case "session": return setNotice(onUseForSession?.(path) ?? null);
       case "trash": return onMoveEntry?.({ how: "trash", sources: [path] }, rowAfter(treeRef.current, path));
       default: onMoveEntry?.({ source: path, isFolder: kind === "folder", how: command });
     }
@@ -675,14 +727,14 @@ export function NoteTree({
             folders={folders}
             initialFolder={panel.folder}
             templates={panel.what === "note" ? templates : undefined}
-            onCreate={async (path, templatePath) => {
+            onCreate={async (path, template) => {
               if (panel.what === "folder") {
                 await onCreateFolder?.(path);
                 setPanel(FILES);
                 setAwaited(path);
                 return;
               }
-              await onCreateNote(path, templatePath);
+              await onCreateNote(path, template);
               setPanel(FILES);
               setExpanded(false);
             }}
@@ -774,20 +826,22 @@ export function NoteTree({
 
             {notice && <p className={styles.newNoteError} role="alert">{notice}</p>}
 
-            <VaultCommandContext.Provider value={onMoveEntry ? runCommand : null}>
-              <div ref={treeRef} key={collapseTick} className={styles.treeScroll} {...folderDrop}>
-                {(search ? matches.length + matchingImages.length === 0 : folders.length + notes.length + shownImages.length === 0) ? (
-                  <p className={styles.emptyTree}>{search ? "No matching notes." : "No notes in the vault."}</p>
-                ) : search ? (
-                  <ul className={styles.entries}>
-                    {matches.map(({ path }) => (
-                      <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={openNote} search={search} />
-                    ))}
-                    {matchingImages.map(path => <ImageEntry key={path} path={path} search={search} />)}
-                  </ul>
-                ) : <FolderEntries folder={root} selectedPath={selectedPath} onOpen={openNote} />}
-              </div>
-            </VaultCommandContext.Provider>
+            <SessionNoteContext.Provider value={sessionNotePath}>
+              <VaultCommandContext.Provider value={onMoveEntry ? runCommand : null}>
+                <div ref={treeRef} key={collapseTick} className={styles.treeScroll} {...folderDrop}>
+                  {(search ? matches.length + matchingImages.length === 0 : folders.length + notes.length + shownImages.length === 0) ? (
+                    <p className={styles.emptyTree}>{search ? "No matching notes." : "No notes in the vault."}</p>
+                  ) : search ? (
+                    <ul className={styles.entries}>
+                      {matches.map(({ path }) => (
+                        <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={openNote} search={search} />
+                      ))}
+                      {matchingImages.map(path => <ImageEntry key={path} path={path} search={search} />)}
+                    </ul>
+                  ) : <FolderEntries folder={root} selectedPath={selectedPath} onOpen={openNote} />}
+                </div>
+              </VaultCommandContext.Provider>
+            </SessionNoteContext.Provider>
           </>
         )}
       </div>

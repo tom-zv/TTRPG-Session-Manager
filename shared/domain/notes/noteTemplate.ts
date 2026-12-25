@@ -18,6 +18,8 @@ export interface TemplateContext {
   title: string;
   /** Clock instant in the caller's local time zone. */
   now?: Date;
+  /** Values of further fields, by the exact text between the braces. */
+  fields?: Readonly<Record<string, string>>;
 }
 
 export interface StrippedFrontmatter {
@@ -114,19 +116,25 @@ function formatDatePattern(format: string, now: Date): string | null {
   return hasToken ? result : null;
 }
 
+const PLACEHOLDER = /\{\{([^{}\r\n]+)\}\}/g;
+
+/** What stands between the braces of a template's fields. */
+export const templateFields = (source: string): ReadonlySet<string> => new Set([...source.matchAll(PLACEHOLDER)].map(match => match[1]!));
+
 /**
- * Fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}`, and `{{time:FORMAT}}` in a single
- * pass using `context.now` in local time. Unknown or malformed braces stay exactly as written.
+ * Fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}`, and `{{time:FORMAT}}` and
+ * `context.fields` in a single pass, in the local time of `context.now`. Unknown or malformed braces stay exactly as written.
  */
 export function fillTemplate(source: string, context: TemplateContext): string {
   const now = context.now ?? new Date();
-  return source.replace(/\{\{([^{}\r\n]+)\}\}/g, (match, raw: string) => {
+  return source.replace(PLACEHOLDER, (match, raw: string) => {
     if (raw === "title") return context.title;
     if (raw === "date") return formatDatePattern("YYYY-MM-DD", now)!;
     if (raw === "time") return formatDatePattern("HH:mm", now)!;
     if (raw.startsWith("date:") || raw.startsWith("time:")) {
       return formatDatePattern(raw.slice(5), now) ?? match;
     }
+    if (context.fields && Object.hasOwn(context.fields, raw)) return context.fields[raw]!;
     return match;
   });
 }

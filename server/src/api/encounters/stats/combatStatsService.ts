@@ -24,7 +24,7 @@ import type { UserDB } from "src/api/users/types.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import { boardAt } from "src/services/encounters/dnd5e/history/boardAt.js";
-import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
+import { membersOutOfSight, runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesAt } from "src/services/encounters/dnd5e/history/templatesAt.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import { eventsForPlayer, recordedRoles, toCombatEventRecord } from "./combatEventRecords.js";
@@ -135,10 +135,13 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
     const { events, recordedPcs } = user.is_gm ? { events: recorded, recordedPcs: undefined }
       : await forPlayer(snapshot, recorded.filter((event) => !event.isVoided), dnd5ePool, recorded);
     const combatants = aggregateCombatEvents(events, "encounter");
+    const run = await actionModel.currentRun(encounterId, dnd5ePool);
+    const hiddenAtEnd = user.is_gm && snapshot.phase === "ended"
+      ? [...membersOutOfSight(snapshot, run ? await actionModel.listAfter(run, 0, dnd5ePool) : [])] : undefined;
 
     return {
       encounterId,
-      runId: (await actionModel.currentRun(encounterId, dnd5ePool))?.runId ?? null,
+      runId: run?.runId ?? null,
       campaignId: encounter.campaign_id,
       encounterName: encounter.name,
       phase: snapshot.phase,
@@ -148,6 +151,7 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
       attribution: computeAttributionSummary(events),
       events,
       ...(recordedPcs && { recordedPcs }),
+      ...(hiddenAtEnd && { hiddenAtEnd }),
     };
   });
 }

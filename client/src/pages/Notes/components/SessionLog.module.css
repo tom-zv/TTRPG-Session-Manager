@@ -1,0 +1,68 @@
+/* Global CSS loads after CSS modules, so `.dialog` is doubled to outrank the Dialog's own rules. */
+.dialog.dialog {
+  width: min(36rem, calc(100vw - 2rem));
+}
+
+.dialog.dialog > :global(.dialog-content) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.form {
+  display: grid;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+}
+
+.line,
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.line input {
+  flex: 1;
+  min-width: 0;
+}
+
+.time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  min-height: 2rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.path {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.folder {
+  color: var(--text-tertiary);
+}
+
+.draft,
+.problem {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}

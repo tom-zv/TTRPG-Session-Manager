@@ -1,11 +1,11 @@
 import { createContext, useContext, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
-import { FiCopy, FiCornerUpRight, FiEdit3, FiFilePlus, FiFolderPlus, FiMoreHorizontal, FiTrash2 } from "react-icons/fi";
+import { FiBookmark, FiCopy, FiCornerUpRight, FiEdit3, FiFilePlus, FiFolderPlus, FiMoreHorizontal, FiTrash2 } from "react-icons/fi";
 import { ActionMenu, type ActionMenuItem, type ActionMenuLook } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { VAULT_ENTRY_MIME } from "../services/noteDrag.js";
 import styles from "./VaultEntryRow.module.css";
 
 export type VaultEntryKind = "note" | "image" | "folder";
-export type VaultCommand = "rename" | "move" | "duplicate" | "new-note" | "new-folder" | "trash";
+export type VaultCommand = "rename" | "move" | "duplicate" | "session" | "new-note" | "new-folder" | "trash";
 
 /** Runs a command of the vault tree; null where nothing can be changed. Its identity must not change. */
 export const VaultCommandContext = createContext<((command: VaultCommand, path: string, kind: VaultEntryKind) => void) | null>(null);
@@ -14,7 +14,13 @@ const RENAME = { label: "Rename", icon: <FiEdit3 />, command: "rename" } as cons
 const MOVE = { label: "Move to…", icon: <FiCornerUpRight />, command: "move" } as const;
 const TRASH = { label: "Move to trash", icon: <FiTrash2 />, command: "trash", danger: true, ruleBefore: true } as const;
 const COMMANDS: Record<VaultEntryKind, readonly (ActionMenuItem & { command: VaultCommand })[]> = {
-  note: [RENAME, MOVE, { label: "Duplicate", icon: <FiCopy />, command: "duplicate" }, TRASH],
+  note: [
+    RENAME,
+    MOVE,
+    { label: "Duplicate", icon: <FiCopy />, command: "duplicate" },
+    { label: "Use as this session's note", icon: <FiBookmark />, command: "session" },
+    TRASH,
+  ],
   image: [RENAME, MOVE, TRASH],
   folder: [
     { label: "New note here", icon: <FiFilePlus />, command: "new-note" },

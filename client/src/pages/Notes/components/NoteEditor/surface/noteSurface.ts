@@ -3,6 +3,7 @@ import { history, historyKeymap, isolateHistory, standardKeymap } from "@codemir
 import { foldCode, unfoldCode } from "@codemirror/language";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Text, type Transaction } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
+import type { AddedLine } from "shared/domain/notes/sessionLog.js";
 import type { ParseResult } from "shared/domain/notes/types.js";
 import { textareaValue } from "../../../hooks/useNoteDraft.js";
 import type { EditorPlace, NoteSurface, SurfaceEdit, SurfaceSettings } from "../../../services/noteSurface.js";
@@ -11,7 +12,7 @@ import { noteLanguage } from "./noteLanguage.js";
 import { linkBlockedReason } from "./noteInsert.js";
 import { cueAt, notePreviews, setPreviewSettings, type PreviewHost } from "./notePreviews.js";
 import { noteSearch, searchKeys } from "./noteSearch.js";
-import { adoptSource, editSource, fromOutside, lineEndingOf, noteSource, sourceOf, withLineEnding } from "./noteSource.js";
+import { adoptSource, editSource, fromOutside, insertInSource, lineEndingOf, noteSource, sourceOf, withLineEnding } from "./noteSource.js";
 import {
   editorRoundBlockedReason,
   editorTableState,
@@ -262,6 +263,7 @@ export function createNoteSurface(
       const anchor = caret ?? changes.mapPos(view.state.selection.main.to, 1);
       view.dispatch({ ...edit, selection: { anchor }, userEvent: "input.tool", scrollIntoView: true });
     },
+    addLine: line => view.dispatch(insertInSource(view.state, line)),
     adopt(next) {
       const top = view.lineBlockAtHeight(scrollDOM.scrollTop - contentTop()).from;
       view.dispatch(adoptSource(view.state, next, [view.state.selection.main.head, top]));
@@ -357,6 +359,19 @@ export function createNoteSurface(
   return surface;
 }
 
+/** The same as `addLine` for an edit that no view shows, whose text is `source`: the next view shows it and can undo it. */
+export function addLineUnseen(place: EditorPlace, source: string, line: AddedLine): void {
+  const settings: SurfaceSettings = { readOnly: false, lineEnding: "\n", sourceMode: false, imageFor: () => undefined, attributes: {} };
+  const state = place.state && sourceOf(place.state) === source
+    ? place.state
+    : EditorState.create({ doc: textareaValue(source), extensions: extensions(place, hostOf(place), source, settings) });
+  const edit = insertInSource(state, line);
+  // The state may be from the moment a save had locked it.
+  const next = state.update({ ...edit, annotations: [isolateHistory.of("full"), fromOutside.of(true)] });
+  if (place.scroll) place.scroll = place.scroll.map(next.changes) ?? null;
+  place.state = next.state;
+}
+
 /** Table toolbar state at the caret of `surface`, computed from CodeMirror's syntax tree. */
 export function tableStateOf(surface: NoteSurface): EditorTableState | null {
   const view = views.get(surface);
@@ -384,9 +399,9 @@ export function roundBlockedReasonOf(surface: NoteSurface): string | null {
 }
 
 /** Why no link or picture can go where the caret is, or null when one can. */
-export function linkBlockedReasonOf(surface: NoteSurface): string | null {
+export function linkBlockedReasonOf(surface: NoteSurface, options?: { asBlock?: boolean }): string | null {
   const view = views.get(surface);
-  return view ? linkBlockedReason(view.state) : null;
+  return view ? linkBlockedReason(view.state, options) : null;
 }
 
 /** Inserts a paired round/ruling callout block at the caret or around the selection of `surface`. */
