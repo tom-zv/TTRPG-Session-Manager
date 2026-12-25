@@ -23,7 +23,7 @@ import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import type { SelectVia } from "../browser/BrowserList.js";
 import { EntityList } from "./EntityList.js";
-import { ActionMenu } from "../ActionMenu/ActionMenu.js";
+import { RecordMenu } from "../browser/RowMenu.js";
 import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
 import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
 import { useReportKeptDraft } from "../pcSheet/host/keptDraft.js";
@@ -41,7 +41,7 @@ type MyCharactersBrowserProps = {
   isActive: boolean;
   sheetNavigation: PcSheetBrowserNavigation;
   selectedId: number | null;
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
 };
 
 /**
@@ -152,7 +152,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const selectCharacter = (id: number, via: SelectVia) => {
     const select = () => {
       if (id !== selectedId) setBuildId(undefined);
-      onSelect(id);
+      onSelect(id, via);
       detailState.onRowSelected(id, via);
     };
     if (id === selectedId) select();
@@ -272,6 +272,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
         </EmptyState>
       ) : sheetDetail(eligibleSelected)}
       detailLabel="Character details"
+      rowMenus
       dialogTitle={selectedName ?? "Character"}
       hasSelection={isActive && selectedId !== null}
       flushDetail={eligibleSelected}
@@ -361,7 +362,7 @@ const MyCharacterDetail: React.FC<{
       onBuildClose={onBuildClose}
       flush={flush}
       {...sheetNavigation}
-      headerAction={<ActionMenu label={`Actions for ${character.name}`} items={[
+      headerAction={<RecordMenu recordId={character.templateId} label={`Actions for ${character.name}`} items={[
         { label: "Build", icon: <MdEdit />, onSelect: onBuildOpen },
       ]} />}
     />

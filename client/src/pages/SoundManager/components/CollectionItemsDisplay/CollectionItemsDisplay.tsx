@@ -167,7 +167,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
 
       {statusMessageElement}
 
-      <ListView {...viewProps} onPlayItem={onPlayItem} />
+      <ListView {...viewProps} onPlayItem={onPlayItem} onOpenItem={onItemClick} />
 
       {/* Render the edit dialog when an item is being edited */}
       {editingItemId && (

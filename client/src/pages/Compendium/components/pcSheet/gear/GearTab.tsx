@@ -15,7 +15,7 @@ import { itemDetailQuery } from "../../../api/query/useItemQueries.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import { formatRecharge } from "../../items/itemFormat.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
-import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
+import { ActionMenu, type ActionMenuHandle, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { useItemLinks } from "../../items/ItemLink.js";
 import { ItemPicker } from "../../items/ItemPicker.js";
 import { RichText } from "../../RichText/RichText.js";
@@ -551,6 +551,7 @@ function InventoryRow({
   const [form, setForm] = useState<RowForm | null>(null);
   const rowRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<ActionMenuHandle>(null);
   const restoreFocus = useRef(false);
   const onGoneRef = useRef(onGone);
   useEffect(() => {
@@ -630,6 +631,8 @@ function InventoryRow({
   if (inventoryEdit) {
     menu.push({
       label: "Remove item",
+      danger: true,
+      ruleBefore: true,
       disabled: inventoryEdit.pending,
       onSelect: () => void removeRow(),
     });
@@ -641,6 +644,7 @@ function InventoryRow({
       ? `Requires attunement (${row.attunement.prerequisite})`
       : "Requires attunement";
   const qtyMode = inventoryEdit && !tracked ? quantityControlMode(row) : "none";
+  const canEquip = Boolean(inventoryEdit) && (isEquippable(row) || pcPickedRows(sheet.build).has(row.rowId));
   const isEditing = form?.kind === "edit" && Boolean(inventoryEdit);
   // The GM reader writes a row's state as plain words, not badges: under a charged item's name, else at the row's end.
   const gm = useContext(GmReaderContext);
@@ -664,6 +668,7 @@ function InventoryRow({
     <li
       ref={rowRef}
       className={styles.row}
+      onContextMenu={event => menuRef.current?.openAt(event)}
       data-expanded={form !== null && !isEditing ? true : undefined}
       data-editing={isEditing || undefined}
     >
@@ -696,7 +701,7 @@ function InventoryRow({
             {!plain && row.equipped && !inventoryEdit && <MicroBadge tone="accent">Equipped</MicroBadge>}
             <span className={styles.rowControls}>
               {!charged && gmWords}
-              {inventoryEdit && (isEquippable(row) || pcPickedRows(sheet.build).has(row.rowId)) && (
+              {inventoryEdit && canEquip && (
                 <button
                   type="button"
                   className={styles.equipToggle}
@@ -748,7 +753,12 @@ function InventoryRow({
               ) : (
                 (!plain || charged) && row.quantity > 1 && <span className={styles.quantity}>×{row.quantity}</span>
               )}
-              {menu.length > 0 && <ActionMenu floating label={`More actions for ${row.name}`} items={menu} triggerRef={triggerRef} />}
+              {menu.length > 0 && (
+                <ActionMenu ref={menuRef} floating label={`More actions for ${row.name}`} items={menu} triggerRef={triggerRef}
+                  itemsAtPointer={canEquip
+                    ? [{ label: row.equipped ? "Unequip" : "Equip", disabled: inventoryEdit?.pending, onSelect: () => void toggleEquipped() }, ...menu]
+                    : menu} />
+              )}
             </span>
           </div>
           {row.notes && (

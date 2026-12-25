@@ -10,10 +10,11 @@ import { capitalize } from "src/utils/text.js";
 import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectDetail, useEffectRows, useEffectWrite } from "../../api/query/useEffectQueries.js";
-import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
+import { RecordMenu } from "../browser/RowMenu.js";
 import { OriginBadge } from "../provenance/OriginBadge.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
@@ -60,7 +61,7 @@ type Exit = { to: "reader" | "new" | number | null };
 
 /** A choice under review in its dialog. It outlives a failed save and the refresh after it. */
 type AccessDraft = Extract<EffectWrite, { action: "campaigns" | "share" }>;
-type Props = { viewer: ItemViewer; selectedId: number | null; onSelect: (id: number | null) => void };
+type Props = { viewer: ItemViewer; selectedId: number | null; onSelect: (id: number | null, via?: SelectVia) => void };
 
 export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   const [filters, setFilters] = useState(EMPTY_EFFECT_FILTERS);
@@ -122,7 +123,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
       return;
     }
     detailState.onRowSelected(id, via);
-    onSelect(id);
+    onSelect(id, via);
   };
   const startEdit = () => {
     if (selected) edit({ original: selected, preset: selected.preset });
@@ -192,6 +193,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
       <BrowserLayout
         detailState={draft ? { ...detailState, close: () => cancel() } : detailState}
         detailLabel="Effect details"
+        rowMenus={viewer.isGm}
         dialogTitle={draft ? "Effect editor" : selected?.preset.name ?? "Effect details"}
         hasSelection={!!draft || selectedId !== null}
         toolbar={<EffectFilters filters={filters} onChange={setFilters} sort={sort} onSortChange={setSort} options={options}
@@ -307,12 +309,13 @@ function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
       gm, campaignId: viewer.campaignId, onCampaigns: () => open("campaigns"),
       change: change => submit({ action: "visibility", id, input: { revision, ...change } }),
     }) : []),
-    ...(editable && origin === "homebrew" ? [{ label: "Delete…", icon: <MdDelete />, onSelect: () => open("delete") }] : []),
+    ...(editable && origin === "homebrew" ? [{ label: "Delete…", icon: <MdDelete />, danger: true, ruleBefore: true, onSelect: () => open("delete") }] : []),
   ];
   return <>
     {editable
       ? <Button size="sm" icon={<MdEdit aria-hidden="true" />} disabled={pending} onClick={onEdit} title="Edit (e)" aria-keyshortcuts="e">Edit effect</Button>
       : <Button size="sm" icon={<MdContentCopy aria-hidden="true" />} disabled={pending} onClick={copy}>Make a copy</Button>}
-    {items.length > 0 && !pending && <ActionMenu floating label={`Options for ${preset.name}`} items={items} />}
+    {items.length > 0 && !pending && <RecordMenu floating recordId={id} label={`Options for ${preset.name}`} items={items}
+      itemsAtPointer={editable ? [{ label: "Edit effect", icon: <MdEdit />, onSelect: onEdit }, ...items] : items} />}
   </>;
 }

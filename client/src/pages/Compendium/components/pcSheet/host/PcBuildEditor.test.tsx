@@ -409,29 +409,6 @@ test("failed save keeps the draft with Retry, toolbar Cancel uses inline confirm
   confirm.mockRestore();
 });
 
-test("E25: a mouse back button pressed outside the editor leaves the prompt it opened with focus on Keep editing", async () => {
-  const user = userEvent.setup();
-  const leaveGuard = createRef<LeaveGuard | null>();
-  server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
-  openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = await openDetails("Basics");
-  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
-
-  // The browser goes Back as the button goes down, and the page gets the press only after the
-  // prompt opened: its default action then moves focus to what was pressed, here the page itself.
-  act(() => void leaveGuard.current?.(() => {}, () => {}));
-  const keep = screen.getByRole("button", { name: "Keep editing" });
-  expect(keep).toHaveFocus();
-  fireEvent.mouseDown(document.body, { button: 3 });
-  act(() => keep.blur());
-  await waitFor(() => expect(keep).toHaveFocus());
-
-  // The forward button too.
-  fireEvent.mouseDown(document.body, { button: 4 });
-  act(() => keep.blur());
-  await waitFor(() => expect(keep).toHaveFocus());
-});
-
 async function openDirtySkillOverrides() {
   const user = userEvent.setup();
   const leaveGuard = createRef<LeaveGuard | null>();
@@ -454,16 +431,6 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
   // The browser goes Back as the button comes up, and the prompt opens.
   act(() => void leaveGuard.current?.(() => {}, () => {}));
   expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
-});
-
-test("E25: a mouse back button pressed over a stepper while the prompt is open puts focus back on Keep editing", async () => {
-  const { leaveGuard, form } = await openDirtySkillOverrides();
-  act(() => void leaveGuard.current?.(() => {}, () => {}));
-  const keep = screen.getByRole("button", { name: "Keep editing" });
-  const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Acrobatics adjustment" });
-  fireEvent.mouseDown(increase, { button: 3 });
-  act(() => increase.focus());
-  await waitFor(() => expect(keep).toHaveFocus());
 });
 
 test("E25: after Retry focus is on a control of the editor: Retry again when the refresh fails, else Cancel", async () => {

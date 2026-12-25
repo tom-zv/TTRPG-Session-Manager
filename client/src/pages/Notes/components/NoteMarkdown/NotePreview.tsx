@@ -2,10 +2,12 @@ import {
   createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type FC, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject,
 } from "react";
+import { FiColumns, FiExternalLink, FiFileText } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
 import { Popover, type PopoverAnchor } from "src/components/Popover/Popover.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { NARROW_PANES_QUERY, NOTE_LINK_STATE } from "../../services/workspaceState.js";
 import { EmbedScopeContext, passageTitle } from "./NoteEmbed.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
@@ -208,6 +210,7 @@ export const PreviewCard: FC<PreviewCardProps> = ({
       maxHeight={440}
       className={styles.preview}
       onClose={fromKeyboard => (fromKeyboard ? preview.dismiss() : preview.close())}
+      isPassing
       onPointerEnter={preview.enterPanel}
       onPointerLeave={preview.leavePanel}
       onKeyDown={onKeyDown}
@@ -275,6 +278,15 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
     },
   });
 
+  const menu = useContextMenu<HTMLAnchorElement>(target => inPreview ? null : {
+    label: `Actions for ${target.textContent}`,
+    items: [
+      { label: "Open", icon: <FiFileText />, onSelect: () => target.click() },
+      ...(onOpenBeside ? [{ label: "Open beside", icon: <FiColumns />, onSelect: () => onOpenBeside(path, fragment) }] : []),
+      { label: "Open in a new browser tab", icon: <FiExternalLink />, onSelect: () => window.open(target.href, "_blank", "noopener") },
+    ],
+  }, { overLinks: true });
+
   const link = (
     <Link
       ref={linkRef}
@@ -295,6 +307,10 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
       onBlur={inPreview ? undefined : preview.blurLink}
       onClick={inPreview ? undefined : dismiss}
       onAuxClick={inPreview ? undefined : dismiss}
+      onContextMenu={event => {
+        dismiss();
+        menu.open(event, event.currentTarget);
+      }}
       onDragStart={inPreview ? undefined : dismiss}
       onMouseDown={inPreview ? undefined : dismiss}
       onKeyDown={event => {
@@ -322,6 +338,7 @@ export const NoteLink: FC<NoteLinkProps> = ({ to, path, fragment, notePaths, ass
   return (
     <>
       {link}
+      {menu.menu}
       {open && (
         <PreviewCard
           id={panelId}

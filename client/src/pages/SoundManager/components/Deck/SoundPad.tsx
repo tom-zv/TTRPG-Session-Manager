@@ -1,5 +1,5 @@
 import React from "react";
-import { PiStopFill } from "react-icons/pi";
+import { PiPlayFill, PiStopFill } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
 import { useAudioItemControls } from "../../services/AudioService/AudioContext.js";
 import {
@@ -60,7 +60,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
   onDeleteFiles,
   syncedAt,
 }) => {
-  const { updateAudioItemVolume } = useAudioItemControls();
+  const { toggleAudioItem, updateAudioItemVolume } = useAudioItemControls();
   const isMacro = isAudioMacro(item);
   const playable = isAudioFile(item) || isAudioMacro(item) ? item : undefined;
   const duration = playable?.duration;
@@ -112,6 +112,11 @@ export const SoundPad: React.FC<SoundPadProps> = ({
           removeItems={removeItems}
           onDeleteFiles={onDeleteFiles}
           onEditClick={() => onEdit(item)}
+          primary={[{
+            label: action,
+            icon: isPlaying ? <PiStopFill /> : <PiPlayFill />,
+            run: () => toggleAudioItem(item, collection),
+          }]}
           isSmall
         />
       </div>

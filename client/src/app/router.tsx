@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import NavBar from '../components/NavBar/NavBar.js';
+import { useHistoryButtons } from '../hooks/useHistoryButtons.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
 import './AppLayout.css';
 import { GmSessionTeardown, withAudioSession } from './GmSessionTeardown.js';
@@ -155,6 +156,15 @@ const AppPages = React.memo(function AppPages({ isGm, userId }: { isGm: boolean;
   );
 });
 
+/** The mouse's Back and Forward, for whatever the page in view and what is open over it leave to the app. */
+function moveThroughHistory(direction: 'back' | 'forward') {
+  const { idx } = (window.history.state ?? {}) as { idx?: number };
+  if (direction === 'forward') window.history.forward();
+  // The app's first entry is as far as Back goes: leaving would stop the music and any live board.
+  else if (idx !== 0) window.history.back();
+  return true;
+}
+
 const GlobalNavigationShortcuts: React.FC<{ isGm: boolean }> = ({ isGm }) => {
   const navigate = useNavigate();
 
@@ -235,6 +245,7 @@ const GlobalNavigationShortcuts: React.FC<{ isGm: boolean }> = ({ isGm }) => {
 
 const AppLayout: React.FC = () => {
   usePageTransition();
+  useHistoryButtons('app', moveThroughHistory);
   const { currentUser } = useAuth();
   const { pathname } = useLocation();
   const isGm = currentUser?.isGm === true;

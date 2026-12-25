@@ -139,6 +139,45 @@ describe("moving from the tree", () => {
   });
 });
 
+describe("the right-click menu", () => {
+  const rightClick = (row: HTMLElement) => fireEvent.contextMenu(row, { button: 2, clientX: 10, clientY: 10 });
+
+  test("a selected file adds the whole selection to the chosen playlist, without what it already has", async () => {
+    const added: unknown[] = [];
+    server.use(
+      http.get("/api/audio/collections/:type", ({ params }) => json(params.type === "playlist" ? [{ id: 1, name: "List", itemCount: 1 }] : [])),
+      http.post("/api/audio/collections/playlist/1/*", async ({ request }) => {
+        added.push(await request.json());
+        return json({});
+      }),
+    );
+    const { user, tree } = await renderTree();
+    await user.click(tree().getByText("Drip"));
+    fireEvent.click(tree().getByText("Echo"), { ctrlKey: true });
+
+    rightClick(tree().getByText("Echo"));
+    const addTo = await screen.findByRole("menuitem", { name: /^Add to playlist/ });
+    await waitFor(() => expect(addTo).not.toHaveAttribute("aria-disabled"));
+    await user.click(addTo);
+    await user.click(screen.getByRole("menuitem", { name: "List" }));
+
+    expect(await screen.findByText("Added 1 file to “List”.")).toBeVisible();
+    expect(JSON.stringify(added)).toContain("102");
+    expect(JSON.stringify(added)).not.toContain("101");
+  });
+
+  test("a file outside the selection is deleted alone", async () => {
+    server.use(http.get("/api/audio/collections/:type", () => json([])));
+    const { user, tree } = await renderTree();
+    await user.click(tree().getByText("Drip"));
+    rightClick(tree().getByText("Echo"));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent("Echo");
+    expect(question).not.toHaveTextContent("Drip");
+  });
+});
+
 describe("hovering a drop", () => {
   function hover(source: HTMLElement, target: HTMLElement) {
     const dataTransfer = transfer();

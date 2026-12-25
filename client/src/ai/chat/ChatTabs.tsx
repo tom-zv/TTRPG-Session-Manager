@@ -3,6 +3,7 @@ import { LuChevronDown, LuCopyX, LuEllipsis, LuHistory, LuLock, LuPanelRightClos
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { ActionMenu, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { VAULT_MENU_LOOK } from "src/pages/Notes/components/VaultEntryRow.js";
 import { chatTitle, RenameDialog } from "./Chats.js";
 import { ProviderIcon } from "./icons.js";
@@ -44,7 +45,6 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
   const listButton = useRef<HTMLButtonElement>(null);
   const [isCut, setIsCut] = useState(false);
   const [isListed, setIsListed] = useState(false);
-  const [menuAt, setMenuAt] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const renamed = tabs.find(tab => tab.id === renaming);
   const active = tabs.find(tab => tab.id === activeId);
@@ -81,8 +81,7 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
       onClose(tab.id);
       const next = tabs[index + 1] ?? tabs[index - 1];
       if (next) focusTab(next.id);
-    } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) setMenuAt(tab.id);
-    else return;
+    } else return;
     event.preventDefault();
   };
   // A chat the server does not know yet has no name to change.
@@ -91,6 +90,10 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
     { label: "Close tab", icon: <LuX />, onSelect: () => onClose(tab.id) },
     { label: "Close other tabs", icon: <LuCopyX />, disabled: tabs.length < 2, onSelect: () => onCloseOthers(tab.id) },
   ];
+  const tabMenu = useContextMenu<string>(id => {
+    const tab = tabs.find(other => other.id === id);
+    return tab ? { label: `Actions for ${chatTitle(tab.title)}`, items: tabItems(tab) } : null;
+  }, { look: VAULT_MENU_LOOK });
   // Asked about in the list button's own mark: a tab outside the strip that waits for an answer.
   const asks = tabs.some(tab => tab.id !== activeId && tab.state === "asking");
 
@@ -109,7 +112,7 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
               title={title}
               onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
               onAuxClick={event => { if (event.button === 1) onClose(tab.id); }}
-              onContextMenu={event => { event.preventDefault(); setMenuAt(tab.id); }}
+              onContextMenu={event => tabMenu.open(event, tab.id)}
             >
               <button
                 type="button"
@@ -129,11 +132,11 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
               <button type="button" className={styles.close} aria-label={`Close ${title}`} title="Close tab" tabIndex={isSelected ? 0 : -1} onClick={() => onClose(tab.id)}>
                 <LuX aria-hidden="true" />
               </button>
-              {menuAt === tab.id && <TabMenu id={tab.id} title={title} items={tabItems(tab)} onClose={() => setMenuAt(null)} />}
             </div>
           );
         })}
       </div>
+      {tabMenu.menu}
       {isCut && (
         <span className={styles.listed} data-asks={asks || undefined}>
           <Button ref={listButton} variant="ghost" size="sm" iconOnly icon={<LuChevronDown aria-hidden="true" />} aria-label={asks ? "All open chats, one waits for your answer" : "All open chats"} title="All open chats" aria-haspopup="dialog" aria-expanded={isListed} onClick={() => setIsListed(open => !open)} />
@@ -166,33 +169,5 @@ export const ChatTabs = ({ tabs, activeId, onSelect, onNew, onClose, onCloseOthe
       </div>
       {renamed && <RenameDialog title={chatTitle(renamed.title)} onSave={title => onRename(renamed.id, title)} onClose={() => setRenaming(null)} />}
     </div>
-  );
-};
-
-const TabMenu = ({ id, title, items, onClose }: { id: string; title: string; items: ActionMenuItem[]; onClose: () => void }) => {
-  const anchor = useRef<HTMLElement>(document.getElementById(`ai-tab-${id}`));
-  const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => { panel.current?.querySelector("button")?.focus(); }, []);
-  return (
-    <Popover
-      id={`ai-tab-menu-${id}`}
-      label={`Actions for ${title}`}
-      anchorRef={anchor}
-      className={styles.popover}
-      onClose={onClose}
-      onKeyDown={event => {
-        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-        if (step === 0) return;
-        event.preventDefault();
-        const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
-        buttons[(buttons.indexOf(document.activeElement as HTMLElement) + step + buttons.length) % buttons.length]?.focus();
-      }}
-    >
-      <div ref={panel}>
-        {items.map(item => (
-          <button key={item.label} type="button" className={styles.entry} disabled={item.disabled} onClick={() => { onClose(); item.onSelect?.(); }}>{item.icon}<span>{item.label}</span></button>
-        ))}
-      </div>
-    </Popover>
   );
 };

@@ -413,6 +413,23 @@ describe("GM editing on the spell sheet", () => {
     await waitFor(() => expect(within(list).getByRole("option", { name: /^Ember Ball/ })).toBeVisible());
   });
 
+  test("a right click on another spell's row selects it and opens its own menu once it has loaded", async () => {
+    const user = userEvent.setup();
+    serveSpells([fireball, raiseDead]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    await card("Fireball");
+
+    const row = within(await spellList()).getByRole("option", { name: /^Raise Dead/ });
+    pressRow(row);
+    fireEvent.contextMenu(row, { button: 2, clientX: 20, clientY: 20 });
+
+    const menu = within(await screen.findByRole("menu", { name: "Options for Raise Dead" }));
+    expect(currentUrl()).toBe(`/compendium?spell=${raiseDead.id}`);
+    await user.click(menu.getByRole("menuitem", { name: "Edit" }));
+    expect(await screen.findByRole("toolbar", { name: "Editing" })).toBeVisible();
+    expect(sheet().getByRole("textbox", { name: "Name" })).toHaveValue("Raise Dead");
+  });
+
   test("New spell needs a description; the created spell is then selected", async () => {
     const user = userEvent.setup();
     const library = serveSpells([fireball]);

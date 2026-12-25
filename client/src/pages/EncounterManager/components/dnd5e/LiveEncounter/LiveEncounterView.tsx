@@ -50,6 +50,7 @@ import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { CreatureReader } from "./CreatureReader/CreatureReader.js";
 import { DnD5eEntityCard, PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import { BoardLabel, FinalRosterLabel, GmEndedStrip, PlayerEndedStrip } from "./EndedBoard.js";
@@ -209,6 +210,13 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
 
   const shellRef = useRef<HTMLDivElement>(null);
   useOutsideLeave(isPlayerBoard ? effectBoard : undefined, shellRef, controller.boardAreaElement);
+  // Back leaves the open action, as Escape does, before it leaves the board. A sheet that was opened
+  // is a history entry over the board, so that one goes first.
+  useHistoryButtons("view", direction => {
+    if (direction === "forward") return false;
+    effectBoard.leave();
+    return true;
+  }, sheetRoute.boardActive && !!targets?.draft && (!controller.quickSheetShown || controller.restored));
   const openReactions = (id: number) => {
     if (gmBoard) return handleSelectEntity(id);
     openQuickSheet(id, shellRef.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`) ?? null);

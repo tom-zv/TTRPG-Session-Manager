@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -154,6 +154,28 @@ describe("GM audio workspace", () => {
     expect(within(nav()).queryByRole("link", { name: "Sound Manager" })).not.toBeInTheDocument();
     expect(audioRequests).toHaveLength(requestsBefore);
     expect(queryClient.getQueryCache().findAll({ queryKey: collectionKeys.all })).toEqual([]);
+  });
+
+  test("the mouse's Back and Forward move through the app's history, and Back stops at its first page", async () => {
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    const forward = vi.spyOn(window.history, "forward").mockImplementation(() => {});
+    const before: unknown = window.history.state;
+    renderWithProviders(<AppRoutes />, { route: "/campaigns", user: gm });
+    await screen.findByRole("heading", { name: "Campaigns" });
+
+    try {
+      window.history.replaceState({ idx: 0 }, "");
+      expect(fireEvent.mouseUp(document.body, { button: 3 })).toBe(false);
+      expect(back).not.toHaveBeenCalled();
+      window.history.replaceState({ idx: 1 }, "");
+      // Prevented, so the browser does not go back a second time.
+      expect(fireEvent.mouseUp(document.body, { button: 3 })).toBe(false);
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(fireEvent.mouseUp(document.body, { button: 4 })).toBe(false);
+      expect(forward).toHaveBeenCalledTimes(1);
+    } finally {
+      window.history.replaceState(before, "");
+    }
   });
 
   test("only the active GM section is exposed to focus and assistive technology", async () => {

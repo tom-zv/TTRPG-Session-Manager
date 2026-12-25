@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { folderRowId } from "src/components/Picker/soundTree.js";
 import { useFolderTree } from "../context/FolderTreeContext.js";
+import { useLibraryMenu } from "../hooks/useLibraryMenu.js";
 import { isSeedFolder } from "../utils/folderRules.js";
 import type { LibraryRow } from "../utils/libraryRows.js";
 import FileDisplay from "./FileDisplay.js";
@@ -16,6 +17,7 @@ export default function FolderDisplay() {
     rows, foldersById, selectedFileIds, setExpanded, handleFileSelect, search,
     fileSelection, requestDeleteFiles, requestDeleteFolder,
   } = useFolderTree();
+  const libraryMenu = useLibraryMenu();
   const list = useRef<HTMLUListElement>(null);
   const help = useId();
   const [treeActive, setTreeActive] = useState<string>();
@@ -152,6 +154,7 @@ export default function FolderDisplay() {
                 event.currentTarget.focus({ preventScroll: true });
                 activate(event, row);
               }}
+              onContextMenu={event => libraryMenu.open(event, folder ? { folderId: row.folderId } : { fileId: row.target.id })}
               onKeyDown={event => onKeyDown(event, row, index)}
               onDragStartCapture={() => setDragged(row.id)}
               onDragEndCapture={() => setDragged(undefined)}>
@@ -166,6 +169,7 @@ export default function FolderDisplay() {
         })}
         {windowed && <li role="none" style={{ height: (rows.length - (visible.at(-1) ?? -1) - 1) * ROW_HEIGHT }} />}
       </ul>
+      {libraryMenu.menu}
     </>
   );
 }

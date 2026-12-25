@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState, type RefObject } from "react
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
-import { ActionMenu, type ActionMenuItem } from "../../../ActionMenu/ActionMenu.js";
+import { ActionMenu, type ActionMenuHandle, type ActionMenuItem } from "../../../ActionMenu/ActionMenu.js";
 import { useLiveTarget } from "../../../sheetEditor/live/LiveField.js";
 import { useActiveEdit } from "../EntityEditContext.js";
 import styles from "./EntryCards.module.css";
@@ -98,10 +98,20 @@ export const EntryGrip: React.FC<EntryGripProps> = ({ id, label, actions, rowRef
   const menuRef = useRef<HTMLButtonElement>(null);
   useLiveTarget([`${id}.menu`], menuRef);
   const helpId = useId();
+  const handle = useRef<ActionMenuHandle>(null);
+  // A right click anywhere on the entry opens the menu there.
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return undefined;
+    const open = (event: MouseEvent) => handle.current?.openAt(event);
+    row.addEventListener("contextmenu", open);
+    return () => row.removeEventListener("contextmenu", open);
+  }, [rowRef]);
   return (
     // Focusing it settles any open editor.
     <span className={styles.entryTools} onFocus={() => void edit.claim()}>
       <ActionMenu
+        ref={handle}
         label={label}
         items={actions.items}
         beforeOpen={() => edit.claim()}

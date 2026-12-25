@@ -22,10 +22,12 @@ import {
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
+import type { SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
+import { RecordMenu } from "../browser/RowMenu.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
 import { CompendiumLink } from "../RichText/CompendiumLink.js";
-import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { UnsavedBar } from "../sheetEditor/DraftSlot.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
@@ -66,7 +68,7 @@ type SpellBrowserProps = {
   /** The Compendium owns the selection and its URL (?spell=<id>). */
   selectedId: number | null;
   /** Select a spell, or clear the selection with null. */
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
   /** The spell in edit mode, from the URL (?spell=<id>&edit=1, ?spell=new&from=<id>); GMs only. */
   editing: EditLocation | null;
   /** Open edit mode as a new history entry. */
@@ -357,7 +359,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
               selectedId={selectedId}
               onSelect={(id, via) => {
                 if (shownSlot && editorRef.current?.settle() === false) return;
-                onSelect(id);
+                onSelect(id, via);
                 detailState.onRowSelected(id, via);
               }}
               onActivate={detailState.open}
@@ -370,6 +372,7 @@ export const SpellBrowser: React.FC<SpellBrowserProps> = ({ isActive, selectedId
         {detail}
       </>}
       detailLabel="Spell details"
+      rowMenus={isGm}
       dialogTitle={shownSlot && showingNew ? "New spell" : selectedSummary?.name ?? openSpell?.name ?? "Spell"}
       // A dialog takes over the narrow reader's dialog until it closes.
       hasSelection={showsRecord && (selectedSummary !== undefined || (!listed && selectedId !== null) || showingNew) && overlay === null}
@@ -413,7 +416,7 @@ const EditingActions: React.FC<{ record: Spell; visibilityActions: (spell: Spell
   const { data: live } = useSpell(record.id);
   const spell = live ?? record;
   const items = visibilityActions(spell);
-  return items.length > 0 ? <ActionMenu label={`Actions for ${spell.name}`} items={items} /> : null;
+  return items.length > 0 ? <RecordMenu recordId={spell.id} label={`Actions for ${spell.name}`} items={items} /> : null;
 };
 
 /** A campaign taken off no longer has the spell; when that is the current campaign, the spell leaves this view. */
@@ -536,7 +539,7 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, listed, selectedId, 
       error={error?.message ?? (spell === null ? "That spell is not available." : undefined)}
       renderSpell={renderSpell}
       headingId={`spell-heading-${entry.id}`}
-      headerAction={actions && spell ? <ActionMenu label={`Options for ${spell.name}`} items={spellMenu(spell, actions)} /> : undefined}
+      headerAction={actions && spell ? <RecordMenu recordId={spell.id} label={`Options for ${spell.name}`} items={spellMenu(spell, actions)} /> : undefined}
       notice={spell ? actions?.visibilityNotice(spell) : undefined}
       provenance={spell ? <ProvenanceNote origin={spell.origin ?? "homebrew"} source={spell.source} formerly={spell.formerly} /> : undefined}
       footer={actions ? <SpellUsagePanel spellId={entry.id} isActive={isActive} /> : undefined}

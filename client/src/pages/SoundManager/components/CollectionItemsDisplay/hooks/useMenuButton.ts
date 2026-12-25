@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
+import { leavesContextMenu, menuPointOf, useCloseOnWheel } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 
 type FocusTarget = "first" | "last";
 
@@ -20,6 +22,7 @@ const focusItem = (refs: Array<HTMLButtonElement | null>, target: FocusTarget) =
  * - In the menu, ArrowUp/ArrowDown wrap, Home/End jump, Escape closes and refocuses the trigger,
  *   Tab closes and lets focus move on. On the open menu's trigger, Escape closes it and Tab closes
  *   it and moves on from the trigger. A press outside closes it (the Popover reports that).
+ * - `openAt` opens it at the pointer instead, for a right click on what the button belongs to.
  * - Hovering an item focuses it, so pointer and keyboard highlight the same item.
  */
 export function useMenuButton() {
@@ -28,6 +31,9 @@ export function useMenuButton() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const focusOnOpen = useRef<FocusTarget | null>(null);
+  // Set while the menu is at the pointer rather than under the button.
+  const pointRef = useRef<PopoverAnchor | null>(null);
+  const [isAtPointer, setIsAtPointer] = useState(false);
 
   useEffect(() => {
     if (!isOpen || focusOnOpen.current === null) return;
@@ -37,13 +43,24 @@ export function useMenuButton() {
 
   const open = (focus: FocusTarget | null) => {
     focusOnOpen.current = focus;
+    setIsAtPointer(false);
     setIsOpen(true);
   };
 
+  const openAt = useCallback((event: MouseEvent) => {
+    if (leavesContextMenu(event)) return;
+    event.preventDefault();
+    pointRef.current = menuPointOf(event, { fallback: triggerRef.current }).anchor;
+    focusOnOpen.current = "first";
+    setIsAtPointer(true);
+    setIsOpen(true);
+  }, []);
+
   const close = useCallback((returnFocus: boolean) => {
     setIsOpen(false);
-    if (returnFocus) triggerRef.current?.focus();
-  }, []);
+    if (returnFocus) (isAtPointer ? pointRef : triggerRef).current?.focus();
+  }, [isAtPointer]);
+  useCloseOnWheel(menuId, () => close(false), isOpen && isAtPointer);
 
   const handleMenuKeyDown = (event: React.KeyboardEvent) => {
     const buttons = presentItems(itemRefs.current);
@@ -109,7 +126,7 @@ export function useMenuButton() {
 
   const menuProps = {
     id: menuId,
-    anchorRef: triggerRef,
+    anchorRef: isAtPointer ? pointRef : triggerRef,
     role: "menu" as const,
     // Inside a modal, the menu must render in it or the modal makes it inert.
     portalContainer: modalContainer(triggerRef.current),
@@ -128,5 +145,5 @@ export function useMenuButton() {
     },
   });
 
-  return { isOpen, close, triggerProps, menuProps, itemProps };
+  return { isOpen, isAtPointer, openAt, close, triggerRef, triggerProps, menuProps, itemProps };
 }

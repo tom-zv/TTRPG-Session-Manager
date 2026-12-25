@@ -23,6 +23,9 @@ interface NotePaneProps {
   onSelectTab: (tabId: string, replace?: boolean) => void;
   onNavigateHistory: (direction: NoteHistoryDirection) => void;
   onCloseTab: (tabId: string) => void;
+  onCloseTabs: (tabIds: readonly string[]) => void;
+  /** Shows a tab's note in a pane to the right too; none when no more panes fit. */
+  onSplitWithNote?: (path: string) => void;
   onNewTab: () => void;
   canSplitOnDrop: () => boolean;
   onDropOpenNote: (path: string, toIndex?: number) => void;
@@ -59,7 +62,7 @@ function NoteTabBody({ tabId, isVisible, session, ...viewProps }: NoteTabBodyPro
 
 export function NotePane({
   pane, index, viewProps, dirtyTabIds, tabSessions, isActivePane,
-  onActivatePane, onSelectTab, onCloseTab, onNewTab, onSplitRight, onClosePane,
+  onActivatePane, onSelectTab, onCloseTab, onCloseTabs, onSplitWithNote, onNewTab, onSplitRight, onClosePane,
   onNavigateHistory,
   canSplitOnDrop, onDropOpenNote, onDropSplitNote, onDropMoveTab, onDropReorderTab,
 }: NotePaneProps) {
@@ -143,6 +146,8 @@ export function NotePane({
         onSelectTab={onSelectTab}
         onNavigateHistory={onNavigateHistory}
         onCloseTab={onCloseTab}
+        onCloseTabs={onCloseTabs}
+        onSplitWithNote={onSplitWithNote}
         onNewTab={onNewTab}
         onNoteDrop={dropOnTabBar}
         isActivePane={isActivePane}

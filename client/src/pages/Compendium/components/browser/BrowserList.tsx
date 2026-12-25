@@ -1,7 +1,9 @@
 import React, { memo, startTransition, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
+import { leavesContextMenu, menuPointOf } from "../ActionMenu/contextMenu.js";
 import { BrowserActiveContext } from "./BrowserLayout.js";
+import { useAskRowMenu } from "./RowMenu.js";
 import styles from "./Browser.module.css";
 
 export type SelectVia = "pointer" | "keyboard";
@@ -211,6 +213,17 @@ export const BrowserList = <Item,>({
     }
   };
 
+  // The press before it selected the row under the pointer. The menu key is for the selected row.
+  const askRowMenu = useAskRowMenu();
+  const handleContextMenu = (event: React.MouseEvent) => {
+    if (!askRowMenu || leavesContextMenu(event)) return;
+    const pressed = (event.target as Element).closest<HTMLElement>('[role="option"]');
+    const row = pressed ?? (event.button === 2 || selectedOptionId === null ? null : listRef.current?.querySelector<HTMLElement>(`#${selectedOptionId}`));
+    if (!row) return;
+    event.preventDefault();
+    askRowMenu({ id: Number(row.id.slice(idPrefix.length + 1)), point: menuPointOf(event, pressed ? {} : { under: row }) });
+  };
+
   const pick = useStableCallback((id: number) => {
     listRef.current?.focus();
     onSelect(id, "pointer");
@@ -257,6 +270,7 @@ export const BrowserList = <Item,>({
       tabIndex={0}
       aria-activedescendant={selectedDrawn && selectedOptionId !== null ? selectedOptionId : undefined}
       onKeyDown={handleKeyDown}
+      onContextMenu={handleContextMenu}
     >
       {rows}
       {waiting > 0 && <div role="presentation" className={styles.rowGroup} style={{ "--row-count": waiting } as React.CSSProperties} />}

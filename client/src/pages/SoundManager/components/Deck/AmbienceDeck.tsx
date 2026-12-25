@@ -1,8 +1,10 @@
 import { audioFiles } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { PiSpeakerHighFill } from "react-icons/pi";
+import { MdClose, MdEdit } from "react-icons/md";
+import { PiPlayFill, PiSpeakerHighFill, PiStopFill } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { calculateStackDropIndex } from "src/utils/gridDropUtils.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import {
@@ -30,6 +32,7 @@ import { AmbienceLayer } from "./AmbienceLayer.js";
 import { RunningScene } from "./RunningScene.js";
 import { SceneArt } from "./SceneArt.js";
 import { useAppendToCollection } from "./useAppendToCollection.js";
+import { useCollectionDialogs } from "./useCollectionDialogs.js";
 import type { AmbienceScenes } from "./useDeckCollections.js";
 import styles from "./Deck.module.css";
 import ambienceStyles from "./Ambience.module.css";
@@ -54,6 +57,18 @@ export const AmbienceDeck: React.FC<AmbienceScenes> = ({
   const addSounds = useAddSounds("ambience", selected);
 
   const { mutate: append } = useAppendToCollection("ambience");
+  const { toggleAudioItem } = useAudioItemControls();
+  const { edit, askToDelete, dialogs } = useCollectionDialogs("ambience");
+  const sceneMenu = useContextMenu<AudioCollection>((scene) => ({
+    label: `Actions for ${scene.name}`,
+    items: [
+      scene.id === playingCollectionId
+        ? { label: "Stop", icon: <PiStopFill />, onSelect: () => toggleAudioItem(scene) }
+        : { label: "Play", icon: <PiPlayFill />, onSelect: () => toggleAudioItem(scene) },
+      { label: "Edit", icon: <MdEdit />, onSelect: () => edit(scene) },
+      { label: "Delete collection", icon: <MdClose />, danger: true, ruleBefore: true, onSelect: () => askToDelete(scene) },
+    ],
+  }));
 
   return (
     <>
@@ -77,6 +92,7 @@ export const AmbienceDeck: React.FC<AmbienceScenes> = ({
           playingId={playingCollectionId}
           acceptedDropTypes={AMBIENCE_DROP_TYPES}
           onDropItems={(collection, items) => append({ collectionId: collection.id, items })}
+          onContextMenu={sceneMenu.open}
           status={
             <RunningScene
               collections={collections}
@@ -112,6 +128,8 @@ export const AmbienceDeck: React.FC<AmbienceScenes> = ({
       </div>
 
       {addSounds.picker}
+      {sceneMenu.menu}
+      {dialogs}
 
       {createCollection && (
         <CreateCollectionDialog

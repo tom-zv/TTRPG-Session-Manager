@@ -17,10 +17,11 @@ import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query
 import { EFFECT_KEYS } from "../api/query/useEffectQueries.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
-import { isFollowedRecordLink, leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
+import { isFollowedRecordLink, isRecordLink, leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
 import { ReaderMemory, useReaderMemory } from "../hooks/useReaderMemory.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
+import type { SelectVia } from "./browser/BrowserList.js";
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
@@ -79,6 +80,7 @@ export const Compendium: React.FC = () => {
     record: `${section}:${section === "entities" ? playerView : ""}:${selection[section] ?? ""}`,
     addressed,
     hasRecord: selection[section] !== null,
+    linked: isRecordLink(location.search, location.state),
     followed: isFollowedRecordLink(location.search, location.state, navigationType),
     enabled: !edits[section] && !buildGuarded,
   });
@@ -120,6 +122,11 @@ export const Compendium: React.FC = () => {
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
   const [effectsReader, setEffectsReader] = useState<HTMLDivElement | null>(null);
   const [optionsReader, setOptionsReader] = useState<HTMLDivElement | null>(null);
+
+  // Each record pressed in turn is a step for Back. The arrow keys only pass over records, and a narrow
+  // screen returns to its list by closing the record.
+  const choose = (from: CompendiumSection, id: number | null, via?: SelectVia) =>
+    select(from, id, { asStep: via === "pointer" && !isNarrow });
 
   const switchSection = (next: CompendiumSection) => {
     if (next !== section) mayLeaveSheet(() => showSection(next));
@@ -219,7 +226,7 @@ export const Compendium: React.FC = () => {
                       isActive={isActive && section === "spells"}
                       // A new spell's draft is not a selection; the previous one returns when it closes.
                       selectedId={edits.spells?.target === "new" ? null : selection.spells}
-                      onSelect={id => select("spells", id)}
+                      onSelect={(id, via) => choose("spells", id, via)}
                       editing={edits.spells}
                       onEdit={edit => editRecord("spells", edit)}
                       onEditEnd={selected => endEdit("spells", selected)}
@@ -252,7 +259,7 @@ export const Compendium: React.FC = () => {
                         isActive={entitiesActive}
                         // A new entity's draft is not a selection; the previous one returns when it closes.
                         selectedId={edits.entities?.target === "new" ? null : selection.entities}
-                        onSelect={id => select("entities", id)}
+                        onSelect={(id, via) => choose("entities", id, via)}
                         editing={edits.entities}
                         onEdit={edit => editRecord("entities", edit)}
                         onEditEnd={selected => endEdit("entities", selected)}
@@ -268,7 +275,7 @@ export const Compendium: React.FC = () => {
                         sheetNavigation={sheetNavigation}
                         isActive={entitiesActive}
                         selectedId={selection.entities}
-                        onSelect={id => select("entities", id)}
+                        onSelect={(id, via) => choose("entities", id, via)}
                       />
                     )}
                   </ReferenceVisit.Provider>
@@ -299,7 +306,7 @@ export const Compendium: React.FC = () => {
                         isActive={isActive && section === "items"}
                         // A new item's draft is not a selection; the previous one returns when it closes.
                         selectedId={edits.items?.target === "new" ? null : selection.items}
-                        onSelect={id => select("items", id)}
+                        onSelect={(id, via) => choose("items", id, via)}
                         editing={edits.items}
                         onEdit={edit => editRecord("items", edit)}
                         onEditEnd={selected => endEdit("items", selected)}
@@ -329,7 +336,7 @@ export const Compendium: React.FC = () => {
                           key={ITEM_KEYS.scopeSegment(viewer)}
                           viewer={viewer}
                           selectedId={selection.options}
-                          onSelect={id => select("options", id)}
+                          onSelect={id => choose("options", id, "pointer")}
                         />
                       )}
                     </ReferenceVisit.Provider>
@@ -354,7 +361,7 @@ export const Compendium: React.FC = () => {
                         key={ITEM_KEYS.scopeSegment(viewer)}
                         viewer={viewer}
                         selectedId={selection.effects}
-                        onSelect={id => select("effects", id)}
+                        onSelect={(id, via) => choose("effects", id, via)}
                       />
                     )}
                   </BrowserDetailSlot.Provider>

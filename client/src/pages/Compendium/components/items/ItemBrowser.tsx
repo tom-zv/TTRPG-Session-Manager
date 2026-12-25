@@ -24,10 +24,11 @@ import {
 import { useDebouncedValue } from "../../../../hooks/useDebouncedValue.js";
 import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
-import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail, type BrowserDetail } from "../browser/BrowserLayout.js";
-import { BrowserList } from "../browser/BrowserList.js";
+import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
+import { RecordMenu } from "../browser/RowMenu.js";
 import { GiveItemDialog } from "./GiveItemDialog.js";
 import { ItemCard } from "./ItemCard.js";
 import { EMPTY_ITEM_FILTERS, ItemFilters, type ItemFilterState } from "./ItemFilters.js";
@@ -62,7 +63,7 @@ type ItemBrowserProps = {
   isActive: boolean;
   /** The Compendium owns the selection and its URL (?item=<id>). */
   selectedId: number | null;
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
   /** The item in edit mode, from the URL (?item=<id>&edit=1, ?item=new&from=<id>); GMs only. */
   editing: EditLocation | null;
   /** Open edit mode as a new history entry. */
@@ -368,7 +369,8 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
     const record = liveRecord ?? slot.record;
     // Give and visibility are not part of the draft: they act on the stored item at once.
     const actions = record.id > 0 && (
-      <ActionMenu
+      <RecordMenu
+        recordId={record.id}
         label={`Actions for ${record.name}`}
         items={[
           ...(record.kind === "concrete"
@@ -498,7 +500,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
                 selectedId={selectedId}
                 onSelect={(id, via) => {
                   if (slot && editorRef.current?.settle() === false) return;
-                  onSelect(id);
+                  onSelect(id, via);
                   detailState.onRowSelected(id, via);
                 }}
                 onActivate={detailState.open}
@@ -511,6 +513,7 @@ const ItemCatalog: React.FC<ItemCatalogProps> = ({
           {detail}
         </>}
         detailLabel="Item details"
+        rowMenus={isGm}
         dialogTitle={slot && showingNew ? "New item" : selected?.name ?? "Item"}
         // A give or delete confirmation takes over the narrow reader's dialog until it closes.
         hasSelection={isActive && (selectedId !== null || showingNew) && overlay === null}
@@ -606,7 +609,7 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
       item={item}
       viewer={viewer}
       onSelect={onSelect}
-      headerAction={actions ? <ActionMenu label={`Actions for ${item.name}`} items={menuItems} /> : undefined}
+      headerAction={actions ? <RecordMenu recordId={item.id} label={`Actions for ${item.name}`} items={menuItems} /> : undefined}
       notice={visibilityNotice?.(item)}
       provenance={<ProvenanceNote origin={item.origin} source={item.source} />}
       footer={actions ? <ItemUsagePanel viewer={viewer} itemId={item.id} /> : undefined}

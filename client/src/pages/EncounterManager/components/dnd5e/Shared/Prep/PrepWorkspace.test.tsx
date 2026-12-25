@@ -1,4 +1,4 @@
-import { renderHook, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
@@ -72,6 +72,24 @@ test("opening combatants group by side with the party first, reserves stay out, 
     expect(screen.queryByRole("button", { name: control })).toBeNull();
   }
   expect(screen.queryByRole("textbox", { name: /Initiative for/ })).toBeNull();
+});
+
+test("a right click on a roster row opens that combatant's actions, and none while the roster is locked", async () => {
+  installLayoutApis();
+  templates([]);
+  const rows: Row[] = [
+    { templateId: 1, name: "Mira", role: "pc", affiliation: "party" },
+    { templateId: 2, name: "Hound", role: "creature", affiliation: "enemy" },
+  ];
+  const { unmount } = render(board(rows));
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Hound" }), { button: 2, clientX: 5, clientY: 5 });
+  expect(screen.getByRole("button", { name: "More actions for Hound" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "More actions for Mira" })).toHaveAttribute("aria-expanded", "false");
+  unmount();
+
+  render(board(rows), { editable: false });
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Hound" }), { button: 2, clientX: 5, clientY: 5 });
+  expect(screen.queryByRole("button", { name: "More actions for Hound", expanded: true })).toBeNull();
 });
 
 test("an empty board has one starting point, and Reserves stays reachable at zero", async () => {

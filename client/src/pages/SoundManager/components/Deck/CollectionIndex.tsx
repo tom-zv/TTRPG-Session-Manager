@@ -32,6 +32,8 @@ type CollectionIndexProps = {
   /** Drag payload types (`file`, `macro`) a drop on a row adds to that collection. */
   acceptedDropTypes: readonly DragType<AudioDrag>[];
   onDropItems: (collection: AudioCollection, items: AudioItem[]) => void;
+  /** The right-click menu of a row. */
+  onContextMenu?: (event: React.MouseEvent, collection: AudioCollection) => void;
   /** Between the rows and the create command: what is playing out of sight. */
   status?: React.ReactNode;
   /** The command under the rows, e.g. "New board". */
@@ -57,6 +59,7 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
   playingId,
   acceptedDropTypes,
   onDropItems,
+  onContextMenu,
   status,
   createLabel,
   onCreate,
@@ -197,6 +200,7 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
                   data-drag-over={dragOverId === collection.id || undefined}
                   title={collection.name}
                   onClick={() => onSelect(collection.id)}
+                  onContextMenu={(event) => onContextMenu?.(event, collection)}
                   onDragEnter={(event) => handleDragEnter(event, collection)}
                   onDragOver={(event) => allowDrop(event, acceptedDropTypes)}
                   onDragLeave={handleDragLeave}

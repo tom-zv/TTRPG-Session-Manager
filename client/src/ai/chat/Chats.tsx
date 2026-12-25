@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LuPencil, LuTrash } from "react-icons/lu";
+import { LuMessageSquare, LuPencil, LuTrash } from "react-icons/lu";
 import { MAX_AI_TITLE_LENGTH, type AiChatSummary } from "shared/domain/ai/chat.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { FormErrorAlert } from "src/components/FormControls/index.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { ProviderIcon } from "./icons.js";
 import styles from "./Chats.module.css";
 
@@ -98,6 +99,18 @@ export const HistoryDialog = ({ chats, openIds, providerNames, onOpen, onRename,
   const [problem, setProblem] = useState<string | null>(null);
   const wanted = query.trim().toLowerCase();
   const shown = chats.filter(chat => chatTitle(chat.title).toLowerCase().includes(wanted));
+  const open = (id: string) => { onClose(); onOpen(id); };
+  const menu = useContextMenu<string>(id => {
+    const chat = shown.find(other => other.id === id);
+    return chat ? {
+      label: `Actions for ${chatTitle(chat.title)}`,
+      items: [
+        { label: "Open", icon: <LuMessageSquare />, onSelect: () => open(id) },
+        { label: "Rename", icon: <LuPencil />, onSelect: () => setRenaming(chat) },
+        { label: "Delete", icon: <LuTrash />, danger: true, ruleBefore: true, onSelect: () => setDeleting(chat) },
+      ],
+    } : null;
+  });
   return (
     <Dialog isOpen onClose={onClose} title="All chats" className={styles.dialog}>
       <input type="search" aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />
@@ -106,8 +119,8 @@ export const HistoryDialog = ({ chats, openIds, providerNames, onOpen, onRename,
         {shown.map(chat => {
           const title = chatTitle(chat.title);
           return (
-            <li key={chat.id}>
-              <button type="button" className={styles.historyChat} onClick={() => { onClose(); onOpen(chat.id); }}>
+            <li key={chat.id} onContextMenu={event => menu.open(event, chat.id)}>
+              <button type="button" className={styles.historyChat} onClick={() => open(chat.id)}>
                 <ProviderIcon providerId={chat.providerId} />
                 <span className={styles.historyText}>
                   <span className={styles.historyTitle}>{title}</span>
@@ -121,6 +134,7 @@ export const HistoryDialog = ({ chats, openIds, providerNames, onOpen, onRename,
           );
         })}
       </ul>
+      {menu.menu}
       {shown.length === 0 && <p className={styles.none}>{wanted ? "No chat has this in its name." : "No chats yet."}</p>}
       {renaming && <RenameDialog title={chatTitle(renaming.title)} onSave={title => onRename(renaming.id, title)} onClose={() => setRenaming(null)} />}
       <ConfirmDialog

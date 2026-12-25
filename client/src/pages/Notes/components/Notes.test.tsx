@@ -447,6 +447,31 @@ test("Ctrl-click opens another tab, and switching tabs preserves the dirty draft
   expect(within(kept).getByRole("button", { name: "Restore" })).toBeVisible();
 });
 
+test("Close others in a tab's right-click menu asks once for the drafts in them, and closes all or none.", async () => {
+  const user = userEvent.setup();
+  await renderDragWorkspace();
+  const edit = screen.getByRole("button", { name: "Edit" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  await typeNoteText(user, screen.getByRole("textbox", { name: "Note text" }), " My draft.");
+  for (const name of ["Atlas Primer", "Atlas & Coast"]) {
+    fireEvent.click(await vault().findByRole("button", { name }), { ctrlKey: true });
+    await screen.findByRole("tab", { name, selected: true });
+  }
+  const closeOthers = async () => {
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "Atlas Primer" }), { button: 2, clientX: 10, clientY: 10 });
+    await user.click(screen.getByRole("menuitem", { name: "Close others" }));
+  };
+
+  await closeOthers();
+  await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
+  expect(screen.getAllByRole("tab")).toHaveLength(3);
+
+  await closeOthers();
+  await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+  expect(screen.getAllByRole("tab")).toEqual([screen.getByRole("tab", { name: "Atlas Primer", selected: true })]);
+});
+
 test("Back and Forward follow the selected tab, and opening another note clears only its Forward history.", async () => {
   await renderDragWorkspace();
   const back = pane(1).getByRole("button", { name: "Back" });

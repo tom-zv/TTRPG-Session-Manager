@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { FiX } from "react-icons/fi";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { Button } from "../Button/Button.js";
 import { isDetached, Popover, type PopoverAnchor } from "../Popover/Popover.js";
 import styles from "./Picker.module.css";
@@ -140,6 +141,9 @@ export function PickerPopup({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
+
+  // Registered after the Popover's own, so it is asked first, and what it declines closes the popup.
+  useHistoryButtons("overlay", direction => direction === "back" && handleEscape.current());
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();

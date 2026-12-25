@@ -1,6 +1,7 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { LuCheck, LuChevronRight, LuCopy, LuEllipsis, LuPin, LuSparkles, LuX } from "react-icons/lu";
 import type { AiAnswer, AiMessage, AiToolCall, AiUserMessage } from "shared/domain/ai/chat.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { NoteMarkdown } from "src/pages/Notes/components/NoteMarkdown/NoteMarkdown.js";
 import { answerBlocks } from "./answerBlocks.js";
 import type { AiChatArea } from "./area.js";
@@ -75,6 +76,22 @@ const CopyButton = ({ text }: { text: string }) => {
   );
 };
 
+/** Right click copies the whole message; marked text and pictures keep the browser's menu, which can copy those. */
+const useCopyMenu = (text: string) => {
+  const menu = useContextMenu<null>(() => text ? {
+    label: "Message actions",
+    items: [{
+      label: "Copy message", icon: <LuCopy />,
+      onSelect: () => { navigator.clipboard.writeText(text).catch(() => undefined); },
+    }],
+  } : null);
+  const onContextMenu = (event: MouseEvent) => {
+    const isPicture = event.target instanceof Element && event.target.closest("img") !== null;
+    if (!isPicture && (window.getSelection()?.isCollapsed ?? true)) menu.open(event, null);
+  };
+  return { menu: menu.menu, onContextMenu };
+};
+
 const NoteChip = ({ path, label, area, isPinned }: { path: string | undefined; label: string; area: AiChatArea; isPinned?: boolean }) => {
   const words = <>{isPinned && <LuPin aria-label="Pinned" />}{label}</>;
   return path && area.notePaths.includes(path)
@@ -101,21 +118,25 @@ interface Owner {
   chatId: string;
 }
 
-const UserMessage = ({ message, area, userId, chatId }: { message: AiUserMessage; area: AiChatArea } & Owner) => (
-  <div className={styles.user}>
-    {(message.activeNote || message.pinned || message.prompt?.reviewed || message.readOnly) && (
-      <div className={styles.context}>
-        {message.prompt?.reviewed && <span className={styles.chip} title={message.prompt.path}>Prompt: {message.prompt.name}</span>}
-        {message.readOnly && <span className={styles.chip}>Read-only</span>}
-        {message.activeNote && <NoteChip path={message.activeNote.path} label={contextLabel(message.activeNote)} area={area} />}
-        {message.pinned?.map(path => <NoteChip key={path} path={path} label={noteName(path)} area={area} isPinned />)}
-      </div>
-    )}
-    {message.pictures && <StoredPictures userId={userId} chatId={chatId} pictures={message.pictures} />}
-    {message.text && <UserText text={message.text} area={area} />}
-    {message.text && <CopyButton text={message.text} />}
-  </div>
-);
+const UserMessage = ({ message, area, userId, chatId }: { message: AiUserMessage; area: AiChatArea } & Owner) => {
+  const { menu, onContextMenu } = useCopyMenu(message.text);
+  return (
+    <div className={styles.user} onContextMenu={onContextMenu}>
+      {(message.activeNote || message.pinned || message.prompt?.reviewed || message.readOnly) && (
+        <div className={styles.context}>
+          {message.prompt?.reviewed && <span className={styles.chip} title={message.prompt.path}>Prompt: {message.prompt.name}</span>}
+          {message.readOnly && <span className={styles.chip}>Read-only</span>}
+          {message.activeNote && <NoteChip path={message.activeNote.path} label={contextLabel(message.activeNote)} area={area} />}
+          {message.pinned?.map(path => <NoteChip key={path} path={path} label={noteName(path)} area={area} isPinned />)}
+        </div>
+      )}
+      {message.pictures && <StoredPictures userId={userId} chatId={chatId} pictures={message.pictures} />}
+      {message.text && <UserText text={message.text} area={area} />}
+      {message.text && <CopyButton text={message.text} />}
+      {menu}
+    </div>
+  );
+};
 
 /** Drawn again only when its text changes: `NoteMarkdown` makes its links anew then, and they lose their hover and focus. */
 const Block = memo(function Block({ text, notePaths, assetPaths }: { text: string } & Pick<AiChatArea, "notePaths" | "assetPaths">) {
@@ -129,8 +150,9 @@ const Prose = ({ text, area }: { text: string; area: AiChatArea }) => {
 
 const Answer = ({ message, area }: { message: AiAnswer; area: AiChatArea }) => {
   const text = message.parts.flatMap(part => (part.type === "text" ? [part.text.trim()] : [])).join("\n\n").trim();
+  const { menu, onContextMenu } = useCopyMenu(message.state === "running" ? "" : text);
   return (
-    <div className={styles.answer}>
+    <div className={styles.answer} onContextMenu={onContextMenu}>
       {message.parts.map((part, index) => {
         switch (part.type) {
           case "text":
@@ -146,6 +168,7 @@ const Answer = ({ message, area }: { message: AiAnswer; area: AiChatArea }) => {
         }
       })}
       {text && message.state !== "running" && <CopyButton text={text} />}
+      {menu}
     </div>
   );
 };

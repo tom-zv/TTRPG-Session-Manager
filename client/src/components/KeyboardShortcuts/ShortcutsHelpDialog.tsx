@@ -4,6 +4,7 @@ import {
   useKeyboardShortcutsContext,
   useShortcutRegistrySnapshot,
 } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { useCloseOnHistoryBack } from "src/hooks/useHistoryButtons.js";
 import type { ShortcutDisplayItem } from "src/services/keyboard/shortcuts.js";
 import { KeyHint } from "./KeyHint.js";
 import styles from "./ShortcutsHelpDialog.module.css";
@@ -37,6 +38,7 @@ export const ShortcutsHelpDialog: React.FC = () => {
   const helpOpen = ctx?.helpOpen ?? false;
   const closeHelp = ctx?.closeHelp;
   const setHelpDialogElement = ctx?.setHelpDialogElement;
+  useCloseOnHistoryBack(() => closeHelp?.(), helpOpen);
 
   useEffect(() => {
     const dialog = dialogRef.current;

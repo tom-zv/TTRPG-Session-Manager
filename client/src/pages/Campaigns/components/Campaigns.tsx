@@ -29,6 +29,7 @@ import { CreateButton } from "src/components/CreateButton/CreateButton.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { Invitations } from "./Invitations.js";
 import { LevelPartyDialog } from "./LevelPartyDialog.js";
 import { ResetPasswordDialog } from "./ResetPasswordDialog.js";
@@ -219,9 +220,22 @@ const CampaignCard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const restore = useRestoreCampaign(campaign.id);
   const headingId = `campaign-${campaign.id}`;
   const readOnly = campaign.archived;
+  const menu = useContextMenu<null>(() => ({
+    label: `Actions for ${campaign.name}`,
+    items: readOnly
+      ? [{ label: "Restore", icon: <FiRotateCcw />, disabled: restore.isPending, onSelect: () => restore.mutate() }]
+      : [
+        ...(editing ? [] : [{ label: "Edit", icon: <FiEdit2 />, onSelect: () => setEditing(true) }]),
+        { label: "Archive", icon: <FiArchive />, onSelect: () => setConfirmingArchive(true) },
+      ],
+  }));
 
   return (
-    <li className={`${styles.card} ${readOnly ? styles.archivedCard : ""}`} aria-labelledby={headingId}>
+    <li
+      className={`${styles.card} ${readOnly ? styles.archivedCard : ""}`}
+      aria-labelledby={headingId}
+      onContextMenu={event => menu.open(event, null)}
+    >
       {editing ? <CampaignForm campaign={campaign} onDone={() => setEditing(false)} /> : (
         <div className={styles.cardHead}>
           <div className={styles.titleBlock}>
@@ -258,6 +272,7 @@ const CampaignCard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
       {restore.error && <p role="alert" className={styles.error}>{errorMessage(restore.error)}</p>}
       <Roster campaign={campaign} readOnly={readOnly} />
       <Party campaign={campaign} readOnly={readOnly} />
+      {menu.menu}
       {confirmingArchive && (
         <ArchiveDialog campaign={campaign} returnFocusRef={archiveRef} onClose={() => setConfirmingArchive(false)} />
       )}
@@ -298,6 +313,20 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
   const [resetting, setResetting] = useState<CampaignMemberDTO | null>(null);
   const resetRef = useRef<HTMLButtonElement>(null);
 
+  const menu = useContextMenu<{ userId: number; resetButton: HTMLButtonElement | null }>(({ userId, resetButton }) => {
+    const member = members?.find((other) => other.userId === userId);
+    return member && !readOnly ? {
+      label: `Actions for ${member.username}`,
+      items: [
+        { label: "Reset password", icon: <FiKey />, onSelect: () => { resetRef.current = resetButton; setResetting(member); } },
+        {
+          label: "Remove from campaign", icon: <FiX />, danger: true, ruleBefore: true, disabled: remove.isPending,
+          onSelect: () => remove.mutate(userId),
+        },
+      ],
+    } : null;
+  });
+
   const memberIds = new Set(members?.map((member) => member.userId));
   const candidates = users?.filter((user) => !user.isGm && !memberIds.has(user.id)) ?? [];
   const count = members?.length ?? campaign.memberCount ?? 0;
@@ -310,7 +339,11 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
       {error && <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       <ul className={styles.members}>
         {members?.map((member) => (
-          <li key={member.userId} className={styles.member}>
+          <li
+            key={member.userId}
+            className={styles.member}
+            onContextMenu={(event) => menu.open(event, { userId: member.userId, resetButton: event.currentTarget.querySelector("button") })}
+          >
             <span className={styles.avatar} aria-hidden="true">{member.username.charAt(0).toUpperCase()}</span>
             <span>{member.username}</span>
             {!readOnly && (
@@ -355,6 +388,7 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
       )}
       {!readOnly && <Invitations campaign={campaign} />}
+      {menu.menu}
       {resetting && (
         <ResetPasswordDialog campaignId={campaign.id} member={resetting} returnFocusRef={resetRef} onClose={() => setResetting(null)} />
       )}
@@ -384,18 +418,27 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
   const emptyNoteId = useId();
   const empty = party !== undefined && party.length === 0;
 
+  const menu = useContextMenu<number>((entityId) => {
+    const member = party?.find((other) => other.entityId === entityId);
+    return member && !readOnly ? {
+      label: `Actions for ${member.name}`,
+      items: [{ label: "Remove from party", icon: <FiX />, danger: true, disabled: remove.isPending, onSelect: () => remove.mutate(entityId) }],
+    } : null;
+  });
+
   const partyIds = new Set(party?.map((member) => member.entityId));
   const candidates = summaries?.filter((summary) => summary.role === "pc" && !partyIds.has(summary.templateId)) ?? [];
 
   return (
     <section className={styles.roster} aria-label={`${campaign.name} party`}>
+      {menu.menu}
       <p className={styles.sectionLabel} aria-hidden="true">
         Party <span className={styles.count}>{party?.length ?? 0}</span>
       </p>
       {error && <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       <ul className={styles.members}>
         {party?.map((member) => (
-          <li key={member.entityId} className={styles.member}>
+          <li key={member.entityId} className={styles.member} onContextMenu={(event) => menu.open(event, member.entityId)}>
             <span className={styles.avatar} aria-hidden="true">{member.name.charAt(0).toUpperCase()}</span>
             <span>{member.name}</span>
             <span

@@ -92,6 +92,11 @@ export function useReactionPreview(named: NamedReactionList | undefined, used: b
     host: {
       onPointerEnter: enter,
       onPointerLeave: leave,
+      // The row's menu opens there instead.
+      onContextMenu: () => {
+        pressed.current = true;
+        close();
+      },
       onFocus: (event: FocusEvent) => {
         if (event.target !== markRef.current || !markRef.current?.matches(":focus-visible")) return;
         pressed.current = false;
@@ -122,7 +127,7 @@ export function useReactionPreview(named: NamedReactionList | undefined, used: b
     },
     preview: shown && named && (
       <Popover id={id} label={`Reactions of ${named.owner}`} anchorRef={anchorRef} className={styles.preview}
-        onClose={close}>
+        isPassing onClose={close}>
         <Content named={named} used={used} enter={open === "enter"} markRef={markRef} onOpen={close} />
       </Popover>
     ) as ReactNode,

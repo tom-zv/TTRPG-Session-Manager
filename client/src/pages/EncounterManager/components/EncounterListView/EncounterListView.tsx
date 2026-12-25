@@ -27,6 +27,7 @@ import { HeaderArt } from '../dnd5e/LiveEncounter/HeaderArt.js';
 import CreateEncounterForm, { CREATION_DIALOG_CLASS } from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 import { encounterPaths } from 'src/app/campaignSelection.js';
+import type { ActionMenuHandle } from 'src/pages/Compendium/components/ActionMenu/ActionMenu.js';
 import { hasOpenModalDialog } from 'src/services/keyboard/shortcuts.js';
 import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
 import { EncounterGroups, EncounterMenu, openFocus, type EncounterGroup } from './EncounterGroups.js';
@@ -503,8 +504,9 @@ interface PlayersSeeProps {
 function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: PlayersSeeProps) {
   const ref = useRef<HTMLElement>(null);
   const selected = selection.status === 'selected' ? selection : null;
+  const menu = useRef<ActionMenuHandle>(null);
   return (
-    <section ref={ref} className={styles.playersSee} data-list-item data-status={selection.status} aria-label="Players see" tabIndex={-1}>
+    <section ref={ref} className={styles.playersSee} onContextMenu={event => menu.current?.openAt(event)} data-list-item data-status={selection.status} aria-label="Players see" tabIndex={-1}>
       {(selected || selection.status === 'waiting') && <HeaderArt className={styles.art} />}
       <div className={styles.playersSeeText}>
         <p className={styles.eyebrow}><MdVisibility aria-hidden="true" /> {selected ? 'Players see' : 'Player board'}</p>
@@ -527,7 +529,7 @@ function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: Pla
             aria-label={`Open ${selected.encounter.name} as GM`} onClick={() => onOpen(selected.encounter.id)}>
             Open as GM <MdArrowForward aria-hidden="true" />
           </button>
-          {selected.summary && <EncounterMenu encounter={selected.summary} onDelete={onDelete} deletePending={deletePending} />}
+          {selected.summary && <EncounterMenu ref={menu} encounter={selected.summary} openLabel="Open as GM" onOpen={onOpen} onDelete={onDelete} deletePending={deletePending} />}
         </React.Fragment>
       )}
     </section>

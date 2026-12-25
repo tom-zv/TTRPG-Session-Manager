@@ -9,6 +9,7 @@ import React, {
   useRef,
 } from "react";
 import ReactDOM from "react-dom";
+import { addHistoryButtonHandler, type HistoryButtonHandler } from "src/services/historyButtons.js";
 import "./Dialog.css";
 
 interface DialogProps {
@@ -27,9 +28,15 @@ interface DialogProps {
   style?: React.CSSProperties;
   noOverlay?: boolean;
   hideHeader?: boolean;
-  /** Back and Forward side buttons pressed outside do nothing, for a question that holds history itself. */
-  keepOpenOnHistoryButtons?: boolean;
+  historyButtons?: DialogHistoryButtons;
 }
+
+/**
+ * The mouse's Back and Forward buttons while the dialog is on top. `close`: Back closes it, as Escape
+ * does. `hold`: neither does anything, for a question that answers a move through history itself.
+ * `pass`: they move the page, for a dialog whose content the address names.
+ */
+export type DialogHistoryButtons = "close" | "hold" | "pass";
 
 const DRAG_EVENTS = ["dragenter", "dragover", "drop", "dragstart"] as const;
 
@@ -41,6 +48,7 @@ type DialogStackEntry = {
   focusDefault: () => void;
   onMouseDown: (event: MouseEvent) => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  onHistoryButton: HistoryButtonHandler;
 };
 
 const DialogParentContext = createContext<string | null>(null);
@@ -168,7 +176,7 @@ const Dialog: React.FC<DialogProps> = ({
   style,
   noOverlay = false,
   hideHeader = false,
-  keepOpenOnHistoryButtons = false,
+  historyButtons = "close",
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -178,13 +186,10 @@ const Dialog: React.FC<DialogProps> = ({
   // close on outside click
   const handleOutside = useCallback(
     (e: MouseEvent) => {
-      // The primary button dismisses, and so do Back and Forward (3, 4): the browser leaves the page
-      // on their release, so the dialog must not stay open over the page it lands on. A question
-      // that holds history itself opts out, or the press would cancel what its release then asks.
-      // Middle and right presses leave the dialog open, and so must not take focus out of it either:
-      // preventing their default stops the browser moving focus to the body.
-      const historyButton = e.button === 3 || e.button === 4;
-      if (e.button !== 0 && (!historyButton || keepOpenOnHistoryButtons)) {
+      // Only the primary button dismisses. Middle and right presses leave the dialog open, and so
+      // must not take focus out of it either: preventing their default stops the browser moving
+      // focus to the body. Back and Forward never get here (services/historyButtons.ts).
+      if (e.button !== 0) {
         if (!dialogRef.current?.contains(e.target as Node)) e.preventDefault();
         return;
       }
@@ -196,7 +201,7 @@ const Dialog: React.FC<DialogProps> = ({
       if (dialogRef.current?.contains(tgt)) return;
       onClose();
     },
-    [onClose, noOverlay, keepOpenOnHistoryButtons]
+    [onClose, noOverlay]
   );
 
   const handleKeyDown = useCallback(
@@ -240,6 +245,7 @@ const Dialog: React.FC<DialogProps> = ({
   const handlersRef = useRef<{
     onMouseDown: (event: MouseEvent) => void;
     onKeyDown: (event: KeyboardEvent) => void;
+    onHistoryButton: HistoryButtonHandler;
     getPortalElement: () => HTMLElement | null;
     getDialogElement: () => HTMLElement | null;
     focusDefault: () => void;
@@ -268,6 +274,11 @@ const Dialog: React.FC<DialogProps> = ({
     handlersRef.current = {
       onMouseDown: handleOutside,
       onKeyDown: handleKeyDown,
+      onHistoryButton: (direction) => {
+        if (historyButtons === "pass") return false;
+        if (direction === "back" && historyButtons === "close") onClose();
+        return true;
+      },
       getPortalElement: () =>
         (noOverlay ? dialogRef.current : dialogRef.current?.parentElement) ?? null,
       getDialogElement: () => dialogRef.current,
@@ -277,7 +288,7 @@ const Dialog: React.FC<DialogProps> = ({
         ),
       parentId: parentDialogId,
     };
-  }, [focusIntoDialog, handleKeyDown, handleOutside, noOverlay, parentDialogId]);
+  }, [focusIntoDialog, handleKeyDown, handleOutside, historyButtons, noOverlay, onClose, parentDialogId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -290,10 +301,17 @@ const Dialog: React.FC<DialogProps> = ({
       focusDefault: () => handlersRef.current?.focusDefault(),
       onMouseDown: (event) => handlersRef.current?.onMouseDown(event),
       onKeyDown: (event) => handlersRef.current?.onKeyDown(event),
+      onHistoryButton: (direction, target) =>
+        handlersRef.current?.onHistoryButton(direction, target) ?? false,
     });
     syncDialogDocumentState();
+    // One per open dialog, so it takes its turn among the popovers opened before and after it.
+    const removeHistoryHandler = addHistoryButtonHandler("overlay", (direction, target) =>
+      topDialog()?.onHistoryButton(direction, target) ?? false
+    );
 
     return () => {
+      removeHistoryHandler();
       removeDialog(titleId);
       syncDialogDocumentState();
     };

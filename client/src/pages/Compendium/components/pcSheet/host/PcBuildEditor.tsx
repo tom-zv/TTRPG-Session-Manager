@@ -627,22 +627,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       stay();
       ((by === "leave" ? leaveFocus?.current : null) ?? cancelRef.current)?.focus();
     };
-    // A mouse back or forward button, in either order (both tested). Back on release (headless Chrome
-    // on Linux): the press moves focus first, then the prompt opens and focuses Keep editing above.
-    // Back on press: the prompt is open when the press arrives and its default moves focus to what was
-    // pressed (the page, a heading, a stepper), so focus goes back to Keep editing after it.
-    let keepAgain: number | undefined;
-    const onPress = (event: MouseEvent) => {
-      if (event.button !== 3 && event.button !== 4) return;
-      window.clearTimeout(keepAgain);
-      keepAgain = window.setTimeout(() => keepRef.current?.focus());
-    };
     document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("mousedown", onPress, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("mousedown", onPress, true);
-      window.clearTimeout(keepAgain);
     };
     // The prompt moves when Cancel takes over a leave's question: focus Keep editing where it is now.
   }, [showConfirmDiscard, prompt, leaveFocus]);

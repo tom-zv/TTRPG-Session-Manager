@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { FiChevronRight, FiEye, FiEyeOff, FiLink, FiPlus, FiUsers } from "react-icons/fi";
 import { GiCrossedSwords, GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -7,6 +7,7 @@ import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import type { Affiliation, RosterState, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import { leavesContextMenu } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 import { CombatantMenu } from "../Menus/CombatantMenu.js";
 import { rosterSlots, type RosterContext } from "../GroupRow.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
@@ -207,6 +208,18 @@ function PrepGroupSettings({ group, members, encounter, slots, index, actions, d
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
+  // A right click anywhere on the group's row, which is this one's parent.
+  useEffect(() => {
+    const row = anchor.current?.parentElement;
+    if (!row || disabled) return undefined;
+    const openAt = (event: MouseEvent) => {
+      if (leavesContextMenu(event)) return;
+      event.preventDefault();
+      setOpen(true);
+    };
+    row.addEventListener("contextmenu", openAt);
+    return () => row.removeEventListener("contextmenu", openAt);
+  }, [disabled]);
   return <span ref={anchor} className={groupStyles.groupMenuAnchor}>
     <GroupSettingsButton group={group} members={members} roster={{ version: encounter.version, slots, index, encounter, prep, share }} actions={actions}
       open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)} anchorRef={anchor} disabled={disabled} glyph="•••" />
@@ -289,7 +302,12 @@ function Row({ member, board, slots, encounter, facts, actions, inspect, editHp,
       void entry.setSecondTurn(member.instanceId, second);
     },
   };
-  return <><div ref={rowRef} className={`${roster.gridrow} ${child ? roster.child : ""}`} data-selected={selected || undefined}
+  const openTray = (event: ReactMouseEvent) => {
+    if (disabled || leavesContextMenu(event)) return;
+    event.preventDefault();
+    setTray(true);
+  };
+  return <><div ref={rowRef} onContextMenu={openTray} className={`${roster.gridrow} ${child ? roster.child : ""}`} data-selected={selected || undefined}
     data-checked={checked || undefined} data-roster-member={member.instanceId}>
     <span className={roster.score}>{!child && <Score label={`Initiative for ${name}`} value={member.initiativeEntered === false ? null : member.initiative}
       instanceId={member.instanceId} entry={entry} disabled={disabled} next={goNext ?? (() => undefined)}
@@ -324,7 +342,7 @@ function Row({ member, board, slots, encounter, facts, actions, inspect, editHp,
       onRemove={() => actions.global.removeEntity(member.instanceId)} secondTurn={secondTurn}
       onClose={() => setTray(false)} />}
   </div>
-  {extra && <div ref={extraRef} className={`${roster.gridrow} ${roster.extra}`} data-extra-turn={member.instanceId}>
+  {extra && <div ref={extraRef} onContextMenu={openTray} className={`${roster.gridrow} ${roster.extra}`} data-extra-turn={member.instanceId}>
     <span className={roster.score}><Score label={`Initiative for ${name} (extra turn)`} value={extra.initiativeEntered ? extra.initiative : null}
       instanceId={member.instanceId} fieldId={extraSlotId(member.instanceId)} entry={entry} disabled={disabled} next={goNext ?? (() => undefined)}
       roll={roll} entered={extra.initiativeEntered} extra /></span>

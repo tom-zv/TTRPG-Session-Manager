@@ -1,8 +1,10 @@
 import { audioFiles, audioMacros } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { MdClose, MdEdit } from "react-icons/md";
 import { PiStopFill } from "react-icons/pi";
 import { Button } from "src/components/Button/Button.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { calculateGridDropIndex } from "src/utils/gridDropUtils.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import {
@@ -26,6 +28,7 @@ import { EmptyCollection, LoadError, NoCollections, PadSkeletons } from "./DeckS
 import { PAD_GAP } from "./padLayout.js";
 import { SoundPad } from "./SoundPad.js";
 import { useAppendToCollection } from "./useAppendToCollection.js";
+import { useCollectionDialogs } from "./useCollectionDialogs.js";
 import { useDeckCollections, useDeckSelection } from "./useDeckCollections.js";
 import { usePadLayout } from "./usePadLayout.js";
 import styles from "./Deck.module.css";
@@ -48,6 +51,14 @@ export const SoundboardDeck: React.FC = () => {
   const { createCollection } = useCollectionMutations(-1, "sfx");
   const openCreate = () => setIsCreateOpen(true);
   const addSounds = useAddSounds("sfx", selected);
+  const { edit, askToDelete, dialogs } = useCollectionDialogs("sfx");
+  const boardMenu = useContextMenu<AudioCollection>((board) => ({
+    label: `Actions for ${board.name}`,
+    items: [
+      { label: "Edit", icon: <MdEdit />, onSelect: () => edit(board) },
+      { label: "Delete collection", icon: <MdClose />, danger: true, ruleBefore: true, onSelect: () => askToDelete(board) },
+    ],
+  }));
 
   return (
     <section className={styles.deck} data-type="sfx" aria-labelledby={titleId}>
@@ -73,6 +84,7 @@ export const SoundboardDeck: React.FC = () => {
           renderMeta={renderSoundCount}
           acceptedDropTypes={SFX_DROP_TYPES}
           onDropItems={(collection, items) => append({ collectionId: collection.id, items })}
+          onContextMenu={boardMenu.open}
           createLabel="New board"
           onCreate={openCreate}
         />
@@ -100,6 +112,8 @@ export const SoundboardDeck: React.FC = () => {
       </div>
 
       {addSounds.picker}
+      {boardMenu.menu}
+      {dialogs}
 
       {createCollection && (
         <CreateCollectionDialog

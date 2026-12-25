@@ -20,11 +20,13 @@ import { RenameNotice, repairedBy, type Repaired } from "../provenance/RenameNot
 import { ProvenanceDialogs, provenanceActions, type ProvenanceOverlay } from "../provenance/provenanceActions.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
-import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
+import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { PlacementFields } from "../sheetEditor/PlacementFields.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
+import type { SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
+import { RecordMenu } from "../browser/RowMenu.js";
 import { itemScopeLine } from "../items/itemFormat.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityFilters } from "./EntityFilters.js";
@@ -76,7 +78,7 @@ type EntityBrowserProps = {
   isActive: boolean;
   /** The Compendium owns the selection and its URL (?entity=<id>). */
   selectedId: number | null;
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
   /** The entity in edit mode, from the URL (?entity=<id>&edit=1, ?entity=new&from=<id>). */
   editing: EditLocation | null;
   /** Open edit mode as a new history entry. */
@@ -401,7 +403,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
             disabled={slot.save.pending}
           />
         ) : visibilityNotice(target as number)}
-        actions={storedActions.length > 0 && <ActionMenu label={`Actions for ${slot.entity.name}`} items={storedActions} />}
+        actions={storedActions.length > 0 && <RecordMenu recordId={slot.entity.templateId} label={`Actions for ${slot.entity.name}`} items={storedActions} />}
         onCancel={() => slots.endEdit()}
         onSaved={(saved, renamed) => finishSave(slot.serial, saved, renamed)}
       >
@@ -490,7 +492,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
                   if (slotShown && editorRef.current?.settle() === false) return;
                   if (id !== selectedId) setBuilding(undefined);
                   setCreatingCharacter(undefined);
-                  onSelect(id);
+                  onSelect(id, via);
                   detailState.onRowSelected(id, via);
                 };
                 if (id === selectedId) choose();
@@ -506,6 +508,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         <DetailsDraftContext value={details}>{detail}</DetailsDraftContext>
       </>}
       detailLabel="Entity details"
+      rowMenus
       dialogTitle={characterFormOpen ? "New character" : slot?.edit.target === "new" ? "New entity" : selectedSummary?.name ?? openEntity?.name ?? "Entity"}
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
       // The campaigns dialog takes over the narrow reader's dialog until it closes.
@@ -663,7 +666,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     <>
       {editingCatalog === catalogId && <CatalogEditor entity={entity} campaignId={scope.viewer.campaignId}
         trigger={trigger} close={() => setEditingCatalog(undefined)} />}
-      <ActionMenu triggerRef={trigger}
+      <RecordMenu recordId={entity.templateId} triggerRef={trigger}
         label={`Actions for ${entity.name}`}
         items={[
           // A PC sheet edits its build. Without a campaign there is no PC sheet, so a PC keeps the stat-block editor.

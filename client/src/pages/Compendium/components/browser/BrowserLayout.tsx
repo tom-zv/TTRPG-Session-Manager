@@ -2,9 +2,10 @@ import React, { createContext, useContext, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
-import { useReaderScroll } from "../../hooks/useReaderMemory.js";
+import { ReaderMemory, useReaderScroll } from "../../hooks/useReaderMemory.js";
 import { BrowserChromeProvider, useChromeState, useCondenseOnScroll } from "./BrowserChrome.js";
 import type { SelectVia } from "./BrowserList.js";
+import { RowMenuProvider } from "./RowMenu.js";
 import styles from "./Browser.module.css";
 
 /** At this width and below, details open in a dialog over the list instead of beside it. */
@@ -85,6 +86,8 @@ type BrowserLayoutProps = {
   hasSelection: boolean;
   /** Render the desktop detail pane edge-to-edge so full-bleed views (e.g. PC sheet) own their layout. */
   flushDetail?: boolean;
+  /** A right click on a row opens the menu of its record: the `RecordMenu` in `detail`. */
+  rowMenus?: boolean;
 };
 
 export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
@@ -96,6 +99,7 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
   dialogTitle,
   hasSelection,
   flushDetail = false,
+  rowMenus = false,
 }) => {
   const detailSlot = useContext(BrowserDetailSlot);
   const [listPane, setListPane] = useState<HTMLDivElement | null>(null);
@@ -108,6 +112,8 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
   const isActive = useContext(BrowserActiveContext);
   const dialogBody = useRef<HTMLSpanElement>(null);
   useReaderScroll(isActive && !flushDetail ? detailLabel : null, detailPane, dialogBody, isNarrow && dialogOpen && hasSelection);
+
+  const isLinked = useContext(ReaderMemory)?.visit.linked === true;
 
   // Dialog returns focus to whatever was focused when it opened, which is the list after a tap or
   // Enter. A dialog opened by a link had nothing focused; land on the list then too. Runs before
@@ -122,13 +128,15 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
     }, 0);
   };
 
+  // On a narrow screen the row's record opens over the list, with its own menu.
   return (
+    <RowMenuProvider enabled={rowMenus && !isNarrow}>
     <BrowserChromeProvider value={chrome}>
       <div ref={setRoot} className={styles.browser} data-condensed={chrome.condensed || undefined}>
         {toolbar}
         <div ref={setListPane} className={styles.listPane}>{list}</div>
         {isNarrow ? (
-          <Dialog isOpen={dialogOpen && hasSelection} onClose={closeDialog} title={dialogTitle}>
+          <Dialog isOpen={dialogOpen && hasSelection} onClose={closeDialog} title={dialogTitle} historyButtons={isLinked ? "pass" : "close"}>
             {detail}
             <span ref={dialogBody} hidden />
           </Dialog>
@@ -142,5 +150,6 @@ export const BrowserLayout: React.FC<BrowserLayoutProps> = ({
         )}
       </div>
     </BrowserChromeProvider>
+    </RowMenuProvider>
   );
 };

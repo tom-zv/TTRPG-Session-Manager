@@ -102,6 +102,8 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
   const focusOnPin = useRef(false);
   // Set while a preview closed with Escape ignores hover; calling it lets hover open again.
   const releaseDismissal = useRef<(() => void) | null>(null);
+  // Set by a right click: a menu gives focus back to the mention, which is no request to read it.
+  const skipFocus = useRef(false);
   const [mode, setMode] = useState<Mode>("closed");
   const [container, setContainer] = useState<HTMLElement>();
   const open = (next: "peek" | "pinned") => {
@@ -211,8 +213,14 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
       releaseHover();
       scheduleClose();
     },
+    onContextMenu: () => {
+      dismiss();
+      skipFocus.current = true;
+    },
     onFocus: event => {
-      if (isOff) return;
+      const isSkipped = skipFocus.current;
+      skipFocus.current = false;
+      if (isOff || isSkipped) return;
       prefetch?.();
       // Back puts the focus on the mention it left from: that is no request to read it again.
       if (mode === "closed" && !reader?.restoringFocus() && event.currentTarget.matches(":focus-visible")) open("peek");
@@ -259,6 +267,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           anchorRef={triggerRef}
           portalContainer={container}
           preferSide={preferSide}
+          isPassing={!pinned}
           onClose={escaped => (escaped ? dismiss() : close())}
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}

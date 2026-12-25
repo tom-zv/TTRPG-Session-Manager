@@ -1,6 +1,7 @@
 import React, { useDeferredValue, useMemo, useState } from "react";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEntityCatalog, useEntityReference } from "../../api/query/useEntityCatalogQueries.js";
+import type { SelectVia } from "../browser/BrowserList.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import { EntityFilters } from "./EntityFilters.js";
@@ -23,7 +24,7 @@ type EntityCatalogBrowserProps = {
   viewer: PlayerViewer;
   isActive: boolean;
   selectedId: number | null;
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
 };
 
 /**
@@ -83,7 +84,7 @@ export const EntityCatalogBrowser: React.FC<EntityCatalogBrowserProps> = ({ view
               label="Entities"
               selectedId={selectedId}
               onSelect={(id, via) => {
-                onSelect(id);
+                onSelect(id, via);
                 detailState.onRowSelected(id, via);
               }}
               onActivate={detailState.open}

@@ -9,6 +9,7 @@ import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder
 import { FiArrowRight, FiUserPlus } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { CreatureReader } from "../../LiveEncounter/CreatureReader/CreatureReader.js";
 import { EffectBoard, memberLabel } from "../Effects/useEffectPicker.js";
@@ -154,6 +155,13 @@ export function PrepWorkspace(props: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [panelOpen, bar]);
+  useHistoryButtons("view", direction => {
+    // Another section is shown over this board, or its panels stay as they are on the way forward.
+    if (direction === "forward" || main.current?.closest("[inert]")) return false;
+    if (bar) closeTray();
+    else close();
+    return true;
+  }, panelOpen || !!bar);
   const canRoll = board.entityStates.some(member => {
     if (member.inGrave || (member.initiativeEntered &&
       !board.roster.extraTurns?.some(turn => turn.instanceId === member.instanceId && !turn.initiativeEntered))) return false;

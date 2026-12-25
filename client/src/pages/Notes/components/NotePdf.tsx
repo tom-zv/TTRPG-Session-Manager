@@ -67,7 +67,6 @@ export function NotePdf({ path, page, returnFocusRef, onClose }: NotePdfProps) {
       className={styles.dialog}
       returnFocusRef={returnFocusRef}
       keepScrollOnReturn
-      keepOpenOnHistoryButtons
     >
       <div className={styles.body}>
         {address === null ? null : (

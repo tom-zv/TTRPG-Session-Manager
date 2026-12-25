@@ -9,7 +9,8 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { OptionLibrary, type OptionLibraryView } from "../features/OptionLibrary.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 
-function OptionsLayout({ selectedId, toolbar, list, detail, showingDetail, close }: {
+function OptionsLayout({ rowMenus, selectedId, toolbar, list, detail, showingDetail, close }: {
+  rowMenus: boolean;
   selectedId: number | null;
   toolbar: ReactNode;
   list: ReactNode;
@@ -27,6 +28,7 @@ function OptionsLayout({ selectedId, toolbar, list, detail, showingDetail, close
       detailLabel="Option details"
       dialogTitle={selectedId === null ? "New option" : "Option details"}
       hasSelection={showingDetail}
+      rowMenus={rowMenus}
     />
   );
 }
@@ -55,7 +57,7 @@ export function OptionsSection({ viewer, selectedId, onSelect }: {
         onSelect={onSelect}
         initialView={initialView}
         onViewChange={view => { lastView = { scope: viewScope, view }; }}
-        renderLayout={parts => <OptionsLayout {...parts} selectedId={selectedId} />}
+        renderLayout={parts => <OptionsLayout {...parts} rowMenus={viewer.isGm} selectedId={selectedId} />}
       />
     </PcCatalogAdapterContext.Provider>
   );

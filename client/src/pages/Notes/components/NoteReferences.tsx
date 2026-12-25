@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { FiAlertTriangle, FiFileText } from "react-icons/fi";
+import { FiAlertTriangle, FiFileText, FiPlusSquare } from "react-icons/fi";
 import type {
   NoteReferenceDTO,
   NoteReferencesResponseDTO,
@@ -9,6 +9,7 @@ import type {
 import { folderOf, nameOf } from "shared/domain/notes/noteReferences.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { useNoteReferences } from "../api/query/useNoteQueries.js";
 import styles from "./Notes.module.css";
 
@@ -102,7 +103,7 @@ interface NoteReferencesProps {
   /** Whether requests may be sent (the page is shown to a GM). */
   enabled: boolean;
   /** Open the row's note and reveal its line, as a Find hit does. */
-  onOpenHit: (hit: NoteSearchHitDTO) => void;
+  onOpenHit: (hit: NoteSearchHitDTO, inNewTab?: boolean) => void;
   onClose: () => void;
   onRefresh?: () => void;
 }
@@ -136,13 +137,21 @@ export function NoteReferences({ vaultId, currentPath, enabled, onOpenHit, onClo
     if (active >= 0) document.getElementById(optionId(active))?.scrollIntoView?.({ block: "nearest" });
   });
 
-  const open = (index: number) => {
+  const open = (index: number, inNewTab = false) => {
     const row = rows[index];
     if (!row) return;
     setActiveIndex(index);
     if (view === "backlinks") keep(row.path);
-    onOpenHit({ path: row.path, line: row.line, excerpt: row.excerpt });
+    onOpenHit({ path: row.path, line: row.line, excerpt: row.excerpt }, inNewTab);
   };
+
+  const rowMenu = useContextMenu<number>(index => rows[index] ? {
+    label: `Actions for ${titleOf(rows[index].path)}`,
+    items: [
+      { label: "Open", icon: <FiFileText />, onSelect: () => open(index) },
+      { label: "Open in new tab", icon: <FiPlusSquare />, onSelect: () => open(index, true) },
+    ],
+  } : null);
 
   const onKeyDown = (event: KeyboardEvent) => {
     const moves: Record<string, number> = { ArrowDown: active + 1, ArrowUp: active - 1, Home: 0, End: rows.length - 1 };
@@ -242,6 +251,7 @@ export function NoteReferences({ vaultId, currentPath, enabled, onOpenHit, onClo
               // Keep focus in the list so the keyboard keeps working after a click.
               onMouseDown={event => event.preventDefault()}
               onClick={() => { listRef.current?.focus(); open(index); }}
+              onContextMenu={event => rowMenu.open(event, index)}
             >
               <span className={styles.findHitHead}>
                 <FiFileText className={styles.noteIcon} aria-hidden="true" />
@@ -256,6 +266,7 @@ export function NoteReferences({ vaultId, currentPath, enabled, onOpenHit, onClo
           );
         })}
       </ul>
+      {rowMenu.menu}
     </div>
   );
 }

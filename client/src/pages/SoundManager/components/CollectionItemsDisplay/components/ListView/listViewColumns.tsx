@@ -5,10 +5,10 @@ import {
   isAudioCollection,
   isPlaylistCollection,
 } from "../../../../types/AudioItem.js";
-import ItemActions from "../ItemActions.js";
+import ItemActions, { type PrimaryCommand } from "../ItemActions.js";
 import { isAudioFile, isAudioMacro } from "../../../../types/AudioItem.js";
 import { getItemIcon } from "../../utils/getItemIcon.js";
-import { PiPauseFill, PiPlayFill } from "react-icons/pi";
+import { PiFolderOpenFill, PiPauseFill, PiPlayFill, PiStopFill } from "react-icons/pi";
 import { LuAudioLines } from "react-icons/lu";
 import { removeTrackNumberPrefix } from "../../../../utils/trackName.js";
 import { Equalizer } from "../../../Equalizer/Equalizer.js";
@@ -70,6 +70,24 @@ function TrackPlayButton({
   );
 }
 
+/** Music pauses; anything else stops. */
+function rowCommands(
+  item: AudioItem,
+  collection: AudioCollection,
+  playing: boolean,
+  onPlay: (item: AudioItem) => void,
+  onOpen: ((itemId: number) => void) | undefined
+): PrimaryCommand[] {
+  const pauses = collection.audioType === "playlist";
+  const play = playing
+    ? { label: pauses ? "Pause" : "Stop", icon: pauses ? <PiPauseFill /> : <PiStopFill /> }
+    : { label: "Play", icon: <PiPlayFill /> };
+  return [
+    ...(onOpen ? [{ label: "Open", icon: <PiFolderOpenFill />, run: () => onOpen(item.id) }] : []),
+    { ...play, run: () => onPlay(item) },
+  ];
+}
+
 export function renderCell(
   column: string,
   item: AudioItem,
@@ -82,7 +100,8 @@ export function renderCell(
   onEditItem: ((itemId: number) => void) | undefined,
   handlePlayItem: (item: AudioItem) => void,
   playing: boolean,
-  isCurrentTrack: boolean
+  isCurrentTrack: boolean,
+  onOpenItem?: (itemId: number) => void
 ) {
   switch (column) {
     case "id":
@@ -209,6 +228,7 @@ export function renderCell(
             removeItems={removeItems}
             onDeleteFiles={onDeleteFiles}
             onEditClick={onEditItem}
+            primary={rowCommands(item, collection, playing, handlePlayItem, onOpenItem)}
             isSmall
           />
         </td>

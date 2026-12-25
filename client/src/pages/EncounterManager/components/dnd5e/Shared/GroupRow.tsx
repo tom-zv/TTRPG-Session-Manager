@@ -7,6 +7,7 @@ import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./DnD5eEnt
 import { FiEyeOff, FiShield } from "react-icons/fi";
 import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
 import { EditableField } from "src/components/FormControls/index.js";
+import { leavesContextMenu } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
@@ -88,7 +89,11 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
   const mark = (id: number, used: boolean) => targets ? targets.mark(id, used) : onMarkReaction?.(id, used) ?? Promise.resolve(false);
   return (
     <section data-turn-group={group.id} aria-label={group.name} className={styles.group} data-active={active || undefined}>
-      <div ref={headerRef} className={styles.header}>
+      <div ref={headerRef} className={styles.header} onContextMenu={menus ? event => {
+        if (targets?.draft || leavesContextMenu(event)) return;
+        event.preventDefault();
+        setMenu("group");
+      } : undefined}>
         <span className={styles.initiative} aria-label="Group initiative" inert={!!targets?.draft}>
           {score ? score : menus ? <EditableField type="number" paused={held} value={group.initiative} min={-10} max={50} compact
             key={menus.roster.version} aria-label="Group initiative"
@@ -139,7 +144,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
                 data-targeted={targets?.draft && selected || undefined} data-checked={!targets?.draft && selected || undefined}
                 onContextMenu={menus ? event => {
                   // A right-click on a field keeps the browser's own menu; anywhere else on the tile opens the same menu as the ⋯.
-                  if (targets?.draft || (event.target instanceof Element && event.target.closest("input, select, textarea"))) return;
+                  if (targets?.draft || leavesContextMenu(event)) return;
                   event.preventDefault();
                   setMenu(member.instanceId);
                 } : undefined}>

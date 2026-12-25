@@ -21,6 +21,8 @@ interface ListViewProps extends AudioItemActions, DragDropProps<AudioDrag> {
   onItemSelect?: (e: React.MouseEvent, itemId: number) => void;
   onEditItem?: (itemId: number) => void;
   onPlayItem?: (item: AudioItem) => void;
+  /** What a plain click on a row opens, for its menu. */
+  onOpenItem?: (itemId: number) => void;
   /** Ctrl/Cmd-click on Remove: asks to delete the files from the library and disk. */
   onDeleteFiles?: (files: AudioFile[]) => void;
 }
@@ -53,6 +55,7 @@ const ListView: React.FC<ListViewProps> = ({
   onItemSelect,
   onEditItem,
   onPlayItem,
+  onOpenItem,
   addItems,
   removeItems,
   onDeleteFiles,
@@ -185,7 +188,8 @@ const ListView: React.FC<ListViewProps> = ({
                         onEditItem,
                         handlePlayItem,
                         playState === "playing",
-                        isCurrentTrack
+                        isCurrentTrack,
+                        onOpenItem
                       )
                     )}
                   </tr>

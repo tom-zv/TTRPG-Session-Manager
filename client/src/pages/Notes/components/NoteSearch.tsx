@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { FiAlertTriangle, FiFileText, FiX } from "react-icons/fi";
+import { FiAlertTriangle, FiFileText, FiPlusSquare, FiX } from "react-icons/fi";
 import { LuTextSearch } from "react-icons/lu";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import { isPartialSearch, searchableQuery, useNoteSearch, MAX_SEARCH_LENGTH, MIN_SEARCH_LENGTH } from "../api/query/useNoteQueries.js";
 import styles from "./Notes.module.css";
@@ -29,7 +30,7 @@ interface NoteSearchProps {
   /** Whether requests may be sent (the page is shown to a GM). */
   enabled: boolean;
   /** Open the hit's note and reveal its line. */
-  onOpenHit: (hit: NoteSearchHitDTO) => void;
+  onOpenHit: (hit: NoteSearchHitDTO, inNewTab?: boolean) => void;
   /** Leave Find; the explorer puts focus back where Find was opened. */
   onClose: () => void;
 }
@@ -68,12 +69,20 @@ export function NoteSearch({ enabled, onOpenHit, onClose }: NoteSearchProps) {
     document.getElementById(optionId(active))?.scrollIntoView?.({ block: "nearest" });
   });
 
-  const open = (index: number) => {
+  const open = (index: number, inNewTab = false) => {
     const hit = hits[index];
     if (!hit) return;
     setActiveIndex(index);
-    onOpenHit(hit);
+    onOpenHit(hit, inNewTab);
   };
+
+  const hitMenu = useContextMenu<number>(index => hits[index] ? {
+    label: `Actions for ${titleOf(hits[index].path)}`,
+    items: [
+      { label: "Open", icon: <FiFileText />, onSelect: () => open(index) },
+      { label: "Open in new tab", icon: <FiPlusSquare />, onSelect: () => open(index, true) },
+    ],
+  } : null);
 
   let status: ReactNode = null;
   const trimmed = text.trim();
@@ -182,6 +191,7 @@ export function NoteSearch({ enabled, onOpenHit, onClose }: NoteSearchProps) {
               // Keep focus in the field so the keyboard keeps working after a click.
               onMouseDown={event => event.preventDefault()}
               onClick={() => open(index)}
+              onContextMenu={event => hitMenu.open(event, index)}
             >
               <span className={styles.findHitHead}>
                 <FiFileText className={styles.noteIcon} aria-hidden="true" />
@@ -194,6 +204,7 @@ export function NoteSearch({ enabled, onOpenHit, onClose }: NoteSearchProps) {
           );
         })}
       </ul>
+      {hitMenu.menu}
     </div>
   );
 }

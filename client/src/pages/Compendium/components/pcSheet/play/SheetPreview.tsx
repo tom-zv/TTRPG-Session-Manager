@@ -138,7 +138,7 @@ function PanelPreview({ label, closeLabel, prefetch, children, preview, containe
   // A preview opened from inside the panel takes a press in it and Escape first, as it does over a popover.
   useOutsidePress([panelRef, triggerRef], target => {
     if (!nestedOverlay(panelRef.current)?.contains(target)) close();
-  }, mode !== "closed");
+  }, mode !== "closed", { onBack: closeAndReturn, isPassing: mode === "peek" });
 
   useEffect(() => {
     if (mode === "closed") return;

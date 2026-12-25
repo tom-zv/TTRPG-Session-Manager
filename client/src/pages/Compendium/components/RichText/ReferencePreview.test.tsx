@@ -29,6 +29,21 @@ test("a preview closed with Escape stays closed until the pointer leaves", () =>
   expect(screen.getByRole("dialog", { name: "Owlbear" })).toBeInTheDocument();
 });
 
+test("a right click gives way to the menu it opens: no preview comes up under it, nor when it gives focus back", () => {
+  render(<ReferencePreview label="Owlbear" closeLabel="Close Owlbear" prefetch={() => {}} preview="Rules">Owlbear</ReferencePreview>);
+  const trigger = screen.getByRole("button", { name: "Owlbear" });
+  fireEvent.pointerOver(trigger, { pointerType: "mouse", relatedTarget: document.body });
+  fireEvent.contextMenu(trigger, { button: 2 });
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  act(() => trigger.focus());
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  act(() => trigger.blur());
+  act(() => trigger.focus());
+  expect(screen.getByRole("dialog", { name: "Owlbear" })).toBeInTheDocument();
+});
+
 const inner = <ReferencePreview label="Prone" closeLabel="Close rule" prefetch={() => {}} preview="Crawling only.">prone</ReferencePreview>;
 const press = (name: string) => {
   const button = screen.getByRole("button", { name });

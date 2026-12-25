@@ -12,7 +12,9 @@ export type ReaderVisit = {
   addressed: boolean;
   /** Something is selected, so there is a reader to focus. */
   hasRecord: boolean;
-  /** The entry is a link followed to a record. */
+  /** A link to a record made the entry, so Back leads to where the link was. */
+  linked: boolean;
+  /** That link was followed just now. */
   followed: boolean;
   /** False while an editor is open: it keeps its own scroll and focus. */
   enabled: boolean;

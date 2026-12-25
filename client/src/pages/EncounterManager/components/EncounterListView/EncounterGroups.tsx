@@ -1,8 +1,8 @@
-import { useId } from "react";
+import { useId, useRef, type Ref } from "react";
 import { GiCrossedSwords } from "react-icons/gi";
-import { MdChevronRight, MdEditNote, MdHelpOutline, MdHistory, MdMoreHoriz } from "react-icons/md";
+import { MdArrowForward, MdChevronRight, MdDelete, MdEditNote, MdHelpOutline, MdHistory, MdMoreHoriz } from "react-icons/md";
 import type { AnySystemEncounterSummary, EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
-import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
+import { ActionMenu, type ActionMenuHandle, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import styles from "./EncounterListView.module.css";
 
 /** `unknown` holds encounters whose stored phase is missing. Their status label does not say it. */
@@ -33,14 +33,27 @@ type RowActions = {
   deletePending: boolean;
 };
 
-export function EncounterMenu({ encounter, onDelete, deletePending }: { encounter: AnySystemEncounterSummary } & Omit<RowActions, "onOpen">) {
+/** The encounter's "⋯". A right click on its row opens it through `ref`, with `openLabel` first. */
+export function EncounterMenu({ encounter, openLabel, onOpen, onDelete, deletePending, ref }: {
+  encounter: AnySystemEncounterSummary;
+  openLabel: string;
+  ref: Ref<ActionMenuHandle>;
+} & RowActions) {
+  const remove: ActionMenuItem = {
+    label: "Delete encounter…", icon: <MdDelete />, danger: true, disabled: deletePending, onSelect: () => onDelete(encounter.id),
+  };
   return (
     <ActionMenu
+      ref={ref}
       floating
       icon={<MdMoreHoriz aria-hidden="true" />}
       triggerClassName={styles.more}
       label={`More actions for ${encounter.name}`}
-      items={[{ label: "Delete encounter…", disabled: deletePending, onSelect: () => onDelete(encounter.id) }]}
+      items={[remove]}
+      itemsAtPointer={[
+        { label: openLabel, icon: <MdArrowForward />, onSelect: () => onOpen(encounter.id) },
+        { ...remove, ruleBefore: true },
+      ]}
     />
   );
 }
@@ -77,14 +90,15 @@ export function EncounterGroups({ encounters, selectedPhase, closed, onToggle, .
   });
 }
 
-function EncounterRow({ encounter, onOpen, ...menu }: { encounter: AnySystemEncounterSummary } & RowActions) {
+function EncounterRow({ encounter, ...actions }: { encounter: AnySystemEncounterSummary } & RowActions) {
   const id = useId();
   const action = encounter.phase === "setup" ? "Prepare" : "Open";
   const { entityCount } = encounter;
+  const menu = useRef<ActionMenuHandle>(null);
   return (
-    <li className={styles.row} data-list-item>
+    <li className={styles.row} data-list-item onContextMenu={event => menu.current?.openAt(event)}>
       <button type="button" className={styles.open} data-list-open data-list-focus={openFocus(encounter.id)}
-        aria-label={`${action} ${encounter.name}`} aria-describedby={id} onClick={() => onOpen(encounter.id)}>
+        aria-label={`${action} ${encounter.name}`} aria-describedby={id} onClick={() => actions.onOpen(encounter.id)}>
         <span className={styles.encounterName}>{encounter.name}</span>
         <span id={id} className={styles.facts}>
           <span className={styles.count}>{entityCount === undefined ? "" : `${entityCount} combatant${entityCount === 1 ? "" : "s"}`}</span>{" "}
@@ -92,7 +106,7 @@ function EncounterRow({ encounter, onOpen, ...menu }: { encounter: AnySystemEnco
         </span>
         <span className={styles.cta}>{action}<MdChevronRight aria-hidden="true" /></span>
       </button>
-      <EncounterMenu encounter={encounter} {...menu} />
+      <EncounterMenu ref={menu} encounter={encounter} openLabel={action} {...actions} />
     </li>
   );
 }

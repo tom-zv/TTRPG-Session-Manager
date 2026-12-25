@@ -1,4 +1,5 @@
 import React, { useId } from "react";
+import { PiSpeakerHighFill, PiSpeakerSlashFill } from "react-icons/pi";
 import {
   useAmbienceAudio,
   useAudioItemControls,
@@ -98,6 +99,11 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
         removeItems={removeItems}
         onDeleteFiles={onDeleteFiles}
         onEditClick={() => onEdit(file)}
+        primary={[{
+          label: isOn ? "Switch off" : "Switch on",
+          icon: isOn ? <PiSpeakerSlashFill /> : <PiSpeakerHighFill />,
+          run: toggle,
+        }]}
         isSmall
       />
     </div>

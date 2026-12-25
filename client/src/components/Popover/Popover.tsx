@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import styles from "./Popover.module.css";
 
-const GAP = 6;
+/** Between a popover and what it points at. */
+export const GAP = 6;
 const VIEWPORT_MARGIN = 8;
 
 /** The least height a `maxHeight` popover keeps, even where its anchor leaves less room. */
@@ -60,6 +61,8 @@ type PopoverProps = {
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
   role?: "dialog" | "menu";
+  /** Shown by hover alone: the mouse's Back and Forward close it and still move the page. */
+  isPassing?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   children: React.ReactNode;
 };
@@ -70,7 +73,7 @@ type PopoverProps = {
  * below the anchor, flips above when that does not fit, and stays inside the viewport. Follows the
  * anchor while anything scrolls.
  *
- * Closing: Escape (focus returns to the anchor) or a pointer press outside it and the anchor.
+ * Closing: Escape or the mouse's Back button (focus returns to the anchor), or a pointer press outside it and the anchor.
  * An overlay opened from inside it takes both first: a press in it or Escape leaves this one open.
  * RowTray solves the same problem for entity rows; this one is not tied to rows.
  */
@@ -87,6 +90,7 @@ export const Popover: React.FC<PopoverProps> = ({
   onPointerEnter,
   onPointerLeave,
   role = "dialog",
+  isPassing,
   onKeyDown,
   children,
 }) => {
@@ -190,6 +194,12 @@ export const Popover: React.FC<PopoverProps> = ({
   useOutsidePress([panelRef, anchorRef], target => {
     if (nestedOverlay(panelRef.current)?.contains(target)) return;
     onCloseRef.current(false, target);
+  }, true, {
+    isPassing,
+    onBack: () => {
+      onCloseRef.current(true);
+      anchorRef.current?.focus();
+    },
   });
 
   useEffect(() => {
@@ -218,6 +228,8 @@ export const Popover: React.FC<PopoverProps> = ({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onKeyDown={onKeyDown}
+      // A menu has none of its own, and the browser's would cover it.
+      onContextMenu={role === "menu" ? event => event.preventDefault() : undefined}
     >
       {children}
     </div>,

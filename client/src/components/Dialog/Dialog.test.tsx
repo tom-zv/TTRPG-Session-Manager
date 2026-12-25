@@ -1,8 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useState } from "react";
-import { describe, expect, test, vi } from "vitest";
+import { useEffect, useRef, useState } from "react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { Popover } from "../Popover/Popover.js";
 import Dialog from "./Dialog.js";
+
+beforeEach(installLayoutApis);
 
 const outsidePress = (timeStamp: number, button = 0) => {
   const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button });
@@ -55,61 +60,10 @@ describe("Dialog outside press", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Inside the dialog a press keeps its default: selection, menus and middle-click still work.
-    for (const button of [1, 2, 3, 4]) {
+    for (const button of [1, 2]) {
       expect(fireEvent.mouseDown(screen.getByText("Body text"), { button })).toBe(true);
     }
     // The primary press outside is unchanged: not prevented, and it closes the dialog.
-    expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(true);
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  test("a press outside with the Back or Forward side button closes it, since the browser is leaving", () => {
-    for (const button of [3, 4]) {
-      const onClose = vi.fn();
-      const { unmount } = render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
-
-      outsidePress(performance.now() + 1000, button);
-
-      expect(onClose).toHaveBeenCalledTimes(1);
-      unmount();
-    }
-  });
-
-  test("a side button press outside follows the primary press's guards", () => {
-    const onClose = vi.fn();
-    const openingPress = performance.now() - 1;
-    const { rerender } = render(<Dialog isOpen onClose={onClose} title="Details">Body</Dialog>);
-
-    // The press that opened the dialog does not count as outside.
-    outsidePress(openingPress, 3);
-    expect(onClose).not.toHaveBeenCalled();
-
-    // A standalone dialog has no outside to dismiss on.
-    rerender(<Dialog isOpen noOverlay onClose={onClose} title="Details">Body</Dialog>);
-    outsidePress(performance.now() + 1000, 4);
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  test("a dialog that keeps open on history buttons ignores Back and Forward outside and keeps focus", async () => {
-    const onClose = vi.fn();
-    render(
-      <Dialog isOpen keepOpenOnHistoryButtons onClose={onClose} title="Details">
-        <button type="button">Cancel</button>
-      </Dialog>
-    );
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    const overlay = screen.getByLabelText("Dialog overlay");
-    await act(async () => {
-      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
-    });
-    act(() => cancel.focus());
-
-    // Prevented, so the browser does not move focus out of the dialog (user-event has no keys for them).
-    expect(fireEvent.mouseDown(overlay, { button: 3 })).toBe(false);
-    expect(fireEvent.mouseDown(overlay, { button: 4 })).toBe(false);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(cancel).toHaveFocus();
-
     expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -134,6 +88,90 @@ describe("Dialog outside press", () => {
     fireEvent.mouseDown(screen.getByText("Body"));
 
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+/** A mouse side button pressed and let go. Answers whether the browser may act on it. */
+const pressSideButton = (button: 3 | 4, target: Element = document.body) => {
+  // A browser sends no mouse events after a prevented pointerdown, and then moves through its history.
+  expect(fireEvent.pointerDown(target, { button })).toBe(true);
+  fireEvent.mouseDown(target, { button });
+  return fireEvent.mouseUp(target, { button });
+};
+
+describe("mouse Back and Forward", () => {
+  test("Back closes only the topmost overlay, wherever it is pressed, and Forward leaves it open", () => {
+    const calls: string[] = [];
+    const Layers = () => {
+      const [open, setOpen] = useState(["dialog", "popover", "inner dialog"]);
+      const anchorRef = useRef<HTMLButtonElement>(null);
+      const close = (name: string) => {
+        calls.push(name);
+        setOpen(current => current.filter(other => other !== name));
+      };
+      // Each opens from the one before it, so each is mounted after it.
+      const [shown, setShown] = useState(1);
+      useEffect(() => setShown(count => Math.min(3, count + 1)), [shown]);
+      const isOpen = (name: string, index: number) => shown > index && open.includes(name);
+      return (
+        <>
+          <button ref={anchorRef} type="button">Anchor</button>
+          <Dialog isOpen={isOpen("dialog", 0)} onClose={() => close("dialog")} title="Outer">Outer body</Dialog>
+          {isOpen("popover", 1) && (
+            <Popover id="menu" label="Menu" anchorRef={anchorRef} onClose={() => close("popover")}>Menu body</Popover>
+          )}
+          <Dialog isOpen={isOpen("inner dialog", 2)} onClose={() => close("inner dialog")} title="Inner">Inner body</Dialog>
+        </>
+      );
+    };
+    render(<Layers />);
+    const inner = screen.getByText("Inner body");
+
+    expect(pressSideButton(4, inner)).toBe(false);
+    expect(calls).toEqual([]);
+
+    expect(pressSideButton(3, inner)).toBe(false);
+    expect(calls).toEqual(["inner dialog"]);
+    expect(pressSideButton(3)).toBe(false);
+    expect(calls).toEqual(["inner dialog", "popover"]);
+    expect(pressSideButton(3)).toBe(false);
+    expect(calls).toEqual(["inner dialog", "popover", "dialog"]);
+  });
+
+  test("a question about leaving stays open", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog isOpen historyButtons="hold" onClose={onClose} title="Leave?">
+        <button type="button">Cancel</button>
+      </Dialog>
+    );
+    const overlay = screen.getByLabelText("Dialog overlay");
+    // Prevented, so the browser does not move focus out of the dialog.
+    expect(fireEvent.mouseDown(overlay, { button: 3 })).toBe(false);
+    expect(pressSideButton(3, overlay)).toBe(false);
+    expect(pressSideButton(4, overlay)).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("a hover preview closes and lets the page move", () => {
+    const onClose = vi.fn();
+    const move = vi.fn(() => true);
+    const Page = () => {
+      const anchorRef = useRef<HTMLButtonElement>(null);
+      useHistoryButtons("view", move);
+      return (
+        <>
+          <button ref={anchorRef} type="button">Mention</button>
+          <Popover id="preview" label="Preview" anchorRef={anchorRef} isPassing onClose={onClose}>Text</Popover>
+        </>
+      );
+    };
+    render(<Page />);
+
+    pressSideButton(3, screen.getByText("Mention"));
+
+    expect(onClose).toHaveBeenCalled();
+    expect(move).toHaveBeenCalledWith("back", expect.anything());
   });
 });
 

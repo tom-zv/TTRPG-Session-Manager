@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -92,6 +92,21 @@ it("stops every sound, including those of a board no longer on show", async () =
   await user.click(soundboard.getByRole("button", { name: "Stop 2 sounds" }));
   expect(liveHowls()).toEqual([]);
   expect(soundboard.queryByRole("button", { name: /^Stop \d/ })).toBeNull();
+});
+
+it("a right click on a pad plays its sound, and one on a board's name offers to edit that board", async () => {
+  const user = userEvent.setup();
+  const soundboard = deck("Soundboard");
+  const rightClick = (target: HTMLElement) => fireEvent.contextMenu(target, { button: 2, clientX: 10, clientY: 10 });
+  rightClick(await soundboard.findByRole("button", { name: "Play Door creaks" }));
+  await user.click(within(screen.getByRole("menu", { name: "Actions for Door creaks" })).getByRole("menuitem", { name: "Play" }));
+  await act(resolveAndLoad);
+  expect(await soundboard.findByRole("button", { name: "Stop Door creaks" })).toBeVisible();
+
+  rightClick(soundboard.getByRole("tab", { name: /Beasts/ }));
+  await user.click(screen.getByRole("menuitem", { name: /^Edit/ }));
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(screen.getByDisplayValue("Beasts")).toBeVisible();
 });
 
 it("finds a scene by part of its name and opens it from the keyboard", async () => {

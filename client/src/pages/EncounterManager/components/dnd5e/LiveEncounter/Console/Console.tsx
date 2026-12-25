@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import type { HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
 import { useHistory, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
@@ -325,6 +326,11 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   });
+  useHistoryButtons("view", direction => {
+    if (direction === "forward" || bar.current?.closest("[inert]")) return false;
+    dismiss();
+    return true;
+  }, !!popup);
 
   return (
     <section ref={root} aria-label="Encounter console" className={styles.console} data-tools data-draft={!!drafts?.[0] || undefined}

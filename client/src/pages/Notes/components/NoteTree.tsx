@@ -413,7 +413,7 @@ type NoteTreeProps = {
   /** An entry to bring into view and focus once the tree lists it; a new object each time. */
   focusEntry?: { path: string } | null;
   /** Shows Find, which searches the text of the saved notes. */
-  onOpenSearchHit?: (hit: NoteSearchHitDTO) => void;
+  onOpenSearchHit?: (hit: NoteSearchHitDTO, inNewTab?: boolean) => void;
   searchEnabled?: boolean;
   /** Shows References, which lists links to the open note and broken links, for this vault. */
   vaultId?: string | null;
@@ -521,9 +521,17 @@ export function NoteTree({
     setExpanded(true);
   };
 
+  const openNote = useStableCallback((path: string, inNewTab: boolean) => {
+    if (inNewTab) onOpenNewTab(path);
+    else onSelect(path);
+    setExpanded(false);
+  });
+
   const runCommand = useStableCallback((command: VaultCommand, path: string, kind: VaultEntryKind) => {
     setNotice(null);
     switch (command) {
+      case "open": return openNote(path, false);
+      case "open-new-tab": return openNote(path, true);
       case "new-note": return openForm("note", path);
       case "new-folder": return openForm("folder", path);
       case "duplicate":
@@ -585,12 +593,6 @@ export function NoteTree({
           ]
         : []),
     ],
-  });
-
-  const openNote = useStableCallback((path: string, inNewTab: boolean) => {
-    if (inNewTab) onOpenNewTab(path);
-    else onSelect(path);
-    setExpanded(false);
   });
 
   const matches = search ? notes.filter(({ path }) => fileName(path).toLowerCase().includes(search)) : notes;

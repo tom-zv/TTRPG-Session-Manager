@@ -543,6 +543,14 @@ export function useNotesWorkspace(
     else close();
   };
 
+  /** Closes several tabs with one question about all their drafts. */
+  const closeNoteTabs = (paneId: string, tabIds: readonly string[]) => {
+    const drafts = latest.current.panes.find(pane => pane.id === paneId)?.tabs.filter(tab => tabIds.includes(tab.id) && hasDraft(tab)) ?? [];
+    const close = () => commit(s => tabIds.reduce((state, tabId) => closeTab(state, paneId, tabId), s), true);
+    if (drafts.length > 0) ask(paneId, drafts.map(tab => tab.id), { replacesActive: false, onLeave: close });
+    else close();
+  };
+
   const closeNotePane = (paneId: string) => {
     const pane = latest.current.panes.find(p => p.id === paneId);
     if (!pane) return;
@@ -617,6 +625,7 @@ export function useNotesWorkspace(
     /** Select a tab; `replace` keeps keyboard scrubbing through tabs to one history entry. */
     activateTab: (paneId: string, tabId: string, replace = false) => commit(s => activateTab(s, paneId, tabId), replace),
     closeTab: closeNoteTab,
+    closeTabs: closeNoteTabs,
     closePane: closeNotePane,
     renamePaths: followRenames,
     closePaths: closeGone,

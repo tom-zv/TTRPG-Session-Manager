@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { MdEdit, MdClose, MdMoreVert } from "react-icons/md";
 import { Popover } from "src/components/Popover/Popover.js";
 import { isAudioFile, type AudioFile, type AudioItem, type AudioItemActions } from "../types.js";
@@ -17,6 +17,14 @@ interface ItemActionsProps extends AudioItemActions {
   onDeleteFiles?: (files: AudioFile[]) => void;
   /** Extra class on the trigger, for a host that places or reveals it. */
   triggerClassName?: string;
+  /** What a click on the row, pad or layer does, first in the menu: "Play", "Switch on". */
+  primary?: readonly PrimaryCommand[];
+}
+
+export interface PrimaryCommand {
+  label: string;
+  icon: React.ReactNode;
+  run: () => void;
 }
 
 type MenuCommand = {
@@ -29,7 +37,8 @@ type MenuCommand = {
 };
 
 /**
- * The "⋮" actions menu of an audio item (list rows, pads, deck headers): Edit and Remove.
+ * The "⋮" actions menu of an audio item (list rows, pads, deck headers): what its row does, Edit and Remove.
+ * A right click anywhere on the row or pad opens it there.
  * Keyboard and focus behaviour come from `useMenuButton`.
  */
 const ItemActions: React.FC<ItemActionsProps> = ({
@@ -41,8 +50,17 @@ const ItemActions: React.FC<ItemActionsProps> = ({
   removeLabel = "Remove",
   onDeleteFiles,
   triggerClassName,
+  primary = [],
 }) => {
-  const { isOpen, close, triggerProps, menuProps, itemProps } = useMenuButton();
+  const { isOpen, isAtPointer, openAt, close, triggerRef, triggerProps, menuProps, itemProps } = useMenuButton();
+
+  // The host is what reveals the button on hover (ItemActions.module.css).
+  useEffect(() => {
+    const host = triggerRef.current?.closest<HTMLElement>("tr, [data-actions-reveal]");
+    if (!host) return;
+    host.addEventListener("contextmenu", openAt);
+    return () => host.removeEventListener("contextmenu", openAt);
+  }, [openAt, triggerRef]);
 
   // Don't show actions for create buttons
   if (item.isCreateButton) return null;
@@ -55,7 +73,7 @@ const ItemActions: React.FC<ItemActionsProps> = ({
       ? selectedItems
       : [item];
 
-  const commands: MenuCommand[] = [];
+  const commands: MenuCommand[] = primary.map((command) => ({ key: command.label, ...command }));
   if (onEditClick) {
     commands.push({ key: "edit", label: "Edit", icon: <MdEdit />, run: () => onEditClick(item.id) });
   }
@@ -94,7 +112,7 @@ const ItemActions: React.FC<ItemActionsProps> = ({
       </button>
 
       {isOpen && (
-        <Popover {...menuProps} label={label} align="end" className={styles.menu}>
+        <Popover {...menuProps} label={label} align={isAtPointer ? "start" : "end"} className={styles.menu}>
           {commands.map((command, index) => (
             <button
               key={command.key}

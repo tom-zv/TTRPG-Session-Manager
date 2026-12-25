@@ -43,7 +43,7 @@ export function RoundOrder({ encounter, facts, entry, disabled }: Props) {
   useOutsidePress([options], target => {
     // A press on a grip is that grip's own choice to open or close.
     if (!(target instanceof Element && target.closest("[data-grip]"))) setOpen(undefined);
-  });
+  }, open !== undefined);
   const held = useBoardHeld();
   const locked = disabled || held || entry.busy;
   const move = (id: SlotId, delta: number) => {

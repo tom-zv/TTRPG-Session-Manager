@@ -249,9 +249,13 @@ const OWN_WRITE = { compendiumWrite: true } as const;
 
 const isOwnWrite = (state: unknown) => typeof state === "object" && state !== null && "compendiumWrite" in state;
 
-/** Whether this history entry is a link followed to a record, not one the Compendium wrote itself. */
+/** Whether this history entry was made by a link to a record, not by the Compendium itself. */
+export const isRecordLink = (search: string, state: unknown) =>
+  !isOwnWrite(state) && (readLocation(new URLSearchParams(search))?.id ?? null) !== null;
+
+/** Whether such a link was followed just now, rather than returned to. */
 export const isFollowedRecordLink = (search: string, state: unknown, type: NavigationType) =>
-  type === "PUSH" && !isOwnWrite(state) && (readLocation(new URLSearchParams(search))?.id ?? null) !== null;
+  type === "PUSH" && isRecordLink(search, state);
 
 /**
  * The history entry of the last link followed to a character's sheet while `isActive`, or null. It
@@ -411,14 +415,19 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   /**
    * Select in one tab (null clears). The URL follows only for the visible tab. Selecting another
    * record leaves edit mode; the editor keeps an unsaved draft aside.
+   * With `asStep`, going from one record to another is a new history entry, so Back returns to the
+   * record that was read. The first record and one chosen over an editor take the entry's place.
    */
-  const select = (section: CompendiumSection, id: number | null) => {
-    setState(previous => ({
+  const select = (section: CompendiumSection, id: number | null, { asStep = false } = {}) => {
+    const selected = (previous: CompendiumState): CompendiumState => ({
       ...previous,
       sheet: section === "entities" && previous.selection.entities !== id ? { view: previous.sheet.view } : previous.sheet,
       selection: { ...previous.selection, [section]: id },
       edits: previous.edits[section]?.target === id ? previous.edits : { ...previous.edits, [section]: null },
-    }));
+    });
+    const from = state.selection[section];
+    if (asStep && section === state.section && !state.edits[section] && from !== null && id !== null && id !== from) push(selected(state));
+    else setState(selected);
   };
 
   const changeEntityView = (view: PlayerEntitiesView) => {

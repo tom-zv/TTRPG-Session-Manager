@@ -1,0 +1,68 @@
+/* Denser than a "⋮" menu, as the pointer is already there. */
+
+.menu[role="menu"] {
+  width: max-content;
+  min-width: 11rem;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: var(--spacing-xs);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md) 0 var(--spacing-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.item:hover,
+.item:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  color: var(--accent-text);
+}
+
+.itemIcon {
+  display: flex;
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-md);
+}
+
+.item.danger,
+.item.danger .itemIcon {
+  color: var(--danger-text);
+}
+
+.item.danger:hover,
+.item.danger:focus-visible {
+  background: rgba(var(--danger-rgb), 0.15);
+}
+
+.item[aria-disabled="true"],
+.item[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.item[aria-disabled="true"]:focus-visible {
+  color: var(--text-tertiary);
+}
+
+.rule {
+  margin: var(--spacing-xs) 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}

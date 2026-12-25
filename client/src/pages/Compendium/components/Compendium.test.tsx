@@ -296,6 +296,30 @@ describe("spell list keyboard and pointer selection", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  test("Back returns to the spell that was read before, passing over those the arrow keys went by", async () => {
+    const user = userEvent.setup();
+    renderCompendium("/compendium?section=effects");
+    await go("/compendium?section=spells");
+    const list = await spellList();
+
+    // The first row chosen takes the place of the empty reader.
+    pressRowInSplitPane(spellOption("Fire Bolt"));
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=1"));
+    pressRowInSplitPane(spellOption("Magic Missile"));
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=7"));
+    list.focus();
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=9"));
+
+    await go(-1);
+    expect(currentUrl()).toBe("/compendium?spell=1");
+    expect(spellOption("Fire Bolt")).toHaveAttribute("aria-selected", "true");
+    await go(1);
+    expect(spellOption("Shield")).toHaveAttribute("aria-selected", "true");
+    await go(-2);
+    expect(currentUrl()).toBe("/compendium?section=effects");
+  });
+
   test("on a narrow screen a tap opens the details dialog, and closing it returns to the filtered list", async () => {
     installMatchMedia(800);
     const user = userEvent.setup();

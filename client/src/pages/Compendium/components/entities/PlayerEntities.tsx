@@ -4,6 +4,7 @@ import type { PcSheetBrowserNavigation } from "../pcSheet/host/PcSheetHost.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { EntityCatalogBrowser } from "./EntityCatalogBrowser.js";
 import { MyCharactersBrowser } from "./MyCharactersBrowser.js";
+import type { SelectVia } from "../browser/BrowserList.js";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Entities.module.css";
 
@@ -15,7 +16,7 @@ type PlayerEntitiesProps = {
   onViewChange: (view: PlayerEntitiesView) => void;
   sheetNavigation: PcSheetBrowserNavigation;
   selectedId: number | null;
-  onSelect: (id: number | null) => void;
+  onSelect: (id: number | null, via?: SelectVia) => void;
 };
 
 const VIEWS: ReadonlyArray<{ value: PlayerEntitiesView; label: string }> = [

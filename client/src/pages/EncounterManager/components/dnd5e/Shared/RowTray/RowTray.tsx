@@ -148,7 +148,12 @@ export const RowTray: React.FC<RowTrayProps> = ({
     };
   }, [place, anchorRef]);
 
-  useOutsidePress([trayRef, triggerRef], () => onCloseRef.current(false));
+  useOutsidePress([trayRef, triggerRef], () => onCloseRef.current(false), true, {
+    onBack: () => {
+      onCloseRef.current(true);
+      triggerRef.current?.focus();
+    },
+  });
 
   const isPlaced = position !== null;
   useEffect(() => {

@@ -8,6 +8,7 @@ import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e
 import { FiEyeOff } from "react-icons/fi";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EditableField } from "src/components/FormControls/index.js";
+import { leavesContextMenu } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 import { EntityHpStats } from "./EntityHpStats.js";
 import { EntityRowLiveActions } from "./EntityRowLiveActions.js";
 import { CombatantMenu } from "../Menus/CombatantMenu.js";
@@ -207,6 +208,11 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         if (e.target instanceof Element && e.target.closest('[role="button"]') !== e.currentTarget) return;
         handleSelectRow(e);
       }}
+      onContextMenu={canMutate ? (e) => {
+        if (targets?.draft || leavesContextMenu(e)) return;
+        e.preventDefault();
+        setShowSecondaryActions(true);
+      } : undefined}
       role="button"
       tabIndex={0}
       aria-pressed={isSelected}

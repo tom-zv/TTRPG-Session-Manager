@@ -47,7 +47,7 @@ export function provenanceActions(options: {
       ? [{ label: "Reset to official…", icon: <MdSettingsBackupRestore />, onSelect: () => open("reset") }]
       : [],
     duplicate: allowed("duplicate") ? [{ label: "Duplicate…", icon: <MdContentCopy />, onSelect: () => open("duplicate") }] : [],
-    remove: allowed("delete") ? [{ label: "Delete…", icon: <MdDelete />, onSelect: () => open("delete") }] : [],
+    remove: allowed("delete") ? [{ label: "Delete…", icon: <MdDelete />, danger: true, ruleBefore: true, onSelect: () => open("delete") }] : [],
   };
 }
 

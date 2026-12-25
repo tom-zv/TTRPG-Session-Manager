@@ -57,7 +57,7 @@ export function useKeptDraftGuard(kept: KeptDraft | null) {
       confirmLabel="Discard changes"
       cancelLabel="Keep editing"
       danger
-      keepOpenOnHistoryButtons
+      historyButtons="hold"
       onConfirm={() => {
         const leave = settle();
         kept?.discard();

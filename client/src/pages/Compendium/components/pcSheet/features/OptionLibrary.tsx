@@ -13,11 +13,12 @@ import { Button } from "src/components/Button/Button.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { BrowserActiveContext } from "../../browser/BrowserLayout.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
-import { MdGroups } from "react-icons/md";
+import { MdEdit, MdGroups } from "react-icons/md";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { ActionMenu } from "../../ActionMenu/ActionMenu.js";
+import type { ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { useOptionEditUrl } from "../../../hooks/useCompendiumUrl.js";
 import { BrowserListStatus } from "../../browser/BrowserListStatus.js";
+import { RecordMenu, RowMenuItem } from "../../browser/RowMenu.js";
 import { BrowserToolbar } from "../../browser/BrowserToolbar.js";
 import { OptionEditorPane, OptionUnsavedBar } from "../../options/editor/OptionEditing.js";
 import { choiceLabel, choiceSummary, keyFacts } from "../../options/reader/optionFacts.js";
@@ -248,9 +249,11 @@ function HideShowButton({ catalog, id, hidden, name, kind }: {
 }
 
 /** The GM's reset, duplicate, delete and campaigns for one stored option, through the host's lifecycle. */
-function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty = false }: {
+function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, onEdit, dirty = false }: {
   catalog: PcCatalogAdapter; detail: PcCatalogOptionDetail; onOpen: (id: number) => void; onGone: () => void;
   onReset: (saved: PcCatalogWriteResult) => void;
+  /** Edit has a button beside this menu; a right click on the row offers it in the menu. */
+  onEdit?: () => void;
   /** In the editor: the draft has changes, so a reset (which ends the edit) and a move to the copy wait. */
   dirty?: boolean;
 }) {
@@ -265,15 +268,18 @@ function OptionLifecycleMenu({ catalog, detail, onOpen, onGone, onReset, dirty =
     ? { count: children.data.total, atLeast: childRows.some(row => FEATURE_KIND_OF[row.kind] !== undefined) || children.data.total > childRows.length }
     : undefined;
   const shared = provenanceActions({ origin: detail.origin, open: setOverlay });
+  const items: ActionMenuItem[] = [
+    ...[...shared.reset, ...shared.duplicate].map(item => ({ ...item, disabled: dirty })),
+    { label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay("campaigns") },
+    ...shared.remove,
+  ];
   return (
     <>
-      <ActionMenu
+      <RecordMenu
+        recordId={detail.id}
         label={`Actions for ${detail.name}`}
-        items={[
-          ...[...shared.reset, ...shared.duplicate].map(item => ({ ...item, disabled: dirty })),
-          { label: "Available in…", icon: <MdGroups />, onSelect: () => setOverlay("campaigns") },
-          ...shared.remove,
-        ]}
+        items={items}
+        itemsAtPointer={onEdit ? [{ label: "Edit", icon: <MdEdit />, onSelect: onEdit }, ...items] : items}
       />
       {overlay === "campaigns" ? (
         <OptionCampaignsDialog name={detail.name} id={detail.id} lifecycle={lifecycle} onClose={() => setOverlay(null)} onGone={() => { setOverlay(null); onGone(); }} />
@@ -379,7 +385,7 @@ function DetailPane({ inCompendium, catalog, id, row, fixedKind, pane, setPane, 
             {/* Any option is edited in place; an imported one then reads "Edited" and can be reset. */}
             <Button size="sm" onClick={onEdit}>Edit {detail.name}</Button>
             <HideShowButton catalog={catalog} id={detail.id} hidden={hidden} name={detail.name} kind={detail.kind} />
-            <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} onReset={onReset} />
+            <OptionLifecycleMenu catalog={catalog} detail={detail} onOpen={onOpen} onGone={onGone} onReset={onReset} onEdit={onEdit} />
           </>
         )}
       </div>
@@ -610,14 +616,15 @@ export function OptionLibrary({
         <ul className={`${browserStyles.list} ${styles.optionList}`} aria-label="Options" onKeyDown={moveRowFocus}>
           {shown.map(row => {
             const current = selected === row.id && editing !== "new";
+            const pick = () => { open(); show(row.id); setOpener(row.id); setPane({ kind: "preview" }); };
             return (
-              <li key={row.id}>
+              <RowMenuItem key={row.id} recordId={row.id} onPick={pick}>
                 <button
                   type="button"
                   className={`${browserStyles.row} ${browserStyles.rowButton} ${current ? browserStyles.rowSelected : ""}`}
                   data-option-row={row.id}
                   aria-current={current ? "true" : undefined}
-                  onClick={() => { open(); show(row.id); setOpener(row.id); setPane({ kind: "preview" }); }}
+                  onClick={pick}
                 >
                   <span className={browserStyles.rowName}>
                     <span className={styles.optionName}>{row.name}</span>
@@ -628,7 +635,7 @@ export function OptionLibrary({
                   </span>
                   <span className={browserStyles.rowMeta}>{formatOptionMeta(row, activeKind)}</span>
                 </button>
-              </li>
+              </RowMenuItem>
             );
           })}
         </ul>

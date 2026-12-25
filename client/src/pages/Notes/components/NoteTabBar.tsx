@@ -3,6 +3,7 @@ import { FiArrowLeft, FiArrowRight, FiChevronDown, FiColumns, FiFileText, FiPlus
 import { useLocation } from "react-router-dom";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
+import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { allowNoteDrop, NOTE_TAB_MIME, readNoteDragPayload, type NoteDragPayload } from "../services/noteDrag.js";
 import type { NoteHistoryDirection, NotePane } from "../services/workspaceState.js";
 import styles from "./Notes.module.css";
@@ -19,6 +20,8 @@ interface NoteTabBarProps {
   onSelectTab: (tabId: string, replace?: boolean) => void;
   onNavigateHistory: (direction: NoteHistoryDirection) => void;
   onCloseTab: (tabId: string) => void;
+  onCloseTabs: (tabIds: readonly string[]) => void;
+  onSplitWithNote?: (path: string) => void;
   onNewTab: () => void;
   onNoteDrop: (payload: NoteDragPayload, toIndex: number) => void;
   isActivePane?: boolean;
@@ -27,7 +30,7 @@ interface NoteTabBarProps {
 }
 
 export function NoteTabBar({
-  pane, dirtyTabIds, onSelectTab, onNavigateHistory, onCloseTab, onNewTab, isActivePane, onSplitRight, onClosePane, onNoteDrop,
+  pane, dirtyTabIds, onSelectTab, onNavigateHistory, onCloseTab, onCloseTabs, onSplitWithNote, onNewTab, isActivePane, onSplitRight, onClosePane, onNoteDrop,
 }: NoteTabBarProps) {
   const tabBar = useRef<HTMLDivElement>(null);
   const activeTab = useRef<HTMLButtonElement>(null);
@@ -78,6 +81,27 @@ export function NoteTabBar({
       ?? options?.querySelector<HTMLButtonElement>("button")
       ?? options)?.focus();
   }, [overflowOpen]);
+
+  const tabMenu = useContextMenu<string>(tabId => {
+    const index = pane.tabs.findIndex(({ id }) => id === tabId);
+    const tab = pane.tabs[index];
+    if (!tab) return null;
+    const { path } = tab;
+    const ids = pane.tabs.map(({ id }) => id);
+    const others = ids.filter(id => id !== tabId);
+    const after = ids.slice(index + 1);
+    return {
+      label: `Actions for ${tabNameOf(path)}`,
+      items: [
+        { label: "Close", icon: <FiX />, onSelect: () => onCloseTab(tabId) },
+        ...(others.length > 0 ? [{ label: "Close others", onSelect: () => onCloseTabs(others) }] : []),
+        ...(after.length > 0 && after.length < others.length ? [{ label: "Close tabs to the right", onSelect: () => onCloseTabs(after) }] : []),
+        ...(path !== null && onSplitWithNote
+          ? [{ label: "Split pane right", icon: <FiColumns />, ruleBefore: true, onSelect: () => onSplitWithNote(path) }]
+          : []),
+      ],
+    };
+  });
 
   const runPaneAction = (action: () => void) => {
     setOverflowOpen(false);
@@ -181,6 +205,7 @@ export function NoteTabBar({
               data-drop-before={dropIndex === index || undefined}
               data-drop-after={(dropIndex === pane.tabs.length && index === pane.tabs.length - 1) || undefined}
               role="presentation"
+              onContextMenu={event => tabMenu.open(event, tab.id)}
               onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
               onAuxClick={event => {
                 if (event.button !== 1) return;
@@ -237,6 +262,7 @@ export function NoteTabBar({
         title="New tab (t)"
         onClick={onNewTab}
       />
+      {tabMenu.menu}
       <div className={styles.paneActions}>
         {showOverflow && (
           <Button

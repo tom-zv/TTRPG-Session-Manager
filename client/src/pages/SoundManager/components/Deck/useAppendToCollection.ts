@@ -7,7 +7,7 @@ import { dropPosition, newMembers } from "./deckItems.js";
 /**
  * Adds items to the end of a collection that need not be on screen. The end is read from fresh
  * members and the adds of a type run one after the other, so quick adds keep their order. Items
- * already in the collection are skipped rather than moved to the end.
+ * already in the collection are skipped rather than moved to the end. Resolves to how many were added.
  */
 export function useAppendToCollection(type: CollectionType) {
   const queryClient = useQueryClient();
@@ -24,6 +24,7 @@ export function useAppendToCollection(type: CollectionType) {
       if (added.length > 0) {
         await addToCollection({ collectionId, items: added, position: dropPosition(members, undefined) });
       }
+      return added.length;
     },
     onError: (error) => console.error(`Error adding to ${type} collection:`, error),
   });

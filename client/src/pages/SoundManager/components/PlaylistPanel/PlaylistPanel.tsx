@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 
 import { useGetCollectionsOfType } from "../../api/collections/useCollectionQueries.js";
 import { CollectionItemsDisplay } from "../CollectionItemsDisplay/CollectionItemsDisplay.js";
@@ -76,7 +77,31 @@ const PlaylistPanel: React.FC<PlaylistPanelProps> = React.memo(
 
     const openCreateDialog = () => setCreateDialogOpen(true);
     const playlistCount = playlists.length;
-    const isSoundManagerActive = useLocation().pathname === "/sound-manager";
+    const { pathname, key: locationKey } = useLocation();
+    const isSoundManagerActive = pathname === "/sound-manager";
+
+    // The open playlist is no history entry, so the mouse's Back steps out of it here, and Forward
+    // back in. As in a browser, going anywhere else in between gives up the way forward.
+    const forwardPlaylistId = useRef<number | null>(null);
+    const navigationType = useNavigationType();
+    useEffect(() => {
+      if (navigationType !== "POP") forwardPlaylistId.current = null;
+    }, [locationKey, navigationType]);
+    useEffect(() => {
+      if (displayedPlaylistId !== undefined) forwardPlaylistId.current = null;
+    }, [displayedPlaylistId]);
+    useHistoryButtons("view", (direction) => {
+      if (direction === "back") {
+        if (displayedPlaylistId === undefined) return false;
+        openPlaylist(null);
+        forwardPlaylistId.current = displayedPlaylistId;
+        return true;
+      }
+      const playlistId = forwardPlaylistId.current;
+      if (displayedPlaylistId !== undefined || !playlists.some(({ id }) => id === playlistId)) return false;
+      openPlaylist(playlistId);
+      return true;
+    }, isSoundManagerActive);
 
     useKeyboardShortcuts({
       id: "sound-manager-playlists",

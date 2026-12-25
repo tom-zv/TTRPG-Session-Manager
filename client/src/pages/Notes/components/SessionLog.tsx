@@ -273,7 +273,6 @@ export function SessionLog({ accountId, tabSessions, autosave }: SessionLogProps
         className={styles.dialog}
         initialFocusRef={lineRef}
         keepScrollOnReturn
-        keepOpenOnHistoryButtons
       >
         <form className={styles.form} onSubmit={submit}>
           {inDraft ? (

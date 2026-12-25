@@ -11,6 +11,7 @@ import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import type { NoteDTO, NoteOperationDTO, NoteSearchHitDTO } from "shared/DTO/notes/types.js";
@@ -608,7 +609,6 @@ export const Notes: FC = () => {
   const pdfPaths = tree.data?.pdfs;
   const { pushOver } = workspace;
   const pdf = isActive ? readPdfState(location.state, pdfPaths) : null;
-  const isPdfOpen = pdf !== null;
   const pdfLink = useRef<HTMLElement | null>(null);
   const pdfLinks = useMemo(() => ({
     pdfPaths,
@@ -640,23 +640,11 @@ export const Notes: FC = () => {
       ? null
       : document.getElementById(`notes-panel-${askedTabId}`)?.querySelector<HTMLElement>('[role="textbox"][aria-label="Note text"]') ?? null;
   }, [askedTabId, askingLeave]);
-  useEffect(() => {
-    if (!enabled) return;
-    const onSideButton = (event: MouseEvent) => {
-      if (!event.cancelable || (event.button !== 3 && event.button !== 4)) return;
-      // Chromium handles browser history on an unhandled mouse release.
-      event.preventDefault();
-      // Leaving the note would discard a half-built action; an open leave question waits for its answer.
-      if (askingLeave || document.querySelector("[data-picker-unsaved]")) return;
-      if (isPdfOpen) {
-        if (event.button === 3) closePdf();
-        return;
-      }
-      navigateNoteHistory(activePaneId, event.button === 3 ? "back" : "forward");
-    };
-    window.addEventListener("mouseup", onSideButton, true);
-    return () => window.removeEventListener("mouseup", onSideButton, true);
-  }, [activePaneId, askingLeave, closePdf, enabled, isPdfOpen, navigateNoteHistory]);
+  // Also at the end of the tab's history, so a press too many does not leave the notes.
+  useHistoryButtons("view", direction => {
+    navigateNoteHistory(activePaneId, direction);
+    return true;
+  }, enabled);
 
   useEffect(() => {
     if (enabled && !wasEnabled.current) void refresh();
@@ -703,8 +691,10 @@ export const Notes: FC = () => {
     workspace.openNote(path, "replace-active", { paneId, onOpen });
   };
 
-  const openSearchHit = ({ path, line }: Pick<NoteSearchHitDTO, "path" | "line">) => {
-    selectNote(path, activePaneId, () => requestIntent({ kind: "reveal", path, line }));
+  const openSearchHit = ({ path, line }: Pick<NoteSearchHitDTO, "path" | "line">, inNewTab = false) => {
+    const onOpen = () => requestIntent({ kind: "reveal", path, line });
+    if (inNewTab) workspace.openNote(path, "new-tab", { paneId: activePaneId, onOpen });
+    else selectNote(path, activePaneId, onOpen);
   };
 
   /**
@@ -1086,6 +1076,8 @@ export const Notes: FC = () => {
         onSelectTab={(tabId, replace) => workspace.activateTab(owner.id, tabId, replace)}
         onNavigateHistory={direction => navigateNoteHistory(owner.id, direction)}
         onCloseTab={tabId => workspace.closeTab(owner.id, tabId)}
+        onCloseTabs={tabIds => workspace.closeTabs(owner.id, tabIds)}
+        onSplitWithNote={panes.length < MAX_NOTE_PANES ? note => workspace.splitWithNote(owner.id, "right", note) : undefined}
         onNewTab={() => workspace.openBlankTab(owner.id)}
         canSplitOnDrop={() => panes.length < MAX_NOTE_PANES && !window.matchMedia(NARROW_PANES_QUERY).matches}
         onDropOpenNote={(path, toIndex) => workspace.openNote(path, "new-tab", { paneId: owner.id, toIndex })}
@@ -1231,7 +1223,7 @@ export const Notes: FC = () => {
         onConfirm={() => workspace.leaveQuestion?.onConfirm()}
         onCancel={() => workspace.leaveQuestion?.onCancel()}
         returnFocusRef={leaveReturnFocus}
-        keepOpenOnHistoryButtons
+        historyButtons="hold"
       />
     </DraftRecoveryContext.Provider>
   );
