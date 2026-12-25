@@ -53,10 +53,10 @@ describe("vault store", () => {
 
   test("with no vault configured the tree is empty and says it is not configured", async () => {
     delete process.env.NOTES_VAULT_DIR;
-    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], assets: [], truncated: false });
+    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
 
     process.env.NOTES_VAULT_DIR = "   ";
-    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], assets: [], truncated: false });
+    await expect(listVault()).resolves.toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
   });
 
   test("with a configured directory that does not exist, listing fails with a 503", async () => {
@@ -86,6 +86,7 @@ describe("vault store", () => {
         { path: "campaign/Session 2.md" },
         { path: "zeta.md" },
       ],
+      folders: ["campaign", "campaign/maps"],
       assets: ["banner.jpg", "Campaign.png", "campaign/maps/Tavern.PNG"],
       truncated: false,
     });

@@ -33,7 +33,8 @@ export interface Inventory {
   vaultId: string;
   vaultName: string;
   takenAt: string;
-  reason: NoteBackupReason;
+  /** Any text: a newer server sharing this store may write one that this server does not know. */
+  reason: string;
   files: InventoryFile[];
   folders: string[];
   excluded: { hidden: number; special: number; symlinks: string[] };
@@ -64,6 +65,10 @@ export function isSafePath(value: unknown): value is string {
   return value.split("/").every(segment => segment !== "" && !segment.startsWith("."));
 }
 
+const KNOWN_REASONS: readonly NoteBackupReason[] = ["manual", "daily", "before-change"];
+
+export const readReason = (reason: string): NoteBackupReason => KNOWN_REASONS.find(known => known === reason) ?? "other";
+
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 function isFile(value: unknown): value is InventoryFile {
@@ -80,7 +85,7 @@ function isInventory(value: unknown): value is Inventory {
   if (!("vaultId" in value) || !isHash(value.vaultId)) return false;
   if (!("vaultName" in value) || typeof value.vaultName !== "string") return false;
   if (!("takenAt" in value) || typeof value.takenAt !== "string") return false;
-  if (!("reason" in value) || (value.reason !== "manual" && value.reason !== "daily")) return false;
+  if (!("reason" in value) || typeof value.reason !== "string") return false;
   if (!("files" in value) || !Array.isArray(value.files) || !value.files.every(isFile)) return false;
   if (!("folders" in value) || !Array.isArray(value.folders) || !value.folders.every(isSafePath)) return false;
   if (!("excluded" in value) || typeof value.excluded !== "object" || value.excluded === null) return false;

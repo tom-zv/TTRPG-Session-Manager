@@ -127,7 +127,7 @@ function rewriteText(source: Tracked, context: PrepareContext, inLabel: boolean,
   if (!inLabel) {
     result = replaceTracked(result, /(!\[[^\]\r\n]*\]\()(?:<([^>\r\n]+)>|((?:[^\s()]|\([^()\r\n]*\))+))([ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\))|[ \t]*)(\))/g,
       ([image, open, angled, bare, title, close]: (string | undefined)[]) => {
-        const path = resolveVaultImage(angled ?? bare ?? "", context.assetPaths, context.notePath);
+        const path = resolveVaultImage(angled ?? bare ?? "", context.assetPaths, context.notePath, true);
         return path ? `${open}${context.assetUrl(path)}${title}${close}` : image ?? "";
       });
   }

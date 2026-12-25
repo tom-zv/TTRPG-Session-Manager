@@ -11,9 +11,9 @@ export function ancestorFolders(path: string | null): string[] {
   return ancestors;
 }
 
-/** Every folder that holds a note, directly or below, sorted; the vault root is not included. */
-export function vaultFolders(notes: NoteTreeEntryDTO[]): string[] {
-  const folders = new Set<string>();
+/** Every folder the server lists or that holds a note, sorted; the vault root is not included. */
+export function vaultFolders(notes: NoteTreeEntryDTO[], listed: readonly string[] = []): string[] {
+  const folders = new Set(listed);
   for (const { path } of notes) for (const folder of ancestorFolders(path)) folders.add(folder);
   return [...folders].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }

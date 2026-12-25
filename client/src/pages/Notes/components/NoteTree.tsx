@@ -7,6 +7,8 @@ import {
   FiFilePlus,
   FiFileText,
   FiFolder,
+  FiFolderPlus,
+  FiImage,
   FiLink,
   FiRefreshCw,
   FiSearch,
@@ -15,30 +17,34 @@ import {
 import { LuTextSearch } from "react-icons/lu";
 import { MdExpandMore } from "react-icons/md";
 import type { NoteSearchHitDTO, NoteTreeEntryDTO } from "shared/DTO/notes/types.js";
-import { validateNotePath } from "shared/domain/notes/vaultPath.js";
+import { validateFolderPath, validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
+import { useFolderDrop } from "../hooks/useFolderDrop.js";
 import { NOTE_PATH_MIME } from "../services/noteDrag.js";
 import { ancestorFolders, vaultFolders } from "../services/vaultFolders.js";
 import { NoteReferences } from "./NoteReferences.js";
 import { NoteSearch } from "./NoteSearch.js";
+import { VaultCommandContext, VaultEntryRow, type VaultCommand, type VaultEntryKind } from "./VaultEntryRow.js";
 import styles from "./Notes.module.css";
+
+const SHOW_IMAGES_KEY = "ttrpg:notes:showImages";
 
 type Folder = {
   notes: NoteTreeEntryDTO[];
+  images: string[];
   folders: Map<string, Folder>;
 };
 
-const emptyFolder = (): Folder => ({ notes: [], folders: new Map() });
+const emptyFolder = (): Folder => ({ notes: [], images: [], folders: new Map() });
 
-function groupNotes(notes: NoteTreeEntryDTO[]): Folder {
+/** The tree of `folders`, which come sorted and set the order, with the notes and images in them. */
+function groupEntries(folders: readonly string[], notes: NoteTreeEntryDTO[], images: readonly string[]): Folder {
   const root = emptyFolder();
-  for (const note of notes) {
-    const segments = note.path.split("/");
-    segments.pop();
+  const folderAt = (path: string): Folder => {
     let folder = root;
-    for (const segment of segments) {
+    for (const segment of path ? path.split("/") : []) {
       let child = folder.folders.get(segment);
       if (!child) {
         child = emptyFolder();
@@ -46,8 +52,11 @@ function groupNotes(notes: NoteTreeEntryDTO[]): Folder {
       }
       folder = child;
     }
-    folder.notes.push(note);
-  }
+    return folder;
+  };
+  for (const folder of folders) folderAt(folder);
+  for (const note of notes) folderAt(folderOf(note.path)).notes.push(note);
+  for (const image of images) folderAt(folderOf(image)).images.push(image);
   return root;
 }
 
@@ -61,7 +70,8 @@ function noteFileName(name: string): string {
   return trimmed.endsWith(".md") ? trimmed : trimmed + ".md";
 }
 
-interface NewNoteFormProps {
+interface NewEntryFormProps {
+  what: "note" | "folder";
   folders: string[];
   initialFolder: string;
   onCreate: (path: string) => Promise<void>;
@@ -69,22 +79,22 @@ interface NewNoteFormProps {
 }
 
 /**
- * Names a new note in an existing folder. The name stays in the field after a refusal (an existing
+ * Names a new note or folder in an existing folder. The name stays in the field after a refusal (an existing
  * note, a missing folder) so the GM can correct it; creating never writes over an existing file.
  */
-function NewNoteForm({ folders, initialFolder, onCreate, onClose }: NewNoteFormProps) {
+function NewEntryForm({ what, folders, initialFolder, onCreate, onClose }: NewEntryFormProps) {
   const id = useId();
   const [folder, setFolder] = useState(initialFolder);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const fileName = name.trim() ? noteFileName(name) : "";
+  const fileName = name.trim() && (what === "note" ? noteFileName(name) : name.trim());
   const path = folder ? `${folder}/${fileName}` : fileName;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!fileName || pending) return;
-    const invalid = validateNotePath(path);
+    const invalid = what === "note" ? validateNotePath(path) : validateFolderPath(path);
     if (invalid) {
       setError(invalid);
       return;
@@ -94,7 +104,7 @@ function NewNoteForm({ folders, initialFolder, onCreate, onClose }: NewNoteFormP
     try {
       await onCreate(path);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The note could not be created");
+      setError(failure instanceof Error ? failure.message : `The ${what} could not be created`);
     } finally {
       setPending(false);
     }
@@ -105,7 +115,7 @@ function NewNoteForm({ folders, initialFolder, onCreate, onClose }: NewNoteFormP
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
       className={styles.newNoteForm}
-      aria-label="New note"
+      aria-label={what === "note" ? "New note" : "New folder"}
       onSubmit={event => void submit(event)}
       onKeyDown={event => {
         if (event.key !== "Escape") return;
@@ -114,7 +124,7 @@ function NewNoteForm({ folders, initialFolder, onCreate, onClose }: NewNoteFormP
       }}
     >
       <label className={styles.newNoteField} htmlFor={id + "-folder"}>
-        <span>Folder</span>
+        <span>{what === "note" ? "Folder" : "Inside"}</span>
         <select
           id={id + "-folder"}
           value={folder}
@@ -137,7 +147,7 @@ function NewNoteForm({ folders, initialFolder, onCreate, onClose }: NewNoteFormP
           autoFocus
           autoComplete="off"
           spellCheck={false}
-          placeholder="Session notes"
+          placeholder={what === "note" ? "Session notes" : "Session 12"}
           value={name}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? id + "-error" : undefined}
@@ -184,15 +194,17 @@ const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: 
   const folder = search !== undefined && separator !== -1 ? path.slice(0, separator) : "";
   return (
     <li>
-      <button
+      <VaultEntryRow path={path} kind="note">{row => <button
         type="button"
         className={styles.noteButton}
         aria-label={folder ? `${name}, ${folder}` : undefined}
         aria-current={isSelected ? "true" : undefined}
         draggable
+        {...row}
         onDragStart={event => {
-          event.dataTransfer.setData(NOTE_PATH_MIME, path);
           event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData(NOTE_PATH_MIME, path);
+          row.onDragStart?.(event);
         }}
         onClick={event => onOpen(path, event.ctrlKey || event.metaKey)}
         onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
@@ -207,7 +219,33 @@ const NoteEntry = memo(function NoteEntry({ path, isSelected, onOpen, search }: 
           <span className={styles.entryLabel}>{search !== undefined ? highlightMatch(name, search) : name}</span>
         </span>
         {folder && <span className={styles.noteFolder}>{folder}</span>}
-      </button>
+      </button>}</VaultEntryRow>
+    </li>
+  );
+});
+
+/** An image has nothing to open here, so a click offers what can be done with it. */
+const ImageEntry = memo(function ImageEntry({ path, search }: Pick<NoteEntryProps, "path" | "search">) {
+  const name = fileName(path);
+  const folder = search === undefined ? "" : folderOf(path);
+  return (
+    <li>
+      <VaultEntryRow path={path} kind="image">{row => (
+        <button
+          type="button"
+          className={styles.noteButton}
+          aria-label={`${name}, image${folder && `, ${folder}`}`}
+          aria-haspopup="menu"
+          {...row}
+          onClick={event => row.onContextMenu?.(event)}
+        >
+          <span className={styles.entryName}>
+            <FiImage className={styles.noteIcon} aria-hidden="true" />
+            <span className={styles.entryLabel}>{search === undefined ? name : highlightMatch(name, search)}</span>
+          </span>
+          {folder && <span className={styles.noteFolder}>{folder}</span>}
+        </button>
+      )}</VaultEntryRow>
     </li>
   );
 });
@@ -227,26 +265,44 @@ const FolderEntries = memo(function FolderEntries({ folder, selectedPath, onOpen
         const folderPath = prefix ? `${prefix}/${name}` : name;
         return (
           <li key={folderPath}>
-            <details className={styles.folder} data-folder-path={folderPath}>
-              <summary className={styles.folderSummary}>
-                <FiChevronRight className={styles.chevron} aria-hidden="true" />
-                <FiFolder className={styles.folderIcon} aria-hidden="true" />
-                {name}
-              </summary>
-              <FolderEntries folder={child} selectedPath={selectedPath} onOpen={onOpen} prefix={folderPath} />
-            </details>
+            <VaultEntryRow path={folderPath} kind="folder">{row => (
+              <details className={styles.folder} data-folder-path={folderPath}>
+                <summary className={styles.folderSummary} {...row}>
+                  <FiChevronRight className={styles.chevron} aria-hidden="true" />
+                  <FiFolder className={styles.folderIcon} aria-hidden="true" />
+                  {name}
+                </summary>
+                <FolderEntries folder={child} selectedPath={selectedPath} onOpen={onOpen} prefix={folderPath} />
+              </details>
+            )}</VaultEntryRow>
           </li>
         );
       })}
       {folder.notes.map(({ path }) => (
         <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={onOpen} />
       ))}
+      {folder.images.map(path => <ImageEntry key={path} path={path} />)}
     </ul>
   );
 });
 
+/** What the panel under the header shows; a form keeps the folder it was opened for. */
+type TreePanel = { kind: "files" | "find" | "references" } | { kind: "create"; what: "note" | "folder"; folder: string };
+const FILES: TreePanel = { kind: "files" };
+
+function readShowImages(): boolean {
+  try {
+    return localStorage.getItem(SHOW_IMAGES_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 type NoteTreeProps = {
   notes: NoteTreeEntryDTO[];
+  /** Every folder, empty ones too; those of the notes are known anyway. */
+  listedFolders?: string[];
+  images?: string[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
   onOpenNewTab: (path: string) => void;
@@ -256,6 +312,14 @@ type NoteTreeProps = {
   isRefreshing?: boolean;
   /** Creates the note at `path` and opens it; rejects with the reason it was not created. */
   onCreateNote?: (path: string) => Promise<void>;
+  /** Makes a folder; rejects with the reason it was not made. */
+  onCreateFolder?: (path: string) => Promise<void>;
+  /** Copies a note and answers the copy's path. */
+  onDuplicateNote?: (path: string) => Promise<string>;
+  /** Asks to rename or move an entry; with `folder` it was dropped there. */
+  onMoveEntry?: (entry: { source: string; isFolder: boolean; how: "rename" | "move"; folder?: string }) => void;
+  /** An entry to bring into view and focus once the tree lists it; a new object each time. */
+  focusEntry?: { path: string } | null;
   /** Shows Find, which searches the text of the saved notes. */
   onOpenSearchHit?: (hit: NoteSearchHitDTO) => void;
   searchEnabled?: boolean;
@@ -268,6 +332,8 @@ type NoteTreeProps = {
 
 export function NoteTree({
   notes,
+  listedFolders,
+  images = [],
   selectedPath,
   onSelect,
   onOpenNewTab,
@@ -276,6 +342,10 @@ export function NoteTree({
   onRefresh,
   isRefreshing = false,
   onCreateNote,
+  onCreateFolder,
+  onDuplicateNote,
+  onMoveEntry,
+  focusEntry = null,
   onOpenSearchHit,
   searchEnabled = true,
   vaultId = null,
@@ -288,12 +358,23 @@ export function NoteTree({
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [collapseTick, setCollapseTick] = useState(0);
-  const [panel, setPanel] = useState<"files" | "create" | "find" | "references">("files");
+  const [panel, setPanel] = useState<TreePanel>(FILES);
+  const [showImages, setShowImages] = useState(readShowImages);
+  /** The row to focus once it is there: one just made, or one asked for from outside. */
+  const [awaited, setAwaited] = useState<string | null>(null);
+  const [asked, setAsked] = useState(focusEntry);
+  if (asked !== focusEntry) {
+    setAsked(focusEntry);
+    if (focusEntry) setAwaited(focusEntry.path);
+  }
+  const [notice, setNotice] = useState<string | null>(null);
   const newNoteButtonRef = useRef<HTMLButtonElement>(null);
+  const newFolderButtonRef = useRef<HTMLButtonElement>(null);
   const findButtonRef = useRef<HTMLButtonElement>(null);
   const referencesButtonRef = useRef<HTMLButtonElement>(null);
-  const root = useMemo(() => groupNotes(notes), [notes]);
-  const folders = useMemo(() => vaultFolders(notes), [notes]);
+  const folders = useMemo(() => vaultFolders(notes, listedFolders), [listedFolders, notes]);
+  const shownImages = useMemo(() => (showImages ? images : []), [images, showImages]);
+  const root = useMemo(() => groupEntries(folders, notes, shownImages), [folders, notes, shownImages]);
   const selectedFolder = folderOf(selectedPath);
   const search = filter.trim().toLowerCase();
 
@@ -308,6 +389,56 @@ export function NoteTree({
     }
   }, [selectedPath]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHOW_IMAGES_KEY, showImages ? "1" : "0");
+    } catch {
+      // The switch still works for this visit.
+    }
+  }, [showImages]);
+
+  useEffect(() => {
+    if (awaited === null || !treeRef.current) return;
+    const row = treeRef.current.querySelector<HTMLElement>(`[data-entry-path="${CSS.escape(awaited)}"]`);
+    if (!row) return;
+    const ancestors = new Set(ancestorFolders(awaited));
+    for (const details of treeRef.current.querySelectorAll<HTMLDetailsElement>("details[data-folder-path]")) {
+      if (ancestors.has(details.dataset.folderPath!)) details.open = true;
+    }
+    // A dialog that is just closing gives the focus back first.
+    const timer = window.setTimeout(() => {
+      row.focus();
+      setAwaited(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [awaited, root, panel, search]);
+
+  const openForm = (what: "note" | "folder", folder = folders.includes(selectedFolder) ? selectedFolder : "") => {
+    setPanel({ kind: "create", what, folder });
+    setExpanded(true);
+  };
+  const toggleForm = (what: "note" | "folder") => {
+    if (panel.kind === "create" && panel.what === what) setPanel(FILES);
+    else openForm(what);
+  };
+  const togglePanel = (kind: "find" | "references") => {
+    setPanel(current => (current.kind === kind ? FILES : { kind }));
+    setExpanded(true);
+  };
+
+  const runCommand = useStableCallback((command: VaultCommand, path: string, kind: VaultEntryKind) => {
+    setNotice(null);
+    switch (command) {
+      case "new-note": return openForm("note", path);
+      case "new-folder": return openForm("folder", path);
+      case "duplicate":
+        return void onDuplicateNote?.(path).then(setAwaited, (error: unknown) =>
+          setNotice(error instanceof Error ? error.message : "The note could not be duplicated"));
+      default: onMoveEntry?.({ source: path, isFolder: kind === "folder", how: command });
+    }
+  });
+  const folderDrop = useFolderDrop((source, folder) => onMoveEntry?.({ source, isFolder: folders.includes(source), how: "move", folder }));
+
   // Quick-focus search with `/` or Ctrl/Cmd+K, plus `n` (new note) and `Shift+F` (find in notes).
   useKeyboardShortcuts({
     id: "notes-tree",
@@ -321,8 +452,8 @@ export function NoteTree({
         label: "Filter notes",
         section: "view",
         action: () => {
-          if (panel !== "files") {
-            setPanel("files");
+          if (panel.kind !== "files") {
+            setPanel(FILES);
             window.setTimeout(() => {
               inputRef.current?.focus();
               inputRef.current?.select();
@@ -341,10 +472,7 @@ export function NoteTree({
               bindings: [{ key: "f", shift: true }],
               label: "Find in notes",
               section: "view" as const,
-              action: () => {
-                setPanel(current => (current === "find" ? "files" : "find"));
-                setExpanded(true);
-              },
+              action: () => togglePanel("find"),
             },
           ]
         : []),
@@ -355,10 +483,7 @@ export function NoteTree({
               bindings: [{ key: "n" }],
               label: "New note",
               section: "view" as const,
-              action: () => {
-                setPanel(current => (current === "create" ? "files" : "create"));
-                setExpanded(true);
-              },
+              action: () => toggleForm("note"),
             },
           ]
         : []),
@@ -372,6 +497,7 @@ export function NoteTree({
   });
 
   const matches = search ? notes.filter(({ path }) => fileName(path).toLowerCase().includes(search)) : notes;
+  const matchingImages = search ? shownImages.filter(path => fileName(path).toLowerCase().includes(search)) : [];
 
   return (
     <section
@@ -397,13 +523,23 @@ export function NoteTree({
               iconOnly
               icon={<FiFilePlus aria-hidden="true" />}
               aria-label="New note…"
-              aria-expanded={panel === "create"}
+              aria-expanded={panel.kind === "create" && panel.what === "note"}
               aria-keyshortcuts="n"
               title="New note (n)"
-              onClick={() => {
-                setPanel(current => (current === "create" ? "files" : "create"));
-                setExpanded(true);
-              }}
+              onClick={() => toggleForm("note")}
+            />
+          )}
+          {onCreateFolder && (
+            <Button
+              ref={newFolderButtonRef}
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<FiFolderPlus aria-hidden="true" />}
+              aria-label="New folder…"
+              aria-expanded={panel.kind === "create" && panel.what === "folder"}
+              title="New folder"
+              onClick={() => toggleForm("folder")}
             />
           )}
           {onOpenSearchHit && (
@@ -414,13 +550,10 @@ export function NoteTree({
               iconOnly
               icon={<LuTextSearch aria-hidden="true" />}
               aria-label="Find in notes"
-              aria-pressed={panel === "find"}
+              aria-pressed={panel.kind === "find"}
               aria-keyshortcuts="Shift+F"
               title="Find in notes (Shift+F)"
-              onClick={() => {
-                setPanel(current => (current === "find" ? "files" : "find"));
-                setExpanded(true);
-              }}
+              onClick={() => togglePanel("find")}
             />
           )}
           {vaultId && onOpenSearchHit && (
@@ -431,12 +564,9 @@ export function NoteTree({
               iconOnly
               icon={<FiLink aria-hidden="true" />}
               aria-label="References"
-              aria-pressed={panel === "references"}
+              aria-pressed={panel.kind === "references"}
               title="References: links to this note and broken links"
-              onClick={() => {
-                setPanel(current => (current === "references" ? "files" : "references"));
-                setExpanded(true);
-              }}
+              onClick={() => togglePanel("references")}
             />
           )}
           {onOpenBackups && (
@@ -452,7 +582,7 @@ export function NoteTree({
               onClick={onOpenBackups}
             />
           )}
-          {panel === "files" && !search && root.folders.size > 0 && (
+          {panel.kind === "files" && !search && root.folders.size > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -490,22 +620,31 @@ export function NoteTree({
       </button>
 
       <div id={filterId + "-panel"} className={styles.finderPanel}>
-        {panel === "create" && onCreateNote && (
-          <NewNoteForm
+        {panel.kind === "create" && onCreateNote && (
+          <NewEntryForm
+            // Opened again for another folder, the form starts over.
+            key={`${panel.what} ${panel.folder}`}
+            what={panel.what}
             folders={folders}
-            initialFolder={folders.includes(selectedFolder) ? selectedFolder : ""}
+            initialFolder={panel.folder}
             onCreate={async path => {
+              if (panel.what === "folder") {
+                await onCreateFolder?.(path);
+                setPanel(FILES);
+                setAwaited(path);
+                return;
+              }
               await onCreateNote(path);
-              setPanel("files");
+              setPanel(FILES);
               setExpanded(false);
             }}
             onClose={() => {
-              setPanel("files");
-              newNoteButtonRef.current?.focus();
+              setPanel(FILES);
+              (panel.what === "note" ? newNoteButtonRef : newFolderButtonRef).current?.focus();
             }}
           />
         )}
-        {panel === "references" && vaultId && onOpenSearchHit ? (
+        {panel.kind === "references" && vaultId && onOpenSearchHit ? (
           <NoteReferences
             vaultId={vaultId}
             currentPath={selectedPath}
@@ -513,74 +652,94 @@ export function NoteTree({
             onOpenHit={onOpenSearchHit}
             onRefresh={onRefresh}
             onClose={() => {
-              setPanel("files");
+              setPanel(FILES);
               referencesButtonRef.current?.focus();
             }}
           />
-        ) : panel === "find" && onOpenSearchHit ? (
+        ) : panel.kind === "find" && onOpenSearchHit ? (
           <NoteSearch
             enabled={searchEnabled}
             onOpenHit={onOpenSearchHit}
             onClose={() => {
-              setPanel("files");
+              setPanel(FILES);
               findButtonRef.current?.focus();
             }}
           />
         ) : (
           <>
-            <div className={styles.searchWrap}>
-              <label htmlFor={filterId} className="visually-hidden">Filter notes</label>
-              <FiSearch className={styles.searchIcon} aria-hidden="true" />
-              <input
-                ref={inputRef}
-                id={filterId}
-                type="search"
-                className={styles.searchInput}
-                placeholder="Filter notes…"
-                value={filter}
-                onChange={event => setFilter(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Escape") {
-                    setFilter("");
-                    event.currentTarget.blur();
-                  }
-                }}
-              />
-              {filter ? (
-                <button
-                  type="button"
-                  className={styles.searchClear}
-                  aria-label="Clear filter"
-                  onClick={() => {
-                    setFilter("");
-                    inputRef.current?.focus();
+            <div className={styles.filterRow}>
+              <div className={styles.searchWrap}>
+                <label htmlFor={filterId} className="visually-hidden">Filter notes</label>
+                <FiSearch className={styles.searchIcon} aria-hidden="true" />
+                <input
+                  ref={inputRef}
+                  id={filterId}
+                  type="search"
+                  className={styles.searchInput}
+                  placeholder="Filter notes…"
+                  value={filter}
+                  onChange={event => setFilter(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Escape") {
+                      setFilter("");
+                      event.currentTarget.blur();
+                    }
                   }}
-                >
-                  <FiX aria-hidden="true" />
-                </button>
-              ) : (
-                <kbd className={styles.searchHint} aria-hidden="true">/</kbd>
+                />
+                {filter ? (
+                  <button
+                    type="button"
+                    className={styles.searchClear}
+                    aria-label="Clear filter"
+                    onClick={() => {
+                      setFilter("");
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <FiX aria-hidden="true" />
+                  </button>
+                ) : (
+                  <kbd className={styles.searchHint} aria-hidden="true">/</kbd>
+                )}
+              </div>
+              {onMoveEntry && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  className={styles.imagesSwitch}
+                  icon={<FiImage aria-hidden="true" />}
+                  aria-label="Show images"
+                  aria-pressed={showImages}
+                  title={showImages ? "Hide images" : "Show images"}
+                  onClick={() => setShowImages(value => !value)}
+                />
               )}
             </div>
 
             {search && (
               <p className={styles.matchMeta}>
-                {matches.length} {matches.length === 1 ? "match" : "matches"}
+                {matches.length + matchingImages.length} {matches.length + matchingImages.length === 1 ? "match" : "matches"}
               </p>
             )}
             {truncated && <p className={styles.status}>Showing the first 5000 notes.</p>}
 
-            <div ref={treeRef} key={collapseTick} className={styles.treeScroll}>
-              {matches.length === 0 ? (
-                <p className={styles.emptyTree}>{search ? "No matching notes." : "No notes in the vault."}</p>
-              ) : search ? (
-                <ul className={styles.entries}>
-                  {matches.map(({ path }) => (
-                    <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={openNote} search={search} />
-                  ))}
-                </ul>
-              ) : <FolderEntries folder={root} selectedPath={selectedPath} onOpen={openNote} />}
-            </div>
+            {notice && <p className={styles.newNoteError} role="alert">{notice}</p>}
+
+            <VaultCommandContext.Provider value={onMoveEntry ? runCommand : null}>
+              <div ref={treeRef} key={collapseTick} className={styles.treeScroll} {...folderDrop}>
+                {(search ? matches.length + matchingImages.length === 0 : folders.length + notes.length + shownImages.length === 0) ? (
+                  <p className={styles.emptyTree}>{search ? "No matching notes." : "No notes in the vault."}</p>
+                ) : search ? (
+                  <ul className={styles.entries}>
+                    {matches.map(({ path }) => (
+                      <NoteEntry key={path} path={path} isSelected={path === selectedPath} onOpen={openNote} search={search} />
+                    ))}
+                    {matchingImages.map(path => <ImageEntry key={path} path={path} search={search} />)}
+                  </ul>
+                ) : <FolderEntries folder={root} selectedPath={selectedPath} onOpen={openNote} />}
+              </div>
+            </VaultCommandContext.Provider>
           </>
         )}
       </div>

@@ -417,3 +417,31 @@ export function moveTabToPane(
   if (remaining.length === 0) next = withoutPane(next, fromPaneId);
   return { ...next, activePaneId: destinationId };
 }
+
+/**
+ * Every place that names a note gets the path `rename` gives it: tabs and their histories. A tab in
+ * `keep` stays as it is, because its draft belongs to the old path.
+ */
+export function renamePaths(
+  state: NotesWorkspaceState,
+  rename: (path: string) => string,
+  keep: ReadonlySet<string> = new Set(),
+): NotesWorkspaceState {
+  let changed = false;
+  const renamed = (path: string) => {
+    const next = rename(path);
+    if (next !== path) changed = true;
+    return next;
+  };
+  const places = (list: readonly NotePlace[]) => list.map(place => ({ ...place, path: renamed(place.path) }));
+  const panes = state.panes.map(pane => ({
+    ...pane,
+    tabs: pane.tabs.map(tab => ({
+      ...tab,
+      path: tab.path === null || keep.has(tab.id) ? tab.path : renamed(tab.path),
+      back: places(tab.back),
+      forward: places(tab.forward),
+    })),
+  }));
+  return changed ? { ...state, panes } : state;
+}

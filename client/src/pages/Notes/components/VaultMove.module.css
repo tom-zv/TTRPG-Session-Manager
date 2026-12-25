@@ -1,0 +1,181 @@
+.dialog {
+  width: min(40rem, calc(100vw - 32px));
+}
+
+.body {
+  display: grid;
+  gap: var(--spacing-md);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.body p {
+  margin: 0;
+}
+
+.body summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+
+.field {
+  display: grid;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.nameRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.suffix,
+.hint,
+.place {
+  color: var(--text-secondary);
+}
+
+.fromTo {
+  line-height: var(--lh-base);
+}
+
+.fromTo svg {
+  vertical-align: middle;
+  color: var(--text-tertiary);
+}
+
+.plan {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+/* Nothing to say yet: the region stays for the next announcement without taking a row. */
+.plan:empty {
+  margin-bottom: calc(-1 * var(--spacing-md));
+}
+
+.links {
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: 12rem;
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.links li {
+  display: grid;
+}
+
+.issues {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-md);
+  background: rgba(var(--warning-rgb), 0.08);
+}
+
+.issues[data-tone="danger"] {
+  border-color: rgba(var(--danger-rgb), 0.4);
+  background: rgba(var(--danger-rgb), 0.1);
+}
+
+.issues h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.issues > ul {
+  display: grid;
+  gap: var(--spacing-xs);
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.refusal {
+  color: var(--danger-text);
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-weight: var(--fw-medium);
+}
+
+.result svg {
+  flex-shrink: 0;
+}
+
+.result[data-state="verified"] {
+  color: var(--success);
+}
+
+.result[data-state="needs-recovery"],
+.result[data-state="failed"] {
+  color: var(--warning);
+}
+
+.body progress {
+  width: 100%;
+  accent-color: var(--accent-primary);
+}
+
+.choices {
+  display: grid;
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.choices > div {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--spacing-md);
+}
+
+.choices dt > button {
+  width: 100%;
+}
+
+.choices dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-lg);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.strip[data-state="needs-recovery"] {
+  border-bottom-color: rgba(var(--warning-rgb), 0.35);
+  color: var(--warning);
+}

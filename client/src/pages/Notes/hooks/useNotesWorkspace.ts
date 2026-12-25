@@ -17,6 +17,7 @@ import {
   openBlankTab,
   openNoteBeside,
   openNoteInPane,
+  renamePaths,
   reorderTab,
   showPassage,
   slotOf,
@@ -491,6 +492,10 @@ export function useNotesWorkspace(
     else close();
   };
 
+  /** Follows files that got another path, in the address too. The tabs in `keep` hold a draft of the old one. */
+  const followRenames = useStableCallback((rename: (path: string) => string, keep: ReadonlySet<string>) =>
+    commit(s => renamePaths(s, rename, keep), true));
+
   const leaveQuestion: LeaveQuestion | null = asked && {
     ...leaveWords(asked.tabIds.length, asked.protection),
     onConfirm: () => answer(true),
@@ -523,6 +528,7 @@ export function useNotesWorkspace(
     activateTab: (paneId: string, tabId: string, replace = false) => commit(s => activateTab(s, paneId, tabId), replace),
     closeTab: closeNoteTab,
     closePane: closeNotePane,
+    renamePaths: followRenames,
     reorderTab: (paneId: string, fromIndex: number, toIndex: number) =>
       commit(s => reorderTab(s, paneId, fromIndex, toIndex)),
     moveTabToPane: (

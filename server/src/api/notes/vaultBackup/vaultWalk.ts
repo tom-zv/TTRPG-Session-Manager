@@ -25,6 +25,13 @@ export interface VaultTree {
 /** An entry was not there any more, or was something else: the vault changed and is read again. */
 export class VaultMoved extends Error {}
 
+/** An entry of the vault that is there and cannot be read. */
+export class VaultUnreadable extends HttpError {
+  constructor(readonly entry: string, reason: string) {
+    super(422, reason);
+  }
+}
+
 const GONE = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENXIO"]);
 
 /** A read error in the vault: either the entry is gone, or the backup fails and names it. */
@@ -32,7 +39,8 @@ export function vaultReadFailure(err: unknown, rel: string): Error {
   if (err instanceof HttpError || err instanceof VaultMoved) return err;
   if (GONE.has(errorCode(err) ?? "")) return new VaultMoved(rel);
   console.error("Notes backup: the vault could not be read.", err);
-  return new HttpError(422, `"${rel || "The vault's folder"}" could not be read, so no backup was made`);
+  const entry = rel || "The vault's folder";
+  return new VaultUnreadable(entry, `"${entry}" could not be read, so no backup was made`);
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -64,7 +72,7 @@ export async function walkTree(root: string): Promise<VaultTree> {
       stats = await fs.lstat(abs, { bigint: true });
     } catch (err) {
       // Such a name was decoded with a replacement character, so it never finds its file.
-      if (name.includes("\uFFFD")) throw new HttpError(422, `The name of "${rel}" is not valid text, so no backup was made. Rename it`);
+      if (name.includes("\uFFFD")) throw new VaultUnreadable(rel, `The name of "${rel}" is not valid text, so no backup was made. Rename it`);
       throw vaultReadFailure(err, rel);
     }
     if (stats.isSymbolicLink()) {

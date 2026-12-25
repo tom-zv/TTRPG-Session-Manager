@@ -1,0 +1,63 @@
+.row {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+}
+
+/* A folder's row holds the rows in it, and only its own line counts. */
+.row:has(> button:hover, > button:focus-visible) > .menu,
+.row:has(> details > summary:hover, > details > summary:focus-visible) > .menu,
+.menu:hover,
+.menu:focus-within,
+.menu:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+.trigger {
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  color: var(--accent-text);
+}
+
+.commands {
+  width: max-content;
+  padding: var(--spacing-xs);
+}
+
+.command {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-md) 0 var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.command:hover,
+.command:focus-visible {
+  background: var(--bg-hover);
+  color: var(--accent-text);
+}
+
+.commandIcon {
+  display: flex;
+  color: var(--text-tertiary);
+}

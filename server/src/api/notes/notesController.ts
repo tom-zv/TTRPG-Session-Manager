@@ -1,5 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import type { NextFunction, Request, Response } from "express";
+import type { NoteOperationRecovery } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
 import notesService from "./notesService.js";
@@ -119,6 +120,22 @@ async function createNote(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+async function createFolder(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await notesService.createFolder(readTextField(req, "path"), readTextField(req, "vaultId")));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function duplicateNote(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await notesService.duplicateNote(readTextField(req, "path"), readTextField(req, "vaultId")));
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function createAsset(req: Request, res: Response, next: NextFunction) {
   try {
     const notePath = readNoteQuery(req);
@@ -146,6 +163,53 @@ async function search(req: Request, res: Response, next: NextFunction) {
 async function getReferences(_req: Request, res: Response, next: NextFunction) {
   try {
     res.status(200).json(await notesService.getReferences());
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getOperations(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.getOperations());
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function checkConnection(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await notesService.checkConnection(readTextField(req, "vaultId")));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function previewOperation(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (readTextField(req, "kind") !== "move") throw new ValidationError("kind must be move");
+    const [vaultId, source, destination] = ["vaultId", "source", "destination"].map(field => readTextField(req, field));
+    res.status(200).json(await notesService.previewMove(vaultId!, source!, destination!));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function commitOperation(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(202).json(await notesService.commitMove(readTextField(req, "vaultId"), readTextField(req, "operationId")));
+  } catch (err) {
+    next(err);
+  }
+}
+
+const RECOVERIES: readonly NoteOperationRecovery[] = ["check", "restore", "keep"];
+
+async function recoverOperation(req: Request, res: Response, next: NextFunction) {
+  try {
+    const asked = readTextField(req, "action");
+    const action = RECOVERIES.find(known => known === asked);
+    if (!action) throw new ValidationError(`action must be one of: ${RECOVERIES.join(", ")}`);
+    res.status(200).json(await notesService.recoverMove(readTextField(req, "vaultId"), readTextField(req, "operationId"), action));
   } catch (err) {
     next(err);
   }
@@ -190,8 +254,15 @@ export default {
   putNote,
   createNote,
   createAsset,
+  createFolder,
+  duplicateNote,
   search,
   getReferences,
+  getOperations,
+  checkConnection,
+  previewOperation,
+  commitOperation,
+  recoverOperation,
   getBackups,
   createBackup,
   verifyBackup,

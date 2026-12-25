@@ -3,27 +3,34 @@ import type {
   NoteBackupDTO,
   NoteBackupsDTO,
   NoteDTO,
+  NotePathDTO,
   NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
+import { decodeDestination, nameOf } from "shared/domain/notes/noteReferences.js";
+import { checkConnection, commitMove, getOperations, previewMove, recoverMove } from "./operations/runner.js";
 import { listReferences } from "./referenceIndex.js";
 import { createBackup, getBackups, recoverToNewFolder, startDailyBackup, verifyBackup } from "./vaultBackup/runner.js";
 import {
   createNote as createVaultNote,
+  createFolder as createVaultFolder,
   createNoteAsset,
+  duplicateNote as duplicateVaultNote,
   listVault,
   readNote,
   resolveAsset,
   searchNotes,
   writeNote,
 } from "./vaultStore.js";
+import { writeInTurn } from "./vaultQueue.js";
 
-// The vault store plays the model's role (filesystem instead of SQL). The service adds one rule: a
-// write also starts the day's backup, which the request neither waits for nor fails with.
-async function thenDailyBackup<T>(write: Promise<T>): Promise<T> {
-  const result = await write;
+// The vault store plays the model's role (filesystem instead of SQL). The service adds two rules: a
+// write takes its turn in the vault's queue, and it starts the day's backup, which the request neither
+// waits for nor fails with.
+async function writeVault<T>(write: () => Promise<T>): Promise<T> {
+  const result = await writeInTurn(write);
   startDailyBackup();
   return result;
 }
@@ -41,11 +48,11 @@ async function getAsset(assetPath: string): Promise<{ absolutePath: string; cont
 }
 
 async function saveNote(notePath: string, content: string, expectedHash: string): Promise<NoteDTO> {
-  return thenDailyBackup(writeNote(notePath, content, expectedHash));
+  return writeVault(() => writeNote(notePath, content, expectedHash));
 }
 
 async function createNote(notePath: string, vaultId: string): Promise<NoteDTO> {
-  return thenDailyBackup(createVaultNote(notePath, vaultId));
+  return writeVault(() => createVaultNote(notePath, vaultId));
 }
 
 async function createAsset(
@@ -53,7 +60,29 @@ async function createAsset(
   mediaType: string,
   bytes: Buffer,
 ): Promise<NoteAssetUploadDTO> {
-  return thenDailyBackup(createNoteAsset(notePath, mediaType, bytes));
+  return writeVault(() => createNoteAsset(notePath, mediaType, bytes));
+}
+
+async function createFolder(folderPath: string, vaultId: string): Promise<NotePathDTO> {
+  return { path: await writeVault(() => createVaultFolder(folderPath, vaultId)) };
+}
+
+/** Names that would give an existing link another meaning: any note's, and what a broken link looks for. */
+async function namesLinksKnow(): Promise<Set<string>> {
+  const [{ notes }, { references }] = await Promise.all([listVault(), listReferences()]);
+  const wanted = references.filter(({ status, kind }) => status === "missing" && kind === "note")
+    .map(({ target, syntax }) => (syntax.startsWith("markdown") ? decodeDestination(target) ?? target : target))
+    .map(target => (/\.md$/i.test(target) ? target : `${target}.md`));
+  return new Set([...notes.map(note => note.path), ...wanted].map(path => nameOf(path).toLowerCase()));
+}
+
+async function duplicateNote(notePath: string, vaultId: string): Promise<NotePathDTO> {
+  return {
+    path: await writeVault(async () => {
+      const known = await namesLinksKnow();
+      return duplicateVaultNote(notePath, vaultId, candidate => !known.has(nameOf(candidate).toLowerCase()));
+    }),
+  };
 }
 
 async function search(query: string): Promise<NoteSearchResponseDTO> {
@@ -87,8 +116,15 @@ export default {
   saveNote,
   createNote,
   createAsset,
+  createFolder,
+  duplicateNote,
   search,
   getReferences,
+  getOperations,
+  previewMove,
+  commitMove,
+  recoverMove,
+  checkConnection,
   listBackups,
   takeBackup,
   verify,

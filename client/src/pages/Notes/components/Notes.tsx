@@ -10,7 +10,7 @@ import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
-import { useCreateNote, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
+import { useAddToVault, useCreateNote, useNoteOperations, useNoteTree, useOpenNote, useRefreshNotes } from "../api/query/useNoteQueries.js";
 import {
   createDraftRecoveryController,
   DraftRecoveryContext,
@@ -21,12 +21,15 @@ import {
 import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
-import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
+import { currentPathOf } from "../services/movedPaths.js";
+import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
 import { findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
+import { vaultFolders } from "../services/vaultFolders.js";
 import { VaultBackups } from "./VaultBackups.js";
+import { VaultMove, type MoveRequest } from "./VaultMove.js";
 import styles from "./Notes.module.css";
 
 const RECENT_STORAGE_KEY = "ttrpg:notes:recent";
@@ -352,6 +355,44 @@ export const Notes: FC = () => {
     [notePaths, tree.data],
   );
 
+  const vaultFolderPaths = useMemo(() => vaultFolders(notes ?? [], tree.data?.folders), [notes, tree.data?.folders]);
+  const addToVault = useAddToVault();
+  const [moveRequest, setMoveRequest] = useState<MoveRequest | null>(null);
+  const [focusEntry, setFocusEntry] = useState<{ path: string } | null>(null);
+  const lastMove = useNoteOperations({ enabled }).data?.operation;
+  const { renamePaths } = workspace;
+  // Open tabs, the address and recents follow notes that were moved: here, in another window, or
+  // while this page was reloading. The tree says which paths exist, so an old answer changes nothing.
+  const rename = useMemo(
+    () => (lastMove && vaultNotePaths ? currentPathOf(lastMove, vaultNotePaths) : null),
+    [lastMove, vaultNotePaths],
+  );
+  useEffect(() => {
+    if (!rename) return;
+    for (const session of tabSessions.values()) {
+      const { edit } = session.getSnapshot();
+      // An unchanged edit of the old path would keep its tab marked as unsaved for ever.
+      if (edit && !isEditDirty(edit) && rename(edit.path) !== edit.path) session.updateEdit(null);
+    }
+    // Asked now: a draft restored in this very commit is not in `dirtyTabIds` yet.
+    renamePaths(rename, sessionStore.getDirtyTabIds());
+    setRecentPaths(current => (current.some(path => rename(path) !== path) ? [...new Set(current.map(rename))] : current));
+    // A tab that held a draft follows once that is gone.
+  }, [dirtyTabIds, panes, rename, renamePaths, sessionStore, tabSessions]);
+
+  const unsavedPaths = () => [...tabSessions.values()].flatMap(session => {
+    const { edit } = session.getSnapshot();
+    return edit && isEditDirty(edit) ? [edit.path] : [];
+  });
+  /** The text under an unchanged edit was rewritten on disk, so the next edit starts from the file. */
+  const endCleanEdits = useCallback((_: unknown, affected: string[]) => {
+    const paths = new Set(affected);
+    for (const session of tabSessions.values()) {
+      const { edit } = session.getSnapshot();
+      if (edit && !isEditDirty(edit) && paths.has(edit.path)) session.updateEdit(null);
+    }
+  }, [tabSessions]);
+
   const askingLeave = workspace.leaveQuestion !== null;
   const workspaceRef = useRef<HTMLDivElement>(null);
   // A note address followed from another page asks with focus outside Notes, where the dialog has
@@ -469,6 +510,9 @@ export const Notes: FC = () => {
     const created = await createNote.mutateAsync({ path, vaultId: tree.data?.vaultId ?? "" });
     workspace.openNote(created.path, "replace-active", { onOpen: () => requestIntent({ kind: "edit", path: created.path }) });
   };
+
+  const addEntry = async (kind: "folder" | "duplicate", path: string) =>
+    (await addToVault.mutateAsync({ kind, path, vaultId: tree.data?.vaultId ?? "" })).path;
 
   const cycleTab = (delta: 1 | -1) => {
     if (pane.tabs.length < 2) return false;
@@ -737,6 +781,18 @@ export const Notes: FC = () => {
     <DraftRecoveryContext.Provider value={recovery.editorControl}>
       <div className={styles.workspace} ref={workspaceRef}>
         {(tree.isError || tree.data?.configured) && vaultBackups}
+        <VaultMove
+          key={`move ${vaultId ?? ""}`}
+          vaultId={vaultId}
+          enabled={enabled}
+          request={moveRequest}
+          folders={vaultFolderPaths}
+          unsavedPaths={unsavedPaths}
+          onRequestDone={() => setMoveRequest(null)}
+          onEnded={endCleanEdits}
+          onSeen={({ state, source, destination }) =>
+            setFocusEntry({ path: state === "verified" || state === "accepted" ? destination : source })}
+        />
         {recovery.snapshot.available && (
           <RecoveryPanel
             key={recoveryScope ? `${recoveryScope.accountId}:${recoveryScope.vaultId}` : ""}
@@ -750,6 +806,8 @@ export const Notes: FC = () => {
         <div className={styles.columns} data-sidebar-collapsed={sidebarCollapsed}>
           <NoteTree
             notes={tree.data?.notes ?? []}
+            listedFolders={tree.data?.folders}
+            images={tree.data?.assets}
             truncated={tree.data?.truncated ?? false}
             selectedPath={selectedPath}
             onSelect={path => selectNote(path)}
@@ -758,6 +816,10 @@ export const Notes: FC = () => {
             onRefresh={() => void refresh()}
             isRefreshing={tree.isFetching}
             onCreateNote={createAndOpen}
+            onCreateFolder={async path => void await addEntry("folder", path)}
+            onDuplicateNote={path => addEntry("duplicate", path)}
+            onMoveEntry={setMoveRequest}
+            focusEntry={focusEntry}
             onOpenSearchHit={openSearchHit}
             searchEnabled={enabled}
             vaultId={vaultId}

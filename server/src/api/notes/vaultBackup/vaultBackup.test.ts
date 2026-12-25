@@ -76,7 +76,7 @@ async function objectOf(content: string | Buffer): Promise<string> {
 const inventoryOf = async (id: string) => path.join((await open()).store, "backups", `${id}.json`);
 
 /** Rewrites an inventory with a checksum that fits, as only someone who knows the format could. */
-async function forgeInventory(id: string, change: (inventory: { files: { path: string }[] }) => void): Promise<string> {
+async function forgeInventory(id: string, change: (inventory: { reason: string; files: { path: string }[] }) => void): Promise<string> {
   const abs = await inventoryOf(id);
   const inventory = JSON.parse(await readFile(abs, "utf8"));
   change(inventory);
@@ -320,6 +320,17 @@ test("a name the backup disk cannot hold fails the recovery and is named", async
     realOpen(flags === "wx" && String(file).includes("UNFINISHED") ? String(file).replace(/A\.md$/, "a.md") : file, flags, mode));
   await expect(recover(both)).rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/"[aA]\.md" for the same name/) });
   expect(await recoveredFolders()).toEqual([]);
+});
+
+test("a backup made for a reason this version does not know is listed, verified and recovered", async () => {
+  await put("a.md", "a");
+  const id = await forgeInventory(await backUp(), inventory => { inventory.reason = "before-something-new"; });
+  const { store, vaultId } = await open();
+  expect((await describeBackup(store, vaultId, id)).contents).toMatchObject({ reason: "other", files: 1 });
+  expect(await check(id)).toMatchObject({ result: "verified" });
+  expect(await recover(id)).toMatchObject({ files: 1 });
+  // The name it was given is still there for a version that knows it.
+  expect(await readdir(path.join(store, "backups"))).not.toContain(`${id}.summary.json`);
 });
 
 test("a summary that is missing or unreadable is made again", async () => {

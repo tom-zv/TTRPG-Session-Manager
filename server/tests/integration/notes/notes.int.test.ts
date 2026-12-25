@@ -47,6 +47,7 @@ test("a GM gets the tree with the vault's notes and images and without dot folde
     configured: true,
     vaultId: expect.stringMatching(/^[a-f0-9]{64}$/),
     notes: [{ path: "Campaign/Session 1.md" }, { path: "Index.md" }],
+    folders: ["Campaign", "maps"],
     assets: ["maps/town.png"],
     truncated: false,
   });
@@ -117,7 +118,7 @@ test("with no vault configured the tree says so and a note request fails with 50
   const gm = await createGm();
 
   const tree = await asToken(agent.get("/api/notes/tree"), gm.token).expect(200);
-  expect(tree.body).toEqual({ configured: false, vaultId: null, notes: [], assets: [], truncated: false });
+  expect(tree.body).toEqual({ configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false });
 
   const note = await asToken(agent.get("/api/notes/note"), gm.token)
     .query({ path: "Index.md" })
@@ -321,7 +322,7 @@ test("creating an existing note is a 409, a missing folder a 404, a bad path a 4
   const { vaultId } = (await asToken(agent.get("/api/notes/tree"), gm.token).expect(200)).body as { vaultId: string };
 
   const existing = await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Index.md", vaultId }).expect(409);
-  expect(existing.body).toEqual({ message: expect.any(String) });
+  expect(existing.body).toEqual({ message: expect.any(String), code: "exists" });
   await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "Missing/New.md", vaultId }).expect(404);
   // A list from another vault writes nothing.
   await asToken(agent.post("/api/notes/note"), gm.token).send({ path: "New.md", vaultId: "0".repeat(64) }).expect(412);

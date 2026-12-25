@@ -64,7 +64,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-sm);
   min-height: var(--panel-header-height);
   padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
   border-bottom: 1px solid var(--border-subtle);
@@ -74,7 +75,7 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .vaultIcon {
@@ -105,6 +106,7 @@
 
 .vaultActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }
@@ -192,6 +194,31 @@
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.filterRow > .searchWrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.imagesSwitch[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+/* The folder a dragged entry would go into, or the whole tree for the vault root. */
+.treeScroll[data-drop-target],
+.folder[data-drop-target] > .folderSummary {
+  outline: 1px dashed var(--accent-text);
+  outline-offset: -1px;
+  border-radius: var(--radius-md);
+  background: var(--selected-bg);
 }
 
 .treeScroll {

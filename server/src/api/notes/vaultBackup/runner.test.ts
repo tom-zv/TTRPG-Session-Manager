@@ -147,3 +147,14 @@ test("progress counts the files, and an answer without a running backup lists th
   const made = await making;
   expect(await runner.getBackups()).toMatchObject({ running: null, backups: [{ id: made.id }] });
 });
+
+test("what was asked for just before the vault is reorganised does not start while that goes on", async () => {
+  const id = await vaultId();
+  const { id: backupId } = await runner.createBackup(id);
+  // Each has passed its first look and still waits for the backup folder.
+  const asked = [runner.createBackup(id), runner.verifyBackup(id, backupId), runner.recoverToNewFolder(id, backupId)];
+  const release = runner.holdBackups("The vault is busy");
+  for (const answer of asked) await expect(answer).rejects.toMatchObject({ statusCode: 409, body: { code: "vault-busy" } });
+  expect(await runner.createBackupBeforeChange(id)).toMatchObject({ contents: { reason: "before-change" } });
+  release();
+});

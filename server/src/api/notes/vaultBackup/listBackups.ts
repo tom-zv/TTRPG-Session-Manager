@@ -4,7 +4,7 @@ import path from "node:path";
 import type { NoteBackupCheckDTO, NoteBackupDTO } from "shared/DTO/notes/types.js";
 import { errorCode } from "../vaultStore.js";
 import { publishBytes, TEMP_NAME } from "./files.js";
-import { BACKUP_ID, decodeInventory, INVENTORIES, isHash, OBJECTS, timeOfId, type Inventory } from "./format.js";
+import { BACKUP_ID, decodeInventory, INVENTORIES, isHash, OBJECTS, readReason, timeOfId, type Inventory } from "./format.js";
 import { inventoryPath } from "./objects.js";
 
 const SYMLINKS_LISTED = 20;
@@ -37,10 +37,9 @@ function readContents(value: unknown): Contents | null {
   if (!isRecord(value) || !isRecord(value.excluded)) return null;
   const { reason, files, folders, bytes, excluded } = value;
   const { hidden, symlinks, symlinkPaths, special } = excluded;
-  if (reason !== "manual" && reason !== "daily") return null;
-  if (typeof files !== "number" || typeof folders !== "number" || typeof bytes !== "number") return null;
+  if (typeof reason !== "string" || typeof files !== "number" || typeof folders !== "number" || typeof bytes !== "number") return null;
   if (typeof hidden !== "number" || typeof symlinks !== "number" || typeof special !== "number" || !isTextList(symlinkPaths)) return null;
-  return { reason, files, folders, bytes, excluded: { hidden, symlinks, symlinkPaths, special } };
+  return { reason: readReason(reason), files, folders, bytes, excluded: { hidden, symlinks, symlinkPaths, special } };
 }
 
 function readSummary(value: unknown): Summary | null {
@@ -58,7 +57,7 @@ function readCheck(value: unknown): NoteBackupCheckDTO | null {
 }
 
 const contentsOf = ({ reason, files, folders, excluded }: Inventory): Contents => ({
-  reason,
+  reason: readReason(reason),
   files: files.length,
   folders: folders.length,
   bytes: files.reduce((sum, file) => sum + file.size, 0),
@@ -101,6 +100,8 @@ async function loadContents(store: string, vaultId: string, id: string): Promise
   const inventory = await readInventory(store, vaultId, id);
   if (!inventory) return null;
   const contents = contentsOf(inventory);
+  // Not kept for a reason only a newer server knows: that server would read "other" here.
+  if (contents.reason === "other") return contents;
   await publishJson(summaryPath(store, id), { inventoryBytes: stats.size, contents } satisfies Summary)
     .catch((err: unknown) => console.error("Notes backup: a summary could not be written.", err));
   return contents;

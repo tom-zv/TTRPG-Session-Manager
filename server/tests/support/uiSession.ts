@@ -2,6 +2,7 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
+import { installFakeObsidian } from './fakeObsidian.js';
 import { testDatabaseEnv } from './env.js';
 import { processInfo, startTestServers, type ServerLoad } from './testServers.js';
 import { hasRoomForUi } from './workerCount.js';
@@ -59,6 +60,8 @@ async function session(): Promise<void> {
     Object.assign(process.env, testDatabaseEnv, {
       DB_PORT: servers.ports[0], TTRPG_PUBLIC_DIR: tmp + '/public', NOTES_VAULT_DIR: tmp + '/vault',
       NOTES_BACKUP_DIR: tmp + '/vault-backups',
+      // Moves in Notes run against a stand-in; its behaviour.json can make them fail (support/fakeObsidian.ts).
+      ...(await installFakeObsidian(`${tmp}/obsidian`, `${tmp}/vault`)).env,
     });
     await run('tests/support/uiSeed.ts');
     await run('tests/support/uiApp.ts');

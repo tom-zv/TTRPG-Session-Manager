@@ -1,6 +1,13 @@
 import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { NoteBackupDTO, NoteRecoveryDTO } from "shared/DTO/notes/types.js";
+import type {
+  NoteBackupDTO,
+  NoteOperationPreviewRequestDTO,
+  NoteOperationRecovery,
+  NoteOperationRequestDTO,
+  NoteOperationsDTO,
+  NoteRecoveryDTO,
+} from "shared/DTO/notes/types.js";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
 
@@ -210,5 +217,74 @@ export function useBackupAction() {
     },
     retry: false,
     onSettled: () => refreshBackups(queryClient),
+  });
+}
+
+/** Makes an empty folder, or a copy of a note. Pending until the tree lists it. */
+export function useAddToVault() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ kind, ...body }: { kind: "folder" | "duplicate"; path: string; vaultId: string }) =>
+      kind === "folder" ? NotesApi.createFolder(body) : NotesApi.duplicateNote(body),
+    retry: false,
+    onSettled: (_made, _error, { kind }) => {
+      if (kind === "duplicate") refreshTextQueries(queryClient);
+      else void refreshBackups(queryClient);
+      return restart(queryClient, NOTE_KEYS.tree());
+    },
+  });
+}
+
+const OPERATION_POLL_MS = 500;
+
+/** How the last move stands. Asked again while it runs, or while `watching` says that an answer is awaited. */
+export function useNoteOperations({ enabled, watching = false }: QueryControl & { watching?: boolean }) {
+  return useQuery({
+    queryKey: NOTE_KEYS.operations(),
+    queryFn: ({ signal }) => NotesApi.getOperations(signal),
+    enabled,
+    refetchInterval: ({ state }) => (watching || state.data?.operation?.state === "running" ? OPERATION_POLL_MS : false),
+    retry: false,
+  });
+}
+
+export const usePreviewOperation = () => useMutation({
+  mutationFn: (body: Omit<NoteOperationPreviewRequestDTO, "kind">) => NotesApi.previewOperation({ kind: "move", ...body }),
+  retry: false,
+});
+
+export const useCheckConnection = () => useMutation({
+  mutationFn: (vaultId: string) => NotesApi.checkConnection(vaultId),
+  retry: false,
+});
+
+/** Reads the vault again after files moved: first the tree, so that open notes are not read at their old path. */
+export function useRefreshAfterMove() {
+  const queryClient = useQueryClient();
+  const refresh = useRefreshNotes();
+  return useCallback(async () => {
+    await restart(queryClient, NOTE_KEYS.tree());
+    // The page takes the new tree, and the open notes their new path, in the next turn.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await refresh();
+  }, [queryClient, refresh]);
+}
+
+export type OperationAction = NoteOperationRequestDTO & { action: "commit" | NoteOperationRecovery };
+
+/** Starts a previewed change, or answers one that went wrong. A repeat never runs it twice. */
+export function useOperationAction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, ...body }: OperationAction) =>
+      action === "commit" ? NotesApi.commitOperation(body) : NotesApi.recoverOperation({ ...body, action }),
+    retry: false,
+    onSuccess: async operation => {
+      // An answer on its way may be from before this one.
+      await queryClient.cancelQueries({ queryKey: NOTE_KEYS.operations() });
+      queryClient.setQueryData<NoteOperationsDTO>(NOTE_KEYS.operations(), old => old && { ...old, operation });
+    },
+    // It may have started although its answer was lost.
+    onError: () => restart(queryClient, NOTE_KEYS.operations()),
   });
 }

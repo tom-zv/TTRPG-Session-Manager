@@ -1,6 +1,8 @@
 import type { DragEvent } from "react";
 
 export const NOTE_PATH_MIME = "application/x-ttrpg-note-path";
+/** A note, image or folder dragged in the vault tree, to be moved there. Its value is the path. */
+export const VAULT_ENTRY_MIME = "application/x-ttrpg-vault-entry";
 export const NOTE_TAB_MIME = "application/x-ttrpg-note-tab";
 
 export type NoteDragPayload =

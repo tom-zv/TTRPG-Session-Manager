@@ -4,29 +4,43 @@ import type {
   NoteBackupDTO,
   NoteBackupRequestDTO,
   NoteBackupsDTO,
+  NoteConflictCode,
   NoteDTO,
+  NoteObsidianConnectionDTO,
+  NoteOperationDTO,
+  NoteOperationPreviewDTO,
+  NoteOperationPreviewRequestDTO,
+  NoteOperationRecoveryRequestDTO,
+  NoteOperationRequestDTO,
+  NoteOperationsDTO,
+  NotePathDTO,
+  NotePathRequestDTO,
   NoteRecoveryDTO,
   NoteReferencesResponseDTO,
   NoteSearchResponseDTO,
   NoteTreeDTO,
 } from "shared/DTO/notes/types.js";
-import { requestJson as request } from "src/api/request.js";
+import { readFailure, requestJson as request } from "src/api/request.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
-import { writeFailure } from "src/api/writeFailure.js";
 
 const BASE = "/api/notes";
 
 export class NotesApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code: NoteConflictCode | null = null) {
     super(message);
     this.name = "NotesApiError";
   }
 }
 
-/** Sends the JSON headers unless `init` brings its own; a failure keeps its status. */
+const CODES: readonly unknown[] = ["exists", "vault-busy", "backup-running", "look-again", "blocked"] satisfies NoteConflictCode[];
+const isCode = (value: unknown): value is NoteConflictCode => CODES.includes(value);
+
+/** Sends the JSON headers unless `init` brings its own; a failure keeps its status and code. */
 function requestJson<T>(url: string, failure: string, init?: RequestInit): Promise<T> {
-  return request<T>(url, failure, init, async (response, fallback) =>
-    new NotesApiError((await writeFailure(response, fallback)).message, response.status));
+  return request<T>(url, failure, init, async (response, fallback) => {
+    const { message, body } = await readFailure(response, fallback);
+    return new NotesApiError(message, response.status, isCode(body.code) ? body.code : null);
+  });
 }
 
 export const NotesApi = {
@@ -55,6 +69,33 @@ export const NotesApi = {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+  /** Makes an empty folder in an existing one; 409 when anything already has that name. */
+  createFolder(body: NotePathRequestDTO): Promise<NotePathDTO> {
+    return requestJson(BASE + "/folder", "Failed to create the folder", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** Copies the note beside itself and answers the copy's path. */
+  duplicateNote(body: NotePathRequestDTO): Promise<NotePathDTO> {
+    return requestJson(BASE + "/note/duplicate", "Failed to duplicate the note", { method: "POST", body: JSON.stringify(body) });
+  },
+  /** How the last change to the vault's structure stands, and what is missing to make one. */
+  getOperations(signal?: AbortSignal): Promise<NoteOperationsDTO> {
+    return requestJson(BASE + "/operations", "Failed to read how the last move went", { signal });
+  },
+  /** Asks Obsidian whether it can be used, which may start it. */
+  checkConnection(vaultId: string): Promise<NoteObsidianConnectionDTO> {
+    return requestJson(BASE + "/operations/connection", "Failed to check the connection", { method: "POST", body: JSON.stringify({ vaultId }) });
+  },
+  /** What a move or rename would do; nothing is moved. */
+  previewOperation(body: NoteOperationPreviewRequestDTO, signal?: AbortSignal): Promise<NoteOperationPreviewDTO> {
+    return requestJson(BASE + "/operations/preview", "Failed to check the links", { method: "POST", body: JSON.stringify(body), signal });
+  },
+  /** Starts the previewed change. The server finishes it even when nobody waits. */
+  commitOperation(body: NoteOperationRequestDTO): Promise<NoteOperationDTO> {
+    return requestJson(BASE + "/operations/commit", "Failed to start the move", { method: "POST", body: JSON.stringify(body) });
+  },
+  recoverOperation(body: NoteOperationRecoveryRequestDTO): Promise<NoteOperationDTO> {
+    return requestJson(BASE + "/operations/recover", "Failed to recover the vault", { method: "POST", body: JSON.stringify(body) });
   },
   /** Saved notes whose title or text contains `query` (trimmed, 2–200 characters). */
   searchNotes(query: string, signal?: AbortSignal): Promise<NoteSearchResponseDTO> {

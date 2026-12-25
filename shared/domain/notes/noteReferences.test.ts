@@ -31,7 +31,7 @@ test("Every occurrence of a link is found with its line, including wikilinks, em
     "\uFEFF[[Harbor]] and [[Harbor#Dock|the dock]] and [[#Watch]]",
     "![[flag.png]] ![[Captain#^oath]] ![[charter.pdf]] [[Session v1.5]]",
     "[map](../Places/Harbor.md#Dock%20%26%20Quay) [own](<Captain.md>) [name](Harbor) [root](Places/Harbor.md)",
-    "![plan](../Places/dock.png) ![gone](dock.png) [out](../../secret.md) [same](#Watch)",
+    "![plan](../Places/dock.png) ![choice](dock.png) ![root](Old/dock.png) ![gone](sunk.png) [out](../../secret.md) [same](#Watch)",
     "[![flag](flag.png)](../Places/Harbor.md) [a",
     "wrapped label](Harbor.md) %%ttrpg[%%ask [[Captain]]%%ttrpg] :: sfx:1%%",
   ].join("\r\n");
@@ -48,7 +48,9 @@ test("Every occurrence of a link is found with its line, including wikilinks, em
     [3, "markdown", "note", "Harbor", null, "Places/Harbor.md"],
     [3, "markdown", "note", "Places/Harbor.md", null, "Places/Harbor.md"],
     [4, "markdown-image", "image", "../Places/dock.png", null, "Places/dock.png"],
-    [4, "markdown-image", "image", "dock.png", null, "missing"],
+    [4, "markdown-image", "image", "dock.png", null, "Old/dock.png|Places/dock.png"],
+    [4, "markdown-image", "image", "Old/dock.png", null, "Old/dock.png"],
+    [4, "markdown-image", "image", "sunk.png", null, "missing"],
     [4, "markdown", "note", "../../secret.md", null, "unsupported"],
     [4, "markdown", "note", "", "Watch", "Fleet/Log.md"],
     [5, "markdown", "note", "../Places/Harbor.md", null, "Places/Harbor.md"],
@@ -56,6 +58,13 @@ test("Every occurrence of a link is found with its line, including wikilinks, em
     [5, "markdown", "note", "Harbor.md", null, "Places/Harbor.md"],
     [6, "wikilink", "note", "Captain", null, "Fleet/Captain.md"],
   ]);
+});
+
+test("Each link's destination is the text that names its file, without label, fragment, title or brackets.", () => {
+  const source = "[[ Harbor #Dock|the dock]] | [[Harbor\\|x]] | ![[flag.png|100]] [[#Watch]] [a](  <../Places/My Harbor.md#Dock>  \"T\") "
+    + "[![flag](flag.png)](Harbor.md 'T') [b [c]](Harbor)";
+  const named = scanReferences(source).references.map(({ destination }) => source.slice(destination.start, destination.end));
+  expect(named).toEqual([" Harbor ", "Harbor", "flag.png", "", "../Places/My Harbor.md", "Harbor.md", "flag.png", "Harbor"]);
 });
 
 test("Code, comments, action payloads, escapes and outside addresses are not links; frontmatter, HTML and reference definitions are listed as unsupported.", () => {

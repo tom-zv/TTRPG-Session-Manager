@@ -24,6 +24,10 @@ const DAILY_RETRY_MS = 15 * 60 * 1000;
 
 /** The one backup, check or recovery this process is doing. */
 let running: NoteBackupRunningDTO | null = null;
+/** Settles, and never fails, when what runs now has ended. */
+let ended: Promise<void> = Promise.resolve();
+/** Set while notes or folders are moved, which takes its own backup and needs the store as it is. */
+let heldFor: string | null = null;
 /** A write asked for the day's backup while something else ran. */
 let dailyWaiting = false;
 /** The day and configuration known to have a backup, so that later saves of that day look no further. */
@@ -40,26 +44,49 @@ const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   recovery: "A backup is being recovered",
 };
 
-/** Runs `job` alone; 409 with what is running otherwise. Claimed before the first await. */
+/**
+ * Runs `job` alone; 409 with what is running otherwise, or while the vault is reorganised, unless it
+ * is `forChange`. Both are looked at in the tick that claims the turn.
+ */
 async function runAlone<T>(
   kind: NoteBackupRunningDTO["kind"],
   backupId: string | null,
   job: (onProgress: ReportProgress) => Promise<T>,
+  forChange = false,
 ): Promise<T> {
-  if (running) throw new ConflictError(`${RUNNING_TEXT[running.kind]}. Wait until it is done`, { running });
+  if (!forChange) assertNotHeld();
+  if (running) throw new ConflictError(`${RUNNING_TEXT[running.kind]}. Wait until it is done`, { code: "backup-running", running });
   const mine: NoteBackupRunningDTO = { kind, backupId, filesDone: 0, filesTotal: 0 };
   running = mine;
+  let end = () => {};
+  ended = new Promise(resolve => { end = resolve; });
   try {
     return await job((filesDone, filesTotal) => Object.assign(mine, { filesDone, filesTotal }));
   } catch (err) {
     throw await plainFailure(err);
   } finally {
     running = null;
+    end();
     if (dailyWaiting) {
       dailyWaiting = false;
       startDailyBackup();
     }
   }
+}
+
+/** Refuses backups, checks and recoveries asked for by the GM until the returned function is called. */
+export function holdBackups(message: string): () => void {
+  heldFor = message;
+  return () => {
+    heldFor = null;
+    if (!dailyWaiting) return;
+    dailyWaiting = false;
+    startDailyBackup();
+  };
+}
+
+function assertNotHeld(): void {
+  if (heldFor !== null) throw new ConflictError(heldFor, { code: "vault-busy" });
 }
 
 const NO_SPACE = new Set(["ENOSPC", "EDQUOT"]);
@@ -78,14 +105,14 @@ async function plainFailure(err: unknown): Promise<HttpError> {
   return new HttpError(500, "The backup folder could not be read or written. The server log has the details");
 }
 
-interface ReadyContext extends BackupContext {
+export interface ReadyContext extends BackupContext {
   base: string;
   vaultId: string;
   store: string;
 }
 
 /** The context an action needs: 503 without a usable location, 412 when `vaultId` is not the open vault. */
-async function openContext(vaultId: string): Promise<ReadyContext> {
+export async function openBackupContext(vaultId: string): Promise<ReadyContext> {
   const context = await resolveBackupContext();
   const { location } = context;
   if (location.state !== "ready") {
@@ -136,13 +163,22 @@ export async function getBackups(): Promise<NoteBackupsDTO> {
  * impossible throws, and then there is no new backup.
  */
 export async function createBackup(vaultId: string): Promise<NoteBackupDTO> {
-  const context = await openContext(vaultId);
+  assertNotHeld();
+  const context = await openBackupContext(vaultId);
   return runAlone("backup", null, onProgress => backUp(context, "manual", onProgress));
 }
 
+/** The verified backup a change to the vault's structure starts from. Waits for one that is being made. */
+export async function createBackupBeforeChange(vaultId: string): Promise<NoteBackupDTO> {
+  const context = await openBackupContext(vaultId);
+  while (running) await ended;
+  return runAlone("backup", null, onProgress => backUp(context, "before-change", onProgress), true);
+}
+
 export async function verifyBackup(vaultId: string, backupId: string): Promise<NoteBackupDTO> {
+  assertNotHeld();
   assertBackupId(backupId);
-  const { store } = await openContext(vaultId);
+  const { store } = await openBackupContext(vaultId);
   return runAlone("verify", backupId, async onProgress => {
     const { check } = await checkBackup(store, vaultId, backupId, onProgress);
     if (check.result === "damaged") dailyDone = null;
@@ -151,8 +187,9 @@ export async function verifyBackup(vaultId: string, backupId: string): Promise<N
 }
 
 export async function recoverToNewFolder(vaultId: string, backupId: string): Promise<NoteRecoveryDTO> {
+  assertNotHeld();
   assertBackupId(backupId);
-  const { base, store } = await openContext(vaultId);
+  const { base, store } = await openBackupContext(vaultId);
   return runAlone("recovery", backupId, onProgress => recoverBackup(base, store, vaultId, backupId, onProgress));
 }
 
@@ -175,6 +212,10 @@ export function startDailyBackup(): void {
   const today = dayKey(now);
   if (dailyDone === today) return;
   if (dailyFailure && Date.now() - dailyFailure.failedAt < DAILY_RETRY_MS) return;
+  if (heldFor !== null) {
+    dailyWaiting = true;
+    return;
+  }
   if (running) {
     dailyWaiting = running.kind !== "daily";
     return;
@@ -182,7 +223,7 @@ export function startDailyBackup(): void {
   runAlone("daily", null, async onProgress => {
     const context = await resolveBackupContext();
     if (context.vaultId === null) throw new HttpError(503, VAULT_UNAVAILABLE);
-    const ready = await openContext(context.vaultId);
+    const ready = await openBackupContext(context.vaultId);
     if (!(await hasBackupFrom(localDay(now), ready.store, ready.vaultId))) await backUp(ready, "daily", onProgress);
     dailyDone = today;
   }).catch((err: unknown) => {

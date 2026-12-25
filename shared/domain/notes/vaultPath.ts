@@ -52,6 +52,11 @@ export function validateNotePath(path: unknown): string | null {
   return null;
 }
 
+/** The same rules for a folder, or for a file of any type. */
+export function validateFolderPath(path: unknown): string | null {
+  return typeof path === "string" ? validateVaultPath(path) : "Path must be a non-empty string";
+}
+
 /** Same rules, but the file must end in one of ASSET_EXTENSIONS. */
 export function validateAssetPath(path: unknown): string | null {
   if (typeof path !== "string") return "Path must be a non-empty string";

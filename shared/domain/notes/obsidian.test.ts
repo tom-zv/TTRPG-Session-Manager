@@ -46,6 +46,17 @@ test("An image embed becomes an image pointing at the asset URL; a missing image
   );
 });
 
+test("A Markdown image is found beside the note, by its bare name anywhere, or by its path from the vault root.", () => {
+  const images = { ...context, assetPaths: ["Maps/old map.png", "Maps/Deep/cave.png", "Session/Market.png", "Images/Market.png"] };
+  const shown = (source: string) => prepareObsidianMarkdown(source, images).markdown;
+  const asset = (path: string) => `(/api/notes/asset?path=${encodeURIComponent(path)}`;
+  expect(shown("![m](../Maps/old%20map.png)")).toBe(`![m]${asset("Maps/old map.png")})`);
+  expect(shown("![m](old%20map.png 'T')")).toBe(`![m]${asset("Maps/old map.png")} 'T')`);
+  expect(shown("![m](Maps/Deep/cave.png)")).toBe(`![m]${asset("Maps/Deep/cave.png")})`);
+  expect(shown("![m](Market.png)")).toBe(`![m]${asset("Session/Market.png")})`);
+  expect(shown("![m](Deep/cave.png)")).toBe("![m](Deep/cave.png)");
+});
+
 test("A note embed becomes a one-line stub with a link.", () => {
   expect(prepareObsidianMarkdown("![[Market]]\nOutside", context).markdown).toBe(
     "> Embedded note: [Market](/notes?note=Session%2FMarket.md)\nOutside",

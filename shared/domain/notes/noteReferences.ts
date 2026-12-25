@@ -15,6 +15,8 @@ export type LinkResolution =
 export interface VaultPaths {
   notePaths: readonly string[];
   assetPaths: readonly string[];
+  /** The other files of the vault, for a caller that has to know where links to them lead. */
+  otherPaths?: readonly string[];
 }
 
 /** What a link points at. A `file` is something the app does not open (PDF, canvas, audio…). */
@@ -34,6 +36,8 @@ export interface FoundReference {
   line: number;
   /** The whole link, as offsets in the source text. */
   range: SourceRange;
+  /** What names the file in it, without `#…`, a label, a title or angle brackets. */
+  destination: SourceRange;
   /** As written: a wikilink's name or path, a Markdown link's destination without `#…`. */
   target: string;
   /** What follows `#`: a heading chain or a `^block` ID. */
@@ -158,6 +162,17 @@ export function resolveNoteLink(target: string, notePaths: readonly string[], fr
   return resolveVaultName(noteName(target), notePaths, fromPath);
 }
 
+/** What a link to neither a note nor an image points at, or null when it names no such file. */
+function resolveOther(
+  target: string,
+  { otherPaths }: VaultPaths,
+  resolve: (paths: readonly string[]) => LinkResolution,
+): ReferenceTarget | null {
+  const resolution = otherPaths ? resolve(otherPaths) : null;
+  if (resolution && resolution.status !== "missing") return { kind: "file", resolution };
+  return FILE_EXTENSIONS.has(extensionOf(target)) ? { kind: "file", resolution } : null;
+}
+
 /** What `[[…]]` or `![[…]]` points at. */
 export function resolveWikiTarget(
   embed: boolean,
@@ -177,7 +192,8 @@ export function resolveWikiTarget(
   const resolution = resolveNoteLink(target, vault.notePaths, fromPath);
   if (resolution.status === "missing") {
     if (isImageTarget(target)) return image();
-    if (FILE_EXTENSIONS.has(extensionOf(target))) return { kind: "file", resolution: null };
+    const file = resolveOther(target, vault, paths => resolveVaultName(target, paths, fromPath));
+    if (file) return file;
   }
   return { kind: "note", resolution };
 }
@@ -196,7 +212,8 @@ function relativeVaultPath(decoded: string, notePath: string): string | null {
   return segments.join("/");
 }
 
-function decode(text: string): string | null {
+/** A Markdown destination as the path it names, or null when it is not validly encoded. */
+export function decodeDestination(text: string): string | null {
   try {
     return decodeURIComponent(text);
   } catch {
@@ -207,51 +224,49 @@ function decode(text: string): string | null {
 /** External URLs, `mailto:` and app URLs: not references to vault files. */
 const OUTSIDE_LINK = /^(?:\/|[a-z][a-z\d+.-]*:)/i;
 
-/** Resolve a vault image by relative path, with optional Obsidian filename lookup. */
+/** `file`, decoded, from the note's folder and else from the vault root; a bare name as a wikilink's would be. */
+function resolveFile(file: string, paths: readonly string[], fromPath: string): LinkResolution {
+  if (!file.includes("/")) return resolveVaultName(file, paths, fromPath);
+  const relative = relativeVaultPath(file, fromPath);
+  const resolution = relative === null ? { status: "missing" as const } : resolvePath(relative, paths);
+  return resolution.status === "missing" && !file.startsWith(".") ? resolvePath(file, paths) : resolution;
+}
+
+/**
+ * The image a Markdown or HTML destination shows. With `byName` it is looked up as the inventory does
+ * and as Obsidian writes it: a bare name anywhere in the vault, or a path from the vault root.
+ */
 export function resolveVaultImage(
   destination: string,
   assetPaths: readonly string[],
   notePath: string,
   byName = false,
 ): string | null {
-  const decoded = decode(destination);
+  const decoded = decodeDestination(destination);
   if (decoded === null || OUTSIDE_LINK.test(decoded) || decoded.includes("\\")) return null;
   const relative = relativeVaultPath(decoded, notePath);
   if (!relative) return null;
   if (assetPaths.includes(relative)) return relative;
-  if (!byName || decoded.includes("/")) return null;
-  const resolution = resolveVaultName(decoded, assetPaths, notePath);
+  if (!byName) return null;
+  const resolution = resolveFile(decoded, assetPaths, notePath);
   if (resolution.status === "missing") return null;
   return resolution.status === "resolved" ? resolution.path : resolution.candidates[0]!;
 }
 
-/**
- * What a Markdown link or image destination (without its `#…`) points at. A path is read from the
- * note's folder, then from the vault root; a bare name as a wikilink's would be.
- */
-function resolveDestination(image: boolean, destination: string, vault: VaultPaths, fromPath: string): ReferenceTarget {
-  const decoded = decode(destination);
+/** What a Markdown link or image destination (without its `#…`) points at. */
+function resolveDestination(destination: string, vault: VaultPaths, fromPath: string): ReferenceTarget {
+  const decoded = decodeDestination(destination);
   const kind: ReferenceKind = decoded !== null && isImageTarget(decoded) ? "image" : "note";
   if (decoded === null || decoded.includes("\\") || relativeVaultPath(decoded, fromPath) === null) {
     return { kind, resolution: null };
   }
   if (!decoded) return { kind: "note", resolution: { status: "resolved", path: fromPath, how: "exact" } };
-  // The reader shows these images, by exact relative path only.
-  if (image && kind === "image") {
-    const path = resolveVaultImage(destination, vault.assetPaths, fromPath);
-    return { kind, resolution: path ? { status: "resolved", path, how: "exact" } : { status: "missing" } };
-  }
-  const paths = kind === "image" ? vault.assetPaths : vault.notePaths;
-  const file = kind === "image" ? decoded : noteName(decoded);
-  let resolution: LinkResolution;
-  if (!file.includes("/")) {
-    resolution = resolveVaultName(file, paths, fromPath);
-  } else {
-    resolution = resolvePath(relativeVaultPath(file, fromPath)!, paths);
-    if (resolution.status === "missing" && !file.startsWith(".")) resolution = resolvePath(file, paths);
-  }
-  if (resolution.status === "missing" && kind === "note" && FILE_EXTENSIONS.has(extensionOf(decoded))) {
-    return { kind: "file", resolution: null };
+  const resolution = kind === "image"
+    ? resolveFile(decoded, vault.assetPaths, fromPath)
+    : resolveFile(noteName(decoded), vault.notePaths, fromPath);
+  if (resolution.status === "missing" && kind === "note") {
+    const file = resolveOther(decoded, vault, target => resolveFile(decoded, target, fromPath));
+    if (file) return file;
   }
   return { kind, resolution };
 }
@@ -267,7 +282,7 @@ export function resolveReference(reference: FoundReference, vault: VaultPaths, f
         fromPath,
       );
     default:
-      return resolveDestination(reference.syntax === "markdown-image", reference.target, vault, fromPath);
+      return resolveDestination(reference.target, vault, fromPath);
   }
 }
 
@@ -321,8 +336,8 @@ export function scanReferences(source: string): { references: FoundReference[]; 
 
   const references: FoundReference[] = [];
   const unsupported: UnsupportedReference[] = [];
-  const add = (syntax: ReferenceSyntax, start: number, length: number, target: string, fragment?: string) =>
-    references.push({ syntax, line: lineAt(start), range: { start, end: start + length }, target, ...(fragment !== undefined && { fragment }) });
+  const add = (syntax: ReferenceSyntax, start: number, length: number, destination: SourceRange, target: string, fragment?: string) =>
+    references.push({ syntax, line: lineAt(start), range: { start, end: start + length }, destination, target, ...(fragment !== undefined && { fragment }) });
   const addUnsupported = (syntax: UnsupportedReference["syntax"], start: number, length: number) =>
     unsupported.push({ syntax, line: lineAt(start), range: { start, end: start + length } });
 
@@ -336,7 +351,9 @@ export function scanReferences(source: string): { references: FoundReference[]; 
     wikilinks.push({ start: match.index, end: match.index + whole.length });
     // `[[]]` and `[[ ]]` link nowhere.
     if (!link.target && !link.hasHash) continue;
-    add(embed ? "embed" : "wikilink", match.index, whole.length, link.target, link.hasHash ? link.fragment ?? "" : undefined);
+    const start = match.index + embed!.length + 2;
+    const name = /^[^#]*/.exec(alias === undefined ? contents : contents.replace(/\\$/, ""))![0];
+    add(embed ? "embed" : "wikilink", match.index, whole.length, { start, end: start + name.length }, link.target, link.hasHash ? link.fragment ?? "" : undefined);
   }
 
   // Wikilinks are filled in so one inside a Markdown label leaves that link whole.
@@ -351,13 +368,16 @@ export function scanReferences(source: string): { references: FoundReference[]; 
       const destination = (angled ?? bare ?? "").trim();
       if (!destination || OUTSIDE_LINK.test(destination)) continue;
       const hash = destination.indexOf("#");
+      const open = base + match.index + bang!.length + label.length + "[](".length;
+      const start = open + /^[ \t]*<?[ \t]*/.exec(source.slice(open))![0].length;
       const fragment = hash < 0 ? undefined : destination.slice(hash + 1);
       add(
         bang ? "markdown-image" : "markdown",
         base + match.index,
         whole.length,
+        { start, end: start + (hash < 0 ? destination.length : hash) },
         hash < 0 ? destination : destination.slice(0, hash),
-        fragment === undefined ? undefined : decode(fragment) ?? fragment,
+        fragment === undefined ? undefined : decodeDestination(fragment) ?? fragment,
       );
     }
   }

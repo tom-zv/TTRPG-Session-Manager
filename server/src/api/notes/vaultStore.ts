@@ -17,9 +17,11 @@ import {
   MAX_TREE_NOTES,
   assetContentType,
   validateAssetPath,
+  validateFolderPath,
   validateNotePath,
 } from "shared/domain/notes/vaultPath.js";
-import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
+import { diskNameProblem, newNameProblem } from "shared/domain/notes/vaultName.js";
+import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 
 export const VAULT_UNAVAILABLE = "The notes vault directory is not available";
 export const VAULT_NOT_CONFIGURED = "No notes vault is configured";
@@ -64,7 +66,7 @@ function compareCaseInsensitive(a: string, b: string): number {
 }
 
 /** The real path of the configured vault; 503 when it is unset or cannot be resolved. */
-async function vaultRoot(): Promise<string> {
+export async function vaultRoot(): Promise<string> {
   const dir = getVaultDir();
   if (dir === null) throw new HttpError(503, VAULT_NOT_CONFIGURED);
   try {
@@ -109,6 +111,7 @@ interface VaultFile {
 interface VaultScan {
   notes: string[];
   assets: string[];
+  folders: string[];
   /** The note limit cut the list. */
   truncated: boolean;
   /** Notes the limit left out. */
@@ -127,6 +130,7 @@ const UNLISTABLE_FOLDER = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
  */
 async function scanVault(root: string, limit: number, skipUnlistableFolders: boolean): Promise<VaultScan> {
   let unlistedFolders = 0;
+  const folders: string[] = [];
 
   // Entries are read side by side: on a Windows drive under WSL each folder costs milliseconds. The
   // results keep the walk's order, so the note limit always cuts the same notes.
@@ -150,9 +154,12 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
   const visit = async (folder: string, entry: Dirent): Promise<VaultFile[]> => {
     if (entry.name.startsWith(".")) return [];
     const abs = path.join(folder, entry.name);
-    if (entry.isDirectory()) return walk(abs);
-
     const rel = path.relative(root, abs).split(path.sep).join("/");
+    if (entry.isDirectory()) {
+      folders.push(rel);
+      return walk(abs);
+    }
+
     const isNote = entry.name.endsWith(".md");
     if (isNote ? validateNotePath(rel) : validateAssetPath(rel)) return [];
 
@@ -174,13 +181,14 @@ async function scanVault(root: string, limit: number, skipUnlistableFolders: boo
   const allNotes = files.filter((file) => file.isNote).map((file) => file.path);
   const notes = allNotes.slice(0, limit).sort(compareCaseInsensitive);
   const assets = files.filter((file) => !file.isNote).map((file) => file.path).sort(compareCaseInsensitive);
-  return { notes, assets, truncated: allNotes.length > limit, omittedNotes: allNotes.length - notes.length, unlistedFolders };
+  folders.sort(compareCaseInsensitive);
+  return { notes, assets, folders, truncated: allNotes.length > limit, omittedNotes: allNotes.length - notes.length, unlistedFolders };
 }
 
 export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {
   const dir = getVaultDir();
   if (dir === null) {
-    return { configured: false, vaultId: null, notes: [], assets: [], truncated: false };
+    return { configured: false, vaultId: null, notes: [], folders: [], assets: [], truncated: false };
   }
 
   let root: string;
@@ -190,9 +198,9 @@ export async function listVault(limit = MAX_TREE_NOTES): Promise<NoteTreeDTO> {
     throw new HttpError(503, VAULT_UNAVAILABLE);
   }
 
-  const { notes, assets, truncated } = await scanVault(root, limit, false);
+  const { notes, assets, folders, truncated } = await scanVault(root, limit, false);
   const noteEntries: NoteTreeEntryDTO[] = notes.map((notePath) => ({ path: notePath }));
-  return { configured: true, vaultId: vaultIdentity(root), notes: noteEntries, assets, truncated };
+  return { configured: true, vaultId: vaultIdentity(root), notes: noteEntries, folders, assets, truncated };
 }
 
 export async function readNote(notePath: string): Promise<NoteDTO> {
@@ -347,11 +355,80 @@ export async function createNote(notePath: string, vaultId: string): Promise<Not
   try {
     handle = await fs.open(path.join(folder.parentAbs, folder.leaf), CREATE_EXCLUSIVE, 0o666);
   } catch (err) {
-    if (errorCode(err) === "EEXIST") throw new HttpError(409, "Note already exists");
+    if (errorCode(err) === "EEXIST") throw new ConflictError("Note already exists", { code: "exists" });
     throw err;
   }
   await handle.close();
   return { path: notePath, content: "", hash: hashContent(Buffer.alloc(0)) };
+}
+
+async function openVault(vaultId: string): Promise<string> {
+  const root = await vaultRoot();
+  if (vaultIdentity(root) !== vaultId) throw new HttpError(412, VAULT_CHANGED);
+  return root;
+}
+
+const taken = (rel: string) => new ConflictError(`${rel} already exists`, { code: "exists" });
+
+/** The names in a folder as a Windows drive tells them apart: ignoring case, hidden ones included. */
+async function namesIn(abs: string): Promise<Set<string>> {
+  return new Set((await fs.readdir(abs)).map(name => name.toLowerCase()));
+}
+
+/** Makes one folder in an existing visible one. 409 when anything has that name, whatever its case. */
+export async function createFolder(folderPath: string, vaultId: string): Promise<string> {
+  const problem = validateFolderPath(folderPath) ?? newNameProblem(folderPath.slice(folderPath.lastIndexOf("/") + 1));
+  if (problem) throw new ValidationError(problem);
+  const folder = await resolveParentFolder(await openVault(vaultId), folderPath);
+  if ((await namesIn(folder.parentAbs)).has(folder.leaf.toLowerCase())) throw taken(folderPath);
+  try {
+    await fs.mkdir(path.join(folder.parentAbs, folder.leaf));
+  } catch (err) {
+    if (errorCode(err) === "EEXIST") throw taken(folderPath);
+    throw err;
+  }
+  return folderPath;
+}
+
+/**
+ * Copies a note beside itself as `<name> copy.md`, `<name> copy 2.md` and so on, byte for byte. A name
+ * `isFree` refuses is passed over, and so is one the folder already has.
+ */
+export async function duplicateNote(
+  notePath: string,
+  vaultId: string,
+  isFree: (candidate: string) => boolean,
+): Promise<string> {
+  const problem = validateNotePath(notePath);
+  if (problem) throw new ValidationError(problem);
+  const root = await openVault(vaultId);
+  const abs = await resolveVisible(root, notePath, NOTE_NOT_FOUND);
+  if (!(await fs.stat(abs)).isFile()) throw new NotFoundError(NOTE_NOT_FOUND);
+  const bytes = await fs.readFile(abs);
+
+  const folder = await resolveParentFolder(root, notePath);
+  const names = await namesIn(folder.parentAbs);
+  const stem = folder.leaf.slice(0, -".md".length);
+  for (let copy = 1; ; copy++) {
+    const name = `${stem} copy${copy === 1 ? "" : ` ${copy}`}.md`;
+    const candidate = folder.parentRel === "" ? name : `${folder.parentRel}/${name}`;
+    const tooLong = diskNameProblem(name) ?? validateNotePath(candidate);
+    if (tooLong) throw new ValidationError(tooLong);
+    if (names.has(name.toLowerCase()) || !isFree(candidate)) continue;
+    // Hidden until it is whole, then given its name without replacing anything.
+    const temp = await acquireTemp(folder);
+    try {
+      await temp.handle.writeFile(bytes).finally(() => temp.handle.close());
+      await fs.chmod(temp.path, (await fs.stat(abs)).mode & 0o666);
+      await assertFolderUnchanged(folder);
+      await fs.link(temp.path, path.join(folder.parentAbs, name));
+      return candidate;
+    } catch (err) {
+      if (errorCode(err) !== "EEXIST") throw err;
+    } finally {
+      await removeOwnedTemp(folder, temp);
+    }
+  }
 }
 
 export const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;

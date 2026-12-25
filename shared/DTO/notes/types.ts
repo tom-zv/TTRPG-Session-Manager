@@ -13,6 +13,8 @@ export interface NoteTreeDTO {
   vaultId: string | null;
   /** Markdown notes, sorted by path (case-insensitive). */
   notes: NoteTreeEntryDTO[];
+  /** Every visible folder, empty ones too, sorted. A server from before folders were listed leaves it out. */
+  folders?: string[];
   /** Image attachments the viewer may show (ASSET_EXTENSIONS), sorted. */
   assets: string[];
   /** True when more than MAX_TREE_NOTES notes exist and the list was cut. */
@@ -33,6 +35,26 @@ export interface CreateNoteRequestDTO {
   /** `NoteTreeDTO.vaultId` of the list the path was chosen from; 412 when another vault is open now. */
   vaultId: string;
 }
+
+/** Body of `POST /api/notes/folder` (the new folder) and `POST /api/notes/note/duplicate` (the note to copy). */
+export interface NotePathRequestDTO {
+  path: string;
+  /** As in `CreateNoteRequestDTO`. */
+  vaultId: string;
+}
+
+/** Their answer: the vault-relative path of what was made. */
+export interface NotePathDTO {
+  path: string;
+}
+
+/**
+ * `code` in the body of a 409, where the status alone does not say what is in the way:
+ * `exists`: something already has that name. `vault-busy`: the vault is being reorganised, nothing was
+ * written and the same request can be sent again. `backup-running`: a backup, check or recovery runs.
+ * `look-again`: the vault is not as the preview showed it. `blocked`: something keeps the change from starting.
+ */
+export type NoteConflictCode = "exists" | "vault-busy" | "backup-running" | "look-again" | "blocked";
 
 /** Answer of `POST /api/notes/asset?note=`: the vault-relative path of the stored image. */
 export interface NoteAssetUploadDTO {
@@ -137,7 +159,8 @@ export interface NoteBackupCheckDTO {
   damagedPaths: string[];
 }
 
-export type NoteBackupReason = "manual" | "daily";
+/** `before-change`: made before notes or folders were moved. `other`: a reason this version of the app does not know. The backup is as good as any. */
+export type NoteBackupReason = "manual" | "daily" | "before-change" | "other";
 
 export interface NoteBackupDTO {
   /** Opaque. */
@@ -201,4 +224,117 @@ export interface NoteRecoveryDTO {
   files: number;
   folders: number;
   bytes: number;
+}
+
+/** How a change to the vault's structure stands. */
+export type NoteOperationState =
+  | "running"
+  /** Done, and the files on disk were compared with what was expected. */
+  | "verified"
+  /** Stopped before anything moved. The vault is as it was. */
+  | "failed"
+  /** Something is not as expected. Nothing else can be reorganised until the GM decides. */
+  | "needs-recovery"
+  /** Every file is back where and as it was. */
+  | "restored"
+  /** The GM kept the vault as the operation left it. */
+  | "accepted";
+
+/** Where a link stands, with a little text around it. */
+export interface NoteOperationLinkDTO {
+  path: string;
+  /** One-based source line; 0 for a canvas, which has no lines to go to. */
+  line: number;
+  excerpt: string;
+}
+
+export interface NoteOperationIssueDTO {
+  message: string;
+  links: NoteOperationLinkDTO[];
+}
+
+/** Body of `POST /api/notes/operations/preview`. */
+export interface NoteOperationPreviewRequestDTO {
+  vaultId: string;
+  kind: "move";
+  /** A note, an image, another visible file, or a folder. */
+  source: string;
+  /** The whole new path, so a rename and a move are the same request. */
+  destination: string;
+}
+
+export interface NoteFileMoveDTO {
+  from: string;
+  to: string;
+}
+
+/** What a change would do. Nothing was written to the vault. */
+export interface NoteOperationPreviewDTO {
+  /** Opaque; `POST /api/notes/operations/commit` takes it. */
+  id: string;
+  source: string;
+  destination: string;
+  moves: NoteFileMoveDTO[];
+  /** The links that will be rewritten. */
+  updates: NoteOperationLinkDTO[];
+  /** The notes and canvases that move or may be rewritten, by the path they have now. */
+  affected: string[];
+  warnings: NoteOperationIssueDTO[];
+  /** With any of these the change cannot be started. */
+  blockers: NoteOperationIssueDTO[];
+  /** Whether the first blockers are about the setup or Obsidian and not about this change. */
+  needsSetup: boolean;
+}
+
+/** Body of `POST /api/notes/operations/commit`. Sent again it answers the state and starts nothing. */
+export interface NoteOperationRequestDTO {
+  vaultId: string;
+  operationId: string;
+}
+
+/** `check`: compare again. `restore`: put everything back. `keep`: leave it and close the operation. */
+export type NoteOperationRecovery = "check" | "restore" | "keep";
+
+/** Body of `POST /api/notes/operations/recover`. */
+export interface NoteOperationRecoveryRequestDTO extends NoteOperationRequestDTO {
+  action: NoteOperationRecovery;
+}
+
+export type NoteOperationPhase = "checking" | "backup" | "moving" | "verifying" | "restoring";
+
+export interface NoteOperationDTO {
+  id: string;
+  source: string;
+  destination: string;
+  state: NoteOperationState;
+  /** Null unless it is running. */
+  phase: NoteOperationPhase | null;
+  filesDone: number;
+  filesTotal: number;
+  moves: NoteFileMoveDTO[];
+  startedAt: string;
+  finishedAt: string | null;
+  /** The backup made before anything moved; its files hold every old text. */
+  backupId: string | null;
+  /** Links that lead to a moved file, or stand in one, and were found to lead where they did. */
+  linksChecked: number;
+  /** Why it stopped, when it did not go through. */
+  message: string | null;
+  /** What is not as it should be, and for `accepted` the links that are broken now. */
+  problems: NoteOperationIssueDTO[];
+}
+
+/** Answer of `GET /api/notes/operations`. Reading it never starts Obsidian. */
+export interface NoteOperationsDTO {
+  vaultId: string;
+  /** Why notes and folders cannot be moved here; empty when they can, as far as is known without asking Obsidian. */
+  setupProblems: string[];
+  /** The one that runs or waits for the GM, else the last one. */
+  operation: NoteOperationDTO | null;
+}
+
+/** Answer of `POST /api/notes/operations/connection`, which asks Obsidian and may start it. */
+export interface NoteObsidianConnectionDTO {
+  /** Null when Obsidian answers and has this vault open. */
+  problem: string | null;
 }

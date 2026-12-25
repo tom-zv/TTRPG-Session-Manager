@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { FiAlertTriangle, FiArchive } from "react-icons/fi";
-import type { NoteBackupDTO, NoteBackupRunningDTO, NoteBackupsDTO } from "shared/DTO/notes/types.js";
+import type { NoteBackupDTO, NoteBackupReason, NoteBackupRunningDTO, NoteBackupsDTO } from "shared/DTO/notes/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -31,6 +31,8 @@ const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   verify: "Verifying a backup",
   recovery: "Recovering a backup",
 };
+
+const REASON_TEXT: Record<NoteBackupReason, string> = { manual: "Manual", daily: "Daily", "before-change": "Before a move", other: "Other" };
 
 const foundDamage = (outcome: BackupOutcome) => outcome.kind !== "recovery" && outcome.backup.check?.result === "damaged";
 
@@ -66,7 +68,7 @@ function BackupRow({ backup, busy, onVerify, onRecover }: BackupRowProps) {
     <li className={styles.backup} aria-label={`Backup of ${time}`}>
       <div className={styles.info}>
         <time className={styles.time} dateTime={takenAt}>{time}</time>
-        {contents && <Badge appearance="outline">{contents.reason === "daily" ? "Daily" : "Manual"}</Badge>}
+        {contents && <Badge appearance="outline">{REASON_TEXT[contents.reason]}</Badge>}
         {contents && <span className={styles.meta}>{count(contents.files, "file")}, {formatSize(contents.bytes)}</span>}
         {damaged && <Badge tone="danger">Damaged</Badge>}
         {check?.result === "verified" && <Badge tone="success">Verified {formatTime(check.checkedAt)}</Badge>}

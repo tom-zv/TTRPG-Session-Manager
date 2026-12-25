@@ -34,7 +34,7 @@ export function CreateLinkedNote({ name, embed, fromPath, onCreated, onOpenExist
   const tree = useNoteTree({ enabled: false }).data;
   // The vault the folders were listed from; a vault switched since then refuses the create.
   const [vaultId] = useState(() => tree?.vaultId ?? null);
-  const folders = vaultFolders(tree?.notes ?? []);
+  const folders = vaultFolders(tree?.notes ?? [], tree?.folders);
   const slash = name.lastIndexOf("/");
   const leaf = name.slice(slash + 1);
   const fileName = leaf.endsWith(".md") ? leaf : `${leaf}.md`;
@@ -79,7 +79,7 @@ export function CreateLinkedNote({ name, embed, fromPath, onCreated, onOpenExist
       const created = await createNote.mutateAsync({ path, vaultId: vaultId! });
       onCreated(created.path);
     } catch (error) {
-      const exists = error instanceof NotesApiError && error.status === 409;
+      const exists = error instanceof NotesApiError && error.status === 409 && (error.code ?? "exists") === "exists";
       setFailure({
         message: exists
           ? `${path} already exists. Nothing was changed.`
