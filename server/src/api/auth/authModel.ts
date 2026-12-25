@@ -9,10 +9,10 @@ type SessionRow = SessionDB & RowDataPacket;
 type userSessionRow = SessionRow & UserRow;
 type SessionRoleRow = Pick<SessionDB, "expires_at"> & Pick<UserDB, "is_gm"> & RowDataPacket;
 
-export async function getSessionByToken(token: string): Promise<SessionDB>{
-  const query = "SELECT * FROM sessions WHERE token = ?";
+export async function getSessionByToken(token: string, db: SqlExecutor = corePool): Promise<SessionDB | null> {
+  const query = "SELECT * FROM core.sessions WHERE token = ?";
 
-  const [rows] = await corePool.execute<SessionRow[]>(query, [token]);
+  const [rows] = await db.execute<SessionRow[]>(query, [token]);
   return rows[0] ?? null;
 }
 
@@ -36,15 +36,16 @@ async function getSessionRole(token: string): Promise<SessionRoleRow | undefined
 async function createSession(
   token: string,
   user_id: number,
-  expires_at: Date
+  expires_at: Date,
+  db: SqlExecutor = corePool,
 ): Promise<number> {
   const query = `
-    INSERT INTO sessions (token, user_id, expires_at)
+    INSERT INTO core.sessions (token, user_id, expires_at)
     VALUES (?, ?, ?)
   `;
 
   try {
-    const [result] = await corePool.execute<ResultSetHeader>(
+    const [result] = await db.execute<ResultSetHeader>(
       query,
       [token, user_id, expires_at]
     );

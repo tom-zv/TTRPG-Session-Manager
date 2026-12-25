@@ -53,9 +53,9 @@ export async function insertUserRecord(
   return rows.insertId;
 }
 
-export async function updateLastLogin(userId: number) {
-  const query = "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?";
-  await corePool.execute(query, [userId]);
+export async function updateLastLogin(userId: number, db: SqlExecutor = corePool) {
+  const query = "UPDATE core.users SET last_login = CURRENT_TIMESTAMP WHERE id = ?";
+  await db.execute(query, [userId]);
 }
 
 /** The user, locked until the caller's transaction ends. */

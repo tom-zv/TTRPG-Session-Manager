@@ -93,17 +93,27 @@ async function openSession(username: string, password: string, admit?: (userId: 
 
   // Generate a random token
   const token = crypto.randomBytes(32).toString('hex');
-  
-  const affectedRows = await authModel.createSession(token, userDb.id, sessionEnd(Boolean(userDb.is_gm)));
 
-  if (affectedRows !== 1) {
-    throw new Error("Failed to create session");
-  }
-  
-  const sessionDb = await authModel.getSessionByToken(token);
-  await userModel.updateLastLogin(userDb.id);
+  return withTransaction(corePool, async db => {
+    // Locked so a password change or reset that committed after verification is not bypassed.
+    const lockedUser = await userModel.lockUserById(db, userDb.id);
+    if (!lockedUser || lockedUser.password_hash !== userDb.password_hash) {
+      throw new UnauthorizedError("Incorrect username or password");
+    }
 
-  return {sessionDb, userDb}
+    const affectedRows = await authModel.createSession(token, lockedUser.id, sessionEnd(Boolean(lockedUser.is_gm)), db);
+    if (affectedRows !== 1) {
+      throw new Error("Failed to create session");
+    }
+
+    const sessionDb = await authModel.getSessionByToken(token, db);
+    if (!sessionDb) {
+      throw new Error("Failed to retrieve created session");
+    }
+    await userModel.updateLastLogin(lockedUser.id, db);
+
+    return { sessionDb, userDb: lockedUser };
+  });
 }
 
 export async function logout(token: string): Promise<void>{
