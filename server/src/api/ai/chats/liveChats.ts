@@ -27,6 +27,14 @@ export interface Turn {
   done: Promise<void>;
 }
 
+/** An unfinished last comparison of the notes after a stopped turn. */
+export interface LastComparison {
+  /** Whether the stopped agent can no longer act for that turn. */
+  readonly isQuiet: boolean;
+  /** Settles after the comparison and its cleanup. Never rejects. */
+  readonly done: Promise<void>;
+}
+
 /** A chat in memory, the only copy that changes. The database follows it. */
 export interface LiveChat {
   chat: AiChat;
@@ -38,6 +46,8 @@ export interface LiveChat {
   number: number;
   lastPosition: number;
   turn: Turn | null;
+  /** Unfinished last comparisons of stopped turns, until their agents quieten down and the notes are compared. */
+  readonly comparisons: Set<LastComparison>;
   /** A profile or prompt named its agent. Messages in it say nothing of which agent the GM uses. */
   isAgentNamed: boolean;
   /** How many writes are under way. Until they are done the database is behind. */
@@ -88,7 +98,8 @@ async function load(id: string): Promise<LiveChat> {
   chat.messages = chat.messages.map(message => (changes.has(message.id) ? { ...message, changes: changes.get(message.id) } as AiMessage : message));
   return {
     chat, userId: row.user_id, area: row.area as AiAreaId, sessionId: row.provider_session_id,
-    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, isAgentNamed: readDetails(row).isAgentNamed === true, storing: 0, written: Promise.resolve(), isDeleted: false,
+    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, comparisons: new Set(),
+    isAgentNamed: readDetails(row).isAgentNamed === true, storing: 0, written: Promise.resolve(), isDeleted: false,
   };
 }
 
@@ -96,7 +107,7 @@ async function load(id: string): Promise<LiveChat> {
 function forgetResting(): void {
   for (const [id, live] of loaded) {
     if (loaded.size <= MAX_RESTING) return;
-    if (live.turn || live.storing > 0) continue;
+    if (live.turn || live.storing > 0 || live.comparisons.size > 0) continue;
     loaded.delete(id);
     chats.delete(id);
   }
@@ -153,3 +164,6 @@ export const takeSnapshot = ({ run, number, chat }: LiveChat): AiChatSnapshot =>
 
 export const findTurns = (userId?: number): { live: LiveChat; turn: Turn }[] =>
   [...loaded.values()].flatMap(live => (live.turn && (userId === undefined || live.userId === userId) ? [{ live, turn: live.turn }] : []));
+
+export const findComparisons = (): LastComparison[] =>
+  [...loaded.values()].flatMap(live => [...live.comparisons]);

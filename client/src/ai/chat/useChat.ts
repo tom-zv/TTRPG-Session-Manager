@@ -79,7 +79,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
   const [sending, setSending] = useState<Readonly<Record<string, AiPromptDTO>>>({});
   const unconfirmed = useRef(new Map<string, AiPromptDTO>());
   /** Another new chat was asked for while the one before it was still being made. */
-  const wantsAnother = useRef(false);
+  const another = useRef<"open" | "cancelled" | null>(null);
   const [feed, setFeed] = useState<ChatFeed | null>(null);
   /** The last reading of each chat of this connection, shown until the next snapshot comes. */
   const [known] = useState(() => new Map<string, AiChat>());
@@ -213,6 +213,13 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     const added = isDraft ? pictures.of(tab) : [];
     const before = unconfirmed.current.get(tab);
     let at = tab;
+    // The draft and pictures here are the ones at Send, even if the input was cleared since.
+    const restore = (now: Draft) => ({ ...draft, pinned: [...new Set([...draft.pinned, ...now.pinned])] });
+    const giveBack = () => {
+      if (at !== NEW_TAB || !another.current || readDrafts(key)[tab]?.text) return;
+      writeDraft(key, tab, restore);
+      pictures.move(tab, tab, added, false);
+    };
     const mark = (value: AiPromptDTO | null) => {
       // Read now: the updater runs later, when `at` can name another tab.
       const marked = at;
@@ -225,13 +232,17 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     try {
       // The agent reads the files, so what is typed in them goes first.
       const unsettled = await area.settle();
-      if (unsettled) return setProblem(at, { tone: "error", title: "Not sent", message: unsettled });
+      if (unsettled) {
+        giveBack();
+        return setProblem(at, { tone: "error", title: "Not sent", message: unsettled });
+      }
       // A prompt that is to be looked over comes back as its text, and nothing is sent.
       const providerId = models.baseProviderId;
       if (isDraft && !wishes.prompt && library.commandsOf && parseCommand(text)) {
         const { prompt } = await expandAiPrompt({ providerId: library.commandsOf, text, ...(activeNote && { activeNote }) });
         if (prompt?.text !== undefined) {
           const { name, path, readOnly, text: full } = prompt;
+          giveBack();
           writeDraft(key, at, now => (now.text === text ? { ...now, text: full, prompt: { name, path, readOnly } } : now));
           return;
         }
@@ -239,14 +250,17 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       if (at === NEW_TAB) {
         const id = (await createAiChat(area.id, providerId)).chat.id;
         // Asked for once. The next message of a new chat can be on its way before this one has arrived.
-        const isAnother = wantsAnother.current;
-        wantsAnother.current = false;
-        const typed = readDrafts(key)[NEW_TAB];
-        // What came after the message belongs to the chat that opens next.
-        const later = isAnother && typed ? (typed.text.startsWith(text) ? typed.text.slice(text.length) : typed.text) : "";
-        if (typed) writeDraft(key, id, isAnother ? { ...typed, text } : typed);
-        writeDraft(key, NEW_TAB, later ? { ...EMPTY_DRAFT, text: later } : null);
-        pictures.move(NEW_TAB, id, isAnother ? added : undefined);
+        const isAnother = another.current === "open";
+        const asked = another.current !== null;
+        another.current = null;
+        const typed = readDrafts(key)[NEW_TAB] ?? EMPTY_DRAFT;
+        // Only what came after the message belongs to the next chat.
+        const later = typed.text.startsWith(text) ? typed.text.slice(text.length) : typed.text;
+        const pinned = typed.pinned.filter(path => !draft.pinned.includes(path));
+        const kept = asked && !typed.text ? restore(typed) : typed;
+        writeDraft(key, id, isAnother ? draft : kept);
+        writeDraft(key, NEW_TAB, isAnother ? { ...EMPTY_DRAFT, text: later, pinned } : null);
+        pictures.move(NEW_TAB, id, asked ? added : [], isAnother);
         setTabs(now => (isAnother ? openTab(fillNewTab(now, id), NEW_TAB) : fillNewTab(now, id)));
         mark(null);
         at = id;
@@ -266,12 +280,13 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
         pictures.removeSent(at, ids);
       }
     } catch (error) {
+      giveBack();
       fail(at, "Not sent", error);
       // Closed meanwhile: it comes back with what was not sent, or nobody would know.
       const failedAt = at;
       if (!(error instanceof AiChatError && error.status === 404)) setTabs(now => openBehind(now, failedAt));
     } finally {
-      if (at === NEW_TAB) wantsAnother.current = false;
+      if (at === NEW_TAB) another.current = null;
       mark(null);
     }
   }
@@ -319,7 +334,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
 
   /** Whoever goes elsewhere wants no other new chat any more. */
   const go = (change: (now: Tabs) => Tabs) => {
-    wantsAnother.current = false;
+    if (another.current) another.current = "cancelled";
     setTabs(change);
   };
   const select = (id: string) => go(now => selectTab(now, id));
@@ -343,7 +358,7 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     selectChat: select,
     newChat: () => {
       // The new tab is taken by a message on its way. It opens again once that one has a chat of its own.
-      if (sending[NEW_TAB]) wantsAnother.current = true;
+      if (sending[NEW_TAB]) another.current = "open";
       else setTabs(now => (isEmptyChat(now.shown) ? now : openTab(now, now.tabs.find(isEmptyChat) ?? NEW_TAB)));
     },
     openChat: (id: string) => go(now => {

@@ -17,6 +17,7 @@ import { startTurn } from "./turns.js";
 
 /** One whose first message failed can still be open in a tab, with its words. */
 const EMPTY_CHAT_LIFE_MS = 30 * 24 * 60 * 60_000;
+const STOPPED_AGENT_ACTIVE = "The stopped agent can still change notes. Stop its other answers or wait for them, then delete this chat.";
 
 async function listChats(userId: number, area: AiAreaId): Promise<AiChatSummary[]> {
   return (await aiChatModel.listChats(corePool, userId, area)).map(chatToSummary);
@@ -28,7 +29,7 @@ async function removeEmptyChats(userId: number, before: Date): Promise<void> {
       if (error instanceof NotFoundError) return null;
       throw error;
     });
-    if (live && !live.turn && live.chat.title === null) await removeChat(live);
+    if (live && !live.turn && live.comparisons.size === 0 && live.chat.title === null) await removeChat(live);
   }
 }
 
@@ -57,11 +58,21 @@ async function renameChat(userId: number, chatId: string, title: string): Promis
   applyToChat(live, { type: "title", title });
 }
 
-/** Refused while it answers. A word of the agent that comes later finds no chat. */
+/** Refused while it answers or a stopped agent can still change notes. A word of the agent that comes later finds no chat. */
 async function deleteChat(userId: number, chatId: string): Promise<void> {
-  const live = await getLiveChat(chatId, userId);
-  if (live.turn) throw new ConflictError("Stop the answer first");
-  await removeChat(live);
+  for (;;) {
+    const live = await getLiveChat(chatId, userId);
+    if (live.turn) throw new ConflictError("Stop the answer first");
+    const comparisons = [...live.comparisons];
+    if (comparisons.some(({ isQuiet }) => !isQuiet)) throw new ConflictError(STOPPED_AGENT_ACTIVE);
+    if (comparisons.length > 0) {
+      await Promise.all(comparisons.map(({ done }) => done));
+      continue;
+    }
+    if (live.isDeleted) throw new NotFoundError("Chat not found");
+    await removeChat(live);
+    return;
+  }
 }
 
 async function removeChat(live: LiveChat): Promise<void> {

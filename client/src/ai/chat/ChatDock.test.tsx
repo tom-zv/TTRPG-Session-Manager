@@ -199,7 +199,9 @@ describe("the chat beside a page", () => {
     // Read before the chat was made.
     act(() => fakeSocket("/ai").ack(AiSocketEvents.WATCH_CHATS, { success: true, chats: [statusOf(old)] }));
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
-    expect(JSON.parse(localStorage.getItem("ttrpg:ai:tabs:1:notes")!)).toMatchObject({ tabs: ["new", "old"], shown: "new" });
+    await waitFor(() => {
+      expect(JSON.parse(localStorage.getItem("ttrpg:ai:tabs:1:notes")!)).toMatchObject({ tabs: ["new", "old"], shown: "new" });
+    });
     expect(await input()).toHaveValue("Hello");
   });
 
@@ -370,11 +372,171 @@ describe("what goes with a message", () => {
 
   /** The next message waits until the notes are saved, so its chat is not made yet. */
   function holdSending() {
-    let settle = (_: null) => {};
-    vi.mocked(area.settle).mockReturnValueOnce(new Promise<null>(resolve => { settle = resolve; }));
-    return () => act(async () => { settle(null); });
+    let settle = (_: string | null) => {};
+    vi.mocked(area.settle).mockReturnValueOnce(new Promise<string | null>(resolve => { settle = resolve; }));
+    return (problem: string | null = null) => act(async () => { settle(problem); });
   }
   const clickNewChat = (user: UserEvent) => user.click(screen.getByRole("button", { name: "New chat", description: "New chat" }));
+
+  async function clearAfterNewChat() {
+    const user = show(notes);
+    await user.type(await input(), "First{Enter}");
+    await clickNewChat(user);
+    await user.clear(await input());
+    return user;
+  }
+
+  test("a cleared first message comes back with its reviewed prompt after New chat and a failed send", async () => {
+    localStorage.setItem("ttrpg:ai:drafts:1:notes", JSON.stringify({ "+new": { text: "First", prompt: { name: "Draft", path: "d", readOnly: true } } }));
+    const goOn = holdSending();
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show(notes);
+    await user.type(await input(), "{Enter}");
+    await clickNewChat(user);
+    await user.clear(await input());
+    await goOn();
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(await input()).toHaveValue("");
+    expect(await input()).toHaveFocus();
+    await user.click(screen.getByRole("tab", { selected: false }));
+    await screen.findByText("Something broke");
+    expect(await input()).toHaveValue("First");
+    expect(screen.getByText("Prompt: Draft · read-only")).toBeInTheDocument();
+    refusePrompt = null;
+    await user.type(await input(), "{Enter}");
+    await screen.findByText("First", { selector: "p" });
+    expect(prompts[0]).toMatchObject({ text: "First", prompt: "d", readOnly: true });
+    expect(prompts[1]).toEqual(prompts[0]);
+    expect(chats.get("new")!.messages.filter(message => message.role === "user")).toHaveLength(1);
+    expect(await input()).toHaveValue("");
+  });
+
+  test("a removed picture stays with the first message and the next chat gets its own pictures and pins", async ({ onTestFinished }) => {
+    const { createObjectURL, revokeObjectURL } = URL;
+    onTestFinished(() => {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    });
+    const live = new Set<string>();
+    URL.createObjectURL = () => {
+      const url = `blob:${crypto.randomUUID()}`;
+      live.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => { live.delete(url); };
+    const uploads: string[] = [];
+    server.use(http.post("/api/ai/chats/:id/pictures", ({ params }) => {
+      uploads.push(String(params.id));
+      return json({ id: String(params.id), name: "map.png" });
+    }));
+    const goOn = holdSending();
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show(notes);
+    const paste = (name: string) => user.paste({ files: [new File(["x"], name, { type: "image/png" })], types: ["Files"], getData: () => "" } as unknown as DataTransfer);
+    await user.type(await input(), "First");
+    await paste("map.png");
+    await user.keyboard("{Enter}");
+    await clickNewChat(user);
+    await user.click(screen.getByRole("button", { name: "Remove map.png" }));
+    await user.clear(await input());
+    await user.type(await input(), "Second @brack.md{Enter}");
+    await paste("boat.png");
+    await goOn();
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(await input()).toHaveValue("Second @[[Brack]] ");
+    expect(screen.getByRole("button", { name: "Remove boat.png" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unpin Brack" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { selected: false }));
+    await screen.findByText("Something broke");
+    expect(await input()).toHaveValue("First");
+    expect(screen.queryByRole("button", { name: "Remove boat.png" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unpin Brack" })).not.toBeInTheDocument();
+    const map = screen.getByRole("button", { name: "Show map.png" });
+    expect(live.has(map.querySelector("img")!.src)).toBe(true);
+    refusePrompt = null;
+    await user.type(await input(), "{Enter}");
+    await screen.findByText("First", { selector: "p" });
+    expect(prompts[1]).toEqual(prompts[0]);
+    await user.click(screen.getByRole("tab", { selected: false }));
+    await user.type(await input(), "{Enter}");
+    await waitFor(() => expect(prompts[2]).toMatchObject({ pictures: ["new2"], pinned: ["Towns/Brack.md"] }));
+    expect(uploads).toEqual(["new", "new2"]);
+  });
+
+  test("closing the cleared placeholder cancels New chat but keeps the failed message", async () => {
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["+new", "old"], shown: "+new", unseen: [], busy: [] }));
+    const goOn = holdSending();
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = await clearAfterNewChat();
+    await user.click(screen.getByRole("button", { name: "Close New chat" }));
+    await goOn();
+    await user.click(await screen.findByRole("tab", { name: "New chat", selected: false }));
+    await screen.findByText("Something broke");
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(await input()).toHaveValue("First");
+  });
+
+  test.each(["", "Second"])("when creation fails after New chat the first message returns only to an empty input (%s)", async newer => {
+    server.use(http.post("/api/ai/chats", () => apiError(500, "Creation failed")));
+    const goOn = holdSending();
+    const user = await clearAfterNewChat();
+    if (newer) await user.type(await input(), newer);
+    await goOn();
+    await screen.findByText("Creation failed");
+    expect(await input()).toHaveValue(newer || "First");
+    expect(prompts).toEqual([]);
+  });
+
+  test("a prompt to be looked over comes into an input that was cleared after New chat", async () => {
+    expanded = () => json({ prompt: { name: "Draft", path: "d", readOnly: true, text: "The whole prompt" } } satisfies AiExpandResultDTO);
+    server.use(http.get("/api/ai/providers", () => json({ providers: [claude], favorites: [] })));
+    const goOn = holdSending();
+    const user = show(notes);
+    await screen.findByRole("button", { name: /^Model: / });
+    await user.type(await input(), "/draft it{Enter}");
+    await clickNewChat(user);
+    await user.clear(await input());
+    await goOn();
+    await waitFor(async () => expect(await input()).toHaveValue("The whole prompt"));
+    expect(screen.getByText("Prompt: Draft · read-only")).toBeInTheDocument();
+    expect(prompts).toEqual([]);
+  });
+
+  test("New chat gives a cleared message back when the note could not be saved", async () => {
+    const goOn = holdSending();
+    await clearAfterNewChat();
+    await goOn("Not saved");
+    await screen.findByText("Not saved");
+    expect(await input()).toHaveValue("First");
+  });
+
+  test.each(["", "Second"])("a late acknowledgement clears only the message that arrived (%s)", async newer => {
+    const goOn = holdSending();
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = await clearAfterNewChat();
+    await goOn();
+    await user.click(await screen.findByRole("tab", { selected: false }));
+    await screen.findByText("Something broke");
+    expect(await input()).toHaveValue("First");
+    if (newer) await user.type(await input(), newer);
+    const { id, text } = prompts[0]!;
+    tell("new", { type: "prompt", message: { id, role: "user", text }, answerId: "answer", title: text, at: "2026-12-25T10:01:00.000Z" });
+    await screen.findByText("First", { selector: "p" });
+    await waitFor(() => expect(screen.queryByText("Something broke")).not.toBeInTheDocument());
+    expect(await input()).toHaveValue(newer ? "FirstSecond" : "");
+  });
+
+  test("clearing without asking for New chat leaves the input empty after failure", async () => {
+    const goOn = holdSending();
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show(notes);
+    await user.type(await input(), "First{Enter}");
+    await user.clear(await input());
+    await goOn();
+    await screen.findByText("Something broke");
+    expect(await input()).toHaveValue("");
+  });
 
   test("New chat right after the first message opens an empty one once that message has its chat", async () => {
     const goOn = holdSending();

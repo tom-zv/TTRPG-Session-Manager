@@ -21,7 +21,7 @@ import aiLockModel from "../lock/aiLockModel.js";
 import aiChatModel from "./aiChatModel.js";
 import { chatDetails, messageContent } from "./aiChatTransformer.js";
 import { buildHandoff, formatSwitchLabel } from "./handoff.js";
-import { applyToChat, findTurns, storeDetails, writeInOrder, type LiveChat, type Turn } from "./liveChats.js";
+import { applyToChat, findComparisons, findTurns, storeDetails, writeInOrder, type LastComparison, type LiveChat, type Turn } from "./liveChats.js";
 import { isUnasked, setUpMessage, type MessageSetup, type Wishes } from "./messageSetup.js";
 
 const STORE_EVERY_MS = 1000;
@@ -201,19 +201,32 @@ async function runTurn(live: LiveChat, turn: Turn, area: AiArea, asked: Asked, m
     end = { outcome: "failed", notice: error instanceof HttpError ? { tone: "error", title: "The answer failed", message: error.message, canRetry: true } : describeFailure(providerId, error) };
   }
   if (turn.isStopped) end = { outcome: isShuttingDown ? "interrupted" : "stopped" };
+  let isQuiet = false;
+  const quiet = turn.quiet?.then(() => { isQuiet = true; }, () => { isQuiet = true; });
   // While the area is held, and before the end is told: who hears of that sees the changed notes with it.
   await tellChanges(live, turn, watch, turn.quiet === null);
   // Freed first: who hears of the end may send the next prompt at once.
   live.turn = null;
   live.storing += 1;
   // An agent that ignores its stop while it works for another chat goes on writing, so the area stays held.
-  // It is compared once more then, and until that is done the chat stays in memory.
-  if (turn.quiet) {
+  // It is compared once more then, and until that is done the chat stays in memory and cannot be deleted.
+  if (quiet) {
     live.storing += 1;
-    void turn.quiet.then(() => tellChanges(live, turn, watch, true)).finally(() => {
-      live.storing -= 1;
-      release();
-    });
+    let isSettled = false;
+    const comparison: LastComparison = {
+      get isQuiet() { return isQuiet; },
+      done: quiet
+        .then(() => tellChanges(live, turn, watch, true))
+        .catch(() => {})
+        .finally(() => {
+          if (isSettled) return;
+          isSettled = true;
+          live.comparisons.delete(comparison);
+          live.storing -= 1;
+          release();
+        }),
+    };
+    live.comparisons.add(comparison);
   } else release();
   applyToChat(live, { type: "end", ...end });
   await answers.finish();
@@ -389,4 +402,5 @@ export async function endAllTurns(): Promise<void> {
   for (const turn of turns) turn.stop();
   await closeRuntimes();
   await Promise.all(turns.map(({ done }) => done));
+  await Promise.all(findComparisons().map(({ done }) => done));
 }

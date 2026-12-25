@@ -19,35 +19,38 @@ const drop = (pictures: readonly AddedPicture[]) => pictures.forEach(picture => 
 export function usePictures() {
   const [byTab, setByTab] = useState<Readonly<Record<string, AddedPicture[]>>>({});
   const all = useRef(byTab);
-  useEffect(() => { all.current = byTab; }, [byTab]);
   useEffect(() => () => Object.values(all.current).forEach(drop), []);
 
-  const update = (tab: string, change: (pictures: AddedPicture[]) => AddedPicture[]) =>
-    setByTab(now => ({ ...now, [tab]: change(now[tab] ?? NONE) }));
-  const removeWhere = (tab: string, isGone: (picture: AddedPicture) => boolean) =>
-    setByTab(now => {
-      const list = now[tab];
-      if (!list?.some(isGone)) return now;
-      drop(list.filter(isGone));
-      return { ...now, [tab]: list.filter(picture => !isGone(picture)) };
-    });
+  const update = (next: typeof byTab) => {
+    all.current = next;
+    setByTab(next);
+  };
+  const removeWhere = (tab: string, isGone: (picture: AddedPicture) => boolean) => {
+    const list = all.current[tab];
+    if (!list?.some(isGone)) return;
+    drop(list.filter(isGone));
+    update({ ...all.current, [tab]: list.filter(picture => !isGone(picture)) });
+  };
 
   return {
     of: (tab: string) => byTab[tab] ?? NONE,
     add: (tab: string, files: readonly File[]) => {
       const added = files.map(file => ({ id: crypto.randomUUID(), name: file.name || "Pasted picture", url: URL.createObjectURL(file), file }));
-      update(tab, pictures => [...pictures, ...added]);
+      update({ ...all.current, [tab]: [...(all.current[tab] ?? NONE), ...added] });
     },
     remove: (tab: string, id: string) => removeWhere(tab, picture => picture.id === id),
     /** Those that a message took. */
     removeSent: (tab: string, ids: AiPromptDTO["pictures"]) => removeWhere(tab, picture => ids?.includes(picture.saved ?? "") === true),
     forget: (tab: string) => removeWhere(tab, () => true),
-    /** A chat that was not made yet has its id now. With `only`, the others stay where they are. */
-    move: (from: string, to: string, only?: readonly AddedPicture[]) => setByTab(({ [from]: moved, ...rest }) => {
-      if (!moved) return rest;
-      const goes = ({ id }: AddedPicture) => !only || only.some(picture => picture.id === id);
-      return { ...rest, [to]: moved.filter(goes), [from]: moved.filter(picture => !goes(picture)) };
-    }),
+    /** Keep the same objects that save fills in, even for pictures removed meanwhile. */
+    move: (from: string, to: string, sent: AddedPicture[], leaveNew: boolean) => {
+      const { [from]: current = NONE, ...rest } = all.current;
+      for (const picture of sent) {
+        if (!current.includes(picture)) picture.url = URL.createObjectURL(picture.file);
+      }
+      const later = current.filter(picture => !sent.includes(picture));
+      update(leaveNew ? { ...rest, [from]: later, [to]: sent } : { ...rest, [to]: [...sent, ...later] });
+    },
     /** Adds to the chat those that are not there yet and answers the ids of all, in order. */
     save: async (chatId: string, pictures: readonly AddedPicture[]): Promise<string[]> => {
       const ids: string[] = [];

@@ -35,6 +35,7 @@ async function ask(chat: string, orders: string): Promise<AiNoteChange[]> {
 const changesOf = (chat: AiChat): AiNoteChange[] => lastAnswer(chat).changes ?? [];
 const listed = (changes: readonly AiNoteChange[]) => changes.map(({ path: note, kind, state }) => `${kind} ${note} ${state}`).sort();
 const texts = async (chat: string, { id }: AiNoteChange, by = browser): Promise<AiChangeTextsDTO> => (await by.get(`/api/ai/chats/${chat}/changes/${id}`).expect(200)).body;
+const remove = (chat: string, by = browser) => asToken(createHttpAgent().delete(`/api/ai/chats/${chat}`), by.gm.token).set(by.headers);
 const decide = async (what: "undo" | "keep", chat: string, changes: readonly AiNoteChange[], by = browser): Promise<AiChangesResultDTO["changes"]> =>
   ((await by.post(`/api/ai/chats/${chat}/changes/${what}`, { changes: changes.map(({ id }) => id) }).expect(200)).body as AiChangesResultDTO).changes;
 
@@ -131,6 +132,87 @@ describe("what an answer changed", () => {
     const late = await waitForChat(browser, deaf, now => changesOf(now).length > 0);
     expect(listed(changesOf(late))).toEqual(["new Late.md open"]);
     expect(changesOf(await waitForChat(browser, other, isOver))).toEqual([]);
+  });
+
+  test("a stopped chat cannot be deleted while its agent ignores the stop, keeps its late change for Undo, and deletes afterwards", async () => {
+    agentTimings.stopMs = 150;
+    const { url } = await startSocketServer();
+    const [deaf, other] = [await newChat(browser), await newChat(browser)];
+    const shown = await watch(url, browser, deaf);
+    await send(browser, other, "ask: hold\nsay: done").expect(204);
+    const { approvals: [approval] } = await waitForChat(browser, other, ({ approvals }) => approvals.length > 0);
+    await send(browser, deaf, `edit: ${SALTMERE} | First.\nignore`).expect(204);
+    await vi.waitFor(async () => {
+      expect(await read(SALTMERE)).toContain("First.");
+      expect(shown.chat.messages).toHaveLength(2);
+    }, 5000);
+
+    await browser.post(`/api/ai/chats/${deaf}/stop`, { answerId: lastAnswer(shown.chat).id }).expect(204);
+    await vi.waitFor(() => expect(lastAnswer(shown.chat).state).toBe("stopped"), 5000);
+
+    const refused = await remove(deaf).expect(409);
+    expect(refused.body.message).toBe("The stopped agent can still change notes. Stop its other answers or wait for them, then delete this chat.");
+    expect(await readChat(browser, deaf)).toMatchObject({ id: deaf });
+    const [chatsBefore] = await corePool.query("SELECT id FROM core.agent_chats");
+    expect(chatsBefore).toHaveLength(2);
+
+    // Late write after Stopped, before the agent quietens down.
+    await put(SALTMERE, "# Saltmere\nFirst.\nAfter the stop.\n");
+    await browser.post(`/api/ai/chats/${other}/approvals/${approval!.id}`, { choiceId: "once" }).expect(204);
+    const otherDone = await waitForChat(browser, other, isOver);
+    expect(lastAnswer(otherDone)).toMatchObject({ state: "done" });
+    expect(changesOf(otherDone)).toEqual([]);
+
+    await vi.waitFor(() => expect(changesOf(shown.chat)).toMatchObject([{ path: SALTMERE, kind: "changed", state: "open", added: 2 }]), 5000);
+    expect(changesOf(shown.chat)).toHaveLength(1);
+    expect(await texts(deaf, changesOf(shown.chat)[0]!)).toEqual({ before: "# Saltmere\n", after: "# Saltmere\nFirst.\nAfter the stop.\n" });
+
+    expect(await decide("undo", deaf, changesOf(shown.chat))).toEqual([{ id: changesOf(shown.chat)[0]!.id, state: "undone" }]);
+    expect(await read(SALTMERE)).toBe("# Saltmere\n");
+
+    await remove(deaf).expect(204);
+    await browser.get(`/api/ai/chats/${deaf}`).expect(404);
+    const [remainingChats] = await corePool.query("SELECT id FROM core.agent_chats");
+    const [remainingMessages] = await corePool.query("SELECT chat_id FROM core.agent_messages");
+    const [remainingChanges] = await corePool.query("SELECT id FROM core.agent_changes");
+    expect(remainingChats).toEqual([{ id: other }]);
+    expect((remainingMessages as { chat_id: string }[]).every(({ chat_id }) => chat_id === other)).toBe(true);
+    expect(remainingChanges).toEqual([]);
+  });
+
+  test("a failed last comparison after an ignored stop marks missing changes, frees the notes, and lets the chat be deleted", async () => {
+    await useBackups();
+    vi.stubEnv("NOTES_MOVE_WITH", "app");
+    agentTimings.stopMs = 150;
+    await put("Locked/Secret.md", "# Secret\n");
+    const { body: tree } = await browser.get("/api/notes/operations").expect(200);
+    const blockers = async (): Promise<string> => JSON.stringify((await browser.post("/api/notes/operations/preview", {
+      vaultId: tree.vaultId, kind: "move", source: SALTMERE, destination: "Towns/Brinehaven.md",
+    }).expect(200)).body.blockers);
+
+    const { url } = await startSocketServer();
+    const [deaf, other] = [await newChat(browser), await newChat(browser)];
+    const shown = await watch(url, browser, deaf);
+    await send(browser, other, "ask: hold\nsay: done").expect(204);
+    const { approvals: [approval] } = await waitForChat(browser, other, ({ approvals }) => approvals.length > 0);
+    await send(browser, deaf, "say: x\nignore").expect(204);
+    await vi.waitFor(() => expect(lastAnswer(shown.chat).parts.length).toBeGreaterThan(0), 5000);
+
+    await browser.post(`/api/ai/chats/${deaf}/stop`, { answerId: lastAnswer(shown.chat).id }).expect(204);
+    await vi.waitFor(() => expect(lastAnswer(shown.chat).state).toBe("stopped"), 5000);
+
+    await fs.chmod(at("Locked"), 0o000);
+    try {
+      await browser.post(`/api/ai/chats/${other}/approvals/${approval!.id}`, { choiceId: "once" }).expect(204);
+      await waitForChat(browser, other, isOver);
+      await vi.waitFor(() => expect(lastAnswer(shown.chat).isMissingChanges).toBe(true), 5000);
+    } finally {
+      await fs.chmod(at("Locked"), 0o755);
+    }
+
+    await vi.waitFor(async () => expect(await blockers()).toBe("[]"), 5000);
+    await remove(deaf).expect(204);
+    await browser.get(`/api/ai/chats/${deaf}`).expect(404);
   });
 });
 

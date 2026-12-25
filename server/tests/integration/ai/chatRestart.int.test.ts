@@ -20,16 +20,25 @@ afterEach(async () => {
   await desk.clear();
 });
 
-/** Starts another server and asks it something. Later this process is the next server: it would keep what it made in memory. */
-async function askOther(text: string) {
-  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: process.env });
+/** Starts another server. Later this process is the next server: it would keep what it made in memory. */
+async function startOther(extraEnv: Record<string, string> = {}) {
+  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: { ...process.env, ...extraEnv } });
   const [port] = await once(child, "message") as [number];
   const browser = await openAiBrowser();
   const headers = { ...browser.headers, Authorization: `Bearer ${browser.gm.token}`, "Content-Type": "application/json" };
+  const get = (route: string) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { headers });
   const post = (route: string, body: object) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { method: "POST", headers, body: JSON.stringify(body) });
-  const { chat: { id: chat } } = await (await post("chats", { area: "notes" })).json() as AiChatSnapshot;
+  const createChat = async () => ((await (await post("chats", { area: "notes" })).json()) as AiChatSnapshot).chat.id;
+  const readOtherChat = async (chatId: string) => ((await (await get(`chats/${chatId}`)).json()) as AiChatSnapshot).chat;
+  return { browser, child, get, post, createChat, readOtherChat };
+}
+
+/** Starts another server and asks it something. */
+async function askOther(text: string) {
+  const { browser, child: started, post, createChat } = await startOther();
+  const chat = await createChat();
   expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text })).status).toBe(204);
-  return { browser, chat, child };
+  return { browser, chat, child: started };
 }
 
 test.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server's end (%s) is kept so far, leaves no program, and the chat goes on", async signal => {
@@ -123,3 +132,32 @@ test("a note named just before the kill is still listed when the vault was away 
   for (let count = 0; count < 25; count += 1) await newChat(browser);
   expect(lastAnswer(await readChat(browser, chat)).changes).toMatchObject([{ path: "Towns/Saltmere.md", state: "edited" }]);
 });
+
+test("a server ended by SIGTERM after an ignored stop finishes the last comparison so the late edit is listed", async () => {
+  await desk.scripted.behave({ stubborn: true });
+  const { browser, child: otherServer, post, createChat, readOtherChat } = await startOther({ AI_TEST_STOP_MS: "150" });
+  const [deaf, other] = [await createChat(), await createChat()];
+  expect((await post(`chats/${other}/prompts`, { id: randomUUID(), text: "ask: hold\nsay: done" })).status).toBe(204);
+  const approval = await vi.waitFor(async () => {
+    const found = (await readOtherChat(other)).approvals[0];
+    expect(found).toBeDefined();
+    return found!;
+  }, 8000);
+  expect((await post(`chats/${deaf}/prompts`, { id: randomUUID(), text: "say: x\nignore" })).status).toBe(204);
+  await vi.waitFor(async () => expect(lastAnswer(await readOtherChat(deaf)).parts.length).toBeGreaterThan(0), 8000);
+
+  expect((await post(`chats/${deaf}/stop`, { answerId: lastAnswer(await readOtherChat(deaf)).id })).status).toBe(204);
+  await vi.waitFor(async () => expect(lastAnswer(await readOtherChat(deaf)).state).toBe("stopped"), 8000);
+
+  // Let the other chat finish: no turn runs now, only the retired stubborn agent is still alive.
+  expect((await post(`chats/${other}/approvals/${approval.id}`, { choiceId: "once" })).status).toBe(204);
+  await vi.waitFor(async () => expect(isOver(await readOtherChat(other))).toBe(true), 8000);
+
+  await fs.writeFile(path.join(desk.vault, "Towns/Saltmere.md"), "# Saltmere\nAfter the stop.\n");
+  otherServer.kill("SIGTERM");
+  const [code] = await once(otherServer, "exit") as [number | null];
+  expect(code).toBe(0);
+
+  const answer = lastAnswer(await readChat(browser, deaf));
+  expect(answer.changes).toMatchObject([{ path: "Towns/Saltmere.md", kind: "changed", state: "open" }]);
+}, 15_000);
