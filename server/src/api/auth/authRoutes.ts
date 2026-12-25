@@ -1,5 +1,6 @@
 import express from "express";
 import authController from "./authController.js";
+import { setMediaCookies } from "./mediaCookies.js";
 import { AuthRequest, userAuth } from "src/middleware/userAuth.js";
 import { userSessionToDTO } from "src/api/users/userTransformer.js";
 import { ValidationError } from "../HttpErrors.js";
@@ -19,6 +20,8 @@ router.get("/user-session", userAuth(), (req,res) => {
     if(!authReq.userSession) {
         throw new ValidationError("No user session found");
     }
+    // The page asks this before it shows anything, so files load for a session from before the cookies too.
+    setMediaCookies(res, authReq.userSession);
     res.json(userSessionToDTO(authReq.userSession))
     }
 );

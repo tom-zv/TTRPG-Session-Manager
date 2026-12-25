@@ -12,7 +12,7 @@ import downloadRoutes from './downloads/downloadRoutes.js';
 const router = express.Router();
 
 // Audio is a GM surface: every route below needs a signed-in GM.
-// Static /audio media is served separately and stays open (media elements cannot send a token).
+// The files themselves are under /audio, for GMs only through a cookie (media elements cannot send a token).
 router.use(userAuth(), requireGm);
 
 // Mount file routes at /files

@@ -10,4 +10,6 @@ export interface SessionDB {
 export interface UserSessionDB {
   sessionDb: SessionDB;
   userDb: UserDB;
+  /** This use moved the session's end, so cookies that end with it are out of date. */
+  renewed?: boolean;
 }

@@ -7,6 +7,7 @@ import { UserDB } from "../users/types.js";
 
 type SessionRow = SessionDB & RowDataPacket;
 type userSessionRow = SessionRow & UserRow;
+type SessionRoleRow = Pick<SessionDB, "expires_at"> & Pick<UserDB, "is_gm"> & RowDataPacket;
 
 export async function getSessionByToken(token: string): Promise<SessionDB>{
   const query = "SELECT * FROM sessions WHERE token = ?";
@@ -23,6 +24,13 @@ export async function getUserByToken(token: string): Promise<UserDB | null> {
 
   const [rows] = await corePool.execute<userSessionRow[]>(query, [token]);
   return rows[0] ?? null;
+}
+
+async function getSessionRole(token: string): Promise<SessionRoleRow | undefined> {
+  const [rows] = await corePool.execute<SessionRoleRow[]>(
+    "SELECT s.expires_at, u.is_gm FROM core.sessions s JOIN core.users u ON u.id = s.user_id WHERE s.token = ?", [token],
+  );
+  return rows[0];
 }
 
 async function createSession(
@@ -88,6 +96,7 @@ async function deleteUserSessions(db: SqlExecutor, userId: number, exceptToken?:
 export default {
   getSessionByToken,
   getUserByToken,
+  getSessionRole,
   createSession,
   deleteSession,
   removeEndedSession,

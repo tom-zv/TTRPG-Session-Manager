@@ -22,6 +22,7 @@ import notesRoutes from './api/notes/notesRoutes.js';
 import path from 'path';
 import { initSocketServer } from './socket/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { mediaAuth } from './middleware/mediaAuth.js';
 import { compressJson } from './middleware/compressJson.js';
 
 export function createApp() {
@@ -114,9 +115,14 @@ export function createApp() {
 
   // Static File Serving
   // -----------------
-  // Serve static audiofiles from the public directory (TTRPG_PUBLIC_DIR when set)
-  app.use('/audio', express.static(serverConfig.audioDir));
-  app.use('/images', express.static(path.join(serverConfig.publicDir, 'images')));
+  // Sounds for GMs, pictures for everybody signed in, from the public directory (TTRPG_PUBLIC_DIR when set).
+  // `private` keeps them out of shared caches; a browser asks again before each use, as with Express's default.
+  const mediaFiles = (root: string) => express.static(root, {
+    cacheControl: false,
+    setHeaders: res => { res.setHeader('Cache-Control', 'private, max-age=0'); },
+  });
+  app.use('/audio', mediaAuth({ gmOnly: true }), mediaFiles(serverConfig.audioDir));
+  app.use('/images', mediaAuth(), mediaFiles(path.join(serverConfig.publicDir, 'images')));
 
   // API Routes
   // ---------

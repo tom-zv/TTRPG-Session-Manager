@@ -37,6 +37,17 @@ export async function authenticateSession(token: string): Promise<UserSessionDB 
     const end = sessionEnd(true);
     await authModel.setSessionEnd(token, end);
     sessionDb.expires_at = end.toISOString();
+    return { sessionDb, userDb, renewed: true };
   }
   return { sessionDb, userDb };
+}
+
+/**
+ * Whose live session a token is, for the files behind `/audio` and `/images`. One query and no renewal: seeking in a
+ * track asks many times at once.
+ */
+export async function readSessionRole(token: string): Promise<{ isGm: boolean } | null> {
+  const session = await authModel.getSessionRole(token);
+  if (!session || new Date(session.expires_at).getTime() < Date.now()) return null;
+  return { isGm: Boolean(session.is_gm) };
 }

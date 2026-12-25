@@ -83,6 +83,8 @@ export async function folderId(name: string): Promise<number | undefined> {
 export async function session() {
   const agent = createHttpAgent();
   const { token } = await createGm();
+  // Loading a page gives this agent the cookie for sound files, as it does a browser.
+  await asToken(agent.get("/api/auth/user-session"), token).expect(200);
   const scan = async () => {
     const response = await asToken(agent.post("/api/audio/files/scan"), token).expect(200);
     return response.body;

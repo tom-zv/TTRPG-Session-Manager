@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import authService from "./authService.js";
+import { clearMediaCookies, setMediaCookies } from "./mediaCookies.js";
 import { ACCOUNT_LIMITS } from "shared/DTO/users/types.js";
 import { ValidationError } from "../HttpErrors.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
@@ -20,6 +21,7 @@ export const login = async (
 
     const userSession = await authService.login(username, password, req.ip ?? "unknown");
 
+    setMediaCookies(res, userSession);
     const userSessionDTO = userSessionToDTO(userSession);
     res.status(200).json(userSessionDTO);
   } catch (error) {
@@ -40,6 +42,8 @@ export const logout = async (
       throw new ValidationError("Session token required");
     }
 
+    // Also when the session has ended already and the answer is 404.
+    clearMediaCookies(res);
     await authService.logout(token as string);
     
     res.status(205).end();
