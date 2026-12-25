@@ -4,6 +4,7 @@ import type { ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { EntityIdentity } from "shared/domain/dnd5e/references.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { CompendiumReference, CompendiumReferenceKind } from "shared/domain/notes/types.js";
+import { useCampaignLoadFailure } from "src/app/contexts/CampaignSelectionContext.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { itemBatches, itemBatchQuery, itemRefKey } from "src/pages/Compendium/api/query/useItemQueries.js";
 import { useSpellIndex } from "src/pages/Compendium/api/query/useSpellQueries.js";
@@ -50,6 +51,7 @@ function answerOf<Data, Found>(
  */
 export function useReferenceLookup(reference: CompendiumReference, all: readonly CompendiumReference[]): ReferenceLookup {
   const viewer = useItemViewer();
+  const campaignFailure = useCampaignLoadFailure();
   const visit = useContext(ReferenceVisit);
   const { kind } = reference;
   const hasCampaign = viewer !== null && viewer.campaignId !== null;
@@ -62,6 +64,7 @@ export function useReferenceLookup(reference: CompendiumReference, all: readonly
   const itemAnswers = useQueries({ queries: viewer ? items.map(batch => itemBatchQuery(viewer, visit, batch)) : [] });
   const spells = useSpellIndex({ enabled: hasCampaign && kind === "spell" });
 
+  if (campaignFailure) return { status: "failed", ...campaignFailure };
   if (!viewer) return { status: "loading" };
   if (!hasCampaign) return { status: "no-campaign" };
   switch (kind) {

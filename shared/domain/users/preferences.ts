@@ -21,20 +21,32 @@ export type CombatFeedback = ResolvedSettings<typeof FEEDBACK_SETTINGS>["feedbac
 export const resolveCombatFeedback = (preferences?: unknown): CombatFeedback =>
   resolveSettings(FEEDBACK_SETTINGS, preferences).feedback;
 
+const AI_SETTINGS = {
+  ai: {
+    enabled: { type: "boolean", defaultValue: false, label: "AI", help: "Use your own AI agents in the app." },
+  },
+} as const;
+
+/** Off unless switched on. It opens nothing by itself: the AI lock still stands. */
+export const resolveAiEnabled = (preferences?: unknown): boolean => resolveSettings(AI_SETTINGS, preferences).ai.enabled;
+
 export interface UserPreferences {
   [key: string]: unknown;
   encounterDefaults?: EncounterDefaults;
   feedback?: Partial<CombatFeedback>;
   /** GM accounts only. */
   playViews?: PlayViews;
+  /** GM accounts only. */
+  ai?: { enabled?: boolean };
 }
 
-export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback"> & { playViews?: PlayViewsPatch };
+export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback" | "ai"> & { playViews?: PlayViewsPatch };
 
 export function validatePreferencesPatch(value: unknown): UserPreferencesPatch {
   if (!isPlainObject(value)) throw new Error("Preferences must be an object");
   for (const key of Object.keys(value)) {
     if (key === "feedback") validateSettingsPatch(FEEDBACK_SETTINGS, { feedback: value.feedback });
+    else if (key === "ai") validateSettingsPatch(AI_SETTINGS, { ai: value.ai });
     else if (key === "playViews") validatePlayViewsPatch(value.playViews);
     else if (key !== "encounterDefaults") throw new Error(`Unsupported preference "${key}"`);
   }
@@ -52,6 +64,7 @@ export function mergeUserPreferences(current: UserPreferences, patch: UserPrefer
   const merged = { ...current };
   if (patch.playViews) merged.playViews = mergePlayViews(current.playViews, patch.playViews);
   if (patch.feedback) merged.feedback = { ...current.feedback, ...patch.feedback };
+  if (patch.ai) merged.ai = { ...current.ai, ...patch.ai };
   if (patch.encounterDefaults) {
     const defaults = { ...current.encounterDefaults };
     if (patch.encounterDefaults.dnd5e) {

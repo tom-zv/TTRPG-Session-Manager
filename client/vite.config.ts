@@ -3,12 +3,29 @@ import { gameIconChunks } from './src/pages/Compendium/components/entities/art/g
 import { readFile, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
-import { defineConfig } from 'vite';
+import type { ClientRequest, IncomingMessage } from 'node:http';
+import { defineConfig, type HttpProxy } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
 const compressBrotli = promisify(brotliCompress);
 const compressGzip = promisify(gzip);
+
+/**
+ * Every request reaches the API from this machine, so the API believes what its headers say about the
+ * caller. A caller on another machine is named here and cannot claim to be somebody Tailscale let in.
+ * One on this machine (a browser, or Tailscale itself) passes unchanged.
+ */
+function nameOutsideCallers(proxy: HttpProxy.ProxyServer) {
+  const name = (proxied: ClientRequest, { headers, socket: { remoteAddress = 'unknown' } }: IncomingMessage) => {
+    if (/^(::1|(::ffff:)?127\..*)$/.test(remoteAddress)) return;
+    const before = headers['x-forwarded-for'];
+    proxied.setHeader('X-Forwarded-For', before ? `${String(before)}, ${remoteAddress}` : remoteAddress);
+    for (const header of Object.keys(headers)) if (header.startsWith('tailscale-')) proxied.removeHeader(header);
+  };
+  proxy.on('proxyReq', name);
+  proxy.on('proxyReqWs', name);
+}
 
 export default defineConfig({
   plugins: [
@@ -45,7 +62,8 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://localhost:3000',
-        changeOrigin: true
+        changeOrigin: true,
+        configure: nameOutsideCallers
       },
       '/audio': {
         target: 'http://localhost:3000',
@@ -58,7 +76,8 @@ export default defineConfig({
       '/socket.io': {
         target: 'http://localhost:3000',
         changeOrigin: true,
-        ws: true
+        ws: true,
+        configure: nameOutsideCallers
       }
       
     }

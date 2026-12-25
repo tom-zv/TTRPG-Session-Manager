@@ -3,14 +3,32 @@ import userModel from "../users/userModel.js";
 import * as argon2 from "argon2";
 import crypto from 'crypto';
 import { corePool, withTransaction } from "src/db.js";
-import { disconnectUserSockets } from "src/socket/index.js";
+import { announceAiLock, disconnectUserSockets } from "src/socket/index.js";
 import { HttpError, NotFoundError, UnauthorizedError, ValidationError } from "../HttpErrors.js";
 import { UserSessionDB } from "./types.js";
+import { beginLogin, beginRegistration, rememberAddress } from "./loginGuard.js";
+import { sessionEnd } from "./sessions.js";
+import aiLockModel from "../ai/lock/aiLockModel.js";
 import usersModel from "../users/userModel.js";
 import { UserDB } from "../users/types.js";
 
 
 export async function registerUser(UserData: {
+    username: string,
+    password: string,
+    email: string,
+    isGM: boolean,
+}, address?: string) : Promise<UserDB>{
+    const takeBack = address === undefined ? undefined : beginRegistration(address);
+    try {
+        return await createUser(UserData);
+    } catch (error) {
+        takeBack?.();
+        throw error;
+    }
+}
+
+async function createUser(UserData: {
     username: string,
     password: string,
     email: string,
@@ -37,13 +55,29 @@ export async function registerUser(UserData: {
     return createdUser;
 }
 
-export async function login(username: string, password: string): Promise<UserSessionDB> {
+/** Signs in from `address`, which the login guard counts. Without one (scripts, fixtures) nothing is counted. */
+export async function login(username: string, password: string, address?: string): Promise<UserSessionDB> {
+  const attempt = address === undefined ? undefined : beginLogin(address);
+  try {
+    const session = await openSession(username, password, attempt?.forAccount);
+    attempt?.notWrong();
+    if (address !== undefined) rememberAddress(session.userDb.id, address);
+    return session;
+  } catch (error) {
+    if (!(error instanceof UnauthorizedError)) attempt?.notWrong();
+    throw error;
+  }
+}
+
+/** `admit` may refuse the account before the slow password check. */
+async function openSession(username: string, password: string, admit?: (userId: number) => void): Promise<UserSessionDB> {
   const userDb = await userModel.getUserByUsername(username);
   
   if (!userDb) {
     throw new UnauthorizedError("Incorrect username or password");
   }
 
+  admit?.(userDb.id);
   const isPasswordValid = await argon2.verify(userDb.password_hash, password);
 
   if (!isPasswordValid) {
@@ -53,11 +87,7 @@ export async function login(username: string, password: string): Promise<UserSes
   // Generate a random token
   const token = crypto.randomBytes(32).toString('hex');
   
-  // Set expiration date to 10 years from now (effectively indefinite)
-  const expiresAt = new Date();
-  expiresAt.setFullYear(expiresAt.getFullYear() + 10);
-  
-  const affectedRows = await authModel.createSession(token, userDb.id, expiresAt);
+  const affectedRows = await authModel.createSession(token, userDb.id, sessionEnd(Boolean(userDb.is_gm)));
 
   if (affectedRows !== 1) {
     throw new Error("Failed to create session");
@@ -76,11 +106,12 @@ export async function logout(token: string): Promise<void>{
     throw new NotFoundError("Session not found");
   }
 
+  // Its AI unlock goes with the session.
   await authModel.deleteSession(token);
-  
+  announceAiLock(session.user_id);
 }
 
-/** Changes the user's own password and signs out their other devices; `keptToken` stays signed in. */
+/** Changes the user's own password and signs out their other devices; `keptToken` stays signed in, with AI locked. */
 export async function changePassword(
   userId: number, keptToken: string, currentPassword: string, newPassword: string,
 ): Promise<void> {
@@ -94,8 +125,10 @@ export async function changePassword(
     }
     await usersModel.updatePasswordHash(db, userId, newHash);
     await authModel.deleteUserSessions(db, userId, keptToken);
+    await aiLockModel.deleteUserUnlocks(db, userId);
   });
   disconnectUserSockets(userId, keptToken);
+  announceAiLock(userId);
 }
 
 // No 0/o, 1/l or i: a GM reads the password out or copies it by hand.

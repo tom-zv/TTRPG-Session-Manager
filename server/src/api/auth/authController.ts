@@ -11,13 +11,13 @@ export const login = async (
   next: NextFunction
 ) => {
   try {
-    const { username, password } = req.body;
+    const { username, password } = req.body ?? {};
 
-    if (!username || !password) {
+    if (typeof username !== "string" || !username || typeof password !== "string" || !password) {
       throw new ValidationError("Username and password required");
     }
 
-    const userSession = await authService.login(username, password);
+    const userSession = await authService.login(username, password, req.ip ?? "unknown");
 
     const userSessionDTO = userSessionToDTO(userSession);
     res.status(200).json(userSessionDTO);
@@ -62,7 +62,7 @@ export const registerUser = async (
       throw new ValidationError("Missing required fields");
     }
 
-    const createdUser = await authService.registerUser({ username, password, email, isGM: false });
+    const createdUser = await authService.registerUser({ username, password, email, isGM: false }, req.ip ?? "unknown");
 
     const userDTO = userToDto(createdUser);
 

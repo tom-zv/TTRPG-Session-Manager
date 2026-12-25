@@ -28,7 +28,13 @@
         "react/react-in-jsx-scope": "off",
         "react/rules-of-hooks": "error",
         "react/exhaustive-deps": "warn",
-        "@tanstack/query/exhaustive-deps": "warn"
+        "@tanstack/query/exhaustive-deps": "warn",
+        "no-restricted-imports": ["error", {
+          "patterns": [{
+            "group": ["src/ai/**", "!src/ai/index.js", "../**/ai/**", "!../**/ai/index.js"],
+            "message": "Import from src/ai/index.js: it shows AI only to a GM who switched it on."
+          }]
+        }]
       }
     },
     {

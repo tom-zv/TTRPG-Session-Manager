@@ -35,6 +35,13 @@ export class UnauthorizedError extends HttpError {
   }
 }
 
+export class TooManyRequestsError extends HttpError {
+  constructor(message: string, readonly retryAfterSeconds: number) {
+    super(429, message);
+    this.name = "TooManyRequestsError";
+  }
+}
+
 /** A 409 whose body carries the current state alongside the message, e.g. a stale write's latest version. */
 export class ConflictError extends HttpError {
   readonly body: Record<string, unknown>;

@@ -95,6 +95,7 @@ describe("Writing a reference", () => {
 
   test.each([
     ["code", "```\na «b» c\n```"], ["inline code", "`a «b» c`"], ["properties", "---\na: «b»\n---\n"],
+    ["the front of properties", "‸---\na: b\n---\n"], ["the end of an HTML comment", "<!-- a --‸> b"],
     ["an Obsidian comment", "%%a «b» c%%"], ["an HTML comment", "<!-- a «b» c -->"],
     ["another reference", `${open}a «b» c%%ttrpg] :: spell:Fly%%`], ["a cue's words", `${open}a «b» c%%ttrpg] :: sfx:41%%`],
     ["a part of a link", "[[Ve«x]] and» on"], ["two paragraphs", "a «b\n\nc» d"], ["no words", "a« »b"],

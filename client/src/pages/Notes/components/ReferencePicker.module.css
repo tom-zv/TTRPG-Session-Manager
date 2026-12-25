@@ -19,6 +19,11 @@
   overflow-wrap: anywhere;
 }
 
+.retry {
+  align-self: flex-start;
+  margin: var(--spacing-sm) var(--spacing-md);
+}
+
 .words {
   color: var(--text-secondary);
 }

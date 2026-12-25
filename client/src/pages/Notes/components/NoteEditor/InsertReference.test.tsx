@@ -4,7 +4,7 @@ import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
 import type { NoteTreeDTO } from "shared/DTO/notes/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { noteSelection, noteText, selectNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
@@ -154,4 +154,19 @@ test("Without a campaign the picker says so and lists nothing.", async () => {
   await user.keyboard("banish");
   expect(screen.getByText("Select a campaign first. Its Compendium is what a note can refer to.")).toBeVisible();
   expect(screen.queryByRole("option")).toBeNull();
+});
+
+test("When the campaigns cannot be read the picker says that, and Try again fills it.", async () => {
+  let isFailing = true;
+  const opened = edit("Ask him.\n", 4);
+  server.use(http.get("/api/campaigns", () => (isFailing ? apiError(500, "No answer") : json({ campaigns: [testCampaign()] }))));
+  const { user } = await opened;
+  await user.keyboard("{Alt>}k{/Alt}");
+  await user.type(await search(), "bandit cap");
+  expect(await screen.findByText(/^Could not load your campaigns/)).toBeVisible();
+  expect(screen.queryByText(/Select a campaign first/)).toBeNull();
+  isFailing = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("option", { name: /Bandit Captain/ })).toBeVisible();
+  expect(await search()).toHaveFocus();
 });

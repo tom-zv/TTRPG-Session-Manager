@@ -10,6 +10,12 @@ import {
   writeLastCampaign,
 } from "../campaignSelection.js";
 
+export interface CampaignLoadFailure {
+  message: string;
+  isRetrying: boolean;
+  retry: () => void;
+}
+
 export interface CampaignSelection {
   /** The campaigns this account can open (archived ones never); undefined until loaded. */
   campaigns: CampaignDTO[] | undefined;
@@ -18,6 +24,8 @@ export interface CampaignSelection {
   isLoading: boolean;
   /** Why there is no list. A later read that failed keeps the list it had. */
   error: Error | null;
+  /** The same with a way to ask again. It stays while that runs. */
+  loadFailure: CampaignLoadFailure | null;
   /** The resolved campaign, or null while loading and when the account must choose or has none. */
   selected: CampaignDTO | null;
   /** The URL names a campaign this account cannot open. */
@@ -32,8 +40,15 @@ const CampaignSelectionContext = createContext<CampaignSelection | undefined>(un
 export const CampaignSelectionProvider: React.FC<{ userId: number; children: React.ReactNode }> = ({ userId, children }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { data: allCampaigns, isLoading, error: readError } = useCampaigns();
+  const { data: allCampaigns, isLoading, isFetching, error: readError, errorUpdateCount, refetch } = useCampaigns();
   const error = allCampaigns ? null : readError;
+  const failureMessage = readError?.message ?? "";
+  // Asking again clears the error of a list that was never read.
+  const hasFailed = !allCampaigns && (readError !== null || errorUpdateCount > 0);
+  const loadFailure = useMemo(
+    () => hasFailed ? { message: failureMessage, isRetrying: isFetching, retry: () => void refetch() } : null,
+    [hasFailed, failureMessage, isFetching, refetch],
+  );
   // An archived campaign cannot be selected, so a stored or linked choice of it falls back like a
   // campaign the account cannot open.
   const campaigns = useMemo(() => allCampaigns?.filter((campaign) => !campaign.archived), [allCampaigns]);
@@ -72,10 +87,11 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     allCampaigns,
     isLoading,
     error,
+    loadFailure,
     selected: campaigns?.find((campaign) => campaign.id === selectedId) ?? null,
     urlUnavailable: resolution?.urlUnavailable ?? false,
     select,
-  }), [campaigns, allCampaigns, isLoading, error, selectedId, resolution?.urlUnavailable, select]);
+  }), [campaigns, allCampaigns, isLoading, error, loadFailure, selectedId, resolution?.urlUnavailable, select]);
 
   return <CampaignSelectionContext.Provider value={value}>{children}</CampaignSelectionContext.Provider>;
 };
@@ -95,6 +111,11 @@ export function useCampaignScope(): { ready: boolean; campaignId: number | null 
   const context = useContext(CampaignSelectionContext);
   if (context === undefined) return { ready: true, campaignId: null };
   return { ready: context.campaigns !== undefined || context.error !== null, campaignId: context.selected?.id ?? null };
+}
+
+/** Why no campaign is known, which is not the same as none being selected. Null outside a provider. */
+export function useCampaignLoadFailure(): CampaignLoadFailure | null {
+  return useContext(CampaignSelectionContext)?.loadFailure ?? null;
 }
 
 /** The selected campaign, or null when none is selected or outside a provider. */

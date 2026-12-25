@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
+import { AiDialog } from 'src/ai/index.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { BiChevronDown } from "react-icons/bi";
 import { ChangePasswordDialog } from './ChangePasswordDialog.js';
@@ -9,6 +10,7 @@ const UserMenu: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  const [settingUpAi, setSettingUpAi] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -65,10 +67,22 @@ const UserMenu: React.FC = () => {
           >
             Change password
           </button>
+          {currentUser.isGm && (
+            <button
+              type="button"
+              className={styles.menuItem}
+              onClick={() => { setIsOpen(false); setSettingUpAi(true); }}
+            >
+              AI
+            </button>
+          )}
           <button type="button" className={styles.menuItem} onClick={handleLogout}>
             Logout
           </button>
         </div>
+      )}
+      {settingUpAi && currentUser.isGm && (
+        <AiDialog userId={currentUser.id} returnFocusRef={triggerRef} onClose={() => setSettingUpAi(false)} />
       )}
       {changingPassword && (
         <ChangePasswordDialog

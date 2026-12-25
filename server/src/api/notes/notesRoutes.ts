@@ -1,6 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import express from "express";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
+import { guardInstructionNote } from "src/api/ai/instructionNotes.js";
 import { requireGm, userAuth } from "src/middleware/userAuth.js";
 import notesController from "./notesController.js";
 import { MAX_PASTED_IMAGE_BYTES } from "./vaultStore.js";
@@ -60,8 +61,8 @@ router.post("/changes", pathsJsonBody, notesController.getChanges);
 router.get("/search", notesController.search);
 router.get("/references", notesController.getReferences);
 router.get("/note", notesController.getNote);
-router.post("/note", smallJsonBody, notesController.createNote);
-router.put("/note", noteBody, notesController.putNote);
+router.post("/note", smallJsonBody, guardInstructionNote, notesController.createNote);
+router.put("/note", noteBody, guardInstructionNote, notesController.putNote);
 router.get("/versions", notesController.getVersions);
 router.get("/versions/:id", notesController.getVersion);
 router.post("/note/duplicate", smallJsonBody, notesController.duplicateNote);

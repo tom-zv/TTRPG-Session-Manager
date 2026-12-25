@@ -85,7 +85,10 @@ export async function getPreferences(userId: number): Promise<UserPreferences> {
   return readJsonObjectColumn(user.preferences) as UserPreferences;
 }
 
-export async function patchPreferences(userId: number, patch: UserPreferencesPatch): Promise<UserPreferences> {
+/** `alongside` runs in the same transaction, for what must change with the preferences or not at all. */
+export async function patchPreferences(
+  userId: number, patch: UserPreferencesPatch, alongside?: (db: SqlExecutor) => Promise<void>,
+): Promise<UserPreferences> {
   const connection = await corePool.getConnection();
   try {
     await connection.beginTransaction();
@@ -97,6 +100,7 @@ export async function patchPreferences(userId: number, patch: UserPreferencesPat
     const problem = patch.playViews && playViewsProblem(preferences.playViews ?? {});
     if (problem) throw new ValidationError(problem);
     await connection.execute("UPDATE core.users SET preferences = ? WHERE id = ?", [JSON.stringify(preferences), userId]);
+    await alongside?.(connection);
     await connection.commit();
     return preferences;
   } catch (error) {

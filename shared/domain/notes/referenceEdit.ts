@@ -61,11 +61,12 @@ export function insertReference(text: string, range: SourceRange, words: string,
     return refuse("The place is inside another action or reference, or holds one");
   }
   for (const span of scanObsidianSpans(text)) {
-    if (!cuts(span) && !(span.kind !== "code" && span.start < end && start < span.end)) continue;
+    const isBefore = span.kind === "frontmatter" && start < span.end;
+    if (!isBefore && !cuts(span) && !(span.kind !== "code" && span.start < end && start < span.end)) continue;
     return refuse(span.kind === "frontmatter" ? "The place is inside properties"
       : span.kind === "fence" || span.kind === "code" ? "The place is inside code" : "The place is inside a comment");
   }
-  if (text.lastIndexOf("<!--", start - 1) > text.lastIndexOf("-->", start) && start > 0) return refuse("The place is inside a comment");
+  if (text.lastIndexOf("<!--", start - 1) > text.lastIndexOf("-->", start - 3) && start > 0) return refuse("The place is inside a comment");
   if (scanReferences(text).references.some(({ range: at }) => cuts(at))) return refuse("The place is inside another link");
   // The backslash would take the marker's first character.
   if (/(?:^|[^\\])(?:\\\\)*\\$/.test(text.slice(0, start))) return refuse("The place is behind a backslash");

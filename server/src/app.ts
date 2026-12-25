@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import cors from 'cors';
 import { serverConfig } from './config/server-config.js';
+import aiRoutes from './api/ai/aiRoutes.js';
 import authRoutes from './api/auth/authRoutes.js';
 import userRoutes from './api/users/userRoutes.js';
 import campaignRoutes from './api/campaigns/campaignRoutes.js';
@@ -25,6 +26,8 @@ import { compressJson } from './middleware/compressJson.js';
 
 export function createApp() {
   const app = express();
+  // The address a request comes from: X-Forwarded-For counts only from a proxy on this machine (Vite, Tailscale).
+  app.set('trust proxy', 'loopback');
 
   // Middleware Configuration
   // -----------------------
@@ -117,6 +120,7 @@ export function createApp() {
 
   // API Routes
   // ---------
+  app.use('/api/ai', aiRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/users', userRoutes);
   app.use('/api/campaigns', campaignRoutes);

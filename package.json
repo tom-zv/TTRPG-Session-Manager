@@ -25,6 +25,8 @@
     "db:backup": "cd server && npm run db -- backup",
     "db:diff": "cd server && npm run db -- diff",
 
+    "ai:lock": "cd server && npm run ai:lock --",
+
     "install:all": "npm install && npm run install:server && npm run install:client",
     "install:server": "cd server && npm install",
     "install:client": "cd client && npm install",

@@ -155,6 +155,15 @@ function affectedBy(plan: Plan): string[] {
   }
 }
 
+/** Every file the change writes, moves or removes, by its old and its new path. */
+function touchedBy(plan: Plan): string[] {
+  switch (plan.kind) {
+    case "move": return [...affectedBy(plan), ...plan.moves.map(move => move.to)];
+    case "trash": return plan.files;
+    case "restore": return plan.files.map(file => file.path);
+  }
+}
+
 async function hashesOf(root: string, paths: readonly string[]): Promise<Map<string, string>> {
   const hashes = new Map<string, string>();
   for (const path of paths) {
@@ -296,8 +305,15 @@ function subjectOfPlan(plan: Plan, change: NoteChangeDTO): Subject {
   return { kind: "trash", entries: plan.kind === "trash" ? plan.things.map(({ path }) => ({ id: newEntryId(), path })) : [] };
 }
 
-/** Says what a change would do. Writes nothing to the vault. */
-export async function previewOperation(vaultId: string, change: NoteChangeDTO): Promise<NoteOperationPreviewDTO> {
+/**
+ * Says what a change would do. Writes nothing to the vault.
+ *
+ * `assertAllowed` gets every file the change would touch, also notes in which only a link is rewritten,
+ * and throws when the caller may not. Asked here once: a commit whose plan is no longer this one is refused.
+ */
+export async function previewOperation(
+  vaultId: string, change: NoteChangeDTO, assertAllowed?: (paths: string[]) => Promise<void>,
+): Promise<NoteOperationPreviewDTO> {
   const { context, root } = await openRoot(vaultId);
   const isMove = change.kind === "move";
   const problems = isMove ? await setupProblems(context) : trashProblems(context);
@@ -324,6 +340,7 @@ export async function previewOperation(vaultId: string, change: NoteChangeDTO): 
   }
   const executor: Executor = mover === "app" ? { mover } : { mover: "obsidian", format: bridge && "format" in bridge ? bridge.format : "shortest" };
   const plan = await planFor(context.store, vaultId, root, state, change, executor);
+  await assertAllowed?.(touchedBy(plan));
   const id = newOperationId(lastId);
   previews.set(id, { vaultId, change, subject: subjectOfPlan(plan, change), fingerprint: fingerprintOf(plan, await hashesOf(root, affectedBy(plan))) });
   plan.blockers.unshift(...problems.map(message => ({ message, links: [] })));

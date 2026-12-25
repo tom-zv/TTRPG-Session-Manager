@@ -70,6 +70,15 @@ async function deleteSession(token: string): Promise<void> {
   }
 }
 
+/** Removes a session past its end. No row is fine: a page sends many requests at once, and one was first. */
+async function removeEndedSession(token: string): Promise<void> {
+  await corePool.execute("DELETE FROM sessions WHERE token = ?", [token]);
+}
+
+async function setSessionEnd(token: string, end: Date): Promise<void> {
+  await corePool.execute("UPDATE sessions SET expires_at = ? WHERE token = ?", [end, token]);
+}
+
 /** Ends the user's sessions, all but `exceptToken` when it is given. */
 async function deleteUserSessions(db: SqlExecutor, userId: number, exceptToken?: string): Promise<void> {
   if (exceptToken === undefined) await db.execute("DELETE FROM core.sessions WHERE user_id = ?", [userId]);
@@ -81,6 +90,8 @@ export default {
   getUserByToken,
   createSession,
   deleteSession,
+  removeEndedSession,
+  setSessionEnd,
   deleteUserSessions
 };
 

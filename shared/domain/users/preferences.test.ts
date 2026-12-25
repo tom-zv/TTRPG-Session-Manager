@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { resolveCombatFeedback, validatePreferencesPatch, mergeUserPreferences, type UserPreferences, type UserPreferencesPatch } from './preferences.js';
+import { resolveAiEnabled, resolveCombatFeedback, validatePreferencesPatch, mergeUserPreferences, type UserPreferences, type UserPreferencesPatch } from './preferences.js';
 import { playViewOf, shownInView } from './playViews.js';
 
 test("Preferences accept only sparse encounter defaults for DnD5e and reject unsupported namespaces, systems, nested settings and malformed containers.", () => {
@@ -68,4 +68,15 @@ test("Play choices refuse keys that would not last or could not be stored", () =
   expect(() => validatePreferencesPatch({ playViews: { 7: { [`spell:${"a".repeat(128)}:${"b".repeat(128)}`]: false } } })).not.toThrow();
   // A positional key that was stored anyway is not applied: inserting an action would have moved it to another one.
   expect(shownInView(playViewOf({ 7: { "legacy:action:0": false, gone: true } }, 7), { key: "legacy:action:0", shown: true })).toBe(true);
+});
+
+test("AI is off until it is switched on with a plain yes, and switching it keeps every other choice", () => {
+  expect([undefined, {}, { ai: { enabled: 1 } }, { ai: { enabled: "true" } }, { ai: true }].map(resolveAiEnabled)).toEqual(Array(5).fill(false));
+  const current: UserPreferences = { theme: "dark", playViews: { 7: { ward: false } } };
+  const on = mergeUserPreferences(current, validatePreferencesPatch({ ai: { enabled: true } }));
+  expect([on, resolveAiEnabled(on)]).toEqual([{ ...current, ai: { enabled: true } }, true]);
+  expect(resolveAiEnabled(mergeUserPreferences(on, validatePreferencesPatch({ ai: { enabled: false } })))).toBe(false);
+  for (const ai of [null, true, [], { enabled: 1 }, { enabled: null }, { unlocked: true }]) {
+    expect(() => validatePreferencesPatch({ ai })).toThrow();
+  }
 });

@@ -187,6 +187,20 @@ test("Without a selected campaign it says that, and nothing is asked.", async ()
   expect(asked).toEqual([]);
 });
 
+test("A campaign list that cannot be read is a failed look-up, not a missing campaign, and Try again finds the record.", async () => {
+  let isFailing = true;
+  const { user } = show(`Ask ${captain}.`);
+  server.use(http.get("/api/campaigns", () => (isFailing ? apiError(500, "No answer") : json({ campaigns: [testCampaign({ id: 1 })] }))));
+  await user.click(await words("the captain"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not be looked up: No answer");
+  expect(screen.queryByText(/No campaign is selected/)).toBeNull();
+  isFailing = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(asked).toHaveLength(1));
+  await user.click(await words("the captain"));
+  expect(await screen.findByRole("dialog", { name: "Bandit Captain" })).toBeVisible();
+});
+
 test("Choose again by keyboard writes only the record, other words only the words, and Remove leaves the words; Undo brings it back.", async () => {
   const source = `\uFEFFAsk ${captain}.\r\nThen ${spark}\r\n`;
   const { state, user } = show(source);

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
-import authModel from "src/api/auth/authModel.js";
+import { rememberAddress } from "src/api/auth/loginGuard.js";
+import { authenticateSession } from "src/api/auth/sessions.js";
 import { UserSessionDB } from "src/api/auth/types.js";
 import { HttpError, UnauthorizedError } from "src/api/HttpErrors.js";
 
@@ -35,26 +36,14 @@ export function userAuth(options: { optional?: boolean } = {}) {
       throw new UnauthorizedError("Authentication required");
     }
 
-    const sessionDb = await authModel.getSessionByToken(token);
-
-    if(!sessionDb) {
+    const userSession = await authenticateSession(token);
+    if (!userSession) {
       if (options.optional) return next();
       throw new UnauthorizedError("Authentication failed");
     }
 
-    if (new Date(sessionDb.expires_at) < new Date()) {
-        await authModel.deleteSession(token);
-        if (options.optional) return next();
-        throw new UnauthorizedError("Authentication failed");
-    }
-
-    const userDb = await authModel.getUserByToken(token);
-
-    if(!userDb) {
-      throw new UnauthorizedError("Authentication failed");
-    }
-
-    authReq.userSession = {userDb, sessionDb};
+    authReq.userSession = userSession;
+    rememberAddress(userSession.userDb.id, req.ip);
 
     return next();
   };

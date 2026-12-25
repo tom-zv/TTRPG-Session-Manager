@@ -1,17 +1,20 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { describe, expect, test } from "vitest";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import UserMenu from "./UserMenu.js";
 
-async function openMenu() {
+async function openMenu(isGm = true) {
   const user = userEvent.setup();
   renderWithProviders(
     <>
       <UserMenu />
       <button type="button">Elsewhere</button>
     </>,
-    { user: testUser({ username: "gm" }) },
+    { user: testUser({ username: "gm", isGm }) },
   );
   const trigger = await screen.findByRole("button", { name: /gm/ });
   await user.click(trigger);
@@ -64,5 +67,24 @@ describe("UserMenu", () => {
 
     expect(screen.queryByRole("button", { name: "Logout" })).not.toBeInTheDocument();
     expect(elsewhere).toHaveFocus();
+  });
+
+  test("a GM opens the AI settings from it, and closing them returns focus to the trigger", async () => {
+    server.use(
+      http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+      http.get("/api/ai/lock", () => json({ step: "off", knownDevice: false, unlockedUntil: null, closedUntil: null })),
+    );
+    const { user, trigger } = await openMenu();
+    await user.click(screen.getByRole("button", { name: "AI" }));
+    expect(await screen.findByRole("dialog", { name: "AI" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  test("a player's menu has no AI", async () => {
+    await openMenu(false);
+    expect(screen.getByRole("button", { name: "Logout" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "AI" })).not.toBeInTheDocument();
   });
 });

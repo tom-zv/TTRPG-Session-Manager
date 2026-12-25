@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { referenceProblem } from "shared/domain/notes/actionMarker.js";
 import type { CompendiumReference } from "shared/domain/notes/types.js";
-import { useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
+import { useCampaignLoadFailure, useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
+import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { emptyView, PickerBrowser, type PickerView } from "src/components/Picker/PickerBrowser.js";
 import { ENTRY_ICONS, EntryRow } from "src/components/QuickOpen/EntryRow.js";
@@ -44,6 +45,7 @@ export function ReferencePicker({ title, words, current, returnFocusRef, onPick,
   // Typing replaces what the search starts with.
   useLayoutEffect(() => inputRef.current?.select(), []);
   const { ready, campaignId } = useCampaignScope();
+  const campaignFailure = useCampaignLoadFailure();
   const hasCampaign = campaignId !== null;
   const found = useCompendiumEntries(view.query);
   const entries = useMemo(() => hasCampaign ? found.entries.filter(entry => referenceTo(entry) !== null) : [], [found.entries, hasCampaign]);
@@ -66,7 +68,7 @@ export function ReferencePicker({ title, words, current, returnFocusRef, onPick,
   const pending = searching && hasCampaign ? found.sources.filter(source => source.loading) : [];
   const failed = hasCampaign ? found.sources.filter(source => source.failed) : [];
   const emptyText = searching ? `Nothing named “${view.query.trim()}”.` : "Type part of a name.";
-  const notices = ready && !hasCampaign ? ["Select a campaign first. Its Compendium is what a note can refer to."] : [
+  const notices = campaignFailure ? ["Could not load your campaigns, so their Compendium cannot be searched."] : ready && !hasCampaign ? ["Select a campaign first. Its Compendium is what a note can refer to."] : [
     // The list shows its empty text only without notices.
     ...(matches.length === 0 && pending.length === 0 && failed.length > 0 ? [emptyText] : []),
     ...pending.map(source => `Loading ${source.name}…`),
@@ -106,6 +108,17 @@ export function ReferencePicker({ title, words, current, returnFocusRef, onPick,
         emptyText={emptyText}
         hints={HINTS}
       />
+      {campaignFailure && (
+        <Button
+          size="sm"
+          className={styles.retry}
+          loading={campaignFailure.isRetrying}
+          // The button goes with an answer, the search stays.
+          onClick={() => { inputRef.current?.focus(); campaignFailure.retry(); }}
+        >
+          Try again
+        </Button>
+      )}
       {error && <p className={styles.error} role="alert">{error}. Nothing was changed.</p>}
     </Dialog>
   );

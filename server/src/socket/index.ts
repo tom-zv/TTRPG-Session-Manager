@@ -1,6 +1,7 @@
 import { Server as HttpServer } from 'http';
 import { ExtendedError, Server, Socket } from 'socket.io';
-import { getSessionByToken, getUserByToken } from 'src/api/auth/authModel.js';
+import { authenticateSession } from 'src/api/auth/sessions.js';
+import { announceAiLockTo, initAiNamespace } from './namespaces/ai/aiNamespace.js';
 import { initEncounterHandlers } from './namespaces/encounters/encounterNamespace.js';
 
 // Socket.IO server instance
@@ -27,6 +28,11 @@ export const initSocketServer = (httpServer: HttpServer): Server => {
   const encounterNamespace = io.of('/encounter');
   encounterNamespace.use(socketAuth);
   initEncounterHandlers(encounterNamespace);
+
+  const aiNamespace = io.of('/ai');
+  aiNamespace.use(socketAuth);
+  aiNamespace.use(requireGmSocket);
+  initAiNamespace(aiNamespace);
   
   console.log('Socket.IO server initialized');
   
@@ -47,11 +53,16 @@ export const getSocketIO = (): Server => {
 export const disconnectUserSockets = (userId: number, exceptToken?: string): void => {
   // Without a socket server (HTTP tests) nobody is connected.
   if (!io) return;
-  for (const name of ['/encounter', '/download']) {
+  for (const name of ['/encounter', '/download', '/ai']) {
     for (const socket of io.of(name).sockets.values()) {
       if (socket.data.user?.id === userId && socket.data.sessionToken !== exceptToken) socket.disconnect();
     }
   }
+};
+
+/** Tells the GM's sockets on `/ai` what they may do now, and closes those that may no longer be there. */
+export const announceAiLock = (userId: number): void => {
+  if (io) void announceAiLockTo(io.of('/ai'), userId);
 };
 
 /** Refuses a socket whose user is not a GM; runs after `socketAuth`. */
@@ -67,17 +78,11 @@ export const socketAuth = async (socket: Socket, next: (err?: ExtendedError) => 
     
     if (!token) return next(new Error('Auth error: token required'));
 
-    const session = await getSessionByToken(token);
-    if (!session || new Date(session.expires_at) < new Date()) {
-      return next(new Error('Auth error: invalid token'));
-    }
-
-    const user = await getUserByToken(token);
-
-    if (!user) return next(new Error('Auth error: invalid token'));
+    const session = await authenticateSession(token);
+    if (!session) return next(new Error('Auth error: invalid token'));
     
-    socket.data.user = user;
-    socket.data.sessionToken = session.token;
+    socket.data.user = session.userDb;
+    socket.data.sessionToken = session.sessionDb.token;
 
     next();
   

@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import { MAX_OPEN_NOTES, MAX_TRASH_SOURCES, type NoteChangeDTO, type NoteChangesRequestDTO, type NoteOperationRecovery, type NoteSaveReason } from "shared/DTO/notes/types.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { HttpError, ValidationError } from "src/api/HttpErrors.js";
+import { assertMayChangeNotes } from "src/api/ai/instructionNotes.js";
 import notesService from "./notesService.js";
 import { isPastedImageType } from "./vaultStore.js";
 
@@ -258,7 +259,8 @@ function readChange(req: Request): NoteChangeDTO {
 async function previewOperation(req: Request, res: Response, next: NextFunction) {
   try {
     const change = readChange(req);
-    res.status(200).json(await notesService.previewOperation(readTextField(req, "vaultId"), change));
+    res.status(200).json(await notesService.previewOperation(
+      readTextField(req, "vaultId"), change, paths => assertMayChangeNotes(req, paths)));
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { ConflictError, HttpError } from '../api/HttpErrors.js';
+import { ConflictError, HttpError, TooManyRequestsError } from '../api/HttpErrors.js';
 
 export function errorHandler(
   err: unknown,
@@ -15,6 +15,7 @@ export function errorHandler(
   try {
     if (err instanceof HttpError) {
       const extra = err instanceof ConflictError ? err.body : {};
+      if (err instanceof TooManyRequestsError) res.setHeader('Retry-After', err.retryAfterSeconds);
       // Use your custom error handling for HttpError instances
       if (typeof res.status === 'function') {
         return res.status(err.statusCode).json({
