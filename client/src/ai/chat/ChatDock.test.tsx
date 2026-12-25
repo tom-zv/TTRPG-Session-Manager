@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import type { ReactNode } from "react";
@@ -27,7 +27,7 @@ vi.mock("src/services/SocketService/socket.js", async () => (await import("src/t
 const open: AiLockDTO = { step: null, knownDevice: true, unlockedUntil: "2999-01-01T20:00:00.000Z", closedUntil: null };
 const locked: AiLockDTO = { ...open, step: "locked", unlockedUntil: null };
 const empty = (id: string): AiChat => ({
-  id, title: null, providerId: "claude", updatedAt: "2026-12-25T10:00:00.000Z", state: "idle", messages: [], approvals: [], model: null, usage: null,
+  id, title: null, providerId: "claude", updatedAt: "2026-12-25T10:00:00.000Z", state: "idle", messages: [], approvals: [], model: null, choice: null, usage: null,
 });
 const old: AiChat = {
   ...empty("old"), title: "The guild",
@@ -47,11 +47,18 @@ const area: AiChatArea = {
   readNote: vi.fn(async () => null), saveNote: vi.fn(async () => true),
 };
 
+const statusOf = ({ id, title, providerId, state }: AiChat) => ({ id, title, providerId, state });
+
 /** The server tells the chat's watchers something. */
 function tell(id: string, update: AiChatUpdate) {
   number += 1;
-  chats.set(id, applyAiUpdate(chats.get(id)!, update));
-  act(() => fakeSocket("/ai").serverEmit(AiSocketEvents.UPDATE, { chatId: id, run: "one", number, update }));
+  const before = chats.get(id)!;
+  chats.set(id, applyAiUpdate(before, update));
+  act(() => {
+    fakeSocket("/ai").serverEmit(AiSocketEvents.UPDATE, { chatId: id, run: "one", number, update });
+    const after = chats.get(id)!;
+    if (after.state !== before.state || after.title !== before.title) fakeSocket("/ai").serverEmit(AiSocketEvents.CHAT_STATE, statusOf(after));
+  });
 }
 
 beforeEach(() => {
@@ -72,11 +79,16 @@ beforeEach(() => {
     const chat = chats.get((request as { chatId: string }).chatId);
     return chat ? { success: true, snapshot: { run: "one", number, chat } } : { success: false, error: "Chat not found", isGone: true };
   });
+  fakeSocket("/ai").autoAck(AiSocketEvents.WATCH_CHATS, () => ({ success: true, chats: [...chats.values()].map(statusOf) }));
   server.use(
     http.get("/api/ai/lock", () => json(lock)),
     http.post("/api/ai/unlock", () => { lock = open; return json(lock); }),
-    http.get("/api/ai/providers", () => json({ providers: [{ id: "claude", name: "Claude", isRunning: false, problem: null }] })),
+    http.get("/api/ai/providers", () => json({ providers: [{ id: "claude", name: "Claude", isRunning: false, problem: null, models: [], commands: [], takesPictures: true, choice: null }], favorites: [] })),
     http.get("/api/ai/chats", () => json({ chats: [...chats.values()].filter(({ title }) => title !== null) })),
+    http.get("/api/ai/chats/:id", ({ params }) => {
+      const chat = chats.get(String(params.id));
+      return chat ? json({ run: "one", number, chat }) : apiError(404, "Chat not found");
+    }),
     http.post("/api/ai/chats", () => {
       chats.set("new", empty("new"));
       return json({ run: "one", number, chat: chats.get("new") });
@@ -86,8 +98,8 @@ beforeEach(() => {
       prompts.push(prompt);
       const refused = refusePrompt?.();
       if (refused) return refused;
-      const { id, text, activeNote } = prompt;
-      tell(String(params.id), { type: "prompt", message: { id, role: "user", text, activeNote }, answerId: "answer", title: text, at: "2026-12-25T10:01:00.000Z" });
+      const { id, text, activeNote, pinned } = prompt;
+      tell(String(params.id), { type: "prompt", message: { id, role: "user", text, activeNote, pinned }, answerId: "answer", title: text, at: "2026-12-25T10:01:00.000Z" });
       tell(String(params.id), { type: "working" });
       return new Response(null, { status: 204 });
     }),
@@ -100,11 +112,11 @@ beforeEach(() => {
   );
 });
 
-function show() {
-  renderWithProviders(<ChatDock userId={1} area={area} />, { user: testUser() });
+function show(shownArea: AiChatArea = area) {
+  renderWithProviders(<ChatDock userId={1} area={shownArea} />, { user: testUser() });
   return userEvent.setup();
 }
-const input = () => screen.findByRole("textbox", { name: "Message Claude" });
+const input = () => screen.findByRole("combobox", { name: "Message Claude" });
 
 describe("the chat beside a page", () => {
   test("asks with the note being read, shows the answer as it comes, and looks at the files after a tool and at the end", async () => {
@@ -151,10 +163,77 @@ describe("the chat beside a page", () => {
     const user = show();
     await user.click(await screen.findByRole("button", { name: /The guild/ }));
     expect(await screen.findByText("Mirela leads it.")).toBeInTheDocument();
-    expect(Object.values(localStorage)).toContain("old");
+    expect(JSON.parse(localStorage.getItem("ttrpg:ai:tabs:1:notes")!)).toMatchObject({ tabs: ["old"], shown: "old" });
     await user.click(screen.getByRole("button", { name: "New chat" }));
-    expect(await screen.findByText("Recent chats")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "New chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "The guild" })).toHaveAttribute("aria-selected", "false");
     expect(await input()).toHaveFocus();
+  });
+
+  test("after the first message of a new chat, the next new chat can send too", async () => {
+    const user = show();
+    await user.type(await input(), "First{Enter}");
+    await screen.findByRole("button", { name: "Stop the answer" });
+    await user.click(screen.getByRole("button", { name: "New chat", description: "New chat" }));
+    await user.type(await input(), "Second");
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
+  test("a chat made while the list of all chats was read keeps its tab and words; one that is really gone loses its tab", async () => {
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["+new", "old", "gone"], shown: "+new", unseen: [], busy: [] }));
+    fakeSocket("/ai").holdAcks(AiSocketEvents.WATCH_CHATS);
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show();
+    await user.type(await input(), "Hello{Enter}");
+    await screen.findByText("Something broke");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    // Read before the chat was made.
+    act(() => fakeSocket("/ai").ack(AiSocketEvents.WATCH_CHATS, { success: true, chats: [statusOf(old)] }));
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(JSON.parse(localStorage.getItem("ttrpg:ai:tabs:1:notes")!)).toMatchObject({ tabs: ["new", "old"], shown: "new" });
+    expect(await input()).toHaveValue("Hello");
+  });
+
+  test("a first message sent from a tab the GM has left stays in the background", async () => {
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["+new", "old"], shown: "+new", unseen: [], busy: [] }));
+    let settle = (_: null) => {};
+    vi.mocked(area.settle).mockReturnValue(new Promise(resolve => { settle = resolve; }));
+    const user = show();
+    await user.type(await input(), "Hello{Enter}");
+    await user.click(screen.getByRole("tab", { name: "The guild" }));
+    settle(null);
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    await screen.findByRole("tab", { name: /^Hello/ });
+    expect(screen.getByRole("tab", { name: "The guild" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("a tab closed while its first message is on the way comes back when that fails", async () => {
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["+new", "old"], shown: "+new", unseen: [], busy: [] }));
+    let settle = (_: null) => {};
+    vi.mocked(area.settle).mockReturnValue(new Promise(resolve => { settle = resolve; }));
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show();
+    await user.type(await input(), "Hello{Enter}");
+    await user.click(screen.getByRole("button", { name: "Close New chat" }));
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    settle(null);
+    await user.click(await screen.findByRole("tab", { name: "New chat" }));
+    expect(await screen.findByText("Something broke")).toBeInTheDocument();
+    expect(await input()).toHaveValue("Hello");
+  });
+
+  test("typing goes on when the browser's storage is full", async () => {
+    const user = show();
+    await input();
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    try {
+      await user.type(await input(), "Hello");
+      expect(await input()).toHaveValue("Hello");
+    } finally {
+      full.mockRestore();
+    }
+    await user.type(await input(), "!");
+    expect(JSON.parse(localStorage.getItem("ttrpg:ai:drafts:1:notes")!)).toMatchObject({ "+new": { text: "Hello!" } });
   });
 
   test("during an answer typing goes on and Enter waits; Stop gives the message back only to an empty input", async () => {
@@ -217,6 +296,147 @@ describe("the chat beside a page", () => {
     await user.click(screen.getByRole("button", { name: "Show chat" }));
     await user.click(screen.getByRole("button", { name: "Hide chat" }));
     expect(screen.queryByRole("img", { name: /Finished/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("what goes with a message", () => {
+  const notes: AiChatArea = { ...area, notePaths: ["Towns/Saltmere.md", "Towns/Brack.md", "People/Orla.md", "Ships/Orla.md", "People/Old Bracken.md"] };
+  const claude = {
+    id: "claude", name: "Claude", isRunning: true, problem: null, takesPictures: true, choice: null,
+    commands: [{ name: "compact", description: "Shorten the conversation" }, { name: "review", description: "Look over a note", hint: "the note to look over" }],
+    models: [
+      { id: "large", name: "Large", options: [{ id: "effort", label: "Effort", kind: "effort", defaultId: "high", choices: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }] },
+      { id: "small", name: "Small", options: [] },
+    ],
+  };
+  const offer = () => server.use(http.get("/api/ai/providers", () => json({ providers: [claude], favorites: [] })));
+  const sentAlong = () => within(screen.getByRole("group", { name: "Sent with your message" }));
+
+  test("@ names a note and pins it, two of one name by path, and the marked lines go along", async () => {
+    const marked = { path: "Towns/Saltmere.md", lines: { from: 7, to: 9 }, text: "The chain." };
+    const user = show({ ...notes, activeNote: marked });
+    await user.type(await input(), "Ask @bra");
+    const list = screen.getByRole("listbox", { name: "Notes" });
+    // Found by name; the one asked for next comes with the arrows.
+    expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual(["BrackTowns/Brack.md", "Old BrackenPeople/Old Bracken.md"]);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(await input()).toHaveValue("Ask @[[Old Bracken]] ");
+    expect(prompts).toEqual([]);
+    await user.type(await input(), "and @orla");
+    await user.keyboard("{Tab}");
+    expect(await input()).toHaveValue("Ask @[[Old Bracken]] and @[[People/Orla]] ");
+    expect(sentAlong().getByRole("button", { name: "Unpin Old Bracken" })).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(prompts).toMatchObject([{ activeNote: marked, pinned: ["People/Old Bracken.md", "People/Orla.md"] }]));
+    // The pins stay for the next message, the words do not.
+    await waitFor(async () => expect(await input()).toHaveValue(""));
+    expect(sentAlong().getByRole("button", { name: "Unpin Orla" })).toBeInTheDocument();
+  });
+
+  test("/ lists the commands at the start of a message only, and Escape closes the list", async () => {
+    offer();
+    const user = show(notes);
+    await screen.findByRole("button", { name: /^Model: / });
+    await user.type(await input(), "see /");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.clear(await input());
+    await user.type(await input(), "/");
+    expect(within(screen.getByRole("listbox", { name: "Commands" })).getAllByRole("option")).toHaveLength(2);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.type(await input(), "rev");
+    await user.keyboard("{Enter}");
+    expect(await input()).toHaveValue("/review ");
+    expect(screen.getByText("the note to look over")).toBeInTheDocument();
+  });
+
+  test("a pinned note that is gone is shown as missing and not sent", async () => {
+    localStorage.setItem("ttrpg:ai:drafts:1:notes", JSON.stringify({ "+new": { text: "", activeNoteOff: true, pinned: ["Gone.md", "Towns/Brack.md"] } }));
+    const user = show(notes);
+    await user.type(await input(), "Hi{Enter}");
+    await waitFor(() => expect(prompts).toMatchObject([{ text: "Hi", pinned: ["Towns/Brack.md"] }]));
+    expect(prompts[0]).not.toHaveProperty("activeNote");
+    expect(sentAlong().getByRole("button", { name: "Gone (missing)" })).toBeDisabled();
+  });
+
+  test("what was typed and pinned is kept by chat, over a change of tab, a reload and a failed send", async () => {
+    localStorage.setItem("ttrpg:ai:chat:1:notes", "old");
+    const user = show(notes);
+    await screen.findByText("Mirela leads it.");
+    await user.type(await input(), "Half for the guild @brack.md");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(await input()).toHaveValue("");
+    await user.type(await input(), "Another");
+    await user.click(screen.getByRole("tab", { name: "The guild" }));
+    expect(await input()).toHaveValue("Half for the guild @[[Brack]] ");
+    cleanup();
+    resetFakeSockets();
+    fakeSocket("/ai").autoAck(AiSocketEvents.WATCH, () => ({ success: true, snapshot: { run: "one", number, chat: old } }));
+    fakeSocket("/ai").autoAck(AiSocketEvents.WATCH_CHATS, () => ({ success: true, chats: [statusOf(old)] }));
+    refusePrompt = () => apiError(500, "Something broke");
+    const again = show(notes);
+    await screen.findByText("Mirela leads it.");
+    expect(await input()).toHaveValue("Half for the guild @[[Brack]] ");
+    await again.type(await input(), "{Enter}");
+    await screen.findByText("Something broke");
+    expect(await input()).toHaveValue("Half for the guild @[[Brack]] ");
+    expect(sentAlong().getByRole("button", { name: "Unpin Brack" })).toBeInTheDocument();
+  });
+
+  test("a pasted picture is kept over a failed send and added to the chat once", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:picture");
+    URL.revokeObjectURL = vi.fn();
+    const uploads: string[] = [];
+    server.use(http.post("/api/ai/chats/:id/pictures", ({ params, request }) => {
+      uploads.push(`${String(params.id)} ${request.headers.get("content-type")}`);
+      return json({ id: "stored", name: "map.png" });
+    }));
+    refusePrompt = () => apiError(500, "Something broke");
+    const user = show(notes);
+    await user.click(await input());
+    await user.paste({ files: [new File(["x"], "map.png", { type: "image/png" })], types: ["Files"], getData: () => "" } as unknown as DataTransfer);
+    expect(screen.getByRole("button", { name: "Remove map.png" })).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Something broke");
+    expect(screen.getByRole("button", { name: "Remove map.png" })).toBeInTheDocument();
+    refusePrompt = null;
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove map.png" })).not.toBeInTheDocument());
+    expect(uploads).toEqual(["new image/png"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toEqual(prompts[0]);
+    expect(prompts[0]).toMatchObject({ text: "", pictures: ["stored"] });
+  });
+
+  test("an agent that takes no pictures says so instead of adding one", async () => {
+    server.use(http.get("/api/ai/providers", () => json({ providers: [{ ...claude, takesPictures: false }], favorites: [] })));
+    const user = show(notes);
+    await screen.findByRole("button", { name: /^Model: / });
+    await user.click(await input());
+    await user.paste({ files: [new File(["x"], "map.png", { type: "image/png" })], types: ["Files"], getData: () => "" } as unknown as DataTransfer);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Claude takes no pictures.");
+    expect(screen.queryByRole("button", { name: "Remove map.png" })).not.toBeInTheDocument();
+  });
+
+  test("the model and its effort are chosen with keys", async () => {
+    const chosen: { providerId: string; modelId: string; options: Record<string, string> }[] = [];
+    server.use(http.get("/api/ai/providers", () => json({ providers: [{ ...claude, choice: chosen.at(-1) ?? null }], favorites: [] })));
+    server.use(http.put("/api/ai/choice", async ({ request }) => {
+      chosen.push(await request.json() as (typeof chosen)[number]);
+      return new Response(null, { status: 204 });
+    }));
+    const user = show(notes);
+    await user.click(await screen.findByRole("button", { name: /^Model: / }));
+    const search = await screen.findByRole("combobox", { name: "Search models" });
+    expect(search).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await waitFor(() => expect(chosen).toEqual([{ providerId: "claude", modelId: "large", options: { effort: "high" } }]));
+    await waitFor(() => expect(screen.getByRole("radio", { name: /High/ })).toHaveFocus());
+    await user.keyboard("{ArrowUp} ");
+    await waitFor(() => expect(chosen.at(-1)).toMatchObject({ modelId: "large", options: { effort: "low" } }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Model" })).not.toBeInTheDocument();
   });
 });
 
@@ -303,10 +523,10 @@ describe("the notes an answer changed", () => {
     }));
     await user.click(within(list).getByRole("button", { name: "Undo" }));
     await user.click(screen.getByRole("button", { name: "New chat" }));
-    await screen.findByText("Recent chats");
+    await screen.findByRole("tab", { name: "New chat", selected: true });
     answer();
     await waitFor(() => expect(isAnswered).toHaveBeenCalled());
-    await user.click(await screen.findByRole("button", { name: /The guild/ }));
+    await user.click(screen.getByRole("tab", { name: "The guild" }));
     await screen.findByRole("region", { name: "Notes changed by this answer" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });

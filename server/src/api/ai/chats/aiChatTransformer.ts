@@ -1,4 +1,4 @@
-import type { AiChat, AiChatSummary, AiMessage } from "shared/domain/ai/chat.js";
+import type { AiChat, AiChatStatus, AiChatSummary, AiMessage } from "shared/domain/ai/chat.js";
 import { restingState } from "shared/domain/ai/chatUpdates.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import type { AgentChatDB, AgentMessageDB } from "./types.js";
@@ -11,11 +11,29 @@ export function messageContent({ id: _id, role: _role, ...content }: AiMessage):
 export const chatToSummary = (row: AgentChatDB): AiChatSummary =>
   ({ id: row.id, title: row.title, providerId: row.provider, updatedAt: row.updated_at.toISOString() });
 
+/** What `details` holds. */
+export interface ChatDetails {
+  model?: AiChat["model"];
+  usage?: AiChat["usage"];
+  choice?: AiChat["choice"];
+  /** The last answer failed. */
+  failed?: boolean;
+}
+
+export const readDetails = (row: AgentChatDB): ChatDetails => readJsonObjectColumn(row.details) as ChatDetails;
+
+export const chatDetails = ({ model, usage, choice, state }: AiChat): string =>
+  JSON.stringify({ model, usage, choice, failed: state === "failed" } satisfies ChatDetails);
+
+/** Of a chat that is not in memory: nobody works on it. */
+export const rowToStatus = (row: AgentChatDB): AiChatStatus =>
+  ({ id: row.id, title: row.title, providerId: row.provider, state: readDetails(row).failed ? "failed" : "idle" });
+
 // Only `messageContent` writes these columns, so what is read back has the shape it had.
 export const messageFromRow = (row: AgentMessageDB): AiMessage =>
   ({ ...readJsonObjectColumn(row.content), id: row.id, role: row.role }) as AiMessage;
 
 export function chatFromRows(row: AgentChatDB, messages: AiMessage[]): AiChat {
-  const { model = null, usage = null } = readJsonObjectColumn(row.details) as Partial<Pick<AiChat, "model" | "usage">>;
-  return { ...chatToSummary(row), state: restingState(messages), messages, approvals: [], model, usage };
+  const { model = null, usage = null, choice = null } = readDetails(row);
+  return { ...chatToSummary(row), state: restingState(messages), messages, approvals: [], model, choice, usage };
 }

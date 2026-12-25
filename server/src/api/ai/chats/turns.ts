@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { AiAnswer, AiChatUpdate, AiMessage, AiUserMessage } from "shared/domain/ai/chat.js";
+import type { AiAnswer, AiChatUpdate, AiMessage, AiPicture, AiUserMessage } from "shared/domain/ai/chat.js";
 import { runningAnswer } from "shared/domain/ai/chatUpdates.js";
 import { resolveAiEnabled } from "shared/domain/users/preferences.js";
 import { getArea, type AiArea } from "src/ai/areas/areas.js";
 import { closeRuntimes, describeFailure, getProvider, getRuntime } from "src/ai/providers.js";
 import { AgentError, type AgentRuntime, type AgentSession, type AgentTurnEnd, type AgentUpdate } from "src/ai/runtime/agentRuntime.js";
-import { ConflictError, HttpError } from "src/api/HttpErrors.js";
+import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import userModel from "src/api/users/userModel.js";
 import { corePool, isDuplicateEntryError, withTransaction } from "src/db.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { readChanges } from "../changes/changeStore.js";
 import type { ChangeWatch } from "../changes/changeTracker.js";
+import { applyChoice } from "../catalog/choiceService.js";
+import pictureModel from "../pictures/pictureModel.js";
+import { loadPictures, namePictures, refusesPictures } from "../pictures/pictureService.js";
+import { settled } from "../catalog/catalogStore.js";
 import aiLockModel from "../lock/aiLockModel.js";
 import aiChatModel from "./aiChatModel.js";
-import { messageContent } from "./aiChatTransformer.js";
+import { chatDetails, messageContent } from "./aiChatTransformer.js";
 import { buildHandoff } from "./handoff.js";
 import { applyToChat, findTurns, type LiveChat, type Turn } from "./liveChats.js";
 
@@ -48,32 +52,44 @@ function createTurn(promptId: string, sessionToken: string, unlockedUntil: Date)
  * Takes a prompt and starts its answer, which goes on without the caller. Resolves once both are stored.
  * The same prompt again changes nothing; another one during an answer is a 409.
  */
-export async function startTurn(live: LiveChat, message: AiUserMessage, sessionToken: string): Promise<void> {
+export async function startTurn(live: LiveChat, sent: AiUserMessage, sessionToken: string, pictureIds: readonly string[] = []): Promise<void> {
+  const isKnown = live.turn?.promptId === sent.id || live.chat.messages.some(({ id }) => id === sent.id);
+  let message = sent;
+  if (pictureIds.length > 0 && !isKnown) {
+    const { providerId } = live.chat;
+    const problem = await refusesPictures(providerId, getProvider(providerId).name);
+    if (problem) throw new ValidationError(problem);
+    message = { ...sent, pictures: await namePictures(live.chat.id, pictureIds) };
+  }
   const unlock = await aiLockModel.findUnlock(corePool, sessionToken);
   // From here to the claim nothing waits: of two prompts only one gets through.
   if (live.turn?.promptId === message.id) return live.turn.accepted;
   if (live.chat.messages.some(({ id }) => id === message.id)) return;
   if (live.turn) throw new ConflictError("An answer is under way. Wait for it, or stop it first.");
   if (!unlock || isShuttingDown) throw new HttpError(403, "The AI was locked meanwhile");
+  if (live.isDeleted) throw new NotFoundError("Chat not found");
   const area = getArea(live.area);
-  const context = message.activeNote ? [area.describeNote(message.activeNote)] : [];
+  const context = area.describeContext(message.activeNote, message.pinned ?? []);
   const release = area.hold();
   const turn = createTurn(message.id, sessionToken, unlock.unlocked_until);
   live.turn = turn;
 
   const position = live.lastPosition;
   const now = new Date();
-  const title = live.chat.title ?? titleFrom(message.text);
+  const title = live.chat.title ?? (titleFrom(message.text) || "Picture");
   const answer: AiAnswer = { id: turn.answerId, role: "answer", parts: [], state: "running" };
   turn.accepted = withTransaction(corePool, async db => {
-    await aiChatModel.setTitle(db, live.chat.id, title, now);
+    await aiChatModel.touchChat(db, live.chat.id, title, now);
     // One place is left free in front of the prompt, for a switch mark.
     await aiChatModel.insertMessage(db, live.chat.id, { position: position + 2, id: message.id, role: "user", content: messageContent(message) });
     await aiChatModel.insertMessage(db, live.chat.id, { position: position + 3, id: answer.id, role: "answer", content: messageContent(answer) });
+    if (message.pictures) await pictureModel.markSent(db, live.chat.id, message.pictures.map(({ id }) => id));
   }).then(() => {
     live.lastPosition = position + 3;
-    applyToChat(live, { type: "prompt", message, answerId: turn.answerId, title, at: now.toISOString() });
-    turn.done = runTurn(live, turn, area, [message.text, ...context], position + 1, release);
+    // Named while this was stored: that name stays.
+    applyToChat(live, { type: "prompt", message, answerId: turn.answerId, title: live.chat.title ?? title, at: now.toISOString() });
+    const sentAlong = { texts: [message.text, ...context].filter(Boolean), pictures: message.pictures ?? [] };
+    turn.done = runTurn(live, turn, area, sentAlong, position + 1, release);
   }, (error: unknown) => {
     live.turn = null;
     release();
@@ -113,13 +129,19 @@ const ENDS: Record<AgentTurnEnd, Omit<End, "type">> = {
   declined: { outcome: "done", notice: { tone: "info", title: "The agent declined", message: "It did not want to answer this. Try to say it another way." } },
 };
 
-async function runTurn(live: LiveChat, turn: Turn, area: AiArea, texts: string[], markPosition: number, release: () => void): Promise<void> {
+/** What the agent is given for a message. */
+interface Asked {
+  texts: string[];
+  pictures: readonly AiPicture[];
+}
+
+async function runTurn(live: LiveChat, turn: Turn, area: AiArea, asked: Asked, markPosition: number, release: () => void): Promise<void> {
   const { providerId } = live.chat;
   const answers = storeAnswer(live, turn);
   const watch = area.watchChanges(turn.answerId);
   let end: Omit<End, "type">;
   try {
-    end = await ask(live, turn, area, watch, texts, markPosition);
+    end = await ask(live, turn, area, watch, asked, markPosition);
   } catch (error) {
     // Only the kind is logged. The rest can quote what was asked or found, and is told in the chat.
     if (error instanceof AgentError) console.error(`AI turn failed (${providerId}): ${error.failure}`);
@@ -165,7 +187,7 @@ async function tellChanges(live: LiveChat, turn: Turn, watch: ChangeWatch, isLas
   if (ended) await aiChatModel.setMessageContent(corePool, ended.id, messageContent(ended)).catch(logStoreError);
 }
 
-async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch, texts: string[], markPosition: number): Promise<Omit<End, "type">> {
+async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch, { texts, pictures }: Asked, markPosition: number): Promise<Omit<End, "type">> {
   // The lock can have ended while the prompt was stored, before this turn could be found.
   if (!await aiLockModel.findUnlock(corePool, turn.sessionToken)) turn.stop();
   if (turn.isStopped) return ENDS.stopped;
@@ -188,13 +210,29 @@ async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch,
     await aiChatModel.insertMessage(corePool, live.chat.id, { position: markPosition, id: mark.id, role: "switch", content: messageContent(mark) });
     applyToChat(live, { type: "switch", mark });
   }
-  if (session.model) applyToChat(live, { type: "model", model: session.model });
+  // Before every prompt: a resumed or a new session has the agent's own.
+  const applied = await Promise.race([applyChoice(runtime, session.id, live.chat.choice, () => turn.isStopped), turn.stopped]);
+  if (!applied || turn.isStopped) return ENDS.stopped;
+  if (!isDeepStrictEqual(applied.choice, live.chat.choice)) applyToChat(live, { type: "choice", choice: applied.choice });
+  const model = applied.model ?? session.model ?? runtime.settings(session.id)?.info;
+  if (model) applyToChat(live, { type: "model", model });
   applyToChat(live, { type: "working" });
   if (turn.isStopped) return ENDS.stopped;
 
+  // A session opened just now has said whether its agent takes them.
+  if (pictures.length > 0) {
+    await settled(live.chat.providerId);
+    const problem = await refusesPictures(live.chat.providerId, getProvider(live.chat.providerId).name);
+    if (problem) throw new HttpError(400, problem);
+  }
+  const bytes = await loadPictures(live.chat.id, pictures);
+  if (turn.isStopped) return ENDS.stopped;
   void turn.stopped.then(() => { runtime.cancel(session.id); });
   let isKnown = live.sessionId === session.id;
-  const result = await runtime.prompt(session.id, handoff ? [handoff, ...texts] : texts, (update: AgentUpdate) => {
+  // An agent runs a command only at the very start, so what goes along with one comes after it.
+  const [text = ""] = texts;
+  const prompt = !handoff ? texts : text.startsWith("/") ? [...texts, handoff] : [handoff, ...texts];
+  const result = await runtime.prompt(session.id, prompt, (update: AgentUpdate) => {
     // From the first sign on the session has this conversation. One that failed before, as when nobody is signed in, is not gone back to.
     if (!isKnown) {
       isKnown = true;
@@ -206,9 +244,16 @@ async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch,
     // Later updates of a call leave out what the first one said.
     const part = runningAnswer(live.chat.messages)?.parts.find(candidate => candidate.type === "tool" && candidate.call.id === update.call.id);
     if (part?.type === "tool") watch.heard(part.call);
-  });
+  }, bytes);
   if (result === "stopped") turn.quiet = runtime.whenQuiet(session.id);
-  return ENDS[result];
+  if (applied.refused.length === 0 || ENDS[result].notice) return ENDS[result];
+  return {
+    ...ENDS[result],
+    notice: {
+      tone: "info", title: "Not set as chosen",
+      message: `The agent did not take ${applied.refused.join(", ")}. It answered with ${model?.name ?? "its own choice"}.`,
+    },
+  };
 }
 
 const logStoreError = (error: unknown): void => {
@@ -236,10 +281,10 @@ function storeAnswer(live: LiveChat, turn: Turn): { finish: () => Promise<void> 
   return {
     finish: async () => {
       clearInterval(timer);
-      const { model, usage } = live.chat;
+      const details = chatDetails(live.chat);
       await writing;
       await write();
-      await aiChatModel.setDetails(corePool, live.chat.id, JSON.stringify({ model, usage })).catch(logStoreError);
+      await aiChatModel.setDetails(corePool, live.chat.id, details).catch(logStoreError);
     },
   };
 }

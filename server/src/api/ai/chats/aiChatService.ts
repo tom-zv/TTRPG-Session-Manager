@@ -1,32 +1,121 @@
 import { randomUUID } from "node:crypto";
-import type { AiAreaId, AiChatSnapshot, AiChatSummary, AiUserMessage } from "shared/domain/ai/chat.js";
-import { defaultProvider, getRuntime } from "src/ai/providers.js";
-import { ConflictError } from "src/api/HttpErrors.js";
+import type { AiProvidersDTO } from "shared/DTO/ai/chats.js";
+import type { AiAreaId, AiChatSnapshot, AiChatStatus, AiChatSummary, AiModelChoice, AiModelRef, AiUserMessage } from "shared/domain/ai/chat.js";
+import { getArea } from "src/ai/areas/areas.js";
+import { defaultProvider, describeFailure, describeProviders, getRuntime, isProviderId } from "src/ai/providers.js";
+import { ConflictError, HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { corePool } from "src/db.js";
+import { readCatalog, settled } from "../catalog/catalogStore.js";
+import { removeOldPictures } from "../pictures/pictureService.js";
+import { readFavorites, readLastChoice, writeFavorites, writeLastChoice } from "../catalog/choiceService.js";
 import type { AiCaller } from "../lock/aiLockService.js";
 import aiChatModel from "./aiChatModel.js";
-import { chatToSummary } from "./aiChatTransformer.js";
-import { applyToChat, getLiveChat, takeSnapshot, type LiveChat } from "./liveChats.js";
+import { chatDetails, chatToSummary, rowToStatus } from "./aiChatTransformer.js";
+import { applyToChat, findLiveStatus, forgetDeleted, getLiveChat, publishStatus, takeSnapshot, type LiveChat } from "./liveChats.js";
 import { startTurn } from "./turns.js";
 
-const EMPTY_CHAT_LIFE_MS = 24 * 60 * 60_000;
+/** One whose first message failed can still be open in a tab, with its words. */
+const EMPTY_CHAT_LIFE_MS = 30 * 24 * 60 * 60_000;
 
 async function listChats(userId: number, area: AiAreaId): Promise<AiChatSummary[]> {
   return (await aiChatModel.listChats(corePool, userId, area)).map(chatToSummary);
 }
 
+async function removeEmptyChats(userId: number, before: Date): Promise<void> {
+  for (const id of await aiChatModel.listEmptyChats(corePool, userId, before)) {
+    const live = await getLiveChat(id, userId).catch((error: unknown) => {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    });
+    if (live && !live.turn && live.chat.title === null) await removeChat(live);
+  }
+}
+
 async function createChat(userId: number, area: AiAreaId): Promise<AiChatSnapshot> {
   const now = new Date();
   const id = randomUUID();
-  await aiChatModel.deleteEmptyChats(corePool, userId, new Date(now.getTime() - EMPTY_CHAT_LIFE_MS));
-  await aiChatModel.insertChat(corePool, { id, user_id: userId, area, provider: defaultProvider().id, created_at: now });
-  return takeSnapshot(await getLiveChat(id, userId));
+  await removeEmptyChats(userId, new Date(now.getTime() - EMPTY_CHAT_LIFE_MS));
+  await removeOldPictures(now);
+  const providerId = defaultProvider().id;
+  await aiChatModel.insertChat(corePool, { id, user_id: userId, area, provider: providerId, created_at: now });
+  const choice = await readLastChoice(userId, providerId);
+  if (choice) await aiChatModel.setDetails(corePool, id, JSON.stringify({ choice }));
+  const live = await getLiveChat(id, userId);
+  publishStatus(live);
+  return takeSnapshot(live);
+}
+
+async function listStatuses(userId: number, area: AiAreaId): Promise<AiChatStatus[]> {
+  const rows = await aiChatModel.listAllChats(corePool, userId, area);
+  return rows.map(row => findLiveStatus(row.id) ?? rowToStatus(row));
+}
+
+async function renameChat(userId: number, chatId: string, title: string): Promise<void> {
+  const live = await getLiveChat(chatId, userId);
+  await aiChatModel.renameChat(corePool, chatId, title);
+  applyToChat(live, { type: "title", title });
+}
+
+/** Refused while it answers. A word of the agent that comes later finds no chat. */
+async function deleteChat(userId: number, chatId: string): Promise<void> {
+  const live = await getLiveChat(chatId, userId);
+  if (live.turn) throw new ConflictError("Stop the answer first");
+  await removeChat(live);
+}
+
+async function removeChat(live: LiveChat): Promise<void> {
+  live.isDeleted = true;
+  try {
+    await aiChatModel.deleteChat(corePool, live.chat.id);
+  } catch (error) {
+    live.isDeleted = false;
+    throw error;
+  }
+  forgetDeleted(live);
 }
 
 const readChat = async (userId: number, chatId: string): Promise<AiChatSnapshot> => takeSnapshot(await getLiveChat(chatId, userId));
 
-async function sendPrompt(caller: AiCaller, chatId: string, message: AiUserMessage): Promise<void> {
-  await startTurn(await getLiveChat(chatId, caller.user.id), message, caller.sessionToken);
+async function getProviders(userId: number): Promise<AiProvidersDTO> {
+  const providers = await Promise.all(describeProviders().map(async state => {
+    const { models, commands, takesPictures } = await readCatalog(state.id);
+    return { ...state, models, commands, takesPictures, choice: await readLastChoice(userId, state.id) };
+  }));
+  return { providers, favorites: await readFavorites(userId) };
+}
+
+/** Asks the program what it offers now. It starts for this. */
+async function refreshProvider(userId: number, providerId: string, area: AiAreaId): Promise<AiProvidersDTO> {
+  if (!isProviderId(providerId)) throw new NotFoundError("Unknown agent");
+  try {
+    await getRuntime(providerId).discover({ folder: await getArea(area).folder(), instructions: [] });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    const { title, message } = describeFailure(providerId, error);
+    throw new HttpError(502, `${title}. ${message}`);
+  }
+  await settled(providerId);
+  return getProviders(userId);
+}
+
+/** What this chat answers with from the next message on. It is also what a new chat starts with. */
+async function chooseModel(userId: number, chatId: string, choice: AiModelChoice): Promise<void> {
+  const live = await getLiveChat(chatId, userId);
+  if (live.turn) throw new ConflictError("The model can be changed when the answer is over");
+  applyToChat(live, { type: "choice", choice });
+  await aiChatModel.setDetails(corePool, chatId, chatDetails(live.chat));
+  await writeLastChoice(userId, live.chat.providerId, choice);
+}
+
+async function chooseForNewChats(userId: number, providerId: string, choice: AiModelChoice): Promise<void> {
+  if (!isProviderId(providerId)) throw new NotFoundError("Unknown agent");
+  await writeLastChoice(userId, providerId, choice);
+}
+
+const setFavorites = (userId: number, favorites: AiModelRef[]): Promise<void> => writeFavorites(userId, favorites);
+
+async function sendPrompt(caller: AiCaller, chatId: string, message: AiUserMessage, pictureIds: readonly string[]): Promise<void> {
+  await startTurn(await getLiveChat(chatId, caller.user.id), message, caller.sessionToken, pictureIds);
 }
 
 /** Stops this answer. One that has ended by itself meanwhile is as good as stopped. */
@@ -54,4 +143,4 @@ async function watchChat(userId: number, chatId: string): Promise<(join: () => v
   };
 }
 
-export default { listChats, createChat, readChat, sendPrompt, stopAnswer, answerApproval, watchChat };
+export default { getProviders, refreshProvider, chooseModel, chooseForNewChats, setFavorites, listChats, listStatuses, renameChat, deleteChat, createChat, readChat, sendPrompt, stopAnswer, answerApproval, watchChat };

@@ -70,6 +70,7 @@ import {
   type SurfaceSettings,
 } from "../../services/noteSurface.js";
 import { useSourceMode } from "../../services/sourceMode.js";
+import { clearMarkedLines, markSelection } from "../../services/markedLines.js";
 import { actionTrigger } from "./actionTrigger.js";
 import { linkKindIn, useEditorLinks } from "./EditorLinks.js";
 import { InsertMenu } from "./InsertMenu.js";
@@ -1400,6 +1401,7 @@ export function NoteEditor({
     // No list or picker opens while text is composed.
     edited: edit => {
       editorLinks.interrupt();
+      clearMarkedLines(session.path);
       if (edit.composing) keepEdit(edit.source);
       else takeEdit(edit);
       syncTableState();
@@ -1410,6 +1412,7 @@ export function NoteEditor({
       const previous = lastSelectionRef.current;
       if (previous && (previous[0] !== selection.start || previous[1] !== selection.end)) selectionRevisionRef.current += 1;
       lastSelectionRef.current = [selection.start, selection.end];
+      markSelection(session.path, place.surface!.source(), selection.start, selection.end);
       setHasSelection(selection.start !== selection.end);
       followCaret(selection);
       editorLinks.selected(selection);

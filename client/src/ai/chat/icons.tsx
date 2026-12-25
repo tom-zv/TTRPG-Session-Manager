@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import {
   LuBookOpen, LuFolderOpen, LuGlobe, LuHammer, LuMessageCircleMore, LuPencil, LuSearch, LuSquareTerminal, LuTrash,
 } from "react-icons/lu";
-import type { AiToolKind } from "shared/domain/ai/chat.js";
+import type { AiModelOption, AiToolKind } from "shared/domain/ai/chat.js";
 
 const KIND_ICONS: Record<AiToolKind, ReactNode> = {
   read: <LuBookOpen aria-hidden="true" />,
@@ -36,3 +36,26 @@ export const ProviderIcon = ({ providerId, size = 14 }: { providerId: string; si
     {PROVIDER_MARKS[providerId] ?? OTHER_MARK}
   </svg>
 );
+
+/** The efforts that are a name and no strength. */
+const NAMED = new Set(["default", "auto", "max"]);
+const BARS_HEIGHT = 10;
+
+/** Signal bars for an effort, or its name where it stands outside the scale. */
+export const EffortGlyph = ({ option, value }: { option: AiModelOption; value: string }) => {
+  if (option.kind === "switch") return null;
+  const levels = option.choices.filter(choice => !NAMED.has(choice.id));
+  if (levels.length < 2) return null;
+  if (NAMED.has(value)) return <span>{option.choices.find(choice => choice.id === value)?.label}</span>;
+  const filled = levels.findIndex(choice => choice.id === value);
+  const step = Math.max(1, Math.round(BARS_HEIGHT / 2 / (levels.length - 1)));
+  const width = 4 * levels.length - 2;
+  return (
+    <svg aria-hidden="true" width={width} height={BARS_HEIGHT} viewBox={`0 0 ${width} ${BARS_HEIGHT}`} fill="currentColor">
+      {levels.map((choice, index) => {
+        const height = BARS_HEIGHT - (levels.length - 1 - index) * step;
+        return <rect key={choice.id} x={index * 4} y={BARS_HEIGHT - height} width="2" height={height} rx="0.5" opacity={index <= filled ? 1 : 0.3} />;
+      })}
+    </svg>
+  );
+};

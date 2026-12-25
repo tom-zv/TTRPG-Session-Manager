@@ -4,11 +4,15 @@ import type { AiAreaId, AiNoteContext } from "shared/domain/ai/chat.js";
 /** What the page around the chat gives it. The chat itself knows no page. */
 export interface AiChatArea {
   id: AiAreaId;
-  /** The note being read, or null. */
+  /** The note being read, with the lines marked in it, or null. */
   activeNote: AiNoteContext | null;
   notePaths: string[];
   assetPaths: string[];
   openNote: (path: string) => void;
+  /** Whether what is dragged is a note of the page. */
+  isNoteDrag?: (data: DataTransfer) => boolean;
+  /** The path of the dropped note, or null. */
+  readDroppedNote?: (data: DataTransfer) => string | null;
   /** Brings the files up to date before an agent reads them. Answers why it could not, and then nothing is sent. */
   settle: () => Promise<string | null>;
   /** An agent may have changed files just now. */

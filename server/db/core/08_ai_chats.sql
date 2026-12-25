@@ -56,3 +56,28 @@ CREATE TABLE
     KEY idx_agent_changes_answer (answer_id),
     CONSTRAINT fk_agent_changes_answer FOREIGN KEY (answer_id) REFERENCES core.agent_messages (id) ON DELETE CASCADE
   );
+
+-- What each agent's program told last of its models, options and commands, so that a chat without a session can show them.
+CREATE TABLE
+  IF NOT EXISTS core.agent_catalogs (
+    provider VARCHAR(20) PRIMARY KEY,
+    -- ai/catalog/catalogStore.ts
+    content JSON NOT NULL,
+    updated_at TIMESTAMP(3) NOT NULL
+  );
+
+-- Pictures of the messages of a chat. They are read only through the AI's own route.
+CREATE TABLE
+  IF NOT EXISTS core.agent_images (
+    id CHAR(36) PRIMARY KEY,
+    chat_id CHAR(36) NOT NULL,
+    -- What the first bytes say it is.
+    mime VARCHAR(20) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    data MEDIUMBLOB NOT NULL,
+    -- Part of a message. One that no message took within a day is removed.
+    is_sent BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP(3) NOT NULL,
+    KEY idx_agent_images_unsent (is_sent, created_at),
+    CONSTRAINT fk_agent_images_chat FOREIGN KEY (chat_id) REFERENCES core.agent_chats (id) ON DELETE CASCADE
+  );

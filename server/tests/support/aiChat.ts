@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { io, type Socket } from "socket.io-client";
 import { vi } from "vitest";
-import type { AiAnswer, AiChat, AiChatSnapshot, AiNumberedUpdate } from "shared/domain/ai/chat.js";
+import type { AiAnswer, AiChat, AiChatSnapshot, AiChatStatus, AiNumberedUpdate } from "shared/domain/ai/chat.js";
 import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
-import { AiSocketEvents, type AiWatchAck } from "shared/sockets/ai/types.js";
+import { AiSocketEvents, type AiChatGone, type AiWatchAck, type AiWatchChatsAck } from "shared/sockets/ai/types.js";
 import { closeRuntimes } from "../../src/ai/providers.js";
 import { findTurns } from "../../src/api/ai/chats/liveChats.js";
 import { corePool } from "../../src/db.js";
@@ -140,4 +140,31 @@ export async function watch(url: string, browser: AiBrowser, chatId: string): Pr
     },
   };
   return watcher;
+}
+
+/** What a browser hears of all chats of the Notes area: all of them, then each change. */
+export interface AiFeedWatcher {
+  socket: Socket;
+  /** As the browser would show them. */
+  chats: Map<string, AiChatStatus>;
+  /** Everything that arrived. */
+  heard: AiChatStatus[];
+  gone: string[];
+}
+
+export async function watchChats(url: string, browser: AiBrowser): Promise<AiFeedWatcher> {
+  const socket = await connectAi(url, browser.gm.token, browser.headers);
+  const feed: AiFeedWatcher = { socket, chats: new Map(), heard: [], gone: [] };
+  socket.on(AiSocketEvents.CHAT_STATE, (status: AiChatStatus) => {
+    feed.heard.push(status);
+    feed.chats.set(status.id, status);
+  });
+  socket.on(AiSocketEvents.CHAT_GONE, ({ chatId }: AiChatGone) => {
+    feed.gone.push(chatId);
+    feed.chats.delete(chatId);
+  });
+  const answer = await emitWithAck(socket, AiSocketEvents.WATCH_CHATS, { area: "notes" }) as AiWatchChatsAck;
+  if (!answer.success) throw new Error(answer.error);
+  for (const status of answer.chats) if (!feed.chats.has(status.id)) feed.chats.set(status.id, status);
+  return feed;
 }

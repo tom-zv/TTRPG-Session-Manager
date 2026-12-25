@@ -1,7 +1,7 @@
 import type { AiNotice } from "shared/domain/ai/chat.js";
 import type { AiProviderDTO } from "shared/DTO/ai/chats.js";
 import { createAcpRuntime } from "./runtime/acp/acpRuntime.js";
-import { AgentError, type AgentRuntime } from "./runtime/agentRuntime.js";
+import { AgentError, type AgentLearned, type AgentRuntime } from "./runtime/agentRuntime.js";
 import { agentEnvironment, findProgram } from "./runtime/programs.js";
 
 /** How long things may take. Tests shorten them. */
@@ -36,6 +36,10 @@ const PROVIDERS: readonly Provider[] = [{
 
 const runtimes = new Map<string, AgentRuntime>();
 
+let learner: (providerId: string, learned: AgentLearned) => void = () => {};
+/** Who keeps what a program tells of itself. */
+export const setLearner = (next: typeof learner): void => { learner = next; };
+
 export function getProvider(id: string): Provider {
   const provider = PROVIDERS.find(candidate => candidate.id === id);
   if (!provider) throw new Error(`Unknown AI provider ${id}`);
@@ -55,7 +59,7 @@ export function getRuntime(id: string): AgentRuntime {
     const path = command && findProgram(command);
     if (!path) throw new AgentError("missing", `${provider.name} is not set up`);
     return { path, args: [], env: agentEnvironment(provider.env()), mode: provider.mode };
-  }, agentTimings);
+  }, agentTimings, learned => learner(id, learned));
   runtimes.set(id, runtime);
   return runtime;
 }
@@ -68,10 +72,14 @@ function findProblem({ name, command, installCommand }: Provider): AiNotice | nu
   return { tone: "error", title: `${name} was not found`, message: `The server cannot find ${wanted}. Install it on the PC, then send your message again.`, command: installCommand };
 }
 
+export type ProviderState = Pick<AiProviderDTO, "id" | "name" | "isRunning" | "problem">;
+
 /** What is known without starting anything. */
-export const describeProviders = (): AiProviderDTO[] => PROVIDERS.map(provider => ({
+export const describeProviders = (): ProviderState[] => PROVIDERS.map(provider => ({
   id: provider.id, name: provider.name, isRunning: runtimes.get(provider.id)?.isRunning() ?? false, problem: findProblem(provider),
 }));
+
+export const isProviderId = (id: string): boolean => PROVIDERS.some(provider => provider.id === id);
 
 /** What to tell about a turn that failed, and what to do about it. */
 export function describeFailure(providerId: string, error: unknown): AiNotice {

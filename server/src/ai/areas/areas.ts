@@ -14,8 +14,8 @@ export interface AiArea {
   beforeTurn: () => void;
   /** Follows what the agent of this answer changes, from its `ready` on. */
   watchChanges: (answerId: string) => ChangeWatch;
-  /** The note sent along with a prompt, checked, as a text for the agent. */
-  describeNote: (note: AiNoteContext) => string;
+  /** The notes sent along with a prompt, their paths checked, as texts for the agent. */
+  describeContext: (activeNote: AiNoteContext | undefined, pinned: readonly string[]) => string[];
 }
 
 const AREAS: Record<AiAreaId, AiArea> = { notes: notesArea };

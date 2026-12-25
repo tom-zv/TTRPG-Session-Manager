@@ -88,15 +88,18 @@
   text-align: start;
 }
 
-.recentChat:hover {
+.recentChat:hover,
+.historyChat:hover {
   background: var(--bg-hover);
 }
 
-.recentChat:focus-visible {
+.recentChat:focus-visible,
+.historyChat:focus-visible {
   outline-offset: -2px;
 }
 
-.recentChat svg {
+.recentChat svg,
+.historyChat svg {
   flex-shrink: 0;
 }
 
@@ -113,4 +116,56 @@
   flex-shrink: 0;
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
+}
+
+/* ===== All chats ===== */
+.dialog {
+  width: min(40rem, calc(100vw - 2rem));
+}
+
+.history {
+  margin: var(--spacing-md) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.historyChat {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.4375rem 0.625rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-align: start;
+}
+
+.historyText {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.historyTitle {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.none {
+  margin: var(--spacing-md) 0 0;
+  color: var(--text-secondary);
+}
+
+.rename {
+  width: 24rem;
+  max-width: 100%;
 }

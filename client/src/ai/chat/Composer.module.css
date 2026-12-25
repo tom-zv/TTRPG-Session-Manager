@@ -24,6 +24,11 @@
   box-shadow: 0 0 0 1px var(--focus-ring);
 }
 
+.box[data-dropping] {
+  border-color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary));
+}
+
 /* ===== Notes sent along ===== */
 .context {
   display: flex;
@@ -46,6 +51,18 @@
   font-size: var(--fs-xs);
 }
 
+.chip > svg {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  margin-right: var(--spacing-xs);
+}
+
+.chip[data-pinned] {
+  border-color: var(--border-color);
+  background: var(--bg-tertiary);
+}
+
 .chip[data-off] {
   border-color: var(--border-color-dark);
   background: none;
@@ -54,6 +71,17 @@
 
 .chip[data-off] .chipName {
   text-decoration: line-through;
+}
+
+/* A pinned note that is not there any more: it is shown and not sent. */
+.chip[data-missing] {
+  border-style: dashed;
+  color: var(--text-tertiary);
+}
+
+.chipName:disabled {
+  cursor: default;
+  text-decoration: none;
 }
 
 .chipName {
@@ -65,6 +93,10 @@
   font-weight: var(--fw-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chipName:hover {
+  text-decoration: underline;
 }
 
 .chipButton {
@@ -90,7 +122,8 @@
   position: relative;
 }
 
-.field textarea {
+.field textarea,
+.hint {
   display: block;
   width: 100%;
   min-height: 3.375rem;
@@ -115,6 +148,49 @@
   field-sizing: content;
 }
 
+.hint {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--text-placeholder);
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
+.hint > span {
+  visibility: hidden;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3125rem;
+  padding: 0 0.625rem var(--spacing-xs);
+}
+
+.links:empty {
+  display: none;
+}
+
+.link {
+  max-width: 100%;
+  padding: 0 0.4375rem;
+  border: 1px solid rgba(var(--accent-primary-rgb), 0.3);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.link:hover {
+  background: rgba(var(--accent-primary-rgb), 0.16);
+}
+
+.pictures {
+  padding: var(--spacing-sm) 0.75rem var(--spacing-xs);
+}
+
 /* ===== Toolbar ===== */
 .toolbar {
   display: flex;
@@ -126,15 +202,6 @@
 
 .space {
   flex: 1;
-}
-
-.model {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .usage {
@@ -200,4 +267,54 @@
   width: 12px;
   height: 12px;
   fill: currentColor;
+}
+
+/* ===== Suggestions ===== */
+.suggestions {
+  position: absolute;
+  right: 0.625rem;
+  bottom: 100%;
+  left: 0.625rem;
+  z-index: 3;
+  max-height: min(16.25rem, calc(100cqh - 12rem));
+  margin: 0 0 var(--spacing-xs);
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  list-style: none;
+}
+
+.suggestions li {
+  display: grid;
+  padding: 0.3125rem 0.625rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.suggestions li:hover {
+  background: var(--bg-hover);
+}
+
+.suggestions li[aria-selected="true"] {
+  background: var(--selected-bg);
+}
+
+.suggestionName {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestionDetail {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -51,5 +51,9 @@ export async function withReadSnapshot<T>(pool: Pool, task: (connection: PoolCon
   }
 }
 
+/** The row that a new one belongs to is gone. */
+export const isMissingParentError = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "ER_NO_REFERENCED_ROW_2";
+
 export const isDuplicateEntryError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";

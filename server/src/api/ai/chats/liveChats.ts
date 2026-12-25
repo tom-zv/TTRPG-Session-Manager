@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AiAreaId, AiChat, AiChatSnapshot, AiChatUpdate, AiMessage, AiNumberedUpdate } from "shared/domain/ai/chat.js";
+import type { AiAreaId, AiChat, AiChatSnapshot, AiChatStatus, AiChatUpdate, AiMessage, AiNumberedUpdate } from "shared/domain/ai/chat.js";
 import { applyAiUpdate, endAnswer, restingState, runningAnswer } from "shared/domain/ai/chatUpdates.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { corePool } from "src/db.js";
@@ -40,15 +40,30 @@ export interface LiveChat {
   turn: Turn | null;
   /** How many ended answers are still being stored. Until then the database is behind. */
   storing: number;
+  /** It is being deleted: nothing more is told of it. */
+  isDeleted: boolean;
 }
 
 const MAX_RESTING = 20;
 const chats = new Map<string, Promise<LiveChat>>();
 const loaded = new Map<string, LiveChat>();
 
-let publish: (update: AiNumberedUpdate) => void = () => {};
-/** Who tells the browsers that watch. */
-export const setChatPublisher = (publisher: typeof publish): void => { publish = publisher; };
+/** Who tells the browsers: of the shown chat every update, of every chat its state and name. */
+export interface ChatPublisher {
+  update: (update: AiNumberedUpdate) => void;
+  status: (userId: number, area: AiAreaId, status: AiChatStatus) => void;
+  gone: (userId: number, area: AiAreaId, chatId: string) => void;
+}
+let publisher: ChatPublisher = { update: () => {}, status: () => {}, gone: () => {} };
+export const setChatPublisher = (next: ChatPublisher): void => { publisher = next; };
+
+export const liveStatus = ({ chat: { id, title, providerId, state } }: LiveChat): AiChatStatus => ({ id, title, providerId, state });
+export const publishStatus = (live: LiveChat): void => publisher.status(live.userId, live.area, liveStatus(live));
+/** The state of a chat that is in memory, or undefined. */
+export const findLiveStatus = (chatId: string): AiChatStatus | undefined => {
+  const live = loaded.get(chatId);
+  return live && liveStatus(live);
+};
 
 async function load(id: string): Promise<LiveChat> {
   const row = await aiChatModel.findChat(corePool, id);
@@ -69,7 +84,7 @@ async function load(id: string): Promise<LiveChat> {
   chat.messages = chat.messages.map(message => (changes.has(message.id) ? { ...message, changes: changes.get(message.id) } as AiMessage : message));
   return {
     chat, userId: row.user_id, area: row.area as AiAreaId, sessionId: row.provider_session_id,
-    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, storing: 0,
+    run: randomUUID(), number: 0, lastPosition: rows.at(-1)?.position ?? 0, turn: null, storing: 0, isDeleted: false,
   };
 }
 
@@ -92,7 +107,7 @@ export async function getLiveChat(id: string, userId: number): Promise<LiveChat>
     loading.then(live => { loaded.set(id, live); }, () => { chats.delete(id); });
   }
   const live = await loading;
-  if (live.userId !== userId) throw new NotFoundError("Chat not found");
+  if (live.userId !== userId || live.isDeleted) throw new NotFoundError("Chat not found");
   // It was let go while this waited: another copy may exist by now.
   if (chats.get(id) !== loading) return getLiveChat(id, userId);
   loaded.delete(id);
@@ -103,9 +118,19 @@ export async function getLiveChat(id: string, userId: number): Promise<LiveChat>
 
 /** Changes the chat and tells who watches. Both happen before anything else runs, so a snapshot and the updates after it fit. */
 export function applyToChat(live: LiveChat, update: AiChatUpdate): void {
+  if (live.isDeleted) return;
+  const { state, title } = live.chat;
   live.chat = applyAiUpdate(live.chat, update);
   live.number += 1;
-  publish({ chatId: live.chat.id, run: live.run, number: live.number, update });
+  publisher.update({ chatId: live.chat.id, run: live.run, number: live.number, update });
+  if (live.chat.state !== state || live.chat.title !== title) publishStatus(live);
+}
+
+/** Takes a deleted chat out of memory and tells that it is gone. */
+export function forgetDeleted(live: LiveChat): void {
+  loaded.delete(live.chat.id);
+  chats.delete(live.chat.id);
+  publisher.gone(live.userId, live.area, live.chat.id);
 }
 
 export const takeSnapshot = ({ run, number, chat }: LiveChat): AiChatSnapshot => ({ run, number, chat });

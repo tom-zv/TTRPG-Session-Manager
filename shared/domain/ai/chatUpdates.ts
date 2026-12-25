@@ -70,8 +70,12 @@ export function applyAiUpdate(chat: AiChat, update: AiChatUpdate): AiChat {
       const at = Math.max(0, chat.messages.map(({ role }) => role).lastIndexOf("user"));
       return { ...chat, messages: [...chat.messages.slice(0, at), update.mark, ...chat.messages.slice(at)] };
     }
+    case "title":
+      return { ...chat, title: update.title };
     case "model":
       return { ...chat, model: update.model };
+    case "choice":
+      return { ...chat, choice: update.choice };
     case "usage":
       return { ...chat, usage: update.usage };
     case "changes":

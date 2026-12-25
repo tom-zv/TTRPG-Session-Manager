@@ -30,8 +30,9 @@ interface FeedEvents {
  * Follows one chat: a snapshot, then every update by its number. After a gap, a lost connection or a
  * restart of the server it takes a new snapshot, so nothing is missing or there twice.
  */
-export function createChatFeed(socket: Socket, chatId: string | null, events: FeedEvents) {
-  let state: FeedState = { chat: null, isOffline: false };
+export function createChatFeed(socket: Socket, chatId: string | null, events: FeedEvents, known: AiChat | null = null) {
+  // What was read of it before is shown until the snapshot comes.
+  let state: FeedState = { chat: known, isOffline: false };
   let at: { run: string; number: number } | null = null;
   /** What arrived while the snapshot was asked for. */
   let early: AiNumberedUpdate[] | null = null;

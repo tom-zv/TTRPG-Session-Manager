@@ -1,3 +1,4 @@
+import type { AiModelChoice, AiModelRef } from "../ai/chat.js";
 import { isPlainObject, mergeSettings, resolveSettings, validateSettingsPatch, type ResolvedSettings } from "../encounters/settings.js";
 import { ENCOUNTER_SETTINGS, type EncounterSettingsPatch } from "../encounters/dnd5e/settings.js";
 import { mergePlayViews, validatePlayViewsPatch, type PlayViews, type PlayViewsPatch } from "./playViews.js";
@@ -30,14 +31,48 @@ const AI_SETTINGS = {
 /** Off unless switched on. It opens nothing by itself: the AI lock still stands. */
 export const resolveAiEnabled = (preferences?: unknown): boolean => resolveSettings(AI_SETTINGS, preferences).ai.enabled;
 
+const aiPreferences = (preferences: unknown): Record<string, unknown> => {
+  const ai = isPlainObject(preferences) ? preferences.ai : undefined;
+  return isPlainObject(ai) ? ai : {};
+};
+
+const MAX_ID = 200;
+const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_ID;
+
+export const MAX_AI_FAVORITES = 50;
+const MAX_AI_OPTIONS = 20;
+
+/** A choice of model and options as it is stored or sent, or null when it is not one. */
+export function readAiChoice(value: unknown): AiModelChoice | null {
+  if (!isPlainObject(value) || !isId(value.modelId) || !isPlainObject(value.options)) return null;
+  const options = Object.entries(value.options);
+  if (options.length > MAX_AI_OPTIONS || !options.every(([key, chosen]) => isId(key) && (typeof chosen === "boolean" || isId(chosen)))) return null;
+  return { modelId: value.modelId, options: Object.fromEntries(options) as AiModelChoice["options"] };
+}
+
+export function readAiFavorites(value: unknown): AiModelRef[] | null {
+  if (!Array.isArray(value) || value.length > MAX_AI_FAVORITES) return null;
+  const refs = value.map(entry => (isPlainObject(entry) && isId(entry.providerId) && isId(entry.modelId)
+    ? { providerId: entry.providerId, modelId: entry.modelId } : null));
+  return refs.every(ref => ref !== null) ? refs : null;
+}
+
+export const resolveAiFavorites = (preferences?: unknown): AiModelRef[] => readAiFavorites(aiPreferences(preferences).favorites) ?? [];
+
+/** What was chosen last for this provider. */
+export function resolveAiChoice(preferences: unknown, providerId: string): AiModelChoice | null {
+  const choices = aiPreferences(preferences).choices;
+  return isPlainObject(choices) ? readAiChoice(choices[providerId]) : null;
+}
+
 export interface UserPreferences {
   [key: string]: unknown;
   encounterDefaults?: EncounterDefaults;
   feedback?: Partial<CombatFeedback>;
   /** GM accounts only. */
   playViews?: PlayViews;
-  /** GM accounts only. */
-  ai?: { enabled?: boolean };
+  /** GM accounts only. Favourites and the last choice are written by the AI routes, not by a preferences patch. */
+  ai?: { enabled?: boolean; favorites?: AiModelRef[]; choices?: Record<string, AiModelChoice> };
 }
 
 export type UserPreferencesPatch = Pick<UserPreferences, "encounterDefaults" | "feedback" | "ai"> & { playViews?: PlayViewsPatch };

@@ -1,6 +1,8 @@
 import type { Namespace, Socket } from "socket.io";
 import { AI_STEP_MESSAGES } from "shared/domain/ai/lock.js";
-import { AiSocketEvents, type AiLockReadAck, type AiRefusedAck, type AiWatchAck } from "shared/sockets/ai/types.js";
+import { AiSocketEvents, type AiLockReadAck, type AiRefusedAck, type AiWatchAck, type AiWatchChatsAck } from "shared/sockets/ai/types.js";
+import type { AiAreaId } from "shared/domain/ai/chat.js";
+import { isAreaId } from "src/ai/areas/areas.js";
 import aiChatService from "src/api/ai/chats/aiChatService.js";
 import { setChatPublisher } from "src/api/ai/chats/liveChats.js";
 import aiLockService, { type AiCaller } from "src/api/ai/lock/aiLockService.js";
@@ -32,7 +34,10 @@ async function judge(socket: Socket, event: string): Promise<AiLockReadAck | nul
 
 const NO_CHAT: AiWatchAck = { success: false, error: "Chat not found", isGone: true };
 const NOT_WATCHED: AiWatchAck = { success: false, error: "The chat could not be read" };
+const NOT_LISTED: AiWatchChatsAck = { success: false, error: "The chats could not be read" };
+const LOCKED: AiRefusedAck = { success: false, error: AI_STEP_MESSAGES.locked, aiStep: "locked" };
 const chatRoom = (chatId: string): string => `chat:${chatId}`;
+const feedRoom = (userId: number, area: AiAreaId): string => `feed:${userId}:${area}`;
 
 /** How often a socket that hears of a chat is looked at again, beside every change and the end of its unlock. */
 const RECHECK_MS = 60_000;
@@ -79,20 +84,38 @@ async function watch(socket: Socket, chatId: unknown): Promise<AiWatchAck> {
   listening(socket).wanted = chatId;
   const follow = await aiChatService.watchChat(Number(socket.data.user?.id), chatId);
   const until = await readListenUntil(socket);
-  if (!until) return { success: false, error: AI_STEP_MESSAGES.locked, aiStep: "locked" };
+  if (!until) return LOCKED;
   // The browser went on to another chat meanwhile, and its answer may have been quicker.
   if (listening(socket).wanted !== chatId) return NOT_WATCHED;
   const snapshot = follow(() => {
-    stopListening(socket);
+    for (const room of socket.rooms) if (room.startsWith("chat:")) void socket.leave(room);
     void socket.join(chatRoom(chatId));
     recheckBefore(socket, until);
   });
   return { success: true, snapshot };
 }
 
+/** Lets the socket hear the state of every chat of its user in one area. */
+async function watchChats(socket: Socket, area: AiAreaId): Promise<AiWatchChatsAck> {
+  const userId = Number(socket.data.user?.id);
+  const until = await readListenUntil(socket);
+  if (!until) return LOCKED;
+  const room = feedRoom(userId, area);
+  // Joined before the chats are read: a change meanwhile is told, and comes after this answer.
+  void socket.join(room);
+  recheckBefore(socket, until);
+  const chats = await aiChatService.listStatuses(userId, area);
+  // The lock closed while they were read.
+  return socket.rooms.has(room) ? { success: true, chats } : LOCKED;
+}
+
 /** The socket runs after `socketAuth` and `requireGmSocket`. */
 export const initAiNamespace = (namespace: Namespace): void => {
-  setChatPublisher(update => { namespace.to(chatRoom(update.chatId)).emit(AiSocketEvents.UPDATE, update); });
+  setChatPublisher({
+    update: update => { namespace.to(chatRoom(update.chatId)).emit(AiSocketEvents.UPDATE, update); },
+    status: (userId, area, status) => { namespace.to(feedRoom(userId, area)).emit(AiSocketEvents.CHAT_STATE, status); },
+    gone: (userId, area, chatId) => { namespace.to(feedRoom(userId, area)).emit(AiSocketEvents.CHAT_GONE, { chatId }); },
+  });
   namespace.use(async (socket, next) => {
     try {
       const caller = await readCaller(socket);
@@ -130,6 +153,15 @@ export const initAiNamespace = (namespace: Namespace): void => {
         const isGone = error instanceof HttpError && error.statusCode === 404;
         if (!isGone) console.error("An AI chat could not be watched:", error);
         ack(isGone ? NO_CHAT : NOT_WATCHED);
+      });
+    });
+    socket.on(AiSocketEvents.WATCH_CHATS, (request: unknown, ack: unknown) => {
+      if (typeof ack !== "function") return;
+      const area: unknown = typeof request === "object" && request !== null ? Reflect.get(request, "area") : undefined;
+      if (!isAreaId(area)) { ack(NOT_LISTED); return; }
+      watchChats(socket, area).then(answer => { ack(answer); }, (error: unknown) => {
+        console.error("The AI chats could not be listed:", error);
+        ack(NOT_LISTED);
       });
     });
     socket.on("disconnect", () => { clearTimeout(listening(socket).recheck); });

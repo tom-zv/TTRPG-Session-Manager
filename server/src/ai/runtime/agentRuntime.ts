@@ -1,4 +1,4 @@
-import type { AiChatUpdate, AiModelInfo } from "shared/domain/ai/chat.js";
+import type { AiChatUpdate, AiCommand, AiModel, AiModelInfo, AiModelOption, AiOptionValue } from "shared/domain/ai/chat.js";
 
 /** Why an agent did not do what it was asked. */
 export type AgentFailure =
@@ -32,6 +32,32 @@ export interface AgentSession {
   model: AiModelInfo | null;
 }
 
+/** What a session offers and how it stands. */
+export interface AgentSettings {
+  info: AiModelInfo | null;
+  /** The id with which the model is set; null when the agent offers none. */
+  modelOptionId: string | null;
+  modelId: string | null;
+  models: Omit<AiModel, "options">[];
+  /** Those of the current model, without the mode. */
+  options: AiModelOption[];
+  values: Record<string, AiOptionValue>;
+}
+
+/** What a program told of itself; each part replaces what was known of it. */
+export interface AgentLearned {
+  models?: Omit<AiModel, "options">[];
+  options?: { modelId: string; options: AiModelOption[] };
+  commands?: AiCommand[];
+  takesPictures?: boolean;
+}
+
+/** A picture of a prompt, its bytes as base64. */
+export interface AgentPicture {
+  mimeType: string;
+  data: string;
+}
+
 /** What an agent tells during a turn. */
 export type AgentUpdate = Extract<AiChatUpdate, { type: "text" | "thinking" | "tool" | "plan" | "asks" | "model" | "usage" }>;
 
@@ -46,7 +72,7 @@ export interface AgentRuntime {
   /** Whether the running program has this session open, so that it needs no `resume`. */
   hasOpen(sessionId: string): boolean;
   /** Runs one turn. `onUpdate` is called until it settles and never after. */
-  prompt(sessionId: string, texts: readonly string[], onUpdate: (update: AgentUpdate) => void): Promise<AgentTurnEnd>;
+  prompt(sessionId: string, texts: readonly string[], onUpdate: (update: AgentUpdate) => void, pictures?: readonly AgentPicture[]): Promise<AgentTurnEnd>;
   /**
    * Ends the turn: open questions are withdrawn, and an agent that goes on regardless is ended. While its
    * program answers other sessions too it is left running for those, and can still act for this turn.
@@ -56,7 +82,11 @@ export interface AgentRuntime {
   whenQuiet(sessionId: string): Promise<void>;
   /** False when the question is not open any more. */
   answer(sessionId: string, approvalId: string, choiceId: string): boolean;
-  setOption(sessionId: string, optionId: string, value: string): Promise<AiModelInfo | null>;
+  setOption(sessionId: string, optionId: string, value: AiOptionValue): Promise<AiModelInfo | null>;
+  /** Null for a session that is not open. */
+  settings(sessionId: string): AgentSettings | null;
+  /** Asks the program what it offers for each of its models, in a session of its own that is not kept. */
+  discover(request: AgentSessionRequest): Promise<void>;
   isRunning(): boolean;
   /** Ends the program. The next `open` or `resume` starts it again. */
   close(): Promise<void>;

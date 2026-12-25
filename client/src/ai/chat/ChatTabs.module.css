@@ -1,0 +1,206 @@
+/* As high as the tabs of a note beside it. */
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: calc(var(--control-h-sm) + 2 * var(--spacing-xs));
+  padding-inline: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-color-dark);
+  background: var(--bg-secondary);
+}
+
+.strip {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.tab {
+  display: flex;
+  position: relative;
+  /* Several tabs get narrower before the strip scrolls, so their marks stay in sight. */
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 5.25rem;
+  max-width: 10rem;
+  height: var(--control-h-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tab[data-selected="true"] {
+  min-width: 7rem;
+  border-color: var(--border-color);
+  background: var(--bg-primary);
+  color: var(--accent-text);
+}
+
+.tabButton {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.3125rem;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 0.4375rem;
+  border-radius: var(--radius-md);
+  color: inherit;
+  font-size: var(--fs-sm);
+}
+
+.tabButton:focus-visible,
+.close:focus-visible {
+  outline-offset: -2px;
+}
+
+.tabButton svg {
+  flex-shrink: 0;
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-right: 0.1875rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+
+/* Only the shown tab keeps room for it; the others show it over their end. */
+.tab:not([data-selected="true"]) .close {
+  position: absolute;
+  right: 0;
+  background: var(--bg-secondary);
+}
+
+.tab:hover .close,
+.tab:focus-within .close,
+.tab[data-selected="true"] .close {
+  opacity: 1;
+}
+
+.tab .close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mark {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-inline: 1px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-success);
+}
+
+.mark[data-mark="working"] {
+  background: var(--accent-text);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.mark[data-mark="asking"] {
+  background: var(--warning);
+  box-shadow: 0 0 0 2px rgba(var(--warning-rgb), 0.3);
+}
+
+.mark[data-mark="failed"] {
+  background: var(--danger-text);
+}
+
+@keyframes pulse {
+  50% { opacity: 0.35; }
+}
+
+.listed {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.listed[data-asks]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+  pointer-events: none;
+}
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.popover {
+  width: max-content;
+  min-width: 11rem;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: var(--spacing-xs);
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 0.625rem;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  text-align: start;
+}
+
+.entry:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.entry:disabled {
+  color: var(--text-tertiary);
+}
+
+.entry[aria-current] {
+  background: var(--selected-bg);
+}
+
+.entry > span:not(.mark) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry svg {
+  color: var(--text-secondary);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}

@@ -6,8 +6,8 @@
  */
 import path from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import type { AiApproval, AiDiff, AiModelInfo, AiPlanEntry, AiToolCall, AiToolKind } from "shared/domain/ai/chat.js";
-import type { AgentUpdate } from "../agentRuntime.js";
+import type { AiApproval, AiCommand, AiDiff, AiModelInfo, AiModelOption, AiPlanEntry, AiToolCall, AiToolKind } from "shared/domain/ai/chat.js";
+import type { AgentSettings, AgentUpdate } from "../agentRuntime.js";
 
 const MAX_OUTPUT = 20_000;
 /** Of both texts together. A longer diff is named by its path alone. */
@@ -99,11 +99,16 @@ export function toApproval(id: string, { toolCall, options }: acp.RequestPermiss
 
 const isOption = (option: acp.SessionConfigOption, id: string) => option.category === id || option.id === id;
 
+type Choice = acp.SessionConfigSelectOption & { group?: string };
+
+const choicesOf = (option: acp.SessionConfigOption): Choice[] => (option.type === "select"
+  ? option.options.flatMap<Choice>(choice => ("options" in choice ? choice.options.map(inner => ({ ...inner, group: choice.name })) : [choice]))
+  : []);
+
 function chosenName(options: readonly acp.SessionConfigOption[], id: string): string | undefined {
   const option = options.find(candidate => isOption(candidate, id));
   if (option?.type !== "select") return undefined;
-  const choices = option.options.flatMap(choice => ("options" in choice ? choice.options : [choice]));
-  return choices.find(({ value }) => value === option.currentValue)?.name ?? option.currentValue;
+  return choicesOf(option).find(({ value }) => value === option.currentValue)?.name ?? option.currentValue;
 }
 
 export function toModelInfo(options: readonly acp.SessionConfigOption[]): AiModelInfo | null {
@@ -111,9 +116,36 @@ export function toModelInfo(options: readonly acp.SessionConfigOption[]): AiMode
   return name ? { name, effort: chosenName(options, "thought_level") } : null;
 }
 
+function toOption(option: acp.SessionConfigOption): AiModelOption | null {
+  const shown = { id: option.id, label: option.name };
+  if (option.type === "boolean") return { ...shown, kind: "switch", ...(option.description && { description: option.description }) };
+  const choices = choicesOf(option).map(({ value, name, description }) => ({ id: value, label: name, ...(description && { description }) }));
+  if (choices.length === 0) return null;
+  return { ...shown, kind: option.category === "thought_level" ? "effort" : "choice", choices, defaultId: option.currentValue };
+}
+
+/** What a session offers. The mode is the app's own and is never offered. */
+export function toSettings(options: readonly acp.SessionConfigOption[]): AgentSettings {
+  const model = options.find(candidate => isOption(candidate, "model") && candidate.type === "select");
+  const rest = options.filter(option => option !== model && !isOption(option, "mode"));
+  return {
+    info: toModelInfo(options),
+    modelOptionId: model?.id ?? null,
+    modelId: model ? String(model.currentValue) : null,
+    models: model ? choicesOf(model).map(({ value, name, description, group }) => ({
+      id: value, name, ...(description && { description }), ...(group && { group }),
+    })) : [],
+    options: rest.flatMap(option => toOption(option) ?? []),
+    values: Object.fromEntries(rest.map(option => [option.id, option.currentValue])),
+  };
+}
+
+export const toCommands = (commands: readonly acp.AvailableCommand[]): AiCommand[] =>
+  commands.map(({ name, description, input }) => ({ name, description, ...(input?.hint && { hint: input.hint }) }));
+
 /** The option that holds the mode, when it offers this one. */
 export function findModeOption(options: readonly acp.SessionConfigOption[], mode: string): string | null {
   const option = options.find(candidate => isOption(candidate, "mode"));
   if (option?.type !== "select") return null;
-  return option.options.flatMap(choice => ("options" in choice ? choice.options : [choice])).some(({ value }) => value === mode) ? option.id : null;
+  return choicesOf(option).some(({ value }) => value === mode) ? option.id : null;
 }

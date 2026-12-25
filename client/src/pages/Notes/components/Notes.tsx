@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { FiAlertCircle, FiAlertTriangle, FiBookOpen, FiFolder, FiLifeBuoy, FiLock } from "react-icons/fi";
 import { Group, Panel, Separator, type LayoutChangedMeta } from "react-resizable-panels";
 import { useLocation, useNavigate } from "react-router-dom";
-import { AiChatDock, AiFeature, type AiChatArea } from "src/ai/index.js";
+import { AiChatDock, AiFeature, renameAiPins, type AiChatArea } from "src/ai/index.js";
+import { MAX_AI_MARKED_TEXT } from "shared/domain/ai/chat.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignLoadFailure, useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -34,6 +35,8 @@ import { useVaultChanges } from "../hooks/useVaultChanges.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { currentPathOf, isGoneAfter } from "../services/movedPaths.js";
 import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../services/noteTabSession.js";
+import { useMarkedLines } from "../services/markedLines.js";
+import { hasNoteDragPayload, readNoteDragPayload } from "../services/noteDrag.js";
 import { renameSessionNotes, setSessionNote, useSessionNote } from "../services/sessionNote.js";
 import { loadWorkspace, MAX_SAVED_RECENT, restoreWorkspace, saveWorkspace, takeOverOldRecents, toRecord } from "../services/savedWorkspace.js";
 import {
@@ -124,11 +127,21 @@ function SplitNotePanes({ activePaneId, activatePane, ...wide }: SplitNotePanesP
   return <WideNotePanes {...wide} />;
 }
 
+/** Only the chat follows what is marked, so that marking lines draws nothing else anew. */
+const NotesChat = ({ userId, area }: { userId: number; area: AiChatArea }) => {
+  const { activeNote } = area;
+  const marked = useMarkedLines(activeNote?.path ?? null);
+  const markedArea = useMemo<AiChatArea>(() => (activeNote && marked
+    ? { ...area, activeNote: { ...activeNote, lines: { from: marked.from, to: marked.to }, text: marked.text.slice(0, MAX_AI_MARKED_TEXT) } }
+    : area), [activeNote, area, marked]);
+  return <AiChatDock userId={userId} area={markedArea} />;
+};
+
 /** The page with the AI chat at its right, for a GM who uses AI. For everyone the page is in the same place of the tree, so the switch never takes it down. */
 const BesideChat = ({ userId, isActive, area, children }: { userId: number | null; isActive: boolean; area: AiChatArea; children: ReactNode }) => (
   <Group orientation="horizontal" className={styles.besideChat} disabled={!isActive}>
     <Panel id="notes" minSize="35%">{children}</Panel>
-    {userId !== null && <AiFeature><AiChatDock key={userId} userId={userId} area={area} /></AiFeature>}
+    {userId !== null && <AiFeature><NotesChat key={userId} userId={userId} area={area} /></AiFeature>}
   </Group>
 );
 
@@ -567,10 +580,11 @@ export const Notes: FC = () => {
     const byGm = ownOperations.current.has(lastChange!.id);
     renamePaths(rename, sessionStore.getDirtyTabIds(), byGm);
     if (recoveryScope) renameSessionNotes(recoveryScope, rename);
+    if (currentUser) renameAiPins(currentUser.id, rename);
     if (byGm && recentPaths.some(path => rename(path) !== path)) keepSoon();
     setRecentPaths(current => (current.some(path => rename(path) !== path) ? [...new Set(current.map(rename))] : current));
     // A tab that held a draft follows once that is gone.
-  }, [dirtyTabIds, keepSoon, lastChange, panes, recentPaths, recoveryScope, rename, renamePaths, sessionStore, tabSessions]);
+  }, [dirtyTabIds, keepSoon, lastChange, panes, recentPaths, recoveryScope, rename, renamePaths, sessionStore, tabSessions, currentUser]);
 
   const unsavedPaths = () => [...tabSessions.values()].flatMap(session => {
     const { edit } = session.getSnapshot();
@@ -817,7 +831,11 @@ export const Notes: FC = () => {
     }
   });
   const chatArea = useMemo<AiChatArea>(() => ({
-    id: "notes", activeNote: chatPath === null ? null : { path: chatPath }, notePaths, assetPaths,
+    id: "notes",
+    activeNote: chatPath === null ? null : { path: chatPath },
+    notePaths, assetPaths,
+    isNoteDrag: hasNoteDragPayload,
+    readDroppedNote: data => readNoteDragPayload(data)?.path ?? null,
     openNote: openFromChat, settle: settleForChat, look: lookAtVault, readNote: readForChat, saveNote: saveForChat,
   }), [assetPaths, chatPath, lookAtVault, notePaths, openFromChat, readForChat, saveForChat, settleForChat]);
 

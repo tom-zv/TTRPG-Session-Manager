@@ -2,9 +2,11 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import type { AiModelInfo } from "shared/domain/ai/chat.js";
-import { AgentError, type AgentSession, type AgentSessionRequest, type AgentTurnEnd, type AgentUpdate } from "../agentRuntime.js";
-import { findModeOption, toAgentUpdate, toApproval, toModelInfo } from "./translate.js";
+import type { AiModelInfo, AiOptionValue } from "shared/domain/ai/chat.js";
+import {
+  type AgentPicture, AgentError, type AgentLearned, type AgentSession, type AgentSessionRequest, type AgentSettings, type AgentTurnEnd, type AgentUpdate,
+} from "../agentRuntime.js";
+import { findModeOption, toAgentUpdate, toApproval, toCommands, toModelInfo, toSettings } from "./translate.js";
 
 export interface AgentProgram {
   /** Absolute. */
@@ -40,6 +42,8 @@ interface OpenSession {
   /** What the agent does not take as a system prompt goes in front of the first message. */
   untold: readonly string[];
   turn: Turn | null;
+  /** As the agent told them last. */
+  options: readonly acp.SessionConfigOption[];
   /** Settles once the agent works on none of its turns, also not on one that was given up. */
   quiet: Promise<unknown>;
 }
@@ -47,6 +51,7 @@ interface OpenSession {
 const KILL_AFTER_MS = 2000;
 const MAX_ERROR_LINES = 12;
 const MAX_ERROR_LENGTH = 1500;
+const DISCOVER_LINGER_MS = 300;
 const WITHDRAWN: acp.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 
 const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref(); });
@@ -65,7 +70,10 @@ export class AcpProcess {
   private isRetired = false;
   hasEnded = false;
 
-  constructor(private readonly program: AgentProgram, private readonly timings: AgentTimings, onEnd: () => void) {
+  constructor(
+    private readonly program: AgentProgram, private readonly timings: AgentTimings, onEnd: () => void,
+    private readonly learn: (learned: AgentLearned) => void,
+  ) {
     this.child = spawn(program.path, program.args, { cwd: program.env.HOME ?? "/", env: program.env, stdio: ["pipe", "pipe", "pipe"] });
     this.child.stderr.setEncoding("utf8").on("data", (text: string) => { this.written = (this.written + text).slice(-8 * MAX_ERROR_LENGTH); });
     // A write to a program that has just ended. Its end is told by `end`.
@@ -94,10 +102,13 @@ export class AcpProcess {
     this.ready = this.request("initialize", {
       protocolVersion: acp.PROTOCOL_VERSION,
       // The agent reads, writes and runs by itself, as the owner's account.
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { configOptions: { boolean: {} } } },
       clientInfo: { name: "ttrpg-session-manager", version: "1" },
     }, timings.startMs);
-    this.ready.catch(() => { void this.kill(); });
+    this.ready.then(
+      ({ agentCapabilities }) => { this.learn({ takesPictures: agentCapabilities?.promptCapabilities?.image === true }); },
+      () => { void this.kill(); },
+    );
   }
 
   private lastWords(): string | undefined {
@@ -168,11 +179,14 @@ export class AcpProcess {
     const [id, answer] = resumed === undefined
       ? await this.request("session/new", params, this.timings.startMs).then(created => [created.sessionId, created] as const)
       : [resumed, await this.request("session/resume", { ...params, sessionId: resumed }, this.timings.startMs)];
-    this.sessions.set(id, { folder: request.folder, untold: takesInstructions || resumed !== undefined ? [] : request.instructions, turn: null, quiet: Promise.resolve() });
+    const options = answer.configOptions ?? [];
+    this.sessions.set(id, {
+      folder: request.folder, untold: takesInstructions || resumed !== undefined ? [] : request.instructions, turn: null, options, quiet: Promise.resolve(),
+    });
+    this.learnOptions(options);
 
     // A resumed session can come back with the agent's defaults, so the mode is set every time.
     const { mode } = this.program;
-    const options = answer.configOptions ?? [];
     const modeOption = findModeOption(options, mode);
     let model = toModelInfo(options);
     try {
@@ -187,12 +201,51 @@ export class AcpProcess {
     return { id, model };
   }
 
-  async setOption(sessionId: string, configId: string, value: string): Promise<AiModelInfo | null> {
-    const { configOptions } = await this.request("session/set_config_option", { sessionId, configId, value }, this.timings.startMs);
+  async setOption(sessionId: string, configId: string, value: AiOptionValue): Promise<AiModelInfo | null> {
+    const params = typeof value === "boolean" ? { sessionId, configId, type: "boolean" as const, value } : { sessionId, configId, value };
+    const { configOptions } = await this.request("session/set_config_option", params, this.timings.startMs);
+    this.keep(sessionId, configOptions);
     return toModelInfo(configOptions);
   }
 
-  async prompt(sessionId: string, texts: readonly string[], onUpdate: Turn["onUpdate"]): Promise<AgentTurnEnd> {
+  private keep(sessionId: string, options: readonly acp.SessionConfigOption[]): void {
+    const session = this.sessions.get(sessionId);
+    if (session) session.options = options;
+    this.learnOptions(options);
+  }
+
+  private learnOptions(configOptions: readonly acp.SessionConfigOption[]): void {
+    const { models, modelId, options } = toSettings(configOptions);
+    if (modelId !== null) this.learn({ models, options: { modelId, options } });
+  }
+
+  settings(sessionId: string): AgentSettings | null {
+    const session = this.sessions.get(sessionId);
+    return session ? toSettings(session.options) : null;
+  }
+
+  /** Walks a session of its own through the models, to learn the options of each. */
+  async discover(request: AgentSessionRequest): Promise<void> {
+    const { id } = await this.open(request);
+    try {
+      const { modelOptionId, modelId: first, models } = this.settings(id)!;
+      for (const model of models) {
+        if (!modelOptionId || model.id === first) continue;
+        try {
+          await this.setOption(id, modelOptionId, model.id);
+        } catch (error) {
+          // One that cannot be chosen has no options to learn.
+          if (!(error instanceof AgentError && error.failure === "refused")) throw error;
+        }
+      }
+      // Commands are told after the session, in their own time.
+      await wait(DISCOVER_LINGER_MS);
+    } finally {
+      this.sessions.delete(id);
+    }
+  }
+
+  async prompt(sessionId: string, texts: readonly string[], onUpdate: Turn["onUpdate"], pictures: readonly AgentPicture[] = []): Promise<AgentTurnEnd> {
     const session = this.sessions.get(sessionId);
     if (!session) throw new AgentError("sessionGone", "The session is not open");
     if (session.turn) throw new AgentError("refused", "The session is answering already");
@@ -200,7 +253,12 @@ export class AcpProcess {
     const givenUp = new Promise<"stopped">(resolve => { giveUp = () => resolve("stopped"); });
     const turn: Turn = { onUpdate, giveUp, questions: new Map(), isCancelled: false, rest: this.stayAwake() };
     session.turn = turn;
-    const prompt = [...session.untold, ...texts].map(text => ({ type: "text" as const, text }));
+    // A command is run only when it stands first.
+    const inOrder = texts[0]?.startsWith("/") ? [...texts, ...session.untold] : [...session.untold, ...texts];
+    const prompt = [
+      ...inOrder.map(text => ({ type: "text" as const, text })),
+      ...pictures.map(picture => ({ type: "image" as const, ...picture })),
+    ];
     session.untold = [];
     try {
       const answered = this.request("session/prompt", { sessionId, prompt }, undefined, turn.rest);
@@ -262,6 +320,9 @@ export class AcpProcess {
   }
 
   private hear({ sessionId, update }: acp.SessionNotification): void {
+    // Told at any time, also before the session is known here.
+    if (update.sessionUpdate === "available_commands_update") { this.learn({ commands: toCommands(update.availableCommands) }); return; }
+    if (update.sessionUpdate === "config_option_update") this.keep(sessionId, update.configOptions);
     const session = this.sessions.get(sessionId);
     const told = session?.turn && toAgentUpdate(update, session.folder);
     if (told) session!.turn!.onUpdate(told);

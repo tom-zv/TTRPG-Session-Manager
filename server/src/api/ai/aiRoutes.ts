@@ -3,6 +3,7 @@ import { requireGm, userAuth } from "src/middleware/userAuth.js";
 import agentChangeController from "./changes/agentChangeController.js";
 import aiChatController from "./chats/aiChatController.js";
 import aiLockController from "./lock/aiLockController.js";
+import pictureController, { pictureBody } from "./pictures/pictureController.js";
 import { requireAi } from "./requireAi.js";
 
 // Base route - api/ai (GM only)
@@ -21,12 +22,20 @@ router.get("/devices", aiLockController.getDevices);
 router.delete("/devices/:id", aiLockController.deleteDevice);
 
 router.get("/providers", aiChatController.getProviders);
+router.post("/providers/:id/refresh", aiChatController.refreshProvider);
+router.put("/choice", aiChatController.chooseForNewChats);
+router.put("/favorites", aiChatController.setFavorites);
 router.get("/chats", aiChatController.getChats);
 router.post("/chats", aiChatController.createChat);
 router.get("/chats/:id", aiChatController.getChat);
+router.patch("/chats/:id", aiChatController.renameChat);
+router.delete("/chats/:id", aiChatController.deleteChat);
 router.post("/chats/:id/prompts", aiChatController.sendPrompt);
+router.post("/chats/:id/choice", aiChatController.chooseModel);
 router.post("/chats/:id/stop", aiChatController.stopAnswer);
 router.post("/chats/:id/approvals/:approvalId", aiChatController.answerApproval);
+router.post("/chats/:id/pictures", pictureBody, pictureController.addPicture);
+router.get("/chats/:id/pictures/:pictureId", pictureController.getPicture);
 router.get("/chats/:id/changes/:changeId", agentChangeController.getTexts);
 router.post("/chats/:id/changes/undo", agentChangeController.undoChanges);
 router.post("/chats/:id/changes/keep", agentChangeController.keepChanges);

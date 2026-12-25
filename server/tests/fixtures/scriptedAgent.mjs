@@ -10,6 +10,9 @@
  *   ignore               (goes on after a stop)
  *   late: milliseconds   (goes on after a stop for so long, and then answers)
  *
+ * It offers three models: `large` (effort and a fast switch), `small` (fewer efforts, no switch) and `locked`,
+ * which it refuses to be set to. What was set is gone after a resume. It tells two commands after a session.
+ *
  * A message without any order gets a long answer, word by word. It is started with a folder, where
  * `behaviour.json` says how it starts, `sessions.json` what it remembers, and logs what it was given.
  */
@@ -42,10 +45,27 @@ if (isStubborn) {
 }
 
 const stops = new Map();
-const configOptions = mode => [
-  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Ask" }, { value: "auto", name: "Auto" }] },
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: "large", options: [{ value: "large", name: "Scripted Large" }] },
-  { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high", name: "High" }] },
+const EFFORTS = { large: ["low", "medium", "high"], small: ["low", "high"], locked: ["low", "high"] };
+const DEFAULT_EFFORT = { large: "high", small: "low", locked: "low" };
+const MODEL_NAMES = { large: "Scripted Large", small: "Scripted Small", locked: "Scripted Locked" };
+const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High" };
+/** By session, only as long as the program runs: a resumed session has the defaults again. */
+const chosen = new Map();
+const stateOf = sessionId => chosen.get(sessionId) ?? { mode: "default", model: "large", effort: "high", fast: false };
+const configOptions = sessionId => {
+  const { mode, model, effort, fast } = stateOf(sessionId);
+  const select = (id, name, category, currentValue, values, names) =>
+    ({ id, name, category, type: "select", currentValue, options: values.map(value => ({ value, name: names[value] })) });
+  return [
+    select("mode", "Mode", "mode", mode, ["default", "auto"], { default: "Ask", auto: "Auto" }),
+    select("model", "Model", "model", model, behaviour().models ?? ["large", "small", "locked"], MODEL_NAMES),
+    select("effort", "Effort", "thought_level", effort, EFFORTS[model], EFFORT_NAMES),
+    ...(model === "large" ? [{ id: "fast", name: "Fast mode", type: "boolean", currentValue: fast }] : []),
+  ];
+};
+const COMMANDS = [
+  { name: "compact", description: "Make the conversation shorter" },
+  { name: "review", description: "Look over a note", input: { hint: "the note to look over" } },
 ];
 
 const LONG_ANSWER = `## What I found
@@ -132,14 +152,17 @@ async function follow(line, { sessionId, cwd, signal, client }) {
 const ORDER = /^(?:(?:say|think|wait|plan|edit|shell|remove|run|ask|late):|(?:crash|hang|ignore)$)/;
 
 /** What the user wrote, without what the app puts around it. */
-const userText = prompt => prompt.map(({ text }) => text).filter(text => !text.startsWith("<")).at(-1) ?? "";
+const userText = prompt => prompt.flatMap(({ type, text }) => (type === "text" && !text.startsWith("<") ? [text] : [])).at(-1) ?? "";
 
 const refuse = () => {
   if (behaviour().signedOut) throw acp.RequestError.authRequired();
 };
-const newSession = (sessionId, cwd) => {
+const newSession = (sessionId, cwd, client) => {
   writeSessions({ ...readJson("sessions.json", {}), [sessionId]: { cwd } });
-  return { configOptions: configOptions("default") };
+  chosen.delete(sessionId);
+  // In their own time, after the session.
+  setTimeout(() => void client.notify("session/update", { sessionId, update: { sessionUpdate: "available_commands_update", availableCommands: COMMANDS } }), 10);
+  return { configOptions: configOptions(sessionId) };
 };
 
 acp.agent({ name: "scripted" })
@@ -147,24 +170,34 @@ acp.agent({ name: "scripted" })
     if (behaviour().start === "hang") await new Promise(() => {});
     return {
       protocolVersion: acp.PROTOCOL_VERSION,
-      agentCapabilities: { sessionCapabilities: { resume: {}, ...(behaviour().takesSystemPrompt !== false && { systemPrompt: {} }) } },
+      agentCapabilities: {
+        sessionCapabilities: { resume: {}, ...(behaviour().takesSystemPrompt !== false && { systemPrompt: {} }) },
+        promptCapabilities: { image: behaviour().takesPictures !== false },
+      },
     };
   })
-  .onRequest("session/new", ({ params }) => {
+  .onRequest("session/new", ({ params, client }) => {
     refuse();
     const sessionId = randomUUID();
     log({ what: "new", sessionId, params });
-    return { sessionId, ...newSession(sessionId, params.cwd) };
+    return { sessionId, ...newSession(sessionId, params.cwd, client) };
   })
-  .onRequest("session/resume", ({ params }) => {
+  .onRequest("session/resume", ({ params, client }) => {
     refuse();
     log({ what: "resume", params });
     if (!readJson("sessions.json", {})[params.sessionId]) throw acp.RequestError.resourceNotFound(params.sessionId);
-    return newSession(params.sessionId, params.cwd);
+    return newSession(params.sessionId, params.cwd, client);
   })
-  .onRequest("session/set_config_option", ({ params }) => {
+  .onRequest("session/set_config_option", async ({ params }) => {
     log({ what: "option", params });
-    return { configOptions: configOptions(params.configId === "mode" ? params.value : "auto") };
+    await wait(behaviour().optionMs ?? 0);
+    const { sessionId, configId, value } = params;
+    const state = stateOf(sessionId);
+    if (configId === "model" && value === "locked") throw acp.RequestError.invalidParams("This model is not for you");
+    // Another model starts with its own effort.
+    const next = configId === "model" ? { ...state, model: value, effort: DEFAULT_EFFORT[value] } : { ...state, [configId]: value };
+    chosen.set(sessionId, next);
+    return { configOptions: configOptions(sessionId) };
   })
   .onNotification("session/cancel", ({ params }) => {
     log({ what: "cancel", params });
@@ -173,7 +206,9 @@ acp.agent({ name: "scripted" })
   .onRequest("session/prompt", async ({ params, client }) => {
     refuse();
     const { sessionId, prompt } = params;
-    log({ what: "prompt", sessionId, texts: prompt.map(({ text }) => text) });
+    const { model, effort, fast } = stateOf(sessionId);
+    const pictures = prompt.filter(({ type }) => type === "image").map(({ mimeType, data }) => ({ mimeType, bytes: Buffer.from(data, "base64").length }));
+    log({ what: "prompt", sessionId, texts: prompt.flatMap(({ type, text }) => (type === "text" ? [text] : [])), model, effort, fast, pictures });
     const stop = new AbortController();
     stops.set(sessionId, stop);
     const turn = { sessionId, cwd: readJson("sessions.json", {})[sessionId].cwd, signal: stop.signal, client };

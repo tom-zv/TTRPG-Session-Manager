@@ -4,8 +4,7 @@ import type { AgentChatDB, AgentMessageDB } from "./types.js";
 
 type Row<T> = T & RowDataPacket;
 const CHAT_COLUMNS = "id, user_id, area, title, provider, provider_session_id, details, created_at, updated_at";
-/** Shown on an empty chat. */
-const RECENT_CHATS = 30;
+const LISTED_CHATS = 500;
 
 async function insertChat(db: SqlExecutor, chat: Pick<AgentChatDB, "id" | "user_id" | "area" | "provider" | "created_at">): Promise<void> {
   await db.execute(
@@ -18,21 +17,40 @@ async function findChat(db: SqlExecutor, id: string): Promise<AgentChatDB | null
   return rows[0] ?? null;
 }
 
-/** The chats with a message in them, the last used first. */
+/** The chats with a message or a name, the last used first. */
 async function listChats(db: SqlExecutor, userId: number, area: string): Promise<AgentChatDB[]> {
   const [rows] = await db.execute<Row<AgentChatDB>[]>(
     `SELECT ${CHAT_COLUMNS} FROM core.agent_chats WHERE user_id = ? AND area = ? AND title IS NOT NULL
-     ORDER BY updated_at DESC, id LIMIT ${RECENT_CHATS}`, [userId, area]);
+     ORDER BY updated_at DESC, id LIMIT ${LISTED_CHATS}`, [userId, area]);
   return rows;
 }
 
-/** Removes the user's chats that never got a message. */
-async function deleteEmptyChats(db: SqlExecutor, userId: number, before: Date): Promise<void> {
-  await db.execute("DELETE FROM core.agent_chats WHERE user_id = ? AND title IS NULL AND created_at < ?", [userId, before]);
+/** Every chat of the area, also the empty ones. */
+async function listAllChats(db: SqlExecutor, userId: number, area: string): Promise<AgentChatDB[]> {
+  const [rows] = await db.execute<Row<AgentChatDB>[]>(
+    `SELECT ${CHAT_COLUMNS} FROM core.agent_chats WHERE user_id = ? AND area = ? ORDER BY updated_at DESC, id LIMIT ${LISTED_CHATS}`, [userId, area]);
+  return rows;
 }
 
-async function setTitle(db: SqlExecutor, id: string, title: string, now: Date): Promise<void> {
-  await db.execute("UPDATE core.agent_chats SET title = ?, updated_at = ? WHERE id = ?", [title, now, id]);
+/** The user's chats that never got a message or a name. */
+async function listEmptyChats(db: SqlExecutor, userId: number, before: Date): Promise<string[]> {
+  const [rows] = await db.execute<Row<{ id: string }>[]>("SELECT id FROM core.agent_chats WHERE user_id = ? AND title IS NULL AND created_at < ?", [userId, before]);
+  return rows.map(({ id }) => id);
+}
+
+/** Of a prompt: a chat that has a name keeps it. */
+async function touchChat(db: SqlExecutor, id: string, title: string, now: Date): Promise<void> {
+  await db.execute("UPDATE core.agent_chats SET title = COALESCE(title, ?), updated_at = ? WHERE id = ?", [title, now, id]);
+}
+
+/** Given by hand. It does not count as use. */
+async function renameChat(db: SqlExecutor, id: string, title: string): Promise<void> {
+  await db.execute("UPDATE core.agent_chats SET title = ? WHERE id = ?", [title, id]);
+}
+
+/** Its messages, changes and pictures go with it. */
+async function deleteChat(db: SqlExecutor, id: string): Promise<void> {
+  await db.execute("DELETE FROM core.agent_chats WHERE id = ?", [id]);
 }
 
 async function setSession(db: SqlExecutor, id: string, providerSessionId: string | null): Promise<void> {
@@ -59,5 +77,5 @@ async function setMessageContent(db: SqlExecutor, id: string, content: string): 
 }
 
 export default {
-  insertChat, findChat, listChats, deleteEmptyChats, setTitle, setSession, setDetails, listMessages, insertMessage, setMessageContent,
+  insertChat, findChat, listChats, listAllChats, listEmptyChats, touchChat, renameChat, deleteChat, setSession, setDetails, listMessages, insertMessage, setMessageContent,
 };

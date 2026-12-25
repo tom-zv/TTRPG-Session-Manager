@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { LuCheck, LuChevronDown, LuChevronRight, LuCircle, LuFileDiff, LuListChecks, LuLoader, LuPanelRightClose, LuPlus } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuChevronRight, LuCircle, LuFileDiff, LuListChecks, LuLoader, LuPanelRightClose } from "react-icons/lu";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
 import type { AiChat, AiPlanEntry } from "shared/domain/ai/chat.js";
 import { findLatestPlan, summarizePlan } from "shared/domain/ai/chatUpdates.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { FormErrorAlert } from "src/components/FormControls/index.js";
+import { AiDialog } from "../LazyAiDialog.js";
 import type { useAiLock } from "../useAiLock.js";
 import type { AiChatArea } from "./area.js";
 import { countNotes, ReviewDialog, UndoCompare } from "./ChangedNotes.js";
 import { ChatLock } from "./ChatLock.js";
+import { EmptyChat, HistoryDialog } from "./Chats.js";
+import { ChatTabs } from "./ChatTabs.js";
 import { Composer } from "./Composer.js";
-import { chatTitle, EmptyChat } from "./EmptyChat.js";
 import { MessageList } from "./MessageList.js";
 import type { ShownChat } from "./useChat.js";
 import styles from "./ChatPanel.module.css";
@@ -57,21 +59,26 @@ const statusOf = (chat: AiChat, providerName: string, isOffline: boolean): strin
 };
 
 interface ChatPanelProps {
+  userId: number;
   area: AiChatArea;
   lock: AiLockDTO | undefined;
   lockError: string | undefined;
   unlock: ReturnType<typeof useAiLock>["unlock"];
   shown: ShownChat;
+  onLockNow: () => void;
   /** The GM just asked for the panel. */
   takesFocus: boolean;
   onHide: () => void;
 }
 
-export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, onHide }: ChatPanelProps) => {
+export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLockNow, takesFocus, onHide }: ChatPanelProps) => {
   const panel = useRef<HTMLElement>(null);
   const [covered, setCovered] = useState(0);
   const [isReview, setIsReview] = useState(false);
-  const { chat, chatId, notice, isOffline, changes } = shown;
+  const [isHistory, setIsHistory] = useState(false);
+  const [isSettings, setIsSettings] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const { chat, chatId, notice, isOffline, changes, shownTab } = shown;
   const providerId = chat?.providerId ?? shown.providers[0]?.id ?? "";
   const providerName = shown.providers.find(({ id }) => id === providerId)?.name ?? "the agent";
   const isOpen = lock?.step === null;
@@ -91,6 +98,16 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
     if (document.activeElement === document.body) focusInput();
   }, [isLocked, isOpen]);
 
+  // Another chat is there to be written in. Moving through the tabs by keyboard keeps the focus on them.
+  const lastShown = useRef(shownTab);
+  useEffect(() => {
+    if (lastShown.current === shownTab) return;
+    lastShown.current = shownTab;
+    if (!document.activeElement?.matches("[role=tab]:focus-visible")) focusInput();
+  }, [shownTab]);
+
+  const openIds = new Set(shown.tabs.map(({ id }) => id));
+
   // What cannot be used at all is said before anything is asked.
   const missing = shown.providers.find(({ id }) => id === providerId)?.problem ?? null;
   return (
@@ -104,17 +121,31 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
         shown.closeNotice();
       }}
     >
-      <div className={styles.bar}>
-        <span className={styles.title} title={isOpen && chat ? chatTitle(chat.title) : undefined}>{isOpen && chat ? chatTitle(chat.title) : "Chat"}</span>
-        {isOpen && (
-          <Button variant="ghost" size="sm" iconOnly icon={<LuPlus aria-hidden="true" />} aria-label="New chat" title="New chat" onClick={() => { shown.newChat(); focusInput(); }} />
-        )}
-        <Button variant="ghost" size="sm" iconOnly icon={<LuPanelRightClose aria-hidden="true" />} aria-label="Hide chat" title="Hide chat" onClick={onHide} />
-      </div>
+      {isOpen ? (
+        <ChatTabs
+          tabs={shown.tabs}
+          activeId={shownTab}
+          onSelect={shown.selectChat}
+          onNew={() => { shown.newChat(); focusInput(); }}
+          onClose={shown.closeChat}
+          onCloseOthers={shown.closeOthers}
+          onRename={(id, title) => void shown.renameChat(id, title)}
+          onShowHistory={() => setIsHistory(true)}
+          onOpenSettings={() => setIsSettings(true)}
+          onLockNow={onLockNow}
+          onHide={onHide}
+          moreRef={more}
+        />
+      ) : (
+        <div className={styles.bar}>
+          <span className={styles.title}>Chat</span>
+          <Button variant="ghost" size="sm" iconOnly icon={<LuPanelRightClose aria-hidden="true" />} aria-label="Hide chat" title="Hide chat" onClick={onHide} />
+        </div>
+      )}
       {!isOpen && lock && <ChatLock lock={lock} unlock={unlock} hasDraft={shown.draft.text !== ""} takesFocus={takesFocus} />}
       {!lock && <FormErrorAlert error={lockError} />}
       {isOpen && (
-        <div className={styles.body}>
+        <div id="ai-chat-body" role="tabpanel" aria-labelledby={`ai-tab-${shownTab}`} className={styles.body}>
           {showsPlan && <PlanStrip key={`plan ${chatId}`} plan={plan} />}
           {changes.left.length > 0 && (
             <div className={styles.strip}>
@@ -125,16 +156,30 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
             </div>
           )}
           {chatId !== null && chat && chat.messages.length > 0
-            ? <MessageList key={chatId} chat={chat} area={area} changes={changes} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
+            ? <MessageList key={chatId} userId={userId} chat={chat} area={area} changes={changes} providerName={providerName} onContinue={() => void shown.goOn()} covered={covered} />
             : chatId !== null && !chat
               ? <p className={styles.reading} role="status">Reading the chat…</p>
-              : <EmptyChat providerId={providerId} providerName={providerName} recent={shown.recent} error={shown.listError} onOpen={id => { shown.openChat(id); focusInput(); }} />}
+              : (
+                <EmptyChat
+                  providerId={providerId}
+                  providerName={providerName}
+                  recent={shown.history.filter(({ id }) => !openIds.has(id))}
+                  error={shown.listError}
+                  onOpen={id => { shown.openChat(id); focusInput(); }}
+                  onShowAll={() => setIsHistory(true)}
+                />
+              )}
           <Composer
+            key={`input ${shownTab}`}
             chat={chat}
             area={area}
             providerName={providerName}
+            models={shown.models}
             draft={shown.draft}
             onDraft={shown.setDraft}
+            pictures={shown.pictures}
+            onAddPictures={shown.addPictures}
+            onRemovePicture={shown.removePicture}
             isBusy={shown.isBusy || (chatId !== null && !chat)}
             canStop={shown.canStop}
             isOffline={isOffline}
@@ -146,6 +191,18 @@ export const ChatPanel = ({ area, lock, lockError, unlock, shown, takesFocus, on
             onAnswer={(approvalId, choiceId) => void shown.answer(approvalId, choiceId)}
             onCover={setCovered}
           />
+          {isHistory && (
+            <HistoryDialog
+              chats={shown.history}
+              openIds={openIds}
+              providerNames={new Map(shown.providers.map(({ id, name }) => [id, name]))}
+              onOpen={id => { shown.openChat(id); focusInput(); }}
+              onRename={(id, title) => void shown.renameChat(id, title)}
+              onDelete={shown.deleteChat}
+              onClose={() => setIsHistory(false)}
+            />
+          )}
+          {isSettings && <AiDialog userId={userId} returnFocusRef={more} onClose={() => setIsSettings(false)} />}
           {isReview && chat && <ReviewDialog key={`review ${chatId}`} area={area} changes={changes} onClose={() => setIsReview(false)} />}
           {changes.comparing && <UndoCompare key={changes.comparing.id} note={changes.comparing} area={area} changes={changes} />}
           <ConfirmDialog

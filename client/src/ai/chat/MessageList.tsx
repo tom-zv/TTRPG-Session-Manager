@@ -49,6 +49,7 @@ const Outcome = ({ message, chat, isLast, providerName, onContinue, area, change
 };
 
 interface MessageListProps {
+  userId: number;
   chat: AiChat;
   area: AiChatArea;
   changes: ChatChanges;
@@ -58,7 +59,7 @@ interface MessageListProps {
   covered: number;
 }
 
-export const MessageList = ({ chat, area, changes, providerName, onContinue, covered }: MessageListProps) => {
+export const MessageList = ({ userId, chat, area, changes, providerName, onContinue, covered }: MessageListProps) => {
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const isFollowing = useRef(true);
@@ -137,7 +138,7 @@ export const MessageList = ({ chat, area, changes, providerName, onContinue, cov
         <div ref={content} className={styles.content}>
           {messages.map((message, index) => (
             <div key={message.id} className={styles.item}>
-              <Message message={message} area={area} />
+              <Message message={message} area={area} userId={userId} chatId={chat.id} />
               {message.role === "answer" && (
                 <Outcome message={message} chat={chat} isLast={index === messages.length - 1} providerName={providerName} onContinue={onContinue} area={area} changes={changes} />
               )}

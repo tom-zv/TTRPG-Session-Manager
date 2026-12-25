@@ -28,6 +28,10 @@ export interface AiToolCall {
 /** A note sent along by its path; the agent reads the file. */
 export interface AiNoteContext {
   path: string;
+  /** The lines the reader marked in it, counted from 1. */
+  lines?: { from: number; to: number };
+  /** The text of those lines, cut at `MAX_AI_MARKED_TEXT`. */
+  text?: string;
 }
 
 export interface AiPlanEntry {
@@ -46,6 +50,15 @@ export interface AiUserMessage {
   role: "user";
   text: string;
   activeNote?: AiNoteContext;
+  /** The notes pinned to the chat, by path: they go with every message. */
+  pinned?: string[];
+  pictures?: AiPicture[];
+}
+
+/** A picture of a message. Its bytes are read from the chat by the id. */
+export interface AiPicture {
+  id: string;
+  name: string;
 }
 
 export type AiOutcome = "done" | "stopped" | "interrupted" | "failed";
@@ -126,10 +139,61 @@ export interface AiChatSummary {
   updatedAt: string;
 }
 
+/** What every browser of the GM hears of a chat, also of one it does not show: enough for its mark and its tab. */
+export interface AiChatStatus {
+  id: string;
+  title: string | null;
+  providerId: string;
+  state: AiChatState;
+}
+
+export const MAX_AI_TITLE_LENGTH = 120;
+
 /** The provider's own defaults, as it names them. */
 export interface AiModelInfo {
   name: string;
   effort?: string;
+}
+
+export interface AiOptionChoice {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+/** One setting an agent offers for a model. The effort is drawn as signal bars. */
+export type AiModelOption =
+  | { id: string; label: string; kind: "effort" | "choice"; choices: AiOptionChoice[]; defaultId: string }
+  | { id: string; label: string; kind: "switch"; description?: string };
+
+export interface AiModel {
+  id: string;
+  name: string;
+  description?: string;
+  group?: string;
+  /** Empty while the agent has not told them: it tells those of the model it works with. */
+  options: AiModelOption[];
+}
+
+export type AiOptionValue = string | boolean;
+
+/** What the GM wants to be answered with. An option the model does not have is dropped when it is set. */
+export interface AiModelChoice {
+  modelId: string;
+  options: Record<string, AiOptionValue>;
+}
+
+export interface AiModelRef {
+  providerId: string;
+  modelId: string;
+}
+
+/** A command the agent offers after a `/` at the start of a message. */
+export interface AiCommand {
+  name: string;
+  description: string;
+  /** What to type after it. */
+  hint?: string;
 }
 
 export interface AiUsage {
@@ -143,6 +207,8 @@ export interface AiChat extends AiChatSummary {
   /** The first is shown, the rest wait behind it. */
   approvals: AiApproval[];
   model: AiModelInfo | null;
+  /** Set again before each prompt. Null: the agent's own. */
+  choice: AiModelChoice | null;
   usage: AiUsage | null;
 }
 
@@ -152,6 +218,8 @@ export type AiChatUpdate =
   /** Goes in front of the last message of the user. */
   | { type: "switch"; mark: AiSwitchMark }
   | { type: "working" }
+  /** The GM named it. */
+  | { type: "title"; title: string }
   | { type: "text" | "thinking"; text: string }
   /** What is left out stays as it is. */
   | { type: "tool"; call: Partial<AiToolCall> & { id: string } }
@@ -159,6 +227,7 @@ export type AiChatUpdate =
   | { type: "asks"; approval: AiApproval }
   | { type: "answered"; approvalId: string }
   | { type: "model"; model: AiModelInfo }
+  | { type: "choice"; choice: AiModelChoice | null }
   | { type: "usage"; usage: AiUsage }
   /** All changes of an answer as they are now, also long after its end. */
   | { type: "changes"; answerId: string; changes: AiNoteChange[]; isMissingChanges?: boolean }
@@ -179,3 +248,8 @@ export interface AiNumberedUpdate {
 }
 
 export const MAX_AI_PROMPT_LENGTH = 50_000;
+export const MAX_AI_PINNED = 20;
+export const MAX_AI_MARKED_TEXT = 10_000;
+export const MAX_AI_PICTURES = 10;
+export const MAX_AI_PICTURE_BYTES = 5 * 1024 * 1024;
+export const AI_PICTURE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];

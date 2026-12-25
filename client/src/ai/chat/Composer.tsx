@@ -1,11 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { LuArrowUp, LuPlus, LuSquare, LuX } from "react-icons/lu";
-import { MAX_AI_PROMPT_LENGTH, type AiChat, type AiNotice } from "shared/domain/ai/chat.js";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { LuArrowUp, LuPin, LuPlus, LuSquare, LuX } from "react-icons/lu";
+import { AI_PICTURE_TYPES, MAX_AI_PICTURE_BYTES, MAX_AI_PICTURES, MAX_AI_PINNED, MAX_AI_PROMPT_LENGTH, type AiChat, type AiNotice } from "shared/domain/ai/chat.js";
 import { Approval } from "./Approval.js";
+import { AddedPictures } from "./ImageStrip.js";
+import { ModelPicker } from "./ModelPicker.js";
+import type { ModelChoiceState } from "./useModelChoice.js";
 import type { AiChatArea } from "./area.js";
 import { Notice } from "./Notice.js";
-import { noteName } from "./noteLinks.js";
+import { linksIn, noteName } from "./noteLinks.js";
+import { suggest } from "./suggest.js";
 import type { Draft } from "./useChat.js";
+import type { AddedPicture } from "./usePictures.js";
 import styles from "./Composer.module.css";
 
 const formatTokens = (count: number) => (count < 1000 ? String(count) : `${(count / 1000).toFixed(count < 100_000 ? 1 : 0)}K`);
@@ -17,8 +22,12 @@ interface ComposerProps {
   chat: AiChat | null;
   area: AiChatArea;
   providerName: string;
+  models: ModelChoiceState;
   draft: Draft;
   onDraft: (draft: Draft) => void;
+  pictures: AddedPicture[];
+  onAddPictures: (files: File[]) => void;
+  onRemovePicture: (id: string) => void;
   /** A message is on its way, or an answer under way. Typing goes on. */
   isBusy: boolean;
   canStop: boolean;
@@ -34,19 +43,47 @@ interface ComposerProps {
 }
 
 export const Composer = ({
-  chat, area, providerName, draft, onDraft, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
+  chat, area, providerName, models, draft, onDraft, pictures, onAddPictures, onRemovePicture, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
 }: ComposerProps) => {
   const input = useRef<HTMLTextAreaElement>(null);
+  const listId = useId();
+  /** Where the caret was when the words last changed: what stands there can ask for a note or a command. */
+  const [caret, setCaret] = useState<number | null>(null);
+  const [marked, setMarked] = useState(0);
+  const [isDropping, setIsDropping] = useState(false);
+  /** Why something was not added. */
+  const [problem, setProblem] = useState<string | null>(null);
   /** How far back an earlier message was fetched, and its words. */
   const recalled = useRef<{ chatId: string | undefined; index: number; text: string } | null>(null);
-  const canSend = draft.text.trim() !== "" && !isBusy && !isOffline;
+  const canSend = (draft.text.trim() !== "" || pictures.length > 0) && !isBusy && !isOffline;
   const approval = chat?.approvals[0];
   const waiting = (chat?.approvals.length ?? 1) - 1;
+  const provider = models.providers.find(({ id }) => id === models.selection.providerId);
+  const commands = provider?.commands ?? [];
+  const suggestions = caret === null ? null : suggest(draft.text, caret, area.notePaths, commands);
+  const isSuggesting = suggestions !== null && suggestions.items.length > 0;
+  const at = Math.min(marked, Math.max(0, (suggestions?.items.length ?? 1) - 1));
+
+  const change = (part: Partial<Draft>) => onDraft({ ...draft, ...part });
+  /** The pins with these added, or those there are when there is no room. */
+  const pin = (path: string): string[] => {
+    if (draft.pinned.includes(path)) return draft.pinned;
+    if (draft.pinned.length < MAX_AI_PINNED) return [...draft.pinned, path];
+    setProblem(`At most ${MAX_AI_PINNED} notes can be pinned.`);
+    return draft.pinned;
+  };
+  /** A link to a note, as it is typed: by name, or by path where two notes have the name. */
+  const linkWords = (path: string): string => {
+    const name = noteName(path);
+    const isShared = area.notePaths.some(other => other !== path && noteName(other).toLowerCase() === name.toLowerCase());
+    return `@[[${isShared ? path.replace(/\.md$/, "") : name}]] `;
+  };
 
   // Together with the new text: a frame later it would move under words typed meanwhile.
   const nextCaret = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (nextCaret.current === null) return;
+    input.current?.focus();
     input.current?.setSelectionRange(nextCaret.current, nextCaret.current);
     nextCaret.current = null;
   });
@@ -66,11 +103,23 @@ export const Composer = ({
     const observer = new ResizeObserver(measure);
     cards.forEach(card => observer.observe(card));
     return () => observer.disconnect();
-  }, [approval, notice, isOffline, onCover]);
+  }, [approval, notice, isOffline, onCover, problem]);
+
+  const take = (key: string) => {
+    if (!suggestions) return;
+    const rest = draft.text.slice(suggestions.to);
+    const word = suggestions.kind === "note" ? linkWords(key) : `/${key} `;
+    change({
+      text: draft.text.slice(0, suggestions.from) + word + rest.replace(/^ /, ""),
+      ...(suggestions.kind === "note" && { pinned: pin(key) }),
+    });
+    setCaret(null);
+    nextCaret.current = suggestions.from + word.length;
+  };
 
   /** Fetches an earlier message into an empty input. */
   const recall = (step: 1 | -1): boolean => {
-    const own = (chat?.messages ?? []).flatMap(message => (message.role === "user" ? [message.text] : [])).reverse();
+    const own = (chat?.messages ?? []).flatMap(message => (message.role === "user" && message.text ? [message.text] : [])).reverse();
     if (recalled.current && (recalled.current.text !== draft.text || recalled.current.chatId !== chat?.id)) recalled.current = null;
     if (!recalled.current && (step === -1 || draft.text.trim() !== "")) return false;
     const index = (recalled.current?.index ?? -1) + step;
@@ -85,38 +134,157 @@ export const Composer = ({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key, nativeEvent } = event;
     if (nativeEvent.isComposing) return;
+    if (isSuggesting) {
+      const count = suggestions.items.length;
+      const step = key === "ArrowDown" || (event.ctrlKey && key === "n") ? 1 : key === "ArrowUp" || (event.ctrlKey && key === "p") ? -1 : 0;
+      if (step !== 0) setMarked((at + step + count) % count);
+      else if (key === "Enter" || key === "Tab") take(suggestions.items[at]!.key);
+      else if (key === "Escape") setCaret(null);
+      else return;
+      event.preventDefault();
+      // Escape here closes the list, not what is around the chat.
+      event.stopPropagation();
+      return;
+    }
     if (key === "ArrowUp" || key === "ArrowDown") {
       if (!event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && recall(key === "ArrowUp" ? 1 : -1)) event.preventDefault();
     } else if (key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (canSend) onSend();
+      if (canSend) {
+        setCaret(null);
+        onSend();
+      }
     }
   };
 
+  const addPictures = (files: File[]) => {
+    if (provider && !provider.takesPictures) return setProblem(`${provider.name} takes no pictures.`);
+    const usable = files.filter(file => AI_PICTURE_TYPES.includes(file.type) && file.size <= MAX_AI_PICTURE_BYTES);
+    const room = MAX_AI_PICTURES - pictures.length;
+    if (usable.length < files.length) setProblem("Only pictures up to 5 MB can be added: PNG, JPEG, GIF or WebP.");
+    else setProblem(usable.length > room ? `At most ${MAX_AI_PICTURES} pictures go with a message.` : null);
+    if (room > 0 && usable.length > 0) onAddPictures(usable.slice(0, room));
+  };
+  const onPaste = (event: ClipboardEvent) => {
+    const files = [...event.clipboardData.files];
+    if (files.length === 0) return;
+    event.preventDefault();
+    addPictures(files);
+  };
+  const accepts = ({ dataTransfer }: DragEvent) => dataTransfer.types.includes("Files") || area.isNoteDrag?.(dataTransfer) === true;
+  const onDrop = (event: DragEvent) => {
+    if (!accepts(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDropping(false);
+    if (event.dataTransfer.types.includes("Files")) return addPictures([...event.dataTransfer.files]);
+    const path = area.readDroppedNote?.(event.dataTransfer);
+    if (!path || !area.notePaths.includes(path)) return;
+    const position = input.current?.selectionEnd ?? draft.text.length;
+    const before = draft.text.slice(0, position);
+    const word = `${before && !/\s$/.test(before) ? " " : ""}${linkWords(path)}`;
+    change({ text: before + word + draft.text.slice(position), pinned: pin(path) });
+    nextCaret.current = position + word.length;
+  };
+
   const { activeNote } = area;
+  const isActivePinned = activeNote !== null && draft.pinned.includes(activeNote.path);
+  const showsActive = activeNote !== null && (!isActivePinned || activeNote.lines !== undefined);
+  const typedLinks = linksIn(draft.text, area.notePaths)
+    .filter((link, index, all) => !(link.path && draft.pinned.includes(link.path)) && all.findIndex(other => other.label === link.label) === index);
+  const command = commands.find(({ name }) => draft.text === `/${name} `);
   const usage = chat?.usage;
   const share = usage ? Math.round((usage.used / usage.size) * 100) : 0;
   return (
-    <div ref={root} className={styles.composer}>
+    <div
+      ref={root}
+      className={styles.composer}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !problem || notice) return;
+        event.preventDefault();
+        setProblem(null);
+      }}
+    >
       {/* All of these lie over the end of the messages, so nothing moves when one comes. */}
       {approval && <Approval key={approval.id} approval={approval} waiting={waiting} area={area} onAnswer={choice => onAnswer(approval.id, choice)} />}
+      {!approval && isSuggesting && (
+        <ul className={styles.suggestions} id={listId} role="listbox" aria-label={suggestions.kind === "note" ? "Notes" : "Commands"}>
+          {suggestions.items.map((item, index) => (
+            <li
+              key={item.key}
+              id={`${listId}-${index}`}
+              ref={index === at ? element => element?.scrollIntoView?.({ block: "nearest" }) : undefined}
+              role="option"
+              aria-selected={index === at}
+              // The caret stays in the text.
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => take(item.key)}
+            >
+              <span className={styles.suggestionName}>{item.name}</span>
+              <span className={styles.suggestionDetail}>{item.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {isOffline ? <Notice notice={OFFLINE} /> : notice && <Notice notice={notice} onClose={onCloseNotice} onRetry={isBusy ? undefined : onRetry} />}
-      <div className={styles.box}>
-        {activeNote && (
+      {problem && !isOffline && !notice && <Notice notice={{ tone: "error", title: "Not added", message: problem }} onClose={() => setProblem(null)} />}
+      <div
+        className={styles.box}
+        data-dropping={isDropping || undefined}
+        onDragOver={event => {
+          if (!accepts(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = "copy";
+          setIsDropping(true);
+        }}
+        onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDropping(false); }}
+        onDrop={onDrop}
+      >
+        {(showsActive || draft.pinned.length > 0) && (
           <div className={styles.context} role="group" aria-label="Sent with your message">
-            <span className={styles.chip} data-off={draft.activeNoteOff || undefined}>
-              <span className={styles.chipName} title={`The note you are reading: ${activeNote.path}`}>@{noteName(activeNote.path)}</span>
-              <button
-                type="button"
-                className={styles.chipButton}
-                title={draft.activeNoteOff ? "Send the note you are reading" : "Do not send the note you are reading"}
-                aria-label="Send the note you are reading"
-                aria-pressed={!draft.activeNoteOff}
-                onClick={() => onDraft({ ...draft, activeNoteOff: !draft.activeNoteOff })}
-              >
-                {draft.activeNoteOff ? <LuPlus aria-hidden="true" /> : <LuX aria-hidden="true" />}
-              </button>
-            </span>
+            {showsActive && (
+              <span className={styles.chip} data-off={draft.activeNoteOff || undefined}>
+                <button type="button" className={styles.chipName} title={`The note you are reading. Open ${activeNote.path}`} onClick={() => area.openNote(activeNote.path)}>
+                  @{noteName(activeNote.path)}{activeNote.lines && `:${activeNote.lines.from}-${activeNote.lines.to}`}
+                </button>
+                {!isActivePinned && (
+                  <button type="button" className={styles.chipButton} title="Pin: send it with every message" aria-label={`Pin ${noteName(activeNote.path)}`} onClick={() => change({ pinned: pin(activeNote.path) })}>
+                    <LuPin aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.chipButton}
+                  title={draft.activeNoteOff ? "Send the note you are reading" : "Do not send the note you are reading"}
+                  aria-label="Send the note you are reading"
+                  aria-pressed={!draft.activeNoteOff}
+                  onClick={() => change({ activeNoteOff: !draft.activeNoteOff })}
+                >
+                  {draft.activeNoteOff ? <LuPlus aria-hidden="true" /> : <LuX aria-hidden="true" />}
+                </button>
+              </span>
+            )}
+            {draft.pinned.map(path => {
+              const isMissing = !area.notePaths.includes(path);
+              return (
+                <span key={path} className={styles.chip} data-pinned="" data-missing={isMissing || undefined}>
+                  <LuPin aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={styles.chipName}
+                    title={isMissing ? `Missing: ${path} is not there and is not sent` : `Pinned: sent with every message. Open ${path}`}
+                    disabled={isMissing}
+                    onClick={() => area.openNote(path)}
+                  >
+                    {noteName(path)}{isMissing && " (missing)"}
+                  </button>
+                  <button type="button" className={styles.chipButton} title="Unpin" aria-label={`Unpin ${noteName(path)}`} onClick={() => change({ pinned: draft.pinned.filter(pinned => pinned !== path) })}>
+                    <LuX aria-hidden="true" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
         <div className={styles.field}>
@@ -127,12 +295,36 @@ export const Composer = ({
             rows={2}
             maxLength={MAX_AI_PROMPT_LENGTH}
             value={draft.text}
-            placeholder={`Message ${providerName}`}
+            placeholder={`Message ${providerName} · @ for notes · / for commands`}
             aria-label={`Message ${providerName}`}
-            onChange={event => onDraft({ ...draft, text: event.target.value })}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={isSuggesting}
+            aria-controls={isSuggesting ? listId : undefined}
+            aria-activedescendant={isSuggesting ? `${listId}-${at}` : undefined}
+            onChange={event => {
+              change({ text: event.target.value });
+              setCaret(event.target.selectionStart);
+              setMarked(0);
+            }}
             onKeyDown={onKeyDown}
+            onBlur={() => setCaret(null)}
+            onPaste={onPaste}
           />
+          {command?.hint && <div className={styles.hint} aria-hidden="true"><span>{draft.text}</span>{command.hint}</div>}
         </div>
+        {typedLinks.length > 0 && (
+          <div className={styles.links}>
+            {typedLinks.map(link => link.path && (
+              <button key={link.start} type="button" className={styles.link} title={`Open ${link.path}`} onClick={() => area.openNote(link.path!)}>{link.label}</button>
+            ))}
+          </div>
+        )}
+        {pictures.length > 0 && (
+          <div className={styles.pictures}>
+            <AddedPictures pictures={pictures} onRemove={onRemovePicture} />
+          </div>
+        )}
         <div className={styles.toolbar}>
           {usage && (
             <span
@@ -144,7 +336,20 @@ export const Composer = ({
             </span>
           )}
           <span className={styles.space} />
-          {chat?.model && <span className={styles.model} title={`${providerName}'s own choice of model and effort`}>{[chat.model.name, chat.model.effort].filter(Boolean).join(" · ")}</span>}
+          {models.selection.providerId && (
+            <ModelPicker
+              selection={models.selection}
+              providers={models.providers}
+              favorites={models.favorites}
+              disabled={isBusy}
+              isRefreshing={models.isRefreshing}
+              problem={models.refreshProblem}
+              onChooseModel={models.chooseModel}
+              onChooseOption={models.chooseOption}
+              onToggleFavorite={ref => void models.toggleFavorite(ref)}
+              onRefresh={models.refresh}
+            />
+          )}
           {canStop ? (
             <button type="button" className={styles.send} data-stop="" aria-label="Stop the answer" title="Stop the answer" disabled={isOffline} onClick={() => { onStop(); input.current?.focus(); }}>
               <LuSquare aria-hidden="true" />

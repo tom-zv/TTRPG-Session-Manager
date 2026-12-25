@@ -7,7 +7,7 @@ import type { AiAnswer, AiApproval, AiChat, AiChatUpdate, AiPlanEntry } from "./
 import { applyAiUpdate, findLatestPlan, summarizePlan } from "./chatUpdates.js";
 
 const EMPTY: AiChat = {
-  id: "c", title: null, providerId: "p", updatedAt: "2026-01-01T00:00:00.000Z", state: "idle", messages: [], approvals: [], model: null, usage: null,
+  id: "c", title: null, providerId: "p", updatedAt: "2026-01-01T00:00:00.000Z", state: "idle", messages: [], approvals: [], model: null, choice: null, usage: null,
 };
 const prompt = (id: string): AiChatUpdate =>
   ({ type: "prompt", message: { id, role: "user", text: id }, answerId: `answer ${id}`, title: "T", at: "2026-01-02T00:00:00.000Z" });

@@ -3,7 +3,7 @@
  * (Copyright 2025-2026 RAIT-09, Apache-2.0, see licenses/obsidian-agent-client/).
  * Changed: reads this app's chat model, and has one size limit in bytes.
  */
-import type { AiMessage, AiToolCall } from "shared/domain/ai/chat.js";
+import type { AiMessage, AiToolCall, AiUserMessage } from "shared/domain/ai/chat.js";
 
 /** About 16,000 tokens. */
 const MAX_BYTES = 64_000;
@@ -24,10 +24,20 @@ function summarizeTool({ title, places, diffs, state }: AiToolCall): string {
   return `[Tool: ${text.length > MAX_TOOL_SUMMARY ? `${text.slice(0, MAX_TOOL_SUMMARY - 1).trimEnd()}…` : text} (${state})]`;
 }
 
+/** What went with a message beside its words, a line each. */
+function sentAlong({ activeNote, pinned, pictures }: AiUserMessage): string[] {
+  const lines = activeNote?.lines;
+  return [
+    ...(pinned ? [`(pinned notes: ${pinned.join(", ")})`] : []),
+    ...(activeNote ? [`(open note: ${activeNote.path}${lines ? `, marked lines ${lines.from}-${lines.to}` : ""})`] : []),
+    ...(pictures ? [`(${pictures.length} ${pictures.length === 1 ? "picture" : "pictures"}, not given again)`] : []),
+  ];
+}
+
 function formatTurn(message: AiMessage): string | null {
   if (message.role === "switch") return null;
   const parts = message.role === "user"
-    ? [...(message.activeNote ? [`(open note: ${message.activeNote.path})`] : []), message.text.trim()]
+    ? [...sentAlong(message), message.text.trim()]
     : message.parts.flatMap(part => (part.type === "text" ? [part.text.trim()] : part.type === "tool" ? [summarizeTool(part.call)] : []));
   const text = parts.filter(Boolean).join("\n");
   return text && `${message.role === "user" ? "User" : "Assistant"}:\n${quoteSlashCommands(text)}`;

@@ -1,0 +1,361 @@
+.trigger {
+  display: inline-flex;
+  gap: 0.375rem;
+  min-width: 0;
+  max-width: 14.5rem;
+  height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.trigger:hover:not(:disabled),
+.trigger[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.trigger svg {
+  flex-shrink: 0;
+}
+
+.trigger > svg:last-child {
+  width: 12px;
+  height: 12px;
+}
+
+.triggerName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popover {
+  width: min(27.5rem, calc(100vw - 1rem));
+  padding: 0;
+  overflow: hidden;
+}
+
+.columns {
+  display: flex;
+  height: min(20.5rem, 70vh);
+}
+
+.rail {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+  width: 2.875rem;
+  padding-block: var(--spacing-sm);
+  border-right: 1px solid var(--border-color-dark);
+  background: var(--bg-secondary);
+}
+
+.rule {
+  width: 1.25rem;
+  height: 1px;
+  background: var(--border-color);
+}
+
+.railItem {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+
+.railItem:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.railItem[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.railItem[data-off] {
+  opacity: 0.5;
+}
+
+.models {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.searchRow {
+  display: flex;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color-dark);
+}
+
+.searchRow input {
+  flex: 1;
+  min-width: 0;
+  height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.refresh {
+  flex-shrink: 0;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+
+.refresh:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.refresh[data-busy] svg {
+  animation: turn 0.9s linear infinite;
+}
+
+@keyframes turn {
+  to { transform: rotate(360deg); }
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.heading {
+  padding: 0.375rem var(--spacing-sm) 0.1875rem;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.model {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.model[data-marked] {
+  background: var(--bg-hover);
+}
+
+.model[data-active] {
+  background: var(--selected-bg);
+}
+
+.model[data-active][data-marked] {
+  background: rgba(var(--accent-primary-rgb), 0.26);
+}
+
+.modelName {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  padding-left: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.modelName > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelName svg {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+
+.star {
+  flex-shrink: 0;
+  width: 1.625rem;
+  height: 1.625rem;
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+
+.model[data-marked] .star,
+.star[aria-pressed="true"],
+.star:focus-visible {
+  opacity: 1;
+}
+
+.star:hover {
+  color: var(--text-primary);
+}
+
+.star[aria-pressed="true"],
+.railItem[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+
+.star[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--spacing-sm);
+  width: 10.25rem;
+  padding: var(--spacing-xs);
+  border-left: 1px solid var(--border-color-dark);
+  background: var(--bg-secondary);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.375rem;
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  text-align: start;
+}
+
+.choice:hover {
+  background: var(--bg-hover);
+}
+
+.choice[role="radio"][aria-checked="true"] {
+  background: var(--selected-bg);
+}
+
+.choice:focus-visible {
+  outline-offset: -2px;
+}
+
+.choiceName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice > svg {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+
+.bars {
+  flex-shrink: 0;
+  width: 1.125rem;
+  line-height: 0;
+  color: var(--text-secondary);
+}
+
+.default {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.toggle {
+  position: relative;
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1rem;
+  border-radius: var(--radius-pill);
+  background: var(--border-color-light);
+  transition: background-color var(--transition-fast) ease;
+}
+
+.toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--text-on-accent);
+  transition: transform var(--transition-fast) ease;
+}
+
+[aria-checked="true"] > .toggle {
+  background: var(--accent-primary);
+}
+
+[aria-checked="true"] > .toggle::after {
+  transform: translateX(0.75rem);
+}
+
+.none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: 0.75rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.none p {
+  margin: 0;
+}
+
+.none code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* The panel can stand in a window of any width; the three columns need about 26rem. */
+@media (max-width: 420px) {
+  .columns {
+    flex-wrap: wrap;
+    height: auto;
+    max-height: 75vh;
+    overflow-y: auto;
+  }
+
+  .rail,
+  .models {
+    height: 12.5rem;
+  }
+
+  .models {
+    flex: 1 1 calc(100% - 3rem);
+  }
+
+  .side {
+    width: 100%;
+    border-top: 1px solid var(--border-color-dark);
+    border-left: 0;
+  }
+}

@@ -6,7 +6,7 @@ import { FakeSocket } from "src/test/fakes/socket.js";
 import { createChatFeed, type ChatFeed } from "./chatFeed.js";
 
 const chat = (text = ""): AiChat => ({
-  id: "c", title: "Harbour", providerId: "claude", updatedAt: "2026-12-25T10:00:00.000Z", state: "working", approvals: [], model: null, usage: null,
+  id: "c", title: "Harbour", providerId: "claude", updatedAt: "2026-12-25T10:00:00.000Z", state: "working", approvals: [], model: null, choice: null, usage: null,
   messages: [{ id: "u", role: "user", text: "Hi" }, { id: "a", role: "answer", state: "running", parts: text ? [{ type: "text", text }] : [] }],
 });
 const update = (number: number, text: string, run = "one"): AiNumberedUpdate => ({ chatId: "c", run, number, update: { type: "text", text } });

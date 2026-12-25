@@ -38,6 +38,7 @@ import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
 import type { CueTarget, RenderedNote } from "../services/cueTargets.js";
 import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
 import { movedLine } from "../services/movedPassage.js";
+import { clearMarkedLines, markLines, selectedSourceLines } from "../services/markedLines.js";
 import {
   isEditDirty,
   NOTHING_PENDING,
@@ -468,6 +469,25 @@ export function NoteView({
       release();
     };
   }, []);
+
+  const readContent = currentEdit ? null : note.data?.content ?? null;
+  // The lines marked while reading. In the editor it tells them itself.
+  useEffect(() => {
+    if (path === null || readContent === null || !isActivePane) return;
+    const onSelection = () => {
+      const selection = document.getSelection();
+      const body = bodyRef.current;
+      // A selection that went elsewhere, as into the chat, leaves what was marked.
+      if (!body || !selection?.anchorNode || !body.contains(selection.anchorNode)) return;
+      const lines = selection.isCollapsed ? null : selectedSourceLines(body, selection.getRangeAt(0));
+      if (lines) markLines(path, readContent, lines.from, lines.to);
+      else clearMarkedLines(path);
+    };
+    document.addEventListener("selectionchange", onSelection);
+    return () => document.removeEventListener("selectionchange", onSelection);
+  }, [isActivePane, path, readContent]);
+  // They were lines of this text.
+  useEffect(() => () => { if (path !== null) clearMarkedLines(path); }, [path, readContent]);
 
   const editId = currentEdit?.id;
   const updateCurrentEdit = useCallback((update: SetStateAction<NoteEditSession>) => {

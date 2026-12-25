@@ -4,3 +4,5 @@ export { AiFeature } from "./AiFeature.js";
 export { AiDialog } from "./LazyAiDialog.js";
 export { AiChatDock } from "./LazyAiChatDock.js";
 export type { AiChatArea } from "./chat/area.js";
+// Small and without the chat: the pins are renamed also when no chat was opened.
+export { renameAiPins } from "./chat/draftStore.js";

@@ -1,11 +1,12 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
-import { LuCheck, LuChevronRight, LuCopy, LuEllipsis, LuSparkles, LuX } from "react-icons/lu";
+import { LuCheck, LuChevronRight, LuCopy, LuEllipsis, LuPin, LuSparkles, LuX } from "react-icons/lu";
 import type { AiAnswer, AiMessage, AiToolCall, AiUserMessage } from "shared/domain/ai/chat.js";
 import { NoteMarkdown } from "src/pages/Notes/components/NoteMarkdown/NoteMarkdown.js";
 import { answerBlocks } from "./answerBlocks.js";
 import type { AiChatArea } from "./area.js";
 import { DiffView } from "./DiffView.js";
 import { ToolIcon } from "./icons.js";
+import { StoredPictures } from "./ImageStrip.js";
 import { linksIn, noteName } from "./noteLinks.js";
 import styles from "./Message.module.css";
 
@@ -74,9 +75,12 @@ const CopyButton = ({ text }: { text: string }) => {
   );
 };
 
-const NoteChip = ({ path, label, area }: { path: string | undefined; label: string; area: AiChatArea }) => (path && area.notePaths.includes(path)
-  ? <button type="button" className={styles.chip} title={`Open ${path}`} onClick={() => area.openNote(path)}>{label}</button>
-  : <span className={styles.chip} data-missing="">{label}</span>);
+const NoteChip = ({ path, label, area, isPinned }: { path: string | undefined; label: string; area: AiChatArea; isPinned?: boolean }) => {
+  const words = <>{isPinned && <LuPin aria-label="Pinned" />}{label}</>;
+  return path && area.notePaths.includes(path)
+    ? <button type="button" className={styles.chip} title={`Open ${path}`} onClick={() => area.openNote(path)}>{words}</button>
+    : <span className={styles.chip} data-missing="">{words}</span>;
+};
 
 const UserText = ({ text, area }: { text: string; area: AiChatArea }) => {
   const parts: ReactNode[] = [];
@@ -89,13 +93,25 @@ const UserText = ({ text, area }: { text: string; area: AiChatArea }) => {
   return <p className={styles.userText} dir="auto">{parts}</p>;
 };
 
-const UserMessage = ({ message, area }: { message: AiUserMessage; area: AiChatArea }) => (
+const contextLabel = ({ path, lines }: NonNullable<AiUserMessage["activeNote"]>) =>
+  `@${noteName(path)}${lines ? `:${lines.from}-${lines.to}` : ""}`;
+
+interface Owner {
+  userId: number;
+  chatId: string;
+}
+
+const UserMessage = ({ message, area, userId, chatId }: { message: AiUserMessage; area: AiChatArea } & Owner) => (
   <div className={styles.user}>
-    {message.activeNote && (
-      <div className={styles.context}><NoteChip path={message.activeNote.path} label={`@${noteName(message.activeNote.path)}`} area={area} /></div>
+    {(message.activeNote || message.pinned) && (
+      <div className={styles.context}>
+        {message.activeNote && <NoteChip path={message.activeNote.path} label={contextLabel(message.activeNote)} area={area} />}
+        {message.pinned?.map(path => <NoteChip key={path} path={path} label={noteName(path)} area={area} isPinned />)}
+      </div>
     )}
-    <UserText text={message.text} area={area} />
-    <CopyButton text={message.text} />
+    {message.pictures && <StoredPictures userId={userId} chatId={chatId} pictures={message.pictures} />}
+    {message.text && <UserText text={message.text} area={area} />}
+    {message.text && <CopyButton text={message.text} />}
   </div>
 );
 
@@ -133,10 +149,10 @@ const Answer = ({ message, area }: { message: AiAnswer; area: AiChatArea }) => {
 };
 
 /** One message. Unchanged ones are not drawn again while the last one grows. */
-export const Message = memo(function Message({ message, area }: { message: AiMessage; area: AiChatArea }) {
+export const Message = memo(function Message({ message, area, userId, chatId }: { message: AiMessage; area: AiChatArea } & Owner) {
   switch (message.role) {
     case "user":
-      return <UserMessage message={message} area={area} />;
+      return <UserMessage message={message} area={area} userId={userId} chatId={chatId} />;
     case "answer":
       return <Answer message={message} area={area} />;
     case "switch":

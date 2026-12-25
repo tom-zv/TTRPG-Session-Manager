@@ -75,7 +75,9 @@ export const AiDialog = ({ userId, returnFocusRef, onClose }: AiDialogProps) => 
 
 /** The program of each agent at the server. Looking starts none. */
 const Agents = ({ userId }: { userId: number }) => {
-  const { data, error } = useAiProviders(userId, true);
+  const providers = useAiProviders(userId, true);
+  const { error } = providers;
+  const data = providers.data?.providers;
   return (
     <section aria-labelledby="ai-agents" className={styles.lock}>
       <h3 id="ai-agents" className={styles.heading}>Agents</h3>
