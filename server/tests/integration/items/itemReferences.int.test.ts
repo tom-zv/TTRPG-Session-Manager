@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { dnd5ePool } from 'src/db.js';
 import { addEntity, encounterRequest, removeEntity } from '../../fixtures/encounters.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
-import type { Item, ItemDetails, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
+import type { Item, ItemDetails, ItemResolveResult, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
 import type { PcCatalogEquipmentSuggestion, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { RecordUsage } from 'shared/domain/dnd5e/references.js';
@@ -67,6 +67,60 @@ test('renaming an item repairs the tags and equipment that mean it, and leaves t
   await createItem('Screaming Lantern');
   expect((await rename('Silent Lantern')).renamed).toMatchObject({ total: 0 });
   expect((await rename('silent lantern')).renamed).toBeUndefined();
+});
+
+test('renaming an item repairs choice value item links with and without a source, and leaves ambiguous ones', async () => {
+  const { send, campaign, itemInput, createItem, createOption } = await createCompendium();
+  const lantern = await createItem('Whispering Lantern');
+  const readOption = async (id: number) =>
+    (await send('get', `/pc-options/${id}`).expect(200)).body as PcCatalogOptionDetail;
+  const resolve = async (refs: Array<{ name: string; source?: string }>) =>
+    ((await send('post', `/items/resolve?campaignId=${campaign.id}`, { refs }).expect(200)).body as ItemResolveResult)
+      .results.map(result => result.item?.id ?? null);
+
+  const option = await createOption('Lantern Bearer', {
+    choices: [{
+      key: 'kit', label: 'Choose a kit', kind: 'proficiency', count: 1,
+      values: [
+        { value: 'tool:sourced', label: 'Sourced lantern', category: 'tool', item: { name: 'Whispering Lantern', source: 'homebrew' } },
+        { value: 'tool:unsourced', label: 'Plain lantern', category: 'tool', item: { name: 'Whispering Lantern' } },
+        { value: 'tool:other', label: 'Other printing', category: 'tool', item: { name: 'Whispering Lantern', source: 'ASHES' } },
+        { value: 'tool:unlinked', label: 'Chalk', category: 'tool' },
+      ],
+    }],
+  });
+
+  // Unique item rename: both sourced and unsourced values follow, other printing stays, and resolve finds the same item.
+  const first = (await send('put', `/items/${lantern.id}`, itemInput('Screaming Lantern')).expect(200)).body as ItemWriteResult;
+  expect(first.renamed).toEqual({ entities: 0, items: 0, options: 1, spells: 0, characters: 0, total: 1 });
+  const afterFirst = await readOption(option.id);
+  expect(afterFirst.revision).toBe(option.revision! + 1);
+  expect(afterFirst.choices[0]).toEqual({
+    key: 'kit', label: 'Choose a kit', kind: 'proficiency', count: 1,
+    values: [
+      { value: 'tool:sourced', label: 'Sourced lantern', category: 'tool', item: { name: 'Screaming Lantern', source: 'homebrew' } },
+      { value: 'tool:unsourced', label: 'Plain lantern', category: 'tool', item: { name: 'Screaming Lantern' } },
+      { value: 'tool:other', label: 'Other printing', category: 'tool', item: { name: 'Whispering Lantern', source: 'ASHES' } },
+      { value: 'tool:unlinked', label: 'Chalk', category: 'tool' },
+    ],
+  });
+  const valuesAfterFirst = afterFirst.choices[0].kind === 'proficiency' ? afterFirst.choices[0].values : [];
+  expect(await resolve([valuesAfterFirst[0].item!, valuesAfterFirst[1].item!])).toEqual([lantern.id, lantern.id]);
+
+  // Renaming onto a name shared with another source qualifies the unsourced link, and resolve still returns the same item.
+  await createItem('Glowing Lantern', { source: 'ASHES' });
+  const second = (await send('put', `/items/${lantern.id}`, itemInput('Glowing Lantern')).expect(200)).body as ItemWriteResult;
+  expect(second.renamed).toMatchObject({ options: 1, total: 1 });
+  const afterSecond = await readOption(option.id);
+  const valuesAfterSecond = afterSecond.choices[0].kind === 'proficiency' ? afterSecond.choices[0].values : [];
+  expect(valuesAfterSecond[1].item).toEqual({ name: 'Glowing Lantern', source: 'homebrew' });
+  expect(await resolve([valuesAfterSecond[0].item!, valuesAfterSecond[1].item!])).toEqual([lantern.id, lantern.id]);
+
+  // A value whose reference fits two live items stays untouched.
+  await createItem('Glowing Lantern');
+  const third = (await send('put', `/items/${lantern.id}`, itemInput('Silent Lantern')).expect(200)).body as ItemWriteResult;
+  expect(third.renamed).toMatchObject({ options: 0, total: 0 });
+  expect(await readOption(option.id)).toMatchObject({ revision: afterSecond.revision, choices: afterSecond.choices });
 });
 
 test('only boards still using a repaired template see its committed item rename, once even after a retry', async () => {

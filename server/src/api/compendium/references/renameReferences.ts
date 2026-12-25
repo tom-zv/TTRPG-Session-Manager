@@ -1,6 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
-import { isTextSuggestion, type PcCatalogEquipmentSuggestion, type PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
+import { isTextSuggestion, type PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
@@ -8,6 +8,7 @@ import { spellKey, type SpellRef } from "shared/domain/dnd5e/spell.js";
 import { pcCatalogSearchText } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import { fetchSpellRefIndex } from "src/api/compendium/spells/spellModel.js";
+import type { PcCatalogContent } from "src/imports/5etools/convert/pc-catalog-converter.js";
 
 // Repairs the references to a renamed catalog record: the {@tag name|source} text of the four
 // Compendium families, and the names stored next to a spell's id. `official` columns keep the
@@ -200,6 +201,33 @@ function renameItemSpells({ spells, effects }: ItemSpellDetails, spellId: number
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+type PcCatalogStoredChoice = PcCatalogContent["choices"][number];
+
+const filterHasSource = (sources: string[] | undefined, source: string) =>
+  !sources?.length || sources.some(entry => same(entry.split("|")[0], source));
+
+/** A spell choice's startsAs and filter.names, or an item-linked choice value's item, after a rename. */
+function renameOptionChoice(choice: PcCatalogStoredChoice, record: RenamedRecord): PcCatalogStoredChoice {
+  if (record.tag === "spell" && choice.kind === "spell") {
+    const startsAs = choice.startsAs && renameReference(choice.startsAs, record);
+    const renameNames = Boolean(choice.filter.names?.length) && record.followUnsourced && !record.qualifyUnsourced
+      && !same(record.from.name, record.to.name)
+      && filterHasSource(choice.filter.sources, record.from.source)
+      && filterHasSource(choice.filter.sources, record.to.source);
+    const filter = renameNames
+      ? { ...choice.filter, names: choice.filter.names!.map(name => same(name, record.from.name) ? record.to.name : name) }
+      : choice.filter;
+    return { ...choice, ...(startsAs ? { startsAs } : {}), filter };
+  }
+  if (record.tag === "item" && "values" in choice) {
+    return {
+      ...choice,
+      values: choice.values.map(value => value.item ? { ...value, item: renameReference(value.item, record) } : value),
+    };
+  }
+  return choice;
+}
+
 /** Rewrites the locked candidates' text and structured names, and returns the records that changed. */
 async function repairCandidates(
   connection: PoolConnection, ids: ReferencingIds, recordId: number, record: RenamedRecord,
@@ -246,18 +274,19 @@ async function repairCandidates(
     }
   }
   if (ids.options.size > 0) {
-    const [rows] = await connection.query<Array<RowDataPacket & {
-      id: number;
-      content: Parameters<typeof pcCatalogSearchText>[0] & { metadata?: Partial<Record<"spellSuggestions" | "equipmentSuggestions", PcCatalogEquipmentSuggestion[]>> };
-    }>>("SELECT id, content FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]]);
+    const [rows] = await connection.query<Array<RowDataPacket & { id: number; content: PcCatalogContent }>>(
+      "SELECT id, content FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]],
+    );
     for (const { id, content } of rows) {
       const next = renameTagsIn(content, record);
-      const list = record.tag === "spell" ? "spellSuggestions" as const : record.tag === "item" ? "equipmentSuggestions" as const : null;
-      const suggestions = list && next.metadata?.[list];
-      // Text equipment names no item, so a rename leaves it as written.
-      if (next.metadata && suggestions) {
-        next.metadata[list] = suggestions.map(suggestion => isTextSuggestion(suggestion) ? suggestion : renameReference(suggestion, record));
+      if (record.tag === "spell" && next.metadata?.spellSuggestions) {
+        next.metadata.spellSuggestions = next.metadata.spellSuggestions.map(suggestion => renameReference(suggestion, record));
+      } else if (record.tag === "item" && next.metadata?.equipmentSuggestions) {
+        // Text equipment names no item, so a rename leaves it as written.
+        next.metadata.equipmentSuggestions = next.metadata.equipmentSuggestions.map(suggestion =>
+          isTextSuggestion(suggestion) ? suggestion : renameReference(suggestion, record));
       }
+      if (next.choices) next.choices = next.choices.map(choice => renameOptionChoice(choice, record));
       if (sameJson(next, content)) continue;
       await connection.execute(
         "UPDATE dnd5e.pc_catalog_options SET content = ?, search_text = ?, revision = revision + 1 WHERE id = ?",

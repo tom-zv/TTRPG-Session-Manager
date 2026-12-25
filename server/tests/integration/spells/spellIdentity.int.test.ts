@@ -1,6 +1,6 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogOptionDetail, PcCatalogPage } from 'shared/DTO/pcCatalog/types.js';
 import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { Item } from 'shared/domain/dnd5e/item.js';
@@ -210,6 +210,185 @@ describe('renaming a spell', () => {
     const mage = await createEntity('Mage', [{ name: 'Ember Lance' }]);
     await put(lance.id, input({ name: 'cinder spear' })).expect(409);
     expect(await monsterSpells(mage.templateId)).toEqual([{ spellId: lance.id, name: 'Ember Lance' }]);
+  });
+
+  test('renaming a spell repairs option startsAs, filter.names and text in one revision, leaving bystanders and deleted options alone', async () => {
+    const { http, gm, player, campaign, create, rename, createOption } = await setup();
+    const lance = await create();
+    const readOption = async (id: number) =>
+      (await asToken(http.get(`/api/dnd5e/pc-options/${id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    const searchOptions = async (q: string) =>
+      ((await asToken(http.get('/api/dnd5e/pc-options').query({ campaignId: campaign.id, q }), player.token).expect(200)).body as PcCatalogPage)
+        .rows.map(row => row.id);
+
+    const allowance = [{ text: 'On a Long Rest, swap this cantrip.' }];
+    const skillValues = [{ value: 'skill:arcana', label: 'Arcana', category: 'skill' as const }];
+    const option = await createOption('Ember Adept', undefined, {
+      kind: 'feat',
+      description: 'Channel {@spell Ember Lance|homebrew} at will.',
+      metadata: { spellSuggestions: [{ name: 'Ember Lance', source: 'homebrew', mode: 'known' }] },
+      choices: [
+        { key: 'cantrip', label: 'Starting cantrip', kind: 'spell', count: 1, startsAs: { name: 'Ember Lance', source: 'homebrew' }, allowances: allowance, filter: { levels: [0] } },
+        { key: 'picks', label: 'Bonus spell', kind: 'spell', count: 1, filter: { names: ['Light', 'Ember Lance', 'Guidance'] } },
+        { key: 'study', label: 'Study skill', kind: 'skill', count: 1, values: skillValues },
+      ],
+    });
+    const otherPrinting = await createOption('Other Printing', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'cantrip', label: 'Other cantrip', kind: 'spell', count: 1, startsAs: { name: 'Ember Lance', source: 'OTHER' }, filter: { levels: [0] } }],
+    });
+    const labelOnly = await createOption('Label Only', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'note', label: 'Ember Lance technique', kind: 'manual', text: 'Write a note.' }],
+    });
+    const deleted = await createOption('Deleted Option', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'cantrip', label: 'Deleted cantrip', kind: 'spell', count: 1, startsAs: { name: 'Ember Lance', source: 'homebrew' }, filter: { names: ['Ember Lance'] } }],
+    });
+    const [[deletedBefore]] = await dnd5ePool.query<RowDataPacket[]>('SELECT content, revision FROM dnd5e.pc_catalog_options WHERE id = ?', [deleted.id]);
+    await asToken(http.delete(`/api/dnd5e/pc-options/${deleted.id}`), gm.token).expect(204);
+
+    // Rename by name: tag, suggestion, startsAs and filter.names all move in one revision bump.
+    const byName = await rename(lance, { name: 'Cinder Spear' });
+    expect(byName.renamed).toEqual({ entities: 0, items: 0, spells: 0, options: 1, characters: 0, total: 1 });
+    const afterName = await readOption(option.id);
+    expect(afterName.revision).toBe(option.revision! + 1);
+    expect(afterName.sections[0].text).toBe('Channel {@spell Cinder Spear|homebrew} at will.');
+    expect(afterName.metadata.spellSuggestions).toEqual([{ name: 'Cinder Spear', source: 'homebrew', mode: 'known' }]);
+    expect(afterName.choices).toEqual([
+      { key: 'cantrip', label: 'Starting cantrip', kind: 'spell', count: 1, startsAs: { name: 'Cinder Spear', source: 'homebrew' }, allowances: allowance, filter: { levels: [0] } },
+      { key: 'picks', label: 'Bonus spell', kind: 'spell', count: 1, filter: { names: ['Light', 'Cinder Spear', 'Guidance'] } },
+      { key: 'study', label: 'Study skill', kind: 'skill', count: 1, values: skillValues },
+    ]);
+    expect(await searchOptions('Cinder Spear')).toEqual([option.id]);
+    expect(await searchOptions('Ember Lance')).toEqual([]);
+
+    // Rename by source: startsAs follows exact name and source; filter.names stays as written.
+    const bySource = await rename(byName.spell, { source: 'ASHES' });
+    expect(bySource.renamed).toEqual({ entities: 0, items: 0, spells: 0, options: 1, characters: 0, total: 1 });
+    const afterSource = await readOption(option.id);
+    expect(afterSource.revision).toBe(option.revision! + 2);
+    expect(afterSource.choices[0]).toMatchObject({ startsAs: { name: bySource.spell.name, source: bySource.spell.source } });
+    expect(afterSource.choices[1]).toMatchObject({ filter: { names: ['Light', 'Cinder Spear', 'Guidance'] } });
+
+    // Bystanders and the soft-deleted option keep content and revision.
+    expect(await readOption(otherPrinting.id)).toMatchObject({ revision: otherPrinting.revision, choices: otherPrinting.choices });
+    expect(await readOption(labelOnly.id)).toMatchObject({ revision: labelOnly.revision, choices: labelOnly.choices });
+    const [[deletedAfter]] = await dnd5ePool.query<RowDataPacket[]>('SELECT content, revision FROM dnd5e.pc_catalog_options WHERE id = ?', [deleted.id]);
+    expect(deletedAfter).toEqual(deletedBefore);
+  });
+
+  test('filter.names follows only a unique spell name within the filter’s sources', async () => {
+    const { http, gm, create, rename, createOption } = await setup();
+    const readOption = async (id: number) =>
+      (await asToken(http.get(`/api/dnd5e/pc-options/${id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    const choiceNames = async (id: number) => {
+      const choice = (await readOption(id)).choices[0];
+      return choice.kind === 'spell' ? choice.filter.names : undefined;
+    };
+
+    // Unique name: follows case-insensitively and with matching source|edition entry; excluded source stays.
+    const spark = await create({ name: 'Spark Bolt', source: 'XPHB' });
+    const uniqueOpt = await createOption('Unique Filter', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'pick', label: 'Pick', kind: 'spell', count: 1, filter: { names: ['Light', ' spark bolt ', 'Guidance'], sources: ['xphb|2024', 'TCE'] } }],
+    });
+    const excludedOpt = await createOption('Excluded Source', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'pick', label: 'Pick', kind: 'spell', count: 1, filter: { names: ['Spark Bolt'], sources: ['PHB'] } }],
+    });
+    const renamedSpark = await rename(spark, { name: 'Arc Bolt' });
+    expect(renamedSpark.renamed).toMatchObject({ options: 1, total: 1 });
+    expect(await choiceNames(uniqueOpt.id)).toEqual(['Light', 'Arc Bolt', 'Guidance']);
+    expect(await readOption(excludedOpt.id)).toMatchObject({ revision: excludedOpt.revision, choices: excludedOpt.choices });
+
+    // Moving to a source outside filter.sources leaves filter.names alone.
+    await rename(renamedSpark.spell, { name: 'Volt Bolt', source: 'ASHES' });
+    expect(await choiceNames(uniqueOpt.id)).toEqual(['Light', 'Arc Bolt', 'Guidance']);
+
+    // Another live spell holds the old name (followUnsourced is false): filter.names stays, startsAs follows.
+    const twinA = await create({ name: 'Frost Ray', source: 'HB1' });
+    await create({ name: 'Frost Ray', source: 'HB2' });
+    const twinOpt = await createOption('Twin Filter', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'pick', label: 'Pick', kind: 'spell', count: 1, startsAs: { name: 'Frost Ray', source: 'HB1' }, filter: { names: ['Frost Ray'] } }],
+    });
+    await rename(twinA, { name: 'Ice Ray' });
+    expect((await readOption(twinOpt.id)).choices[0]).toMatchObject({
+      startsAs: { name: 'Ice Ray', source: 'HB1' },
+      filter: { names: ['Frost Ray'] },
+    });
+
+    // Another live spell holds the new name (qualifyUnsourced is true), also as an alias: filter.names stays.
+    const flare = await create({ name: 'Solar Flare', source: 'HB1' });
+    await create({ name: 'Sunbeam', source: 'HB2', aliases: ['Star Burst'] });
+    const aliasOpt = await createOption('Alias Filter', undefined, {
+      kind: 'feat',
+      choices: [{ key: 'pick', label: 'Pick', kind: 'spell', count: 1, filter: { names: ['Solar Flare'] } }],
+    });
+    const renamedFlare = await rename(flare, { name: 'Star Burst' });
+    expect(renamedFlare.renamed).toMatchObject({ options: 0, total: 0 });
+    expect(await choiceNames(aliasOpt.id)).toEqual(['Solar Flare']);
+    const afterAlias = await readOption(aliasOpt.id);
+    expect(afterAlias.revision).toBe(aliasOpt.revision);
+  });
+
+  test('resetting a renamed imported spell brings option startsAs and filter.names back to the official name', async () => {
+    const { http, gm, post, read, list, rename, createOption } = await setup();
+    await importSpells();
+    const [fireball] = await list();
+    const option = await createOption('Pyromancy', undefined, {
+      kind: 'feat',
+      choices: [
+        { key: 'start', label: 'Start', kind: 'spell', count: 1, startsAs: { name: 'Fireball', source: 'XPHB' }, filter: { levels: [3] } },
+        { key: 'pick', label: 'Pick', kind: 'spell', count: 1, filter: { names: ['Fireball', 'Light'] } },
+      ],
+    });
+
+    await rename(await read(fireball.id), { name: 'Bead of Fire' });
+    const readOption = async () =>
+      (await asToken(http.get(`/api/dnd5e/pc-options/${option.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    expect((await readOption()).choices).toMatchObject([
+      { startsAs: { name: 'Bead of Fire', source: 'XPHB' } },
+      { filter: { names: ['Bead of Fire', 'Light'] } },
+    ]);
+
+    const reset = (await post(`/${fireball.id}/reset`).expect(200)).body as SpellWriteResult;
+    expect(reset).toMatchObject({ spell: { name: 'Fireball' }, renamed: { options: 1, total: 1 } });
+    expect((await readOption()).choices).toMatchObject([
+      { startsAs: { name: 'Fireball', source: 'XPHB' } },
+      { filter: { names: ['Fireball', 'Light'] } },
+    ]);
+  });
+
+  test('a failure during choice repair rolls back the spell rename, option content and revision', async () => {
+    const { http, gm, put, create, read, createOption } = await setup();
+    const lance = await create();
+    const option = await createOption('Rollback Option', undefined, {
+      kind: 'feat',
+      choices: [
+        { key: 'start', label: 'Start', kind: 'spell', count: 1, startsAs: { name: 'Ember Lance', source: 'homebrew' }, filter: { names: ['Ember Lance'] } },
+      ],
+    });
+    const readOption = async () =>
+      (await asToken(http.get(`/api/dnd5e/pc-options/${option.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+
+    await dnd5ePool.query(`
+      CREATE TRIGGER dnd5e.spell_rename_choice_failure BEFORE UPDATE ON dnd5e.pc_catalog_options
+      FOR EACH ROW
+      BEGIN
+        IF NEW.id = ${option.id} THEN
+          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture choice repair failure';
+        END IF;
+      END`);
+    try {
+      await put(lance.id, { ...asInput(lance), name: 'Cinder Spear' }).expect(500);
+    } finally {
+      await dnd5ePool.query('DROP TRIGGER dnd5e.spell_rename_choice_failure');
+    }
+
+    expect((await read(lance.id)).name).toBe('Ember Lance');
+    expect(await readOption()).toMatchObject({ revision: option.revision, choices: option.choices });
   });
 });
 

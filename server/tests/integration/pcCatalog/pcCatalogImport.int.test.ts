@@ -488,12 +488,12 @@ describe("prerequisite rules on re-import", () => {
     expect(await line(strike.id, false)).toBe("martial weapon proficiency");
     expect(await line(strike.id, true)).toBe("martial weapon proficiency or Acolyte background");
   }, 30_000);
-  test("the first upsert with rules keeps a renamed spell suggestion and guards the rules by the live links", async () => {
-    // XPHB Ascendant Step as pinned: a Warlock 5 prerequisite and an at-will Levitate.
+  test("the first upsert with rules keeps a renamed spell suggestion and choice filter and guards the rules by the live links", async () => {
+    // XPHB Ascendant Step as pinned, plus a named spell choice: a Warlock 5 prerequisite and an at-will Levitate.
     const step = {
       name: "Ascendant Step", source: "XPHB", featureType: ["EI"],
       prerequisite: [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }],
-      additionalSpells: [{ innate: { _: ["levitate|xphb"] } }],
+      additionalSpells: [{ innate: { _: ["levitate|xphb"] }, known: { _: [{ choose: { from: ["levitate|xphb", "misty step|xphb"], count: 1 } }] } }],
       entries: ["You can cast {@spell Levitate|XPHB} on yourself without expending a spell slot."],
     };
     const key = "optionalFeature:ascendant step|xphb";
@@ -511,7 +511,7 @@ describe("prerequisite rules on re-import", () => {
       SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
       WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
 
-    // The GM renames the spell, which repairs the suggestion without marking the option edited.
+    // The GM renames the spell, which repairs the suggestion and choice without marking the option edited.
     const http = createHttpAgent();
     const { token } = await createGm();
     const [[levitate]] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.spells WHERE name = 'Levitate' AND source = 'XPHB'");
@@ -520,15 +520,29 @@ describe("prerequisite rules on re-import", () => {
     const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, ...rest }: Spell): SpellInput => rest;
     expect((await asToken(http.put(`/api/dnd5e/spells/${spell.id}`), token).send({ ...asInput(spell), name: "Float" }).expect(200)).body)
       .toMatchObject({ renamed: { options: 1 } });
-    const suggestions = async () => (await dnd5ePool.execute<RowDataPacket[]>(
-      "SELECT content->'$.metadata.spellSuggestions' AS suggestions FROM dnd5e.pc_catalog_options WHERE id = ?", [id]))[0][0].suggestions as unknown;
-    const renamed = await suggestions();
-    expect(renamed).toEqual([expect.objectContaining({ name: "Float", source: "XPHB" })]);
+    const spellState = async () => {
+      const [[row]] = await dnd5ePool.execute<RowDataPacket[]>(
+        `SELECT content->'$.metadata.spellSuggestions' AS suggestions,
+           content->'$.choices' AS choices,
+           official->'$.content.choices' AS official_choices
+         FROM dnd5e.pc_catalog_options WHERE id = ?`, [id]);
+      const spellNames = (choices: Array<{ kind: string; filter?: { names?: string[] } }>) =>
+        choices.find(choice => choice.kind === "spell")?.filter?.names;
+      return {
+        suggestions: row.suggestions as unknown,
+        choiceNames: spellNames(row.choices as Array<{ kind: string; filter?: { names?: string[] } }>),
+        officialChoiceNames: spellNames(row.official_choices as Array<{ kind: string; filter?: { names?: string[] } }>),
+      };
+    };
+    const renamed = await spellState();
+    expect(renamed.suggestions).toEqual([expect.objectContaining({ name: "Float", source: "XPHB" })]);
+    expect(renamed.choiceNames).toEqual(["Float", "misty step"]);
+    expect(renamed.officialChoiceNames).toEqual(["levitate", "misty step"]);
     expect(await byKey(key)).toMatchObject({ locally_edited: 0, rules: null, official_rules: null });
     const before = await byKey(key);
 
     expect(await importRows([step])).toMatchObject({ failed: [] });
-    expect(await suggestions()).toEqual(renamed);
+    expect(await spellState()).toEqual(renamed);
     expect(await byKey(key)).toMatchObject({
       locally_edited: 0, revision: before.revision + 1,
       rules: [{ requires: [warlockPosition], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }],
@@ -540,7 +554,7 @@ describe("prerequisite rules on re-import", () => {
     const settled = await rows();
     expect(await importRows([step])).toMatchObject({ inserted: 0, updated: 0, failed: [] });
     expect(await rows()).toEqual(settled);
-    expect(await suggestions()).toEqual(renamed);
+    expect(await spellState()).toEqual(renamed);
   }, 30_000);
   test("the first upsert with rules gives a pick whose guard target was pending before this run the rules at its live link", async () => {
     const step = {
