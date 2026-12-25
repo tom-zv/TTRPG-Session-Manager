@@ -1163,9 +1163,15 @@ button.coin:hover {
 
 .error {
   flex-basis: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--danger-text);
   font-size: var(--fs-sm);
+}
+
+/* A full-width error in a horizontal form would take the entire height here, squeezing wrapped controls. */
+.inlineEditForm > .error {
+  flex: none;
 }
 
 .chargeField {

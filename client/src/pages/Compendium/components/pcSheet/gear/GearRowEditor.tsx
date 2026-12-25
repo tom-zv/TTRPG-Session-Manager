@@ -5,8 +5,9 @@ import {
   type ItemRarity,
   type ItemSummary,
 } from "shared/domain/dnd5e/item.js";
-import { INVENTORY_LIMITS, type DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
+import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { changeGear, draftFields, emptyDraft, gearFields, GearConflict, mergeGear, type GearDraft, type GearFields } from "./gearDraft.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
@@ -41,6 +42,7 @@ function LiveInlineInput({
   max,
   step,
   invalid,
+  readOnly,
   className,
   onChange,
 }: {
@@ -54,6 +56,7 @@ function LiveInlineInput({
   max?: number;
   step?: number;
   invalid?: boolean;
+  readOnly?: boolean;
   className?: string;
   onChange: (value: string) => void;
 }) {
@@ -74,6 +77,7 @@ function LiveInlineInput({
         size={1}
         className={styles.liveInput}
         aria-label={label}
+        readOnly={readOnly}
         aria-invalid={invalid || undefined}
         placeholder={placeholder}
         value={value}
@@ -131,9 +135,10 @@ function LiveInlineSelect({
  * - Enter saves, Escape cancels (while Escape inside the picker closes only the picker).
  */
 export function GearRowEditor({
-  row,
+  row: live,
   inventoryEdit,
   focusField,
+  removed,
   errorMessage,
   charges,
   onClose,
@@ -141,32 +146,32 @@ export function GearRowEditor({
   row: PcInventoryRow;
   inventoryEdit: InventoryWriter;
   focusField: EditFocus;
+  removed: boolean;
   errorMessage: (error: unknown) => string;
   charges?: ReactNode;
   onClose: () => void;
 }) {
+  const [lastRow, setLastRow] = useState(live);
+  if (!removed && live !== lastRow) setLastRow(live);
+  const row = removed ? lastRow : live;
   const tracked = isTrackedCopy(row);
   const copy = row.copy ?? {};
   const attunable = isAttunable(row);
 
-  const initialNotes = row.notes ?? "";
-  const hadInitialNotes = initialNotes.trim() !== "";
-  const initialCategory: ItemCategory | "" = row.itemId === undefined ? (row.category ?? "") : "";
-  const initialRarity: ItemRarity | "" = row.itemId === undefined ? (row.rarity ?? "") : "";
-  const initialRequiresAttunement = Boolean(row.itemId === undefined && row.requiresAttunement);
-  const initialChargeCap = row.itemId === undefined && row.chargeCapacity !== undefined ? String(row.chargeCapacity) : "";
-
-  const [name, setName] = useState(row.name);
-  const [quantity, setQuantity] = useState(String(row.quantity));
-  const [notes, setNotes] = useState(initialNotes);
-  const [itemId, setItemId] = useState<number | undefined>(row.itemId);
-  const [linkedItem, setLinkedItem] = useState<{ name: string; source: string } | undefined>(
-    row.item ? { name: row.item.name, source: row.item.source } : undefined,
-  );
-  const [category, setCategory] = useState<ItemCategory | "">(initialCategory);
-  const [rarity, setRarity] = useState<ItemRarity | "">(initialRarity);
-  const [requiresAttunement, setRequiresAttunement] = useState(initialRequiresAttunement);
-  const [chargeCap, setChargeCap] = useState(initialChargeCap);
+  // Keep the notes input on the same line (and focused) when a note arrives or disappears.
+  const [hadInitialNotes] = useState(Boolean(row.notes?.trim()));
+  const [draft, setDraft] = useState(emptyDraft);
+  const [pickedItem, setPickedItem] = useState<ItemSummary>();
+  const duringSave = useRef<GearDraft | null>(null);
+  const current = gearFields(row);
+  const { name, quantity, notes, itemId, category, rarity, requiresAttunement, chargeCapacity: chargeCap } = draftFields(draft, current);
+  const linkedItem = itemId === row.itemId ? row.item : pickedItem;
+  const change = (patch: Partial<GearFields>) => {
+    const saving = duringSave.current !== null;
+    if (duringSave.current) duringSave.current = changeGear(duringSave.current, current, patch, true);
+    setDraft(previous => changeGear(previous, current, patch, saving));
+    clearError();
+  };
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string>();
   const [invalidField, setInvalidField] = useState<InvalidField>();
@@ -196,21 +201,21 @@ export function GearRowEditor({
       if (event.key !== "Escape" || picking) return;
       event.preventDefault();
       event.stopPropagation();
-      onCloseRef.current();
+      if (!inventoryEdit.pending && !duringSave.current) onCloseRef.current();
     };
     node.addEventListener("keydown", handleKeyDown);
     return () => node.removeEventListener("keydown", handleKeyDown);
-  }, [picking]);
+  }, [picking, inventoryEdit.pending]);
 
   useEffect(() => {
-    const target = focusField === "quantity" && !tracked
+    const target = focusField === "quantity" && qtyRef.current
       ? qtyRef.current
       : focusField === "notes"
         ? notesRef.current
         : nameRef.current;
     target?.focus();
     if (target) target.select();
-  }, [focusField, tracked]);
+  }, [focusField]);
 
   const clearError = () => {
     if (error !== undefined) setError(undefined);
@@ -218,26 +223,19 @@ export function GearRowEditor({
   };
 
   const detachLink = () => {
-    setItemId(undefined);
-    setLinkedItem(undefined);
-    clearError();
+    change({ itemId: null });
     queueMicrotask(() => linkButtonRef.current?.focus());
   };
 
   const trimmedName = name.trim();
-  const trimmedNotes = notes.trim();
-  const isDirty = trimmedName !== row.name
-    || (!tracked && quantity.trim() !== String(row.quantity))
-    || trimmedNotes !== initialNotes.trim()
-    || itemId !== row.itemId
-    || (itemId === undefined && (
-      category !== initialCategory
-      || rarity !== initialRarity
-      || requiresAttunement !== initialRequiresAttunement
-      || chargeCap.trim() !== initialChargeCap
-    ));
+  const isDirty = Object.keys(draft.started).length > 0;
 
   const save = async () => {
+    if (inventoryEdit.pending || duringSave.current) return;
+    if (removed) {
+      setError("This item was removed.");
+      return;
+    }
     if (!isDirty) {
       onClose();
       return;
@@ -255,7 +253,7 @@ export function GearRowEditor({
       qtyRef.current?.focus();
       return;
     }
-    const parsedCharges = itemId === undefined ? parseChargeCap(chargeCap) : undefined;
+    const parsedCharges = itemId === null ? parseChargeCap(chargeCap) : undefined;
     if (typeof parsedCharges === "object") {
       setError(parsedCharges.error);
       setInvalidField("chargeCap");
@@ -264,26 +262,25 @@ export function GearRowEditor({
     }
 
     clearError();
-    const edit = (entry: DnD5eInventoryItem): DnD5eInventoryItem => {
-      if (entry.rowId !== row.rowId) return entry;
-      return {
-        rowId: row.rowId,
-        name: trimmedName,
-        quantity: tracked ? row.quantity : parsedQty,
-        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
-        ...(itemId !== undefined ? { itemId } : {
-          ...(category ? { category } : {}),
-          ...(rarity ? { rarity } : {}),
-          ...(requiresAttunement ? { requiresAttunement: true } : {}),
-          ...(parsedCharges !== undefined ? { chargeCapacity: parsedCharges } : {}),
-        }),
-      };
-    };
+    duringSave.current = emptyDraft;
     try {
-      await inventoryEdit.update(items => items.map(edit));
-      onClose();
+      const saved = await inventoryEdit.update(items => {
+        const edited = mergeGear(items.find(entry => entry.rowId === row.rowId), draft);
+        return items.map(entry => entry.rowId === row.rowId ? edited : entry);
+      });
+      const answer = saved.items.find(entry => entry.rowId === row.rowId);
+      const remaining = changeGear(emptyDraft, gearFields(answer ?? row), duringSave.current.values);
+      if (Object.keys(remaining.started).length === 0) onClose();
+      else setDraft(remaining);
     } catch (err) {
+      const later = duringSave.current.values;
+      setDraft(previous => {
+        const confirmed = err instanceof GearConflict ? { ...previous.confirmed, ...err.shown } : previous.confirmed;
+        return changeGear({ ...previous, confirmed }, current, later);
+      });
       setError(errorMessage(err));
+    } finally {
+      duringSave.current = null;
     }
   };
 
@@ -314,7 +311,7 @@ export function GearRowEditor({
       value={notes}
       placeholder="Add a note…"
       className={hadInitialNotes ? styles.liveNotesField : styles.liveNotesInline}
-      onChange={value => { setNotes(value); clearError(); }}
+      onChange={value => change({ notes: value })}
     />
   );
 
@@ -337,31 +334,31 @@ export function GearRowEditor({
             value={name}
             placeholder="Item name"
             invalid={invalidField === "name"}
-            onChange={value => { setName(value); clearError(); }}
+            onChange={value => change({ name: value })}
           />
         </span>
 
         {copy.attuned && <MicroBadge tone="accent">Attuned</MicroBadge>}
-        {!copy.attuned && itemId !== undefined && itemId === row.itemId && attunable && (
+        {!copy.attuned && itemId !== null && itemId === row.itemId && attunable && (
           <MicroBadge tone="neutral" title={attunableTitle}>
             {row.attunement?.optional ? "Attunable (opt.)" : "Attunable"}
           </MicroBadge>
         )}
-        {itemId !== undefined && itemId === row.itemId && row.item?.hidden && (
+        {itemId !== null && itemId === row.itemId && row.item?.hidden && (
           <MicroBadge tone="neutral">Hidden</MicroBadge>
         )}
 
         {tracked ? (
-          itemId !== undefined && (
+          (itemId !== null || row.itemId !== undefined) && (
             <span
               className={styles.linkBadgeStatic}
               title="Catalog link and quantity stay fixed while attuned or charged"
             >
               <FiLink aria-hidden="true" />
-              <span>{linkChipText}</span>
+              <span>{itemId === null ? "Unlinked" : linkChipText}</span>
             </span>
           )
-        ) : itemId !== undefined ? (
+        ) : itemId !== null ? (
           <span className={styles.linkChip}>
             <button
               ref={linkButtonRef}
@@ -407,7 +404,7 @@ export function GearRowEditor({
         {!hadInitialNotes && notesField}
 
         <span className={styles.rowControls}>
-          {!tracked && (
+          {(!tracked || draft.started.quantity) && (
             <span className={styles.liveQtyGroup}>
               <span className={styles.liveQtyPrefix} aria-hidden="true">×</span>
               <LiveInlineInput
@@ -417,11 +414,12 @@ export function GearRowEditor({
                 inputMode="numeric"
                 min={1}
                 step={1}
+                readOnly={tracked}
                 value={quantity}
                 placeholder="1"
                 invalid={invalidField === "quantity"}
                 className={styles.liveQtyField}
-                onChange={value => { setQuantity(value); clearError(); }}
+                onChange={value => change({ quantity: value })}
               />
             </span>
           )}
@@ -454,14 +452,14 @@ export function GearRowEditor({
         </div>
       )}
 
-      {itemId === undefined && (
+      {itemId === null && (
         <div className={styles.customMetaLine}>
           <LiveInlineSelect
             label="Category"
             value={category}
             emptyLabel="Category"
             options={customRowOptions("itemCategory")}
-            onChange={value => { setCategory(value as ItemCategory | ""); clearError(); }}
+            onChange={value => change({ category: value as ItemCategory | "" })}
           />
           <span className={styles.metaSep} aria-hidden="true">·</span>
           <LiveInlineSelect
@@ -469,7 +467,7 @@ export function GearRowEditor({
             value={rarity}
             emptyLabel="Rarity"
             options={customRowOptions("itemRarity")}
-            onChange={value => { setRarity(value as ItemRarity | ""); clearError(); }}
+            onChange={value => change({ rarity: value as ItemRarity | "" })}
           />
           <span className={styles.metaSep} aria-hidden="true">·</span>
           <span className={styles.liveChargesGroup}>
@@ -486,7 +484,7 @@ export function GearRowEditor({
               placeholder="—"
               invalid={invalidField === "chargeCap"}
               className={styles.liveChargesField}
-              onChange={value => { setChargeCap(value); clearError(); }}
+              onChange={value => change({ chargeCapacity: value })}
             />
           </span>
           <span className={styles.metaSep} aria-hidden="true">·</span>
@@ -496,7 +494,7 @@ export function GearRowEditor({
             aria-label="Requires attunement"
             aria-pressed={requiresAttunement}
             title={requiresAttunement ? "Requires attunement (click to turn off)" : "Does not require attunement (click to turn on)"}
-            onClick={() => { setRequiresAttunement(current => !current); clearError(); }}
+            onClick={() => change({ requiresAttunement: !requiresAttunement })}
           >
             Attunable
           </button>
@@ -519,10 +517,8 @@ export function GearRowEditor({
             viewer={inventoryEdit.viewer}
             label={`Choose a catalog item for ${row.name}`}
             onPick={(picked: ItemSummary) => {
-              setItemId(picked.id);
-              setLinkedItem({ name: picked.name, source: picked.source });
-              if (!name.trim()) setName(picked.name);
-              clearError();
+              setPickedItem(picked);
+              change({ itemId: picked.id, ...(!name.trim() && { name: picked.name }) });
               setPicking(false);
               linkButtonRef.current?.focus();
             }}
@@ -531,7 +527,7 @@ export function GearRowEditor({
               linkButtonRef.current?.focus();
             }}
           />
-          {itemId !== undefined && (
+          {itemId !== null && (
             <div className={styles.linkPickerFooter}>
               <Button
                 size="sm"

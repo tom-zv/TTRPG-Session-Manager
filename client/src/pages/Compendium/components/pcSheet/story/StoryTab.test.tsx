@@ -1,9 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import type { PcCommandOutcome } from "../adapter.js";
+import { PlayTab } from "../play/PlayTab.js";
 import { nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import { deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { PcSheetStatusContext } from "../useCommand.js";
 import { StoryTab } from "./StoryTab.js";
 
 beforeEach(() => {
@@ -111,20 +114,284 @@ describe("StoryTab", () => {
   });
 });
 
-describe("StoryTab conflicts (06-R2)", () => {
-  test("a rejected save does not claim the section was saved and keeps the draft", async () => {
-    const user = userEvent.setup();
-    renderSheet(<StoryTab />, {
-      sheet: nerisVoss,
-      saveBuild: (_change, current) => ({ kind: "conflict", sheet: current, reason: "The character has changed." }),
-    });
-    await user.click(within(section("Backstory")).getByRole("button", { name: "Edit Backstory" }));
-    await user.type(within(section("Backstory")).getByLabelText("Backstory"), " More.");
-    await user.click(within(section("Backstory")).getByRole("button", { name: "Save" }));
-    const note = await within(section("Backstory")).findByText(/changed elsewhere/i);
+function changedStory(story: Partial<typeof nerisVoss.build.story>, revision = 4) {
+  return reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, story: { ...nerisVoss.build.story, ...story } },
+    revisions: { ...nerisVoss.revisions, build: revision },
+  });
+}
+
+function storyEditor(sheet = nerisVoss, tab = <StoryTab />) {
+  const user = userEvent.setup();
+  const pending = deferred<PcCommandOutcome>();
+  const announcements: string[] = [];
+  const status = { announce: (message: string) => announcements.push(message), unavailable: () => {} };
+  let next = sheet;
+  let refresh!: () => Promise<void>;
+  let first = true;
+  const { recorder } = renderSheet(adapter => {
+    refresh = adapter.refresh;
+    return <PcSheetStatusContext.Provider value={status}>{tab}</PcSheetStatusContext.Provider>;
+  }, {
+    sheet,
+    saveBuild: (change, current) => {
+      if (!first) return saveLocally(current, change);
+      first = false;
+      return pending.promise;
+    },
+    refresh: () => next,
+  });
+  return {
+    user,
+    announcements,
+    saves: recorder.saves,
+    resolve: pending.resolve,
+    answer: (outcome: PcCommandOutcome, reread = next) => act(async () => {
+      next = reread;
+      pending.resolve(outcome);
+    }),
+    refresh: (updated: typeof sheet, beforeRender?: () => void) => act(async () => {
+      next = updated;
+      await refresh();
+      beforeRender?.();
+    }),
+  };
+}
+
+const submit = "{Control>}{Enter}{/Control}";
+const lostReply = { kind: "failed", message: "Connection lost.", retryable: true } as const;
+
+async function reopenIdeals() {
+  const editor = storyEditor();
+  const { user } = editor;
+  await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+  await user.keyboard(`First${submit}{Escape}`);
+  expect(screen.getByRole("button", { name: "Edit Ideals" })).toHaveFocus();
+  await user.keyboard("{Enter}Second{ArrowLeft}");
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Ideals" });
+  return { ...editor, input };
+}
+
+describe("Story edit sessions", () => {
+  test.each(["A", ""])("typing back to %j during a save keeps that edit for the next Save", async base => {
+    const sheet = changedStory({ ideals: base }, 3);
+    const { user, saves, resolve } = storyEditor(sheet);
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Ideals" });
+    await user.keyboard(`B${submit}{Backspace}{Home}`);
+    expect(saves[0].build.story.ideals).toBe(`${base}B`);
+    // An outer act batch hides the render between the gate unlocking and the save resuming.
+    resolve(saveLocally(sheet, saves[0]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save", busy: true })).toBeNull());
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(base);
+    expect(input.selectionStart).toBe(0);
+    await user.keyboard(submit);
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { ideals: base } } });
+  });
+
+  test("a 409 preserves a return to the original text and asks once about the new value", async () => {
+    const { user, saves, resolve } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard(`B${submit}{Backspace}`);
+    resolve({ kind: "conflict", sheet: changedStory({ ideals: "Other" }), reason: "Revision changed." });
+    await screen.findByText(/Ideals changed to “Other”/);
+    expect(screen.getByRole("textbox", { name: "Ideals" })).toHaveValue("");
+    await user.keyboard(submit);
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { ideals: "" } } });
+  });
+
+  test("a refresh ahead of a lost reply leaves a return to the original text intact through Retry", async () => {
+    const { user, saves, resolve, refresh } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard(`B${submit}{Backspace}`);
+    await refresh(changedStory({ ideals: "B" }));
+    resolve(lostReply);
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("textbox", { name: "Ideals" })).toHaveValue("");
+    expect(saves).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { ideals: "" } } });
+  });
+
+  test("an untouched reopening follows a refresh while the cancelled opening waits", async () => {
+    const { user, refresh, answer } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard(`B${submit}{Escape}{Enter}`);
+    const updated = changedStory({ ideals: "Other" });
+    await refresh(updated);
+    expect(screen.getByRole("textbox", { name: "Ideals" })).toHaveValue("Other");
+    await answer({ kind: "conflict", sheet: updated, reason: "Revision changed." });
+  });
+
+  test("identical text with different line endings saves without changing another field's line endings", async () => {
+    const { user, saves, refresh, answer } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard("A{Enter}B");
+    const updated = changedStory({ ideals: "A\r\nB", notes: "One\r\nTwo" });
+    await refresh(updated);
+    await user.keyboard(submit);
+    expect(saves[0]).toMatchObject({ build: { story: { ideals: "A\nB", notes: "One\r\nTwo" } } });
+    await answer(saveLocally(updated, saves[0]));
+  });
+
+  test("a save leaves later words, focus and caret in place for a second save", async () => {
+    const { user, saves, answer } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Ideals" });
+    await user.keyboard(`Truth${submit} and justice{ArrowLeft}`);
+    expect(saves[0].build.story.ideals).toBe("Truth");
+    await answer(saveLocally(nerisVoss, saves[0]));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Truth and justice");
+    expect(input.selectionStart).toBe("Truth and justic".length);
+    await user.keyboard(submit);
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { ideals: "Truth and justice" } } });
+    expect(screen.getByRole("button", { name: "Edit Ideals" })).toHaveFocus();
+  });
+
+  test("Save shows the changed backstory before overwriting it and checks again on confirmation", async () => {
+    const { user, saves, refresh, answer, announcements } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Backstory" }));
+    const input = screen.getByRole("textbox", { name: "Backstory" });
+    await user.clear(input);
+    await user.keyboard("Mine");
+    await refresh(changedStory({ backstory: "Another\nstory" }));
+    await user.keyboard(submit);
+    expect(saves).toEqual([]);
+    const notice = screen.getByText(/Backstory changed to/);
+    expect(notice.textContent).toBe("Backstory changed to “Another\nstory”. Save again to use your changes.");
+    expect(announcements).toEqual([notice.textContent]);
+    expect(notice.tabIndex).toBe(0);
+    expect(input).toHaveValue("Mine");
+    const latest = changedStory({ backstory: "", bonds: "Family" }, 5);
+    await refresh(latest);
+    expect(notice).not.toBeInTheDocument();
+    await user.keyboard(submit);
+    expect(saves).toEqual([]);
+    expect(screen.getByText(/Backstory changed to “none”/)).toBeInTheDocument();
+    await user.keyboard(submit);
+    expect(saves).toEqual([{
+      expectedRevision: 5,
+      build: { ...latest.build, story: { ...latest.build.story, backstory: "Mine" } },
+    }]);
+    await answer(saveLocally(latest, saves[0]));
+    expect(screen.getByRole("button", { name: "Edit Backstory" })).toHaveTextContent("Mine");
+  });
+
+  test("the reopened editor keeps focus and checks the cancelled save's late success", async () => {
+    const { user, input, saves, answer } = await reopenIdeals();
+    await answer(saveLocally(nerisVoss, saves[0]));
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(5);
+    expect(input).toHaveValue("Second");
+    await user.keyboard(submit);
+    expect(saves).toHaveLength(1);
+    expect(screen.getByText(/Ideals changed to “First”/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit Ideals" })).toHaveTextContent("First");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText(/Save again/)).not.toBeInTheDocument();
+  });
+
+  test("Save checks the canonical field and keeps other changes even ahead of the next render", async () => {
+    const { user, saves, refresh, answer } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard("Mine");
+    const save = screen.getByRole("button", { name: "Save" });
+    await refresh(changedStory({ ideals: "Theirs" }), () => save.click());
+    expect(saves).toEqual([]);
+    expect(screen.getByText(/Ideals changed to “Theirs”/)).toBeInTheDocument();
+    const newer = changedStory({ ideals: "Theirs", bonds: "Family" }, 5);
+    await refresh(newer, () => save.click());
+    expect(saves[0]).toMatchObject({ expectedRevision: 5, build: { story: { ideals: "Mine", bonds: "Family" } } });
+    await answer(saveLocally(newer, saves[0]));
+  });
+
+  test.each(["conflict", "invalid"] as const)("a late %s belongs to the closed editor", async kind => {
+    const { input, answer, announcements } = await reopenIdeals();
+    await answer(kind === "conflict"
+      ? { kind, sheet: changedStory({ ideals: "Other" }), reason: "Refused." }
+      : { kind, issues: [{ path: "build.story.ideals", message: "Refused." }] });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Second");
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(/Refused|Save again/)).not.toBeInTheDocument();
+    expect(announcements.join(" ")).not.toMatch(/still in the editor|Save again/);
+  });
+
+  test("a late failure locks the new editor until Retry and the old save counts as someone else's", async () => {
+    const { user, input, saves, answer } = await reopenIdeals();
+    await answer(lostReply, changedStory({ ideals: "First" }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Second");
+    expect(screen.getByText("Connection lost.")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.keyboard(submit);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(saves).toHaveLength(1);
+    expect(screen.getByText(/Ideals changed to “First”/)).toBeInTheDocument();
+    await user.click(save);
+    expect(saves[1].build.story.ideals).toBe("Second");
+  });
+
+  test("Retry recognizes this opening's exact Play notes, including spaces, without replaying", async () => {
+    const { user, saves, answer } = storyEditor(nerisVoss, <PlayTab layout="wide" />);
+    await user.click(screen.getByRole("button", { name: "Edit Notes" }));
+    await user.keyboard(` Debt ${submit}paid`);
+    await answer(lostReply, changedStory({ playNotes: " Debt ", notes: "Separate" }));
+    await user.click(within(section("Notes")).getByRole("button", { name: "Retry" }));
+    expect(saves).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue(" Debt paid");
+    await user.click(within(section("Notes")).getByRole("button", { name: "Save" }));
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { playNotes: " Debt paid", notes: "Separate" } } });
+  });
+
+  test("a 409 shows the other text immediately and one more Save applies the draft", async () => {
+    const { user, saves, answer, announcements } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Ideals" }));
+    await user.keyboard(`Mine${submit}`);
+    await answer({ kind: "conflict", sheet: changedStory({ ideals: "Theirs" }), reason: "Revision changed." });
+    const notice = screen.getByText(/Ideals changed to “Theirs”/);
+    expect(announcements[0]).toContain(notice.textContent);
+    expect(screen.queryByText(/changed elsewhere/i)).not.toBeInTheDocument();
+    await user.keyboard(submit);
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { ideals: "Mine" } } });
+    expect(screen.getByRole("button", { name: "Edit Ideals" })).toHaveTextContent("Mine");
+  });
+
+  test("an unrelated 409 keeps the refusal and draft, then saves over the updated build", async () => {
+    const { user, saves, answer } = storyEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Backstory" }));
+    await user.keyboard(` More.${submit}`);
+    await answer({ kind: "conflict", sheet: changedStory({ bonds: "Family" }), reason: "The character has changed." });
+    const note = screen.getByText(/changed elsewhere/i);
     expect(note).toHaveTextContent("not applied");
     expect(note).toHaveTextContent("The character has changed.");
     expect(note).not.toHaveTextContent(/saved/i);
-    expect(within(section("Backstory")).getByLabelText("Backstory")).toHaveValue(`${nerisVoss.build.story.backstory} More.`);
+    const draft = `${nerisVoss.build.story.backstory} More.`;
+    expect(screen.getByRole("textbox", { name: "Backstory" })).toHaveValue(draft);
+    await user.keyboard(submit);
+    expect(saves[1]).toMatchObject({ expectedRevision: 4, build: { story: { bonds: "Family", backstory: draft } } });
+  });
+
+  test("untouched Alignment follows the entity fallback, then accepts a matching external edit", async () => {
+    const sheet = changedStory({ alignment: undefined });
+    const { user, refresh, saves, answer } = storyEditor(sheet);
+    await user.click(screen.getByRole("button", { name: "Edit Alignment" }));
+    const input = screen.getByRole("textbox", { name: "Alignment" });
+    expect(input).toHaveValue("Neutral Good");
+    await refresh(reprojectSheet(sheet, { entity: { ...sheet.entity, alignment: "Neutral" } }));
+    expect(input).toHaveValue("Neutral");
+    await user.keyboard(" Evil");
+    const updated = changedStory({ alignment: "Neutral Evil", notes: "New" }, 5);
+    await refresh(updated);
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(saves).toEqual([{ expectedRevision: 5, build: updated.build }]);
+    await answer(saveLocally(updated, saves[0]));
+    expect(screen.getByRole("button", { name: "Edit Alignment" })).toHaveFocus();
   });
 });

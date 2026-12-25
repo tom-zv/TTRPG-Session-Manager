@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
-import { useEffect, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ItemListResult, ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
@@ -13,7 +13,7 @@ import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetAdapterContext, type PcSheetAdapter } from "../adapter.js";
-import { PlayerReaderContext } from "../ui/gmReader.js";
+import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { GearTab, type GearTabProps } from "./GearTab.js";
 import type { GearInventoryEdit } from "./useInventoryWriter.js";
@@ -66,6 +66,32 @@ function makeInventoryEdit(save: (replacement: DnD5eInventoryReplacement) => Pro
       return { items: replacement.items, revision: (replacement.expectedRevision ?? 0) + 1 };
     },
   };
+}
+
+function offerCatalogSword() {
+  const catalogSword: ItemSummary = {
+    id: 42,
+    name: "Longsword",
+    source: "XPHB",
+    aliases: [],
+    kind: "concrete",
+    category: "melee weapon",
+    rarity: "none",
+    requiresAttunement: false,
+    origin: "imported",
+  };
+  server.use(
+    http.get(ITEM_LISTS, () => {
+      const result: ItemListResult = {
+        items: [catalogSword],
+        total: 1,
+        offset: 0,
+        limit: 50,
+        facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] },
+      };
+      return json(result);
+    }),
+  );
 }
 
 describe("Purse", () => {
@@ -165,6 +191,345 @@ describe("Attunement", () => {
     const slots = within(region).getAllByRole("listitem");
     expect(slots.map(slot => slot.textContent)).toEqual(["Cloak of Protection", "Ring of Warmth", "Empty slot"]);
     expect(slots.map(slot => slot.dataset.filled)).toEqual(["true", "true", "false"]);
+  });
+});
+
+describe("Editing gear while the inventory changes", () => {
+  const arrows: PcInventoryRow = { rowId: "r-arrows", name: "Arrows", quantity: 5 };
+  const rope: PcInventoryRow = { rowId: "r-rope", name: "Rope", quantity: 2 };
+  const linked: PcInventoryRow = {
+    ...arrows, itemId: 42, item: { name: "Arrow", source: "PHB", category: "ammunition" },
+  };
+  const notes = () => screen.getByRole("textbox", { name: "Notes" });
+  const qty = () => screen.getByRole("spinbutton", { name: "Qty" });
+  const save = () => screen.getByRole("button", { name: "Save" });
+
+  function setup(initial = [arrows], respond?: (request: DnD5eInventoryReplacement) => Promise<void>, gmReader = false) {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    let sheet = reprojectSheet(gearHeavyNeris, { inventory: initial });
+    let refresh: PcSheetAdapter["refresh"];
+    const inventoryEdit = makeInventoryEdit(async request => {
+      saves.push(request);
+      await respond?.(request);
+    });
+    renderSheet(adapter => {
+      refresh = adapter.refresh;
+      const gear = <GearTab layout="wide" inventoryEdit={inventoryEdit} />;
+      return gmReader ? <StrictMode><GmReaderContext.Provider value>{gear}</GmReaderContext.Provider></StrictMode> : gear;
+    }, {
+      sheet, refresh: () => sheet,
+      providers: { user: { id: 2, username: "player", isGm: false, createdAt: "", lastLogin: "" } },
+    });
+    const receive = async (...items: PcInventoryRow[]) => {
+      sheet = { ...sheet, inventory: { items, revision: sheet.inventory.revision + 1 } };
+      await act(async () => { await refresh(); });
+      return sheet.inventory.revision;
+    };
+    return { user, saves, receive, open: () => chooseAction(user, "Arrows", "Edit item") };
+  }
+
+  test("saving notes keeps the new quantity, equipment and the other row at the latest revision", async () => {
+    const { user, open, saves, receive } = setup([arrows, rope]);
+    await open();
+    await user.type(notes(), "Hunting");
+    const changed = { ...arrows, quantity: 3, equipped: true };
+    const other = { ...rope, quantity: 4 };
+    const expectedRevision = await receive(changed, other);
+    await user.click(save());
+    expect(saves).toEqual([{ expectedRevision, items: [{ ...changed, notes: "Hunting" }, other] }]);
+  });
+
+  test("a new link can move the row out of its group and search without losing focus or saving projections", async () => {
+    const { user, open, saves, receive } = setup();
+    await user.type(screen.getByRole("searchbox"), "Arrows");
+    await open();
+    await user.type(notes(), "Hunting");
+    await receive({ ...linked, name: "Bolts", rarity: "rare", chargeCapacity: 6, attunement: {} });
+    expect(notes()).toHaveFocus();
+    expect(screen.getByLabelText("Name")).toHaveValue("Bolts");
+    expect(screen.getByRole("button", { name: /Change catalog link.*Arrow/ })).toBeInTheDocument();
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...arrows, name: "Bolts", itemId: 42, notes: "Hunting" }]);
+    expect(inventory()).toHaveTextContent("No items match");
+  });
+
+  test("untouched custom fields follow the latest row even after a field is typed back to its starting value", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await receive({ ...arrows, quantity: 4 });
+    expect(qty()).toHaveValue(4);
+    await user.clear(qty());
+    await user.type(qty(), "4");
+    await user.type(notes(), "Spare");
+    const changed = { ...arrows, quantity: 3, category: "gear", rarity: "rare", requiresAttunement: true, chargeCapacity: 4 } as const;
+    await receive(changed);
+    expect(qty()).toHaveValue(3);
+    expect(screen.getByLabelText("Max charges")).toHaveValue(4);
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...changed, notes: "Spare" }]);
+  });
+
+  test("a conflicting quantity needs confirmation again for each new value", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.clear(qty());
+    await user.type(qty(), "7");
+    for (const quantity of [3, 2, 5]) {
+      await receive({ ...arrows, quantity });
+      await user.click(save());
+      expect(saves).toEqual([]);
+      expect(screen.getByRole("alert")).toHaveTextContent(new RegExp(`Quantity.*${quantity}`));
+      expect(qty()).toHaveValue(7);
+    }
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...arrows, quantity: 7 }]);
+  });
+
+  test("revising a conflicting quantity accepts the value already shown", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.clear(qty());
+    await user.type(qty(), "4");
+    await receive({ ...arrows, quantity: 3 });
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Quantity.*3/);
+    await user.clear(qty());
+    await user.type(qty(), "2");
+    await user.click(save());
+    expect(saves.map(request => request.items)).toEqual([[{ ...arrows, quantity: 2 }]]);
+  });
+
+  test("a reverted quantity starts fresh, even when a later conflict returns to a previously shown value", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.clear(qty());
+    await user.type(qty(), "4");
+    await receive({ ...arrows, quantity: 3 });
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Quantity.*3/);
+    await user.clear(qty());
+    await user.type(qty(), "5");
+    await receive({ ...arrows, quantity: 6 });
+    expect(qty()).toHaveValue(6);
+    await user.clear(qty());
+    await user.type(qty(), "2");
+    await receive({ ...arrows, quantity: 3 });
+    await user.click(save());
+    expect(saves).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Quantity.*3/);
+  });
+
+  test("restoring write access leaves the editor closed and focus in the search", async () => {
+    const user = userEvent.setup();
+    let allowWrites: (enabled: boolean) => void;
+    function Host() {
+      const [enabled, setEnabled] = useState(true);
+      allowWrites = setEnabled;
+      return <GearTab layout="wide" inventoryEdit={enabled ? makeInventoryEdit() : undefined} />;
+    }
+    renderSheet(<Host />, { sheet: reprojectSheet(gearHeavyNeris, { inventory: [arrows] }) });
+    await chooseAction(user, "Arrows", "Edit item");
+    await user.type(notes(), "Mine");
+    act(() => allowWrites(false));
+    expect(screen.queryByRole("form", { name: "Edit Arrows" })).not.toBeInTheDocument();
+    const search = screen.getByRole("searchbox");
+    await user.click(search);
+    act(() => allowWrites(true));
+    expect(screen.queryByRole("form", { name: "Edit Arrows" })).not.toBeInTheDocument();
+    expect(search).toHaveFocus();
+  });
+
+  const wand: PcInventoryRow = { rowId: "r-wand", name: "Wand", quantity: 1, chargeCapacity: 3 };
+  test("regrouping the GM inventory keeps the charged editor pinned until it closes", async () => {
+    const { user, receive } = setup([wand, rope], undefined, true);
+    await user.click(screen.getByRole("button", { name: "More actions for Wand" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit item" }));
+    await user.type(notes(), "Mine");
+    await user.click(screen.getByRole("button", { name: /^Gear view:/ }));
+    await user.click(screen.getByRole("menuitem", { name: "By rarity" }));
+    await receive(rope);
+    expect(notes()).toHaveValue("Mine");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Charged items" })).not.toBeInTheDocument();
+  });
+
+  test("regrouping releases an ordinary editor that unmounted", async () => {
+    const { user, open, receive } = setup([arrows, rope]);
+    await open();
+    await chooseViewOption(user, "Ungrouped");
+    expect(screen.queryByRole("form", { name: "Edit Arrows" })).not.toBeInTheDocument();
+    await receive(rope);
+    expect(inventory()).not.toHaveTextContent("Arrows");
+  });
+
+  test("GM counts exclude pinned items outside the search and removed items", async () => {
+    const { user, receive } = setup([wand, rope], undefined, true);
+    await user.click(screen.getByRole("button", { name: "More actions for Wand" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit item" }));
+    await user.type(screen.getByRole("searchbox"), "Rope");
+    const charged = screen.getByRole("region", { name: "Charged items" });
+    expect(charged).toHaveTextContent("0 of 1 item");
+    await receive(rope);
+    expect(charged).toHaveTextContent("0 of 0 items");
+    expect(inventory()).toHaveTextContent("1 of 1 item");
+  });
+
+  test("picking and detaching during a save discards earlier custom changes", async () => {
+    offerCatalogSword();
+    const first = deferred<void>();
+    const { user, open, saves } = setup([arrows], () => first.promise);
+    await open();
+    await user.type(notes(), "Mine");
+    await user.click(save());
+    await user.selectOptions(screen.getByLabelText("Rarity"), "rare");
+    await user.click(screen.getByRole("button", { name: "Link catalog item" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("searchbox"), "Longsword");
+    await user.click(await dialog.findByRole("button", { name: /Longsword/ }));
+    await user.click(screen.getByRole("button", { name: "Detach catalog link" }));
+    await user.type(notes(), " too");
+    await act(async () => first.resolve());
+    expect(screen.getByLabelText("Rarity")).toHaveValue("");
+    await user.click(save());
+    expect(saves[1].items).toEqual([{ ...arrows, notes: "Mine too" }]);
+  });
+
+  test("confirming a second conflicting field does not ask about the first again", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.type(notes(), "Mine");
+    await user.clear(qty());
+    await user.type(qty(), "7");
+    await receive({ ...arrows, quantity: 3 });
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Quantity.*3/);
+    await receive({ ...arrows, quantity: 3, notes: "Other" });
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Notes.*Other/);
+    expect(saves).toEqual([]);
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...arrows, quantity: 7, notes: "Mine" }]);
+  });
+
+  test("Cancel after a conflict keeps the other note", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.type(notes(), "Mine");
+    await receive({ ...arrows, notes: "Theirs" });
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Notes.*Theirs/);
+    expect(notes()).toHaveValue("Mine");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(row("Arrows")).toHaveTextContent("Theirs");
+    expect(saves).toEqual([]);
+  });
+
+  test("matching changes need no confirmation", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.type(notes(), "Mine");
+    await user.type(screen.getByLabelText("Name"), "!");
+    await receive({ ...arrows, notes: "Mine" });
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...arrows, name: "Arrows!", notes: "Mine" }]);
+  });
+
+  test("a removed last row stays editable until Cancel and is never recreated", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.type(notes(), "Keep me");
+    await receive({ ...arrows, quantity: 2 });
+    await receive();
+    expect(qty()).toHaveValue(2);
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/removed/);
+    expect(notes()).toHaveValue("Keep me");
+    expect(saves).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(inventory()).toHaveTextContent("No items in inventory");
+  });
+
+  test("a newly tracked copy leaves typed quantity readable and does not steal notes focus or save", async () => {
+    const { user, open, saves, receive } = setup([linked]);
+    await open();
+    await user.clear(qty());
+    await user.type(qty(), "7");
+    await user.type(notes(), "Mine");
+    await receive({ ...linked, quantity: 1, copy: { attuned: true } });
+    expect(notes()).toHaveFocus();
+    expect(qty()).toHaveValue(7);
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/attuned|charged/);
+    expect(saves).toEqual([]);
+  });
+
+  test("the user can confirm a custom change after a new link arrives", async () => {
+    const { user, open, saves, receive } = setup();
+    await open();
+    await user.selectOptions(screen.getByLabelText("Rarity"), "rare");
+    await receive(linked);
+    await user.click(save());
+    expect(saves).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Catalog link.*Arrow/);
+    expect(screen.getByLabelText("Rarity")).toHaveValue("rare");
+    await user.click(save());
+    expect(saves[0].items).toEqual([{ ...arrows, rarity: "rare" }]);
+  });
+
+  test("a 409 keeps the draft until a manual retry merges the refreshed list", async () => {
+    const { user, open, saves, receive } = setup([arrows], async () => {
+      if (saves.length === 1) throw new InventoryConflictError({ message: "Stale", items: [{ ...arrows, quantity: 3 }], revision: 3 });
+    });
+    await open();
+    await user.type(notes(), "Mine");
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Inventory changed elsewhere/);
+    const expectedRevision = await receive({ ...arrows, quantity: 3 });
+    expect(notes()).toHaveValue("Mine");
+    expect(saves).toHaveLength(1);
+    await user.click(save());
+    expect(saves[1]).toEqual({ expectedRevision, items: [{ ...arrows, quantity: 3, notes: "Mine" }] });
+  });
+
+  test("a slow save leaves later typing open against the saved value, even when typed back to the original", async () => {
+    const first = deferred<void>();
+    const { user, open, saves, receive } = setup([arrows], () => first.promise);
+    await open();
+    await user.type(notes(), "Mine");
+    await user.click(save());
+    await user.clear(notes());
+    await receive({ ...arrows, notes: "Mine" });
+    await act(async () => first.resolve());
+    expect(notes()).toHaveValue("");
+    await user.click(save());
+    expect(saves[1].items).toEqual([arrows]);
+  });
+
+  test("Escape cannot hide a failed save while Cancel is disabled", async () => {
+    const first = deferred<void>();
+    const { user, open } = setup([arrows], async () => { await first.promise; throw new Error("Offline"); });
+    await open();
+    await user.type(notes(), "Mine{Enter}{Escape}");
+    await act(async () => first.resolve());
+    expect(screen.getByRole("alert")).toHaveTextContent("Offline");
+    expect(notes()).toHaveValue("Mine");
+  });
+
+  test("steps on two rows queued behind a slow step cannot undo a later quantity edit", async () => {
+    const first = deferred<void>();
+    const { user, saves } = setup([arrows, rope], () => first.promise);
+    for (const name of ["Arrows", "Arrows", "Rope"]) {
+      await user.click(screen.getByRole("button", { name: `Increase ${name} quantity` }));
+    }
+    await user.click(screen.getByRole("button", { name: /Edit quantity for Arrows .*7/ }));
+    await user.clear(qty());
+    await user.type(qty(), "8");
+    await user.click(save());
+    await act(async () => first.resolve());
+    expect(saves.at(-1)?.items).toEqual([{ ...arrows, quantity: 8 }, { ...rope, quantity: 3 }]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Edit quantity for Arrows .*8/ })).toBeInTheDocument();
   });
 });
 
@@ -483,29 +848,7 @@ describe("Inventory rows", () => {
     const save = vi.fn(async (replacement: DnD5eInventoryReplacement) => {
       saves.push(replacement);
     });
-    const catalogSword: ItemSummary = {
-      id: 42,
-      name: "Longsword",
-      source: "XPHB",
-      aliases: [],
-      kind: "concrete",
-      category: "melee weapon",
-      rarity: "none",
-      requiresAttunement: false,
-      origin: "imported",
-    };
-    server.use(
-      http.get(ITEM_LISTS, () => {
-        const result: ItemListResult = {
-          items: [catalogSword],
-          total: 1,
-          offset: 0,
-          limit: 50,
-          facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] },
-        };
-        return json(result);
-      }),
-    );
+    offerCatalogSword();
 
     renderGear(gearHeavyNeris, { inventoryEdit: makeInventoryEdit(save) });
     const listItem = row("Gold idol");

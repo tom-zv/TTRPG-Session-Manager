@@ -410,7 +410,7 @@ type RowForm =
   | { kind: "attune" }
   | { kind: "endAttunement" }
   | { kind: "setCharges" }
-  | { kind: "edit"; focus: EditFocus };
+  | { kind: "edit"; focus: EditFocus; opened: PcInventoryRow };
 
 /**
  * When a linked item's charges come back ("Recharges 1d6 + 1 at dawn"), from the item's page. Mounted
@@ -535,6 +535,8 @@ function RowRules({ row }: { row: PcInventoryRow }) {
 function InventoryRow({
   row,
   groupSaysEquipped,
+  removed,
+  pin,
   inventoryEdit,
   onGone,
   onInventoryError,
@@ -542,6 +544,8 @@ function InventoryRow({
   row: PcInventoryRow;
   /** The row sits under an Equipped or Pack heading. */
   groupSaysEquipped: boolean;
+  removed: boolean;
+  pin: (row: PcInventoryRow) => () => void;
   inventoryEdit?: InventoryWriter;
   onGone: () => void;
   onInventoryError: (message: string) => void;
@@ -549,6 +553,13 @@ function InventoryRow({
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const [form, setForm] = useState<RowForm | null>(null);
+  if (form?.kind === "edit" && !inventoryEdit) setForm(null);
+
+  // Regrouping can unmount an ordinary row while leaving a charged editor in place.
+  useLayoutEffect(() => {
+    if (form?.kind === "edit") return pin(form.opened);
+  }, [form, pin]);
+
   const rowRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<ActionMenuHandle>(null);
@@ -573,6 +584,7 @@ function InventoryRow({
     };
   }, []);
 
+  const edit = (focus: EditFocus) => setForm({ kind: "edit", focus, opened: row });
   const closeForm = () => {
     restoreFocus.current = true;
     setForm(null);
@@ -610,7 +622,7 @@ function InventoryRow({
     menu.push({
       label: "Edit item",
       disabled: inventoryEdit.pending,
-      onSelect: () => setForm(current => (current?.kind === "edit" ? null : { kind: "edit", focus: "name" })),
+      onSelect: () => edit("name"),
     });
   }
   if (!tracked && canRun(context, "consumeItem")) {
@@ -678,8 +690,9 @@ function InventoryRow({
           row={row}
           inventoryEdit={inventoryEdit}
           focusField={form.focus}
+          removed={removed}
           errorMessage={inventoryErrorMessage}
-          charges={isCharged(row) ? <Charges row={row} /> : undefined}
+          charges={!removed && isCharged(row) ? <Charges row={row} /> : undefined}
           onClose={closeForm}
         />
       ) : (
@@ -728,7 +741,7 @@ function InventoryRow({
                     type="button"
                     className={styles.qtyValue}
                     aria-label={`Edit quantity for ${row.name} (currently ${row.quantity})`}
-                    onClick={() => setForm({ kind: "edit", focus: "quantity" })}
+                    onClick={() => edit("quantity")}
                   >
                     {row.quantity}
                   </button>
@@ -746,7 +759,7 @@ function InventoryRow({
                   type="button"
                   className={styles.qtyPill}
                   aria-label={`Edit quantity for ${row.name} (currently ${row.quantity})`}
-                  onClick={() => setForm({ kind: "edit", focus: "quantity" })}
+                  onClick={() => edit("quantity")}
                 >
                   ×{row.quantity}
                 </button>
@@ -770,7 +783,7 @@ function InventoryRow({
                 type="button"
                 className={styles.notesButton}
                 aria-label={`Edit notes for ${row.name}`}
-                onClick={() => setForm({ kind: "edit", focus: "notes" })}
+                onClick={() => edit("notes")}
               >
                 {row.notes}
               </button>
@@ -850,12 +863,29 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
     });
   }, []);
 
+  // Group and sort open editors by the row the user opened. A refresh can otherwise move
+  // the form to a different React parent, filter it away, or remove its last group entirely.
+  const [opened, setOpened] = useState(new Map<string, PcInventoryRow>());
+  const pin = useCallback((row: PcInventoryRow) => {
+    setOpened(previous => new Map(previous).set(row.rowId, row));
+    return () => setOpened(previous => {
+      const next = new Map(previous);
+      next.delete(row.rowId);
+      return next;
+    });
+  }, []);
+  const live = new Map(items.map(row => [row.rowId, row]));
+  const placed = items.map(row => opened.get(row.rowId) ?? row);
+  for (const row of opened.values()) if (!live.has(row.rowId)) placed.push(row);
   const needle = query.trim().toLocaleLowerCase();
-  const filtered = items.filter(row => matchesGearFilter(row, filter) && matchesGearSearch(row, needle));
+  const matching = items.filter(row => matchesGearFilter(row, filter) && matchesGearSearch(row, needle));
+  const matches = new Set(matching.map(row => row.rowId));
+  const filtered = placed.filter(row => opened.has(row.rowId) || matches.has(row.rowId));
   // The GM reader lists charged items first, in their own cards (study 05-pc-inspector). Search, filter and sort apply
   // to both lists, so the field sits above them and stays put while typing.
   const gm = useContext(GmReaderContext);
   const chargedTotal = gm ? items.filter(isCharged).length : 0;
+  const chargedMatches = gm ? matching.filter(isCharged).length : 0;
   const chargedRows = gm ? groupGearRows(filtered.filter(isCharged), "flat", sortBy)[0]?.items ?? [] : [];
   const listed = gm ? filtered.filter(row => !isCharged(row)) : filtered;
   const listedTotal = items.length - chargedTotal;
@@ -900,7 +930,9 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
       {rows.map(row => (
         <InventoryRow
           key={row.rowId}
-          row={row}
+          row={live.get(row.rowId) ?? row}
+          removed={!live.has(row.rowId)}
+          pin={pin}
           groupSaysEquipped={groupBy === "carried"}
           inventoryEdit={inventoryEdit}
           onGone={focusSurvivor}
@@ -979,7 +1011,7 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
         <SheetSection
           title="Charged items"
           className={styles.chargedItems}
-          aside={narrowed ? <span className={styles.total}>{counted(chargedRows.length, chargedTotal)}</span> : undefined}
+          aside={narrowed ? <span className={styles.total}>{counted(chargedMatches, chargedTotal)}</span> : undefined}
         >
           {rowsOf(chargedRows)}
         </SheetSection>
@@ -989,13 +1021,13 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
         className={styles.inventory}
         aside={items.length > 0 ? (
           <span className={styles.total}>
-            {counted(listed.length, listedTotal)}{gm && !inventoryEdit ? " · Managed by player" : ""}
+            {counted(matching.length - chargedMatches, listedTotal)}{gm && !inventoryEdit ? " · Managed by player" : ""}
           </span>
         ) : undefined}
       >
         {!gm && !player && finder}
         <div className={styles.listScroll}>
-          {items.length === 0 ? (
+          {placed.length === 0 ? (
             <div className={styles.emptyState}>
               <p className={styles.muted}>No items in inventory yet.</p>
             </div>
