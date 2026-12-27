@@ -1,6 +1,6 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AuthProvider, useAuth } from "src/app/contexts/AuthContext.js";
@@ -24,6 +24,156 @@ const address = () => screen.getByText(/^Address/).textContent;
 
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => sessionStorage.clear());
+
+async function signIn() {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Username"), "newbie");
+  await user.type(screen.getByLabelText("Password"), "secret");
+  await user.click(screen.getByRole("button", { name: "Log in" }));
+}
+
+function refuseTokenWrite() {
+  const set = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === "sessionToken") throw new DOMException(`Cannot store ${value}`, "QuotaExceededError");
+    set.call(this, key, value);
+  });
+}
+
+test("a refused write revokes only the unsaved login and a manual retry signs in cleanly", async () => {
+  // MSW reconstructs the request with same-origin, so observe cookie policy at fetch.
+  const fetches = vi.spyOn(globalThis, "fetch");
+  const revoked: (string | null)[] = [];
+  const checks: (string | null)[] = [];
+  server.use(
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "unsaved-secret" } }), { once: true }),
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "saved" } })),
+    http.post("/api/auth/logout", ({ request }) => {
+      revoked.push(request.headers.get("Authorization"));
+      return new HttpResponse(null, { status: 205 });
+    }),
+    http.get("/api/auth/user-session", ({ request }) => {
+      checks.push(request.headers.get("Authorization"));
+      return json({ user: newbie });
+    }),
+  );
+  open("/login");
+  const denied = refuseTokenWrite();
+  await signIn();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/storage/i);
+  expect(address()).toBe("Address /login");
+  expect(screen.queryByText(/unsaved-secret/)).toBeNull();
+  expect(localStorage.getItem("sessionToken")).toBeNull();
+  const retry = screen.getByRole("button", { name: "Log in" });
+  expect(retry).toBeEnabled();
+  await waitFor(() => expect(revoked).toEqual(["Bearer unsaved-secret"]));
+  expect(fetches).toHaveBeenCalledWith("/api/auth/login", expect.objectContaining({ credentials: "omit" }));
+  expect(fetches).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ credentials: "omit" }));
+  expect(checks).toEqual([]);
+
+  denied.mockRestore();
+  await userEvent.setup().click(retry);
+  await screen.findByText("Home of newbie");
+  expect(localStorage.getItem("sessionToken")).toBe("saved");
+  expect(checks).toEqual(["Bearer saved"]);
+  expect(fetches).toHaveBeenCalledWith("/api/auth/user-session", expect.objectContaining({ credentials: "include" }));
+});
+
+test("a blocked browser can sign in once storage is available", async () => {
+  const denied = () => { throw new DOMException("Denied", "SecurityError"); };
+  const local = vi.spyOn(window, "localStorage", "get").mockImplementation(denied);
+  const tab = vi.spyOn(window, "sessionStorage", "get").mockImplementation(denied);
+  open("/login");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/storage/i);
+  expect(screen.getByLabelText("Username")).toBeEnabled();
+  await signIn();
+  expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
+
+  local.mockRestore();
+  tab.mockRestore();
+  server.use(
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "saved" } })),
+    http.get("/api/auth/user-session", () => json({ user: newbie })),
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "Log in" }));
+  await screen.findByText("Home of newbie");
+  expect(localStorage.getItem("sessionToken")).toBe("saved");
+});
+
+test("a registration survives a failed token write and retries only login", async () => {
+  const created: unknown[] = [];
+  server.use(
+    http.post("/api/auth/register", async ({ request }) => {
+      created.push(await request.json());
+      return json(newbie, 201);
+    }),
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "unsaved" } })),
+    http.post("/api/auth/logout", () => new HttpResponse(null, { status: 205 })),
+  );
+  const denied = refuseTokenWrite();
+  await register();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/storage/i);
+  expect(screen.getByRole("status")).toHaveTextContent(/account created/i);
+  expect(sessionStorage).toHaveLength(0);
+  expect(screen.queryByLabelText("Email")).toBeNull();
+
+  denied.mockRestore();
+  server.use(
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "saved" } })),
+    http.get("/api/auth/user-session", () => json({ user: newbie })),
+  );
+  await signIn();
+  await screen.findByText("Home of newbie");
+  expect(created).toHaveLength(1);
+});
+
+test.each([true, false])("another tab wins while login is pending, with storage event delivered = %s", async delivered => {
+  const pending = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const revoked: (string | null)[] = [];
+  server.use(
+    http.post("/api/auth/login", () => { started.resolve(); return pending.promise; }),
+    http.post("/api/auth/logout", ({ request }) => {
+      revoked.push(request.headers.get("Authorization"));
+      return new HttpResponse(null, { status: 205 });
+    }),
+    http.get("/api/auth/user-session", ({ request }) =>
+      request.headers.get("Authorization") === "Bearer winner" ? json({ user: testUser() }) : apiError(401, "Expired")),
+  );
+  open("/login");
+  await signIn();
+  await started.promise;
+  localStorage.setItem("sessionToken", "winner");
+  if (delivered) {
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "sessionToken" })); });
+    await screen.findByText("Home of gm");
+  }
+  pending.resolve(json({ user: newbie, session: { token: "late" } }));
+  await waitFor(() => expect(revoked).toEqual(["Bearer late"]));
+  await screen.findByText("Home of gm");
+  expect(localStorage.getItem("sessionToken")).toBe("winner");
+});
+
+test("a dropped session check retries the saved bearer without submitting credentials again", async () => {
+  const checks: (string | null)[] = [];
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  server.use(
+    http.post("/api/auth/login", () => json({ user: newbie, session: { token: "saved" } }), { once: true }),
+    http.get("/api/auth/user-session", ({ request }) => {
+      checks.push(request.headers.get("Authorization"));
+      return checks.length === 1 ? HttpResponse.error() : json({ user: newbie });
+    }),
+  );
+  open("/login");
+  await signIn();
+  const retry = await screen.findByRole("button", { name: /check again/i });
+  expect(address()).toBe("Address /login");
+  expect(localStorage.getItem("sessionToken")).toBe("saved");
+  await userEvent.setup().click(retry);
+  await screen.findByText("Home of newbie");
+  expect(checks).toEqual(["Bearer saved", "Bearer saved"]);
+});
 
 async function register() {
   open(LINK);

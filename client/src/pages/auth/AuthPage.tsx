@@ -88,12 +88,12 @@ const AuthPage: React.FC = () => {
               key={invitation}
               invitation={invitation}
               onRefused={message => { if (forget()) setRefusal(message); }}
-              onNotSignedIn={() => { if (forget()) setRegistered(true); }}
+              onRegistered={() => { if (forget()) setRegistered(true); }}
             />
           </section>
         ) : (
           <section aria-label="Log in">
-            {registered && <p className={styles.notice} role="status">Account created. Log in to continue.</p>}
+            {registered && !isLoading && <p className={styles.notice} role="status">Account created. Log in to continue.</p>}
             {refusal && <p className={styles.error} role="alert">{refusal} If you already made your account with it, log in.</p>}
             <LoginForm />
           </section>

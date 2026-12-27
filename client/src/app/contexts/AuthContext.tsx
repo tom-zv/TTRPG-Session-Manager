@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useState, useEffect, useContext, useRef } from 'react';
 import { getCurrentUser, login, logout } from 'src/api/authApi.js'
+import { storedSessionToken } from 'src/api/requestHeaders.js';
 import { LoginDTO } from 'shared/DTO/auth/types.js';
 import { onSessionRefused } from 'src/api/sessionRefused.js';
 import { User, UserSession } from 'src/api/types.js';
@@ -12,6 +13,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   /** The stored session could not be checked (server unreachable or failing); it is kept. */
   sessionUnverified: boolean;
+  storageError: string | null;
   /** Checks the stored session again. */
   checkSession: () => Promise<void>;
   /** Drops the answer of a check still under way. The stored session stays. */
@@ -22,11 +24,32 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const storageMessage = 'Your browser couldn’t save or read your login. Allow site storage or free up space, then log in again.';
+
+// The browser must ignore the logout response's cookie clears, even if a new account
+// signs in while this request is in flight. Only the explicitly named session ends.
+function discardLogin(token: string) {
+  void logout(token, 'omit').catch(() => console.warn('Could not end the unsaved login on the server.'));
+}
+
+function removeSessionToken() {
+  try { localStorage.removeItem('sessionToken'); } catch { /* The server rejects the expired token. */ }
+}
+
+// A check or normal logout can already have sent Set-Cookie before this tab hears
+// about the account switch. Refresh the winner's media cookies without changing React state.
+function restoreMediaCookies(previous: string) {
+  const stored = storedSessionToken();
+  if (stored && stored !== previous) {
+    void getCurrentUser(stored).catch(() => console.warn('Could not refresh media access.'));
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [sessionToken, setSessionToken] = useState<string | null>(
-    localStorage.getItem('sessionToken')
-  );
+  const [token, setSessionToken] = useState(storedSessionToken);
+  const sessionToken = token ?? null;
+  const [storageError, setStorageError] = useState(token === undefined ? storageMessage : null);
   const [isLoading, setIsLoading] = useState(true);
   const [sessionUnverified, setSessionUnverified] = useState(false);
 
@@ -36,11 +59,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const cancelCheck = useCallback(() => { nextAttempt(); }, [nextAttempt]);
 
   /** Another tab signed in or out: leave this account at once, then check what is stored now. */
-  const followStorage = useCallback((stored: string | null) => {
+  const followStorage = useCallback((stored: string | null | undefined) => {
     nextAttempt();
     setCurrentUser(null);
     setSessionUnverified(false);
-    setIsLoading(true);
+    setStorageError(stored === undefined ? storageMessage : null);
+    setIsLoading(!!stored);
     setSessionToken(stored);
     disconnectSocket('/encounter');
   }, [nextAttempt]);
@@ -61,9 +85,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // that aborts this check says nothing about it.
       console.error('Failed to verify session:', error);
     }
-    if (id !== attempt.current) return;
+    if (id !== attempt.current) {
+      if (userSession) restoreMediaCookies(sessionToken);
+      return;
+    }
 
-    const stored = localStorage.getItem('sessionToken');
+    const stored = storedSessionToken();
     if (stored !== sessionToken) {
       // This answer is about a session no longer stored.
       followStorage(stored);
@@ -76,7 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else if (userSession === null) {
       setCurrentUser(null);
       setSessionToken(null);
-      localStorage.removeItem('sessionToken');
+      removeSessionToken();
     }
     setIsLoading(false);
   }, [sessionToken, nextAttempt, followStorage]);
@@ -91,7 +118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     // Fires for changes made by other tabs only.
     const onStorage = () => {
-      const stored = localStorage.getItem('sessionToken');
+      const stored = storedSessionToken();
       if (stored !== sessionToken) followStorage(stored);
     };
     window.addEventListener('storage', onStorage);
@@ -101,15 +128,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const handleLogin = async (credentials: LoginDTO) => {
     const id = nextAttempt();
     setIsLoading(true);
+    setStorageError(null);
     try {
-      const userSession = await login(credentials);
-      // The login just sent wins over anything that happened meanwhile. Other tabs follow the storage.
-      nextAttempt();
+      const before = storedSessionToken();
+      if (before === undefined) {
+        setStorageError(storageMessage);
+        throw new Error(storageMessage);
+      }
+      if (before !== sessionToken) {
+        followStorage(before);
+        return;
+      }
+
+      // Let user-session set the media cookies only after we can keep the bearer.
+      // A late login response must never replace another tab's cookies.
+      const { session, user } = await login(credentials, 'omit');
+      const stored = storedSessionToken();
+      if (id !== attempt.current || stored !== before) {
+        if (stored !== session.token) discardLogin(session.token);
+        if (id === attempt.current) followStorage(stored);
+        return;
+      }
+
+      try {
+        localStorage.setItem('sessionToken', session.token);
+      } catch {
+        discardLogin(session.token);
+        setStorageError(storageMessage);
+        throw new Error(storageMessage);
+      }
+
       setSessionUnverified(false);
-      setCurrentUser(userSession.user);
-      setSessionToken(userSession.session.token);
-      localStorage.setItem('sessionToken', userSession.session.token);
-      setIsLoading(false);
+      if (session.token === sessionToken) {
+        setCurrentUser(user);
+        setIsLoading(false);
+      } else {
+        // The check for this new token will finish loading before the workspace opens.
+        setCurrentUser(null);
+        setSessionToken(session.token);
+      }
     } catch (error) {
       if (id === attempt.current) setIsLoading(false);
       throw error;
@@ -123,10 +180,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Release this tab's GM workspace even if the logout request is slow.
     setCurrentUser(null);
     setSessionToken(null);
-    if (localStorage.getItem('sessionToken') === sessionToken) localStorage.removeItem('sessionToken');
+    const ownSession = storedSessionToken() === sessionToken;
+    if (ownSession) removeSessionToken();
     // The encounter socket authenticated as this account; the next account gets its own.
     disconnectSocket('/encounter');
-    await logout(sessionToken);
+    try {
+      await logout(sessionToken, ownSession ? 'include' : 'omit');
+    } finally {
+      if (ownSession) restoreMediaCookies(sessionToken);
+    }
   };
 
   const refreshUser = async () => {
@@ -145,6 +207,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isLoading,
     isAuthenticated: !!currentUser,
     sessionUnverified,
+    storageError,
     checkSession,
     cancelCheck,
     login: handleLogin,

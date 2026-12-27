@@ -10,11 +10,11 @@ interface RegisterFormProps {
   invitation: string;
   /** The invitation cannot be used any more; the server's message. */
   onRefused: (message: string) => void;
-  /** The account exists, but signing in to it failed. */
-  onNotSignedIn: () => void;
+  /** The invitation is spent, even if signing in or checking the session fails. */
+  onRegistered: () => void;
 }
 
-const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onNotSignedIn }) => {
+const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onRegistered }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -25,6 +25,7 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onNo
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const form = e.currentTarget;
     setError(null);
 
     // Validation
@@ -50,10 +51,14 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onNo
       setIsLoading(false);
       return;
     }
+    // Another tab may already have opened its account while registration was pending.
+    const stillHere = form.isConnected;
+    onRegistered();
+    if (!stillHere) return;
     try {
       await login({ username, password });
     } catch {
-      onNotSignedIn();
+      // The login form now explains how to continue.
     }
   };
 

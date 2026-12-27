@@ -1,11 +1,13 @@
-import { screen, waitFor } from "@testing-library/react";
-import { http } from "msw";
-import { expect, test } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
 import { send } from "src/api/request.js";
-import { apiError } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
+import { renderHookWithProviders, renderWithProviders, testUser } from "src/test/render.js";
 import { useAuth } from "./AuthContext.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 const Who = () => <p>{useAuth().currentUser?.username ?? "signed out"}</p>;
 
@@ -36,4 +38,51 @@ test("a refusal about an older session keeps a session the server still accepts"
   await waitFor(() => expect(checks).toBeGreaterThan(before));
   expect(screen.getByText("bram")).toBeInTheDocument();
   expect(localStorage.getItem("sessionToken")).not.toBeNull();
+});
+
+test.each([null, "another-tab"])("sign-out revokes this session and clears only its own cookies, replacement %s", async replacement => {
+  const fetches = vi.spyOn(globalThis, "fetch");
+  let sent: Request | undefined;
+  server.use(http.post("/api/auth/logout", ({ request }) => {
+    sent = request;
+    return new HttpResponse(null, { status: 205 });
+  }));
+  const { result } = renderHookWithProviders(useAuth, { user: testUser(), sessionToken: "mine" });
+  await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+  if (replacement) localStorage.setItem("sessionToken", replacement);
+
+  await act(() => result.current.logout());
+
+  expect(sent?.headers.get("Authorization")).toBe("Bearer mine");
+  expect(fetches).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({
+    credentials: replacement ? "omit" : "include",
+  }));
+  expect(localStorage.getItem("sessionToken")).toBe(replacement);
+  expect(result.current.isAuthenticated).toBe(false);
+});
+
+test("a logout reply after another tab signs in restores media access with the new bearer", async () => {
+  const { result } = renderHookWithProviders(useAuth, { user: testUser(), sessionToken: "old" });
+  await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+  const pending = Promise.withResolvers<Response>();
+  const checks: (string | null)[] = [];
+  server.use(
+    http.post("/api/auth/logout", () => pending.promise),
+    http.get("/api/auth/user-session", ({ request }) => {
+      checks.push(request.headers.get("Authorization"));
+      return json({ user: testUser({ username: "bram" }) });
+    }),
+  );
+  let logout!: Promise<void>;
+  act(() => { logout = result.current.logout(); });
+  act(() => {
+    localStorage.setItem("sessionToken", "winner");
+    window.dispatchEvent(new StorageEvent("storage", { key: "sessionToken" }));
+  });
+  await waitFor(() => expect(result.current.currentUser?.username).toBe("bram"));
+  checks.length = 0;
+  pending.resolve(new HttpResponse(null, { status: 205 }));
+  await logout;
+  await waitFor(() => expect(checks).toEqual(["Bearer winner"]));
+  expect(localStorage.getItem("sessionToken")).toBe("winner");
 });

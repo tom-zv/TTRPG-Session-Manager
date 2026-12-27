@@ -7,17 +7,19 @@ const AUTH_API_URL = `/api/auth`;
 
 const JSON_TYPE = { 'Content-Type': 'application/json' };
 
-export async function login(credentials: LoginDTO): Promise<UserSession>{
+export async function login(credentials: LoginDTO, cookies: 'include' | 'omit' = 'include'): Promise<UserSession>{
   return requestJson<UserSession>(`${AUTH_API_URL}/login`, 'Login failed', {
     method: 'POST',
+    credentials: cookies,
     headers: JSON_TYPE,
     body: JSON.stringify(credentials),
   });
 }
 
-export async function logout(token: string) {
+export async function logout(token: string, cookies: 'include' | 'omit' = 'include') {
   const response = await send(`${AUTH_API_URL}/logout`, {
     method: 'POST',
+    credentials: cookies,
     headers: { ...JSON_TYPE, 'Authorization': `Bearer ${token}` },
   });
 

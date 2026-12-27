@@ -7,7 +7,7 @@ const LoginForm: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const { login, isLoading } = useAuth();
+  const { login, isLoading, storageError, sessionUnverified, checkSession } = useAuth();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,7 +27,13 @@ const LoginForm: React.FC = () => {
 
   return (
     <div>
-      {error && <p className={styles.error} role="alert">{error}</p>}
+      {(error || storageError) && <p className={styles.error} role="alert">{error ?? storageError}</p>}
+      {sessionUnverified && !isLoading && !storageError && (
+        <div className={styles.notice}>
+          Couldn’t check your saved login.
+          <Button variant="ghost" onClick={() => void checkSession()}>Check again</Button>
+        </div>
+      )}
       <form onSubmit={handleSubmit} className={styles.form} noValidate>
         <div className={styles.field}>
           <label htmlFor="username">Username</label>
