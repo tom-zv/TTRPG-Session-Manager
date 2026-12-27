@@ -180,6 +180,7 @@ export class AmbienceModule {
       this.runningCollectionId = collection.id;
       emit(AudioEventTypes.AMBIENCE_COLLECTION_CHANGE, collection.id);
     }
+    const mixChanged = this.customMix !== custom;
     this.customMix = custom;
 
     const wanted = new Set(files.map((file) => file.id));
@@ -190,7 +191,7 @@ export class AmbienceModule {
       this.stopSound(sound);
       stopped = true;
     }
-    if (stopped) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+    if (stopped || mixChanged) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
 
     // A retained file returns its existing start, so only the missing ones begin playing.
     const results = await Promise.all(files.map((file) => this.startSound(file)));
@@ -214,6 +215,8 @@ export class AmbienceModule {
       pending: new PendingStart(),
     };
     this.sounds.set(file.id, sound);
+    // Pending files already belong to the custom mix, even before Howler reports play.
+    if (this.customMix) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
     void this.openSound(sound);
     return sound.pending.promise;
   }
@@ -268,7 +271,7 @@ export class AmbienceModule {
     if (sound.howl) releaseHowl(sound.howl);
     sound.howl = null;
     sound.pending.settle("failed");
-    if (sound.isPlaying) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
+    if (sound.isPlaying || this.customMix) emit(AudioEventTypes.AMBIENCE_FILE_CHANGE);
   }
 
   /** The caller has already dropped `sound` from `sounds`. */
