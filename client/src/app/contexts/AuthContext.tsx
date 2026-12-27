@@ -113,7 +113,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return cancelCheck;
   }, [checkSession, cancelCheck]);
 
-  useEffect(() => onSessionRefused(() => void checkSession()), [checkSession]);
+  useEffect(() => {
+    // A late refusal from the previous workspace must not cancel a pending login.
+    if (!currentUser) return;
+    return onSessionRefused(() => void checkSession());
+  }, [currentUser, checkSession]);
 
   useEffect(() => {
     // Fires for changes made by other tabs only.
@@ -126,20 +130,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [sessionToken, followStorage]);
 
   const handleLogin = async (credentials: LoginDTO) => {
+    const before = storedSessionToken();
+    if (before === undefined) {
+      setStorageError(storageMessage);
+      throw new Error(storageMessage);
+    }
+    // Registration may have finished while another tab's session is being checked.
+    // Leave that check running, or start it if the storage event hasn't arrived yet.
+    // After a blocked initial read there is no previous value to compare against.
+    if (token !== undefined && before !== token) {
+      setSessionToken(before);
+      return;
+    }
+
     const id = nextAttempt();
     setIsLoading(true);
     setStorageError(null);
     try {
-      const before = storedSessionToken();
-      if (before === undefined) {
-        setStorageError(storageMessage);
-        throw new Error(storageMessage);
-      }
-      if (before !== sessionToken) {
-        followStorage(before);
-        return;
-      }
-
       // Let user-session set the media cookies only after we can keep the bearer.
       // A late login response must never replace another tab's cookies.
       const { session, user } = await login(credentials, 'omit');
