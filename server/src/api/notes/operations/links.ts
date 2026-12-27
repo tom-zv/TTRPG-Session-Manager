@@ -12,11 +12,13 @@ export interface VaultLink extends FoundReference {
   fragile: boolean;
 }
 
+export type UnrepairedLink = FoundReference & Pick<VaultLink, "where">;
+
 export interface FileLinks {
   /** In source order. */
   links: VaultLink[];
   /** Links that are left as they are: HTML, reference definitions, and links that are part of a property's text. */
-  unrepaired: FoundReference[];
+  unrepaired: UnrepairedLink[];
   /** Whether the properties keep every byte when Obsidian writes them again, as it does to repair a link in them. */
   propertiesKeepLayout: boolean;
 }
@@ -109,7 +111,7 @@ const HTML_ADDRESS = /\s(?:href|src)[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s"'<
 export function linksOf(source: string): FileLinks {
   const { references, unsupported } = scanReferences(source);
   const links = references.map(found => ({ ...found, where: "text" as VaultLink["where"], fragile: isFragile(source, found) }));
-  const unrepaired: FoundReference[] = [];
+  const unrepaired: UnrepairedLink[] = [];
   let keepLayout = true;
   for (const span of scanObsidianSpans(source)) {
     if (span.kind === "comment" || span.kind === "unclosedComment") {
@@ -120,7 +122,7 @@ export function linksOf(source: string): FileLinks {
     } else if (span.kind === "frontmatter") {
       const properties = scanProperties(source, span.end);
       links.push(...properties.links.map(found => ({ ...found, where: "properties" as const, fragile: false })));
-      unrepaired.push(...properties.partial);
+      unrepaired.push(...properties.partial.map(found => ({ ...found, where: "properties" as const })));
       keepLayout = propertiesKeepLayout(source.slice(span.start, span.end));
     }
   }
@@ -132,7 +134,7 @@ export function linksOf(source: string): FileLinks {
       : [/\]:[ \t]*<?([^\s<>]+)/.exec(text)?.[1] ?? ""];
     for (const address of addresses) {
       if (!address || /^(?:[#/]|[a-z][a-z\d+.-]*:)/i.test(address)) continue;
-      unrepaired.push({ syntax: "markdown", line, range, destination: range, target: address.replace(/#.*$/s, "") });
+      unrepaired.push({ syntax: "markdown", where: "text", line, range, destination: range, target: address.replace(/#.*$/s, "") });
     }
   }
   links.sort((a, b) => a.destination.start - b.destination.start);

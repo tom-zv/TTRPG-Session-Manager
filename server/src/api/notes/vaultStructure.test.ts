@@ -74,6 +74,48 @@ describe("a duplicated note", () => {
     expect(await notesService.duplicateNote("Crew/Captain.md", vaultId)).toEqual({ path: "Crew/Captain copy 4.md" });
   });
 
+  test("passes over names that links in properties and comments look for, and leaves every note as it is", async () => {
+    const captain = "---\nmentor: \"[[Captain copy]]\"\n---\n# Captain\n%% [[captain COPY 2|him]] %%\n";
+    await put("Crew/Captain.md", captain);
+    const npc = [
+      "---",
+      "rival: '[[CAPTAIN copy 3#Past|the captain]]'",
+      "allies:",
+      "  - \"[[Crew/Captain copy 4]]\"",
+      "  - \"[him](<Crew/captain copy 5.md>)\"",
+      "known: seen with [[Captain copy 6]] at sea",
+      "bare: [[Captain copy 7]]",
+      "---",
+      "%%",
+      "Later: [x](Captain%20Copy%208.md)",
+      "%%",
+      "[[ Captain copy 9 ]] and [x](<Captain copy 10.md>)",
+      "",
+    ].join("\r\n");
+    await put("People/Npc.md", npc);
+
+    expect(await notesService.duplicateNote("Crew/Captain.md", vaultId)).toEqual({ path: "Crew/Captain copy 11.md" });
+    expect(await notesService.duplicateNote("Crew/Captain.md", vaultId)).toEqual({ path: "Crew/Captain copy 12.md" });
+    for (const note of ["Captain.md", "Captain copy 11.md", "Captain copy 12.md"]) {
+      expect(await readFile(path.join(vault, "Crew", note), "utf8")).toBe(captain);
+    }
+    expect(await readFile(path.join(vault, "People/Npc.md"), "utf8")).toBe(npc);
+  });
+
+  test("goes to the next name when another program takes the chosen one at the last moment", async () => {
+    await put("Npc.md", "---\nrival: \"[[Captain copy]]\"\n---\n");
+    const link = fs.link;
+    vi.spyOn(fs, "link").mockImplementationOnce(async (from, to) => {
+      expect(path.basename(String(to))).toBe("Captain copy 2.md");
+      await writeFile(to as string, "from Obsidian");
+      await link(from, to);
+    });
+    expect(await notesService.duplicateNote("Crew/Captain.md", vaultId)).toEqual({ path: "Crew/Captain copy 3.md" });
+    expect(await readFile(path.join(vault, "Crew/Captain copy 2.md"), "utf8")).toBe("from Obsidian");
+    expect(await readFile(path.join(vault, "Crew/Captain copy 3.md"), "utf8")).toBe("# Captain\n");
+    expect((await listing()).filter(name => name.includes(".tmp"))).toEqual([]);
+  });
+
   test("is refused for a missing note and for another vault", async () => {
     await expect(notesService.duplicateNote("Crew/Nobody.md", vaultId)).rejects.toMatchObject({ statusCode: 404 });
     await expect(notesService.duplicateNote("Crew/Captain.md", "0".repeat(64))).rejects.toMatchObject({ statusCode: 412 });

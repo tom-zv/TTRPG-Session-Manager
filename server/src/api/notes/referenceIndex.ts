@@ -4,9 +4,11 @@ import type {
   NoteUnsupportedReferenceDTO,
 } from "shared/DTO/notes/types.js";
 import { findPassageLine } from "shared/domain/notes/linkTarget.js";
-import { resolveReference, scanReferences, type VaultPaths } from "shared/domain/notes/noteReferences.js";
+import { nameOf, resolveReference, scanReferences, type VaultPaths } from "shared/domain/notes/noteReferences.js";
 import type { SourceRange } from "shared/domain/notes/actionScanner.js";
 import { MAX_TREE_NOTES } from "shared/domain/notes/vaultPath.js";
+import { linksOf as allLinksOf } from "./operations/links.js";
+import { namedPath } from "./operations/plan.js";
 import { excerptAround, mapNotes, openVaultForReading, readNoteText } from "./vaultStore.js";
 
 interface NoteLinks {
@@ -95,4 +97,25 @@ export async function listReferences(limit = MAX_TREE_NOTES): Promise<NoteRefere
     unlistedFolders,
     skippedNotes,
   };
+}
+
+/**
+ * The file names that broken links to notes look for. Links in comments and properties count too, which
+ * the inventory leaves out; HTML links and reference definitions do not. A note that cannot be read is
+ * passed over.
+ */
+export async function listMissingNoteNames(): Promise<string[]> {
+  const { root, notes, assets, pdfs } = await openVaultForReading();
+  const vault: VaultPaths = { notePaths: notes, assetPaths: assets, pdfPaths: pdfs };
+  const perNote = await mapNotes(notes, async notePath => {
+    const { links, unrepaired } = allLinksOf(await readNoteText(root, notePath) ?? "");
+    return [...links, ...unrepaired.filter(({ where }) => where === "properties")]
+      .filter(link => {
+        const { kind, resolution } = resolveReference(link, vault, notePath);
+        return kind === "note" && resolution?.status === "missing";
+      })
+      .map(link => nameOf(namedPath(link)))
+      .map(name => (/\.md$/i.test(name) ? name : `${name}.md`));
+  });
+  return perNote.flat();
 }

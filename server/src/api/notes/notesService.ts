@@ -19,10 +19,10 @@ import type {
   NoteVersionsDTO,
   NoteVersionTextDTO,
 } from "shared/DTO/notes/types.js";
-import { decodeDestination, nameOf } from "shared/domain/notes/noteReferences.js";
+import { nameOf } from "shared/domain/notes/noteReferences.js";
 import { openHistory, readHistory, readVersionText, startHistoryCleanUp, type OpenHistory } from "./noteVersions/noteHistory.js";
 import { checkConnection, commitOperation, getOperations, previewOperation, recoverOperation } from "./operations/runner.js";
-import { listReferences } from "./referenceIndex.js";
+import { listMissingNoteNames, listReferences } from "./referenceIndex.js";
 import { listImages } from "./trash/images.js";
 import { listTrash } from "./trash/listTrash.js";
 import { checkVault } from "./vaultChanges/vaultChanges.js";
@@ -148,11 +148,8 @@ async function createFolder(folderPath: string, vaultId: string): Promise<NotePa
 
 /** Names that would give an existing link another meaning: any note's, and what a broken link looks for. */
 async function namesLinksKnow(): Promise<Set<string>> {
-  const [{ notes }, { references }] = await Promise.all([listVault(), listReferences()]);
-  const wanted = references.filter(({ status, kind }) => status === "missing" && kind === "note")
-    .map(({ target, syntax }) => (syntax.startsWith("markdown") ? decodeDestination(target) ?? target : target))
-    .map(target => (/\.md$/i.test(target) ? target : `${target}.md`));
-  return new Set([...notes.map(note => note.path), ...wanted].map(path => nameOf(path).toLowerCase()));
+  const [{ notes }, wanted] = await Promise.all([listVault(), listMissingNoteNames()]);
+  return new Set([...notes.map(note => nameOf(note.path)), ...wanted].map(name => name.toLowerCase()));
 }
 
 async function duplicateNote(notePath: string, vaultId: string): Promise<NotePathDTO> {
