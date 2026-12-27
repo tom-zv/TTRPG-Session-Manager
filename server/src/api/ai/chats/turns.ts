@@ -276,9 +276,15 @@ async function ask(live: LiveChat, turn: Turn, area: AiArea, watch: ChangeWatch,
       id: randomUUID(), role: "switch", carried: handoff !== "",
       label: `${name} no longer had this conversation${handoff ? " and got it again as a text" : ""}`,
     };
-    live.sessionId = null;
-    await aiChatModel.insertMessage(corePool, live.chat.id, { position: markPosition, id: mark.id, role: "switch", content: messageContent(mark) });
-    applyToChat(live, { type: "switch", mark });
+    // A replacement can fail before its first update. Reopening must not resume the lost session and mark it again.
+    await writeInOrder(live, async () => {
+      await withTransaction(corePool, async db => {
+        await aiChatModel.setSession(db, live.chat.id, null);
+        await aiChatModel.insertMessage(db, live.chat.id, { position: markPosition, id: mark.id, role: "switch", content: messageContent(mark) });
+      });
+      live.sessionId = null;
+      applyToChat(live, { type: "switch", mark });
+    });
   }
   // A program that never ran had told no models: now it has.
   let unknownModel = "";

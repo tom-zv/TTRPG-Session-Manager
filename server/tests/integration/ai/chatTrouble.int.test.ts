@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { agentTimings } from "src/ai/providers.js";
+import type { AiChatSnapshot } from "shared/domain/ai/chat.js";
+import { agentTimings, closeRuntimes } from "src/ai/providers.js";
 import aiChatModel from "src/api/ai/chats/aiChatModel.js";
 import { corePool } from "src/db.js";
 import {
@@ -95,6 +96,84 @@ describe("trouble with the agent", () => {
     expect(Object.keys(start!.env).filter(name => /^(DB_|NOTES_|AI_|APP_|NODE_ENV)/.test(name))).toEqual([]);
     await asToken(agent.patch("/api/users/me/preferences"), browser.gm.token).send({ ai: { enabled: false } }).expect(200);
     await vi.waitFor(() => expect(isAlive(start!.pid)).toBe(false), 6000);
+  });
+});
+
+describe("a forgotten conversation", () => {
+  async function forgottenChat() {
+    const browser = await openAiBrowser();
+    const chat = await newChat(browser);
+    await send(browser, chat, "say: The guild is broke").expect(204);
+    await waitForChat(browser, chat, isOver);
+    await closeRuntimes();
+    await desk.scripted.forget();
+    const original = (await desk.scripted.log("new"))[0]!.sessionId;
+    const storedSession = async () => (await aiChatModel.findChat(corePool, chat))!.provider_session_id;
+    await vi.waitFor(async () => expect(await storedSession()).toBe(original));
+    return { browser, chat, original, storedSession };
+  }
+
+  test.each([
+    { order: "crash", state: "failed" },
+    { order: "hang", state: "stopped" },
+  ])("a replacement that $state before its first update carries history on reload without a second notice or resume", async ({ order, state }) => {
+    const { browser, chat, original, storedSession } = await forgottenChat();
+    await send(browser, chat, order).expect(204);
+    await vi.waitFor(async () => expect(await desk.scripted.log("prompt")).toHaveLength(2), 5000);
+    expect.soft(await storedSession()).toBeNull();
+    if (order === "hang") {
+      await browser.post(`/api/ai/chats/${chat}/stop`, { answerId: lastAnswer(await readChat(browser, chat)).id }).expect(204);
+    }
+    const ended = await waitForChat(browser, chat, isOver);
+    expect(lastAnswer(ended)).toMatchObject({ state, parts: [] });
+    expect(ended.messages[2]).toMatchObject({ role: "switch", carried: true, label: expect.stringContaining("Claude no longer had this conversation") });
+    expect((await desk.scripted.log("prompt"))[1]!.texts).toEqual([expect.stringContaining("The guild is broke"), order]);
+    expect.soft(await storedSession()).toBeNull();
+
+    const snapshot = async () => (await browser.get(`/api/ai/chats/${chat}`).expect(200)).body as AiChatSnapshot;
+    const { run } = await snapshot();
+    for (let count = 0; count < 25; count += 1) await newChat(browser);
+    const reopened = await snapshot();
+    expect(reopened.run).not.toBe(run);
+    expect(reopened.chat.messages).toEqual(ended.messages);
+
+    await send(browser, chat, "say: Back").expect(204);
+    const recovered = await waitForChat(browser, chat, isOver);
+    expect(textOf(lastAnswer(recovered))).toBe("Back");
+    expect.soft((await desk.scripted.log("resume")).map(({ params }) => params.sessionId)).toEqual([original]);
+    expect.soft(recovered.messages.map(({ role }) => role)).toEqual(["user", "answer", "switch", "user", "answer", "user", "answer"]);
+    const retry = (await desk.scripted.log("prompt"))[2]!;
+    expect(retry.texts).toEqual([expect.stringContaining(`Assistant:\nThe guild is broke\n\nUser:\n${order}`), "say: Back"]);
+    expect(retry.texts[0]).not.toContain("say: Back");
+    expect(retry.sessionId).toBe((await desk.scripted.log("new"))[2]!.sessionId);
+    await vi.waitFor(async () => expect(await storedSession()).toBe(retry.sessionId));
+  });
+
+  test("a failed notice write leaves the old session and no notice until the next attempt succeeds", async () => {
+    const { browser, chat, original, storedSession } = await forgottenChat();
+    const { insertMessage } = aiChatModel;
+    const write = vi.spyOn(aiChatModel, "insertMessage").mockImplementation(async (...args) => {
+      await insertMessage(...args);
+      if (args[2].role === "switch") throw new Error("Could not store the notice");
+    });
+    try {
+      await send(browser, chat, "say: Lost?").expect(204);
+      const failed = await waitForChat(browser, chat, isOver);
+      expect(lastAnswer(failed).state).toBe("failed");
+      expect(failed.messages.some(message => message.role === "switch")).toBe(false);
+      expect((await aiChatModel.listMessages(corePool, chat)).some(message => message.role === "switch")).toBe(false);
+      expect(await storedSession()).toBe(original);
+    } finally {
+      write.mockRestore();
+    }
+    await send(browser, chat, "say: Recovered").expect(204);
+    const recovered = await waitForChat(browser, chat, isOver);
+    expect(textOf(lastAnswer(recovered))).toBe("Recovered");
+    expect(recovered.messages.filter(message => message.role === "switch")).toHaveLength(1);
+    expect((await desk.scripted.log("resume")).map(({ params }) => params.sessionId)).toEqual([original, original]);
+    const retry = (await desk.scripted.log("prompt")).at(-1)!;
+    expect(retry.texts).toEqual([expect.stringContaining("say: Lost?"), "say: Recovered"]);
+    await vi.waitFor(async () => expect(await storedSession()).toBe(retry.sessionId));
   });
 });
 
