@@ -3089,6 +3089,34 @@ test("A link to a heading or block opens the note there, and the tab's Back retu
   }
 });
 
+test.each([
+  ["at the same fraction of the paragraph after the pane narrows", 40, 340],
+  ["at the saved scroll distance when no block was measurable", 0, 170],
+] as const)("The tab's Back lands %s.", async (_case, height, expected) => {
+  const { jumps, restore } = await renderHarbor(noteUrl(harbor));
+  try {
+    const north = await link("North");
+    const body = scrollReader(1, 0);
+    const paragraph = pane(1).getByText("Cold water.");
+    let width = 800;
+    body.getBoundingClientRect = () => new DOMRect(0, 100, width, 400);
+    paragraph.getBoundingClientRect = () => {
+      const scale = 800 / width;
+      return new DOMRect(0, 100 + 160 * scale - body.scrollTop, width, height * scale);
+    };
+    // Ten pixels into a forty-pixel paragraph. Reflow doubles both its height and the text above it.
+    scrollReader(1, 170);
+    fireEvent.click(north);
+    await waitFor(() => expect(jumps).toEqual(["3 North"]));
+    width = 400;
+    scrollReader(1, 30);
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(readerTop(1)).toBe(expected));
+  } finally {
+    restore();
+  }
+});
+
 test("Browser Back returns to the passage left by a jump in the same note, and the same link jumps again.", async () => {
   const { jumps, restore } = await renderHarbor(noteUrl(harbor));
   try {

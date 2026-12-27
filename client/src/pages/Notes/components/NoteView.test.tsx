@@ -1,3 +1,4 @@
+import { foldCode } from "@codemirror/language";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -9,7 +10,7 @@ import { ambienceModule, playlistModule } from "src/pages/SoundManager/services/
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
+import { editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { rowTargets, type RenderedNote } from "../services/cueTargets.js";
@@ -458,6 +459,11 @@ test("A line inside hidden frontmatter or a comment reveals the next visible blo
   }
 });
 
+test("A search hit after the last rendered block reveals that block.", async () => {
+  const { reveal } = await renderReveals("Only prose.\n\n%% hidden %%");
+  expect((await reveal({ token: 1, path, kind: "reveal", line: 3 }))[0]).toBe(screen.getByText("Only prose."));
+});
+
 test("Each request reveals once: the same line asked again scrolls again, an unrelated render does not.", async () => {
   const { reveal, rerender, revealed, restore } = await renderReveals("Only prose.\n\nSecond paragraph.");
   try {
@@ -612,6 +618,33 @@ test("Edit opens the source at the passage in view: its first line gets the care
   expect(text).toHaveFocus();
   expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Round two"));
   expect(noteSelection(text)[1]).toBe(noteSelection(text)[0]);
+});
+
+test("Edit starts partway through a paragraph when its first two lines have scrolled away.", async () => {
+  const layout = fakeNoteLayout();
+  vault("# Log\n\nFirst line\nSecond line\nThird line\nFourth line");
+  renderView();
+  await screen.findByRole("heading", { name: "Log" });
+  layout.body().scrollTop = 5 * ROW;
+
+  const text = await editFromKeyboard(userEvent.setup());
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "Third line"));
+});
+
+test("Choosing a nested heading in the editor outline opens its folded parent at that heading.", async () => {
+  const user = userEvent.setup();
+  vault("# Harbor\nArrival\n## Docks\nShips\n# Road");
+  renderView();
+  await screen.findByRole("heading", { name: "Harbor" });
+  const text = await editFromKeyboard(user);
+  selectNoteText(text, 0);
+  act(() => { expect(foldCode(editorOf(text))).toBe(true); });
+  expect(text).not.toHaveTextContent("Docks");
+
+  const outline = within(screen.getByRole("navigation", { name: "On this page" }));
+  await user.click(outline.getByRole("button", { name: "Docks" }));
+  expect(text).toHaveTextContent("Docks");
+  expect(noteSelection(text)[0]).toBe(lineOffset(text, "## Docks"));
 });
 
 test("Closing the editor from a header command returns focus to the note heading.", async () => {
