@@ -85,8 +85,24 @@ export async function readInventory(store: string, vaultId: string, id: string):
 
 const publishJson = (target: string, value: unknown) => publishBytes(target, Buffer.from(JSON.stringify(value), "utf8"));
 
+// The check path includes the backup location, vault and inventory ID. Keep only recent failures
+// so a read-only disk cannot grow process memory indefinitely. Never serialize the unsaved flag.
+const MAX_UNSAVED_CHECKS = 256;
+const unsavedChecks = new Map<string, NoteBackupCheckDTO>();
+
+export function rememberUnsavedCheck(store: string, id: string, check: NoteBackupCheckDTO): NoteBackupCheckDTO {
+  const key = checkPath(store, id);
+  const result = { ...check, unsaved: true } satisfies NoteBackupCheckDTO;
+  unsavedChecks.delete(key);
+  unsavedChecks.set(key, result);
+  if (unsavedChecks.size > MAX_UNSAVED_CHECKS) unsavedChecks.delete(unsavedChecks.keys().next().value!);
+  return result;
+}
+
 export async function recordCheck(store: string, id: string, check: NoteBackupCheckDTO): Promise<void> {
-  await publishJson(checkPath(store, id), check);
+  const key = checkPath(store, id);
+  await publishJson(key, check);
+  unsavedChecks.delete(key);
 }
 
 const damagedList = (): NoteBackupCheckDTO =>
@@ -116,7 +132,8 @@ export async function describeBackup(store: string, vaultId: string, id: string)
   } catch (err) {
     console.error("Notes backup: a backup could not be read.", err);
   }
-  const check = readCheck(await readJson(checkPath(store, id)));
+  const key = checkPath(store, id);
+  const check = unsavedChecks.get(key) ?? readCheck(await readJson(key));
   if (contents === null) return { id, takenAt, contents, check: check?.result === "damaged" ? check : damagedList() };
   return { id, takenAt, contents, check };
 }

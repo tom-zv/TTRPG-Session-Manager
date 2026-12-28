@@ -128,6 +128,25 @@ test("A backup found damaged names its files, can be verified again and is no lo
   await waitFor(() => expect(screen.getByRole("dialog", { name: "Vault backups" })).toContainElement(document.activeElement as HTMLElement));
 });
 
+test("Verify warns when damage could not be saved, including after reopening the list", async () => {
+  state.backups = [backup("one", 24)];
+  server.use(http.post("/api/notes/backups/verify", () => {
+    const result = damaged("one", 24);
+    result.check!.unsaved = true;
+    state.backups = [result];
+    return json(result);
+  }));
+  const { user, dialog } = await openBackups();
+  await user.click(await dialog.findByRole("button", { name: "Verify" }));
+  await waitFor(() => expect(dialog.getByRole("status")).toHaveTextContent(/damaged.*check result could not be saved/i));
+  await user.click(dialog.getByRole("button", { name: "Close" }));
+  await openFromMenu(user);
+  const row = within(await screen.findByRole("listitem", { name: /Backup of/ }));
+  expect(row.getByText("Damaged")).toBeVisible();
+  expect(row.getByText(/check result could not be saved/i)).toBeVisible();
+  expect(row.queryByRole("button", { name: "Recover…" })).toBeNull();
+});
+
 test("Work started elsewhere is shown and followed to its result.", async () => {
   state.running = { kind: "daily", backupId: null, filesDone: 3, filesTotal: 9 };
   const { dialog } = await openBackups();

@@ -1,4 +1,4 @@
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { dbConfig, serverConfig } from '../../config/server-config.js';
 import { corePool } from '../../db.js';
@@ -16,8 +16,8 @@ const TEST_DATABASE_PORT = 3307;
 /** Long enough for MySQL to notice that a restarted server's connection is gone. */
 const LOCK_WAIT_SECONDS = 10;
 
-async function hasFreshSet(directory: string): Promise<boolean> {
-  const [newest] = await listBackupSets(directory);
+async function hasFreshSet(directory: string, report?: (warning: string) => void): Promise<boolean> {
+  const [newest] = await listBackupSets(directory, report);
   return newest !== undefined && Date.now() - newest.takenAt.getTime() <= MAX_AGE_MS;
 }
 
@@ -28,7 +28,7 @@ async function hasFreshSet(directory: string): Promise<boolean> {
 export async function backUpOnStart(directory = automaticBackupDir): Promise<void> {
   if (dbConfig.port === TEST_DATABASE_PORT) return;
   try {
-    if (await hasFreshSet(directory) || await isTestDatabase(corePool)) return;
+    if (await hasFreshSet(directory, console.warn) || await isTestDatabase(corePool)) return;
     await backUpIfDue(directory);
   } catch (error) {
     console.error('AUTOMATIC BACKUP FAILED. No new backup was saved; the server keeps running.', error);
@@ -59,6 +59,8 @@ async function takeBackup(directory: string): Promise<string> {
   console.log(`Automatic backup: saving ${SCHEMAS.join(', ')}`);
   try {
     await dumpSchemas(dbConfig, SCHEMAS, partial);
+    const dump = await lstat(partial);
+    if (!dump.isFile() || dump.size === 0) throw new Error('mysqldump did not produce a nonempty file.');
     await rename(partial, complete);
   } finally {
     await rm(partial, { force: true });

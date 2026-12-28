@@ -19,6 +19,8 @@ const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
 
 const REASON_TEXT: Record<NoteBackupReason, string> = { manual: "Manual", daily: "Daily", "before-change": "Before a change", other: "Other" };
 
+const UNSAVED_CHECK = "The check result could not be saved.";
+
 const foundDamage = (outcome: BackupOutcome) => outcome.kind !== "recovery" && outcome.backup.check?.result === "damaged";
 
 function outcomeText(outcome: BackupOutcome): string {
@@ -64,6 +66,7 @@ function BackupRow({ backup, busy, onVerify, onRecover }: BackupRowProps) {
         {!damaged && <ActionButton size="sm" busy={busy} onClick={onRecover}>Recover…</ActionButton>}
       </div>
       {damaged && <p className={styles.damage}>{damagedText(check)}</p>}
+      {check?.unsaved && <p className={styles.damage}>{UNSAVED_CHECK} Verify again after the server restarts.</p>}
     </li>
   );
 }
@@ -287,6 +290,9 @@ export function VaultBackups({ vaultId, enabled, isOpen, onOpen, onClose, opener
           {/* Always there, so that what it says next is announced. */}
           <div ref={resultRef} className={styles.result} role="status" tabIndex={-1}>
             {action.isSuccess && <p className={foundDamage(action.data) ? styles.damage : styles.success}>{outcomeText(action.data)}</p>}
+            {action.isSuccess && action.data.kind !== "recovery" && action.data.backup.check?.unsaved && (
+              <p className={styles.damage}>{UNSAVED_CHECK}</p>
+            )}
           </div>
           {action.isError && (
             <p className={styles.problem} role="alert">

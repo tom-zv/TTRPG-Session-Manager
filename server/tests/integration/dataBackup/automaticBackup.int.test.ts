@@ -90,6 +90,25 @@ describe('when a backup is due', () => {
     expect(await setFiles()).toEqual([saved, old]);
   });
 
+  test('an empty newer file neither postpones the backup nor costs a retained set', async () => {
+    const start = Math.floor(Date.now() / 1000) * 1000;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const retained = [];
+    for (let days = 1; days <= 13; days++) retained.push(await existingSet(days * 24));
+    const oldest = await existingSet(14 * 24);
+    const empty = await existingSet(1);
+    await fs.truncate(empty);
+
+    expect(await backUpIfDue(directory)).toBeUndefined(); // Exactly 24 hours is still fresh.
+    now.mockReturnValue(start + 1);
+    const saved = await backUpIfDue(directory);
+
+    expect(saved).toBeDefined();
+    expect(await setFiles()).toEqual([saved, ...retained]);
+    expect((await fs.stat(empty)).size).toBe(0);
+    await expect(fs.stat(oldest)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   test('two servers starting together save one set', async () => {
     await Promise.all([backUpIfDue(directory), backUpIfDue(directory)]);
     expect(await setFiles()).toHaveLength(1);
@@ -109,6 +128,14 @@ describe('a dump that does not finish', () => {
     await breakMysqldump();
     await expect(backUpIfDue(directory)).rejects.toThrow(/exit code 3: Lost connection/);
     expect((await fs.readdir(directory)).sort()).toEqual([path.basename(good), 'bin']);
+  });
+
+  test('an empty dump is not published even if mysqldump exits successfully', async () => {
+    const good = await existingSet(30);
+    await fs.writeFile(path.join(directory, 'mysqldump'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    vi.stubEnv('PATH', directory);
+    await expect(backUpIfDue(directory)).rejects.toThrow(/nonempty file/);
+    expect((await fs.readdir(directory)).sort()).toEqual([path.basename(good), 'mysqldump']);
   });
 
   test('for lack of a mysqldump program is reported, and the next attempt can still run', async () => {

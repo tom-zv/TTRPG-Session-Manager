@@ -216,6 +216,8 @@ export interface NoteBackupExclusionsDTO {
 }
 
 export interface NoteBackupCheckDTO {
+  /** The server could not save this result and may forget it on restart. */
+  unsaved?: true;
   /** ISO time of the last check. */
   checkedAt: string;
   result: "verified" | "damaged";

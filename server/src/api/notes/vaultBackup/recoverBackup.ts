@@ -6,7 +6,7 @@ import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { errorCode } from "../vaultStore.js";
 import { chunksOf, digest, digestFile, ensureFolder, flushFolder, forEachFew, READ_FLAGS } from "./files.js";
 import type { Inventory, InventoryFile } from "./format.js";
-import { readInventory, recordCheck } from "./listBackups.js";
+import { readInventory, recordCheck, rememberUnsavedCheck } from "./listBackups.js";
 import { RECOVERED_FOLDER } from "./location.js";
 import { checkObject, objectPath, type StoredBytes } from "./objects.js";
 import type { ReportProgress } from "./takeBackup.js";
@@ -64,9 +64,12 @@ export async function checkBackup(
     damagedFiles: damaged.length,
     damagedPaths: damaged.slice(0, DAMAGED_LISTED),
   };
-  await recordCheck(store, id, check).catch((err: unknown) => {
+  try {
+    await recordCheck(store, id, check);
+  } catch (err) {
     console.error("Notes backup: the result of a check could not be saved.", err);
-  });
+    return { inventory, check: rememberUnsavedCheck(store, id, check) };
+  }
   return { inventory, check };
 }
 
@@ -210,7 +213,8 @@ export async function recoverBackup(
   const { inventory, check } = await checkBackup(store, vaultId, id, onProgress);
   if (inventory === null || check.result === "damaged") {
     onDamage();
-    throw new HttpError(422, damagedMessage(check), { damagedFiles: check.damagedFiles, damagedPaths: check.damagedPaths });
+    const warning = check.unsaved ? ". The check result could not be saved." : "";
+    throw new HttpError(422, damagedMessage(check) + warning, { damagedFiles: check.damagedFiles, damagedPaths: check.damagedPaths });
   }
 
   const sourceChanged = async (rel: string) => {

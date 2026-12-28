@@ -1,4 +1,4 @@
-import { readdir, rm } from 'node:fs/promises';
+import fs, { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -28,14 +28,33 @@ async function fileNames(directory: string): Promise<string[]> {
   }
 }
 
-/** The complete sets in `directory`, newest first. Other files there are ignored. */
-export async function listBackupSets(directory: string): Promise<BackupSet[]> {
+/** Checks names and file metadata only. The SQL inside a dump may still be unusable. */
+export async function listBackupSets(directory: string, report?: (warning: string) => void): Promise<BackupSet[]> {
   const sets: BackupSet[] = [];
   for (const name of await fileNames(directory)) {
     const match = SET_NAME.exec(name);
     if (!match) continue;
     const [, date, hours, minutes, seconds] = match;
-    sets.push({ file: path.join(directory, name), takenAt: new Date(`${date}T${hours}:${minutes}:${seconds}Z`) });
+    const file = path.join(directory, name);
+    const takenAt = new Date(`${date}T${hours}:${minutes}:${seconds}Z`);
+    // Date normalizes some impossible timestamps, including February 30 and hour 24.
+    if (!Number.isFinite(takenAt.getTime()) || backupSetPaths(directory, takenAt).complete !== file) {
+      report?.(`Automatic backup: ignoring ${name} (invalid timestamp).`);
+      continue;
+    }
+    let stats;
+    try {
+      stats = await fs.lstat(file);
+    } catch (error) {
+      // A concurrent prune can remove a set between readdir and lstat.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    if (!stats.isFile() || stats.size === 0) {
+      report?.(`Automatic backup: ignoring ${name} (${stats.isFile() ? 'empty file' : 'not a regular file'}).`);
+      continue;
+    }
+    sets.push({ file, takenAt });
   }
   return sets.sort((a, b) => b.takenAt.getTime() - a.takenAt.getTime());
 }
@@ -61,4 +80,13 @@ export function formatAge(takenAt: Date, now = new Date()): string {
     : minutes < 48 * 60 ? [Math.floor(minutes / 60), 'hour']
     : [Math.floor(minutes / (24 * 60)), 'day'];
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+export async function backupStatus(directory: string, now = new Date()): Promise<string> {
+  const warnings: string[] = [];
+  const [newest] = await listBackupSets(directory, warning => warnings.push(warning));
+  const summary = newest
+    ? `Automatic backup: newest nonempty set is ${formatAge(newest.takenAt, now)} old (${newest.file}). SQL contents unchecked.`
+    : 'Automatic backup: no nonempty set found. The server takes one when it starts.';
+  return [...warnings, summary].join('\n');
 }

@@ -87,6 +87,63 @@ test("a backup made by hand, also by another server, counts as the day's backup,
   expect((await settled()).backups).toMatchObject([{ contents: { reason: "daily" } }, { id: manual.id }]);
 });
 
+/** Leave the previous check readable while refusing its replacement. */
+function refuseCheckWrite(backupId: string) {
+  const rename = fs.rename;
+  return vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(to).endsWith(`${backupId}.check.json`)) throw new Error("Check is read-only");
+    await rename(from, to);
+  });
+}
+
+test("unsaved damage survives Verify, failed Recover and the next save until a repaired backup passes Verify", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 10) });
+  const id = await vaultId();
+  const first = await runner.createBackup(id);
+  expect(first.check?.result).toBe("verified");
+  await removeObjects(id);
+  const blocked = refuseCheckWrite(first.id);
+  const damage = { result: "damaged", damagedPaths: ["a.md"], unsaved: true };
+  expect((await runner.verifyBackup(id, first.id)).check).toMatchObject(damage);
+  expect((await runner.getBackups()).backups).toMatchObject([{ check: damage }]);
+  const failure = await runner.recoverToNewFolder(id, first.id).catch((err: unknown) => err);
+  expect(failure).toMatchObject({ statusCode: 422, message: expect.stringMatching(/a\.md.*check result could not be saved/i) });
+  expect(await readdir(location)).toEqual(["vaults"]);
+
+  // Backing up the unchanged vault repairs the object, but only another check confirms the old backup.
+  vi.setSystemTime(new Date(2026, 11, 24, 11));
+  runner.startDailyBackup();
+  const { backups } = await settled();
+  expect(backups).toMatchObject([
+    { contents: { reason: "daily" }, check: { result: "verified" } },
+    { id: first.id, check: damage },
+  ]);
+  blocked.mockRestore();
+  await runner.verifyBackup(id, backups[0]!.id);
+  expect((await runner.getBackups()).backups[1]?.check).toMatchObject(damage);
+  const repaired = await runner.verifyBackup(id, first.id);
+  expect(repaired.check?.result).toBe("verified");
+  expect(repaired.check?.unsaved).toBeUndefined();
+  expect((await runner.getBackups()).backups[1]?.check).toEqual(repaired.check);
+});
+
+test("verifying an intact copy in another backup location leaves unsaved damage in the original", async () => {
+  const id = await vaultId();
+  const first = await runner.createBackup(id);
+  const copy = path.join(base, "copy");
+  await fs.cp(location, copy, { recursive: true });
+  await removeObjects(id);
+  const blocked = refuseCheckWrite(first.id);
+  await runner.verifyBackup(id, first.id);
+  blocked.mockRestore();
+
+  vi.stubEnv("NOTES_BACKUP_DIR", copy);
+  expect((await runner.getBackups()).backups[0]?.check).toEqual(first.check);
+  await runner.verifyBackup(id, first.id);
+  vi.stubEnv("NOTES_BACKUP_DIR", location);
+  expect((await runner.getBackups()).backups[0]?.check).toMatchObject({ result: "damaged", unsaved: true });
+});
+
 test("when recovery finds damage it publishes nothing and the next save can be recovered byte for byte", async () => {
   const id = await vaultId();
   runner.startDailyBackup();
@@ -134,6 +191,7 @@ test("a healthy second backup still covers the day when recovery finds the first
   await writeFile(path.join(vault, "a.md"), "second");
   vi.setSystemTime(new Date(2026, 11, 24, 11));
   const second = await runner.createBackup(id);
+  refuseCheckWrite(first.id);
   await expect(runner.recoverToNewFolder(id, first.id)).rejects.toMatchObject({ statusCode: 422 });
 
   vi.setSystemTime(new Date(2026, 11, 24, 12));
@@ -141,7 +199,7 @@ test("a healthy second backup still covers the day when recovery finds the first
   const { backups } = await settled();
   expect(backups).toMatchObject([
     { id: second.id, check: { result: "verified" } },
-    { id: first.id, check: { result: "damaged" } },
+    { id: first.id, check: { result: "damaged", unsaved: true } },
   ]);
   expect(backups[0]!.check?.checkedAt).not.toBe(second.check?.checkedAt);
 });

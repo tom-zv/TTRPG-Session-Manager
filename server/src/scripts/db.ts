@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { DatabaseConfig } from 'src/config/server-config.js';
-import { formatAge, listBackupSets } from 'src/services/dataBackup/backupSets.js';
+import { backupStatus } from 'src/services/dataBackup/backupSets.js';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
   applyCreateScripts, backupDir, createScriptTables, createScriptsHash, readTestSchemaHash,
@@ -62,7 +62,7 @@ async function run(options: DbOptions, config: DatabaseConfig): Promise<void> {
     switch (options.command) {
       case 'status':
         await status(connection, options.schemas);
-        if (!options.test) await backupStatus();
+        if (!options.test) console.log(await backupStatus(path.join(fileURLToPath(backupDir), 'auto')));
         return;
       case 'create': return await create(connection, options);
       case 'reset': return await reset(connection, config, options);
@@ -104,13 +104,6 @@ async function status(connection: mysql.Connection, schemas: readonly Schema[]):
   }
   if (missingAny) console.log('Missing schemas or tables: npm run db:create adds them.');
   console.log('Column-level differences: npm run db:diff.');
-}
-
-async function backupStatus(): Promise<void> {
-  const [newest] = await listBackupSets(path.join(fileURLToPath(backupDir), 'auto'));
-  console.log(newest
-    ? `Automatic backup: the newest complete set is ${formatAge(newest.takenAt)} old (${newest.file}).`
-    : 'Automatic backup: no complete set yet. The server takes one when it starts.');
 }
 
 async function create(connection: mysql.Connection, options: DbOptions): Promise<void> {
