@@ -18,7 +18,7 @@ import {
   useUpdateCollectionFile,
 } from "./mutations/useCollectionItemMutations.js";
 import { useUpdateItemPositions } from "./mutations/useCollectionPositionMutations.js";
-import { useSaveMacro } from "./useSfxMutations.js";
+import { useSaveMacro, useUpdateMacroVolume } from "./useSfxMutations.js";
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -180,6 +180,51 @@ describe("A1 · macro mutations refresh macro library and embedded SFX decks", (
 
   const findMacroInDeckList = (collections: readonly AudioCollection[], deckId: number) =>
     collections.find((deck) => deck.id === deckId)?.items?.[0] as AudioMacro | undefined;
+
+  test("an earlier volume save cannot replace a newer macro level while it is saving", async () => {
+    const first = deferred();
+    const second = deferred();
+    let saved = 1;
+    const macro = () => macroDto(7, [], { volume: saved });
+    server.use(
+      http.get("/api/audio/macro", () => json([macro()])),
+      http.get("/api/audio/macro/7", () => json(macro())),
+      http.put("/api/audio/macro/7", async ({ request }) => {
+        const { volume } = await request.json() as { volume: number };
+        await (volume === 0.4 ? first : second).promise;
+        saved = volume;
+        return json(macro());
+      })
+    );
+    const { result, queryClient } = renderHookWithProviders(() => ({
+      detail: useCollectionQuery("macro", 7),
+      list: useCollectionQuery("macro", -1),
+      save: useUpdateMacroVolume(),
+    }));
+    const expectLevel = (volume: number) => {
+      expect(result.current.detail.data).toMatchObject({ volume });
+      expect(result.current.list.data?.items?.[0]).toMatchObject({ volume });
+    };
+    await waitFor(() => expectLevel(1));
+
+    act(() => result.current.save.mutate({ macroId: 7, volume: 0.4 }));
+    await waitFor(() => expectLevel(0.4));
+    act(() => result.current.save.mutate({ macroId: 7, volume: 0.8 }));
+    await waitFor(() => expectLevel(0.8));
+    first.resolve();
+    try {
+      await waitFor(() => {
+        expect(queryClient.isMutating()).toBe(1);
+        expect(queryClient.isFetching()).toBe(0);
+      });
+      expectLevel(0.8);
+    } finally {
+      second.resolve();
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(saved).toBe(0.8);
+    expectLevel(0.8);
+  });
 
   test("saving a macro's sounds as a whole refreshes the library, the detail and the decks holding it", async () => {
     const { deckFetchCounts } = setupSharedMacroServer();

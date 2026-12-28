@@ -1,5 +1,6 @@
 import { useQueryClient, useMutation, type QueryClient } from "@tanstack/react-query";
 import { collectionKeys } from "./useCollectionQueries.js";
+import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { readFailure, requestJson } from "src/api/request.js";
 import type { AudioMacroDTO, MacroWrite } from "shared/DTO/audio/collections.js";
 import { pendingVolumeSaves, sfxModule } from "../../services/AudioService/playback.js";
@@ -80,22 +81,22 @@ async function writeError(response: Response, fallback: string): Promise<Error> 
   return refused ? new MacroRefusedError(message) : new Error(message);
 }
 
-const macroVolumeWrites = new Map<number, Promise<unknown>>();
+const beginVolumeEdit = overlappingWrites();
+const macroVolumeWrites = new WeakMap<QueryClient, Map<number, Promise<unknown>>>();
 
 /** Writes of one macro's volume reach the server one after the other, so the last one sent stays. */
-function afterMacroVolumeWrites<T>(macroId: number, write: () => Promise<T>): Promise<T> {
-  const previous = macroVolumeWrites.get(macroId);
+function afterMacroVolumeWrites<T>(queryClient: QueryClient, macroId: number, write: () => Promise<T>): Promise<T> {
+  const writes = macroVolumeWrites.get(queryClient) ?? new Map<number, Promise<unknown>>();
+  macroVolumeWrites.set(queryClient, writes);
+  const previous = writes.get(macroId);
   const next = previous ? previous.then(write, write) : write();
-  macroVolumeWrites.set(macroId, next);
+  writes.set(macroId, next);
   const forget = () => {
-    if (macroVolumeWrites.get(macroId) === next) macroVolumeWrites.delete(macroId);
+    if (writes.get(macroId) === next) writes.delete(macroId);
   };
   void next.then(forget, forget);
   return next;
 }
-
-const latestMacroVolumeEdit = new Map<number, number>();
-let macroVolumeEditCounter = 0;
 
 function setCachedMacroVolume(
   queryClient: QueryClient,
@@ -128,14 +129,12 @@ export const useUpdateMacroVolume = () => {
 
   return useMutation({
     mutationKey: MACRO_WRITE_KEY,
-    mutationFn: async ({ macroId, volume }: { macroId: number; volume: number }) => {
-      return await afterMacroVolumeWrites(macroId, () =>
+    mutationFn: ({ macroId, volume }: { macroId: number; volume: number }) =>
+      afterMacroVolumeWrites(queryClient, macroId, () =>
         macroApi.updateCollection(macroId, undefined, undefined, undefined, volume)
-      );
-    },
+      ),
     onMutate: async ({ macroId, volume }) => {
-      const edit = ++macroVolumeEditCounter;
-      latestMacroVolumeEdit.set(macroId, edit);
+      const edit = beginVolumeEdit(queryClient, macroId);
       await queryClient.cancelQueries({ queryKey: collectionKeys.type('macro') });
 
       const previousDetailVolume = queryClient.getQueryData<AudioMacro>(collectionKeys.collection('macro', macroId))?.volume;
@@ -146,11 +145,13 @@ export const useUpdateMacroVolume = () => {
       return { edit, previousDetailVolume, previousListVolume };
     },
     onError: (_err, { macroId }, context) => {
-      if (!context || latestMacroVolumeEdit.get(macroId) !== context.edit) return;
+      if (!context?.edit.isLatest()) return;
       setCachedMacroVolume(queryClient, macroId, context.previousDetailVolume, context.previousListVolume);
     },
     onSettled: (_data, _error, { macroId }, context) => {
-      if (context && latestMacroVolumeEdit.get(macroId) === context.edit) latestMacroVolumeEdit.delete(macroId);
+      context?.edit.finish();
+      // The server still has the earlier volume until the queued PUT lands.
+      if (!context?.edit.isLatest()) return;
       void invalidateMacroQueries(queryClient, macroId);
     },
   });
@@ -170,7 +171,7 @@ export const useSaveMacro = () => {
           { method: id === undefined ? "POST" : "PUT", body: JSON.stringify(write) },
           writeError
         );
-      return id === undefined || write.volume === undefined ? save() : afterMacroVolumeWrites(id, save);
+      return id === undefined || write.volume === undefined ? save() : afterMacroVolumeWrites(queryClient, id, save);
     },
     onSuccess: (_data, { id, write }) => {
       if (id !== undefined && write.volume !== undefined) sfxModule.setMacroVolume(id, write.volume);
