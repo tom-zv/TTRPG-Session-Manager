@@ -15,6 +15,9 @@ import { catalogOptions, createFakeCatalog } from "../../pcSheet/testSupport/cat
 import { runeWarden } from "./model/optionDraft.fixtures.js";
 import { dropOptionSlot } from "./optionDraftStore.js";
 
+// Load the editor before the first table query so its wait only covers rendering the draft.
+import "./OptionEditor.js";
+
 const WARDEN = 90;
 
 beforeEach(() => {
