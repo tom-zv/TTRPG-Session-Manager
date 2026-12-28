@@ -1,12 +1,8 @@
 import type { RequestHandler } from "express";
 import { PACK_ROLES, type CreateAudioPack } from "shared/audio/packs.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import { parseId } from "src/api/requestParams.js";
-import { isId } from "../macros/macroWrite.js";
+import { isId, isRecord, parseId } from "src/api/requestParams.js";
 import packService from "./packService.js";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function collectionId(value: unknown): number {
   if (!isId(value) || value > 2_147_483_647) throw new ValidationError("Invalid collection ID");

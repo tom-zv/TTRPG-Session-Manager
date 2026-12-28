@@ -1,18 +1,12 @@
 import type { MacroLayerInput, MacroWrite } from 'shared/DTO/audio/collections.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
+import { isId, isRecord } from 'src/api/requestParams.js';
 import { isSoundIconChoice } from '../soundIcon.js';
 
 // Limits of the columns in server/db/audio/04_sfx_macros.sql.
 const MAX_NAME_CHARACTERS = 64;
 const MAX_DESCRIPTION_BYTES = 65_535;
 const MAX_DELAY_MS = 2_147_483_647;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/** A positive whole number sent as a number, unlike the ids in a path (`parseId`). */
-export const isId = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
 export function parseDelay(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_DELAY_MS) {

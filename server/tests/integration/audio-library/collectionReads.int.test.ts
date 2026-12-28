@@ -175,6 +175,13 @@ test("a soundboard changed while it is read arrives as it was before the change"
   expect(changed).toBe(true);
 });
 
+test("malformed IDs cannot delete the collection or track with the same numeric prefix", async () => {
+  const playlist = await detail("playlist", 1);
+  await asToken(agent.delete(collections + "/playlist/1/files/8x"), token).expect(400);
+  await asToken(agent.delete(collections + "/playlist/1x"), token).expect(400);
+  expect(await detail("playlist", 1)).toEqual(playlist);
+});
+
 test("a refused collection request is not logged and an unexpected failure is logged once", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const ask = (method: "get" | "post" | "put" | "delete", url: string, status: number, body?: object) =>

@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import macroService from './macroService.js';
 import { ValidationError } from '../../HttpErrors.js';
-import { parseId } from '../../requestParams.js';
-import { isId, parseDelay, parseMacroWrite, parseVolume } from './macroWrite.js';
+import { isId, parseId } from '../../requestParams.js';
+import { parseDelay, parseMacroWrite, parseVolume } from './macroWrite.js';
 import { macroToDTO, macroWithItemsToDTO } from 'src/api/audio/audioTransformer.js';
 
 const macroIdOf = (req: Request) => parseId(req.params.id, 'macro ID');

@@ -2,9 +2,8 @@ import type { Request, Response, NextFunction } from 'express';
 import collectionService from './collectionService.js';
 import { collectionToDTO, collectionWithItemsToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
-import { parseId } from 'src/api/requestParams.js';
+import { isId, parseId } from 'src/api/requestParams.js';
 import { variantBytes, coverAsset } from '../../gallery/imageStore.js';
-import { isId } from '../macros/macroWrite.js';
 
 /** GM media cookie, like a sound. Only a rendered cover can leave the private store. */
 export async function collectionCover(req: Request, res: Response, next: NextFunction) {
@@ -15,8 +14,13 @@ export async function collectionCover(req: Request, res: Response, next: NextFun
   } catch (error) { next(error); }
 }
 
-// Valid collection types - macros are now handled separately
-const collectionTypes = ['playlist', 'ambience', 'sfx'];
+function collectionTypeOf(req: Request) {
+  const type = req.params.type;
+  if (type !== 'playlist' && type !== 'ambience' && type !== 'sfx') {
+    throw new ValidationError('Invalid collection type');
+  }
+  return type;
+}
 
 /** An omitted or null position means the end. */
 function insertPosition(position: unknown): number | null {
@@ -41,13 +45,8 @@ const getAllCollections = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
+    const type = collectionTypeOf(req);
+
     const includeFiles = req.query.includeFiles === 'true';
     const collections = includeFiles
       ? (await collectionService.getAllCollectionsWithFiles(type)).map(collectionWithItemsToDTO)
@@ -92,18 +91,9 @@ const getCollectionById = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const type = String(req.params.type);
-    const id = parseInt(String(req.params.id));
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
-    if (isNaN(id)) {
-      throw new ValidationError('Invalid collection ID');
-    }
-    
+    const type = collectionTypeOf(req);
+    const id = parseId(req.params.id, 'collection ID');
+
     const includeFiles = req.query.includeFiles === 'true';
     if (includeFiles) {
       const collection = await collectionService.getCollectionWithFiles(type, id);
@@ -132,18 +122,13 @@ const createCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
+    const type = collectionTypeOf(req);
     const { name, description } = req.body;
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
+
     if (!name) {
       throw new ValidationError('Collection name is required');
     }
-    
+
     const collection = await collectionService.createCollection(type, name, description || null);
     res.status(201).json(collection);
   } catch (error) {
@@ -168,16 +153,9 @@ const updateCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    const id = parseInt(String(req.params.id));
-    const { name, description, imageUrl } = req.body; 
-
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    if (isNaN(id)) {
-      throw new ValidationError(`Invalid ${type} collection ID`);
-    }
+    const type = collectionTypeOf(req);
+    const id = parseId(req.params.id, `${type} collection ID`);
+    const { name, description, imageUrl } = req.body;
 
     // All fields are optional, but at least one must be provided
     if (name === undefined && description === undefined && imageUrl === undefined) {
@@ -205,18 +183,9 @@ const deleteCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    const id = parseInt(String(req.params.id));
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
-    if (isNaN(id)) {
-      throw new ValidationError(`Invalid ${type} collection ID`);
-    }
-    
+    const type = collectionTypeOf(req);
+    const id = parseId(req.params.id, `${type} collection ID`);
+
     await collectionService.deleteCollection(type, id);
     res.status(200).json({ message: `${type} collection deleted successfully` });
   } catch (error) {
@@ -241,10 +210,7 @@ const addFileToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
+    const type = collectionTypeOf(req);
 
     const collectionId = parseId(req.params.id, `${type} collection ID`);
     const { fileId, position } = req.body ?? {};
@@ -275,10 +241,7 @@ const addFilesToCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
+    const type = collectionTypeOf(req);
 
     const collectionId = parseId(req.params.id, `${type} collection ID`);
     const { fileIds, startPosition } = req.body ?? {};
@@ -314,19 +277,10 @@ const removeFileFromCollection = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const fileId = parseInt(String(req.params.fileId));
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
-    if (isNaN(collectionId) || isNaN(fileId)) {
-      throw new ValidationError(`Invalid ${type} collection ID or audio file ID`);
-    }
-    
+    const type = collectionTypeOf(req);
+    const collectionId = parseId(req.params.id, 'collection ID');
+    const fileId = parseId(req.params.fileId, 'audio file ID');
+
     await collectionService.removeFileFromCollection(type, collectionId, fileId);
     res.status(200).json({ message: `Audio file removed from ${type} collection` });
   } catch (error) {
@@ -336,9 +290,9 @@ const removeFileFromCollection = async (
 
 const reorderFiles = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const collectionId = Number(req.params.id);
+    const collectionId = parseId(req.params.id, 'collection ID');
     const { fileIds, beforeFileId } = req.body ?? {};
-    if (!isId(collectionId) || !Array.isArray(fileIds) || !fileIds.length ||
+    if (!Array.isArray(fileIds) || !fileIds.length ||
         !fileIds.every(isId) || new Set(fileIds).size !== fileIds.length ||
         (beforeFileId !== null && (!isId(beforeFileId) || fileIds.includes(beforeFileId)))) {
       throw new ValidationError('Invalid collection, file selection or insertion point');
@@ -367,15 +321,11 @@ const updateFile = async (
   next: NextFunction
 ) => {
   try {
-    const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const fileId = parseInt(String(req.params.fileId));
-    
-    const { active, volume } = req.body;
+    const type = collectionTypeOf(req);
+    const collectionId = parseId(req.params.id, 'collection ID');
+    const fileId = parseId(req.params.fileId, 'audio file ID');
 
-    if (isNaN(collectionId) || isNaN(fileId)) {
-      throw new ValidationError('Invalid parameters');
-    }
+    const { active, volume } = req.body;
 
     // Collect only collection‐file parameters
     const collectionFileParams: {active?: boolean, volume?: number} = {};
@@ -417,11 +367,11 @@ const addMacroToCollection = async (
   try {
     const collectionId = parseId(req.params.id, 'collection ID');
     const { macroId, position } = req.body ?? {};
-    
+
     if (!isId(macroId)) throw new ValidationError('Invalid macro ID');
-    
+
     await collectionService.addMacroToCollection(collectionId, macroId, insertPosition(position));
-    
+
     res.status(201).json({ message: 'Macro added to SFX collection' });
   } catch (error) {
     next(error);
@@ -445,13 +395,13 @@ const addMacrosToCollection = async (
   try {
     const collectionId = parseId(req.params.id, 'collection ID');
     const { macroIds, startPosition } = req.body ?? {};
-    
+
     if (!Array.isArray(macroIds) || macroIds.length === 0 || !macroIds.every(isId)) {
       throw new ValidationError('Invalid macro IDs');
     }
-    
+
     await collectionService.addMacrosToCollection(collectionId, macroIds, insertPosition(startPosition));
-    
+
     res.status(201).json({ message: 'Macros placed in SFX collection' });
   } catch (error) {
     next(error);
