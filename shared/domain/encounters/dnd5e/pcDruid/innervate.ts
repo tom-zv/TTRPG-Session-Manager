@@ -2,6 +2,7 @@ import type { PcCalculatedSheet, PcClassId, PcPlayState } from "shared/DTO/pcShe
 import type { PcDruid } from "./rules.js";
 
 export const INNERVATE_SLOT = "slot:innervate";
+export const INNERVATE_LABEL = "Innervate (level 4)";
 
 /** All castings share one payment. Entries stay in order so Undo can distinguish the caster's own grant from gifts. */
 export function gainInnervate(play: PcPlayState, at: number, classId?: PcClassId) {
@@ -42,7 +43,7 @@ export function withInnervate(sheet: PcCalculatedSheet, play: PcPlayState) {
   const capacity = play.innervate?.length ?? 0;
   const spent = play.spent[INNERVATE_SLOT] ?? 0;
   if (spent < capacity) sheet.pools.push({
-    id: INNERVATE_SLOT, kind: "manual", label: "Innervate (level 4)", source: { name: "Innervate", book: "WoW" },
+    id: INNERVATE_SLOT, kind: "manual", label: INNERVATE_LABEL, source: { name: "Innervate", book: "WoW" },
     slotLevel: 4, slotFor: sheet.spells.filter(row => row.prepared && row.eligible && !["companion", "dreams"].includes(row.druidGrant ?? "")
       && row.level >= 1 && row.level <= 4).map(row => row.id),
     capacity, spent, current: capacity - spent, recovery: [],

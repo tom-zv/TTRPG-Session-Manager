@@ -1,9 +1,9 @@
 import type { PcClass, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
+import type { MonkCastRules } from "./concentration.js";
 import { option, signed, type MonkKit, type MonkOption } from "./kit.js";
 
-export interface MonkCasting {
-  castingTime?: (spell: PcSpellView) => string | undefined;
+export interface MonkCasting extends MonkCastRules {
   /** The server checks multiclass sources by visible import key, including after a local class rename. */
   sorcerers?: ReadonlySet<number>;
   sorcererSubclasses?: ReadonlySet<number>;
@@ -37,7 +37,7 @@ function actionSpells(kit: MonkKit, rules: MonkCasting) {
       && (source.origin.catalogId === entry.origin.catalogId || source.origin.catalogId === entry.subclass?.catalogId)).map(source => source.id));
     return calculated.spells.filter(spell => {
       if (!sources.has(spell.sourceId) || !awards.has(spell.id) || !spell.eligible || !spell.prepared || spell.binding || spell.withSlot === false) return false;
-      const casting = rules.castingTime ? rules.castingTime(spell) : spell.details?.castingTime;
+      const casting = rules.catalog ? rules.catalog(spell)?.castingTime : spell.details?.castingTime;
       return /^\s*(?:1\s+)?action\b/i.test(casting ?? "");
     }).map(spell => ({ name: spell.name + " · " + entry.origin.name, spell }));
   });

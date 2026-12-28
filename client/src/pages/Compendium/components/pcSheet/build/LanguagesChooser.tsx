@@ -28,6 +28,8 @@ export function languagesAnswer(own: readonly string[], given: readonly string[]
 type LanguagesChooserProps = {
   own: readonly string[];
   given: readonly string[];
+  /** An older character may not record which languages came from Origin. */
+  earlier?: readonly string[];
   rules: "2024" | "2014";
   selection: Selection;
   onChange: (list: string[], table: PcLanguageTable) => void;
@@ -35,13 +37,14 @@ type LanguagesChooserProps = {
   disabled?: boolean;
 };
 
-export function LanguagesChooser({ own, given, rules, selection, onChange, rollDie, disabled }: LanguagesChooserProps) {
+export function LanguagesChooser({ own, given, earlier, rules, selection, onChange, rollDie, disabled }: LanguagesChooserProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [result, setResult] = useState("");
   const { table, picks, legacy, count } = languagesAnswer(own, given, rules, selection);
   const fixed = fixedLanguage[table];
   const known = [...fixed ? [fixed] : [], ...given, ...own.filter(name => !has(picks, name))];
+  const retained = earlier?.filter(name => has(own, name) && !has(given, name) && !(fixed && has([fixed], name)));
   const names = available(table, rules);
   const chips: Chip[] = [...names, ...picks.filter(name => !has(names, name))].map(name => ({
     pick: { key: name.toLowerCase(), label: name },
@@ -94,6 +97,9 @@ export function LanguagesChooser({ own, given, rules, selection, onChange, rollD
       </div>
       {table !== "standard" && <p className={styles.muted}>{fixed ? `${fixed} plus two ${labels[table]} languages.` :
         "Choose three from either table. Common or Orcish is recommended."} Only Origin picks change when switching tables.</p>}
+      {table !== "standard" && !!retained?.length && <p className={styles.muted}>
+        Your earlier languages stay ({retained.join(", ")}). Remove any you no longer need under Details → Proficiencies and languages.
+      </p>}
       <ChipChooser
         label={legacy ? "Languages" : labels[table] + " languages"}
         count={legacy ? chips.length : Math.max(count, picks.length)}

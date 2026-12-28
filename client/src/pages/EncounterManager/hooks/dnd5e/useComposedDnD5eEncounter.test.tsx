@@ -83,6 +83,28 @@ test("a player adjudicates a disguised creature's save without a made-up modifie
   expect(await modifiers(true)).toEqual(["+3"]);
 });
 
+test("roster armor follows the bound instance through refresh without writing to either template cache", async () => {
+  const pc = { ...mimic, role: "pc" as const, ac: 17 };
+  let active = true;
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/encounters/12/roster-armor", () => json({ version: 4, armor: active ? [{ instanceId: 0, ac: 18 }] : [] })),
+  );
+  const { result, queryClient } = renderHookWithProviders(
+    () => useComposedDnD5eEncounter(12, 1, false, details as Parameters<typeof useComposedDnD5eEncounter>[3]),
+    { user: testUser({ id: 2 }), sessionToken: "player-token" },
+  );
+  const board = state(2, { id: 12, phase: "running", version: 4,
+    entityStates: [0, 1].map(instanceId => entity({ instanceId, templateId: 7 })) });
+  queryClient.setQueryData(ENCOUNTER_KEYS.state(12), { encounterState: board });
+  const ac = () => result.current.encounter?.entities.map(member => member.ac);
+  await waitFor(() => expect(ac()).toEqual([18, 17]));
+  expect(queryClient.getQueryData(ENTITY_KEYS.template(7))).toMatchObject({ ac: 17 });
+  active = false;
+  await act(() => queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.rosterArmor() }));
+  await waitFor(() => expect(ac()).toEqual([17, 17]));
+});
+
 test("effect text on a player's board stops naming a disguised source, and the GM's keeps it", async () => {
   const board = normalizeDnD5eEncounterState(state(3, { entityStates: [0, 1, 2].map(instanceId => entity({ instanceId, templateId: 7 })) }));
   const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: {

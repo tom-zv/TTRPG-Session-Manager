@@ -48,6 +48,40 @@ async function survivor() {
   return { ...t, player, sendSheet: send, preview, request, submit, change };
 }
 
+test("a player's reviewed hit reverses another owner's automatic Monk save without exposing or editing their sheet", async () => {
+  const t = await reactionTable();
+  const owner = await t.sheet(t.sam, t.orin);
+  await withTransaction(dnd5ePool, connection => storePcBuild(connection, t.orin, held(3, "shadow", ["darkness"]), owner.revisions.build + 1));
+  const read = () => t.sheet(t.sam, t.orin);
+  await asToken(t.http.post(t.path("/commands", t.orin)), t.sam.token)
+    .send({ kind: "monk", action: "darkness", option: "cast", expected: (await read()).revisions }).expect(200);
+  const player = await t.join(t.mira);
+  await t.advance();
+  const draft = (await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/damage-preview`), t.mira.token)
+    .query({ campaignId: t.campaign.id, sourceId: LIN, targetIds: String(ORIN) }).expect(200)).body as DamagePreview;
+  const { recipient, facts } = draft.recipients[0];
+  if (!draft.source || facts.status !== "settled") throw new Error("Expected table damage for someone else's character");
+  const values: DamageRequest = {
+    encounterId: t.encounterId, runId: draft.runId, source: draft.source, actionSource: { kind: "combatant", instanceId: LIN },
+    mode: "rolled", portions: [{ damageType: "fire", amount: 4 }], expression: "4",
+    recipients: [{ recipient, share: "full", facts, settledAmount: 4 }],
+  };
+  expect(await emitWithAck(player.socket, "encounter:request", encounterRequest([{ type: "reviewDamage", values }],
+    { encounterId: t.encounterId, baseVersion: draft.version }))).toEqual({ success: true });
+  const action = (await t.entries(t.mira))[0].operationId;
+  for (const direction of ["undo", "redo"] as const) {
+    const current = await read();
+    expect(current.play.monk?.effects[0].concentrationSaves).toEqual(direction === "undo" ? [10] : undefined);
+    expect(current.play.spent[focusId]).toBe(1);
+    const entry = (await t.entries(t.mira)).find(row => row.operationId === action)!;
+    expect(JSON.stringify(entry)).not.toMatch(/Darkness|monk|keptFields|concentrationSaves|castAt/i);
+    if (!entry.correction?.ok) throw new Error(JSON.stringify(entry.correction));
+    expect(entry.correction.preview.kind).toBe(direction);
+    expect(await t.correct(player, entry.correction.preview)).toEqual({ success: true });
+  }
+  expect((await read()).play.monk?.effects[0].concentrationSaves).toEqual([10]);
+});
+
 test("5 HP and 4 temporary HP take exactly 9 in one private paid replacement with replay, Rewind and Redo", async () => {
   const t = await survivor();
   const before = await t.sheet();

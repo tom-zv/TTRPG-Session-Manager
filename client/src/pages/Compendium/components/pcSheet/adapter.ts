@@ -52,6 +52,8 @@ export type PcSheetAdapter = {
   owner?: string;
   /** Absent outside a running fight: a Cast is then an ordinary one, and features have no Use. */
   reactions?: PcReactionDesk;
+  /** Only the active copy can grant a Field or mark a reaction at the same time as a workshop action. */
+  artificerBoard?: boolean;
   /** The bound copy can combine Druid spending with HP and reaction changes on this board. */
   druidBoard?: boolean;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */

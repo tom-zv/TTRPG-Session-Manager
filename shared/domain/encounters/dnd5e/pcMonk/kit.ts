@@ -75,7 +75,7 @@ export interface MonkOption {
   /** A temporary HP grant to this character. The player chooses when another grant is still active. */
   temporaryHp?: number | "roll";
   roll?: MonkRoll;
-  target?: "optional" | "required";
+  target?: "optional" | "required" | "defaultSelf";
   /** True accepts any damage. A number requires at least that much after reductions. */
   incoming?: true | number;
   pick?: MonkPick;

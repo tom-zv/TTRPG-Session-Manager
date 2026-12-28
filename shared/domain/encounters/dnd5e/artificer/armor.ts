@@ -1,3 +1,4 @@
+import { activeGear } from "../pcDruid/projection.js";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 import type { ArmorModel, ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import type { PcAttack, PcBuild, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
@@ -51,7 +52,7 @@ export function useArmor(draft: Workshop, action: ArmorAction) {
   const { owner, state, sheet, casting } = draft;
   const model = owner.model;
   const perfected = owner.has("Perfected Armor");
-  requireAction(model && wornArcaneArmor(owner, state, draft.items), "Wear your Arcane Armor and select a model.");
+  requireAction(model && wornArcaneArmor(owner, state, activeGear(sheet)), "Wear your Arcane Armor and select a model.");
   switch (action.type) {
     case "armorAbility": {
       state.armorAbility = action.ability;

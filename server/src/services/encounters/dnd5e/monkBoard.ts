@@ -6,7 +6,7 @@ import { currentSlot, isExtraTurn } from "shared/domain/encounters/dnd5e/combat/
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { advanceMonkTurn, monkConcentration, retireMonkEffects } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
-import { endMonkConcentration, monkDamage } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
+import { endMonkConcentration, monkDamage, monkSpellName } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 import { sameJson } from "shared/domain/sameJson.js";
 
@@ -28,7 +28,7 @@ export function monkBoundary(before: RosterState, after: RosterState, applied: r
 }
 
 // A public effect can switch to a different spell without changing the member's boolean flag.
-function concentrationId(board: RosterState, id: number) {
+export function concentrationId(board: Pick<RosterState, "phase" | "effects">, id: number) {
   if (board.phase !== "running") return;
   if (board.effects?.manualConcentration.includes(id)) return 0;
   return board.effects?.applications.find(app => app.source === id && app.recipients.some(row => !row.dormant && linked(app, row)))?.id;
@@ -44,12 +44,25 @@ export function monkBoardEffects(
     conditions: member.conditions ?? [], exhaustion: member.exhaustion ?? play.exhaustion,
     currentHp: member.deathSaveFailures >= 3 ? 0 : member.currentHp,
   });
-  if (board && next.monk?.effects.some(monkConcentration)) {
+  const held = next.monk?.effects.find(monkConcentration);
+  if (board && next.monk && held) {
     const prior = concentrationId(board.before, member.instanceId);
     const current = concentrationId(board.after, member.instanceId);
-    if (prior !== undefined && prior !== current) {
+    // A public application already present at cast time cannot own a later recast.
+    // Before casting identities were recorded, an existing board flag was the link.
+    const link = held.boardLink ?? (held.castAt === undefined ? prior : undefined);
+    if (link !== undefined && link !== current) {
       next = endMonkConcentration(next);
-    } else if (current === undefined && !member.isConcentrating && board.after.settings.automation.concentrationChecks !== false) {
+    } else if (current !== undefined && current !== prior) {
+      const name = board.after.effects?.applications.find(app => app.id === current)?.snapshot.name;
+      if (current !== 0 && name?.trim().toLowerCase() !== monkSpellName(held).trim().toLowerCase()) {
+        next = endMonkConcentration(next);
+      } else {
+        const effects = next.monk.effects.map(effect => effect === held ? { ...effect, boardLink: current } : effect);
+        next = { ...next, monk: { ...next.monk, effects } };
+      }
+    } else if (link === undefined && board.after.settings.automation.concentrationChecks !== false) {
+      // An earlier public spell's save cannot cover this casting.
       for (const event of board.applied ?? []) {
         if (event.type === "damage" && event.values.targetId === member.instanceId) next = monkDamage(next, event.values.amount);
       }

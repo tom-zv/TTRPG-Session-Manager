@@ -97,6 +97,13 @@ describe("The two Drunken Techniques", () => {
     const fast = use(ready, "flurry", "frenzy");
     expect(fast.calculated.speeds.walk).toBe(65);
     expect(fast.play.monk?.effects.find(row => row.key === "flurry")?.amount).toBe(5);
+    expect(attempt(fast, "flurryStrike", "miss").ok).toBe(false);
+    const missed = use(fast, "flurryStrike", "miss", { target: "Bear" });
+    expect(attempt(missed, "flurryStrike", "damage", { target: " bear ", rolls: [3] }).ok).toBe(false);
+    const hit = use(missed, "flurryStrike", "damage", { target: "Imp", rolls: [2] });
+    expect(hit.play.monk?.effects.find(row => row.key === "flurry")?.amount).toBe(3);
+    const done = ["Wolf", "Drake", "Scout"].reduce((pc, target) => use(pc, "flurryStrike", "miss", { target }), hit);
+    expect(attempt(done, "flurryStrike", "miss", { target: "Another" }).ok).toBe(false);
     const redirected = use(fast, "oldRedirect", "redirect");
     expect(use(redirected, "luck", "cancel", { choices: ["Attack"] }).play.spent[focusId]).toBe(4);
   });

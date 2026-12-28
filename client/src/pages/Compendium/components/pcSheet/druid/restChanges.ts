@@ -15,9 +15,13 @@ export function druidRestChanges(sheet: PcSheet, play: PcPlayState, rest: PcRest
   const slots = unusedInnervate(sheet.play).length - unusedInnervate(play).length;
   if (slots > 0) changes.push({ label: "Innervate ends", ends: `${slots} unused level 4 slot${slots === 1 ? "" : "s"}` });
   if (long && rest.dawn) {
-    const restored = sheet.inventory.items.filter(row => row.rules?.feralGuardian
-      && !guardianPool(row, sheet.play).current && guardianPool(row, play).current);
-    if (restored.length) changes.push({ label: "Feral Guardian", ends: "Polymorph ready at dawn" });
+    // The usual pool comparison already shows a worn, attuned Hide.
+    const stowed = sheet.inventory.items.some(row => {
+      if (!row.rules?.feralGuardian) return false;
+      const pool = guardianPool(row, sheet.play);
+      return !pool.current && guardianPool(row, play).current && !sheet.calculated.pools.some(entry => entry.id === pool.id);
+    });
+    if (stowed) changes.push({ label: "Feral Guardian", ends: "Polymorph ready at dawn" });
   }
   if (!prior) return changes;
   if (prior.familiar && !next?.familiar) changes.push({ label: "Wild Companion leaves", ends: prior.familiar.beast.name });

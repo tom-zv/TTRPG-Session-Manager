@@ -13,7 +13,7 @@ import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -23,6 +23,7 @@ import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionReco
 import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
 import { effectDelta, effectReplay, isPlacement, opensTurn } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
+import type { DruidStand } from "./druidHistory.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
 const next = { type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent;
@@ -94,7 +95,10 @@ function table() {
       ...history[0], actorUserId: context.viewer.userId, source: context.viewer.isGm ? "gm" : "player",
       version: ++restored.version, operationId, kind, changes: [],
       appliedEvents: [{ type: "restoreCombat", values: plan.restore }],
-      isEffective: true, lastReversalId: null, reversal: { kind, targets, ...(kept && { kept }) },
+      isEffective: true, lastReversalId: null, reversal: { kind, targets, ...(kept && { kept }),
+        ...(plan.repairs.length && { repairs: plan.repairs }),
+        ...(plan.suspendedRepairs.length && { suspendedRepairs: plan.suspendedRepairs }),
+        ...(plan.keptFields.length && { keptFields: plan.keptFields }) },
     });
     return plan.statistics;
   }
@@ -128,10 +132,275 @@ function paidTable() {
     if (!plan.ok) throw new Error(plan.reason);
     t.commit(review.preview);
     for (const [entityId, pools] of plan.pools) for (const [poolId, value] of pools) stands.set(key(entityId, poolId), value);
+    for (const [entityId, state] of plan.druids) t.context.druids!.get(entityId)!.state = state;
     return review;
   }
   return { ...t, stand, change, pay, reverse };
 }
+
+test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just the linked form, price and Field across Rewind and Redo", moved => {
+  const { context, change, pay, preview, commit } = paidTable();
+  const shape = pay(100, "wild" as PcPoolId);
+  const state = { shape: { form: 0, hours: 1, worn: [] }, clocks: [{ effect: "shape" as const, rounds: 600 }] };
+  shape.druid = [{ entityId: 100, instanceId: 0, buildRevision: 2, use: "druid", pools: shape.sheetUse!.pools,
+    before: {}, after: state }];
+  delete shape.sheetUse;
+  shape.artificerFields = [{ entityId: 100, instanceId: 0, amount: 12 }];
+  const field = { classId: "guardian" as PcClassId, fieldOnReset: 12 };
+  context.artificerBoardFields = new Map([[100, { buildRevision: 2, wearsGuardian: moved !== "armor", state: field }]]);
+  context.druids = new Map([[100, { buildRevision: moved === "build" ? 3 : 2, state: moved === "body" ? {} : state }]]);
+  if (moved === "pool") change(100, "wild", 0);
+  expect(previewReversal(context, "undo", shape.operationId)).toMatchObject({ ok: false, reason: "resource" });
+  pay(100, "slot:1" as PcPoolId);
+  const review = preview("rewind", shape);
+  expect(review.kept).toEqual([{ entityId: 100, poolId: "wild" }]);
+  expect(review).not.toHaveProperty("keptFields");
+  const plan = planReversal(context, review);
+  if (!plan.ok) throw new Error(plan.reason);
+  expect(plan.druids.size).toBe(0);
+  expect(plan.keptFields).toContainEqual({ entityId: 100, key: "druid/shape" });
+  expect(plan.keptArtificerFields).toEqual([100]);
+  expect([...plan.pools.get(100)!.keys()]).toEqual(["slot:1"]);
+  commit(review);
+  Object.assign(context.history.at(-1)!.reversal!, { keptFields: plan.keptFields, keptArtificerFields: plan.keptArtificerFields });
+  context.druids = new Map([[100, { buildRevision: 2, state: {} }]]);
+  context.artificerBoardFields = new Map([[100, { buildRevision: 2, wearsGuardian: true, state: { classId: field.classId, field: 12 } }]]);
+  context.poolOf = () => ({ spent: 0, at: null });
+  const redo = planReversal(context, preview("redo", shape));
+  if (!redo.ok) throw new Error(redo.reason);
+  expect(redo.druids.size).toBe(0);
+  expect(redo.artificerFields.size).toBe(0);
+  expect(redo.pools.get(100)?.get("slot:1" as PcPoolId)?.spent).toBe(1);
+});
+
+test.each(["masteryDeath", "deflect"] as const)("a retained payment skips the existing %s decision but leaves another owner independent", grant => {
+  const { context, change, pay, record, preview } = paidTable();
+  const pool = "focus" as PcPoolId;
+  const classId = "monk" as PcClassId;
+  const last = { grant, featureId: grant as PcFeatureId, name: grant, result: "Paid" };
+  const monk = { buildRevision: 1, classId, after: { effects: [], last } };
+  const stand = { buildRevision: 1, state: { classId, effects: [], last } };
+  const first = grant === "masteryDeath" ? record(damage(0, 2), damage(1, 2)) : pay(100, pool);
+  if (grant === "masteryDeath") {
+    first.monk = [100, 101].map(entityId => ({ entityId, instanceId: entityId - 100, monk,
+      pools: [{ poolId: pool, label: "Focus", before: { spent: 0, at: null }, after: change(entityId, pool, 1) }] }));
+    context.boardMonks = new Map([[100, stand], [101, stand]]);
+  } else {
+    first.sheetUse!.monk = monk;
+    pay(101, pool).sheetUse!.monk = monk;
+    context.monkOf = () => stand;
+  }
+  change(100, pool, 0);
+  const plan = planReversal(context, preview("rewind", first));
+  if (!plan.ok) throw new Error(plan.reason);
+  expect([...plan.pools.keys()]).toEqual([101]);
+  expect([...plan.monks.keys()]).toEqual([101]);
+});
+
+test.each(["druid", "reaction"])("keeping a %s payment also keeps its Monk consequence without holding an unrelated slot", kind => {
+  const { context, change, pay, preview } = paidTable();
+  const focus = "focus" as PcPoolId;
+  const slot = "slot:1" as PcPoolId;
+  const first = pay(100, focus);
+  const classId = "monk" as PcClassId;
+  const cloak = { grant: "oldCloak", key: "oldCloak", label: "Invisible", duration: "special", featureId: "cloak" as PcFeatureId } as const;
+  const monk = { buildRevision: 1, classId, before: { effects: [cloak] }, after: { effects: [] } };
+  first.monk = [{ entityId: 100, instanceId: 0, monk }];
+  if (kind === "druid") {
+    first.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, use: "druid",
+      before: {}, after: {}, pools: first.sheetUse!.pools }];
+    delete first.sheetUse;
+    context.druids = new Map([[100, { buildRevision: 1, state: {} }]]);
+  }
+  context.boardMonks = new Map([[100, { buildRevision: 1, state: { classId, effects: [] } }]]);
+  pay(100, slot);
+  change(100, focus, 0);
+  const rewind = planReversal(context, preview("rewind", first));
+  if (!rewind.ok) throw new Error(rewind.reason);
+  expect(rewind.monks.size).toBe(0);
+  expect([...rewind.pools.get(100)!.keys()]).toEqual([slot]);
+  expect(rewind.preview.kept).toEqual([{ entityId: 100, poolId: focus }]);
+});
+
+test("a spent free redirect remains spent on Redo even when it later matches the old offer", () => {
+  const { context, record, preview, commit } = table();
+  const classId = "monk" as PcClassId;
+  const redirect = { key: "redirect", grant: "deflect", featureId: "deflect" as PcFeatureId,
+    label: "Melee redirect available", duration: "turn" } as const;
+  const action = record({ type: "namedReaction", values: { targetId: 0 } });
+  action.sheetUse = { entityId: 100, use: { name: "Deflect", costs: [], spell: false }, pools: [],
+    monk: { buildRevision: 1, classId, after: { effects: [redirect] } } };
+  context.monkOf = () => ({ buildRevision: 1, state: { classId, effects: [] } });
+  expect(previewReversal(context, "rewind", action.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+  context.mayReadCast = () => true;
+  expect(previewReversal(context, "undo", action.operationId)).toMatchObject({ ok: false, reason: "resource" });
+  const rewind = preview("rewind", action);
+  expect(rewind).not.toHaveProperty("keptFields");
+  commit(rewind);
+  const redo = planReversal(context, preview("redo", action));
+  if (!redo.ok) throw new Error(redo.reason);
+  expect(redo.monks.size).toBe(0);
+});
+
+test("a missing older Beast cancels the unsupported Hide and leaves the covered form and its remaining time", () => {
+  const { context, record, preview } = table();
+  context.state.entityStates[0].tempHp = 5;
+  const end = record({ type: "setTempHp", values: { targetId: 0, tempHp: 0 } });
+  const shape = { form: 0, hours: 1, worn: [] };
+  const clock = { effect: "shape" as const, rounds: 210 };
+  const spell = (guardianAt: number) => ({
+    shape: { form: "guardian" as const, guardianAt, hours: 1, worn: [], guardianTemp: true as const },
+    covered: shape, clocks: [clock, { effect: "guardian" as const, rounds: 45 }],
+  });
+  const ordinary = { shape, clocks: [clock] };
+  end.druid = [{ entityId: 100, instanceId: 0, buildRevision: 2, pools: [], before: spell(2), after: ordinary }];
+  context.druids = new Map([[100, { buildRevision: 2, knownCount: 1, guardianAt: 5, state: spell(5) }]]);
+  const plan = planReversal(context, preview("rewind", end));
+  if (!plan.ok) throw new Error(plan.reason);
+  expect(plan.druids.get(100)).toEqual(ordinary);
+  expect(plan.restored.entityStates[0].tempHp).toBe(0);
+});
+
+test("later Stars and a private change to just one duration survive correcting a turn", () => {
+  const { context, record, preview } = table();
+  const turn = record(next);
+  const times = (shape: number, call: number) => ({ clocks: [
+    { effect: "shape" as const, rounds: shape }, { effect: "call" as const, rounds: call },
+  ] });
+  turn.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, before: times(600, 60), after: times(599, 59), pools: [] }];
+  const current = times(599, 25);
+  context.druids = new Map([[100, { buildRevision: 1, state: { ...current, constellation: "archer",
+    clocks: [...current.clocks, { effect: "stars", rounds: 100 }] } }]]);
+  const offered = preview("undo", turn);
+  expect(Object.keys(offered)).not.toContain("keptFields");
+  const plan = planReversal(context, offered);
+  if (!plan.ok) throw new Error(plan.reason);
+  expect(plan.druids.get(100)).toEqual({ constellation: "archer", clocks: [...times(600, 25).clocks, { effect: "stars", rounds: 100 }] });
+  expect(plan.keptFields).toEqual([{ entityId: 100, key: "druid/clock/call" }]);
+});
+
+test.each(["undo", "rewind", "moved clock", "kept cost"] as const)("a slot-paid summon owns its checks and clock but neither can retain the spell · %s", kind => {
+  const { context, record, pay, stand, change, reverse } = paidTable();
+  const slot = "slot:2" as PcPoolId;
+  const cast = pay(100, slot);
+  const owner = { entityId: 100, instanceId: 0, buildRevision: 1 };
+  const summon = (...checks: number[]): DruidStand["state"] => ({
+    call: { at: 3, kind: "beast", choice: 0, rank: 2, hp: 20, attack: 6, dc: 14, proficiency: 3, modifier: 3,
+      ...(checks.length && { concentrationSaves: checks }) },
+    clocks: [{ effect: "call", rounds: 600 }],
+  });
+  cast.druid = [{ ...owner, use: "druid", pools: cast.sheetUse!.pools, before: {}, after: summon() }];
+  delete cast.sheetUse;
+  context.state.entityStates[0].tempHp = 40;
+  const first = record(damage(0, 4));
+  first.druid = [{ ...owner, pools: [], before: summon(), after: summon(10) }];
+  const second = record(damage(0, 24));
+  second.druid = [{ ...owner, pools: [], before: summon(10), after: summon(10, 12) }];
+  const keep = kind === "kept cost";
+  const actor = { buildRevision: 1, state: keep ? summon(10, 12) : summon(12) };
+  if (kind === "moved clock") actor.state.clocks = [{ effect: "call", rounds: 500 }];
+  context.druids = new Map([[100, actor]]);
+  if (keep) change(100, slot, 0); // Same count but a new change stamp.
+  for (const hit of kind === "undo" ? [second, first] : []) {
+    expect(reverse("undo", hit)).toMatchObject({ ok: true });
+    expect(actor.state).toEqual(summon(12));
+    expect(stand(100, slot).spent).toBe(1);
+  }
+  const takeBack = kind === "undo" ? "undo" : "rewind";
+  for (const direction of [takeBack, "redo", takeBack] as const) {
+    expect(reverse(direction, cast)).toMatchObject({ ok: true });
+    expect(stand(100, slot).spent).toBe(keep || direction === "redo" ? 1 : 0);
+    expect(actor.state).toEqual(keep ? summon(10, 12) : direction === "redo" ? summon() : {});
+    expect(context.state.entityStates[0].tempHp).toBe(direction === "redo" && kind !== "undo" ? 12 : 40);
+  }
+});
+
+test("a free deliberate Druid use requires access at both review and commit even without a pool or reaction", () => {
+  const { context, record, preview } = table();
+  const row = record({ type: "setTempHp", values: { targetId: 0, tempHp: 8 } });
+  row.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, use: "druid", pools: [],
+    before: {}, after: { step: true } }];
+  context.druids = new Map([[100, { buildRevision: 1, state: { step: true } }]]);
+  context.mayReadCast = id => id === 100;
+  const offer = preview("undo", row);
+  expect(planReversal(context, offer).ok).toBe(true);
+  context.mayReadCast = () => false;
+  expect(previewReversal(context, "undo", row.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  expect(planReversal(context, offer)).toEqual({ ok: false, reason: "forbidden" });
+});
+
+test("a retained slot still requires permission for its private cast and never enters the pool walk", () => {
+  const { context, record, preview } = table();
+  const row = record({ type: "namedReaction", values: { targetId: 0 } });
+  row.sheetUse = { entityId: 100, use: { name: "Shield", spell: true, costs: [] }, pools: [] };
+  row.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, use: "reaction", pools: [],
+    before: { step: true }, after: {} }];
+  context.druids = new Map([[100, { buildRevision: 1, state: {} }]]);
+  context.mayReadCast = () => true;
+  const offer = preview("undo", row);
+  const accepted = planReversal(context, offer);
+  if (!accepted.ok) throw new Error(accepted.reason);
+  expect(accepted.pools.size).toBe(0);
+  expect(accepted.druids.get(100)).toEqual({ step: true });
+  context.mayReadCast = () => false;
+  expect(planReversal(context, offer)).toEqual({ ok: false, reason: "forbidden" });
+});
+
+test("a kept Guardian pool on the same PC never skips an unrelated Artificer cast and slot", () => {
+  const { context, pay, change, preview } = paidTable();
+  const classId = "inventor" as PcClassId;
+  const guardian = pay(100, "guardian" as PcPoolId);
+  guardian.sheetUse!.artificer = { build: 1, after: { classId }, owner: {} };
+  const cast = { spellId: "shield" as PcSpellId, revision: 5, focus: "held:tinker's tools" };
+  const shield = pay(100, "slot:1" as PcPoolId);
+  shield.sheetUse!.artificer = { build: 1, before: { classId }, after: { classId, cast } };
+  context.mayReadCast = () => true;
+  context.artificerOf = () => ({ buildRevision: 1, state: { classId, cast, last: "Later message" }, items: [] });
+  change(100, "guardian", 0); // Same count, different stamp.
+  const review = preview("rewind", guardian);
+  expect(review.kept).toEqual([{ entityId: 100, poolId: "guardian" }]);
+  expect(review).not.toHaveProperty("keptArtificer");
+  const plan = planReversal(context, review);
+  if (!plan.ok) throw new Error(plan.reason);
+  expect(plan.keptArtificer).toEqual(new Set([guardian.operationId]));
+  expect(plan.pools.get(100)?.get("slot:1" as PcPoolId)).toEqual({ spent: 0, at: null });
+  context.artificerOf = () => ({ buildRevision: 2, state: { classId, cast }, items: [] });
+  expect(planReversal(context, review)).toMatchObject({ ok: false, reason: "stale" });
+  expect(preview("rewind", guardian).kept).toEqual([{ entityId: 100, poolId: "guardian" }, { entityId: 100, poolId: "slot:1" }]);
+});
+
+test("an automatic Field skip follows only its owner through Redo, and legacy reversals skipped none", () => {
+  const { context, record, preview, commit } = table();
+  const classId = "guardian" as PcClassId;
+  const second = { ...binding, entityId: 101, instanceId: 1, bindingGeneration: "run:12:1" };
+  context.bindings = [binding, second];
+  record({ type: "setTempHp", values: { targetId: 0, tempHp: 9 } }, { type: "setTempHp", values: { targetId: 1, tempHp: 9 } });
+  const hit = record(damage(0, 9), damage(1, 9));
+  hit.pcAuthority = [binding, second];
+  hit.artificerFields = hit.pcAuthority.map(({ entityId, instanceId }) => ({ entityId, instanceId, amount: 9 }));
+  const spent = { buildRevision: 2, wearsGuardian: true, state: { classId, fieldOnReset: 9 } };
+  context.artificerBoardFields = new Map([[100, { ...spent, wearsGuardian: false }], [101, spent]]);
+  const undo = preview("undo", hit);
+  expect(undo).not.toHaveProperty("keptArtificerFields");
+  const plan = planReversal(context, undo);
+  if (!plan.ok) throw new Error(plan.reason);
+  expect(plan.keptArtificerFields).toEqual([100]);
+  commit(undo);
+  const prior = context.history.at(-1)!.reversal!;
+  prior.keptArtificerFields = plan.keptArtificerFields;
+  const active = { ...spent, state: { classId, field: 9 } };
+  context.artificerBoardFields = new Map([[100, active], [101, active]]);
+  const redo = preview("redo", hit);
+  expect(redo).not.toHaveProperty("keptArtificerFields");
+  const replayed = () => {
+    const result = planReversal(context, redo);
+    if (!result.ok) throw new Error(result.reason);
+    return [...result.artificerFields.keys()];
+  };
+  expect(replayed()).toEqual([101]);
+  delete prior.keptArtificerFields;
+  expect(replayed()).toEqual([100, 101]);
+});
 
 test("A rewind lists what it keeps in a fixed order, still refuses a sheet that cannot be read, and an older record kept nothing", () => {
   const { context, pay, change, preview, reverse } = paidTable();
@@ -838,6 +1107,47 @@ test("a turn grant cannot authorize an unrelated event in the same correction", 
   context.viewer = player;
   const mixed = record(next, damage(1, 2));
   expect(previewReversal(context, "undo", mixed.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+test("a player can correct only the precise automatic grant removal recorded with the owner's expiry", () => {
+  const { context, record, profilesByTemplateId } = table();
+  context.viewer = player;
+  const other = { ...binding, entityId: 101, instanceId: 1, bindingGeneration: "run:12:1" };
+  context.bindings = [binding, other];
+  context.state.entityStates[1].tempHp = 17;
+  const expiry = { type: "setTempHp", values: { targetId: 1, tempHp: 0 } } as const;
+  const row = record(next, expiry);
+  row.pcAuthority = [binding, other];
+  context.druids = new Map([[101, { buildRevision: 1, guardianAt: 2, state: {} }]]);
+  const before = {
+    shape: { form: "guardian" as const, guardianAt: 2, hours: 1, worn: [], guardianTemp: true as const },
+    clocks: [{ effect: "guardian" as const, rounds: 1 }],
+  };
+  const change = { entityId: 101, instanceId: 1, buildRevision: 1, before, after: {}, pools: [] };
+  const removal = { ...change, removedGrant: { index: 1, cause: 0, type: "nextTurn" as const } };
+  row.druid = [removal];
+  const offered = previewReversal(context, "undo", row.operationId);
+  if (!offered.ok) throw new Error(offered.reason);
+  const forbidden = () => {
+    expect(previewReversal(context, "undo", row.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+    expect(planReversal(context, offered.preview)).toMatchObject({ ok: false, reason: "forbidden" });
+  };
+  for (const fake of [change, { ...removal, removedGrant: { ...removal.removedGrant, cause: 1 } },
+    { ...removal, before: { ...before, shape: { ...before.shape, guardianTemp: undefined } } }]) {
+    row.druid = [fake];
+    forbidden();
+  }
+  row.druid = [removal];
+  row.appliedEvents = [next, expiry, expiry];
+  forbidden();
+  row.appliedEvents = [next, { type: "setTempHp", values: { targetId: 0, tempHp: 0 } }];
+  forbidden();
+  row.appliedEvents = [next, { type: "setTempHp", values: { targetId: 1, tempHp: 1 } }];
+  forbidden();
+  row.appliedEvents = [next, expiry];
+  expect(planReversal(context, offered.preview).ok).toBe(true);
+  profilesByTemplateId.set(100, combatProfile(100));
+  forbidden();
 });
 
 /** Journals each command with the consequences the server derives for it. */

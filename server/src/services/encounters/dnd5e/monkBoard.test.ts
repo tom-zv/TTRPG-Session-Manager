@@ -4,6 +4,7 @@ import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTy
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { entity, state, withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { held, sheetOf, use } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
 import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
@@ -99,6 +100,39 @@ test("passing a buried Monk's turn never offers them a new Life Cocoon recovery"
   t.bury();
   expect(t.advance().monk?.effects).toEqual([]);
   expect(t.restore().tempHp).toBe(wrapped.play.tempHp);
+});
+
+test("a manual flag stands for the current Monk casting only until release", () => {
+  const dark = use(sheetOf(held(14, "shadow", ["darkness"])), "darkness", "cast").play;
+  const before = normalizeDnD5eEncounterState(state(2));
+  const after = { ...before, effects: { ...before.effects!, manualConcentration: [lin.instanceId] } };
+  const member = { ...lin, isConcentrating: true };
+  const linked = monkBoardEffects(dark, member, undefined, { before, after });
+  expect(linked.monk?.effects[0]).toMatchObject({ key: "darkness", boardLink: 0 });
+  const applied: DnD5eEncounterEvent[] = [{ type: "damage", values: { targetId: lin.instanceId, amount: 2 } }];
+  expect(monkBoardEffects(linked, member, undefined, { before: after, after, applied })).toBe(linked);
+  const end = { before: after, after: before };
+  expect(monkBoardEffects(linked, lin, undefined, end).monk?.effects).toEqual([]);
+  const released = enterMonkRound(linked);
+  expect(released.monk?.effects[0].boardLink).toBeUndefined();
+  expect(monkBoardEffects(released, lin, undefined, end)).toBe(released);
+});
+
+test("a pre-existing manual flag covers legacy saves but cannot suppress a fresh casting's check", () => {
+  const dark = use(sheetOf(held(14, "shadow", ["darkness"])), "darkness", "cast").play;
+  const board = normalizeDnD5eEncounterState(state(2));
+  board.effects!.manualConcentration = [lin.instanceId];
+  const member = { ...lin, isConcentrating: true };
+  const applied: DnD5eEncounterEvent[] = [{ type: "damage", values: { targetId: lin.instanceId, amount: 4 } }];
+  const hit = (concentrationChecks = true) => {
+    const settings = { ...board.settings, automation: { ...board.settings.automation, concentrationChecks } };
+    return monkBoardEffects(dark, member, undefined, { before: board, after: { ...board, settings }, applied });
+  };
+  expect(hit().monk?.effects).toEqual([{ ...dark.monk!.effects[0], concentrationSaves: [10] }]);
+  expect(hit(false)).toBe(dark);
+  // Before casting identities were recorded, a flag already on the board was the link.
+  delete dark.monk!.effects[0].castAt;
+  expect(hit()).toBe(dark);
 });
 
 test("a campaign with concentration checks off does not prompt, and zero HP still ends the effect", () => {

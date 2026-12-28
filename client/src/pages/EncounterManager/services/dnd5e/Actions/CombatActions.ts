@@ -1,4 +1,5 @@
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
+import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
@@ -17,6 +18,9 @@ export class DnD5eCombatActions {
   /** Pays for a named reaction, marks it and records it, or does none of it. `openingVersion` is the board the user saw. Rejects with the reason. */
   useReaction = (targetId: number, request: ReactionRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useReaction", values: { targetId, ...request } }, openingVersion);
+
+  useArtificer = (targetId: number, command: PcArtificerCommand, openingVersion: number): Promise<void> =>
+    this.sendFrom({ type: "useArtificer", values: { targetId, command } }, openingVersion);
 
   useDruid = (targetId: number, command: PcDruidCommand, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useDruid", values: { targetId, command } }, openingVersion);

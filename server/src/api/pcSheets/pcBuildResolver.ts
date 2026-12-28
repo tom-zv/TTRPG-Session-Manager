@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { changeMysticSpells } from "./pcMonkSpells.js";
-import { repeatedMonk } from "./pcMonkClass.js";
+import { repeatedClass } from "./pcClassPrintings.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
@@ -2365,8 +2365,10 @@ export class BuildResolver {
         if (issue) throw buildIssue(`${path}.subclass`, issue);
       }
     }
-    const duplicate = await repeatedMonk(classes, stored?.classes ?? [], id => this.option(id));
-    if (duplicate !== undefined) throw buildIssue(`build.classes.${duplicate}.origin.catalogId`, "Continue the existing Monk instead of adding a second printing.");
+    const duplicate = await repeatedClass(classes, stored?.classes ?? [], id => this.option(id));
+    if (duplicate) throw buildIssue(`build.classes.${duplicate.index}.origin.catalogId`, duplicate.name === "Artificer"
+      ? "Continue the existing Artificer. Both books describe the same class."
+      : `Continue the existing ${duplicate.name} instead of adding a second printing.`);
     const features = [];
     for (const [index, feature] of build.features.entries()) {
       const previous = byId(stored?.features, feature.id);

@@ -30,7 +30,8 @@ test("Mystic Fighting Style uses one action cantrip on the correct list, with th
   expect(cantrips?.options.map(row => row.id)).toEqual(["bolt"]);
   expect(attempt(first, "style", "bolt")).toMatchObject({ ok: true, cast: { castLevel: 0, attack: 6, dc: 14 } });
   const request = { kind: "monk", action: "style", option: "bolt", expected: first.revisions } as const;
-  expect(applyPcSheetCommand(first, request, { monkCasting: { castingTime: () => "Reaction" } }).ok).toBe(false);
+  const catalog = () => ({ castingTime: "Reaction", concentration: false });
+  expect(applyPcSheetCommand(first, request, { monkCasting: { catalog } }).ok).toBe(false);
   expect(attempt(sheetOf(mystic(16)), "improvedStyle", "missile/slot:1").ok).toBe(false);
   const belted = sheetOf(mystic(17), { inventory: [{ rowId: "belt", name: "+2 Dragonhide Belt", quantity: 1, equipped: true,
     copy: { attuned: true }, rules: { monkGear: { kind: "belt", bonus: 2 } } }] });

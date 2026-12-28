@@ -40,15 +40,18 @@ export function advanceMonkTurn(state: PcMonkPlay, own: boolean, countRound = tr
   });
 }
 
-/** Forget the previous board's round on release. A new binding can begin mid-encounter. */
+/** A board link and its round counter belong to one binding. A new binding can begin mid-encounter. */
 export function enterMonkRound(play: PcPlayState, round?: number, onlyNew = false): PcPlayState {
-  const update = (row: PcMonkEffect) => (!onlyNew && row.buried)
+  const update = (row: PcMonkEffect) => (!onlyNew && (row.buried || row.boardLink !== undefined))
     || (row.rounds && row.countedRound !== round && (!onlyNew || row.countedRound === undefined));
   if (!play.monk?.effects.some(update)) return play;
   const effects = play.monk.effects.map(row => {
     if (!update(row)) return row;
     const next = { ...row };
-    if (!onlyNew) delete next.buried;
+    if (!onlyNew) {
+      delete next.buried;
+      delete next.boardLink;
+    }
     if (round === undefined || !row.rounds) delete next.countedRound;
     else next.countedRound = round;
     return next;

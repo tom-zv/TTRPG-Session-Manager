@@ -16,6 +16,7 @@ import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportSe
 import { addEntity, damage, encounterRequest, turnRequest } from '../../fixtures/encounters.js';
 import { reviewed } from '../../fixtures/lifecycle.js';
 import { asToken } from '../../support/http.js';
+import { formHistory } from '../../support/checkLiveForm.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
@@ -71,19 +72,88 @@ async function fight(name: 'Sea' | 'Spores', opening?: 'cube' | 'other' | 'halo'
     if (!correction?.ok) throw new Error(JSON.stringify(correction));
     await gm.send({ type: 'history', values: correction.preview }, correction.preview.version);
   };
-  return { ...app, server, encounterId, gmBoard: gm, preview, strike, act, hp, reverse };
+  const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([app.id]);
+  const advance = async () => {
+    await gm.waitForVersion((await snapshotModel.getSnapshot(encounterId))!.version);
+    const run = await actionModel.currentRun(encounterId, dnd5ePool);
+    await gm.send(turnRequest(gm.state, run!.runId, [{ controllerUserIds, controllerRevision }]));
+  };
+  return { ...app, server, encounterId, gmBoard: gm, preview, strike, act, hp, reverse, advance };
 }
 
 describe.skipIf(!existsSync(pinnedData))('Druid defenses from a running encounter', () => {
-  test('an active cube ticks once per real owner round, reverses with the turn and forgets the old round at release', async () => {
+  test('a private Spread cannot keep Symbiotic Entity active when Rewind removes its last temporary HP', async () => {
+    const app = await fight('Spores');
+    const { gmBoard, encounterId } = app;
+    const history = formHistory(app, gmBoard, encounterId);
+    const before = await app.read();
+    await gmBoard.send({ type: 'useDruid', values: { targetId: 0, command: {
+      kind: 'druid', action: { kind: 'symbiosis' }, expected: before.revisions,
+    } } });
+    const activation = await history.latest();
+    const active = await app.read();
+    await app.act({ kind: 'spread' });
+    expect((await app.read()).play.druid?.symbiosis).toBe('cube');
+    await history.reverse(activation, 'rewind');
+    const restored = await app.read();
+    expect(restored.vitals.tempHp).toBe(0);
+    expect(restored.play.druid?.symbiosis).toBeUndefined();
+    expect(restored.play.druid?.clocks).toBeUndefined();
+    expect(restored.play.spent).toEqual(before.play.spent);
+    await history.reverse(activation, 'redo');
+    const redone = await app.read();
+    expect(redone.vitals.tempHp).toBe(active.vitals.tempHp);
+    expect(redone.play.spent).toEqual(active.play.spent);
+    expect(redone.play.druid?.symbiosis).toBe('halo');
+    expect(redone.play.druid?.clocks).toEqual(active.play.druid?.clocks);
+  });
+
+  test('a later Wild Shape spend keeps the charges without keeping Symbiotic Entity at zero temporary HP', async () => {
+    const app = await fight('Spores');
+    const { gmBoard, encounterId } = app;
+    const history = formHistory(app, gmBoard, encounterId);
+    await gmBoard.send({ type: 'useDruid', values: { targetId: 0, command: {
+      kind: 'druid', action: { kind: 'symbiosis' }, expected: (await app.read()).revisions,
+    } } });
+    const activation = await history.latest();
+    const active = await app.read();
+    const poolId = active.calculated.pools.find(row => row.label === 'Wild Shape')!.id;
+    await app.command({ kind: 'spendPool', poolId, amount: 1, expected: active.revisions }).expect(200);
+    const spent = (await app.read()).play.spent;
+    expect((await history.reverse(activation, 'rewind')).kept).toHaveLength(1);
+    const restored = await app.read();
+    expect(restored.vitals.tempHp).toBe(0);
+    expect(restored.play.druid?.symbiosis).toBeUndefined();
+    expect(restored.play.druid?.clocks).toBeUndefined();
+    expect(restored.play.spent).toEqual(spent);
+  });
+
+  test('a buried owner keeps the old initiative through Undo and Redo and loses the cube after a minute', async () => {
     const app = await fight('Spores', 'cube');
     const { gmBoard: board, encounterId } = app;
-    const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([app.id]);
-    const next = async () => {
-      await board.waitForVersion((await snapshotModel.getSnapshot(encounterId))!.version);
-      const run = await actionModel.currentRun(encounterId, dnd5ePool);
-      await board.send(turnRequest(board.state, run!.runId, [{ controllerUserIds, controllerRevision }]));
-    };
+    const before = await app.read();
+    await board.send({ type: 'moveToGrave', values: { targetId: 0 } });
+    const buried = (await app.read()).play;
+    expect(buried.druid?.buried).toMatchObject([{ instanceId: 0 }]);
+    await app.advance();
+    const elapsed = (await app.read()).play;
+    expect(elapsed.druid?.clocks).toMatchObject([{ rounds: 99 }, { rounds: 9 }]);
+    await app.reverse();
+    expect((await app.read()).play).toEqual(buried);
+    await app.reverse();
+    expect((await app.read()).play).toEqual(elapsed);
+    for (let i = 0; i < 9; i++) await app.advance();
+    expect((await app.read()).play.druid?.symbiosis).toBe('halo');
+    await board.send(await reviewed(encounterId, 'resetEncounter'));
+    const released = await app.read();
+    expect(released.play.druid?.buried).toBeUndefined();
+    expect(released.play.druid?.clocks).toEqual([{ effect: 'spores', rounds: 90 }]);
+    expect(released.play.spent).toEqual(before.play.spent);
+  });
+
+  test('an active cube ticks once per real owner round, reverses with the turn and forgets the old round at release', async () => {
+    const app = await fight('Spores', 'cube');
+    const { gmBoard: board, encounterId, advance: next } = app;
     const times = async () => (await app.read()).play.druid?.clocks?.map(row => [row.rounds, row.countedRound]);
     expect(await times()).toEqual([[100, 1], [10, 1]]);
     await app.command({ kind: 'druid', action: { kind: 'passTime', rounds: 10 }, expected: (await app.read()).revisions }).expect(409);

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import { namedReactions } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { LIN, reactionTable, slot } from "../../fixtures/reactionTable.js";
 import { asToken } from "../../support/http.js";
@@ -124,8 +125,20 @@ describe.skipIf(!existsSync(join(pinnedData, "class/class-artificer.json")))("Ar
     const replacement = await t.sheet();
     expect(replacement.play.artificer?.cast).toMatchObject({ spellId: "ward", focus: free.artificer.focus });
     expect(replacement.play.artificer?.cast).not.toEqual(old);
-    await reverse("Ward");
-    expect((await t.sheet()).play.artificer).toEqual(replacement.play.artificer);
+    const entries = await t.entries(t.gm, { undone: "show" });
+    expect(entries.find(entry => entry.summary.startsWith("Cast Ward"))?.correction).toMatchObject({ ok: false, reason: "resource" });
+    // Rewind keeps the current decision together with the related payment. The latest at-will cast had no pool at all.
+    const paidId = entries.find(entry => entry.summary.startsWith("Cast Absorb Elements"))!.operationId;
+    for (const kind of ["rewind", "redo"]) {
+      const preview = await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${paidId}/rewind-preview`), t.gm.token)
+        .query({ kind }).expect(200);
+      expect(preview.text).not.toMatch(/held:|sheetUse|keptArtificer|classId/);
+      const result = preview.body as RewindPreview;
+      if (!result.ok) throw new Error(JSON.stringify(result));
+      expect(await t.correct(t.table, result.preview)).toEqual({ success: true });
+      expect((await t.sheet()).play.artificer).toEqual(replacement.play.artificer);
+      expect((await t.standing()).slots).toBe(1);
+    }
     expect(JSON.stringify(player.operations)).not.toMatch(/held:|sheetUse|artificer|classId/);
     expect(await t.historyText(t.sam)).not.toMatch(/held:|sheetUse|artificer|classId/);
   });

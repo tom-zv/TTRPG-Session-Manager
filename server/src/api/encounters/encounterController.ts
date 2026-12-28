@@ -3,7 +3,7 @@ import { AuthRequest } from "src/middleware/userAuth.js";
 import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import encounterService from "./encounterService.js";
 import damagePreviewService from "./dnd5e/damagePreviewService.js";
-import reactionsService from "./dnd5e/reactionsService.js";
+import boardSheetsService from "./dnd5e/boardSheetsService.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "src/api/requestParams.js";
 import { MAX_DAMAGE_RECIPIENTS } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
@@ -165,16 +165,26 @@ async function getDamagePreview(
   }
 }
 
+function boardRequest(req: Request) {
+  if (req.params.system !== "dnd5e") throw new ValidationError("Unsupported system.");
+  return {
+    user: (req as AuthRequest).userSession!.userDb,
+    campaignId: parseId(req.query.campaignId, "campaign ID"),
+    encounterId: parseId(req.params.id, "encounter ID"),
+  };
+}
+
+async function getRosterArmor(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.status(200).json(await boardSheetsService.readArmor(boardRequest(req)));
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getReactions(req: Request, res: Response, next: NextFunction) {
   try {
-    if (req.params.system !== "dnd5e") {
-      throw new ValidationError("Unsupported system.");
-    }
-    res.status(200).json(await reactionsService.readReactions({
-      user: (req as AuthRequest).userSession!.userDb,
-      campaignId: parseId(req.query.campaignId, "campaign ID"),
-      encounterId: parseId(req.params.id, "encounter ID"),
-    }));
+    res.status(200).json(await boardSheetsService.readReactions(boardRequest(req)));
   } catch (error) {
     next(error);
   }
@@ -291,6 +301,7 @@ export default {
   getLifecycleReview,
   getDamagePreview,
   getReactions,
+  getRosterArmor,
   getAllEncounterSummaries,
   updateEncounter,
   deleteEncounter,

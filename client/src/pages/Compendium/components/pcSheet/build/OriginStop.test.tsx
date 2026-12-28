@@ -1332,6 +1332,27 @@ describe("a Customize switch takes effect at once (F2)", () => {
 describe("Languages and species follow the rules (F2)", () => {
   const speechless = () => own(reprojectSheet(fresh(), { build: { ...fresh().build, training: { ...fresh().build.training, languages: [] } } }));
 
+  test("an older sheet keeps its languages when switching to Horde and explains how to remove them", async () => {
+    const user = userEvent.setup();
+    const base = speechless();
+    const old = ["Common", "Dwarvish", "Elvish"];
+    const sheet = own(reprojectSheet(base, { build: { ...base.build, originLanguages: undefined,
+      training: { ...base.build.training, languages: old },
+    } }));
+    const { stop, recorder } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Languages");
+    const chooser = decision(stop, "Languages");
+    expect(chooser.queryByText(/Proficiencies and languages/)).not.toBeInTheDocument();
+    await user.selectOptions(chooser.getByLabelText("Language table"), "horde");
+    expect(chooser.getByText(/Proficiencies and languages/)).toHaveTextContent("Common, Dwarvish, Elvish");
+    expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/0 of 2 to choose/);
+    for (const name of [/^Taur-ahe/, /^Zandali/]) await user.click(chooser.getByRole("button", { name }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Orcish", ...old, "Taur-ahe", "Zandali"]);
+    expect(recorder.saves[0].build.originLanguages).toEqual({ table: "horde", learned: ["Orcish", "Taur-ahe", "Zandali"] });
+  });
+
   test("Horde rolls use the printed weights, preserve a manual language and Druidic, and save without Common", async () => {
     const user = userEvent.setup();
     const base = speechless();
@@ -1345,6 +1366,7 @@ describe("Languages and species follow the rules (F2)", () => {
     await focusOn(user, stop, "Languages");
     const chooser = decision(stop, "Languages");
     await user.selectOptions(chooser.getByLabelText("Language table"), "horde");
+    expect(chooser.getByText(/Proficiencies and languages/)).not.toHaveTextContent("Druidic");
     expect(chooser.queryByRole("button", { name: /^Common/ })).not.toBeInTheDocument();
     expect(chooser.getByRole("button", { name: /^Orcish.*Known/ })).toBeDisabled();
     expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/0 of 2 to choose/);
@@ -1374,6 +1396,7 @@ describe("Languages and species follow the rules (F2)", () => {
     const tables = chooser.getByLabelText("Language table");
     expect(tables).toHaveValue("alliance");
     await user.selectOptions(tables, "unaffiliated");
+    expect(chooser.queryByText(/Proficiencies and languages/)).not.toBeInTheDocument();
     expect(chooser.getByRole("button", { name: "Common" })).toBeEnabled();
     expect(chooser.getByRole("button", { name: "Orcish" })).toBeEnabled();
     expect(chooser.getByRole("button", { name: "Roll Alliance d12" })).toBeEnabled();

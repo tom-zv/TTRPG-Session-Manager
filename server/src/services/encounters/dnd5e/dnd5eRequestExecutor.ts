@@ -29,8 +29,8 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
+import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
-import { artificerFieldChange } from "./history/artificerField.js";
 import type { SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
@@ -224,7 +224,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private reviewer?: UserDB;
     /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     paidReaction?: SheetUse;
-    private druidEvents?: DnD5eEncounterEvent[];
+    private sheetEvents?: DnD5eEncounterEvent[];
     /** Takes the cost on the locked sheet. A test without a database replaces it. */
     payForReaction = payForReaction;
     /** Checks a reviewed hit against the locked board. A test without a database replaces it. */
@@ -327,9 +327,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
-        const druid = events.find(event => event.type === "useDruid");
-        if (druid && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
-            throw new Error("Review the current board and submit this Druid action separately.");
+        const sheetUse = events.find(event => event.type === "useDruid" || event.type === "useArtificer");
+        if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
+            throw new Error("Review the current board and submit this sheet action separately.");
         }
         const use = events.find(event => event.type === "useReaction");
         if (use) {
@@ -378,7 +378,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "useReaction") instanceIds.add(event.values.targetId);
-            if (event.type === "useDruid") instanceIds.add(event.values.targetId);
+            if (event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -415,22 +415,20 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
-        if (druid) {
-            this.authorizeEvent(druid, user);
-            const member = this.findEntity(druid.values.targetId);
+        if (sheetUse) {
+            this.authorizeEvent(sheetUse, user);
+            const member = this.findEntity(sheetUse.values.targetId);
             if (!this.transaction || !this.campaign?.active || !this.pcAuthority?.isBound(member.templateId, member.instanceId)
-                || member.inGrave || member.inReserve) throw new Error("Use the Druid's active, bound copy.");
-            const paid = await payForDruid(this.transaction as PoolConnection,
-                { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id }, member, druid.values);
+                || member.inGrave || member.inReserve) throw new Error("Use the character's active, bound copy.");
+            const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
+            const before = this.pcAuthority.commandRow(member);
+            const paid = sheetUse.type === "useDruid"
+                ? await payForDruid(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
+                : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
             for (const event of paid.events) this.authorizeEvent(event, user);
-            if (paid.change) this.pcAuthority.druidChanges.push(paid.change);
-            // This write skips the board's own pass for the character. A grant that replaced Defensive Field,
-            // even at the same amount, is journaled here so Undo puts the field back.
-            const field = paid.before.play
-                && artificerFieldChange(member.templateId, member.instanceId, paid.before.play, paid.after.play ?? undefined);
-            if (field) this.pcAuthority.artificerFields.push(field);
-            this.pcAuthority.sheetWritten(member.templateId);
-            this.druidEvents = paid.events;
+            if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
+            this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
+            this.sheetEvents = paid.events;
         }
         if (use) {
             this.authorizeEvent(use, user);
@@ -586,6 +584,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
+        const applied = this.applyBoardStep(requested);
+        // Record the server's own consequences before the base executor copies them.
+        this.pcAuthority?.recordConsequences(applied);
+        return applied;
+    }
+
+    private applyBoardStep(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
@@ -593,7 +598,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const before = this.pcAuthority && { ...rosterState(this.state) };
         const applied = this.applyRequested(requested);
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
-        if (requested.type !== "history") {
+        // Each reviewed hit already came through this method. Its settlement only records
+        // the outcomes. Running this pass on the outer request would add a second save.
+        if (requested.type !== "history" && requested.type !== "reviewDamage") {
             if (before) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, before) ?? []) {
                 this.applyEvent(expired);
                 applied.push(expired);
@@ -661,9 +668,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
         }
         // The engine runs every request in one transaction on a pooled connection.
-        const { changed, ...paid } = await this.payForReaction(transaction as PoolConnection,
-            { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request);
-        if (changed) pcAuthority.sheetWritten(member.templateId);
+        const before = pcAuthority.commandRow(member);
+        const { changed, after, ...paid } = await this.payForReaction(transaction as PoolConnection,
+            { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before);
+        if (changed) pcAuthority.stageCommand(member, before, after, { kind: "reaction", reaction: paid });
         this.paidReaction = { entityId: member.templateId, ...paid };
     }
 
@@ -673,9 +681,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        if (requested.type === "useDruid") {
-            if (!this.druidEvents?.length) throw new Error("Missing Druid payment");
-            return this.druidEvents.flatMap(event => this.applyRequested(event));
+        if (requested.type === "useDruid" || requested.type === "useArtificer") {
+            if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
+            return this.sheetEvents.flatMap(event => this.applyRequested(event));
         }
         if (requested.type === "effect") {
             if (!this.effect) throw new Error("Missing resolved effect");
@@ -858,7 +866,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (!this.pcAuthority) throw new Error("Missing character authority");
                 this.pcAuthority.useMastery(targetId, mastery);
             }
-            return this.applyValidatedEvent(hit);
+            return this.applyBoardStep(hit);
         });
         const effects = this.state.effects;
         if (link && recipients && effects) {

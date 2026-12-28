@@ -3,6 +3,7 @@ import type { ArtificerAction, ArtificerItem, ArtificerState } from "shared/DTO/
 import type { PcBuild, PcClassId, PcCondition, PcFeature, PcInventoryRow, PcManualPoolId, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand, type PcCommandOptions, type PcCommandResult } from "../pcResources.js";
+import { druidFixture, use as druidAction } from "../pcDruid/fixture.testSupport.js";
 import { pcSpellMark, pcSpellPlaces, pcSpellPool } from "../pcSpellGrants.js";
 import { pcReconcileSpellGrants } from "../pcAcquire/grants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet } from "../pcSheet.js";
@@ -196,6 +197,24 @@ describe("The workshop follows accepted class features", () => {
     const fresh = attempt(depleted, field);
     expect(fresh).toMatchObject({ ok: true, change: { play: { tempHp: 9, artificer: { field: 9 } } } });
     expect(fresh).not.toHaveProperty("change.replacedTempHp");
+  });
+
+  test.each([{ field: 9 }, { fieldOnReset: 9 }])("the opening Field follows the suit through Build changes (%o)", field => {
+    const suit: PcInventoryRow = { rowId: "suit", name: "Plate", category: "heavy armor", quantity: 1, equipped: true };
+    const before = character("Armorer", 9, ["Arcane Armor", "Guardian"], { armor: suit.rowId, ...field }, [suit]);
+    const play = { ...before.play, tempHp: 6 };
+    const save = (next: PcBuild) => reconcileWorkshop(before.build, next, play, [suit]).play;
+    expect(save({ ...before.build, progressionNotes: "New session" }).tempHp).toBe(6);
+    const changed = character("Armorer", 9, ["Arcane Armor", "Infiltrator"]).build;
+    const lower = character("Armorer", 2, []).build;
+    delete lower.classes[0].subclass;
+    for (const next of [changed, lower, initialPcBuild(entity)]) {
+      const after = save(next);
+      expect(after.tempHp).toBe(0);
+      expect(after.artificer?.field).toBeUndefined();
+      expect(after.artificer?.fieldOnReset).toBeUndefined();
+    }
+    expect(save(before.build).tempHp).toBe(6);
   });
 
   test("Reanimation chooses modifications when built, heals from Lightning, bursts on transfer and charges for a replacement", () => {
@@ -734,6 +753,35 @@ describe("Armor Model hits", () => {
   const armor = (model: Grant, level: number, ...features: Grant[]) =>
     character("Armorer", level, ["Arcane Armor", model, ...features], { armor: suit.rowId }, [suit]);
 
+  test("Wild Shape only keeps Stature and Arcane Armor actions when the Beast wears the suit", () => {
+    const base = armor("Dreadnaught", 15, "Perfected Armor", ["Giant Stature", "giant-stature", 4]);
+    const druid = druidFixture(5);
+    const body = projectPcSheet({
+      entity, currentHp: 15, inventory: [suit], context: { ...base.context, capabilities: {
+        ...base.context.capabilities, commands: ["artificer", "druid"],
+      } },
+      play: { ...base.play, druid: druid.play.druid },
+      build: { ...base.build, classes: [...base.build.classes, ...druid.build.classes], pools: [...base.build.pools, ...druid.build.pools] },
+    });
+    const grown = act(body, { type: "armorPower", model: "Dreadnaught", size: "Huge" });
+    const melded = druidAction(grown, { kind: "shape", form: 0 });
+    const worn = druidAction(grown, { kind: "shape", form: 0, worn: [suit.rowId] });
+    const dropped = druidAction(grown, { kind: "shape", form: 0, drop: [suit.rowId] });
+    const weapon = { type: "armorAbility", ability: "int" } as const;
+    expect(melded.calculated).toMatchObject({ druidForm: { name: "Wolf" }, size: "medium" });
+    expect(calculatePcSheetPreview(melded).size).toBe("medium");
+    expect(attempt(melded, weapon).ok).toBe(false);
+    expect(attempt(melded, { type: "armor", rowId: suit.rowId, tools: true }).ok).toBe(false);
+    expect(castingTools(melded, melded.calculated.spells[0])?.focuses.some(row => row.key === suit.rowId)).toBe(false);
+    expect(worn.calculated.size).toBe("huge");
+    expect(attempt(worn, weapon).ok).toBe(true);
+    expect(castingTools(worn, worn.calculated.spells[0])?.focuses.some(row => row.key === suit.rowId)).toBe(true);
+    expect(druidAction(melded, { kind: "leave" }).calculated.size).toBe("huge");
+    const left = druidAction(dropped, { kind: "leave" });
+    expect(left.calculated.size).toBe("medium");
+    expect(druidAction(left, { kind: "recoverGear" }).calculated.size).toBe("huge");
+  });
+
   test("Stature increases valid target sizes and cannot make a larger wearer smaller", () => {
     const normal = armor("Dreadnaught", 14, ["Giant Stature", "giant-stature", 4]);
     const perfected = armor("Dreadnaught", 15, "Perfected Armor", ["Giant Stature", "giant-stature", 4]);
@@ -854,4 +902,58 @@ test("Arcane Jolt and Repair heal the selected Construct, cap HP and leave a dea
   expect(validatePcSheetCommand({ kind: "artificer", expected: sheet.revisions, action: {
     ...jolt, target: { ally: "cannon" },
   } }).ok).toBe(false);
+});
+
+describe("Owner and companion reactions", () => {
+  const suit: PcInventoryRow = { rowId: "worn", name: "Leather", category: "light armor", quantity: 1, equipped: true };
+  const inventor = character("Armorer", 15, ["Arcane Armor", ["Guardian", "guardian", 4], "Perfected Armor"], { armor: "worn" }, [suit]);
+  const keeper = character("Artillerist", 9, ["Explosive Cannon"], { companions: [{ kind: "cannon", hp: 37, size: "Tiny" }] });
+  const creator = character("Reanimator", 15, ["Refined Reanimation"], { companions: [{ kind: "companion", hp: 29 }] });
+  const catalog: ArtificerItem[] = [
+    { id: 7, name: "Repulsion Shield", source: "EFA", plans: ["repulsion-shield"], rarity: "uncommon" },
+    { id: 8, name: "Dazzling Longsword", source: "EFA", plans: ["dazzling-weapon"], rarity: "uncommon" },
+    { id: 9, name: "Mind Sharpener", source: "EFA", plans: ["mind-sharpener"], rarity: "uncommon" },
+  ];
+  const wearer = character("Alchemist", 13, [], {}, catalog.map(item => ({
+    rowId: String(item.id), name: item.name, itemId: item.id, item, equipped: true, quantity: 1, copy: { attuned: true },
+  })));
+  const opts: PcCommandOptions = { artificer: { items: catalog, spells: [] },
+    itemRules: new Map(catalog.map(item => [String(item.id), { chargeCapacity: 4 }])) };
+  const disabled = (sheet: PcSheet): PcSheet => ({ ...sheet, vitals: { ...sheet.vitals,
+    conditions: [{ name: "Stunned", id: "held" as PcCondition["id"] }] } });
+  const live = (sheet: PcSheet, reactionUsed: boolean): PcSheet => ({ ...sheet, context: { ...sheet.context,
+    authority: { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7, vitals: sheet.vitals,
+      combat: { reactionUsed, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } },
+  } });
+  const actions: [string, PcSheet, ArtificerAction][] = [
+    ["pull", inventor, { type: "guardianPull", target: "Giant", inRange: true }],
+    ["detonate", keeper, { type: "companion", operation: "detonate", index: 0 }],
+    ["transfer", creator, { type: "companion", operation: "transfer", index: 0 }],
+    ["repel", wearer, { type: "repel", rowId: "7", target: "Goblin", hit: true, distance: 5 }],
+    ["dazzle", wearer, { type: "dazzle", rowId: "8", target: "Goblin", hit: true }],
+    ["sharpener", wearer, { type: "sharpener", rowId: "9", failedConcentration: true }],
+  ];
+  test.each(actions)("%s checks control and condition before any payment and has no live HTTP bypass", (_, sheet, action) => {
+    expect(attempt(disabled(sheet), action, opts)).toMatchObject({ ok: false, issue: { message: "Stunned prevents reactions." } });
+    expect(attempt(sheet, action, opts).ok).toBe(true);
+    expect(attempt(live(sheet, false), action, opts)).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
+    const board = { ...opts, artificerLive: true } as const;
+    expect(attempt(live(sheet, true), action, board)).toMatchObject({ ok: false, issue: { message: "Your reaction is already spent." } });
+    const result = attempt(live(sheet, false), action, board);
+    expect(result).toMatchObject({ ok: true, change: { artificerVitals: { reaction: true,
+      ...(action.type === "companion" && action.operation === "transfer" && { currentHp: 44 }),
+    } } });
+    expect(result).not.toHaveProperty("change.currentHp");
+  });
+
+  test("Deflect Attack and Channel Magic use the companion's reaction even with the owner Stunned and spent", () => {
+    const allies = character("Battle Smith", 9, ["Steel Defender"], { companions: [
+      { kind: "defender", hp: 17 }, { kind: "homunculus", hp: 7, spellLevel: 2 },
+    ] });
+    for (const [index, operation] of (["deflect", "channel"] as const).entries()) {
+      const result = attempt(live(disabled(allies), true), { type: "companion", index, operation });
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("change.artificerVitals");
+    }
+  });
 });

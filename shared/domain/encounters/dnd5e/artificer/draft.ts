@@ -34,9 +34,10 @@ export class Workshop {
   build?: PcBuild;
   currentHp?: number;
   castsSpell?: true;
+  private liveField?: number;
   private replacedTempHp?: true;
 
-  constructor(readonly sheet: PcSheet, readonly owner: Artificer, readonly options: PcCommandOptions) {
+  constructor(readonly sheet: PcSheet, readonly owner: Artificer, readonly options: PcCommandOptions, private readonly liveReaction = false) {
     this.state = { ...artificerState(sheet, owner) };
     this.play = { ...sheet.play, spent: { ...sheet.play.spent }, artificer: this.state };
     this.items = sheet.inventory.items;
@@ -52,9 +53,11 @@ export class Workshop {
       play: this.items !== this.sheet.inventory.items ? workshopGear(this.play, this.items, !this.persistent) : this.play,
       ...(this.build && { build: this.build }),
       ...(this.castsSpell && { castsSpell: true as const }),
+      ...(this.liveField && { artificerVitals: { tempHp: this.liveField } }),
+      ...(this.liveReaction && { artificerVitals: { reaction: true as const, currentHp: this.currentHp } }),
       ...(this.replacedTempHp && { replacedTempHp: true as const }),
       ...(this.items !== this.sheet.inventory.items && { items: this.items }),
-      ...(this.currentHp !== undefined && { currentHp: this.currentHp }),
+      ...(this.persistent && this.currentHp !== undefined && { currentHp: this.currentHp }),
     } };
   }
 
@@ -106,10 +109,23 @@ export class Workshop {
   }
 
   heal(amount: number, replace = false) {
-    if (this.persistent) {
+    if (this.persistent || this.liveReaction) {
       const hp = replace ? amount : this.sheet.vitals.currentHp + Math.max(0, amount);
       this.currentHp = Math.min(this.sheet.vitals.maxHp, hp);
     } else this.state.last += ` Apply ${amount} HP on the live board.`;
+  }
+
+  /** A live Field is a board grant. Keep stored vitals untouched for Reset, even on an equal replacement. */
+  raiseField(amount: number, choice: TempHpChoice | undefined) {
+    if (this.persistent) return this.tempHp(amount, choice);
+    requireAction(this.sheet.context.authority.kind === "live" && this.options.artificerLive,
+      "Raise Defensive Field from My Sheet on the live board.", "liveAuthority");
+    const { tempHp } = this.sheet.vitals;
+    requireAction(acceptTempHp(tempHp, choice), "Keep the current temporary HP without raising a new Field.");
+    if (this.state.fieldOnReset === undefined) this.state.fieldOnReset = this.state.field ?? null;
+    if (tempHp) this.replacedTempHp = true;
+    this.liveField = amount;
+    return true;
   }
 
   tempHp(amount: number, choice: TempHpChoice | undefined) {

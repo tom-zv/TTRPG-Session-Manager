@@ -1,5 +1,6 @@
 import type { ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { activeGear } from "../pcDruid/projection.js";
 import { requireAction, type ActionPlan, type Workshop } from "./draft.js";
 
 type Power = Extract<ArtificerAction, { type: "sharpener" | "repel" | "dazzle" | "dazzlingLight" | "windingPath" }>;
@@ -28,7 +29,7 @@ export function itemPower(draft: Workshop, action: Power, spendCharge: SpendChar
   const { rowId, type } = action;
   const row = draft.row(rowId);
   const item = draft.options.artificer?.items.find(item => item.id === row.itemId && item.source === "EFA" && item.plans.includes(plans[type]));
-  requireAction(item && row.equipped && (type === "repel" || row.copy?.attuned), "Equip the printed item and complete any required attunement first.");
+  requireAction(item && activeGear(draft.sheet).includes(row) && row.equipped && (type === "repel" || row.copy?.attuned), "Equip the printed item and complete any required attunement first.");
   const { state } = draft;
   if (type === "windingPath") {
     requireAction(action.occupiedThisTurn && action.distance >= 1 && action.distance <= 15, "Choose a visible, unoccupied space you occupied this turn.");

@@ -59,6 +59,15 @@ export const planAnswer = (slot: string, choice: PcFeatureChoice) =>
 const planKey = (label: string) => planName(label).replace(/^\+([12]) wraps of unarmed power$/, "wraps of unarmed power, +$1");
 
 /** A manual completion without its branch is not a plan. A closed named row is never a free-text license. */
+export function planFromChoices(slot: string, choices: PcFeatureChoice[]): KnownPlan | undefined {
+  const armorOnly = slot === "armor";
+  const alternative = choices.find(choice => choice.key === `branch.${planSlotKey(slot)}`)?.selections[0]?.key;
+  const row = alternative && tables.get(alternative);
+  if (!alternative || !row || (armorOnly && !ARMOR_PLANS.has(row.id ?? row.label))) return;
+  const label = row.typed ? choices.find(choice => choice.key === `${planSlotKey(slot)}-${alternative}`)?.selections[0]?.label.trim() : row.label;
+  if (label) return { slot, choices, alternative, label, key: planKey(label), armorOnly, from: row.level };
+}
+
 export function knownPlans(build: PcBuild): KnownPlan[] {
   const owner = artificerOf(build);
   if (!owner?.limit) return [];
@@ -68,12 +77,7 @@ export function knownPlans(build: PcBuild): KnownPlan[] {
     const armorOnly = slot === "armor";
     const feature = owner.feature(armorOnly ? "Improved Armorer" : "Replicate Magic Item");
     const choices = feature?.choices.filter(choice => planAnswer(slot, choice)) ?? [];
-    const alternative = choices.find(choice => choice.key === `branch.${planSlotKey(slot)}`)?.selections[0]?.key;
-    const row = alternative && tables.get(alternative);
-    if (!alternative || !row || (armorOnly && !ARMOR_PLANS.has(row.id ?? row.label))) return [];
-    const label = row.typed ? choices.find(choice => choice.key === `${planSlotKey(slot)}-${alternative}`)?.selections[0]?.label.trim() : row.label;
-    if (!label) return [];
-    return [{ slot, choices, alternative, label, key: planKey(label), armorOnly, from: row.level }];
+    return planFromChoices(slot, choices) ?? [];
   });
 }
 

@@ -1,12 +1,19 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
+import type { PcClassId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { held, sheetOf, use } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { monkDamage } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { testCampaign, testUser } from "src/test/render.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { PlayTab } from "../play/PlayTab.js";
+import { CatalogSpellPreviews } from "../play/SpellActionPreview.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { MonkActions } from "./MonkActions.js";
@@ -21,6 +28,30 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /Monk actions/ }));
   return within(screen.getByRole("dialog", { name: "Monk actions" }));
 }
+
+test("a linked spell with no stored details warns before spending the slot that ends Darkness", async () => {
+  const spell: SpellSummary = {
+    id: 34, name: "Bless", source: "XPHB", level: 1, school: "enchantment", ritual: false, concentration: true,
+    castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: true },
+    classes: ["cleric"], damageTypes: [], saves: [], aliases: [],
+  };
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [spell] })));
+  const build = held(5, "shadow", ["darkness"]);
+  build.playChoices = { actions: { "spell:source:bless": true } };
+  const classId = "cleric" as PcClassId;
+  const origin = { name: "Cleric" };
+  build.classes.push({ id: classId, level: 1, origin, hitDie: 8, spellcasting: "full" });
+  build.spellSources.push({ id: "source" as PcSpellSourceId, classId, origin, spells: [{
+    id: "bless" as PcSpellId, name: spell.name, source: spell.source, spellId: spell.id, level: 1, availability: "alwaysPrepared",
+  }] });
+  const dark = use(sheetOf(build, {}, ["monk", "cast"]), "darkness", "cast");
+  renderSheet(<CatalogSpellPreviews><PlayTab layout="wide" /></CatalogSpellPreviews>, {
+    sheet: dark, providers: { user: testUser(), campaigns: [testCampaign()] },
+  });
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Cast Bless" }));
+  const popup = within(screen.getByRole("dialog", { name: "Cast Bless" }));
+  expect(await popup.findByRole("button", { name: /Ends Darkness/ })).toBeVisible();
+});
 
 test("Play offers distinct free and paid options with their actual dice, costs and ongoing effects", async () => {
   const user = userEvent.setup();
@@ -37,6 +68,38 @@ test("Play offers distinct free and paid options with their actual dice, costs a
   expect(dialog.getByText("Focus 9/10")).toBeVisible();
   await user.click(dialog.getByRole("button", { name: "Start my next turn" }));
   expect(dialog.queryByRole("region", { name: "Active Monk effects" })).not.toBeInTheDocument();
+});
+
+test("Open Hand can follow a rolled hit and still use the remaining Flurry strike", async () => {
+  const user = userEvent.setup();
+  const novice = sheetOf(held(3, "open", ["flurry", "technique"]));
+  const { recorder } = renderSheet(<MonkActions />, { sheet: novice, rollDie: () => 4 });
+  const dialog = await open(user);
+  const click = (name: string) => user.click(dialog.getByRole("button", { name }));
+  await user.selectOptions(dialog.getByLabelText("Turn action"), "flurry");
+  await click("Use Flurry of Blows");
+  await click("Flurry strike · 2 remaining");
+  await user.type(dialog.getByLabelText(/Target/), "Moth");
+  await click("Roll and use Flurry strike");
+  await click("Open Hand Technique · last hit");
+  await click("Use Open Hand Technique");
+  expect(dialog.getByRole("region", { name: "Active Monk effects" })).toHaveTextContent("No Opportunity Attacks · Moth");
+  await click("Flurry strike · 1 remaining");
+  expect(dialog.getByLabelText(/Target/)).toHaveValue("");
+  await user.selectOptions(dialog.getByLabelText("Option"), "miss");
+  await click("Use Flurry strike");
+  expect(recorder.runs).toMatchObject([
+    { action: "flurry" }, { action: "flurryStrike", target: "Moth", rolls: [4] },
+    { action: "technique", option: "addle" }, { action: "flurryStrike", option: "miss" },
+  ]);
+  expect(dialog.queryByText(/last hit/)).not.toBeInTheDocument();
+  await click("Effects");
+  await click("End selected effect");
+  expect(recorder.runs.at(-1)).toMatchObject({ action: "end", option: "addle-moth" });
+  expect(dialog.queryByLabelText("Effects action")).not.toBeInTheDocument();
+  expect(dialog.getByText("Focus 2/3")).toBeVisible();
+  await click("Turn");
+  expect(dialog.getByLabelText("Turn action")).toBeEnabled();
 });
 
 test("a Monk can take a new, lower temporary HP result without stacking it", async () => {
@@ -92,6 +155,52 @@ test("at the exact damage threshold, a single HP adjustment spends one Focus to 
   expect(recorder.runs).toEqual([{ kind: "monk", action: "masteryDeath", option: "prevent", incoming: 9, expected: monk.revisions }]);
   expect(await screen.findByLabelText(/^Hit points 1 \/ \d+\. Edit vitals/)).toBeVisible();
   expect(amount).toHaveValue(null);
+});
+
+test("Improved Shadow Step leads straight to one unarmed strike with Advantage", async () => {
+  const user = userEvent.setup();
+  const shadow = sheetOf(held(11, "shadow", ["shadowStep", "improvedStep"]));
+  const { recorder } = renderSheet(<MonkActions />, { sheet: shadow, rollDie: () => 4 });
+  const dialog = await open(user);
+  const click = (name: string) => user.click(dialog.getByRole("button", { name }));
+  await click("Subclass");
+  await user.selectOptions(dialog.getByLabelText("Option"), "improved");
+  await click("Use Shadow Step");
+  await click("Shadow Step · immediate strike");
+  expect(dialog.getByText(/Attack \+.*Advantage from Shadow Step/)).toBeVisible();
+  await click("Roll and use Shadow Step attack");
+  expect(recorder.runs.at(-1)).toMatchObject({ action: "shadowAttack", option: "damage", rolls: [4] });
+  expect(dialog.getByText("Focus 10/11")).toBeVisible();
+  expect(dialog.queryByRole("region", { name: "Active Monk effects" })).not.toBeInTheDocument();
+});
+
+test("Shadow Arts names the Darkvision recipient and explains a shortfall when there is one Focus left", async () => {
+  const user = userEvent.setup();
+  const shadow = sheetOf(held(3, "olderShadow", ["shadowArts"]));
+  renderSheet(<MonkActions />, { sheet: shadow });
+  const dialog = await open(user);
+  await user.click(dialog.getByRole("button", { name: "Subclass" }));
+  await user.selectOptions(dialog.getByLabelText("Option"), "Darkvision");
+  await user.type(dialog.getByLabelText("Target (defaults to you)"), "Rook");
+  await user.click(dialog.getByRole("button", { name: "Use Shadow Arts" }));
+  expect(dialog.getByRole("region", { name: "Active Monk effects" })).toHaveTextContent("Rook");
+  expect(dialog.getByText("focus-points · need 2, have 1")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Use Shadow Arts" })).toBeDisabled();
+});
+
+test("Darkness warns about an existing board concentration before the first Focus is spent", async () => {
+  const user = userEvent.setup();
+  const { authority } = boundNeris.context;
+  if (authority.kind !== "live") throw new Error("Expected a live board");
+  const monk = sheetOf(held(3, "shadow", ["darkness"]));
+  const live = reprojectSheet(monk, { context: { ...monk.context, authority: {
+    ...authority, combat: { ...authority.combat, isConcentrating: true },
+  } } });
+  const { recorder } = renderSheet(<MonkActions />, { sheet: live });
+  const dialog = await open(user);
+  await user.click(dialog.getByRole("button", { name: "Subclass" }));
+  expect(dialog.getByText(/previous concentration effect on the combat board/)).toBeVisible();
+  expect(recorder.runs).toHaveLength(0);
 });
 
 test("each extra Water Whip die quotes the variable price once", async () => {

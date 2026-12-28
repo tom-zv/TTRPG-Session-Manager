@@ -775,6 +775,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     answer: languagesTold.shown.length === 0 ? "Not chosen"
       : `${languagesTold.shown.join(", ")}${!languagesTold.legacy && !languagesTold.done ? ` · ${languagesTold.picks.length} of ${languagesTold.count} to choose` : ""}`,
     workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} selection={selection} rollDie={adapter.rollDie}
+      earlier={previous.originLanguages ? undefined : previous.training.languages}
       onChange={(list, table) => update({ languages: editLanguages(state.languages, languages, list, table, previous) })} disabled={command.locked} />,
   }, {
     key: "scores",

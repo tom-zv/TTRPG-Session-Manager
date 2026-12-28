@@ -96,7 +96,7 @@ export function afterDruidCast(
     if (attack === undefined || dc === undefined || abilityModifier === undefined || rank < spell.level || rank > 9) {
       return "Review the caster and spell level.";
     }
-    const call: PcDruidCall = { kind, choice: choice ?? 0, rank, attack, dc, modifier: abilityModifier, proficiency };
+    const call: PcDruidCall = { at: sheet.revisions.play + 1, kind, choice: choice ?? 0, rank, attack, dc, modifier: abilityModifier, proficiency };
     if (kind === "regrowth" || kind === "tranquility") {
       if (state.tree && cast.payment.kind === "slot") call.treeHealing = true;
       if (sheet.calculated.itemModifiers.some(row => row.castingItem === "sickle")) call.sickleHealing = true;

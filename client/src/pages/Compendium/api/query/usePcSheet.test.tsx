@@ -3,6 +3,8 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { guardianWolf, withHide } from "shared/domain/encounters/dnd5e/pcDruid/guardian.testSupport.js";
+import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { boundNeris, nerisVoss, NERIS_IDS, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { useUpdateDnD5eEntity } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -78,6 +80,59 @@ function serverSheet(initial = nerisVoss) {
 }
 
 describe("PC sheet scoped data", () => {
+  test("a Wizard keeps received Innervate and then a Guardian form when newer gear overtakes the cast reply", async () => {
+    const sheet = withHide(3, reprojectSheet(nerisVoss, {
+      context: { ...nerisVoss.context, capabilities: { ...nerisVoss.context.capabilities, commands: ["druid"] } },
+    }));
+    const started = deferred();
+    const held = deferred();
+    let current: PcSheet = sheet;
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(current)),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+        const command = await request.json() as PcSheetCommand;
+        const result = applyPcSheetCommand(current, command, { druidBeasts: new Map([[8, guardianWolf]]) });
+        if (!result.ok) {
+          started.release();
+          return apiError(400, JSON.stringify(result.issue));
+        }
+        current = reprojectSheet(current, { play: result.change.play, revisions: result.revisions });
+        if (current.calculated.druidForm) {
+          started.release();
+          await held.promise;
+        }
+        return json(current);
+      }),
+    );
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(sheet.revisions));
+    await act(async () => {
+      const answer = await result.current.run({ kind: "druid", expected: sheet.revisions,
+        action: { kind: "receiveInnervate", confirmed: true } });
+      expect(answer.kind).toBe("ok");
+    });
+    const gifted = result.current.latest()!;
+    expect(gifted.calculated.pools).toContainEqual(expect.objectContaining({ id: "slot:innervate", current: 1 }));
+    const inventory = { revision: gifted.revisions.inventory + 1,
+      items: [...gifted.inventory.items, { rowId: "rope", name: "Rope", quantity: 1 }] };
+    await act(async () => {
+      const pending = result.current.run({ kind: "druid", expected: gifted.revisions,
+        action: { kind: "guardian", rowId: "hide", inventoryRevision: gifted.revisions.inventory, beastId: 8 } });
+      await started.promise;
+      queryClient.setQueryData(INVENTORY_KEYS.projection(viewer, entityId), inventory);
+      held.release();
+      expect(await pending).toMatchObject({ kind: "ok", sheet: { inventory } });
+    });
+    const cached = result.current.latest()!;
+    expect(cached.calculated).toMatchObject({ druidForm: { name: "Guardian Wolf" }, ac: { total: 17 }, speeds: { walk: 60 } });
+    expect(cached.calculated.pools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "slot:innervate", current: 1 }),
+      expect.objectContaining({ label: "Feral Guardian · Polymorph", current: 0 }),
+    ]));
+    expect(cached.revisions).toMatchObject({ inventory: inventory.revision, play: gifted.revisions.play + 1 });
+    expect(cached.vitals.tempHp).toBe(66);
+  });
+
   test("a refresh or newer inventory keeps active elixirs exactly once", async () => {
     const owner = nerisVoss.build.classes[0];
     const classId = owner.id;

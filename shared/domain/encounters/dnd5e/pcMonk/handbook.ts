@@ -1,6 +1,6 @@
 import { damageTypes, dice, halfDamage, option, pick, type MonkKit, type MonkOption, type MonkUse } from "./kit.js";
 import { palmLabel } from "./state.js";
-import { beginMonkSpell, shadowEffect } from "./concentration.js";
+import { beginMonkSpell, shadowEffect, shadowSight } from "./concentration.js";
 
 const already = "Already used this turn.";
 const element = pick("Damage type", damageTypes);
@@ -113,7 +113,7 @@ export function addShadow(kit: MonkKit) {
   add("darkness", "Subclass", "Darkness", "Magic action", [
     option("cast", "Cast Darkness", "No components. You can see inside and move the area on later turns. Concentrate up to 10 minutes.", {
       focus: 1, castsSpell: true,
-      use: use => beginMonkSpell(use.state, shadowEffect(kit, "Darkness", true)!),
+      use: use => beginMonkSpell(use.state, shadowEffect(kit, "Darkness", true)!, kit.sheet),
     }),
   ]);
   if (has("shadowArts")) add("shadowArts", "Subclass", "Shadow Arts", "Action",
@@ -121,17 +121,22 @@ export function addShadow(kit: MonkKit) {
       const source = kit.sheet.calculated.spells.find(row => row.name.toLowerCase() === name.toLowerCase()
         && row.binding?.kind === "resource" && row.binding.classId === kit.entry.id && row.binding.resourceKey === "ki-points")?.source;
       const vision = name === "Darkvision";
-      const duration = vision ? "8 hours. Leave the target blank for yourself." : name === "Pass without Trace" ? "Up to 1 hour." : "Up to 10 minutes.";
-      return option(name, "Cast " + name, shadowEffect(kit, name, false, source)!.label + ". " + duration + " No material components.", {
-        focus: 2, castsSpell: true, ...(vision && { target: "optional" }),
-        use: use => beginMonkSpell(use.state, shadowEffect(kit, name, false, source, use.target)!),
+      const text = vision ? `Grant ${shadowSight(source)} ft of Darkvision for 8 hours by touch.`
+        : shadowEffect(kit, name, false, source)!.label + (name === "Pass without Trace" ? ". Up to 1 hour." : ". Up to 10 minutes.");
+      return option(name, "Cast " + name, text + " No material components.", {
+        focus: 2, castsSpell: true, ...(vision && { target: "defaultSelf" }),
+        use: use => beginMonkSpell(use.state, shadowEffect(kit, name, false, source, use.target)!, kit.sheet),
       });
     }));
-  const advantage = (use: MonkUse) => use.effect("advantage", "Advantage on your next melee attack", "turn");
-  const target = "Move to a visible, unoccupied space up to 60 ft away. Gain Advantage on the next melee attack this turn.";
-  const step: MonkOption[] = [option("dim", "Between shadows", "Start and end in Dim Light or Darkness. " + target,
+  const advantage = (use: MonkUse) => {
+    use.end("stepStrike");
+    use.effect("advantage", "Advantage on your next melee attack", "turn");
+  };
+  const target = "Teleport to a visible, unoccupied space up to 60 ft away. Gain Advantage on the next melee attack this turn.";
+  const light = has("oldShadowStep") ? "Start and end in Dim Light or Darkness." : "Start entirely within Dim Light or Darkness and end in either.";
+  const step: MonkOption[] = [option("dim", "Between shadows", light + " " + target,
     { target: "optional", use: advantage })];
-  if (has("improvedStep")) step.push(option("improved", "Ignore light and strike", target + " Make an immediate Unarmed Strike.", {
+  if (has("improvedStep")) step.push(option("improved", "Ignore light and strike", target + " You can make one immediate Unarmed Strike.", {
     focus: 1, target: "optional", use: use => {
       advantage(use);
       use.effect("stepStrike", "Improved Shadow Step · one immediate strike", "turn", {}, "improvedStep");

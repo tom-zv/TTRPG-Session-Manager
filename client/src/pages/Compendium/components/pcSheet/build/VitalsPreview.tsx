@@ -1,5 +1,6 @@
 import type { PcBuild, PcBuildSave, PcItemModifier, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { calculatePcSheet, pcWithDerivedFirstArmor } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcWithDerivedFirstArmor } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
@@ -125,12 +126,15 @@ export function previewVitals(
   const { maximum } = confirmedMaximum;
   // Before the first save (revision zero) the save may find that nobody typed the AC, and derives it from then on.
   const shown = sheet.revisions.build === 0 ? pcWithDerivedFirstArmor(build, sheet.entity, sheet.inventory.items) : build;
-  const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, shown, sheet.play, sheet.inventory.items);
+  const project = (build: PcBuild) => calculatePcSheetPreview({ ...sheet, entity: { ...sheet.entity, ...preview.entity }, build });
+  const { ac, size } = project(shown);
   const before = contributions(sheet.build, sheet);
   const after = contributions(build, sheet);
   const hpSources = changes(before.hp, after.hp);
   const acSources = changes(before.ac, after.ac);
-  const offers = ac.formulas.filter(entry => !sheet.calculated.ac.formulas.some(held => held.id === entry.id));
+  // The formula's own total excludes temporary effects included in the current AC.
+  const offers = ac.formulas.filter(entry => !sheet.calculated.ac.formulas.some(held => held.id === entry.id))
+    .map(entry => ({ ...entry, total: project({ ...shown, armor: { ...shown.armor, manual: null, selectedId: entry.id } }).ac.total }));
   const key = offers.map(entry => entry.id).sort().join();
   const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
   const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;

@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { PcCastingPayment, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand } from "../pcResources.js";
+import { catalogCasting } from "../pcPlayEntries.js";
 import { pcSpellMark } from "../pcSpellGrants.js";
 import { monkCastConcentration, monkCastWarning } from "./concentration.js";
 import { attempt, changed, classId, focusId, held, marked, play, sheetOf, use } from "./monk.testSupport.js";
@@ -31,6 +33,22 @@ test.each([
   expect(result.revisions.play).toBe(sheet.revisions.play + Number(replace));
 });
 
+test("a hidden link never uses a visible namesake, and a sheet without a link still resolves by name and book", () => {
+  const visible: SpellSummary = {
+    id: 1, name: "Spell", source: "XPHB", level: 0, school: "evocation", ritual: false, concentration: true,
+    castingTime: "Action", castingUnit: "action", components: { v: true, s: false, m: false },
+    classes: ["wizard"], damageTypes: [], saves: [], aliases: [],
+  };
+  const rules = { catalog: catalogCasting([visible]) };
+  const view = { ...spell("Action"), details: undefined, sourceId, eligible: true, prepared: true, canPrepare: false, proficiency: 3 };
+  const payment = { payment: { kind: "atWill" }, castLevel: 0 } as const;
+  expect(monkCastConcentration(view, payment, rules)).toBe(true);
+  expect(monkCastConcentration({ ...view, source: "PHB" }, payment, rules)).toBe(false);
+  expect(monkCastConcentration({ ...view, spellId: 2 }, payment, rules)).toBe(false);
+  expect(monkCastConcentration({ ...view, spellId: 1, name: "Old name" }, payment, rules)).toBe(true);
+  expect(monkCastConcentration({ ...view, ...spell("Action", false) }, payment, rules)).toBe(false);
+});
+
 test("a Shadow Arts spell from the ordinary sheet consumes exactly two Focus and replaces the aura", () => {
   const build = held(17, "olderShadow", ["shadowArts"]);
   build.classes[0].origin.catalogId = build.pools[0].source.catalogId = 10;
@@ -59,11 +77,11 @@ test.each([["Major Image", "XPHB", 4], ["Major Image", "PHB", 6], ["Bestow Curse
 
 test("mixed time and a fast ritual still respect the spell’s own requirement", () => {
   const view = { ...spell("Action or 8 hours"), sourceId, eligible: true, prepared: true, canPrepare: false, proficiency: 5 };
-  expect(monkCastConcentration(view, { payment: { kind: "atWill" }, castLevel: 3 }, true)).toBe(true);
+  expect(monkCastConcentration(view, { payment: { kind: "atWill" }, castLevel: 3 }, { longCast: true })).toBe(true);
   const ritual = { payment: { kind: "ritual" }, castLevel: 1 } as const;
-  expect(monkCastConcentration(view, ritual, false, true)).toBe(false);
-  expect(monkCastConcentration({ ...view, ...spell("Action", true) }, ritual, false, true)).toBe(true);
-  expect(monkCastConcentration({ ...view, ...spell("1 minute") }, ritual, false, true)).toBe(true);
+  expect(monkCastConcentration(view, ritual, { fastRitual: true })).toBe(false);
+  expect(monkCastConcentration({ ...view, ...spell("Action", true) }, ritual, { fastRitual: true })).toBe(true);
+  expect(monkCastConcentration({ ...view, ...spell("1 minute") }, ritual, { fastRitual: true })).toBe(true);
 });
 
 const damage = (sheet: PcSheet, amount: number) =>

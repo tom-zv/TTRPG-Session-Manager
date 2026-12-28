@@ -45,7 +45,7 @@ export function guardianBonus(items: readonly PcInventoryRow[], state?: PcDruidP
 }
 
 /** Ending concentration uncovers an earlier, still-running shape. A zero-HP ending may end it too. */
-export function endGuardian(state: PcDruidPlay) {
+export function endGuardian(state: Pick<PcDruidPlay, "shape" | "covered">) {
   if (state.shape?.form !== "guardian") return;
   if (state.covered) state.shape = state.covered;
   else delete state.shape;

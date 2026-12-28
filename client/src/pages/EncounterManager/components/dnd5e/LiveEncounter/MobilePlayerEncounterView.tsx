@@ -229,7 +229,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLo
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId,
     admitted: controller.sheetAdmitted, paused: controller.outOfDate, inGrave: entity.inGrave, owner: controller.sourceCombatants.length > 1 ? nameOf(entity) : undefined,
-    onRetired: controller.noteRetired, reaction: boardReaction(controller, entity),
+    onRetired: controller.noteRetired, reaction: boardReaction(controller, entity), entity,
   });
   const close = sheetRoute.close;
   const forget = controller.forgetSheet;
@@ -314,7 +314,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLo
                   visibleTabs={["play", "spells", "features", "gear"]}
                   tab={tab}
                   onTabChange={(next, target) => setNav({ id: entity.instanceId, tab: next, focus: target })}
-                  quickVitals={boardQuickVitals(entity)}
+                  quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
                   identitySwitch={openable.length > 1 ? identity => (
                     <SheetSwitcher openable={openable} open={entity} activeIds={controller.activeIds} disabled={!controller.sheetAdmitted} phone
                       onSwitch={sheetRoute.switchTo} tabOf={id => id === entity.instanceId ? tab : place.current.get(id)?.tab}>{identity}</SheetSwitcher>

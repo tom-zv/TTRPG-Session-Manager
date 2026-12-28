@@ -19,6 +19,7 @@ export class DnD5eEventProcessor {
       return projectBoard(encounter, replaceEffects(current, keys, resolved, nextId));
     }
     if (event.type === "useReaction") throw new Error("A named reaction must be paid for by the server");
+    if (event.type === "useArtificer") throw new Error("An Artificer action must be resolved by the server");
     if (event.type === "useDruid") throw new Error("A Druid action must be resolved by the server");
     if (event.type === "addParty") throw new Error("Add party must be expanded by the server");
     if (event.type === "history") throw new Error("History must be expanded by the server");

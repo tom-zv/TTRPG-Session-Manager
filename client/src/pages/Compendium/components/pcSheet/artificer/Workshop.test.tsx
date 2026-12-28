@@ -3,6 +3,8 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import type { PcClassId, PcConditionId, PcFeature, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { previewVitals } from "../build/VitalsPreview.js";
+import { NO_ANSWERS } from "../features/acquireDraft.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
@@ -34,6 +36,24 @@ function hero(book = "EFA"): PcSheet {
     },
   });
 }
+
+test("an unchanged Build preview keeps the elixir AC while removing its source previews the real loss", () => {
+  const base = hero();
+  const name = "Experimental Elixir";
+  const sheet = reprojectSheet(base, {
+    play: { ...base.play, artificer: { classId: id, effects: ["Resilience"] } },
+    build: {
+      ...base.build, armor: { manual: null, options: [] },
+      classes: [{ ...base.build.classes[0], subclass: { name: "Alchemist", book: "EFA", catalogId: 30, choices: [] } }],
+      features: [{ ...flash, name, source: { name, book: "EFA", catalogId: 31 }, category: "subclass", poolIds: undefined }],
+    },
+  });
+  expect(previewVitals(sheet, sheet, NO_ANSWERS).ac.total).toBe(sheet.calculated.ac.total);
+  const shell = { ...sheet, build: { ...sheet.build, species: { name: "Tortle", applied: ["effect.armor=formula:tortle"] } } };
+  expect(previewVitals(sheet, shell, NO_ANSWERS).offers).toMatchObject([{ total: 18 }]);
+  const removed = { ...sheet, build: { ...sheet.build, features: [] } };
+  expect(previewVitals(sheet, removed, NO_ANSWERS).ac.total).toBe(sheet.calculated.ac.total - 1);
+});
 
 test("Flash shows a preview, costs a use only on confirmation, and follows the saved counter on reopen", async () => {
   const user = userEvent.setup();
@@ -158,7 +178,7 @@ test("a named spell reaction sends the selected focus and its inventory revision
   }]]);
 });
 
-test("a Wizard chooses one kind of potion before spending and sees the cost of replacing a batch", async () => {
+test.each([true, false])("a Wizard chooses a potion and sees how to access the batch (quick panel %s)", async quick => {
   const user = userEvent.setup();
   const name = "Tasha's Bubbling Cauldron";
   const { adapter } = createFakeCatalog({ spells: [spellSummary(421, name, 6, ["Wizard"], { origin: "imported" })] });
@@ -168,7 +188,7 @@ test("a Wizard chooses one kind of potion before spending and sees the cost of r
   ] });
   const sourceId = "wizard" as PcSpellSourceId;
   const sheet = reprojectSheet(newPc, {
-    context: persistentContext({ commands: ["cast", "cauldron"] }),
+    context: persistentContext({ commands: quick ? ["cast"] : ["cast", "cauldron"] }),
     entity: { ...newPc.entity, abilityScores: { ...newPc.entity.abilityScores, int: 18 } },
     play: { ...newPc.play, cauldron: { remaining: 0, potionId: 27, allies: ["Scout"] } },
     build: {
@@ -180,15 +200,18 @@ test("a Wizard chooses one kind of potion before spending and sees the cost of r
   const { recorder } = renderSheet(
     <PcCatalogAdapterContext.Provider value={adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>, { sheet },
   );
-  await user.click(screen.getByRole("button", { name: "Bubbling Cauldron" }));
-  expect(screen.getByText("With Scout")).toBeVisible();
+  const buttons = screen.queryAllByRole("button", { name: "Bubbling Cauldron" });
+  expect(buttons).toHaveLength(quick ? 0 : 1);
+  if (!quick) await user.click(buttons[0]);
+  expect(screen.queryAllByText("With Scout")).toHaveLength(quick ? 0 : 1);
   expect(screen.queryByRole("button", { name: "Take into Gear" })).not.toBeInTheDocument();
-  await user.keyboard("{Escape}");
+  if (!quick) await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: `Cast ${name}` }));
   const slot = screen.getByRole("button", { name: /^Level 6 slot/ });
   await user.click(slot);
   expect(recorder.runs).toHaveLength(0);
   expect(screen.getByText(/Casting again removes the last vial/)).toBeVisible();
+  expect(screen.getByText(quick ? /open Bubbling Cauldron on your full sheet/ : /open Bubbling Cauldron\.$/)).toBeVisible();
   const kind = screen.getByRole("combobox", { name: "Potion to duplicate" });
   expect(within(kind).queryByRole("option", { name: /Flying/ })).not.toBeInTheDocument();
   await user.selectOptions(kind, "27");
@@ -402,6 +425,8 @@ test("changing attack ability then growing leaves one weapon with the new reach 
       pools: [{ ...base.build.pools[0], source: model, label: "Giant Stature", resourceKey: "giant-stature" }],
     },
   });
+  const grown = reprojectSheet(sheet, { play: { ...sheet.play, artificer: { ...sheet.play.artificer!, stature: "Large" } } });
+  expect(previewVitals(grown, grown, NO_ANSWERS).size).toBe("large");
   const { recorder } = renderSheet(<ArtificerButton quick />, { sheet });
   await user.click(screen.getByRole("button", { name: "Artificer workshop" }));
   await user.click(screen.getByRole("button", { name: "Armorer" }));

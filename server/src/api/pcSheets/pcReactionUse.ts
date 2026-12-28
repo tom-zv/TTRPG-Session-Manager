@@ -1,17 +1,21 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { ReactionCost, ReactionPayment, ReactionRequest, ReactionUse } from "shared/DTO/pcSheets/reactions.js";
 import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, untimedSpells, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
 import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
+import { INNERVATE_LABEL, INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
+import { wearsGuardian } from "src/services/encounters/dnd5e/history/artificerField.js";
 import { monkReactionChange, type MonkReactionChange } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
-import { commandOnLockedSheet, readCastingTimes, readScopedSheet } from "./pcSheetService.js";
-import { artificerReaction, type ArtificerReaction } from "./artificerReaction.js";
+import type { PcSheetRow } from "./pcSheetModel.js";
+import { commandOnLockedSheet, readScopedSheet } from "./pcSheetService.js";
+import { artificerReaction, type ArtificerReaction, type FieldGear } from "./artificerReaction.js";
 import { readPcSheetRow } from "./pcSheetModel.js";
 
 /** A pool's stored count and the play revision that count is from. Null while no change was ever stamped. */
@@ -77,26 +81,11 @@ function costOf(pool: PcPoolView, amount: number, payment: ReactionPayment | und
   return { kind: "pool", label: pool.label, amount };
 }
 
-/**
- * Pay for one named reaction on the caller's transaction. Timing, name and cost come from the locked sheet, never from
- * the request. The caller has checked that the user may run this combatant, and holds its board and every character on it.
- */
-export async function payForReaction(
-  connection: PoolConnection, viewer: PcSheetViewer, entityId: number, request: ReactionRequest,
-): Promise<PaidReaction & { changed: boolean }> {
-  const { key, payment, override, expected } = request;
-  let entry: ActionEntry | undefined;
-  const { locked, input, row, changed } = await commandOnLockedSheet(connection, viewer, entityId, async sheet => {
-    // A use without a cost has no command to check these for it.
-    if (sheet.revisions.build !== expected.build || sheet.revisions.play !== expected.play) throw refuse("The character has changed. Review the reaction and try again.");
-    const issue = sheetReactionIssue(sheet);
-    if (issue) throw refuse(issue);
-    const castingTimes = untimedSpells(sheet).length ? await readCastingTimes(connection, viewer) : undefined;
-    entry = actionEntries(sheet, acquiredFeatures(sheet.build.features, sheet.legacyFeatures), castingTimes)
-      .find(candidate => candidate.key === key && isNamedReaction(candidate));
-    if (!entry) throw refuse("This reaction is no longer on the sheet.");
-    return commandFor(sheet, entry, request);
-  });
+/** Compare the locked sheet with the accepted command. Every named use journals the same stamped resource facts. */
+export function reactionPayment(
+  { locked, input, row }: Pick<Awaited<ReturnType<typeof commandOnLockedSheet>>, "locked" | "input" | "row">,
+  payment?: ReactionPayment,
+) {
   const { spentAt } = locked.row;
   const pools: PoolFact[] = [];
   const costs: ReactionCost[] = [];
@@ -108,13 +97,39 @@ export async function payForReaction(
     pools.push({ poolId: pool.id, label: pool.label, before: { spent: was, at }, after: { spent: is, at: row.playRevision } });
     if (is > was) costs.push(costOf(pool, is - was, payment));
   }
-  const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
   return {
-    use: { name: entry!.label, spell: entrySpell(input, entry!) !== undefined, costs, ...(override && { override }) },
-    pools, changed, ...artificer && { artificer },
+    pools, costs,
     ...(row.play?.monk && (payment?.kind === "monk" || !sameJson(input.play.monk, row.play.monk)) && {
       monk: monkReactionChange(locked.row.buildRevision, input.play.monk, row.play.monk),
     }),
+  };
+}
+
+/**
+ * Pay for one named reaction on the caller's transaction. Timing, name and cost come from the locked sheet, never from
+ * the request. The caller has checked that the user may run this combatant, and holds its board and every character on it.
+ */
+export async function payForReaction(
+  connection: PoolConnection, viewer: PcSheetViewer, entityId: number, request: ReactionRequest, before: PcSheetRow,
+): Promise<PaidReaction & { changed: boolean; after: PcSheetRow }> {
+  const { key, payment, override, expected } = request;
+  let entry: ActionEntry | undefined;
+  const { locked, input, row, changed } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
+    // A use without a cost has no command to check these for it.
+    if (sheet.revisions.build !== expected.build || sheet.revisions.play !== expected.play) throw refuse("The character has changed. Review the reaction and try again.");
+    const issue = sheetReactionIssue(sheet);
+    if (issue) throw refuse(issue);
+    entry = actionEntries(sheet, acquiredFeatures(sheet.build.features, sheet.legacyFeatures), spell => catalog?.(spell)?.castingTime)
+      .find(candidate => candidate.key === key && isNamedReaction(candidate));
+    if (!entry) throw refuse("This reaction is no longer on the sheet.");
+    return commandFor(sheet, entry, request);
+  }, { row: before });
+  const { costs, pools, monk } = reactionPayment({ locked, input, row }, payment);
+  const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
+  return {
+    use: { name: entry!.label, spell: entrySpell(input, entry!) !== undefined, costs, ...(override && { override }) },
+    pools, changed, after: row, ...artificer && { artificer },
+    ...(monk && { monk }),
   };
 }
 
@@ -123,10 +138,28 @@ export async function payForReaction(
 export async function readPoolStands(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, lock = false) {
   const sheet = await readScopedSheet(connection, entityId, viewer, lock);
   if (!sheet) return null;
-  const { spentAt, buildRevision, play } = await readPcSheetRow(connection, entityId, lock);
+  const row = await readPcSheetRow(connection, entityId, lock);
+  const { spentAt, buildRevision, play } = row;
+  const armor = play?.artificer?.armor;
+  const pools = new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
+    [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }]));
+  // The last use disappears from the spell picker. History still needs the exact paid stand until the grant expires.
+  if (play?.innervate?.length && !pools.has(INNERVATE_SLOT)) pools.set(INNERVATE_SLOT, {
+    label: INNERVATE_LABEL, capacity: play.innervate.length,
+    spent: pcPoolSpent(play.spent, INNERVATE_SLOT), at: spentAt[INNERVATE_SLOT] ?? null,
+  });
   return {
     monk: { buildRevision, state: play?.monk },
-    pools: new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
-      [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }])),
+    // Wild Shape can meld an equipped suit. It still owns earlier points but cannot raise a new Field.
+    artificer: {
+      buildRevision, state: play?.artificer, items: sheet.inventory.items,
+      wearsGuardian: !!armor && wearsGuardian(row, sheet.inventory.items),
+      canRaiseField: (gear: FieldGear) => {
+        const { druid } = sheet.play;
+        const projected = druid ? { ...sheet.play, druid: { ...druid, ...gear } } : sheet.play;
+        return activeGear({ ...sheet, play: projected }).some(item => item.rowId === armor);
+      },
+    },
+    pools,
   };
 }

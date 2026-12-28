@@ -66,6 +66,10 @@ test("a saved first class and background keep separate decisions even after the 
   const user = userEvent.setup();
   const recorder = show();
   await user.click(await screen.findByRole("button", { name: "Choose starting gear" }));
+  expect(screen.getByText(/return to Gear before you reach level 2/)).toBeVisible();
+  await user.click(button("Decide later"));
+  expect(recorder.runs).toHaveLength(0);
+  await user.click(button("Choose starting gear"));
   expect(button("Review choices")).toBeDisabled();
   await user.click(group(/First class/).getByLabelText("Equipment"));
   expect(button("Review choices")).toBeDisabled();

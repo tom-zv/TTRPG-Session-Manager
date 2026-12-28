@@ -52,7 +52,8 @@ test("the Polymorph preview tracks the chosen dawn and restores a longer Wild Sh
   await user.click(button("Cancel"));
   await user.click(button("Long rest"));
   expect(preview().getByText("Wild Shape ends")).toBeVisible();
-  expect(preview().getByText("Polymorph ready at dawn")).toBeVisible();
+  expect(preview().getByText("Feral Guardian · Polymorph")).toBeVisible();
+  expect(preview().getAllByText(/Feral Guardian/)).toHaveLength(1);
   await user.click(screen.getByLabelText("The rest lasts past dawn"));
-  expect(preview().queryByText("Polymorph ready at dawn")).toBeNull();
+  expect(preview().queryByText(/Feral Guardian/)).toBeNull();
 });

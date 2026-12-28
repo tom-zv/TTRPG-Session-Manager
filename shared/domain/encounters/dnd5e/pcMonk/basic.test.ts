@@ -163,6 +163,18 @@ describe("Defensive and turn choices", () => {
 describe("Mercy", () => {
   const build = held(17, "mercy", ["flurry", "heightened", "healing", "harm", "healingFlurry", "physician", "revive"]);
   build.pools.push(counter("flurry-of-healing-and-harm", 1), counter("hand-of-ultimate-mercy", 1));
+  test("two heals and a rolled final hit can add free Harm exactly once to the damaged target", () => {
+    const start = use(sheetOf(build), "flurry", "mercy");
+    const heal = use(use(start, "flurryHeal", "self", { rolls: [2] }), "flurryHeal", "self", { rolls: [5] });
+    const hit = use(heal, "flurryStrike", "damage", { target: "Ogre", rolls: [8] });
+    expect(attempt(hit, "flurryHeal", "self", { rolls: [2] }).ok).toBe(false);
+    expect(attempt(hit, "flurryHarm", "harm", { target: "Imp", choices: ["poison"], rolls: [4] }).ok).toBe(false);
+    const poison = use(hit, "flurryHarm", "harm", { choices: ["poison"], rolls: [4] });
+    expect(poison.play.monk?.last?.result).toContain("Ogre");
+    expect(poison.play.monk?.effects.find(row => row.key === "poison")?.target).toBe("Ogre");
+    expect(poison.play.spent).toEqual({ [focusId]: 1, "flurry-of-healing-and-harm": 1 });
+    expect(attempt(poison, "flurryHarm", "harm", { choices: ["poison"], rolls: [4] }).ok).toBe(false);
+  });
   const sheet = sheetOf(build, { currentHp: 2 });
   test("a basic Flurry replaces only one strike at no extra cost", () => {
     const healed = use(use(sheet, "flurry", "strike"), "flurryHeal", "self", { rolls: [3] });

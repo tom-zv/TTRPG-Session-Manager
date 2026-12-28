@@ -11,8 +11,8 @@ import { addMonkGear } from "./gearActions.js";
 import { addElements, addOpenHand, addShadow } from "./handbook.js";
 import { addKensei, addLongDeath, addSunSoul } from "./martialPaths.js";
 import { monkAttack, monkKit, monkPrice, option, rollLabel, type MonkKit, type MonkUse } from "./kit.js";
-import { advanceMonkTurn, monkConcentration } from "./state.js";
-import { monkCastWarning, monkDamage } from "./concentration.js";
+import { advanceMonkTurn } from "./state.js";
+import { monkCastWarning, monkConcentrationWarning, monkDamage } from "./concentration.js";
 import { addConcentrationSave } from "./checks.js";
 import { addFourElements } from "./fourElements.js";
 import { addMysticStyle, type MonkCasting } from "./mysticStyle.js";
@@ -40,13 +40,13 @@ export function monkActions(sheet: PcSheet, casting: MonkCasting = {}) {
   addWarcraft(kit);
   addFourElements(kit);
   addMysticStyle(kit, casting);
-  const held = kit.state.effects.find(monkConcentration);
-  if (held) for (const action of kit.actions) for (const choice of action.options) {
+  const warning = monkConcentrationWarning(sheet);
+  if (warning) for (const action of kit.actions) for (const choice of action.options) {
     const cast = choice.cast;
     const spell = cast && sheet.calculated.spells.find(row => row.id === cast.spellId && row.sourceId === cast.sourceId);
-    const ends = cast && spell ? monkCastWarning(sheet, spell, cast)
+    const ends = cast && spell ? monkCastWarning(sheet, spell, cast, casting)
       : action.id === "darkness" || (action.id === "shadowArts" && choice.id !== "Darkvision")
-        ? "Ends " + held.label.split(" · ")[0] : undefined;
+        ? warning : undefined;
     if (ends) choice.text += " " + ends + ".";
   }
   const active = kit.state.effects.filter(row => !row.locked);
@@ -70,7 +70,7 @@ export function monkActions(sheet: PcSheet, casting: MonkCasting = {}) {
 
 export const durationLabel = (effect: PcMonkEffect) => effect.rounds !== undefined ? `${effect.rounds} rounds left` : ({
   turn: "This turn", start: "Until your turn", next: "Through your next turn", minute: "1 minute", tenMinutes: "10 minutes",
-  untilRest: "Until rest", untilLong: "Until long rest", special: "Until resolved",
+  targetStart: "Until the target’s next turn", untilRest: "Until rest", untilLong: "Until long rest", special: "Until resolved",
 })[effect.duration];
 
 type Plan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "revisions"> | Extract<PcCommandResult, { ok: false }>;
@@ -117,6 +117,7 @@ export function planMonk(sheet: PcSheet, input: PcMonkCommand, reaction = false,
   const results = [choice.text];
   if (choices.length) results.push(choices.map(key => choice.pick?.values.find(pick => pick.key === key)?.label).join(", "));
   if (target) results.push(target);
+  else if (choice.target === "defaultSelf") results.push("Yourself");
   if (clean && rolls.includes(1)) results.push("Clean Hits · 1s count as 2s");
   if (combo) results.push("Combo Strikes +" + combo);
   if (die) results.push(`${die.label} ${rollLabel(die)} [${rolls.join(", ")}] = ${roll}`);
@@ -179,6 +180,9 @@ export function planMonk(sheet: PcSheet, input: PcMonkCommand, reaction = false,
     regain: amount => recoverFocus(kit, play, amount, say),
   };
   choice.use?.(use);
+  // PHB p80, XPHB pp105, 377. The benefit is for the first melee attack.
+  // Grapple and Shove are attacks too, but ask the target for a save.
+  if (["martialArts", "unarmed", "flurryStrike", "shadowAttack"].includes(action.id)) end("advantage", "stepStrike");
   if (monkAttack(action)) end("oldCloak", "tranquility");
   if (choice.combo) recordMelee(use);
   if (kit.has("mist") && die && (healedSelf || choice.otherHealing)) offerCocoon(use, die.faces, healedSelf);

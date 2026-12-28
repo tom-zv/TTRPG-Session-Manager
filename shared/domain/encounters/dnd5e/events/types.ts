@@ -66,6 +66,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'useReaction', ReactionRequest>
   /** Request only. Neither the chosen form nor its cost is part of the public operation. */
   | TargetedEventBase<'useDruid', { command: Extract<PcSheetCommand, { kind: "druid" }> }>
+  /** Request only. Expand the private choice into ordinary board events under the sheet lock. */
+  | TargetedEventBase<'useArtificer', { command: Extract<PcSheetCommand, { kind: "artificer" }> }>
   // Replay only. Marks the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
   | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
@@ -118,11 +120,11 @@ export type DnD5eEncounterEvent =
     correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
-export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useDruid' }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useDruid' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useDruid' | 'useArtificer' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
-  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useDruid';
+  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useDruid' && e.type !== 'useArtificer';
 }
 
 export type GlobalHandlerMap = {

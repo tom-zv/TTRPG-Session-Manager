@@ -73,6 +73,7 @@ export interface PcCommandOptions {
   artificer?: ArtificerOptions;
   newRowId?: () => PcInventoryRowId;
   /** Only the encounter executor can commit the associated live vitals change. */
+  artificerLive?: true;
   druidLive?: true;
   druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
   monkCasting?: MonkCasting;
@@ -96,6 +97,7 @@ export interface PcCommandOptions {
 interface PcCommandChange {
   /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
   replacedTempHp?: true;
+  artificerVitals?: { tempHp: number } | { reaction: true; currentHp?: number };
   druidVitals?: { currentHp?: number; tempHp?: number; reaction?: true };
   /** A spell was cast by a class action without a slot or a standalone spell receipt. Never persisted. */
   castsSpell?: true;
@@ -806,7 +808,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
   if (result.cast) {
     const play = change.play ?? sheet.play;
-    const next = afterMonkCast({ ...sheet, calculated }, result.cast, play);
+    const next = afterMonkCast({ ...sheet, calculated }, result.cast, play, options.monkCasting);
     if (typeof next === "string") return conflict("eligibility", next, "play");
     if (next !== play) change.play = next;
   }
@@ -825,7 +827,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
       exhaustion: next.exhaustion, conditions: next.conditions });
     if (ended !== next) change.play = ended;
   }
-  // After the Druid hooks, which can still replace or clear temporary HP.
+  // Settle the source last. Other classes can replace or clear temporary HP even on a tie.
   if (change.play?.artificer?.field) {
     const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
     const replaced = command.kind === "setTempHp" || (change.replacedTempHp === true && !raisedField);

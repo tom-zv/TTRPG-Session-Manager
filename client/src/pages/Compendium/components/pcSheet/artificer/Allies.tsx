@@ -3,7 +3,7 @@ import { CANNON_MODES, MODIFICATIONS, type ArtificerCompanion, type CannonMode, 
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { ALLY_NAMES, allyStats, cannonDice, cannonEffect, companionCantrip, companionMax, joltDice } from "shared/domain/encounters/dnd5e/artificer/companions.js";
 import { modCount, modsFit, signed } from "shared/domain/encounters/dnd5e/artificer/rules.js";
-import { Act, Check, Entry, fits, NumberField, Pick, poolOf, SlotPicker, slots, TempHpPicker, uses, type Desk } from "./Controls.js";
+import { Act, Check, Entry, fits, NumberField, OwnerReaction, Pick, poolOf, SlotPicker, slots, TempHpPicker, uses, type Desk } from "./Controls.js";
 import { useArtificerCast } from "./Casting.js";
 import styles from "./Workshop.module.css";
 
@@ -263,9 +263,9 @@ function Ally({ desk, ally, index, cannonNumber }: Companion & { cannonNumber?: 
       <Health desk={desk} ally={ally} index={index} />
       {(ally.kind === "companion" || cannon) && <div className={styles.line}>
         {cannon && desk.owner.has("Explosive Cannon") &&
-          <Act desk={desk} action={{ ...base, operation: "detonate" }} danger confirm={`Reaction when ${title} takes damage within 60 ft. Destroy it for a 20 ft. explosion?`}>Detonate</Act>}
+          <OwnerReaction desk={desk} action={{ ...base, operation: "detonate" }} danger confirm={`Reaction when ${title} takes damage within 60 ft. Destroy it for a 20 ft. explosion?`}>Detonate</OwnerReaction>}
         {!cannon && desk.owner.has("Refined Reanimation") &&
-          <Act desk={desk} action={{ ...base, operation: "transfer" }} danger confirm={`Reaction when you or the companion takes damage. Kill it, triggering Death Burst, to regain ${ally.hp} HP?`}>Life Transfer</Act>}
+          <OwnerReaction desk={desk} action={{ ...base, operation: "transfer" }} danger confirm={`Reaction when you or the companion takes damage. Kill it, triggering Death Burst, to regain ${ally.hp} HP?`}>Life Transfer</OwnerReaction>}
         <Act desk={desk} action={{ ...base, operation: "dismiss" }} confirm={`Dismiss ${title} harmlessly?`}>Dismiss · Magic action</Act>
       </div>}
     </Entry>

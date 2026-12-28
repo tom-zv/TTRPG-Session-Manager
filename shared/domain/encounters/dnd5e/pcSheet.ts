@@ -826,10 +826,17 @@ export function hasPcConditionExpired(condition: PcCondition, asOf?: number): bo
  * What a command plans against. Druid forms and live grants replace the body first, then the Artificer's passing workshop
  * effects apply to that result, each once. Stat-block and HP writes keep using `calculatePcSheet`.
  */
+function currentBody(
+  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetContext["authority"],
+) {
+  const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculatePcSheet, authority);
+  return { calculated: withWorkshopEffects(build, play, worn, calculated), worn };
+}
+
 export function calculatePcCommandSheet(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetContext["authority"],
 ): PcCalculatedSheet {
-  return withWorkshopEffects(build, play, items, calculateDruidSheet(entity, build, play, items, calculatePcSheet, authority));
+  return currentBody(entity, build, play, items, authority).calculated;
 }
 
 /**
@@ -841,7 +848,8 @@ export function calculatePcPlaySheet(
 ): PcCalculatedSheet {
   const status = monkVitals(shown);
   const active = retireMonkEffects(play, status);
-  return monkView(calculatePcCommandSheet(entity, build, active, items, shown.context.authority), build, active, items, status);
+  const { calculated, worn } = currentBody(entity, build, active, items, shown.context.authority);
+  return monkView(calculated, build, active, worn, status);
 }
 
 /** Read projection. Missing documents remain virtual at revision zero. */

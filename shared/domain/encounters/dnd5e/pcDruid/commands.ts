@@ -160,6 +160,8 @@ export function planDruid(sheet: PcSheet, action: PcDruidAction, options: PcComm
       break;
     }
     case "learn": {
+      // An earlier board use still identifies its Beast by this known position.
+      if (live && action.replace !== undefined) return refuse("Replace a known form after the encounter.", "liveAuthority");
       const beast = options.druidBeasts?.get(action.beastId);
       if (!beast || !eligibleForm(druid, beast)) return refuse("Choose an eligible Beast available in this campaign.");
       if (!beast.handbook && !action.dmApproved) return refuse("Confirm the DM allows this form outside the handbook.");

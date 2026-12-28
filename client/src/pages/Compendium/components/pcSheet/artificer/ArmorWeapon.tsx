@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ArmorAbility, ArmorModel, ArmorTargetSize } from "shared/DTO/pcSheets/artificer.js";
 import { hitEffect, modelWeapon, smallerTargets } from "shared/domain/encounters/dnd5e/artificer/armor.js";
 import { signed } from "shared/domain/encounters/dnd5e/artificer/rules.js";
-import { Act, Check, Entry, fits, NumberField, Pick, poolOf, type Desk } from "./Controls.js";
+import { Act, Check, Entry, fits, NumberField, OwnerReaction, Pick, poolOf, type Desk } from "./Controls.js";
 import styles from "./Workshop.module.css";
 
 function Demolisher({ desk, target }: { desk: Desk; target: string }) {
@@ -93,10 +93,10 @@ export function GuardianPull({ desk }: { desk: Desk }) {
           {fits(distance, 1, 25) && <Check checked={within5} change={setWithin5}>Unoccupied space within 5 ft. of me</Check>}
         </>}
       </div>
-      <Act desk={desk} action={ready && (!failed || fits(distance, 0, 25)) && {
+      <OwnerReaction desk={desk} action={ready && (!failed || fits(distance, 0, 25)) && {
         type: "guardianPull", target: target.trim(), inRange: true, save,
         ...(failed && { distance, ...(fits(distance, 1, 25) && within5 && { within5: true }) }),
-      }}>Use pull reaction</Act>
+      }}>Use pull reaction</OwnerReaction>
     </>
   );
 }

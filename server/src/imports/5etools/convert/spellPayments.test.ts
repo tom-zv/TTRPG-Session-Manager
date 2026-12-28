@@ -92,7 +92,7 @@ const PACT_SLOT: Record<string, string> = {
   "sculptor of flesh": "polymorph", "sign of ill omen": "bestow curse", "thief of five fates": "bane",
 };
 
-/** PHB pp. 76, 80 and 81: the class level that gives the spell, where the record names one, and its basic Ki cost. */
+/** PHB pp. 76, 80 and 81. Disciplines without a higher prerequisite are first available at Monk 3. */
 const SHADOW_ARTS = ["darkness", "darkvision", "pass without trace", "silence"].map(spell => `${spell}@3: 2 ki-points`);
 const KI: Record<string, string[]> = {
   "subclass:shadow|monk|phb|phb": SHADOW_ARTS,
@@ -101,10 +101,10 @@ const KI: Record<string, string[]> = {
   "subclass:sun soul|monk|phb|xge": ["burning hands@6: 2 ki-points"],
   "classFeature:empty body|monk|phb|18|phb": ["astral projection@18: 8 ki-points"],
   ...Object.fromEntries(Object.entries({
-    "breath of winter": "cone of cold@_: 6", "clench of the north wind": "hold person@_: 3", "eternal mountain defense": "stoneskin@_: 5",
-    "fist of four thunders": "thunderwave@_: 2", "flames of the phoenix": "fireball@_: 4", "gong of the summit": "shatter@_: 3",
-    "mist stance": "gaseous form@_: 4", "ride the wind": "fly@_: 4", "river of hungry flame": "wall of fire@_: 5",
-    "rush of the gale spirits": "gust of wind@_: 2", "sweeping cinder strike": "burning hands@_: 2", "wave of rolling earth": "wall of stone@_: 6",
+    "breath of winter": "cone of cold@17: 6", "clench of the north wind": "hold person@6: 3", "eternal mountain defense": "stoneskin@17: 5",
+    "fist of four thunders": "thunderwave@3: 2", "flames of the phoenix": "fireball@11: 4", "gong of the summit": "shatter@6: 3",
+    "mist stance": "gaseous form@11: 4", "ride the wind": "fly@11: 4", "river of hungry flame": "wall of fire@17: 5",
+    "rush of the gale spirits": "gust of wind@3: 2", "sweeping cinder strike": "burning hands@3: 2", "wave of rolling earth": "wall of stone@17: 6",
   }).map(([name, cost]) => [`optionalFeature:${name}|phb`, [`${cost} ki-points`]])),
 };
 
@@ -271,7 +271,7 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     }])));
   });
 
-  test("charges the printed basic Ki cost, with Wisdom and for the class that pays", () => {
+  test("imports the printed Monk level and basic Ki cost, with Wisdom and for the class that pays", () => {
     const found = new Map<string, string[]>();
     for (const [key, { content: { metadata } }] of rows) {
       for (const { name, level, spellGrant } of metadata.spellSuggestions ?? []) {

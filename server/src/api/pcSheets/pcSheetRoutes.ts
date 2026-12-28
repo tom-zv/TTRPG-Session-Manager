@@ -9,6 +9,7 @@ const router = express.Router({ mergeParams: true });
 // GMs for any PC available there. Others, NPCs included, get the same 404. Body shapes and the 409
 // body (PcSheetConflict: message, reason, domain?, latest scoped sheet) are in shared/DTO/pcSheets.
 // GET /entities/:id/pc-sheet?campaignId= - The PcSheet; a PC without a sheet projects its defaults.
+// GET /entities/:id/pc-sheet/artificer?campaignId= - Visible workshop item and spell options.
 // PUT /entities/:id/pc-sheet/build?campaignId= - Body: PcBuildSave. Stale expectedRevision: 409.
 // POST /entities/:id/pc-sheet/commands?campaignId= - Body: PcSheetCommand with its expected revisions.
 router.get("/", pcSheetController.getPcSheet);

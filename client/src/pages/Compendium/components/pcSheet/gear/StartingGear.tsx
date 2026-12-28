@@ -143,7 +143,8 @@ function StartingForm({ close }: { close: () => void }) {
   };
   return (
     <div className={styles.content}>
-      <p>Choose from your saved Build through level 1. You can record each package once. Choose Already handled for anything you entered by hand.</p>
+      <p>Record each package once. Choose Already handled for anything you entered by hand.
+        {" "}If you decide later, return to Gear before you reach level 2.</p>
       {(sheet.inventory.items.length > 0 || sheet.calculated.copperValue > 0) && (
         <p className={styles.notice}>Your current items and coins will stay. New items and money are added to them.</p>
       )}

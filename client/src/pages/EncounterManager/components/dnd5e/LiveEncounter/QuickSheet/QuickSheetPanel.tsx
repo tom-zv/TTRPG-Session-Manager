@@ -234,7 +234,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               features: <FeaturesTab layout="compact" focus={target && "featureId" in target ? target : undefined} />,
               gear: <GearTab layout="compact" />,
             } : undefined}
-            quickVitals={boardQuickVitals(entity, binding.adapter.sheet)}
+            quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
             identitySwitch={!isGm && openable.length > 1 ? identity => (
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>

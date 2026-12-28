@@ -565,7 +565,9 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You can make an Unarmed Strike as a Bonus Action."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "monkRule": "unarmed"
+  },
   "choices": [],
   "references": [
    {
@@ -608,10 +610,26 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
-   "consumes": [
+   "monkRule": "deflect",
+   "featureValues": [
     {
-     "amount": 1,
-     "resourceKey": "focus-points"
+     "by": "classLevel",
+     "kind": "dice",
+     "plus": "dex",
+     "label": "Redirect",
+     "steps": [
+      {
+       "count": 2,
+       "level": 3
+      }
+     ],
+     "facesFrom": "martialArts"
+    },
+    {
+     "kind": "dc",
+     "abilities": [
+      "wis"
+     ]
     }
    ]
   },
@@ -654,6 +672,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "monkRule": "dexterous",
    "weaponRules": [
     "monk2024"
    ]
@@ -825,7 +844,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "amount": 1,
      "resourceKey": "focus-points"
     }
-   ]
+   ],
+   "monkRule": "flurry"
   },
   "choices": [],
   "references": [
@@ -963,6 +983,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "monkRule": "martialArts",
    "weaponRules": [
     "monk2024"
    ],
@@ -1093,6 +1114,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "monkRule": "focus",
    "featureValues": [
     {
      "kind": "dc",
@@ -1182,7 +1204,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "amount": 1,
      "resourceKey": "focus-points"
     }
-   ]
+   ],
+   "monkRule": "patient"
   },
   "choices": [],
   "references": [
@@ -1270,7 +1293,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "amount": 1,
      "resourceKey": "focus-points"
     }
-   ]
+   ],
+   "monkRule": "step"
   },
   "choices": [],
   "references": [
@@ -1406,6 +1430,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "monkRule": "metabolism",
    "resources": [
     {
      "key": "uncanny-metabolism",
@@ -2062,6 +2087,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "count": 1,
     "faces": 8
    },
+   "monkRule": "monk",
    "resources": [
     {
      "key": "focus-points",
@@ -6196,6 +6222,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "page": 100,
       "applied": [
        "effect.shieldTraining=none",
+       "effect.monk=monk",
        "own.save:str",
        "own.save:dex",
        "own.training:weapon.simple"
@@ -6250,6 +6277,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "applied": [
        "effect.weapon=monk2024",
        "effect.unarmed=monk2024",
+       "effect.monk=martialArts",
        "award.class:class-1"
       ],
       "catalogId": 9012,

@@ -93,3 +93,64 @@ test("Starfall and Wrath end on opposite sides of the caster's next turn even wi
   expect(druidBoardEffects(own, member, [], turn).druid?.strikes).toBeUndefined();
   expect(other.druid?.strikes?.wrath?.lastTurn).toBeUndefined();
 });
+
+function burial(initial = normalizeRoster(state(2)), play = totem()) {
+  let before = initial;
+  play = enterDruidRound(play, before.currentRound);
+  function apply(event: DnD5eEncounterEvent) {
+    const after = structuredClone(before);
+    DnD5eEventProcessor.applyEvent(after, event);
+    const owner = after.entityStates.find(row => row.instanceId === 1)!;
+    play = druidBoardEffects(play, owner, [event], druidBoundary(before, after, [event]), { before, after });
+    before = after;
+    return play;
+  }
+  return {
+    bury: () => apply({ type: "moveToGrave", values: { targetId: 1 } }),
+    restore: () => apply({ type: "restoreFromGrave", values: { targetId: 1, hp: 30 } }),
+    advance: () => apply({ type: "nextTurn", values: {} }),
+  };
+}
+
+test.each([9, 18])("a Druid in the grave on initiative %i loses minutes, with no fresh turn benefits", initiative => {
+  const initial = normalizeRoster(state(2, { entityStates: [entity({ initiative: 18 }),
+    entity({ instanceId: 1, initiative, maxHp: 30, currentHp: 30 })] }));
+  const play = totem();
+  const t = burial(initial, { ...play, druid: { ...play.druid!, resurgenceUsed: true, primalStrike: "cold" } });
+  const buried = t.bury();
+  expect(enterDruidRound(buried).druid).not.toHaveProperty("buried");
+  for (let step = 0; step < 10; step++) {
+    expect(t.advance().druid?.clocks).toMatchObject([{ effect: "totem", rounds: 10 - step }]);
+  }
+  expect(t.advance().druid?.totem).toBeUndefined();
+  expect(t.restore().druid).toEqual({ ...play.druid, clocks: undefined, totem: undefined, resurgenceUsed: true, primalStrike: "cold" });
+});
+
+test("restoring and burying again keeps a single tick across regular and extra turns", () => {
+  const t = burial(withExtraTurn(normalizeRoster(state(2)), 1, 5));
+  t.bury();
+  t.advance();
+  expect(t.advance().druid?.clocks).toMatchObject([{ rounds: 9 }]);
+  t.restore();
+  t.bury();
+  expect(t.advance().druid?.clocks).toMatchObject([{ rounds: 8 }]);
+  t.restore();
+  expect(t.advance().druid?.clocks).toMatchObject([{ rounds: 7 }]);
+  const extra = t.advance();
+  expect(extra.druid?.clocks).toMatchObject([{ rounds: 7 }]);
+  expect(extra.druid).not.toHaveProperty("buried");
+});
+
+test("a buried Druid's Wrath expires at the end of the group's turn, reserve time stays frozen", () => {
+  const original = normalizeRoster(state(3));
+  const group = applyRosterChange(original, { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 })!;
+  const ready = summonerFixture(druidFixture(11, "moon", { warcraft: true }));
+  const wrath = run(ready, { kind: "cast", sourceId: src, spellId: id("wrath"), payment: { kind: "atWill" } });
+  const t = burial(group, wrath.play);
+  t.bury();
+  expect(t.advance().druid?.strikes?.wrath?.lastTurn).toBe(true);
+  expect(t.advance().druid?.strikes).toBeUndefined();
+  const parked = burial(applyRosterChange(original, { type: "park", memberIds: [1] })!);
+  for (let i = 0; i < 15; i++) parked.advance();
+  expect(parked.advance().druid?.clocks).toMatchObject([{ effect: "totem", rounds: 10 }]);
+});

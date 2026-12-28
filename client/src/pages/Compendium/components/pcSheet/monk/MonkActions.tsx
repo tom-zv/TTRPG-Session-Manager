@@ -11,7 +11,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { ignoreHeldEnter, ReactionException, ReviewAgain, UseReaction, useNamedReaction, useReactionMoved, useSendReaction } from "../play/ReactionUse.js";
 import { useCommand, type CommandState } from "../useCommand.js";
-import { useCatalogCastingTime } from "../play/SpellActionPreview.js";
+import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import styles from "./MonkActions.module.css";
 
 const sections: MonkSection[] = ["Turn", "Defense", "Subclass", "Recovery", "Equipment", "Effects"];
@@ -104,7 +104,7 @@ function UseOption({ kit, action, choice, command }: Options) {
         </label>
       ))}
       {choice.target && (
-        <label>Target{choice.target === "optional" ? " (optional)" : ""}
+        <label>Target{choice.target === "optional" ? " (optional)" : choice.target === "defaultSelf" ? " (defaults to you)" : ""}
           <input value={target} maxLength={80} onChange={event => setTarget(event.target.value)} />
         </label>
       )}
@@ -136,13 +136,17 @@ function UseOption({ kit, action, choice, command }: Options) {
         </label>
       )}
       <div className={styles.cost}>
-        {paying.map(({ pool, amount }) => <span key={pool.id}>{pool.label} {pool.current} → {Math.max(0, pool.current - amount)}</span>)}
+        {paying.map(({ pool, amount }) => (
+          <span key={pool.id}>{pool.label} {pool.current < amount
+            ? `· need ${amount}, have ${pool.current}` : `${pool.current} → ${pool.current - amount}`}</span>
+        ))}
         {!paying.length && !blocked && <span>No resource cost</span>}
         {reaction && !unavailable && <span>{reactions?.spent ? "Reaction already spent" : "Spends your reaction"}</span>}
       </div>
       {message && <p className={styles.notice} role="status">{message}</p>}
       <Button variant="primary" disabled={locked} loading={command.pending} onKeyDown={ignoreHeldEnter} onClick={() => void press()}>
-        {reaction && reactions?.spent ? "Review exception" : (roll && !given.length && rollDie ? "Roll and use" : "Use") + " " + action.name}
+        {reaction && reactions?.spent ? "Review exception" : action.id === "end" ? "End selected effect"
+          : (roll && !given.length && rollDie ? "Roll and use" : "Use") + " " + action.name}
       </Button>
     </>
   );
@@ -165,7 +169,8 @@ function Choices({ kit, action, command }: Omit<Options, "choice">) {
           </select>
         </label>
       ) : <strong>{choice.label} · {priceLabel(choice)}</strong>}
-      {choice && <UseOption key={choice.id} kit={kit} action={action} choice={choice} command={command} />}
+      {choice && <UseOption key={action.id === "flurryStrike" ? choice.id + kit.effect("flurry")?.amount : choice.id}
+        kit={kit} action={action} choice={choice} command={command} />}
     </>
   );
 }
@@ -178,6 +183,8 @@ function ActionMenu({ kit, initial = kit.actions[0] }: { kit: MonkKit; initial?:
   const action = actions.find(row => row.id === id);
   const { last, effects } = kit.state;
   const saves = effects.find(row => row.concentrationSaves?.length)?.concentrationSaves;
+  const strikes = id !== "flurryStrike" && kit.effect("flurry")?.amount;
+  const follow = kit.effect("flurryHit") && actions.find(row => id !== row.id && ["technique", "oldTechnique", "flurryHarm"].includes(row.id));
   const chooseCocoon = kit.persistent && kit.sheet.vitals.tempHp > 0 && kit.effect("mist-self");
   return (
     <div className={styles.menu}>
@@ -193,6 +200,21 @@ function ActionMenu({ kit, initial = kit.actions[0] }: { kit: MonkKit; initial?:
       {saves && id !== "concentration" && <Button size="sm" onClick={() => setSelected({ group: "Defense", id: "concentration" })}>
         Concentration · DC {saves[0]}{saves.length > 1 && ` · ${saves.length} saves left`}
       </Button>}
+      {id !== "shadowAttack" && kit.actions.some(row => row.id === "shadowAttack") && (
+        <Button size="sm" onClick={() => setSelected({ group: "Turn", id: "shadowAttack" })}>
+          Shadow Step · {kit.effect("stepStrike") ? "immediate strike" : "next melee attack"}
+        </Button>
+      )}
+      {group === "Turn" && (strikes || follow) && (
+        <div className={styles.sections}>
+          {follow && <Button size="sm" onClick={() => setSelected({ group, id: follow.id })}>
+            {follow.name} · last hit
+          </Button>}
+          {!!strikes && <Button size="sm" onClick={() => setSelected({ group, id: "flurryStrike" })}>
+            Flurry strike · {strikes} remaining
+          </Button>}
+        </div>
+      )}
       <div className={styles.sections} role="group" aria-label="Monk action groups">
         {sections.map(section => {
           const first = kit.actions.find(row => row.group === section);
@@ -200,12 +222,14 @@ function ActionMenu({ kit, initial = kit.actions[0] }: { kit: MonkKit; initial?:
             aria-pressed={section === group} onClick={() => setSelected({ group: section, id: first.id })}>{section}</Button>;
         })}
       </div>
-      <label>{group} action
-        <select value={action?.id ?? ""} onChange={event => setSelected({ group, id: event.target.value })}>
-          {!action && <option value="" disabled>Choose another action</option>}
-          {actions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select>
-      </label>
+      {actions.length > 0 && (
+        <label>{group} action
+          <select value={action?.id ?? ""} onChange={event => setSelected({ group, id: event.target.value })}>
+            {!action && <option value="" disabled>Choose another action</option>}
+            {actions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+          </select>
+        </label>
+      )}
       {action && <Choices key={action.id === "concentration" ? action.id + kit.sheet.revisions.play : action.id}
         kit={kit} action={action} command={command} />}
       <CommandNote command={command} />
@@ -250,9 +274,9 @@ export function MonkActions({ reaction, children }: { reaction?: PcMonkGrant; ch
   const { sheet, context, inGrave, reactions } = usePcSheetAdapter();
   const [open, setOpen] = useState<PcMonkGrant | boolean>(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const castingTime = useCatalogCastingTime();
+  const catalog = useCatalogCasting();
   if (inGrave || !canRun(context, "monk")) return children ?? null;
-  const kit = monkActions(sheet, { castingTime });
+  const kit = monkActions(sheet, { catalog });
   if (!kit?.actions.length) return children ?? null;
   const grant = typeof open === "string" ? open : reaction;
   const initial = grant ? kit.actions.find(row => row.grant === grant && row.timing.startsWith("Reaction"))

@@ -29,6 +29,26 @@ describe("Warrior of Shadow", () => {
     expect(use(step, "shadowStep", "dim").play.spent[focusId]).toBe(2);
   });
 
+  test("a recorded attack consumes Shadow Step once, including an external roll and a miss", () => {
+    const old = sheetOf(held(6, "olderShadow", ["oldShadowStep"]));
+    const dim = use(old, "oldShadowStep", "dim");
+    const hit = use(dim, "martialArts", "damage", { rolls: [4] });
+    expect(hit.play.monk?.effects).toEqual([]);
+    expect(hit.play.monk?.last?.result).toContain("Advantage");
+    expect(use(hit, "martialArts", "damage", { rolls: [2] }).play.monk?.last?.result).not.toContain("Advantage");
+    const marked = use(dim, "shadowAttack", "external");
+    expect(marked.play.monk?.effects).toEqual([]);
+    expect(attempt(marked, "shadowAttack", "external").ok).toBe(false);
+    const step = use(sheet, "shadowStep", "improved");
+    const miss = use(step, "shadowAttack", "miss");
+    expect(miss.play.spent[focusId]).toBe(1);
+    expect(miss.play.monk?.effects).toEqual([]);
+    expect(attempt(miss, "shadowAttack", "damage", { rolls: [3] }).ok).toBe(false);
+    const shove = use(step, "shadowAttack", "shove", { choices: ["Dexterity · DC 18"] });
+    expect(shove.play.monk?.effects).toEqual([]);
+    expect(shove.play.monk?.last?.result).not.toContain("Advantage");
+  });
+
   test("a shrouded Flurry is free until the cloak ends", () => {
     const cloak = use(sheet, "cloak", "shroud");
     const flurry = use(cloak, "flurry", "strike");
@@ -54,6 +74,9 @@ describe("Warrior of Shadow", () => {
     expect(aura.calculated.skills.stealth.derived).toBe(old.calculated.skills.stealth.derived + 10);
     expect(aura.play.monk?.effects).toMatchObject([{ key: "shadowTrace", rounds: 600 }]);
     const sight = use(aura, "shadowArts", "Darkvision", { target: "Liu" });
+    expect(sight.play.monk?.last?.result).toContain("Liu");
+    expect(sight.play.monk?.last?.result).not.toMatch(/yourself/i);
+    expect(use(aura, "shadowArts", "Darkvision").play.monk?.last?.result).toContain("Yourself");
     expect(sight.calculated.skills.stealth).toEqual(aura.calculated.skills.stealth);
     const silent = use(sight, "shadowArts", "Silence");
     expect(silent.calculated.skills.stealth).toEqual(old.calculated.skills.stealth);
@@ -134,6 +157,33 @@ describe("Open Hand", () => {
     expect(used.play.spent[focusId] ?? 0).toBe(0);
     expect(used.play.monk?.effects).toEqual([]);
     expect(use(dawn, "clearPalm", "clear").play.monk?.effects).toEqual([]);
+  });
+
+  test("an on-sheet Flurry hit pays once for its technique, including on the last blow", () => {
+    const start = use(sheet, "flurry", "strike");
+    const hit = use(start, "flurryStrike", "damage", { target: "Lich", rolls: [8] });
+    const addle = use(hit, "technique", "addle");
+    expect(addle.play.monk?.last?.result).toContain("Lich");
+    expect(addle.play.monk?.effects).toMatchObject([
+      { key: "flurry", amount: 2 }, { key: "addle-lich", duration: "targetStart", target: "Lich" },
+    ]);
+    const miss = use(addle, "flurryStrike", "miss");
+    const last = use(miss, "flurryStrike", "damage", { target: "Owlbear", rolls: [1] });
+    expect(attempt(last, "flurryStrike", "miss").ok).toBe(false);
+    const toppled = use(last, "technique", "topple");
+    expect(toppled.play.monk?.last?.result).toContain("Owlbear");
+    expect(attempt(toppled, "technique", "push").ok).toBe(false);
+    expect(toppled.play.spent[focusId]).toBe(1);
+    const next = use(toppled, "end", "addle-lich");
+    expect(next.play.monk?.effects).toEqual([]);
+  });
+
+  test("the legacy reaction block lasts through the Monk's next turn", () => {
+    const early = sheetOf(held(3, "olderOpen", ["flurry", "oldTechnique"]));
+    const addle = use(use(early, "flurry", "strike"), "oldTechnique", "addle", { target: "Bear" });
+    const next = use(addle, "turn", "own");
+    expect(next.play.monk?.effects).toMatchObject([{ key: "addle-bear", duration: "turn" }]);
+    expect(use(next, "turn", "next").play.monk?.effects).toEqual([]);
   });
   test("the older costs and long-rest meditation remain separate", () => {
     const legacy = held(17, "olderOpen", ["oldWhole", "oldPalm", "tranquility"]);

@@ -107,7 +107,9 @@ export function LearnForms() {
       <h3 id={id}>Known forms · {state.known.length} / {druid.knownLimit}</h3>
       <p>Beasts through CR {rating(druid.maxCr)} · {druid.level >= 8 ? "flight allowed" : "no Fly Speed before level 8"}</p>
       <p className={styles.note}>{state.known.map(beast => beast.name).join(" · ") || "Choose a Beast to begin."}</p>
-      {full && !state.replace
+      {full && sheet.context.authority.kind === "live"
+        ? <p>Keep your known forms until this encounter ends.</p>
+        : full && !state.replace
         ? <p>After a Long Rest you can replace one known form.</p>
         : <>
           {full && <label className={styles.field}>Replace one after this Long Rest

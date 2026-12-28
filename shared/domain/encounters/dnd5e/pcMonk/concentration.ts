@@ -1,8 +1,11 @@
 import type { PcMonkEffect, PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import type { PcPlayState, PcSheet, PcSheetCommand, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { PcCastOutcome } from "../pcResources.js";
+import type { PcCastingLookup } from "../pcPlayEntries.js";
 import { pcMonk, type PcMonk } from "./grants.js";
 import { disciplineRounds, monkConcentration, monkIncapacitated, monkState, monkVitals } from "./state.js";
+
+export const shadowSight = (source?: string) => source === "PHB" ? 60 : 150;
 
 // PHB p81 and XPHB pp260, 303, 316. Darkvision is the only non-concentration Shadow Arts spell.
 export function shadowEffect(
@@ -20,7 +23,7 @@ export function shadowEffect(
   switch (name.toLowerCase()) {
     case "darkvision": return {
       ...origin, key: target ? "shadowVision-" + target.toLowerCase() : "shadowVision", duration: "untilLong", rounds: 4800,
-      label: `Darkvision · ${source === "PHB" ? 60 : 150} ft · ${target ?? "yourself"}`, target,
+      label: `Darkvision · ${shadowSight(source)} ft · ${target ?? "yourself"}`, target,
     };
     case "pass without trace": return {
       ...origin, key: "shadowTrace", duration: "untilRest", rounds: 600,
@@ -33,10 +36,10 @@ export function shadowEffect(
   }
 }
 
-export function beginMonkSpell(state: PcMonkPlay, effect: PcMonkEffect) {
+export function beginMonkSpell(state: PcMonkPlay, effect: PcMonkEffect, sheet: PcSheet) {
   state.effects = state.effects.filter(row => row.key !== effect.key && row.key !== "oldCloak"
     && !(monkConcentration(effect) && monkConcentration(row)));
-  state.effects.push(effect);
+  state.effects.push(monkConcentration(effect) ? { ...effect, castAt: sheet.revisions.play + 1 } : effect);
 }
 
 /** XPHB p363. Use the resolved damage, including the portion absorbed by temporary HP. */
@@ -67,17 +70,24 @@ export function mistPreventsItem(sheet: PcSheet, command: PcSheetCommand) {
     && monkInMist(sheet);
 }
 
+export interface MonkCastRules {
+  catalog?: PcCastingLookup;
+  longCast?: boolean;
+  fastRitual?: boolean;
+}
+
 /** XPHB pp236, 246, 295, 363. Judge the actual payment and rank, including an hour cast
  * hidden behind a shorter first choice. The Chain grant uses a Magic action. */
 export function monkCastConcentration(
   spell: PcSpellView, { payment, castLevel }: Pick<PcCastOutcome, "payment" | "castLevel">,
-  longCast = false, fastRitual = false,
+  { catalog, longCast, fastRitual }: MonkCastRules = {},
 ) {
   if (longCast || (payment.kind === "ritual" && !fastRitual)) return true;
   if (payment.kind === "atWill" && spell.binding?.kind === "chain") return false;
-  const first = spell.details?.castingTime.split(/\s+or\s+/i, 1)[0];
+  const details = spell.details ?? catalog?.(spell);
+  const first = details?.castingTime.split(/\s+or\s+/i, 1)[0];
   if (first && /^\s*(?:[1-9]\d*\s+)?(?:minutes?|hours?)\b/i.test(first)) return true;
-  if (!spell.details?.concentration) return false;
+  if (!details?.concentration) return false;
   if (payment.kind === "slot" && spell.spellId && spell.level === 3 && (spell.source === "XPHB" || spell.source === "PHB")) {
     if (spell.name === "Bestow Curse" && castLevel >= 5) return false;
     if (spell.name === "Major Image" && castLevel >= (spell.source === "XPHB" ? 4 : 6)) return false;
@@ -102,22 +112,34 @@ function grantedSpell(sheet: PcSheet, monk: PcMonk, spell: PcSpellView): PcMonkE
   }
 }
 
-export function monkCastWarning(
-  sheet: PcSheet, spell: PcSpellView, payment: Pick<PcCastOutcome, "payment" | "castLevel">, longCast = false, fastRitual = false,
-) {
+/** The first part of the label is the spell's name, also on existing saved castings. */
+export const monkSpellName = (effect: PcMonkEffect) => effect.label.split(" · ")[0];
+
+export function monkConcentrationWarning(sheet: PcSheet) {
   const held = sheet.play.monk?.effects.find(monkConcentration);
-  if (!held) return;
+  const { authority } = sheet.context;
+  const board = authority.kind === "live" && authority.combat.isConcentrating;
+  if (!held && (!board || !pcMonk(sheet.build))) return;
+  return [held && "Ends " + monkSpellName(held), board && "End the previous concentration effect on the combat board"]
+    .filter(Boolean).join(". ");
+}
+
+export function monkCastWarning(
+  sheet: PcSheet, spell: PcSpellView, payment: Pick<PcCastOutcome, "payment" | "castLevel">, rules?: MonkCastRules,
+) {
+  const warning = monkConcentrationWarning(sheet);
+  if (!warning) return;
   const monk = pcMonk(sheet.build);
   const grant = monk && payment.payment.kind === "resource" && grantedSpell(sheet, monk, spell);
-  if ((grant && monkConcentration(grant)) || monkCastConcentration(spell, payment, longCast, fastRitual)) {
-    return "Ends " + held.label.split(" · ")[0];
+  if ((grant && monkConcentration(grant)) || monkCastConcentration(spell, payment, rules)) {
+    return warning;
   }
 }
 
 /** An ordinary spell row and a class command both come here after the payment is checked.
  * A refused spell commits neither the payment nor a new effect. */
 export function afterMonkCast(
-  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, longCast = false, fastRitual = false,
+  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, rules?: MonkCastRules,
 ): PcPlayState | string {
   if (!play.monk?.effects.length && cast.payment.kind !== "resource") return play;
   const monk = pcMonk(sheet.build);
@@ -130,9 +152,9 @@ export function afterMonkCast(
   const effect = cast.payment.kind === "resource" && grantedSpell(sheet, monk, spell);
   if (effect) {
     if (monkIncapacitated(vitals)) return "Unavailable while Incapacitated.";
-    beginMonkSpell(state, effect);
+    beginMonkSpell(state, effect, sheet);
   } else {
-    const breaks = monkCastConcentration(spell, cast, longCast, fastRitual);
+    const breaks = monkCastConcentration(spell, cast, rules);
     state.effects = state.effects.filter(row => row.key !== "oldCloak" && !(breaks && monkConcentration(row)));
     if (state.effects.length === (play.monk?.effects.length ?? 0)) return play;
   }

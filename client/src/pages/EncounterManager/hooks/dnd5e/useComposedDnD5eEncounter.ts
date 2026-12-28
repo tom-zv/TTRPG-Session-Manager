@@ -7,9 +7,10 @@ import {
 } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { effectsForPlayer } from "shared/domain/encounters/dnd5e/view.js";
+import { effectsForPlayer, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
+import { useRosterArmor } from "../../api/dnd5e/encounters/query/useRosterArmor.js";
 import { 
   useDnD5eEncounterSummaries,
   useDnD5eEncounterState,
@@ -63,6 +64,10 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   })), [entityIds, entityTemplatesById]);
   const { currentUser, sessionToken } = useAuth();
   const userId = currentUser?.id;
+  const copies = !refused && encounterState?.phase === "running" ? encounterState.entityStates
+    .filter(row => profiles.get(row.templateId)?.role === "pc" && isVisibleTo({ isGm, userId }, row))
+    .map(row => `${row.templateId}/${row.instanceId}`).join(",") : "";
+  const rosterArmor = useRosterArmor(encounterId, campaignId, copies);
   const wantsRecords = !isGm && userId !== undefined && !!encounterState && profiles.size === entityIds.length &&
     needsRecordedRoles(encounterState, profiles);
   const { data: records, isLoading, errorUpdateCount } = useQuery({
@@ -100,8 +105,12 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     const shown = isGm ? undefined
       : playerIdentities(encounterState, profiles,
         id => records?.recordedPcs?.includes(id) ? "pc" : undefined);
+    const armor = new Map(rosterArmor && rosterArmor.version <= encounterState.version
+      ? rosterArmor.armor.map(({ instanceId, ac }) => [instanceId, ac]) : []);
     const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
-      const entityDetails = entityTemplatesById![entityState.templateId]!;
+      const template = entityTemplatesById![entityState.templateId]!;
+      const ac = armor.get(entityState.instanceId);
+      const entityDetails = ac === undefined ? template : { ...template, ac };
       if (!shown) return { ...entityDetails, ...entityState };
 
       const { privateLabel, ...publicState } = entityState;
@@ -135,7 +144,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       }),
       entities,
     } as DnD5eEncounter;
-  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, profiles, records, recordsLoading]);
+  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, profiles, records, recordsLoading, rosterArmor]);
   
   const scope = JSON.stringify([encounterId, campaignId, isGm, userId, sessionToken]);
   const [last, setLast] = useState<CompleteBoard>();

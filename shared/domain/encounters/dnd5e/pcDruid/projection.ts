@@ -1,6 +1,6 @@
 import type { PcDruidBeast, PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type {
-  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheetAuthority, PcSkill,
+  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetAuthority, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { pcAcceptedTraits } from "../pcAcquire/traits.js";
@@ -15,6 +15,13 @@ import { druidTerrain } from "./land.js";
 import { druidSpellEffects, druidSpellOwners } from "./spells.js";
 
 type Calculate = typeof import("../pcSheet.js").calculatePcSheet;
+
+/** A different body, a Tree spell or gear left on the ground can change the
+ * bound combatant's AC while the original template and other copies stay put. */
+export function druidArmor(sheet: PcSheet) {
+  const state = sheet.play.druid;
+  return sheet.calculated.druidForm || state?.tree || state?.dropped?.length ? sheet.calculated.ac.total : undefined;
+}
 
 export function druidForm(state: PcDruidPlay) {
   const form = state.shape?.form;
@@ -171,22 +178,34 @@ function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid, state: PcDruidP
   }
 }
 
-/** A live view only. The stat block, build preview, HP credit and Undo always work from the normal body. */
-export function calculateDruidSheet(
-  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], calculate: Calculate,
-  authority: PcSheetAuthority,
-): PcCalculatedSheet {
+/** Resolve the current body and its equipment together, including an expired live form. */
+function druidBody(build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetAuthority) {
   if (authority.kind === "live" && play.druid) play = afterLiveDruidVitals(play, authority.vitals, authority.combat);
-  const normal = calculate(entity, build, play, items);
   const hide = wornGuardian(items, play.druid);
   const druid = pcFormUser(build, !!hide || play.druid?.shape?.form === "guardian");
-  if (!druid) return withInnervate(normal, play);
+  if (!druid) return { play, worn: items };
   const state = druidState(druid, play);
   const form = druidForm(state);
   const fluid = state.shape?.form === "fluid";
   const guardian = state.shape?.form === "guardian";
   const worn = items.filter(row => !state.dropped?.includes(row.rowId) &&
     (!form || row === hide || !guardian && (fluid || state.shape?.worn.includes(row.rowId))));
+  return { play, worn, druid, state, form, fluid, guardian, hide };
+}
+
+/** Commands and their controls use the same rows as attacks, armor and other effects. */
+export function activeGear({ build, play, inventory, context }: PcSheet) {
+  return play.druid ? druidBody(build, play, inventory.items, context.authority).worn : inventory.items;
+}
+
+/** The stat block and HP credit always work from the normal body. */
+export function calculateDruidSheet(
+  entity: DnD5eEntityDetails, build: PcBuild, stored: PcPlayState, items: readonly PcInventoryRow[], calculate: Calculate,
+  authority: PcSheetAuthority,
+) {
+  const { play, worn, druid, state, form, fluid, guardian, hide } = druidBody(build, stored, items, authority);
+  const normal = calculate(entity, build, play, items);
+  if (!druid) return { calculated: withInnervate(normal, play), worn };
   const sheet = form ? wildShape(entity, build, play, worn, calculate, druid, form)
     : worn.length !== items.length ? calculate(entity, build, play, worn) : normal;
   sheet.hp = normal.hp;
@@ -208,5 +227,5 @@ export function calculateDruidSheet(
     if (druid.level >= 15 && spell?.details?.range) attack.range = spell.details.range;
     if (bonus && attack.damageValues[0]) attack.damageValues[0].expression += bonus > 0 ? `+${bonus}` : String(bonus);
   }
-  return withInnervate(sheet, play);
+  return { calculated: withInnervate(sheet, play), worn };
 }

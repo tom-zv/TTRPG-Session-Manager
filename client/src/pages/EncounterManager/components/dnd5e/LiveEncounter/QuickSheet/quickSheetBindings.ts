@@ -3,7 +3,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
+import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
+import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { liveDruid } from "./druidSheet.js";
 import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
 import type { PcCommandOutcome, PcReactionDesk, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
@@ -34,14 +36,15 @@ const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["artificer", "monk", "spen
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
 /** The quick header's vitals, always from the board's encounter snapshot (design §5.4). */
-export function boardQuickVitals(entity: DnD5eEntity, sheet?: PcSheet): PcQuickVitals {
-  const form = sheet?.context.authority.kind === "live" && sheet.context.authority.instanceId === entity.instanceId
-    && (sheet.calculated.druidForm || sheet.play.druid?.tree || sheet.play.druid?.dropped?.length);
+export function boardQuickVitals(entity: DnD5eEntity, sheet: PcSheet, encounterId: number): PcQuickVitals {
+  const { authority } = sheet.context;
+  const bound = authority.kind === "live" && authority.encounterId === encounterId
+    && authority.instanceId === entity.instanceId && sheet.entity.templateId === entity.templateId;
   return {
     currentHp: entity.currentHp,
     maxHp: entity.maxHp,
     tempHp: entity.tempHp,
-    ac: form ? sheet.calculated.ac.total : entity.ac,
+    ac: (bound ? druidArmor(sheet) : undefined) ?? entity.ac,
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
@@ -333,6 +336,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       role: isGm ? "gm" : "owner",
       inGrave: inGrave || undefined,
       owner,
+      artificerBoard: bound && !!reaction?.sendArtificer && !reaction.barred && !reaction.locked,
       druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
@@ -342,17 +346,25 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         }
         const refusal = await held(command.kind);
         if (refusal) return refusal;
+        let send;
+        if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
+          const dispatch = reaction?.sendArtificer;
+          if (!bound || !dispatch) return PAUSED;
+          send = () => dispatch(command);
+        }
         if (command.kind === "druid" && reaction?.sendDruid) {
           const plan = planDruid(data, command.action, { druidLive: true });
-          if (shapechangerNeedsBoard(data, command.action) || ("change" in plan && plan.change.druidVitals)) {
-            if (reaction.locked || reaction.barred) return PAUSED;
-            const answer = await reaction.sendDruid(command);
-            await refresh();
-            const sheet = latest() ?? data;
-            if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
-            if (answer.kind === "unanswered") return { kind: "failed", message: "No answer came. Check Activity before trying again.", retryable: false };
-            return { kind: "ok", sheet };
-          }
+          const dispatch = reaction.sendDruid;
+          if (shapechangerNeedsBoard(data, command.action) || ("change" in plan && plan.change.druidVitals)) send = () => dispatch(command);
+        }
+        if (send) {
+          if (reaction?.locked || reaction?.barred) return PAUSED;
+          const answer = await send();
+          await refresh();
+          const sheet = latest() ?? data;
+          if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
+          if (answer.kind === "unanswered") return { kind: "failed", message: "No answer came. Check Activity before trying again.", retryable: false };
+          return { kind: "ok", sheet };
         }
         // Read again after the sheet's own refreshes, right before the request leaves.
         return runSheet(command, () => refuse(instanceId, command.kind, pressedOn, stale));

@@ -6,10 +6,71 @@ import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { hasSheetScope, readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
 import { damageDefenses, resolvedDamageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
+import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
-import { isInPlay } from "shared/domain/encounters/dnd5e/view.js";
+import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
+
+type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
+type Member = DnD5eEncounterState["entityStates"][number];
+
+/** Temporary effects belong to the bound instance. Only pre-binding characters require legacy board selection. */
+async function activeCopies(db: SqlExecutor, board: DnD5eEncounterState, sheets: CombatSheets) {
+  const active = new Map<number, number>();
+  for (const [id, row] of sheets) {
+    if (!row.play) continue;
+    if (row.binding) {
+      if (row.binding.encounterId === board.id) active.set(id, row.binding.instanceId);
+    } else if (!row.authorityInitializedAt && !board.secondaryPcIds?.includes(id)) {
+      const live = await readLivePc(db, id, row, board);
+      if (live?.snapshot.id === board.id) active.set(id, live.instance.instanceId);
+    }
+  }
+  return active;
+}
+
+function combatSheet(
+  campaignId: number, board: DnD5eEncounterState, member: Member, input: Omit<PcSheetInput, "context">,
+) {
+  return projectPcSheet({
+    ...input, context: {
+      campaignId, authority: livePcAuthority(board, member, input.play ?? null),
+      capabilities: { editBuild: false, liveActions: false, commands: [] },
+    },
+  });
+}
+
+/** PCs have exact HP and AC on the public board. Don't return their builds, defenses, equipment or form names. */
+export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterState, viewer: PcSheetViewer): Promise<EncounterArmor> {
+  const result: EncounterArmor = { version: board.version, armor: [] };
+  if (board.phase !== "running") return result;
+  const visible = board.entityStates.filter(row => isVisibleTo(viewer, row));
+  const sheets = await readPcCombatSheets(db, [...new Set(visible.map(row => row.templateId))]);
+  for (const [id, row] of sheets) {
+    const state = row.play?.druid;
+    if (!state?.shape && !state?.tree && !state?.dropped?.length) sheets.delete(id);
+  }
+  if (!sheets.size) return result;
+  const active = await activeCopies(db, board, sheets);
+  const members = visible.filter(row => active.get(row.templateId) === row.instanceId);
+  if (!members.length) return result;
+  const ids = members.map(row => row.templateId);
+  const rules = await getDamageRules(ids, db);
+  const gear = await readRowsWithRulesByEntity(db, ids, { isGm: true, campaignId: viewer.campaignId });
+  for (const member of members) {
+    const { templateId, instanceId } = member;
+    const entity = rules.get(templateId);
+    if (entity?.role !== "pc") continue;
+    const { build, play } = sheets.get(templateId)!;
+    const ac = druidArmor(combatSheet(viewer.campaignId, board, member, {
+      entity: dnd5eEntityDbToDomain(entity), inventory: gear.get(templateId) ?? [], build, play,
+    }));
+    if (ac !== undefined) result.armor.push({ instanceId, ac });
+  }
+  return result;
+}
 
 /**
  * The current damage rules of each recipient, in the order asked, as `viewer` may use them.
@@ -44,17 +105,7 @@ export async function readDamageDefenses(
   const pcs = [...stored].flatMap(([id, { role }]) => (role === "pc" ? [id] : []));
   const gear = await readRowsWithRulesByEntity(db, pcs, { isGm: true, campaignId: viewer.campaignId });
   const sheets = await readPcCombatSheets(db, pcs);
-  // Temporary effects belong to the bound instance. Only pre-binding characters require legacy board selection.
-  const activeCopy = new Map<number, number>();
-  for (const [id, row] of sheets) {
-    if (!row.play) continue;
-    if (row.binding) {
-      if (row.binding.encounterId === board.id) activeCopy.set(id, row.binding.instanceId);
-    } else if (!row.authorityInitializedAt && !board.secondaryPcIds?.includes(id)) {
-      const live = await readLivePc(db, id, row, board);
-      if (live?.snapshot.id === board.id) activeCopy.set(id, live.instance.instanceId);
-    }
-  }
+  const activeCopy = await activeCopies(db, board, sheets);
 
   return targetIds.map(targetId => {
     const templateId = templateOf(targetId);
@@ -67,13 +118,7 @@ export async function readDamageDefenses(
     const row = sheets.get(entity.templateId);
     if (!row?.build && !row?.play) return { targetId, status: "known", defenses: damageDefenses(entity, inventory) };
     const play = activeCopy.get(entity.templateId) === member.instanceId ? row.play : null;
-    const sheet = projectPcSheet({
-      entity, inventory, build: row.build, play,
-      context: {
-        campaignId: viewer.campaignId, authority: livePcAuthority(board, member, play),
-        capabilities: { editBuild: false, liveActions: false, commands: [] },
-      },
-    });
+    const sheet = combatSheet(viewer.campaignId, board, member, { entity, inventory, build: row.build, play });
     const { defenses, criticalProtection } = sheet.calculated;
     return {
       targetId, status: "known", defenses: resolvedDamageDefenses(defenses),

@@ -6,17 +6,26 @@ import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlot
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
-import type { KeptPool } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
-import type { PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
+import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { ArtificerStand } from "src/api/pcSheets/artificerReaction.js";
+import { planArtificerPayments } from "./artificerPayments.js";
+import { planArtificerFields, type artificerFieldStands } from "./artificerFieldReplay.js";
+import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
 import { onlyPrivateSince } from "./privateWork.js";
-import { type druidStands, reverseDruidChanges, sheetPayments } from "./druidHistory.js";
-import { masteryPayments, reverseMonkChanges, type MonkStand } from "./monkHistory.js";
+import { type druidStands, removedGuardianGrant } from "./druidHistory.js";
+import { FieldReplay } from "./fieldReplay.js";
+import { planPools } from "./sheetPayments.js";
+import { planDruidChanges } from "./druidReplay.js";
+import { appendRepairs, originalSteps } from "./boardRepairs.js";
+import { guardianLinkDependency, reconcileForms } from "./druidReconciliation.js";
+import type { MonkStand } from "./monkHistory.js";
+import { planMonkChanges } from "./monkReplay.js";
 
 export interface ReversalContext extends ActionRun {
   druids?: Awaited<ReturnType<typeof druidStands>>;
@@ -31,15 +40,13 @@ export interface ReversalContext extends ActionRun {
   mayReadCast?: (entityId: number) => boolean;
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
+  artificerOf?: (entityId: number) => ArtificerStand | undefined;
+  artificerBoardFields?: Awaited<ReturnType<typeof artificerFieldStands>>;
   monkOf?: (entityId: number) => MonkStand | undefined;
   boardMonks?: ReadonlyMap<number, MonkStand>;
 }
 
-export interface ReversalPreview extends ActionRun, ActionReversal {
-  version: number;
-  /** Keep the selected action separate so dropping the first suffix entry is detectable. */
-  anchorOperationId: string;
-}
+export type ReversalPreview = HistoryPreview;
 
 type Refusal = {
   ok: false;
@@ -82,53 +89,13 @@ function bindingUnchanged(action: ActionRecord, bindings: readonly PcAuthorityFa
       current.bindingGeneration === fact.bindingGeneration));
 }
 
-/** How the pools that go back stand once a whole range is reversed, by character and pool ID. Without the kept ones. */
-export type PoolStands = ReadonlyMap<number, ReadonlyMap<PcPoolId, PoolStand>>;
-
-/**
- * Walk every pool through the range, in the order the reversal takes it: each step must find the count, and the change
- * that count is from, as the step before it left them. A count that came back to the same number is another change.
- * A rewind keeps a pool that fails at any step, whole. Its Redo skips the pools on that record, whatever they stand at now.
- * Anything else is refused by one such pool, and by a sheet that the viewer may not read.
- */
-function walkPools({ poolOf, mayReadCast }: ReversalContext, targets: readonly ActionRecord[], kind: ActionReversal["kind"], left: readonly KeptPool[]) {
-  const redo = kind === "redo";
-  const uses = new Map<number, Map<PcPoolId, PoolFact[]>>();
-  const ordered = redo ? targets : [...targets].reverse();
-  for (const { sheetUse } of ordered) if (sheetUse?.artificer && !mayReadCast?.(sheetUse.entityId)) return "forbidden";
-  for (const use of ordered.flatMap(action => [...sheetPayments(action), ...masteryPayments(action)])) {
-    const pools = uses.get(use.entityId) ?? new Map<PcPoolId, PoolFact[]>();
-    uses.set(use.entityId, pools);
-    for (const fact of use.pools) pools.set(fact.poolId, [...pools.get(fact.poolId) ?? [], fact]);
-  }
-  const stands = new Map<number, Map<PcPoolId, PoolStand>>();
-  const kept: KeptPool[] = [];
-  for (const [entityId, pools] of uses) {
-    for (const [poolId, facts] of pools) {
-      let stand = poolOf?.(entityId, poolId);
-      if (stand === undefined) return "forbidden";
-      let fits = true;
-      for (const { before, after } of facts) {
-        const [from, to] = redo ? [before, after] : [after, before];
-        fits &&= stand?.spent === from.spent && stand.at === from.at;
-        stand = to;
-      }
-      if (redo ? left.some(pool => pool.entityId === entityId && pool.poolId === poolId) : kind === "rewind" && !fits) {
-        kept.push({ entityId, poolId });
-      } else if (!fits) return "resource";
-      else stands.set(entityId, (stands.get(entityId) ?? new Map<PcPoolId, PoolStand>()).set(poolId, stand!));
-    }
-  }
-  kept.sort((a, b) => a.entityId - b.entityId || (a.poolId < b.poolId ? -1 : 1));
-  return { stands: stands as PoolStands, kept };
-}
-
 function playerAllowed(context: ReversalContext, action: ActionRecord, before: RestoredState) {
   const { viewer, profilesByTemplateId } = context;
   if (action.source !== "player" || action.actorUserId !== viewer.userId) return false;
   let board = before;
   // The GM's reminders ride on the turn that passed them. They are no part of what the player did.
-  const appliedEvents = action.appliedEvents.filter(event => event.type !== "remindersDue");
+  const appliedEvents = action.appliedEvents.filter((event, index) =>
+    event.type !== "remindersDue" && !removedGuardianGrant(action, index));
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
     const row = entity(id);
@@ -243,7 +210,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
 
   const suffix = history.filter(action => action.version >= first.version && !action.reversal && action.isEffective);
   let targets = kind === "rewind" ? suffix : [first];
-  let left: readonly KeptPool[] = [];
+  let previous: ActionReversal | undefined;
   if (redo) {
     const taken = first.lastReversalId ? index.get(first.lastReversalId) : undefined;
     const reversal = taken?.reversal;
@@ -253,29 +220,50 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     // A rewound suffix is redone as one unit, in original chronological order.
     targets = history.filter(action => action.lastReversalId === first.lastReversalId);
     if (targets.length !== reversal.targets.length) return refuse("stale");
-    left = reversal.kept ?? [];
+    previous = reversal;
   }
   const barrier = targets.find(boundary) ?? suffix.find(boundary);
   if (barrier) return refuse("boundary", barrier);
   const handoff = targets.find(action => !bindingUnchanged(action, context.bindings));
   if (handoff) return refuse("handoff", handoff);
-  const blocker = firstBlocker(history, targets, redo);
+  const blocker = firstBlocker(history, targets, redo, guardianLinkDependency);
   if (blocker) return refuse("dependency", blocker);
-  const walked = walkPools(context, targets, kind, left);
-  if (typeof walked === "string") return refuse(walked);
-  const { stands: pools, kept } = walked;
-  const druids = reverseDruidChanges(context.druids, targets, redo);
-  if (!druids) return refuse("resource");
-  const monks = reverseMonkChanges(context, targets, redo);
-  if (typeof monks === "string") return refuse(monks);
+  const replay = new FieldReplay(kind, previous);
+  const ordered = redo ? targets : [...targets].reverse();
+  const payments = planPools(context, ordered, replay);
+  if (typeof payments === "string") return refuse(payments);
+  const workshop = planArtificerPayments(context, ordered, replay);
+  if (typeof workshop === "string") return refuse(workshop);
+  const armor = planArtificerFields(context, targets, replay);
+  if (typeof armor === "string") return refuse(armor);
+  const forms = planDruidChanges(context.druids, ordered, replay);
+  if (typeof forms === "string") return refuse(forms);
+  const martial = planMonkChanges(context, ordered, replay);
+  if (typeof martial === "string") return refuse(martial);
+  if (!replay.resolve()) return refuse("resource");
+  const { pools, kept } = payments();
+  const keptArtificer = workshop();
+  const fieldPlan = armor();
+  if (typeof fieldPlan === "string") return refuse(fieldPlan);
+  const druids = forms();
 
+  const walk = originalSteps(targets, index, redo);
+  if (!walk) return refuse("mismatch");
+  const { steps, suspendedRepairs } = walk;
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
-    steps: (redo ? targets : [...targets].reverse()).map(action => action.changes),
+    steps,
     advanceTurn: targets.some(action => action.writeKeys.includes("turn") || action.writeKeys.includes("initiativeOrder")),
   };
-  const restored = restoreCombat(state, restore);
+  let restored = restoreCombat(state, restore);
   if (!restored) return refuse("mismatch");
+  const changes = reconcileForms(ordered, restore, restored, context.druids, druids, walk.crossed);
+  const { repairs, boardReview } = appendRepairs(restore, restored, changes);
+  if (repairs.length) {
+    restored = restoreCombat(state, restore);
+    if (!restored) return refuse("mismatch");
+  }
+  const monks = martial(restored);
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
@@ -283,10 +271,12 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const preview: ReversalPreview = {
     encounterId, runId, version: state.version, kind, anchorOperationId: operationId,
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
+    ...(boardReview && { boardReview }),
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, pools, druids, monks, statistics, targets, restored };
+  return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
+    druids, monks, statistics, targets, restored, repairs, suspendedRepairs };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

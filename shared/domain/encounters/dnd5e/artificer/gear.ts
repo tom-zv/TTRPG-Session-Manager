@@ -1,6 +1,7 @@
 import type { ArtificerAction, ArtificerCopy, ArtificerState } from "shared/DTO/pcSheets/artificer.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { requireAction, type Workshop } from "./draft.js";
+import { afterFieldEnds } from "./benefits.js";
 import { allyStats } from "./companions.js";
 import { knownPlans, planFits, withinLimit } from "./plans.js";
 import { isArmor, TINKER_ITEMS, type Artificer } from "./rules.js";
@@ -153,7 +154,7 @@ export function gearAction(draft: Workshop, action: ItemAction) {
           state.armor = null;
           delete state.stature;
           delete state.flight;
-          if (state.field && draft.persistent && draft.play.tempHp <= state.field) draft.play.tempHp = 0;
+          draft.play.tempHp = afterFieldEnds(draft.play);
           delete state.field;
           delete state.fieldOnReset;
         }

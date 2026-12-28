@@ -8,14 +8,18 @@ import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncoun
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { restoreArtificerCharges } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
+import { inventoryViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
 import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
-import { druidStands, sheetPayments } from "./druidHistory.js";
-import { masteryPayments, monkBoardStands } from "./monkHistory.js";
+import { druidStands } from "./druidHistory.js";
+import { paymentOwners } from "./sheetPayments.js";
+import { monkBoardStands } from "./monkHistory.js";
+import { artificerFieldStands } from "./artificerFieldReplay.js";
 
 function participantsOf(actions: ActionRecord[]) {
   const participants = new Map<number, ActionParticipant>();
@@ -78,11 +82,7 @@ export async function prepareReversal(
   const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
   const selected = history.filter(action => requested.has(action.operationId));
   // A named reaction can hold a private casting decision or Monk change with no pool payment.
-  const read = selected.flatMap(action => [
-    ...sheetPayments(action).map(payment => payment.entityId),
-    ...masteryPayments(action).map(payment => payment.entityId),
-    ...action.sheetUse?.artificer || action.sheetUse?.monk ? [action.sheetUse.entityId] : [],
-  ]);
+  const read = selected.flatMap(paymentOwners);
   for (const entityId of read) {
     if (sheets.has(entityId)) continue;
     sheets.set(entityId, await readPoolStands(transaction as PoolConnection, entityId, { isGm, userId: user.id, campaignId }, true));
@@ -91,6 +91,8 @@ export async function prepareReversal(
     ...run, state, history, bindings, druids: await druidStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
     boardMonks: await monkBoardStands(transaction, selected, true),
+    artificerBoardFields: await artificerFieldStands(transaction, campaignId, selected, true),
+    artificerOf: entityId => sheets.get(entityId)?.artificer,
     monkOf: entityId => sheets.get(entityId)?.monk,
     poolOf: (entityId, poolId) => {
       const stands = sheets.get(entityId);
@@ -106,24 +108,26 @@ export async function prepareReversal(
 
   // Together with the marks, in this transaction. Nothing may be refused after this. Once per character: a second write
   // would start from the locked counts again and take back the first.
+  const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
-  // One field can be spent per binding. Its recipient need not be the attacker or pay a pool.
-  const fields = new Map(sequence.flatMap(action => action.artificerFields ?? [])
-    .filter(field => pcAuthority.isBound(field.entityId, field.instanceId)).map(field => [field.entityId, field]));
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...fields.keys(), ...plan.druids.keys(), ...plan.monks.keys()])) {
-    const kept = plan.preview.kept?.some(pool => pool.entityId === entityId);
-    const reactions = kept ? [] : sequence.flatMap(({ sheetUse }) =>
-      sheetUse?.entityId === entityId && sheetUse.artificer ? [sheetUse.artificer] : []);
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys()])) {
+    const reactions = sequence.flatMap(({ operationId, sheetUse }) =>
+      sheetUse?.entityId === entityId && sheetUse.artificer && !keptArtificer.has(operationId) ? [sheetUse.artificer] : []);
+    const charges = reactions.flatMap(use => use.owner?.charge ? [use.owner.charge] : []);
+    if (charges.length) {
+      const viewer = inventoryViewer({ isGm, userId: user.id, campaignId });
+      await restoreArtificerCharges(transaction as PoolConnection, entityId, viewer, charges, redo);
+    }
     const stands = plan.pools.get(entityId);
-    const field = fields.get(entityId);
+    const fields = plan.artificerFields.get(entityId) ?? [];
     const druid = plan.druids.get(entityId);
     // Null removes the Monk state, so only an absent entry means no change.
     const monk = plan.monks.get(entityId);
-    if (!stands && !reactions.length && !field && !druid && monk === undefined) continue;
-    await pcAuthority.restorePools(transaction, entityId, stands ?? new Map(), {
+    if (!stands && !reactions.length && !fields.length && !druid && monk === undefined) continue;
+    pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
-      ...((reactions.length || field) && { artificer: { ...(reactions.length && { reactions }), ...(field && { field }) } }),
+      ...((reactions.length || fields.length) && { artificer: { reactions, fields } }),
       ...(druid && { druid }),
       ...(monk !== undefined && { monk }),
     });
@@ -146,7 +150,12 @@ export async function prepareReversal(
     // Reversal links identify the original slices. Never derive another hit or heal.
     await actionModel.append({
       ...operation, runId, schemaVersion: 1, actorUserId: user.id, source: isGm ? "gm" : "player",
-      kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants, reversal: { kind, targets, ...(kept && { kept }) },
+      kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants,
+      reversal: { kind, targets, ...(kept && { kept }), ...(keptArtificer.size && { keptArtificer: [...keptArtificer] }),
+        ...(keptArtificerFields.length && { keptArtificerFields }),
+        ...(repairs.length && { repairs }),
+        ...(suspendedRepairs.length && { suspendedRepairs }),
+        ...(keptFields.length && { keptFields }) },
       pcAuthority: bindings.filter(binding => involved.has(binding.instanceId)),
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);

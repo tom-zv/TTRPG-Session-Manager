@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { ArtificerAction, ArtificerOptions, ArtificerState, TempHpChoice } from "shared/DTO/pcSheets/artificer.js";
 import type { PcFeature, PcInventoryRow, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { artificerReactionIssue } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { artificerPool, flashCommandIssue, type artificerCasting, type Artificer } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -128,9 +129,22 @@ export function FlashUse({ desk, action, children }: {
   );
 }
 
-export function Act({ desk, action, children, confirm, danger }: {
+interface ButtonProps {
   desk: Desk; action: ArtificerAction | undefined | false; children: string; confirm?: ReactNode; danger?: boolean;
-}) {
+}
+
+export function OwnerReaction(props: ButtonProps) {
+  const { artificerBoard } = usePcSheetAdapter();
+  const issue = artificerReactionIssue(props.desk.sheet, !!artificerBoard);
+  const { build, play, inventory } = props.desk.sheet.revisions;
+  // A stale confirmation must not kill a replacement companion, even at the same position in the list.
+  return <>
+    <Act key={issue ?? `${build}/${play}/${inventory}`} {...props} action={!issue && props.action} />
+    {issue && <span role="status" className={styles.hint}>{issue}</span>}
+  </>;
+}
+
+export function Act({ desk, action, children, confirm, danger }: ButtonProps) {
   const [asking, setAsking] = useState<ArtificerAction>();
   return (
     <>

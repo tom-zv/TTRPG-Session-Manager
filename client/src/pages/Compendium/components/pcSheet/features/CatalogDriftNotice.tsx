@@ -11,7 +11,8 @@ import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/o
 import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { isPcMissingLine, pcReviewLines, pcReviewOptionIds, pcUntickedLines } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { calculatePcSheet, pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -204,7 +205,7 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7; attacks per action;
   // bonuses to saves and skills).
   const effects = (build: PcBuild) => {
-    const calculated = calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
+    const calculated = calculatePcSheetPreview({ ...sheet, build });
     const jack = pcJackOfAllTrades(build);
     return {
       initiative: formatModifier(calculated.initiative.total),

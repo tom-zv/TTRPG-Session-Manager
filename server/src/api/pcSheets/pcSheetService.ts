@@ -1,5 +1,6 @@
 import { readDruidBeasts, readDruidCalls } from "./pcDruidModel.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
+import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolveStartingGear } from "./startingGearService.js";
@@ -19,7 +20,8 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, pcWithDerivedFirstArmor, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { catalogCastingTimes, namedReactions, untimedSpells } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { catalogCasting, namedReactions, untimedSpells, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { monkConcentration } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
 import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
@@ -93,23 +95,23 @@ export async function readScopedSheet(connection: PoolConnection, entityId: numb
   return project(connection, viewer, entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
 }
 
-/** Casting times from the spell index as this viewer reads it, for a sheet with `untimedSpells`. */
-export async function readCastingTimes(connection: PoolConnection, { isGm, campaignId }: PcSheetViewer) {
+/** Timing and concentration come from the index visible to this viewer in this campaign. */
+async function readCastingCatalog(connection: PoolConnection, { isGm, campaignId }: PcSheetViewer) {
   const scope = { isGm, campaignId };
-  return catalogCastingTimes((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
+  return catalogCasting((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
 }
 
 /** The named reactions of each character among `entityIds` whose sheet this viewer may read. The others are left out whole. */
 export async function readNamedReactions(
   connection: PoolConnection, entityIds: readonly number[], viewer: PcSheetViewer,
 ): Promise<EncounterReactions["characters"]> {
-  let castingTimes: ReturnType<typeof catalogCastingTimes> | undefined;
+  let catalog: PcCastingLookup | undefined;
   const characters: EncounterReactions["characters"] = [];
   for (const entityId of entityIds) {
     const sheet = await readScopedSheet(connection, entityId, viewer);
     if (!sheet) continue;
-    if (!castingTimes && untimedSpells(sheet).length) castingTimes = await readCastingTimes(connection, viewer);
-    characters.push({ entityId, reactions: namedReactions(sheet, castingTimes) });
+    if (!catalog && untimedSpells(sheet).length) catalog = await readCastingCatalog(connection, viewer);
+    characters.push({ entityId, reactions: namedReactions(sheet, spell => catalog?.(spell)?.castingTime) });
   }
   return characters;
 }
@@ -652,12 +654,15 @@ async function settleMaxHp(
  */
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
-  command: PcSheetCommand | ((sheet: PcSheet) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { druidLive: true },
+  command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
+  live?: { row: PcSheetRow; druidLive?: true; artificerLive?: true },
 ) {
   const editsBuild = typeof command !== "function" && command.kind === "artificer" && (command.action.type === "swapCantrip" || command.action.type === "prepare");
   // A change of land also writes the subclass grants and possibly a defense to the stat block.
   const locked = await lockSheet(connection, entityId, viewer, editsBuild || (typeof command !== "function" && !!landAtRest(command)));
+  // The encounter may have just recovered a binding and its clocks. Keep the usual lock
+  // and scope checks, but plan against that same row. Its owner persists Play once.
+  if (live) locked.row = live.row;
   const asOf = Date.now();
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
@@ -667,7 +672,9 @@ export async function commandOnLockedSheet(
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
     context: locked.context, asOf,
   });
-  const chosen = typeof command === "function" ? await command(input) : command;
+  // A named reaction can need the same lookup twice, to admit the reaction and to settle the spell.
+  let catalog = typeof command === "function" && untimedSpells(input).length ? await readCastingCatalog(connection, viewer) : undefined;
+  const chosen = typeof command === "function" ? await command(input, catalog) : command;
   let { entity, row, currentHp } = locked;
   let inventory: DnD5eIdentifiedInventory | undefined;
   if (!chosen) return { locked, input, entity, row, currentHp, inventory, changed: false };
@@ -684,11 +691,15 @@ export async function commandOnLockedSheet(
   const druidBeasts = chosen.kind === "druid" ? await readDruidBeasts(connection, viewer.campaignId, input.build, chosen.action,
     wornGuardian(input.inventory.items, input.play.druid)?.rules?.feralGuardian) : undefined;
   if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
-  const monkCasting = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle")
-    ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), castingTime: await readCastingTimes(connection, viewer) }
-    : undefined;
+  const style = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle");
+  if (style || (chosen.kind === "cast" && input.play.monk?.effects.some(monkConcentration)
+    && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details))) {
+    catalog ??= await readCastingCatalog(connection, viewer);
+  }
+  const monkCasting = style ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), catalog } : { catalog };
   const outcome = applyPcSheetCommand(input, chosen, {
-    ...live, druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
+    druidLive: live?.druidLive, artificerLive: live?.artificerLive,
+    druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting,
     ...(typeof command === "function" ? { reaction: true } : {}),
   });
@@ -737,7 +748,7 @@ export async function commandOnLockedSheet(
       if (kind === "shape" || kind === "endSpores") delete row.symbiosisOnReset;
       else if (kind === "spread" || kind === "stopSpread") row.symbiosisOnReset = row.play?.druid?.symbiosis;
     }
-    await storePcPlay(connection, entityId, change.play ?? null, {
+    if (!live) await storePcPlay(connection, entityId, change.play ?? null, {
       play: row.playRevision, carry: row.carryRevision, symbiosisOnReset: row.symbiosisOnReset ?? null,
     });
     if (change.currentHp !== undefined) {
@@ -747,15 +758,15 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, druidVitals: change.druidVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
   if (command.kind === "refreshOrigin") return refreshOrigin(user, campaignId, entityId, command);
   if (command.kind === "settleMaxHp") return settleMaxHp(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
-  const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
-    const { locked, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
+  const result = await withTransaction(dnd5ePool, async connection => {
+    const { locked, input, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
     const land = landAtRest(command);
     if (land && row.build) {
       const next = await acquireDruidLand(new BuildResolver(connection, viewer), row.build, acquireEntity(dnd5eEntityDbToDomain(entity)), land);
@@ -767,10 +778,14 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       }
     }
     const shown = inventory ?? await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-    return { sheet: await project(connection, viewer, entity, row, currentHp, shown, locked.context), changed };
+    const sheet = await project(connection, viewer, entity, row, currentHp, shown, locked.context);
+    const { authority } = sheet.context;
+    const armor = authority.kind === "live" && druidArmor(input) !== druidArmor(sheet)
+      ? { encounterId: authority.encounterId, instanceId: authority.instanceId } : undefined;
+    return { sheet, changed, armor };
   }, "READ COMMITTED");
-  if (changed) notifyPcSheetChanged(entityId);
-  return sheet;
+  if (result.changed) notifyPcSheetChanged(entityId, "armor" in result ? result.armor : undefined);
+  return result.sheet;
 }
 
 // ─── Party levels ─────────────────────────────────────────────────────────────

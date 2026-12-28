@@ -1,9 +1,10 @@
 import type { ArtificerState } from "shared/DTO/pcSheets/artificer.js";
 import { pcWithRestingPools } from "../pcAcquire/replacements.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import { afterFieldEnds } from "./benefits.js";
 import { ALLY_NAMES, companionMax } from "./companions.js";
 import { replicas } from "./gear.js";
-import { knownPlans, PLAN_LEVELS, planAnswer, withinLimit } from "./plans.js";
+import { knownPlans, PLAN_LEVELS, planAnswer, planFromChoices, withinLimit, type KnownPlan } from "./plans.js";
 import { artificerOf, modCount, type Artificer } from "./rules.js";
 import { trimGear } from "./resources.js";
 
@@ -129,18 +130,24 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
   // Preserve the implicit designation on older sheets. New Armorers designate a particular suit with Smith's Tools.
   const newArmor = owner?.has("Arcane Armor") && (!old || old.id !== owner.id || !old.has("Arcane Armor"))
     ? { classId: owner.id, armor: null } : undefined;
+  const build = old ? restorePlans(before, next, stored) : next;
+  const prior = old && before ? knownPlans(before) : [];
+  const after = knownPlans(build);
+  // Older saves can already contain two spellings of the same plan. Permit keeping or reducing that count.
+  const count = (plans: KnownPlan[], key: string) => plans.filter(row => row.key === key).length;
+  let issue = after.some(({ key }) => count(after, key) > Math.max(1, count(prior, key)))
+    ? "Each Artificer plan must be different, including your extra armor plan." : undefined;
   if (!old) {
     const play = newArmor ? { ...stored, artificer: newArmor } : stored;
-    return { build: next, play, lost: [], added: knownPlans(next) };
+    return { build, play, lost: [], added: after, issue };
   }
-  const build = restorePlans(before, next, stored);
   const lost = lostArtificerItems(before, build, items);
-  const clearedField = stored.artificer?.field && stored.tempHp <= stored.artificer.field ? 0 : stored.tempHp;
+  const clearedField = afterFieldEnds(stored);
   if (!owner || old.id !== owner.id) {
     const play = { ...stored, tempHp: clearedField };
     if (newArmor) play.artificer = newArmor;
     else delete play.artificer;
-    return { build, play, lost, added: knownPlans(build) };
+    return { build, play, lost, added: after, issue };
   }
   const state: ArtificerState = stored.artificer?.classId === owner.id ? { ...stored.artificer } : { classId: owner.id };
   if (newArmor) state.armor = null;
@@ -155,10 +162,6 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
     delete state.field;
     delete state.fieldOnReset;
   }
-  const after = knownPlans(build);
-  const prior = knownPlans(before!);
-  let issue: string | undefined;
-  if (new Set(after.map(entry => entry.key)).size < after.length) issue = "Each Artificer plan must be different, including your extra armor plan.";
   const added = after.filter(plan => !prior.some(row => row.key === plan.key && row.armorOnly === plan.armorOnly));
   if (owner.level >= old.level) {
     for (const held of prior) {
@@ -166,13 +169,20 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
         state.cleared = [...state.cleared ?? [], { slot: held.slot, before: held.choices }];
       }
     }
+    // Correcting the exchanged plan keeps the original answer for level Undo. Restoring it frees the exchange.
+    const exchanged = state.exchanged?.find(row => row.level === owner.level);
+    const original = exchanged && planFromChoices(exchanged.slot, exchanged.before);
+    if (original && after.some(row => row.slot === original.slot && row.key === original.key)) {
+      state.exchanged = state.exchanged?.filter(row => row !== exchanged);
+    }
     for (const plan of after) {
       const cleared = state.cleared?.find(entry => entry.slot === plan.slot);
-      const was = prior.find(row => row.slot === plan.slot) ?? (cleared && knownPlans(withChoices(build, plan.slot, cleared.before)).find(row => row.slot === plan.slot));
+      const was = prior.find(row => row.slot === plan.slot) ?? (cleared && planFromChoices(plan.slot, cleared.before));
       if (cleared) state.cleared = state.cleared?.filter(row => row !== cleared);
-      if (!was || was.key === plan.key || prior.some(row => row.key === plan.key)) continue;
+      if (!was || exchanged?.slot === plan.slot || prior.some(row => row.key === plan.key) || was.key === plan.key) continue;
       if (state.exchanged?.some(row => row.level === owner.level)) {
-        issue = "You can replace one known plan per Artificer level. Undo that change or gain another Artificer level first.";
+        issue ??= "You can replace one known plan per Artificer level. Restore the original plan or gain another Artificer level first.";
+        break;
       }
       state.exchanged = [...state.exchanged ?? [], { level: owner.level, slot: plan.slot, before: was.choices }];
     }
@@ -183,7 +193,7 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
   }
   if (lost.length) state.last = `Vanished from Gear · ${lost.map(row => row.name).join(", ")}. Leave any contents in place.`;
   const used = newArmor || stored.artificer || state.exchanged || state.cleared || state.last || state.modelChanged;
-  const play = used ? { ...stored, tempHp: state.field ? stored.tempHp : clearedField, artificer: state } : stored;
+  const play = used ? { ...stored, tempHp: state.field || state.fieldOnReset ? stored.tempHp : clearedField, artificer: state } : stored;
   return { build, play, lost, added: owner.level < old.level ? [] : added, issue };
 }
 
@@ -195,7 +205,7 @@ export function previewWorkshop(before: PcBuild, next: PcBuild, play: PcPlayStat
   if (old) {
     const state = settled.artificer?.classId === old.classId ? settled.artificer : undefined;
     if (old.armor && !state?.armor) losses.push("Arcane Armor designation");
-    if (old.field && !state?.field && play.tempHp > settled.tempHp) losses.push(`Defensive Field (${play.tempHp} temporary HP)`);
+    if (play.tempHp > settled.tempHp) losses.push(`Defensive Field (${play.tempHp} temporary HP)`);
     if (old.stature && !state?.stature) losses.push("Giant Stature");
     if (old.flight && !state?.flight) losses.push("Perfected Flight");
     if (old.struck && !state?.struck) losses.push(`Armor hit effects · ${old.struck.targets.join(", ")}`);

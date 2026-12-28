@@ -2,6 +2,7 @@ import type { ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { PcCommandOptions } from "../pcResources.js";
 import { ArtificerConflict, requireAction, Workshop, type ActionPlan } from "./draft.js";
+import { artificerReactionIssue, artificerReactionName } from "./board.js";
 import { useArmor } from "./armor.js";
 import { specialistAction } from "./specialists.js";
 import { applyRoll } from "./casting.js";
@@ -17,7 +18,12 @@ export function planArtificer(sheet: PcSheet, action: ArtificerAction, options: 
   try {
     const owner = artificerOf(sheet.build);
     requireAction(owner, "This action requires the Eberron Artificer.");
-    const draft = new Workshop(sheet, owner, options);
+    const reaction = !!artificerReactionName(action);
+    if (reaction) {
+      const issue = artificerReactionIssue(sheet, !!options.artificerLive);
+      if (issue) throw new ArtificerConflict(issue, sheet.context.authority.kind === "persistent" ? "eligibility" : "liveAuthority");
+    }
+    const draft = new Workshop(sheet, owner, options, reaction && !!options.artificerLive);
     switch (action.type) {
       case "sharpener": case "repel": case "dazzle": case "dazzlingLight": case "windingPath": {
         const error = itemPower(draft, action, spendCharge);

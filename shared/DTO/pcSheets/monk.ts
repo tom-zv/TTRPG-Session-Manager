@@ -31,7 +31,7 @@ export interface PcMonkCommand {
   incoming?: number;
 }
 
-export type PcMonkDuration = "turn" | "start" | "next" | "minute" | "tenMinutes" | "untilRest" | "untilLong" | "special";
+export type PcMonkDuration = "turn" | "start" | "next" | "targetStart" | "minute" | "tenMinutes" | "untilRest" | "untilLong" | "special";
 
 export interface PcMonkSource {
   grant: PcMonkGrant;
@@ -48,6 +48,10 @@ export interface PcMonkEffect extends PcMonkSource {
   countedRound?: number;
   /** The owner's former positions still count for duration, until ordinary turns resume. */
   buried?: BuriedTurn[];
+  /** The play revision that started this casting. A recast has its own clock and saves. */
+  castAt?: number;
+  /** Matching public application adopted during this casting, or 0 for the manual flag. */
+  boardLink?: number;
   /** One DC per unresolved hit, in order. A failed first attempt may be rerolled once. */
   concentrationSaves?: number[];
   failedSave?: number;

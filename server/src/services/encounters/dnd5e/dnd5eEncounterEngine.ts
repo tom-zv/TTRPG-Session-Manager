@@ -107,6 +107,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             const outgoing = starts && selected != null && selected !== previous.id
                 ? await store.currentRun(selected, transaction) : null;
             const participants = new Set(action.participants.map(entity => entity.instanceId));
+            for (const change of action.druid ?? []) participants.add(change.instanceId);
             if (authority?.monkChanges?.length) {
                 action.monk = authority.monkChanges;
                 for (const change of action.monk) participants.add(change.instanceId);

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { catalogSpellRef, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { usePrefetchSpell } from "../../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../../hooks/useSpellResolver.js";
 import { RichText } from "../../RichText/RichText.js";
@@ -10,7 +10,7 @@ import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 /** A catalog preview for a sheet spell, or undefined to use the sheet's own text. */
-type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; castingTime?: string } | undefined;
+type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; casting: ReturnType<PcCastingLookup> } | undefined;
 
 const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
 const SpellCatalogLoading = createContext(false);
@@ -26,7 +26,7 @@ export function CatalogSpellPreviews({ children }: { children: ReactNode }) {
   const lookup: PcSpellCatalogPreview = spell => {
     const summary = resolve(catalogSpellRef(spell));
     if (!summary) return undefined;
-    return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id), castingTime: summary.castingTime };
+    return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id), casting: summary };
   };
   return (
     <SpellCatalogLoading.Provider value={isLoading}>
@@ -35,10 +35,15 @@ export function CatalogSpellPreviews({ children }: { children: ReactNode }) {
   );
 }
 
+export function useCatalogCasting(): PcCastingLookup | undefined {
+  const lookup = useContext(SpellCatalogContext);
+  return lookup ? spell => lookup(spell)?.casting : undefined;
+}
+
 /** Casting time from the catalog, for a sheet spell that records none. */
 export function useCatalogCastingTime(): ((spell: PcSpellView) => string | undefined) | undefined {
-  const lookup = useContext(SpellCatalogContext);
-  return lookup ? spell => lookup(spell)?.castingTime : undefined;
+  const catalog = useCatalogCasting();
+  return catalog ? spell => catalog(spell)?.castingTime : undefined;
 }
 
 /** Whether the catalog may still name a casting time this sheet does not record. */

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { PcDruidAction } from 'shared/DTO/pcSheets/druid.js';
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
@@ -8,10 +9,13 @@ import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import encounterService from 'src/api/encounters/encounterService.js';
 import snapshots from 'src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js';
+import { notifyPcSheetChanged } from 'src/api/pcSheets/pcSheetChanges.js';
 import { addEntity, damage, encounterRequest } from '../../fixtures/encounters.js';
 import { asToken } from '../../support/http.js';
+import { startFormCombat } from '../../support/checkLiveForm.js';
+import { asOlderServer } from '../../support/olderWithdrawals.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
-import { emitWithAck, startSocketServer } from '../../support/socket.js';
+import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 async function importedDruid() {
@@ -54,6 +58,71 @@ async function importedDruid() {
 }
 
 describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class file', () => {
+  test.each(['hidden', 'reserve'])('only the GM receives an armor change for a bound %s copy', async placement => {
+    const app = await importedDruid();
+    await app.level(2);
+    const { board, owner, encounterId } = await startFormCombat(app);
+    await board.send(addEntity(app.id));
+    if (placement === 'hidden') await board.send({ type: 'setHidden', values: { targetId: 0, hidden: true } });
+    else await asOlderServer(() => board.send({ type: 'roster', values: { expectedVersion: board.state.version,
+      command: { type: 'park', memberIds: [0] } } }));
+    await owner.waitForVersion(board.state.version);
+    const signals: unknown[][] = [];
+    owner.socket.on('encounter:armorChanged', (...args: unknown[]) => signals.push(args));
+    const gm = waitForEvent(board.socket, 'encounter:armorChanged');
+    notifyPcSheetChanged(app.id, { encounterId, instanceId: 0 });
+    expect(await gm).toEqual([]);
+    // The visible second copy's next operation is an ordering barrier on the player's own socket.
+    await board.send(damage(1, 1));
+    await owner.waitForVersion(board.state.version);
+    expect(signals).toEqual([]);
+  });
+
+  test('only the bound copy has Moon armor on the roster through expiry, Undo and a sheet-only reversion', async () => {
+    const app = await importedDruid();
+    const file = JSON.parse(readFileSync(join(pinnedData, 'bestiary', 'bestiary-xmm.json'), 'utf8')) as { monster: { name: string }[] };
+    const { results } = await import5eToolsEntities(file.monster.filter(row => row.name === 'Brown Bear'), {});
+    const leveled = await app.level(3);
+    const build = { ...leveled.build, armor: { ...leveled.build.armor, manual: 17 },
+      classes: [{ ...leveled.build.classes[0], subclass: pcBuildOrigin(app.moon) }] };
+    const saved = await app.saved([app.asks({ ...leveled, build }, app.moon)], { build,
+      entity: { ac: 17, abilityScores: { ...leveled.entity.abilityScores, wis: 20 } } });
+    await app.use(saved, { kind: 'learn', beastId: results[0].entityId! });
+    const { board, owner, encounterId, correct, version } = await startFormCombat(app);
+    await board.send(addEntity(app.id));
+    const url = `/api/dnd5e/encounters/${encounterId}/roster-armor`;
+    const read = async (token = app.owner.token) => (await asToken(app.http.get(url), token).query({ campaignId: app.campaign.id }).expect(200)).body;
+    const shape = async () => board.send({ type: 'useDruid', values: { targetId: 0, command: {
+      kind: 'druid', action: { kind: 'shape', form: 0 }, expected: (await app.read()).revisions,
+    } } });
+    const signals: unknown[][] = [];
+    owner.socket.on('encounter:armorChanged', (...args: unknown[]) => signals.push(args));
+    await shape();
+    const bear = await app.read();
+    expect(bear.calculated.druidForm?.name).toBe('Brown Bear');
+    expect(bear.calculated.ac.total).toBe(18);
+    expect(bear.entity.ac).toBe(17);
+    const armor = [{ instanceId: 0, ac: 18 }];
+    expect(await read()).toEqual({ version: await version(), armor });
+    await expect.poll(() => signals).toEqual([[]]);
+    await asToken(app.http.get(url), app.owner.token).query({ campaignId: app.elsewhere.id }).expect(404);
+    await board.send({ type: 'setHidden', values: { targetId: 0, hidden: true } });
+    expect(await read()).toEqual({ version: await version(), armor: [] });
+    expect(await read(app.gm.token)).toEqual({ version: await version(), armor });
+    await board.send({ type: 'setHidden', values: { targetId: 0, hidden: false } });
+    await board.send({ type: 'setConditions', values: { targetId: 0, exhaustion: 0,
+      conditions: [{ name: 'Stunned', duration: 1, startedOnRound: null }] } });
+    expect(await read()).toEqual({ version: await version(), armor: [] });
+    await correct(true);
+    expect(await read()).toEqual({ version: await version(), armor });
+    const prior = await version();
+    await expect.poll(() => signals.length).toBeGreaterThanOrEqual(3);
+    const count = signals.length;
+    await app.use(await app.read(), { kind: 'leave' });
+    await expect.poll(() => signals.length).toBe(count + 1);
+    expect(await read()).toEqual({ version: prior, armor: [] });
+  });
+
   test('a stowed Star Map suppresses just its spell copies and preserves the expended free cast until rest', async () => {
     const app = await pinnedWorld({ classFile: pinnedClasses(['druid', 'XPHB', 'Stars|XPHB']) });
     const druid = await app.option('class', 'Druid');
@@ -93,7 +162,8 @@ describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class f
 
   test('a live shape charges once on the bound copy, reverses with HP, and ends when incapacitated', async () => {
     const app = await importedDruid();
-    await app.use(await app.level(2), { kind: 'learn', beastId: app.wolf });
+    const wolf = await app.use(await app.level(2), { kind: 'learn', beastId: app.wolf });
+    await app.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: wolf.revisions }).expect(200);
     const server = await startSocketServer();
     const encounterId = await encounterService.insertEncounter('dnd5e', {
       system_id: await encounterService.getSystemId('dnd5e'), campaign_id: app.campaign.id, name: 'Moonrise', gm_notes: [],
@@ -135,7 +205,11 @@ describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class f
     };
     await correct();
     expect(await status()).toEqual([null, 20, 0, []]);
+    const reverted = await app.read();
+    expect(reverted.play.druid?.replace).toBe(true);
+    await app.sendAction(reverted, { kind: 'learn', replace: 0, beastId: app.rat }).expect(409);
     await correct();
+    expect((await app.read()).calculated.druidForm?.name).toBe('Wolf');
     expect(await status()).toEqual([0, 20, 2, [1]]);
     await board.waitForVersion(await version());
     await board.send(damage(0, 22));

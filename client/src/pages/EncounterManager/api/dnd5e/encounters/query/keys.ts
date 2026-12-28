@@ -36,6 +36,9 @@ export const ENCOUNTER_KEYS = {
     [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), "action", operationId] as const,
   /** Prefix of every read of named reactions, whoever read them. */
   reactions: () => [...ENCOUNTER_KEYS.all, 'reactions'] as const,
+  rosterArmor: () => [...ENCOUNTER_KEYS.all, 'rosterArmor'] as const,
+  armorForSession: (session: number, campaignId: number, encounterId: number, copies: string) =>
+    [...ENCOUNTER_KEYS.rosterArmor(), session, campaignId, encounterId, copies] as const,
   /** The named reactions of one fight as one sign-in may read them. */
   reactionsForSession: (session: number, userId: number, campaignId: number, encounterId: number) =>
     [...ENCOUNTER_KEYS.reactions(), session, userId, campaignId, encounterId] as const,

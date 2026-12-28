@@ -2,14 +2,14 @@ import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { pcConstitutionGain, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
 import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcCoveredLevels, pcOwesRoll, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
-import { holdsMonk, monkPrinting } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
+import { classPrintings } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -464,8 +464,10 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   };
   const subclassShort = speciesShort(judged.get(state.subclass?.catalogId ?? -1));
   const heldShort = unmetMulticlassRequirements(finalScores, heldClasses);
+  const heldPrintings = classPrintings.filter(({ holds }) =>
+    previous.classes.some(entry => holds(entry, judged.get(entry.origin.catalogId ?? -1))));
   const classPrerequisites = {
-    exclude: previous.classes.some(entry => holdsMonk(entry, judged.get(entry.origin.catalogId ?? -1))) ? monkPrinting : undefined,
+    exclude: (row: PcCatalogOptionIdentity) => heldPrintings.some(rule => rule.printing(row)),
     notice: heldShort.length > 0 ? `Prerequisite not met for another class: ${classesShort(heldShort)}` : undefined,
     unmet: (option: PcCatalogOptionDetail) => {
       const own = unmetMulticlassRequirements(finalScores, heldClasses, multiclassClass(option)).find(entry => entry.catalogId === option.id);

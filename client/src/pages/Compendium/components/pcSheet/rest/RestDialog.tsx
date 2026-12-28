@@ -1,7 +1,7 @@
 import { useId, useState, type RefObject } from "react";
 import { FiX } from "react-icons/fi";
 import type { PcMonkRest, PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -78,10 +78,12 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   }
   const { change } = result;
   const play = change.play ?? sheet.play;
-  const after = calculatePcSheet(sheet.entity, sheet.build, play, change.items ?? sheet.inventory.items);
+  const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
+  const { calculated: after } = projectPcSheet({
+    ...sheet, play, build: change.build ?? sheet.build, currentHp: hpAfter, inventory: change.items ?? sheet.inventory.items,
+  });
   const changes: Change[] = [];
   changes.push(...druidRestChanges(sheet, play, rest));
-  const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: sheet.vitals.maxHp });
   if (play.tempHp !== sheet.play.tempHp) changes.push({ label: "Temporary HP", before: sheet.play.tempHp, after: play.tempHp });
   if (play.exhaustion !== sheet.play.exhaustion) changes.push({ label: "Exhaustion", before: sheet.play.exhaustion, after: play.exhaustion });

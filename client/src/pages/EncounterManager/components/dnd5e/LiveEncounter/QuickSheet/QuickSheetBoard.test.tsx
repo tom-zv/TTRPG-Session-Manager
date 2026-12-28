@@ -4,12 +4,12 @@ import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import type { PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
+import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
@@ -24,7 +24,7 @@ import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
-import { ALL_PC_COMMANDS, GEAR_IDS, NERIS_IDS, gearHeavyNeris, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { ALL_PC_COMMANDS, GEAR_IDS, NERIS_IDS, gearHeavyNeris, nerisVoss, newPc, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 vi.mock("src/pages/SoundManager/components/SoundManager.js", () => ({ default: () => null }));
@@ -98,6 +98,7 @@ let joinState: DnD5eEncounterState;
 
 beforeEach(() => {
   installLayoutApis();
+  installMatchMedia();
   localStorage.setItem(`ttrpg.lastCampaign.${player.id}`, String(ashes.id));
   localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
   sheetReads = [];
@@ -164,7 +165,122 @@ async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?
 /** The panel's Limited uses section (Actions repeats a pinned counter). */
 const limitedUses = () => within(within(panel()).getByRole("region", { name: "Limited uses" }));
 
+function liveGuardian() {
+  const classId = "inventor" as PcClassId;
+  const poolId = "pull" as PcManualPoolId;
+  const context = liveContext();
+  context.capabilities.commands = [...COMMANDS, "artificer"];
+  const origin = (name: string, catalogId: number) => ({ name, catalogId, book: "EFA", choices: [] });
+  return reprojectSheet(newPc, {
+    entity: neris, context, inventory: [{ rowId: "suit", name: "Plate", equipped: true, category: "heavy armor", quantity: 1 }],
+    play: { ...newPc.play, artificer: { classId, armor: "suit" } },
+    build: {
+      ...newPc.build, classes: [{ id: classId, origin: origin("Artificer", 1), level: 15, hitDie: 8, subclass: origin("Armorer", 2) }],
+      features: ["Arcane Armor", "Guardian", "Perfected Armor"].map((name, i) => ({
+        name, classId, id: ("art-" + i) as PcFeatureId, choices: [], source: origin(name, 3 + i),
+        category: "subclass", paragraphs: [], ...(name === "Guardian" && { poolIds: [poolId] }),
+      })),
+      pools: [{ id: poolId, label: "Guardian", source: origin("Guardian", 4), resourceKey: "guardian", capacity: 4,
+        scaling: { kind: "fixed", amount: 4, classId }, recovery: [{ on: "long", kind: "all" }] }],
+    },
+  });
+}
+
 describe("encounter quick sheet", () => {
+  test("the closed sheet's roster AC follows a sheet-only change, expiry and a reconnect", async () => {
+    const character = { ...neris, ac: 17 };
+    let ac: number | undefined;
+    server.use(
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })),
+      http.get("/api/dnd5e/encounters/:id/roster-armor", () => json({ version: 4, armor: ac ? [{ instanceId: 0, ac }] : [] })),
+    );
+    await openPlayerBoard();
+    const shown = (value: number) => waitFor(() => expect(within(row("Neris Voss")).getByText(String(value))).toBeInTheDocument());
+    await shown(17);
+    ac = 18;
+    act(() => socket().serverEmit("encounter:armorChanged"));
+    await shown(18);
+    ac = undefined;
+    act(() => socket().serverEmit("encounter:armorChanged"));
+    await shown(17);
+    act(() => socket().serverDisconnect());
+    ac = 18;
+    act(() => socket().serverConnect());
+    await shown(18);
+    expect(sheetReads).toHaveLength(0);
+  });
+
+  test.each([390, 1440])("Moon's active form supplies AC while the board supplies HP at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    const user = userEvent.setup();
+    const base = druidFixture(3, "moon", { known: [{ ...beast, name: "Brown Bear", cr: 1 }] });
+    const character = { ...neris, ac: 17, abilityScores: { ...neris.abilityScores, wis: 20 } };
+    const play = { ...base.play, druid: { ...base.play.druid!, shape: { form: 0, hours: 1, worn: [] } } };
+    served = reprojectSheet(base, { entity: character, play, context: liveContext() });
+    expect(served.calculated.ac.total).toBe(18);
+    server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const hp = await screen.findByText("33 / 40", { selector: "header strong" });
+    expect(hp.parentElement).toHaveTextContent("AC 18");
+  });
+
+  test("a Guardian reacts only after the live turn and conditions allow a pull", async () => {
+    const user = userEvent.setup();
+    served = liveGuardian();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("button", { name: "Artificer workshop" }));
+    await user.click(screen.getByRole("button", { name: "Armorer" }));
+    await user.type(screen.getByRole("textbox", { name: "Creature in range" }), "Ogre");
+    const pull = () => screen.getByRole("button", { name: "Use pull reaction" });
+    expect(pull()).toBeDisabled();
+    expect(screen.getByText("Your reaction is already spent.")).toBeVisible();
+    deliver(operation(5, [
+      { type: "setReactionUsed", values: { targetId: 0, used: false } },
+      { type: "setConditions", values: { targetId: 0, conditions: [{ name: "Stunned", duration: null, startedOnRound: null }] } },
+    ]));
+    expect(await screen.findByText("Stunned prevents reactions.")).toBeVisible();
+    expect(pull()).toBeDisabled();
+    deliver(operation(6, [{ type: "setConditions", values: { targetId: 0, conditions: [] } }]));
+    await waitFor(() => expect(pull()).toBeEnabled());
+    await user.click(pull());
+    await waitFor(() => expect(socket().emitsOf("encounter:request").map(args => args[0])).toMatchObject([
+      { baseVersion: 6, requestedEvents: [{ type: "useArtificer", values: { targetId: 0, command: {
+        kind: "artificer", expected: served.revisions, action: { type: "guardianPull", target: "Ogre", inRange: true },
+      } } }] },
+    ]));
+    expect(commands).toHaveLength(0);
+  });
+
+  test.each([1440, 390])("a Guardian sees the live Bloodied threshold and confirms a Field replacement on a %i px board", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    const user = userEvent.setup();
+    served = liveGuardian();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("button", { name: "Artificer workshop" }));
+    await user.click(screen.getByRole("button", { name: "Armorer" }));
+    const raise = () => screen.getByRole("button", { name: "Raise field" });
+    // The sheet was Bloodied at its last read, but the board has 33 out of 40 HP.
+    expect(raise()).toBeDisabled();
+    deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 13 } }]));
+    await waitFor(() => expect(raise()).toBeEnabled());
+    deliver(operation(6, [{ type: "setTempHp", values: { targetId: 0, tempHp: 15 } }]));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Temporary HP · You" }), "keep");
+    expect(raise()).toBeDisabled();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Temporary HP · You" }), "replace");
+    await user.click(raise());
+    await waitFor(() => expect(socket().emitsOf("encounter:request").map(args => args[0])).toMatchObject([
+      { baseVersion: 6, requestedEvents: [{ type: "useArtificer", values: { targetId: 0,
+        command: { kind: "artificer", expected: served.revisions, action: { type: "defensiveField", tempHp: "replace" } },
+      } }] },
+    ]));
+    expect(commands).toHaveLength(0);
+  });
+
   test.each([true, false])("a Druid accepts an equal live grant on the board and keeps the old one on the sheet (replace %s)", async replace => {
     const user = userEvent.setup();
     const context = liveContext();

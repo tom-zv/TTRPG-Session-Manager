@@ -1,3 +1,4 @@
+import { activeGear } from "../pcDruid/projection.js";
 import type { ArtificerAction, ArtificerBenefit, ArtificerCast, RollEffect } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { spellRolls } from "./spellRolls.js";
@@ -27,7 +28,7 @@ export function castingTools(sheet: PcSheet, spell: PcSpellView) {
   const noMaterial = atlas || revival || (alchemy && name === "tasha's bubbling cauldron");
   const trained = ARTISAN_TOOLS.filter(tool => sheet.build.training.tools.some(entry => planName(entry) === planName(tool)));
   const tools = alchemy ? [ALCHEMIST] : [...new Set([TINKER, ...revival ? [] : ["Thieves' Tools"], ...trained])];
-  const objects = sheet.inventory.items.filter(row => focusEligible(row, sheet.build, owner, state)
+  const objects = activeGear(sheet).filter(row => focusEligible(row, sheet.build, owner, state)
     && (!(alchemy || revival) || tools.some(name => planName(name) === planName(transformedTool(row, state) ?? row.rules?.name ?? row.name))));
   const focuses = !artificer ? [
     { key: "other", label: "Usual spell components" },
@@ -112,7 +113,7 @@ export function rollBenefits(sheet: PcSheet, owner: Artificer) {
       effects: listed ? ["Spell damage", "Faerie Fire hit"] : ["Faerie Fire hit"], conditional: true, trigger:
       `${listed ? spell.name + " damage, or " : ""}a hit against a target of your Faerie Fire` });
   }
-  if (owner.model === "Infiltrator" && wornArcaneArmor(owner, state, sheet.inventory.items)) {
+  if (owner.model === "Infiltrator" && wornArcaneArmor(owner, state, activeGear(sheet))) {
     list.push({ key: "Lightning Launcher", once: "turn", ownTurn: true, dice: { count: 1, sides: 6 }, trigger: "Extra Lightning on one launcher hit on your turn" });
   }
   if (state.effects?.includes("Boldness")) list.push({ key: "Boldness", dice: { count: 1, sides: 4 }, trigger: "An attack roll or saving throw" });

@@ -13,6 +13,7 @@ import styles from "../artificer/Workshop.module.css";
 
 export function useCauldronCast(sheet: PcSheet, spell?: PcSpellView) {
   const [id, select] = useState<number>();
+  const { context } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const match = isBubblingCauldron(spell);
   const detail = catalog?.useSpellDetail(match && spell?.spellId ? spell.spellId : null);
@@ -37,7 +38,8 @@ export function useCauldronCast(sheet: PcSheet, spell?: PcSpellView) {
               {options.map(row => <option key={row.id} value={row.id}>{row.name} · {row.rarity} · {row.source}</option>)}
             </select>
           </label>}
-        <p>Unoccupied ground within 5 ft. · 10 minutes · {count} {count === 1 ? "vial" : "vials"}. Open Bubbling Cauldron after casting.</p>
+        <p>Unoccupied ground within 5 ft. · 10 minutes · {count} {count === 1 ? "vial" : "vials"}.
+          {" "}After casting, open Bubbling Cauldron{!canRun(context, "cauldron") && " on your full sheet"}.</p>
         {old > 0 && <p role="status">Casting again removes {old === 1 ? "the last vial" : `all ${old} vials`} from your previous cast, including any with allies.</p>}
       </div>
     ),

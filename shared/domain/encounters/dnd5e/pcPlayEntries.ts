@@ -36,17 +36,25 @@ export function acquiredFeatures(features: PcFeature[], legacy: PcFeature[]): Pc
   return [...features, ...legacy];
 }
 
-/** The catalog spell whose casting time stands in for a sheet spell that records none. */
-export const catalogSpellRef = (spell: Pick<PcSpellView, "name" | "source">): SpellRef => ({ name: spell.name, source: spell.source });
+/** A link only resolves to that visible spell. Older sheets identify the spell by name and book. */
+export const catalogSpellRef = ({ name, source, spellId }: Pick<PcSpellView, "name" | "source" | "spellId">): SpellRef =>
+  ({ name, source, spellId });
 
 /** The spells that need `catalogSpellRef`, among those the character can cast now. */
 export const untimedSpells = (sheet: PcSheet): PcSpellView[] =>
   sheet.calculated.spells.filter(spell => castable(spell) && !spell.details?.castingTime);
 
-/** Casting times from the spell index the viewer can read, as Play looks them up. */
-export function catalogCastingTimes(spells: readonly SpellSummary[]): (spell: PcSpellView) => string | undefined {
+export type PcCastingLookup = (spell: PcSpellView) => Pick<SpellSummary, "castingTime" | "concentration"> | undefined;
+
+/** Use the same visible index for action timing and for concentration when casting. */
+export function catalogCasting(spells: readonly SpellSummary[]): PcCastingLookup {
   const lookup = buildSpellLookup(spells);
-  return spell => resolveSpell(lookup, catalogSpellRef(spell))?.castingTime;
+  return spell => resolveSpell(lookup, catalogSpellRef(spell));
+}
+
+export function catalogCastingTimes(spells: readonly SpellSummary[]): (spell: PcSpellView) => string | undefined {
+  const catalog = catalogCasting(spells);
+  return spell => catalog(spell)?.castingTime;
 }
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */

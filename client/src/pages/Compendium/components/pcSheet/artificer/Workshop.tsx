@@ -51,8 +51,8 @@ export function ArtificerButton({ start = "actions", onTabChange, quick = false,
 export function LiveFieldCue() {
   const { sheet, context } = usePcSheetAdapter();
   const owner = artificerOf(sheet.build);
-  if (context.authority.kind !== "live" || !sheet.vitals.tempHp || owner?.model !== "Guardian") return null;
-  return <p className={styles.hint}>Doffing Arcane Armor? On the board, remove only temporary HP left from Defensive Field.</p>;
+  if (context.authority.kind !== "live" || !sheet.vitals.tempHp || !sheet.play.artificer?.field || owner?.model !== "Guardian") return null;
+  return <p className={styles.hint}>Doffing Arcane Armor ends your {sheet.vitals.tempHp} remaining Defensive Field points. Remove them on the board.</p>;
 }
 
 function Workshop({ owner, quick, start, onTabChange, close }: {
@@ -85,7 +85,7 @@ function Workshop({ owner, quick, start, onTabChange, close }: {
             onClick={() => setPage(key)}>{label}</Button>
         ))}
       </div>
-      {context.authority.kind === "live" && <p className={styles.hint}>Apply HP, conditions and movement on the live board.</p>}
+      {context.authority.kind === "live" && <p className={styles.hint}>Handle movement, conditions and any manual HP adjustments on the live board.</p>}
       {state.last && <p className={styles.result} role="status">{state.last}</p>}
       <CommandNote command={command} />
       {active === "actions" && <><ArtificerActions desk={desk} /><Bonuses desk={desk} /><Allies desk={desk} servant /></>}

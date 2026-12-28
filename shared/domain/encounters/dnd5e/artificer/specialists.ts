@@ -1,3 +1,4 @@
+import { activeGear } from "../pcDruid/projection.js";
 import { ELIXIRS, type ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import { requireAction, type Workshop } from "./draft.js";
 import { category, elixirDice, elixirEffect, firearmEligible, planName, wornArcaneArmor } from "./rules.js";
@@ -40,7 +41,7 @@ export function specialistAction(draft: Workshop, action: Specialty) {
     }
     case "armor": {
       const armor = draft.row(action.rowId);
-      requireAction(owner.has("Arcane Armor") && armor.equipped && category(armor)?.endsWith(" armor"), "Wear a suit of armor and hold Smith’s Tools.");
+      requireAction(owner.has("Arcane Armor") && activeGear(sheet).includes(armor) && armor.equipped && category(armor)?.endsWith(" armor"), "Wear a suit of armor and hold Smith’s Tools.");
       state.armor = action.rowId;
       state.last = `${armor.name} is now your Arcane Armor.`;
       break;
@@ -55,10 +56,10 @@ export function specialistAction(draft: Workshop, action: Specialty) {
       break;
     }
     case "defensiveField": {
-      requireAction(owner.model === "Guardian" && wornArcaneArmor(owner, state, draft.items), "Wear your Guardian armor.");
+      requireAction(owner.model === "Guardian" && wornArcaneArmor(owner, state, activeGear(sheet)), "Wear your Guardian armor.");
       requireAction(sheet.vitals.currentHp * 2 <= sheet.vitals.maxHp && sheet.vitals.currentHp > 0, "Defensive Field needs you to be Bloodied and able to act.");
       state.last = `Defensive Field · ${owner.level} temporary HP until you doff your armor.`;
-      if (draft.tempHp(owner.level, action.tempHp)) state.field = owner.level;
+      if (draft.raiseField(owner.level, action.tempHp)) state.field = owner.level;
       else if (action.tempHp === "keep") state.last = `Kept your ${sheet.vitals.tempHp} temporary HP.`;
       break;
     }

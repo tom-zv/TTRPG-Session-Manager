@@ -7,6 +7,7 @@ import type { KeptPool } from "shared/DTO/encounterHistory.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PreparedDamage } from "../damageRequest.js";
+import type { KeptField } from "./fieldReplay.js";
 
 export interface ActionRun {
   encounterId: number;
@@ -57,6 +58,17 @@ export interface ActionReversal {
   /** The pools it left alone. A Redo of a rewind reads them here: a count can stand where the use found it without having
    * been given back. Private, and absent when there are none, as on older records. */
   kept?: KeptPool[];
+  /** Private reaction operations preserved by this Rewind, including ones without a pool. */
+  keptArtificer?: string[];
+  /** One Defensive Field per bound character. Redo preserves the same private ownership decisions. */
+  keptArtificerFields?: number[];
+  /** Server-only class fields preserved across the whole range. */
+  keptFields?: KeptField[];
+  /** Public board corrections made after applying the originals. */
+  repairs?: { operationId: string; step: number }[];
+  /** An earlier Undo can cross a later, still-undone writer's correction. Remember
+   * which changes it inverted, until Redo puts them back in version order. */
+  suspendedRepairs?: { reversalId: string; step: number; change: number }[];
 }
 
 /** One reviewed hit as entered and decided. The outcomes keep prevented recipients, which have no HP event.
@@ -96,7 +108,7 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reviewedDamage?: ReviewedDamage;
   /** Only on a named reaction. */
   sheetUse?: SheetUse;
-  /** Bound Defensive Fields spent by this action. Private journal data only. */
+  /** Bound Defensive Fields raised, refreshed or spent by this action. Private journal data only. */
   artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
   /** Private sheet costs and status changes. Never replayed to clients. */
   druid?: import("./druidHistory.js").DruidChange[];

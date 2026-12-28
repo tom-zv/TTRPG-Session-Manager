@@ -234,21 +234,44 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
   });
 
-  test("a Monk continues the same class across printings, without hiding an unrelated custom class", async () => {
+  test.each([
+    ["Monk", "XPHB", "WoW", "effect.monk=monk"],
+    ["Druid", "XPHB", "WoW", "effect.druid=XPHB"],
+    ["Druid", "WoW", "XPHB", "effect.druid=WoW"],
+  ])("a %s from %s continues the same class without hiding an unrelated custom class", async (name, held, other, mark) => {
     const base = ready();
     const classes = base.build.classes.map(row => ({
-      ...row, origin: { ...row.origin, name: "Monk", book: "XPHB", applied: ["effect.monk=monk"] },
+      ...row, origin: { ...row.origin, name, book: held, applied: [mark] },
     }));
     const version = (id: number, source: string, origin: "imported" | "homebrew" = "imported"): PcCatalogOptionDetail =>
-      ({ ...runeguard, id, source, origin, name: "Monk", edition: "2024" });
+      ({ ...runeguard, id, source, origin, name, edition: "2024" });
     const user = userEvent.setup();
     renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, classes } }) }, [
-      ...runeguardCatalog(), version(801, "WoW"), version(802, "Optional", "homebrew"),
+      ...runeguardCatalog(), version(801, other), version(802, "Optional", "homebrew"),
     ]);
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Change class…" }));
     const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
-    const options = await picker.findAllByRole("option", { name: /^Monk\b/ });
+    const options = await picker.findAllByRole("option", { name: new RegExp(`^${name}\\b`) });
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("Optional");
+  });
+
+  test.each([["TCE", "EFA"], ["EFA", "TCE"]])("a %s Artificer cannot take %s as a second class", async (held, other) => {
+    const base = ready();
+    const classes = base.build.classes.map(row => ({
+      ...row, origin: { ...row.origin, name: "Artificer", book: held, applied: ["effect.artificer=printed"] },
+    }));
+    const option = (id: number, source: string, origin: "imported" | "homebrew"): PcCatalogOptionDetail =>
+      ({ ...runeguard, id, source, origin, name: "Artificer", edition: source === "TCE" ? "2014" : "2024" });
+    const user = userEvent.setup();
+    renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, classes } }) }, [
+      ...runeguardCatalog(), option(801, other, "imported"), option(802, "Optional", "homebrew"),
+    ]);
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    const options = await picker.findAllByRole("option", { name: /^Artificer\b/ });
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("Optional");
   });

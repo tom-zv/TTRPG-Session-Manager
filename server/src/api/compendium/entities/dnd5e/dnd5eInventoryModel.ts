@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
+import { type ArtificerCharge, reverseArtificerCharges } from "src/api/pcSheets/artificerCharges.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import { monkGear } from "shared/domain/encounters/dnd5e/pcMonk/gear.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
@@ -90,12 +91,14 @@ type StoredRules = {
 
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const gear = row.import_key && !row.locally_edited ? monkGear(row.name, row.source) : undefined;
+  const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
+  const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
   const { effects, strength, damage, weaponCategory, range, properties, mastery } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
   // What a plain item is says whether an infusion can go on it.
-  if (!effects?.length && !damage && !gear) return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
-  const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
-  const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
+  if (!effects?.length && !damage && !gear && !castingItem && !feralGuardian) {
+    return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
+  }
   return {
     ...(castingItem && { castingItem }),
     ...(feralGuardian && { feralGuardian }),
@@ -683,4 +686,14 @@ export async function pruneArtificerItems(connection: PoolConnection, locked: Lo
   if (items.length === locked.items.length) return locked;
   const revision = await writeInventory(connection, locked.entityId, items);
   return { ...locked, items, revision };
+}
+
+/** An encounter correction already owns this character's locks. Restore charges only, preserving every other row. */
+export async function restoreArtificerCharges(
+  connection: PoolConnection, entityId: number, viewer: InventoryViewer, charges: readonly ArtificerCharge[], redo: boolean,
+) {
+  const locked = await lockInventoryForWrite(connection, entityId, viewer);
+  const items = locked && reverseArtificerCharges(locked.items, charges, redo);
+  if (!items) throw new Error("The charged copy changed during correction.");
+  await writeInventory(connection, entityId, items);
 }

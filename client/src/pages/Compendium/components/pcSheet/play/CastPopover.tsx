@@ -6,7 +6,7 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { DruidCallChoice } from "../druid/DruidCallChoice.js";
-import { monkCastWarning, monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
+import { monkCastWarning, monkConcentrationWarning, monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -19,7 +19,7 @@ import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
 import { ignoreHeldEnter, ReactionException, ReviewAgain, useNamedReaction, useReactionBlock, useReactionMoved, useSendReaction } from "./ReactionUse.js";
-import { SpellActionName, useCastingTimePending } from "./SpellActionPreview.js";
+import { SpellActionName, useCastingTimePending, useCatalogCasting } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
 
 export type PcCastChoice = {
@@ -172,7 +172,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   const artificer = useArtificerCast(sheet, spell);
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
-  const timing = useCastingTimePending(spell) && !!reactions?.use;
+  const catalog = useCatalogCasting();
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet));
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const options = pcCastChoices(sheet, sourceId, spellId);
@@ -272,7 +273,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option)].filter(Boolean).join(" · ")}</span>{" "}
+                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, { catalog })].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}

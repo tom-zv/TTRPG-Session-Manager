@@ -389,9 +389,12 @@ export async function project(
   } else if (cauldron?.potionId && !await visibleCauldronPotion(connection, context.campaignId, cauldron.potionId)) {
     sheet.play = { ...sheet.play, cauldron: { ...cauldron, potionId: undefined } };
   }
-  if (sheet.play.artificer?.fieldOnReset) {
+  if (sheet.play.artificer?.fieldOnReset !== undefined) {
     const artificer = { ...sheet.play.artificer };
-    if (context.authority.kind === "other-scope") artificer.field = artificer.fieldOnReset;
+    if (context.authority.kind === "other-scope") {
+      if (artificer.fieldOnReset) artificer.field = artificer.fieldOnReset;
+      else delete artificer.field;
+    }
     delete artificer.fieldOnReset;
     sheet.play = { ...sheet.play, artificer };
   }

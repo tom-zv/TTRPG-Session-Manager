@@ -11,6 +11,7 @@ function strikes(kit: MonkKit) {
   const unarmed = sheet.calculated.attacks.filter(row => isPcUnarmedStrike(row.id) && row.damage.length);
   if (!unarmed.length) return;
   const clean = has("fists");
+  const shadow = effect("advantage"), immediate = effect("stepStrike");
   const save = martial && has("dexterous") ? pick("Save DC", [
     { stat: "Dexterity", value: kit.dex }, { stat: "Strength", value: kit.str },
   ].sort((a, b) => b.value - a.value).map(row => `${row.stat} · DC ${8 + kit.proficiency + row.value}`)) : undefined;
@@ -22,7 +23,8 @@ function strikes(kit: MonkKit) {
     const roll = damage.dice && { ...dice(damage.dice.sides, damage.dice.count, bonus), twos: clean };
     const plain = strike.id === "unarmed:strike";
     const amount = roll ? "" : Math.max(0, bonus) + " ";
-    const text = [`Attack ${signed(Number(strike.rollValue))}.`, strike.range && `Reach ${strike.range}.`,
+    const text = [`Attack ${signed(Number(strike.rollValue))}${shadow ? " with Advantage from Shadow Step" : ""}.`,
+      strike.range && `Reach ${strike.range}.`,
       (!roll || kinds.length === 1) && `${amount}${kinds.length === 1 ? kinds[0] + " " : ""}damage.`,
       strike.damage[1] && "Add 1d6 Force from Eldritch Maul.", clean && "Name the target for Combo Strikes."];
     return option(plain ? "damage" : strike.id, plain ? "Damage" : strike.name, text.filter(Boolean).join(" "), {
@@ -44,6 +46,14 @@ function strikes(kit: MonkKit) {
   ];
   add("martialArts", "Turn", "Unarmed Strike", "Attack", basic);
   add("unarmed", "Turn", "Bonus Unarmed Strike", "Bonus action", basic.map(row => ({ ...row, blocked: martial ? undefined : noMartial })));
+  const step = shadow ?? immediate;
+  if (step) {
+    add(step.grant, "Turn", "Shadow Step attack", immediate ? "Attack · immediately after teleporting" : "Attack · next melee attack this turn", [
+      ...basic,
+      option("miss", "Miss", "Count a missed melee attack."),
+      option("external", "Melee attack rolled at the table", "Mark the attack without rolling damage here."),
+    ], "shadowAttack");
+  }
   const weapons = [...unarmed.map(row => row.name), ...kit.weapons.map(row => row.name)];
   if (sheet.calculated.attacks.some(row => row.id === "unarmed:vampiricBite")) weapons.push("Vampiric Bite");
   const focused = has("focused") ? " The target also has Disadvantage on saves against your spells until your next turn, even on a success." : "";
@@ -51,12 +61,14 @@ function strikes(kit: MonkKit) {
     option("attempt", "Attempt stun", `Constitution DC ${dc}. Failure stuns until your turn. Success halves Speed and gives Advantage on the next attack against it until then.${focused}`, {
       focus: 1, pick: pick("Hit with", [...new Set(weapons)]), target: "optional",
       blocked: effect("stunUsed") ? usedThisTurn : undefined,
-      use: ({ once, effect, target }) => {
+      use: ({ once, effect, target, choices, end }) => {
+        if (unarmed.some(row => row.name === choices[0])) end("advantage", "stepStrike");
         once("stunUsed", "Stunning Strike used");
         effect("stun-" + (target?.toLowerCase() ?? ""), `Stunning Strike${target ? " · " + target : ""}${focused ? " · spell saves at Disadvantage" : ""}`, "start", { target });
       },
     }),
   ]);
+  return basic;
 }
 
 function movement(kit: MonkKit) {
@@ -169,8 +181,7 @@ function recovery(kit: MonkKit) {
 }
 
 export function addBasicActions(kit: MonkKit) {
-  strikes(kit);
-  addFlurryOptions(kit);
+  addFlurryOptions(kit, strikes(kit));
   movement(kit);
   defense(kit);
   recovery(kit);

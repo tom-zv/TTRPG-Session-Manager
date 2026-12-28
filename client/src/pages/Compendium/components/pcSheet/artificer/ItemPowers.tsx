@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { signed } from "shared/domain/encounters/dnd5e/artificer/rules.js";
-import { Act, Check, Entry, fits, NumberField, type Desk } from "./Controls.js";
+import { Act, Check, Entry, fits, NumberField, OwnerReaction, type Desk } from "./Controls.js";
 import styles from "./Workshop.module.css";
 
 function Initiative({ desk }: { desk: Desk }) {
@@ -68,16 +69,16 @@ function Power({ desk, row }: { desk: Desk; row: PcInventoryRow }) {
         {power === "sharpener" ? "I failed a Constitution save to maintain Concentration"
           : power === "repel" ? "A Large or smaller creature within 5 ft. just hit me in melee" : "An attack roll just hit me"}
       </Check>
-      {power === "repel" ? <Act desk={desk} action={ready && !!attacker && moves &&
-        { type: "repel", rowId, distance, target: attacker, hit: true }}>Push straight away · Reaction, 1 charge</Act>
-        : power === "dazzle" ? <Act desk={desk} action={ready && !!attacker && (save === undefined || fits(save, -100, 1000)) &&
-          { type: "dazzle", rowId, target: attacker, hit: true, save }}>Dazzle, DC 15 · Reaction, 1 charge</Act>
-          : <Act desk={desk} action={ready && { type: "sharpener", rowId, failedConcentration: true }}>Keep Concentration · Reaction, 1 charge</Act>}
+      {power === "repel" ? <OwnerReaction desk={desk} action={ready && !!attacker && moves &&
+        { type: "repel", rowId, distance, target: attacker, hit: true }}>Push straight away · Reaction, 1 charge</OwnerReaction>
+        : power === "dazzle" ? <OwnerReaction desk={desk} action={ready && !!attacker && (save === undefined || fits(save, -100, 1000)) &&
+          { type: "dazzle", rowId, target: attacker, hit: true, save }}>Dazzle, DC 15 · Reaction, 1 charge</OwnerReaction>
+          : <OwnerReaction desk={desk} action={ready && { type: "sharpener", rowId, failedConcentration: true }}>Keep Concentration · Reaction, 1 charge</OwnerReaction>}
     </Entry>
   );
 }
 
 export function ItemPowers({ desk }: { desk: Desk }) {
-  return desk.sheet.inventory.items.map(row => row.equipped && wearablePower(row)
+  return activeGear(desk.sheet).map(row => row.equipped && wearablePower(row)
     ? <Power key={`${row.rowId}-${row.copy?.charges?.current}`} desk={desk} row={row} /> : null);
 }

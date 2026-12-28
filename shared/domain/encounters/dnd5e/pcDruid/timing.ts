@@ -94,12 +94,7 @@ export function healingChangesOnTurn({ call }: PcDruidPlay) {
     || call.kind === "regrowth" && call.restored === undefined);
 }
 
-/** Any change of turn unlocks Lunar Form. Only the owner's next turn unlocks Primal Strike. */
-export function advanceDruidTurn(state: PcDruidPlay, own: boolean, rounds: number, round?: number) {
-  advanceDruidStrikes(state, own, rounds);
-  delete state.step;
-  delete state.lunar;
-  if (!own) return;
+function refreshDruidTurn(state: PcDruidPlay) {
   startBeastTurn(state, "form");
   if (state.call && healingChangesOnTurn(state)) {
     const call = { ...state.call };
@@ -111,6 +106,15 @@ export function advanceDruidTurn(state: PcDruidPlay, own: boolean, rounds: numbe
   }
   delete state.resurgenceUsed;
   delete state.primalStrike;
+}
+
+/** A missed turn spends durations without granting the owner any new uses or healing. */
+export function advanceDruidTurn(state: PcDruidPlay, own: boolean | "missed", rounds: number, round?: number) {
+  advanceDruidStrikes(state, !!own, rounds);
+  delete state.step;
+  delete state.lunar;
+  if (!own) return;
+  if (own !== "missed") refreshDruidTurn(state);
   if (state.shape?.spell === "roar") state.shape = { ...state.shape, spell: undefined };
   if (!rounds || !state.clocks) return;
   state.clocks = state.clocks.flatMap((clock): PcDruidClock[] => {
@@ -132,7 +136,15 @@ export function advanceDruidTurn(state: PcDruidPlay, own: boolean, rounds: numbe
 /** Binding in round five is not five rounds of elapsed time. End and Reset forget this board's anchor. */
 export function enterDruidRound(play: PcPlayState, round?: number) {
   const state = play.druid;
-  if (!state?.clocks?.some(clock => clock.countedRound !== round)) return play;
-  const clocks = state.clocks.map(({ effect, rounds }) => ({ effect, rounds, ...(round !== undefined && { countedRound: round }) }));
-  return { ...play, druid: { ...state, clocks } };
+  if (!state) return play;
+  const release = round === undefined && (state.buried || state.shape?.boardLink !== undefined || state.call?.boardLink !== undefined);
+  if (!release && !state.clocks?.some(clock => clock.countedRound !== round)) return play;
+  const druid = { ...state };
+  if (state.clocks) druid.clocks = state.clocks.map(({ effect, rounds }) => ({ effect, rounds, ...(round !== undefined && { countedRound: round }) }));
+  if (round === undefined) {
+    delete druid.buried;
+    if (state.shape?.boardLink !== undefined) druid.shape = { ...state.shape, boardLink: undefined };
+    if (state.call?.boardLink !== undefined) druid.call = { ...state.call, boardLink: undefined };
+  }
+  return { ...play, druid };
 }

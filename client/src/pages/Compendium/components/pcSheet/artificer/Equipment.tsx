@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PcInventoryRow, PcInventoryRowId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { deathEffects, displaced, replicas } from "shared/domain/encounters/dnd5e/artificer/gear.js";
-import { knownPlans, planFits, withinLimit } from "shared/domain/encounters/dnd5e/artificer/plans.js";
+import { knownPlans, planFits, planFromChoices, withinLimit } from "shared/domain/encounters/dnd5e/artificer/plans.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { isArmor, TINKER_ITEMS } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { Act, Check, Entry, FeatureLink, fits, FlashUse, namedChoice, NumberField, Pick, poolOf, SlotPicker, slots, uses, type Desk } from "./Controls.js";
@@ -201,7 +201,8 @@ export function Plans({ desk }: { desk: Desk }) {
   const held = replicas(sheet.inventory.items);
   const limit = owner.limit + Number(owner.extraArmor);
   const used = state.made?.length ?? 0;
-  const exchanged = state.exchanged?.some(row => row.level === owner.level);
+  const exchanged = state.exchanged?.find(row => row.level === owner.level);
+  const original = exchanged && planFromChoices(exchanged.slot, exchanged.before);
   return (
     <>
       <Entry title="Replicate Magic Item" meta={`${plans.length} plans · ${held.length} / ${limit} items`}>
@@ -210,7 +211,9 @@ export function Plans({ desk }: { desk: Desk }) {
         <div className={styles.line}>
           <FeatureLink desk={desk} name="Replicate Magic Item">Edit plans</FeatureLink>
           {owner.extraArmor && <FeatureLink desk={desk} name="Improved Armorer">Edit armor plan</FeatureLink>}
-          <span className={styles.hint}>{exchanged ? "Plan changed this level" : "One exchange per Artificer level"}</span>
+          <span className={styles.hint}>{original
+            ? `You can still correct ${original.armorOnly ? "the armor plan" : "plan " + original.slot} or restore ${original.label} to undo this level’s exchange.`
+            : "One exchange per Artificer level"}</span>
         </div>
         {state.rest !== "long" || desk.quick ? <p>Finish a Long Rest and open Plans in the full sheet to create items.</p>
           : used >= limit ? <p>All items made for this rest.</p> : <>

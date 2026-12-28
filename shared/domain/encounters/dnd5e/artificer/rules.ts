@@ -1,8 +1,8 @@
 import { sheetReactionIssue } from "../pcReactionConditions.js";
 import { ARTISAN_TOOLS } from "../pcTools.js";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { ARMOR_MODELS, ELIXIRS, type ArtificerCopy, type ArtificerState, type Elixir, type Modification } from "shared/DTO/pcSheets/artificer.js";
-import type { PcBuild, PcFeature, PcInventoryRow, PcOrigin, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcFeature, PcInventoryRow, PcOrigin, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ItemCategory } from "shared/domain/dnd5e/item.js";
 
 export const TINKER_ITEMS = [
@@ -20,11 +20,23 @@ export const category = (row: PcInventoryRow) => row.rules?.category ?? row.cate
 // Only the EFA printing owns these actions. The TCE version has different plans, costs and features.
 export const ARTIFICER_MARK = "effect.artificer=";
 
+// XPHB PDF 46, EFA 8, TCE 10 and ERLW 55. Multiclassing requires a different class.
+const classBooks = new Set(["EFA", "TCE", "ERLW"]);
+
+export const artificerPrinting = (option: PcCatalogOptionIdentity) => option.kind === "class" && option.name === "Artificer"
+  && option.origin === "imported" && classBooks.has(option.source);
+
+export function holdsArtificer({ origin }: PcClass, linked?: PcCatalogOptionIdentity | null) {
+  return !!(origin.name === "Artificer" && classBooks.has(origin.book ?? "") && origin.applied?.includes(ARTIFICER_MARK + "printed"))
+    || !!(linked && linked.id === origin.catalogId && artificerPrinting(linked));
+}
+
 export function artificerMark(option: PcCatalogOptionDetail) {
   const mark = [ARTIFICER_MARK + (option.origin === "imported" ? "printed" : "custom")];
+  if (option.kind === "class") return option.name === "Artificer" && classBooks.has(option.source) ? mark : [];
   if (option.kind === "feat" && option.source === "TCE" && option.name === "Artificer Initiate") return mark;
   if (option.source !== "EFA" && option.source !== "RHW") return [];
-  if (option.kind === "class" ? option.name !== "Artificer" : option.parent?.name !== "Artificer"
+  if (option.parent?.name !== "Artificer"
     && !["Alchemist", "Artillerist", "Cartographer", "Armorer", "Battle Smith", "Reanimator"].includes(option.parent?.name ?? "")) return [];
   return mark;
 }

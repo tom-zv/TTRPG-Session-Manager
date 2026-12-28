@@ -2,6 +2,7 @@ import type { EffectRules } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
+import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -54,7 +55,9 @@ const historyId = (value: unknown) =>
 
 function validPreview(values: Record<string, unknown>): boolean {
   const { encounterId, runId, version, kind, anchorOperationId, targets, kept } = values;
-  if (Object.keys(values).length !== ("kept" in values ? 7 : 6) || !id(encounterId) || !historyId(runId) || !id(version) ||
+  if ("boardReview" in values && (typeof values.boardReview !== "string" || !/^[a-f0-9]{64}$/.test(values.boardReview))) return false;
+  if (Object.keys(values).length !== 6 + Number("kept" in values) + Number("boardReview" in values)
+      || !id(encounterId) || !historyId(runId) || !id(version) ||
       !historyId(anchorOperationId) || (kind !== "undo" && kind !== "redo" && kind !== "rewind") ||
       !Array.isArray(targets) || !targets.length || targets.length > version) return false;
   for (const target of targets as unknown[]) {
@@ -345,6 +348,11 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
     case "useReaction": return validReactionUse(values);
+    case "useArtificer": {
+      const checked = validatePcSheetCommand(values.command);
+      return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)
+        && checked.ok && checked.value.kind === "artificer" && artificerBoardAction(checked.value.action);
+    }
     case "useDruid": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(values).length === 2 && id(values.targetId) && checked.ok && checked.value.kind === "druid";

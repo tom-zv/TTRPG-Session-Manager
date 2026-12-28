@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { HistoryEntry, HistoryOutcome, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
+import { INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { corePool } from "src/db.js";
 import { PcEncounterAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
@@ -10,6 +11,28 @@ import { emitWithAck } from "../../support/socket.js";
 import { asOlderServer } from "../../support/olderWithdrawals.js";
 
 const pool = (id: string) => ({ kind: "pool", poolId: id as PcPoolId }) as const;
+
+test("a Wizard can undo and redo Shield paid with the last received Innervate, without refilling ordinary slots", async () => {
+  const t = await reactionTable();
+  const player = await t.join(t.mira);
+  const body = { kind: "druid", action: { kind: "receiveInnervate", confirmed: true } } as const;
+  await t.command(body);
+  const payment = { kind: "slot", poolId: INNERVATE_SLOT } as const;
+  expect(await t.use(player, { payment })).toEqual({ success: true });
+  const verify = async (spent: boolean) => {
+    expect(await t.standing()).toEqual({ ...READY, spent });
+    const sheet = await t.sheet();
+    expect(sheet.play.spent[INNERVATE_SLOT] ?? 0).toBe(Number(spent));
+    expect(sheet.calculated.pools.some(row => row.id === INNERVATE_SLOT)).toBe(!spent);
+  };
+  await verify(true);
+  for (const spent of [false, true]) {
+    const use = (await t.entries(t.mira, { mine: 0, undone: "show" })).find(entry => entry.use?.name === "Shield");
+    if (!use?.correction?.ok) throw new Error(JSON.stringify(use?.correction));
+    expect(await t.correct(player, use.correction.preview)).toEqual({ success: true });
+    await verify(spent);
+  }
+});
 
 test("one press takes the exact cost, marks the reaction and records one action, whoever makes it", async () => {
   const t = await reactionTable();
@@ -523,7 +546,7 @@ test("a counter that changes under an open rewind, either way, refuses it, chang
   vi.spyOn(actionModel, "append").mockRejectedValueOnce(new Error("The journal is full"));
   expect(await t.correct(t.table, changed.preview)).toEqual({ success: false, error: "The journal is full" });
   // Lin's sheet has nothing to write, so it is not written at all.
-  expect(restore.mock.calls.map(([, entityId]) => entityId)).toEqual([t.orin]);
+  expect(restore.mock.calls.map(([entityId]) => entityId)).toEqual([t.orin]);
   expect(await t.all()).toEqual(before);
   const request = encounterRequest([{ type: "history", values: changed.preview }], { encounterId: t.encounterId, baseVersion: changed.preview.version });
   for (let sent = 0; sent < 2; sent++) expect(await emitWithAck(t.table.socket, "encounter:request", request)).toMatchObject({ success: true });

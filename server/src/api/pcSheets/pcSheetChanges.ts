@@ -1,5 +1,7 @@
+import type { PcSheetBinding } from "./pcSheetModel.js";
+
 export type PcSheetChange =
-  | { entityId: number; reason: "sheet" }
+  | { entityId: number; reason: "sheet"; armor?: PcSheetBinding }
   | { entityId: number; reason: "live-vitals"; campaignId: number; gmOnly: boolean };
 
 interface PcSheetListeners {
@@ -24,8 +26,8 @@ export function notifyPcSheetChanges(changes: readonly PcSheetChange[]): void {
 }
 
 /** Post-commit signal for writes outside the PC sheet service, e.g. a legacy template save. */
-export function notifyPcSheetChanged(entityId: number): void {
-  notifyPcSheetChanges([{ entityId, reason: "sheet" }]);
+export function notifyPcSheetChanged(entityId: number, armor?: PcSheetBinding): void {
+  notifyPcSheetChanges([{ entityId, reason: "sheet", ...(armor && { armor }) }]);
 }
 
 /** Refresh authorized campaign watches after access or encounter metadata changes. */

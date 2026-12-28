@@ -1,6 +1,8 @@
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import type { BUILT_IN_VOCABULARY } from "../dnd5eLibrary/types.js";
-import type { PcClassId, PcFeatureChoice, PcInventoryRowId, PcPoolId, PcSpell, PcSpellId, PcSpellSourceId } from "./types.js";
+import type { PcClassId, PcFeatureChoice, PcInventoryRowId, PcPoolId, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId } from "./types.js";
+
+export type PcArtificerCommand = Extract<PcSheetCommand, { kind: "artificer" }>;
 
 /** Player-visible, concrete official printings. A family plan still needs a specific item when made. */
 export interface ArtificerItem {
@@ -108,8 +110,8 @@ export interface ArtificerState {
   /** Named creatures affected until the start of the owner's next turn. */
   struck?: { model: "Guardian" | "Infiltrator"; targets: string[] };
   field?: number;
-  /** Server-only source to restore if live vitals are discarded or the hit is undone. */
-  fieldOnReset?: number;
+  /** Server only. On the first live change, remember the opening source. Null means the opening points were unrelated. */
+  fieldOnReset?: number | null;
   firearm?: PcInventoryRowId;
   carved?: true;
   maps?: string[];

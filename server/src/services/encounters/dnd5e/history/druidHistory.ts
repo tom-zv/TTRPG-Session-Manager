@@ -8,13 +8,14 @@ import type { ActionRecord } from "./actionRecord.js";
 
 // No Beast snapshots, spell links, feature text or inventories in the journal. An index names a form already known.
 // A rest cannot replace that form while bound and a Build change invalidates the old indices.
-const fields = ["shape", "covered", "clocks", "summonsExpired", "dropped", "tree", "spiritHp", "symbiosis", "zombies", "totem", "constellation", "sanctuary",
+const fields = ["shape", "covered", "clocks", "buried", "summonsExpired", "dropped", "tree", "spiritHp", "symbiosis", "zombies", "totem", "constellation", "sanctuary",
   "sea", "step", "primalStrike", "resurgenceUsed", "lunar", "call", "strikes", "beastUses"] as const;
-const privateFields = [...fields, "symbiosisOnReset"] as const;
+export const privateFields = [...fields, "symbiosisOnReset"] as const;
 type Snapshot = Pick<PcSheetRow, "play" | "symbiosisOnReset">;
 type State = Pick<PcDruidPlay, typeof fields[number]> & Pick<Snapshot, "symbiosisOnReset">;
 
-interface Stand {
+export interface DruidStand {
+  knownCount?: number;
   buildRevision: number;
   fluidAt?: number;
   guardianAt?: number;
@@ -25,9 +26,33 @@ export interface DruidChange {
   entityId: number;
   instanceId: number;
   buildRevision: number;
+  /** Deliberate command. A reaction's payment already lives on sheetUse. */
+  use?: "druid" | "reaction" | "field";
+  removedGrant?: { index: number; cause: number; type: ActionRecord["appliedEvents"][number]["type"] };
   before: State;
   after: State;
   pools: PoolFact[];
+}
+
+/** Only the authority can journal expiry of the grant from this particular casting.
+ * Keep every initiating event in the ordinary permission and turn-shape check. */
+export function removedGuardianGrant(action: ActionRecord, index: number) {
+  const event = action.appliedEvents[index];
+  if (event.type !== "setTempHp") return false;
+  return action.druid?.some(({ entityId, instanceId, before, after, use, removedGrant, pools }) => {
+    if (!removedGrant || removedGrant.index !== index || removedGrant.cause >= index || use || pools.length
+      || before.shape?.form !== "guardian" || !before.shape.guardianTemp || !before.shape.guardianAt
+      || after.shape?.form === "guardian" || !sameJson(event.values, { targetId: instanceId, tempHp: 0 })
+      || !action.pcAuthority.some(fact => fact.kind === "bound" && fact.instanceId === instanceId && fact.entityId === entityId)) return false;
+    const trigger = action.appliedEvents[removedGrant.cause];
+    if (trigger?.type !== removedGrant.type) return false;
+    switch (trigger.type) {
+      case "nextTurn": return before.clocks?.some(clock => clock.effect === "guardian" && clock.rounds === 1);
+      case "effectChange": return [...trigger.values.affectedIds, ...trigger.values.references].includes(instanceId);
+      case "damage": case "setCurrentHp": case "setDeathSaves": return trigger.values.targetId === instanceId;
+      default: return false;
+    }
+  });
 }
 
 function status({ play, symbiosisOnReset }: Snapshot): State {
@@ -39,50 +64,25 @@ function status({ play, symbiosisOnReset }: Snapshot): State {
 }
 
 export function druidChange(
-  entityId: number, instanceId: number, row: PcSheetRow, next: Snapshot, pools: PoolFact[] = [],
+  entityId: number, instanceId: number, row: PcSheetRow, next: Snapshot, pools: PoolFact[] = [], use?: DruidChange["use"],
 ): DruidChange | undefined {
   const before = status(row);
   const after = status(next);
-  if (pools.length || !sameJson(before, after)) return { entityId, instanceId, buildRevision: row.buildRevision, before, after, pools };
+  if (use === "druid" || pools.length || !sameJson(before, after)) {
+    return { entityId, instanceId, buildRevision: row.buildRevision, before, after, pools, ...(use && { use }) };
+  }
 }
 
 /** Only input to the server's reversal check. Incapacitation can end a form even on somebody else's hit. */
 export async function druidStands(db: SqlExecutor, history: readonly ActionRecord[], locked = false) {
-  const stands = new Map<number, Stand>();
+  const stands = new Map<number, DruidStand>();
   for (const { druid } of history) for (const { entityId } of druid ?? []) {
     if (stands.has(entityId)) continue;
     const row = await readPcSheetRow(db, entityId, locked);
-    stands.set(entityId, { buildRevision: row.buildRevision, fluidAt: row.play?.druid?.fluid?.at,
+    stands.set(entityId, { buildRevision: row.buildRevision, knownCount: row.play?.druid?.known.length ?? 0, fluidAt: row.play?.druid?.fluid?.at,
       guardianAt: row.play?.druid?.guardian?.at, state: status(row) });
   }
   return stands;
-}
-
-/** Reverse the fields the board changed, in order. A later sheet edit of one of those fields wins. */
-export function reverseDruidChanges(
-  stands: ReadonlyMap<number, Stand> | undefined, targets: readonly ActionRecord[], redo: boolean,
-) {
-  const states = new Map<number, State>();
-  for (const action of redo ? targets : [...targets].reverse()) {
-    const changes = action.druid ?? [];
-    for (const change of redo ? changes : [...changes].reverse()) {
-      const { entityId, before, after, buildRevision } = change;
-      const stand = stands?.get(entityId);
-      if (!stand || stand.buildRevision !== buildRevision) return;
-      const state = { ...(states.get(entityId) ?? stand.state) };
-      const [from, to] = redo ? [before, after] : [after, before];
-      if (to.shape?.form === "fluid" && to.shape.fluidAt !== stand.fluidAt) return;
-      if (to.shape?.form === "guardian" && to.shape.guardianAt !== stand.guardianAt) return;
-      for (const key of privateFields) {
-        if (sameJson(from[key], to[key])) continue;
-        if (!sameJson(state[key], from[key])) return;
-        if (to[key] === undefined) delete state[key];
-        else Object.assign(state, { [key]: to[key] });
-      }
-      states.set(entityId, state);
-    }
-  }
-  return states;
 }
 
 export function restoreDruidState(play: PcPlayState, restored?: State): PcPlayState {
@@ -94,9 +94,4 @@ export function restoreDruidState(play: PcPlayState, restored?: State): PcPlaySt
     else Object.assign(state, { [key]: restored[key] });
   }
   return { ...play, druid: state };
-}
-
-/** A sheet can pay for an ordinary board result (healing, temporary HP or a reaction mark). */
-export function sheetPayments({ sheetUse, druid }: Pick<ActionRecord, "sheetUse" | "druid">) {
-  return [...sheetUse ? [sheetUse] : [], ...druid ?? []].filter(cost => cost.pools.length);
 }

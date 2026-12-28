@@ -3,7 +3,7 @@ import type { UserDB } from "src/api/users/types.js";
 import { canWatchPcSheet } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners } from "src/api/pcSheets/pcSheetChanges.js";
 import { PcSheetSocketEvents, type PcSheetChanged, type PcSheetWatchAck, type PcSheetWatchRequest } from "shared/sockets/encounters/socketEvents.js";
-import { emitMemberReactionsChanged, emitReactionsChanged } from "./encounterBroadcasts.js";
+import { emitArmorChanged, emitMemberReactionsChanged, emitReactionsChanged } from "./encounterBroadcasts.js";
 import { toAck } from "./encounterReplies.js";
 
 interface Watch extends PcSheetWatchRequest {
@@ -54,7 +54,10 @@ export function initPcSheetWatchHandlers(namespace: Namespace): void {
       notify((watch, user) => watch.entityId === change.entityId &&
         (change.reason === "sheet" ||
           (watch.campaignId === change.campaignId && (!change.gmOnly || user.is_gm))), change.reason);
-      if (change.reason === "sheet") void emitReactionsChanged(namespace, change.entityId).catch(report);
+      if (change.reason === "sheet") {
+        if (change.armor) emitArmorChanged(namespace, change.armor);
+        void emitReactionsChanged(namespace, change.entityId).catch(report);
+      }
     },
     campaignChanged: (campaignId, userId) => {
       notify((watch, user) => watch.campaignId === campaignId && (userId === undefined || user.id === userId), "sheet");

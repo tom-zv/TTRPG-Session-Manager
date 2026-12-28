@@ -4,6 +4,13 @@ import { artificerOf, category, wornArcaneArmor } from "./rules.js";
 import { modelWeapon } from "./armor.js";
 import { trimGear } from "./resources.js";
 
+/** Doffing ends the opening grant even if the live board already spent or replaced it. */
+export function afterFieldEnds(play: PcPlayState) {
+  const state = play.artificer;
+  const source = state?.fieldOnReset === undefined ? state?.field : state.fieldOnReset;
+  return source && play.tempHp <= source ? 0 : play.tempHp;
+}
+
 /** The board owns live vitals. Only journal the lost source here, leaving the precombat balance for Reset. */
 export function settleArtificerField(
   play: PcPlayState, { live, replaced }: { live: boolean; replaced: boolean },
@@ -11,7 +18,7 @@ export function settleArtificerField(
   const old = play.artificer;
   if (!old?.field || (!replaced && (live || play.tempHp > 0))) return play;
   const state = { ...old };
-  if (live) state.fieldOnReset = old.field;
+  if (live && state.fieldOnReset === undefined) state.fieldOnReset = old.field;
   delete state.field;
   return { ...play, artificer: state };
 }
@@ -67,7 +74,7 @@ export function workshopGear(play: PcPlayState, rows: readonly PcInventoryRow[],
         ? "Armor removed. Clear any remaining Defensive Field points on the live board."
         : "Armor removed. Its active effects ended.";
     }
-    if (state.field && !live && tempHp <= state.field) tempHp = 0;
+    tempHp = afterFieldEnds(play);
     delete state.field;
     delete state.fieldOnReset;
     delete state.stature;

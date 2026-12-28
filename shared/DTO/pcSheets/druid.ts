@@ -1,4 +1,5 @@
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { PcClassId, PcInventoryRowId, PcPoolId, PcSheetCommand, PcSpellId } from "./types.js";
 
 export type PcDruidCommand = Extract<PcSheetCommand, { kind: "druid" }>;
@@ -51,6 +52,8 @@ export interface PcDruidShape {
   form: PcDruidForm | "fluid" | "guardian";
   fluidAt?: number;
   guardianAt?: number;
+  /** Public concentration linked after this casting. Zero denotes manual concentration. */
+  boardLink?: number;
   /** Only the unspent grant from this Polymorph vanishes when it ends (2024 PHB errata, p. 306). */
   guardianTemp?: true;
   /** Private checks for this particular Polymorph. Discard with the form. */
@@ -65,6 +68,9 @@ export type PcDruidCallKind = "beast" | "fey" | "elemental" | "insect" | "plant"
 
 /** Paid slot and caster statistics. The stat block and rolls are derived from the printed profile. */
 export interface PcDruidCall {
+  /** Play revision of this casting, including recasts with exactly the same choices. */
+  at?: number;
+  boardLink?: number;
   kind: PcDruidCallKind;
   choice: number;
   rank: number;
@@ -104,6 +110,8 @@ export interface PcDruidPlay {
   /** An earlier running Wild Shape can outlast a Polymorph. */
   covered?: PcDruidShape;
   clocks?: PcDruidClock[];
+  /** Initiative positions still counted for durations while the owner is in the grave. */
+  buried?: BuriedTurn[];
   call?: PcDruidCall;
   strikes?: PcDruidStrikes;
   beastUses?: PcDruidBeastUse[];

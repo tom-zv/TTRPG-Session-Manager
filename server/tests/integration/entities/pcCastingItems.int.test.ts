@@ -1,8 +1,12 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import type { PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { ItemListResult } from 'shared/domain/dnd5e/item.js';
 import { pcEffectSources } from 'shared/domain/dnd5e/effects/suggestions.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { import5eToolsItems } from 'src/imports/5etools/5eToolsItemImportService.js';
+import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
+import { itemSources } from '../../fixtures/5eToolsItems.js';
 import { pinnedDruidGear } from '../../support/pinnedDruidGear.js';
 import { asToken } from '../../support/http.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
@@ -45,6 +49,22 @@ const casting = (sheet: PcSheet) => {
 };
 
 describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inventory import', () => {
+  test('a catalog copy without generic effects still carries its attunement and class identity', async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(['druid', 'XPHB']) });
+    const items = [
+      { name: 'Hide of the Feral Guardian (Exalted)', source: 'EGW', type: 'LA', rarity: 'legendary', reqAttune: true },
+      { name: '+1 Arcane Grimoire', source: 'TCE', type: 'SCF', rarity: 'uncommon', reqAttune: true },
+    ];
+    const plan = buildItemImportPlan(itemSources({ items, groups: [], bases: [], variants: [] }));
+    expect((await import5eToolsItems(plan, { revision: 'earlier' })).failed).toBe(0);
+    const catalog = (await asToken(app.http.get('/api/dnd5e/items?specifics=true&limit=100'), app.gm.token).expect(200)).body as ItemListResult;
+    await app.replaceInventory(items.map(({ name }) => ({
+      itemId: catalog.items.find(row => row.name === name)!.id, name, quantity: 1, equipped: true,
+    })));
+    const rules = (await app.read()).inventory.items.map(row => row.rules);
+    expect(rules).toMatchObject([{ feralGuardian: 3, requiresAttunement: true }, { castingItem: 'grimoire', requiresAttunement: true }]);
+  });
+
   test('each canonical item keeps its own printed amounts and class scope', async () => {
     const { linked } = await world();
     const rules = linked.inventory.items.map(row => [

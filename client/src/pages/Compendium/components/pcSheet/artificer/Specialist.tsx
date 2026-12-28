@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { ELIXIRS, type Elixir, type TempHpChoice } from "shared/DTO/pcSheets/artificer.js";
 import type { PcInventoryRowId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { category, elixirDice, elixirEffect, firearmEligible, planName, wornArcaneArmor } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { Act, Check, Entry, FeatureLink, fits, namedChoice, NumberField, Pick, poolOf, rowChoice, SlotPicker, slots, TempHpPicker, uses, type Desk } from "./Controls.js";
 import { canGrow } from "shared/domain/encounters/dnd5e/artificer/armor.js";
+import { usePcSheetAdapter } from "../adapter.js";
 import { ArmorHits, ArmorWeapon, GuardianPull } from "./ArmorWeapon.js";
 import { Allies } from "./Allies.js";
 import styles from "./Workshop.module.css";
@@ -67,7 +69,10 @@ function ArmorPowers({ desk }: { desk: Desk }) {
   const { state, owner, sheet } = desk;
   const model = owner.model;
   const [tempHp, setTempHp] = useState<TempHpChoice>();
-  const existing = sheet.context.authority.kind === "persistent" ? sheet.vitals.tempHp : 0;
+  const { artificerBoard } = usePcSheetAdapter();
+  const bound = sheet.context.authority.kind !== "persistent";
+  const board = bound && !!artificerBoard;
+  const existing = sheet.vitals.tempHp;
   const perfected = owner.has("Perfected Armor");
   const large = canGrow(sheet.calculated.size, "Large");
   const huge = perfected && canGrow(sheet.calculated.size, "Huge");
@@ -90,11 +95,14 @@ function ArmorPowers({ desk }: { desk: Desk }) {
     <>
       {model === "Guardian" ? <Entry title="Defensive Field" meta="Bonus Action">
         <p>While Bloodied, gain {owner.level} temporary HP until you doff this armor.</p>
-        {sheet.context.authority.kind === "live" && <p className={styles.hint}>
-          Choose and record temporary HP on the board. On doffing, remove only what remains of this field there.
-        </p>}
-        {bloodied && !!existing && <TempHpPicker recipient="You" current={existing} grant={owner.level} value={tempHp} change={setTempHp} />}
-        <Act desk={desk} action={bloodied && (!existing || !!tempHp) && { type: "defensiveField", ...(existing && { tempHp }) }}>Raise field</Act>
+        {!!existing && state.field && <p className={styles.hint}>{existing} Field points remaining.</p>}
+        {bound && !board ? <p className={styles.hint}>Raise the field from My Sheet on the live board.</p>
+          : !bloodied ? <p className={styles.hint}>Requires at least 1 HP and no more than half your maximum.</p> : <>
+            {!!existing && <TempHpPicker recipient="You" current={existing} grant={owner.level} value={tempHp} change={setTempHp} />}
+            {existing > 0 && tempHp === "keep" && <p className={styles.hint}>Keep your current points. No action needed.</p>}
+          </>}
+        <Act desk={desk} action={(!bound || board) && bloodied && (!existing || tempHp === "replace")
+          && { type: "defensiveField", ...(existing && { tempHp }) }}>Raise field</Act>
       </Entry> : <p>+5 ft. Speed · Advantage on Stealth cancels armor Disadvantage. Add 1d6 Lightning to one launcher hit on your turn.</p>}
       {perfected && <Entry title={`Perfected ${model}`} meta={uses(desk, key)}>
         {model === "Guardian" ? <GuardianPull desk={desk} /> : <>
@@ -109,8 +117,9 @@ function ArmorPowers({ desk }: { desk: Desk }) {
 
 function Armor({ desk }: { desk: Desk }) {
   const { state, owner, sheet } = desk;
-  const armor = wornArcaneArmor(owner, state, sheet.inventory.items);
-  const suit = sheet.inventory.items.find(row => row.equipped && category(row)?.endsWith(" armor"));
+  const items = activeGear(sheet);
+  const armor = wornArcaneArmor(owner, state, items);
+  const suit = items.find(row => row.equipped && category(row)?.endsWith(" armor"));
   return (
     <>
       <Entry title="Arcane Armor" meta={owner.model}>
@@ -124,7 +133,7 @@ function Armor({ desk }: { desk: Desk }) {
       </Entry>
       <ArmorHits desk={desk} />
       {armor && owner.model && <ArmorWeapon key={`weapon-${sheet.revisions.play}`} desk={desk} model={owner.model} />}
-      {armor && <ArmorPowers key={sheet.revisions.play} desk={desk} />}
+      {armor && <ArmorPowers key={`${sheet.revisions.play}-${sheet.vitals.tempHp}`} desk={desk} />}
     </>
   );
 }

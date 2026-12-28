@@ -4,6 +4,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcConditionId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import type { ArtificerAction, ArtificerOptions } from 'shared/DTO/pcSheets/artificer.js';
 import { knownPlans } from 'shared/domain/encounters/dnd5e/artificer/plans.js';
@@ -12,13 +14,15 @@ import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportServi
 import { import5eToolsItems } from 'src/imports/5etools/5eToolsItemImportService.js';
 import { dnd5ePool } from 'src/db.js';
 import { asToken } from '../../support/http.js';
-import type { EncounterHistory } from 'shared/DTO/encounterHistory.js';
+import type { EncounterHistory, RewindPreview } from 'shared/DTO/encounterHistory.js';
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
+import campaignService from 'src/api/campaigns/campaignService.js';
 import encounterService from 'src/api/encounters/encounterService.js';
-import { addEntity, damage } from '../../fixtures/encounters.js';
+import { createPlayer } from '../../support/factories.js';
+import { addEntity, damage, encounterRequest } from '../../fixtures/encounters.js';
 import { reviewed } from '../../fixtures/lifecycle.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
-import { startSocketServer } from '../../support/socket.js';
+import { emitWithAck, startSocketServer } from '../../support/socket.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
@@ -179,7 +183,15 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await save({ expectedRevision: sheet.revisions.build, build: sheet.build }).expect(409);
     sheet = await read();
     expect(known(sheet)).toEqual({ ...ten, 'item-plan-1': 'Elven Chain' });
-    await edit(400, feature.name, plan(4, 'wand-of-secrets'), owner.token);
+    await edit(200, feature.name, plan(1, 'wand-of-secrets'), owner.token);
+    expect(known(await read())).toEqual({ ...ten, 'item-plan-1': 'Wand of Secrets' });
+    await edit(400, feature.name, plan(4, 'elven-chain'), owner.token);
+    await edit(200, feature.name, plan(1, 'alchemy-jug'), owner.token);
+    expect(known(await read())).toEqual(ten);
+    // Returning to the original answer releases the exchange. Correcting it twice keeps its first value for Undo.
+    await edit(200, feature.name, plan(4, 'elven-chain'), owner.token);
+    await edit(200, feature.name, plan(4, 'wand-of-secrets'), owner.token);
+    await edit(400, feature.name, plan(1, 'elven-chain'), owner.token);
     sheet = await undo(10, [...options.values()]);
     expect(known(sheet)).toEqual({ ...START, 'item-plan-5': 'Armor +1' });
     expect(open(sheet, feature.name)).toEqual([]);
@@ -485,6 +497,24 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(knownPlans((await read()).build).map(entry => entry.key)).toEqual(['wraps of unarmed power, +1']);
   });
 
+  test('an old duplicate of a named plan can be saved unchanged and repaired without dropping either answer', async () => {
+    const { id, named, level, edit, save, read } = await world();
+    const feature = named('Replicate Magic Item');
+    const artificer = named('Artificer');
+    const sheet = await level(artificer, 10, [[feature, plan(1, 'wraps-of-unarmed-power-1')]]);
+    // An older client stored the XDMG spelling, which normalizes to the same key as the EFA row.
+    const legacy = { ...sheet.build, features: sheet.build.features.map(row => row.name !== feature.name ? row
+      : { ...row, choices: [...row.choices, ...plan(6, 'uncommon-item', '+1 Wraps of Unarmed Power')] }) };
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?', [JSON.stringify(legacy), id]);
+    const before = await read();
+    await save({ expectedRevision: before.revisions.build, build: { ...before.build, progressionNotes: 'Session 4' } }).expect(200);
+    const changed = await read();
+    expect(changed.build.progressionNotes).toBe('Session 4');
+    expect(knownPlans(changed.build).map(entry => entry.key)).toEqual(['wraps of unarmed power, +1', 'wraps of unarmed power, +1']);
+    await edit(200, feature.name, plan(6, 'uncommon-item', 'Broom of Flying'));
+    expect(knownPlans((await read()).build).map(entry => entry.key)).toEqual(['wraps of unarmed power, +1', 'broom of flying']);
+  });
+
   test('a plan cleared in Edit choices frees its item for another plan in the same save', async () => {
     const { named, level, preview, save, read, known, featureOf } = await world();
     const feature = named('Replicate Magic Item');
@@ -533,23 +563,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await act(doffed, push, 409);
   });
 
-  test('only the bound Guardian field follows damage, grant, correction, Undo, Redo, Reset and End', async () => {
-    const { named, level, read, command, act, id, gm, owner, http, campaign, replaceInventory } = await world();
-    const model = named('Armor Model', 'subclassFeature');
-    await level(named('Artificer'), 12, [[model, [picks('armor-model', ['new-1', 'Guardian',
-      { catalogId: named('Guardian', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
-    const gear = await asToken(http.get(`/api/dnd5e/items?search=Leather%20Armor&campaignId=${campaign.id}`), owner.token).expect(200);
-    const armor = (gear.body.items as { id: number; name: string }[]).find(row => row.name === 'Leather Armor')!;
-    await replaceInventory([{ itemId: armor.id, name: armor.name, quantity: 1, equipped: true }]);
-    const worn = await read();
-    const { rowId, name, itemId } = worn.inventory.items[0];
-    const setArmor = (equipped: boolean) => replaceInventory([{ rowId, name, itemId, quantity: 1, equipped }]);
-    const armored = await act(worn, { type: 'armor', tools: true, rowId });
-    const { build, play } = armored.revisions;
-    await command({ kind: 'setHp', hp: 1, expected: { build, play } }).expect(200);
-    const raised = await act(await read(), { type: 'defensiveField' });
-    expect(raised.vitals.tempHp).toBe(12);
-
+  async function workshopBoard({ id, gm, owner, http, campaign, read }: Awaited<ReturnType<typeof world>>) {
     const server = await startSocketServer();
     const boardId = await encounterService.insertEncounter('dnd5e', {
       system_id: await encounterService.getSystemId('dnd5e'), campaign_id: campaign.id, name: 'Workshop', gm_notes: [],
@@ -563,10 +577,21 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
       await board.waitForVersion(version);
       return version;
     };
+    const correction = async (version: number, token = gm.token) => {
+      const history = await asToken(http.get(`/api/dnd5e/encounters/${boardId}/history`), token).query({ undone: 'show' }).expect(200);
+      expect(history.text).not.toMatch(/artificerFields|fieldOnReset|keptArtificer|sheetUse|rowId|modifications|companions|classId/);
+      return (history.body as EncounterHistory).entries.find(row => row.version === version);
+    };
+    const group = async (version: number, kind: 'rewind' | 'redo') => {
+      const id = (await correction(version))!.operationId;
+      const result = await asToken(http.get(`/api/dnd5e/encounters/${boardId}/history/${id}/rewind-preview`), gm.token).query({ kind }).expect(200);
+      expect(result.text).not.toMatch(/keptArtificer|sheetUse|rowId|modifications|companions|classId/);
+      const review = result.body as RewindPreview;
+      if (!review.ok) throw new Error(JSON.stringify(review));
+      await send({ type: 'history', values: review.preview });
+    };
     const reverse = async (version: number) => {
-      const history = await asToken(http.get(`/api/dnd5e/encounters/${boardId}/history`), gm.token).query({ undone: 'show' }).expect(200);
-      expect(history.text).not.toMatch(/artificerFields|fieldOnReset/);
-      const entry = (history.body as EncounterHistory).entries.find(row => row.version === version);
+      const entry = await correction(version);
       if (!entry?.correction?.ok) throw new Error(JSON.stringify(entry));
       await send({ type: 'history', values: entry.correction.preview });
     };
@@ -579,6 +604,490 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     const start = { type: 'startCombat', values: {} } as const;
     await send(addEntity(id), addEntity(id));
     await send(start);
+    const playerUse = async () => {
+      const player = await scriptedEncounterClient(await server.connect('/encounter', owner.token), boardId, owner.user.username);
+      return async (action: ArtificerAction, success = true, sheet?: PcSheet) => {
+        const expected = (sheet ?? await read()).revisions;
+        const baseVersion = board.state.version;
+        const event: DnD5eEncounterEvent = { type: 'useArtificer', values: { targetId: 0, command: { kind: 'artificer', action, expected } } };
+        const response = await emitWithAck(player.socket, 'encounter:request', encounterRequest([event], { encounterId: boardId, baseVersion }));
+        expect(response).toMatchObject({ success });
+        if (success) await board.waitForVersion(baseVersion + 1);
+        return baseVersion + 1;
+      };
+    };
+    return { boardId, board, server, owner, start, send, check, reverse, correction, group, operations, playerUse };
+  }
+
+  async function guardianBoard({ moon = false, opening = "field", rank = 12 }: {
+    moon?: boolean; opening?: "field" | "other" | "none"; rank?: 12 | 15;
+  } = {}) {
+    const made = await world(moon
+      ? { classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA'], ['druid', 'XPHB', 'Moon|XPHB']) } : records());
+    const { named, level, take, read, command, act, owner, http, campaign, replaceInventory } = made;
+    const model = named('Armor Model', 'subclassFeature');
+    await level(named('Artificer'), rank, [[model, [picks('armor-model', ['new-1', 'Guardian',
+      { catalogId: named('Guardian', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
+    if (moon) {
+      const classId = 'druid' as PcClassId;
+      const origin = pcBuildOrigin(named('Druid', 'class'));
+      const subclass = pcBuildOrigin(named('Circle of the Moon', 'subclass'));
+      const sheet = await take('change', [], build => ({
+        ...build, classes: [...build.classes, { id: classId, origin, subclass, level: 4, hitDie: 8 }],
+        levels: [...build.levels ?? [], ...Array.from({ length: 4 }, (_, i) => ({ classId, level: 13 + i, spells: [] }))],
+      }));
+      const { results } = await import5eToolsEntities([{ name: 'Wolf', source: 'XMM', type: 'beast', hp: { average: 9, formula: '2d8' },
+        speed: { walk: 40 }, cr: '1/4', dex: 16 }], {});
+      await command({ kind: 'druid', action: { kind: 'learn', beastId: results[0].entityId }, expected: sheet.revisions }).expect(200);
+    }
+    const gear = await asToken(http.get(`/api/dnd5e/items?search=Leather%20Armor&campaignId=${campaign.id}`), owner.token).expect(200);
+    const armor = (gear.body.items as { id: number; name: string }[]).find(row => row.name === 'Leather Armor')!;
+    await replaceInventory([{ itemId: armor.id, name: armor.name, quantity: 1, equipped: true }]);
+    const worn = await read();
+    const { rowId, name, itemId } = worn.inventory.items[0];
+    const setArmor = (equipped: boolean) => replaceInventory([{ rowId, name, itemId, quantity: 1, equipped }]);
+    const armored = await act(worn, { type: 'armor', tools: true, rowId });
+    const { build, play } = armored.revisions;
+    await command({ kind: 'setHp', hp: 1, expected: { build, play } }).expect(200);
+    if (opening === 'field') {
+      await act(await read(), { type: 'defensiveField' });
+    } else if (opening === 'other') {
+      await command({ kind: 'setTempHp', hp: 12, expected: (await read()).revisions }).expect(200);
+    }
+
+    const live = await workshopBoard(made);
+    const raise = async () => {
+      const sheet = await read();
+      return live.send({ type: 'useArtificer', values: { targetId: 0, command: {
+        kind: 'artificer', action: { type: 'defensiveField', ...(sheet.vitals.tempHp && { tempHp: 'replace' as const }) }, expected: sheet.revisions,
+      } } });
+    };
+    return { ...live, setArmor, act, read, command, raise, save: made.save, http, campaign, id: made.id };
+  }
+
+  test('live workshop pays for a Guardian pull exactly once with the reaction, and undo restores both', async () => {
+    const { board, read, act, send, reverse, playerUse, operations } = await guardianBoard({ rank: 15 });
+    const use = await playerUse();
+    const action = { type: 'guardianPull', target: 'Secret Ogre', inRange: true, save: 9, distance: 10 } as const;
+    const before = await read();
+    const id = before.build.pools.find(pool => pool.resourceKey === 'guardian')!.id;
+    await act(before, action, 409);
+    await send({ type: 'setConditions', values: { targetId: 0, conditions: [{ name: 'Stunned', duration: null, startedOnRound: null }] } });
+    await use(action, false);
+    await send({ type: 'setConditions', values: { targetId: 0, conditions: [] } });
+    expect((await read()).play.spent[id]).toBeUndefined();
+    const version = await use(action);
+    const verify = async (used: boolean) => {
+      const sheet = await read();
+      expect([board.state.entityStates[0].reactionUsed, !!sheet.play.spent[id]]).toEqual([used, used]);
+      expect(sheet.play.spent[id] ?? 0).toBe(Number(used));
+      expect(sheet.play.artificer?.field).toBe(15);
+      expect(sheet.play.artificer?.last?.includes('Secret Ogre') ?? false).toBe(used);
+    };
+    await verify(true);
+    await use(action, false);
+    await verify(true);
+    await reverse(version);
+    await verify(false);
+    await reverse(version);
+    await verify(true);
+    expect(JSON.stringify(operations)).toContain('Perfected Armor');
+    expect(JSON.stringify(operations)).not.toMatch(/Secret Ogre|sheetUse|artificerFields/);
+  });
+
+  test('live workshop separates the held shield, restores the original stack and protects a later charge edit', async () => {
+    const made = await world();
+    const { named, level, read, list, replaceInventory, command } = made;
+    await level(named('Artificer'), 1);
+    const shield = (await list()).items.find(item => item.plans.includes('repulsion-shield'))!;
+    await replaceInventory([{ itemId: shield.id, name: 'Twin shields', quantity: 2, equipped: true }]);
+    const { board, reverse, send, playerUse, correction, group, operations } = await workshopBoard(made);
+    const use = await playerUse();
+    const stack = (await read()).inventory.items[0];
+    const action = { type: 'repel', rowId: stack.rowId, hit: true, target: 'Secret Ogre', distance: 15 } as const;
+    const first = await use(action);
+    const charged = (await read()).inventory.items[1];
+    expect(charged.copy?.charges?.current).toBe(3);
+    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    await reverse(first);
+    expect((await read()).inventory.items).toEqual([stack]);
+    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    await reverse(first);
+    expect((await read()).inventory.items[1]).toEqual(charged);
+    await send({ type: 'setReactionUsed', values: { targetId: 0, used: false } });
+    const second = await use({ ...action, rowId: charged.rowId });
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(2);
+    await reverse(second);
+    expect((await read()).inventory.items[1]).toEqual(charged);
+    await reverse(second);
+    await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);
+    expect((await correction(second))?.correction).toMatchObject({ ok: false, reason: 'resource' });
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
+    await group(second, 'rewind');
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
+    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    // The original payment suddenly fits, but the preceding Rewind had left it alone.
+    await command({ kind: 'setCharges', rowId: charged.rowId, current: 3, expected: (await read()).revisions }).expect(200);
+    await group(second, 'redo');
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(3);
+    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    // A third reaction fits exactly. The older reaction on the same copy no longer does.
+    // Returning just the third charge would erase part of the independent edit.
+    await send({ type: 'setReactionUsed', values: { targetId: 0, used: false } });
+    await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);
+    await use({ ...action, rowId: charged.rowId });
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
+    await group(first, 'rewind');
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
+    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    await group(first, 'redo');
+    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
+    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(JSON.stringify(operations)).not.toMatch(/Secret Ogre|rowId|classId|sheetUse|keptArtificer/);
+  });
+
+  test.each(['Artillerist', 'Reanimator'])('live workshop takes and restores the %s companion with the reaction and any healing', async name => {
+    const reanimator = name === 'Reanimator';
+    const made = await world({ classFile: pinnedClasses(['artificer', 'EFA', reanimator ? 'Reanimator|RHW' : 'Artillerist|EFA']) });
+    const { named, level, act, read, command } = made;
+    const sheet = await level(named('Artificer'), 15, [], named(name, 'subclass'));
+    const create: Extract<ArtificerAction, { type: 'createCompanion' }> = reanimator
+      ? { type: 'createCompanion', kind: 'companion', tools: true, modifications: ['Gaunt', 'Moist', 'Ferocity'] }
+      : { type: 'createCompanion', kind: 'cannon', tools: true, size: 'Small' };
+    const summoned = await act(sheet, create);
+    const ally = summoned.play.artificer!.companions![0];
+    const wounded = await act(summoned, { type: 'companion', index: 0, operation: 'damage', amount: ally.hp - 5 });
+    await command({ kind: 'setHp', hp: 1, expected: wounded.revisions }).expect(200);
+    const { board, reverse, correction, playerUse, operations } = await workshopBoard(made);
+    const use = await playerUse();
+    const version = await use({ type: 'companion', index: 0, operation: reanimator ? 'transfer' : 'detonate' });
+    const verify = async (used: boolean) => {
+      const result = await read();
+      expect(board.state.entityStates[0].reactionUsed).toBe(used);
+      expect(result.vitals.currentHp).toBe(used && reanimator ? 6 : 1);
+      expect(result.play.artificer?.companions).toEqual(used ? [] : wounded.play.artificer?.companions);
+    };
+    await verify(true);
+    await reverse(version);
+    await verify(false);
+    await reverse(version);
+    await verify(true);
+    await act(await read(), { ...create, slot: 'slot:1' });
+    expect((await correction(version))?.correction).toMatchObject({ ok: false, reason: 'resource' });
+    expect(JSON.stringify(operations)).not.toMatch(/companions|modifications|classId|sheetUse/);
+  });
+
+  test.each([false, true])('doffing on the board clears the opening Field on Reset, spent = %s', async spent => {
+    const { boardId, send, check, setArmor, start, read } = await guardianBoard();
+    await check(12, 12);
+    if (spent) {
+      await send(damage(0, 12));
+      await check(0);
+    }
+    await setArmor(false);
+    expect((await read()).play.tempHp).toBe(0);
+    await send(await reviewed(boardId, 'resetEncounter'));
+    await check(0);
+    await send(start);
+    await check(0);
+  });
+
+  test('only the current active copy accepts a player Field and never bundles a second action', async () => {
+    const { board, boardId, server, owner, read, check } = await guardianBoard({ opening: 'none' });
+    const player = await scriptedEncounterClient(await server.connect('/encounter', owner.token), boardId, owner.user.username);
+    const sheet = await read();
+    const request = (events: DnD5eEncounterEvent[], baseVersion = board.state.version) =>
+      emitWithAck(player.socket, 'encounter:request', encounterRequest(events, { encounterId: boardId, baseVersion }));
+    const use = (targetId = 0, action: ArtificerAction = { type: 'defensiveField' }): DnD5eEncounterEvent => ({
+      type: 'useArtificer', values: { targetId, command: { kind: 'artificer', action, expected: sheet.revisions } },
+    });
+    const version = board.state.version;
+    for (const events of [[use(1)], [use(), damage(0, 1)], [use(0, { type: 'nextTurn' })]]) {
+      expect(await request(events)).toMatchObject({ success: false });
+    }
+    expect(await request([use()], version - 1)).toMatchObject({ success: false });
+    expect(await check(0)).toBe(sheet.revisions.play);
+    expect(await request([use()], version)).toMatchObject({ success: true });
+    await board.waitForVersion(version + 1);
+    expect(await request([use()])).toMatchObject({ success: false });
+    expect(await check(12, 12)).toBe(sheet.revisions.play + 1);
+  });
+
+  test('raising and refreshing Defensive Field live owns only the accepted grant through End and doff', async () => {
+    const { read, send, raise, reverse, check, setArmor, boardId, operations, act } = await guardianBoard({ opening: 'none' });
+    const before = await read();
+    await act(before, { type: 'defensiveField' }, 409);
+    expect(await check(0)).toBe(before.revisions.play);
+    const version = await raise();
+    expect(await check(12, 12)).toBe(before.revisions.play + 1);
+    await reverse(version);
+    await check(0);
+    await reverse(version);
+    await check(12, 12);
+    await send(damage(0, 4));
+    await check(8, 12);
+    await raise();
+    await check(12, 12);
+    const tie = await send({ type: 'setTempHp', values: { targetId: 0, tempHp: 12 } });
+    await check(12);
+    await reverse(tie);
+    await check(12, 12);
+    await send(damage(0, 3));
+    await send(await reviewed(boardId, 'endCombat'));
+    await check(9, 12);
+    await setArmor(false);
+    await check(0);
+    expect(JSON.stringify(operations)).not.toMatch(/artificer|defensiveField|classId/i);
+  });
+
+  test.each([false, true])('a Rewind that kept a doffed Field cannot reclaim the grant on Redo, re-equipped = %s', async wornAgain => {
+    const { boardId, send, raise, check, setArmor, group, operations } = await guardianBoard({ opening: 'none' });
+    const grant = await raise();
+    await check(12, 12);
+    await setArmor(false);
+    const edited = await check(12);
+    await group(grant, 'rewind');
+    expect(await check(0)).toBe(edited);
+    // Same suit, empty markers and original build. Only the private Rewind knows it skipped this Field.
+    if (wornAgain) await setArmor(true);
+    const revision = await check(0);
+    await group(grant, 'redo');
+    expect(await check(12)).toBe(revision);
+    await send(await reviewed(boardId, 'endCombat'));
+    if (wornAgain) await setArmor(false);
+    await check(12);
+    expect(JSON.stringify(operations)).not.toMatch(/artificer|fieldOnReset|classId/i);
+  });
+
+  test('a reviewed Field Redo rechecks the worn suit under lock and an edited grant blocks single Undo', async () => {
+    const { boardId, board, server, owner, check, setArmor, correction, read } = await guardianBoard({ opening: 'none' });
+    const player = await scriptedEncounterClient(await server.connect('/encounter', owner.token), boardId, owner.user.username);
+    const grant = board.state.version + 1;
+    await player.send({ type: 'useArtificer', values: { targetId: 0, command: {
+      kind: 'artificer', action: { type: 'defensiveField' }, expected: (await read()).revisions,
+    } } });
+    await board.waitForVersion(grant);
+    const offer = async () => {
+      const entry = (await correction(grant, owner.token))?.correction;
+      if (!entry?.ok) throw new Error(JSON.stringify(entry));
+      return { type: 'history', values: entry.preview } as const;
+    };
+    await player.send(await offer());
+    await board.waitForVersion(grant + 1);
+    await check(0);
+    const redo = await offer();
+    await setArmor(false);
+    const version = board.state.version;
+    const request = encounterRequest([redo], { encounterId: boardId, baseVersion: version });
+    expect(await emitWithAck(player.socket, 'encounter:request', request)).toMatchObject({ success: false });
+    expect((await correction(grant, owner.token))?.correction).toMatchObject({ ok: false, reason: 'resource' });
+    expect(board.state.version).toBe(version);
+    await check(0);
+    await setArmor(true);
+    await player.send(await offer());
+    await board.waitForVersion(version + 1);
+    await check(12, 12);
+    await setArmor(false);
+    expect((await correction(grant, owner.token))?.correction).toMatchObject({ ok: false, reason: 'resource' });
+    await check(12);
+  });
+
+  test('refreshing the same Field still needs sheet access even with no payment or ownership change', async () => {
+    const { campaign, id, owner, boardId, board, server, raise, send, check, correction, playerUse } =
+      await guardianBoard({ opening: 'none' });
+    await raise();
+    await send(damage(0, 4));
+    const use = await playerUse();
+    const refresh = await use({ type: 'defensiveField', tempHp: 'replace' });
+    const player = await scriptedEncounterClient(await server.connect('/encounter', owner.token), boardId, owner.user.username);
+    const offered = (await correction(refresh, owner.token))?.correction;
+    if (!offered?.ok) throw new Error(JSON.stringify(offered));
+    const undo = { type: 'history', values: offered.preview } as const;
+    // The player still controls the token and can set HP but can no longer read its sheet.
+    await campaignService.removePartyMember(campaign.id, id);
+    expect((await correction(refresh, owner.token))?.correction).toEqual({ ok: false, reason: 'unavailable' });
+    const request = encounterRequest([undo], { encounterId: boardId, baseVersion: board.state.version });
+    expect(await emitWithAck(player.socket, 'encounter:request', request)).toMatchObject({ success: false });
+    await campaignService.addPartyMember(campaign.id, id);
+    await check(12, 12);
+    await player.send(undo);
+    await board.waitForVersion(refresh + 1);
+    await check(8, 12);
+  });
+
+  test('a newer matching Field is left intact when Rewind reaches another build', async () => {
+    const { read, save, raise, send, group, check } = await guardianBoard({ opening: 'other' });
+    const first = await raise();
+    const sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, progressionNotes: 'New training' } }).expect(200);
+    expect((await read()).revisions.build).toBeGreaterThan(sheet.revisions.build);
+    await send(damage(0, 12));
+    await raise();
+    const latest = await check(12, 12);
+    await group(first, 'rewind');
+    expect(await check(12, 12)).toBe(latest);
+    await group(first, 'redo');
+    expect(await check(12, 12)).toBe(latest);
+  });
+
+  test('an attacker can undo a hit that spent another player’s Field without reading that sheet', async () => {
+    const { id, campaign, http, server, boardId, board, send, check, correction, setArmor } = await guardianBoard();
+    const attacker = await createPlayer();
+    await campaignService.addMember(campaign.id, attacker.user.id);
+    const own = await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), attacker.token).send({
+      name: 'Archer', size: 'medium', ac: 12, hp: 15, speed: 30, imageUrl: null,
+      abilityScores: { str: 10, dex: 16, con: 12, int: 10, wis: 14, cha: 10 },
+    }).expect(201);
+    await send(addEntity(own.body.entity.templateId));
+    await asToken(http.get(`/api/dnd5e/entities/${id}/pc-sheet?campaignId=${campaign.id}`), attacker.token).expect(404);
+    const player = await scriptedEncounterClient(await server.connect('/encounter', attacker.token), boardId, attacker.user.username);
+    const play = async (event: DnD5eEncounterEvent) => {
+      const version = board.state.version + 1;
+      await player.send(event);
+      await board.waitForVersion(version);
+      return version;
+    };
+    const hit = await play(damage(0, 12));
+    const reverseHit = async () => {
+      const entry = (await correction(hit, attacker.token))?.correction;
+      if (!entry?.ok) throw new Error(JSON.stringify(entry));
+      await play({ type: 'history', values: entry.preview });
+    };
+    await check(0);
+    await reverseHit();
+    await check(12, 12);
+    await reverseHit();
+    await check(0);
+    await setArmor(false);
+    const edited = await check(0);
+    await reverseHit();
+    expect(await check(12)).toBe(edited);
+    await reverseHit();
+    expect(await check(0)).toBe(edited);
+  });
+
+  test('a live Field over equal unrelated points never takes their ownership on Reset', async () => {
+    const { send, raise, reverse, check, setArmor, boardId, start } = await guardianBoard({ opening: 'other' });
+    const opening = await check(12);
+    const tie = await raise();
+    expect(await check(12, 12)).toBe(opening + 1);
+    await reverse(tie);
+    await check(12);
+    await reverse(tie);
+    await check(12, 12);
+    await send(await reviewed(boardId, 'resetEncounter'));
+    await check(12);
+    await send(start);
+    await raise();
+    await setArmor(false);
+    await send(await reviewed(boardId, 'resetEncounter'));
+    await check(12);
+  });
+
+  test('a Moon Druid keeping the opening Field spends Wild Shape without giving up Field ownership', async () => {
+    const { read, command, check, setArmor, boardId, send } = await guardianBoard({ moon: true });
+    const before = await read();
+    await command({ kind: 'druid', action: { kind: 'shape', form: 0, keepTemp: true }, expected: before.revisions }).expect(200);
+    await check(12, 12);
+    expect((await read()).calculated.druidForm?.name).toBe('Wolf');
+    await send(await reviewed(boardId, 'endCombat'));
+    await setArmor(false);
+    await check(0);
+  });
+
+  test('rewinding a Field refresh through a paid Wild Shape restores the remaining points to the melded suit', async () => {
+    const { read, send, raise, check, group, setArmor, boardId, playerUse } = await guardianBoard({ moon: true });
+    const pool = (await read()).build.pools.find(row => row.resourceKey === 'wild-shape')!.id;
+    const form = async () => {
+      const sheet = await read();
+      return [sheet.calculated.druidForm?.name, sheet.play.spent[pool] ?? 0];
+    };
+    await send(damage(0, 4));
+    await check(8, 12);
+    const refresh = await raise();
+    await check(12, 12);
+    await send({ type: 'useDruid', values: {
+      targetId: 0, command: { kind: 'druid', action: { kind: 'shape', form: 0 }, expected: (await read()).revisions },
+    } });
+    const paid = await check(12);
+    expect(await form()).toEqual(['Wolf', 1]);
+    const use = await playerUse();
+    await use({ type: 'defensiveField', tempHp: 'replace' }, false);
+    expect(await check(12)).toBe(paid);
+    await group(refresh, 'rewind');
+    expect(await form()).toEqual([undefined, 0]);
+    expect(await check(8, 12)).toBe(paid + 1);
+    await group(refresh, 'redo');
+    expect(await form()).toEqual(['Wolf', 1]);
+    expect(await check(12)).toBe(paid + 2);
+    await group(refresh, 'rewind');
+    expect(await form()).toEqual([undefined, 0]);
+    await send(await reviewed(boardId, 'endCombat'));
+    await check(8, 12);
+    await setArmor(false);
+    await check(0);
+  });
+
+  test('a grouped Redo can raise the Field after an earlier hit in the group ends Wild Shape', async () => {
+    const { read, command, raise, check, send, group } = await guardianBoard({ moon: true });
+    await command({ kind: 'druid', action: { kind: 'shape', form: 0, keepTemp: true }, expected: (await read()).revisions }).expect(200);
+    const hit = await send(damage(0, 13));
+    await send({ type: 'heal', values: { targetId: 0, amount: 1 } });
+    expect((await read()).calculated.druidForm).toBeUndefined();
+    await raise();
+    await check(12, 12);
+    await group(hit, 'rewind');
+    expect((await read()).calculated.druidForm?.name).toBe('Wolf');
+    await check(12, 12);
+    await group(hit, 'redo');
+    expect((await read()).calculated.druidForm).toBeUndefined();
+    await check(12, 12);
+  });
+
+  test('a Field Redo cannot replace unrelated points while a later Wild Shape still melds the suit', async () => {
+    const { read, command, raise, reverse, check, correction, board, boardId } = await guardianBoard({ moon: true, opening: 'other' });
+    const grant = await raise();
+    await reverse(grant);
+    await check(12);
+    const offered = (await correction(grant))?.correction;
+    if (!offered?.ok) throw new Error(JSON.stringify(offered));
+    await command({ kind: 'druid', action: { kind: 'shape', form: 0, keepTemp: true }, expected: (await read()).revisions }).expect(200);
+    const wolf = await read();
+    expect(wolf.calculated.druidForm?.name).toBe('Wolf');
+    expect((await correction(grant))?.correction).toMatchObject({ ok: false, reason: 'resource' });
+    const stale = encounterRequest([{ type: 'history', values: offered.preview }], { encounterId: boardId, baseVersion: board.state.version });
+    expect(await emitWithAck(board.socket, 'encounter:request', stale)).toMatchObject({ success: false });
+    expect(await check(12)).toBe(wolf.revisions.play);
+    await command({ kind: 'druid', action: { kind: 'leave' }, expected: wolf.revisions }).expect(200);
+    await reverse(grant);
+    await check(12, 12);
+    expect((await read()).play.spent).toEqual(wolf.play.spent);
+  });
+
+  test.each([0, 4])('a Moon Druid replacing a Guardian Field after %i damage undoes and redoes the source with the Wild Shape use', async hit => {
+    const { read, send, reverse, check, setArmor, boardId } = await guardianBoard({ moon: true });
+    if (hit) await send(damage(0, hit));
+    const before = await read();
+    const version = await send({ type: 'useDruid', values: {
+      targetId: 0, command: { kind: 'druid', action: { kind: 'shape', form: 0 }, expected: before.revisions },
+    } });
+    expect(await check(12)).toBe(before.revisions.play + 1);
+    const paid = await read();
+    expect(paid.calculated.druidForm?.name).toBe('Wolf');
+    expect(paid.play.spent).not.toEqual(before.play.spent);
+    await reverse(version);
+    await check(12 - hit, 12);
+    expect((await read()).play.spent).toEqual(before.play.spent);
+    await reverse(version);
+    await check(12);
+    expect((await read()).play.spent).toEqual(paid.play.spent);
+    await send(await reviewed(boardId, 'endCombat'));
+    await setArmor(false);
+    await check(12);
+  });
+
+  test('only the bound Guardian field follows damage, grant, correction, Undo, Redo, Reset and End', async () => {
+    const { boardId, send, check, reverse, setArmor, start, operations } = await guardianBoard();
     const opening = await check(12, 12);
     await send({ type: 'setTempHp', values: { targetId: 1, tempHp: 5 } });
     await send(damage(0, 4));

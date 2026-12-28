@@ -666,6 +666,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const change = buildChange(base, effectiveFields);
   const previewEntity = base.entity;
   const previewBuild = change.build;
+  // Both the typed value and its placeholder edit base AC. A passing effect such as Resilience applies after either.
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const sizes = pcVitalEffects(previewBuild).size;
   const sizeRule = sizes?.filter(entry => entry.level <= preview.level).at(-1);

@@ -1,6 +1,8 @@
-import { druidStands, sheetPayments } from "src/services/encounters/dnd5e/history/druidHistory.js";
+import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
+import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
 import type { PoolConnection } from "mysql2/promise";
 import { masteryPayments, monkBoardStands } from "src/services/encounters/dnd5e/history/monkHistory.js";
+import { artificerFieldStands } from "src/services/encounters/dnd5e/history/artificerFieldReplay.js";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
@@ -62,11 +64,7 @@ const viewerOf = ({ user }: Scope, campaignId: number) => ({ isGm: Boolean(user.
 async function paidSheets(db: PoolConnection, scope: Scope, campaignId: number, history: readonly ActionRecord[]) {
   const { user } = scope;
   const sheets = new Map<number, PoolStands>();
-  const asked = new Set(history.flatMap(action => user.is_gm || action.actorUserId === user.id ? [
-    ...sheetPayments(action).map(payment => payment.entityId),
-    ...masteryPayments(action).map(payment => payment.entityId),
-    ...action.sheetUse?.artificer || action.sheetUse?.monk ? [action.sheetUse.entityId] : [],
-  ] : []));
+  const asked = new Set(history.flatMap(action => user.is_gm || action.actorUserId === user.id ? paymentOwners(action) : []));
   for (const entityId of asked) {
     const stands = await readPoolStands(db, entityId, viewerOf(scope, campaignId));
     if (stands) sheets.set(entityId, stands);
@@ -92,10 +90,12 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
     boardMonks: state.phase === "running" ? await monkBoardStands(db, history) : undefined,
+    artificerBoardFields: state.phase === "running" ? await artificerFieldStands(db, campaignId, history) : undefined,
   };
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
   context.mayReadCast = entityId => sheets.has(entityId);
   context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.pools.get(poolId) ?? null : undefined;
+  context.artificerOf = entityId => sheets.get(entityId)?.artificer;
   context.monkOf = entityId => sheets.get(entityId)?.monk;
   const events = (await combatEventsModel.listForHistory(encounterId, db)).map(toCombatEventRecord);
   return { state, context, events, sheets };
@@ -315,7 +315,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       if (!stands || instanceId === undefined) return [];
       // One that is gone from the sheet has the name it was paid under.
       const pool = stands.pools.get(poolId);
-      const label = pool?.label ?? [...masteries, ...targets.flatMap(sheetPayments)]
+      const label = pool?.label ?? targets.flatMap(sheetPayments)
         .flatMap(use => use.entityId === entityId ? use.pools : [])
         .find(fact => fact.poolId === poolId)!.label;
       const now = pool ? left(pool, pool.spent) : null;
