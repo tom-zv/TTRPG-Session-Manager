@@ -13,7 +13,7 @@
     "dev:client": "cd client && cross-env NODE_ENV=development npm run dev",
 
     "build:shared": "cd shared && tsc && tsc-alias",
-    "build:all": "cross-env NODE_ENV=production npm run build:shared && npm run build:client && npm run build:server",
+    "build:all": "npm run build:client && npm run build:server",
     "build:client": "cd client && cross-env NODE_ENV=production npm run build",
     "build:server": "cd server && cross-env NODE_ENV=production npm run build",
 

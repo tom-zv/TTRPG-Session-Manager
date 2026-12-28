@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "backend server for TTRPG Session Manager",
   "type": "module",
-  "main": "dist/src/index.js",
+  "main": "dist/server/src/index.js",
   "scripts": {
     "start": "node dist/server/src/index.js",
     "dev": "tsx src/index.ts",
