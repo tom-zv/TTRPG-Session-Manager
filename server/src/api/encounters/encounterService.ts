@@ -111,17 +111,12 @@ async function updateEncounter(
   id: number,
   data: encounterUpdateDataDB
 ): Promise<EncounterDB> {
-  const result = await encounterModel.updateEncounter(id, data);
-
-  if (!result) {
-    throw new Error(`Failed to update encounter with ID ${id}`);
-  }
+  // True for every row that exists, also when the values it already had are saved again.
+  if (!(await encounterModel.updateEncounter(id, data))) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
 
   const updatedEncounterDb = await encounterModel.getEncounterDetailsById(id);
-
-  if (!updatedEncounterDb) {
-    throw new Error(`Encounter with ID ${id} not found after update`);
-  }
+  // Another GM can delete it between the two statements.
+  if (!updatedEncounterDb) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
 
   if (data.name !== undefined) notifyPcSheetCampaignChanged(updatedEncounterDb.campaign_id);
   return updatedEncounterDb;

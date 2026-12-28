@@ -119,7 +119,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
    * Join the encounter's room. The acknowledgement carries the current state, so this is also
    * how a client catches up after a reconnect or a gap in the operation stream.
    */
-  join<TState>(encounterId: number): Promise<EncounterJoinAck<TState>> {
+  join<TState>(encounterId: number) {
     return this.sendMessage<EncounterJoinAck<TState>>(EncounterSocketEvents.JOIN, { encounterId });
   }
 

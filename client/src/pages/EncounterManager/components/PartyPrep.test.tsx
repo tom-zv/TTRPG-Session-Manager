@@ -1000,6 +1000,114 @@ describe("Starting HP and Start", () => {
     await waitFor(() => expect(startRequests()).toHaveLength(2));
   });
 
+  const loseStartAndCheck = async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Set all to full HP" }));
+    const start = screen.getByRole("button", { name: "Start round 1" });
+    await user.click(start);
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => apiError(503, "Offline"), { once: true }));
+    await act(async () => socket().ack("encounter:request", { success: false, unconfirmed: true, error: "No answer" }));
+    await screen.findByText(/Could not read the party/);
+    expect(start).toBeDisabled();
+    return { user, start, check: screen.getByRole("button", { name: "Check the board" }) };
+  };
+
+  test("Check the board drops only the changed PC and an explicit Start sends the new review once", async () => {
+    const { user, start, check } = await loseStartAndCheck();
+    const bram = { instanceId: 0, reviewed: vitals(14, 5) };
+    review = { ...review, party: [bram, review.party[1]] };
+    const release = hold();
+    await user.click(check);
+    await screen.findByText(/Reading the party/);
+    expect(start).toBeDisabled();
+    release();
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(screen.getByText(/Bram's sheet or fight changed/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Starting HP for Bram")).toHaveValue("14");
+    expect(screen.getByLabelText("Starting HP for Cora")).toHaveValue("28");
+    expect(requests()).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Full HP for Bram" }));
+    await user.click(start);
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(startRequests()[1].requestedEvents[0].values).toEqual({ openingHp: { expectedVersion: 3, choices: [
+      { ...review.party[1], hp: "full" }, { ...bram, hp: "full" },
+    ] } });
+  });
+
+  test("Check the board retires Set all when a PC leaves and keeps the remaining choice", async () => {
+    const { user, start, check } = await loseStartAndCheck();
+    review = { ...review, version: 4, party: [review.party[0]] };
+    await act(async () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-4", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "rosterChange", values: { type: "edit", instanceId: 1, affiliation: "ally" } }] }));
+    await user.click(check);
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(screen.getByText(/The party changed. Review Set all/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Starting HP for Cora")).toBeNull();
+    expect(requests()).toHaveLength(1);
+    await user.click(start);
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(startRequests()[1].requestedEvents[0].values).toEqual({ openingHp: {
+      expectedVersion: 4, choices: [{ ...review.party[0], hp: "full" }],
+    } });
+  });
+
+  test("Check the board keeps an unchanged whole party and waits for another Start", async () => {
+    const { user, start, check } = await loseStartAndCheck();
+    await user.click(check);
+    await screen.findByText(/The board is still in setup/);
+    expect(requests()).toHaveLength(1);
+    await user.click(start);
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(startRequests()[1].requestedEvents[0].values).toEqual({ openingHp: {
+      expectedVersion: 3, wholeParty: true, choices: review.party.map(pc => ({ ...pc, hp: "full" })),
+    } });
+  });
+
+  test("Check the board cannot unlock Start on a review older than the one now displayed", async () => {
+    const { user, start, check } = await loseStartAndCheck();
+    const delayed = Promise.withResolvers<void>();
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", async () => {
+      await delayed.promise;
+      return json({ ...review, party: [review.party[0]] });
+    }, { once: true }));
+    await user.click(check);
+    await screen.findByText(/Reading the party/);
+    const panel = screen.getByRole("button", { name: "Starting HP" });
+    await user.click(panel);
+    await user.click(panel);
+    await waitFor(() => expect(screen.queryByText(/Reading the party/)).toBeNull());
+    await act(async () => delayed.resolve());
+    expect(start).toBeDisabled();
+    expect(screen.queryByText(/The party changed/)).toBeNull();
+    await user.click(check);
+    await screen.findByText(/The board is still in setup/);
+    expect(screen.getByLabelText("Starting HP for Cora")).toHaveValue("28");
+    expect(requests()).toHaveLength(1);
+  });
+
+  test.each(["Check the board", "Starting HP"])("a delayed check cannot reopen setup after %s says it ended", async source => {
+    const { user, start, check } = await loseStartAndCheck();
+    const release = hold();
+    await user.click(check);
+    await screen.findByText(/Reading the party/);
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => apiError(409, "Setup ended")));
+    if (source === "Check the board") await user.click(check);
+    else {
+      const panel = screen.getByRole("button", { name: "Starting HP" });
+      await user.click(panel);
+      await user.click(panel);
+    }
+    await waitFor(() => expect(screen.queryByText(/Reading the party/)).toBeNull());
+    await act(async () => release());
+    expect(start).toBeDisabled();
+    expect(screen.getByText(/Setup has ended on the board/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check the board" })).toBeNull();
+    expect(requests()).toHaveLength(1);
+  });
+
   describe("the keyboard after Start", () => {
     beforeEach(() => server.use(
       http.get("/api/dnd5e/encounters/301/history", () => json({

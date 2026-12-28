@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
@@ -1470,7 +1471,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
     const gate = refuse();
-    socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+    socket().autoAck("encounter:join", () => ({ success: false, code: EncounterErrorCode.ENCOUNTER_NOT_FOUND, error: "Admission declined" }));
 
     if (via === "a transport reconnect") act(() => { socket().serverDisconnect(); socket().serverConnect(); });
     else await loseNextAction(user);

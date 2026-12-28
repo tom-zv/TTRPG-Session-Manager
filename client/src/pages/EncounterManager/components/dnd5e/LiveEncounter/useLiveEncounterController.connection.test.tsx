@@ -2,6 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -147,7 +148,10 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
 });
 
-test("1617 · a rejoin the server refuses hides the player's board and sheet, reads the selection again and offers Reconnect", async () => {
+test.each([
+  { success: false, code: EncounterErrorCode.ENCOUNTER_NOT_FOUND, error: "Board unavailable" },
+  { success: false, error: "An older server refused admission" },
+])("a refused rejoin ($error) hides the player's board and sheet and checks the selection until readmitted", async refusal => {
   const user = userEvent.setup();
   let selectionReads = 0;
   server.use(http.get("/api/campaigns/1/current-encounter", () => { selectionReads += 1; return json({ encounter }); }));
@@ -157,7 +161,7 @@ test("1617 · a rejoin the server refuses hides the player's board and sheet, re
   );
   await user.click(await screen.findByRole("button", { name: /^My Sheet/i }));
   const reads = selectionReads;
-  socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+  socket().autoAck("encounter:join", () => refusal);
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
 
   // Neither the board nor the private sheet stays drawn once the server will not admit this player.
@@ -167,9 +171,58 @@ test("1617 · a rejoin the server refuses hides the player's board and sheet, re
   expect(screen.queryByRole("button", { name: /^My Sheet/i })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 
-  // A transient refusal is not a loss: Reconnect joins again and the board returns.
+  // A missing reply cannot undo the refusal.
+  socket().autoAck("encounter:join", () => undefined);
+  await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+  expect(screen.queryByText(/Goblin/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^My Sheet/i })).toBeNull();
+
+  // Only a new admission brings the board back.
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
   await user.click(await screen.findByRole("button", { name: "Reconnect" }));
   await waitFor(() => expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0));
   expect(screen.queryByText(/no longer available to you/)).toBeNull();
+});
+
+const renderPlayerController = () => renderHookWithProviders(() => useLiveEncounterController({
+  system: "dnd5e", campaignId: campaign.id, encounterId: encounter.id, isGm: false,
+  playerBoard: { details: encounter },
+}), { user: player, campaigns: [campaign], route: "/encounter-manager/1" });
+
+test.each(["temporary failure", "timeout"])("a %s on rejoin keeps the admitted player board read-only", async failure => {
+  const { result } = renderPlayerController();
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  act(() => socket().serverDisconnect());
+  if (failure === "timeout") {
+    vi.spyOn(socket(), "timeout").mockReturnValueOnce({
+      emit: (_event, _request, answer) => {
+        if (typeof answer === "function") answer(new Error("operation has timed out"));
+        return socket();
+      },
+    });
+  } else {
+    socket().autoAck("encounter:join", () => ({
+      success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Membership service not found",
+    }));
+  }
+  act(() => socket().serverConnect());
+  const message = failure === "timeout" ? "Encounter socket acknowledgement timed out" : "Membership service not found";
+  await waitFor(() => expect(result.current.lifecycleError).toBe(message));
+  expect(result.current).toMatchObject({ connectionLost: true, isWritable: false, hasDataError: false, unavailable: false });
+  expect(result.current.encounter).not.toBeNull();
+});
+
+test("a late refusal from a superseded join leaves the newer admission alone", async () => {
+  const { result } = renderPlayerController();
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  socket().holdAcks("encounter:join");
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  expect(result.current.isWritable).toBe(false);
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  await act(async () => socket().ack("encounter:join", {
+    success: false, code: EncounterErrorCode.ENCOUNTER_NOT_FOUND, error: "Encounter not found",
+  }));
+  expect(result.current).toMatchObject({ isWritable: true, unavailable: false, lifecycleError: null });
 });

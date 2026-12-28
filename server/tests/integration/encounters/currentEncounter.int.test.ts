@@ -2,6 +2,7 @@ import { confirmation, reviewed } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Socket } from "socket.io-client";
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterJoinAck, EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -47,6 +48,8 @@ const send = (socket: Socket, encounterId: number, event: DnD5eEncounterEvent) =
 const join = (socket: Socket, encounterId: number) =>
   emitWithAck(socket, "encounter:join", { encounterId }) as Promise<EncounterJoinAck>;
 
+const missingBoard = { success: false, code: EncounterErrorCode.ENCOUNTER_NOT_FOUND, error: "Encounter not found" };
+
 const phase = (type: "startCombat" | "endCombat" | "resetEncounter"): DnD5eEncounterEvent => ({ type, values: {} });
 
 /** Join as the GM, add one combatant and start combat. */
@@ -81,7 +84,7 @@ test("a start selects the board after commit, end keeps it, another campaign is 
   // Opening prep selects nothing; a player cannot join it and the campaign waits.
   expect(await join(gmSocket, a)).toMatchObject({ success: true });
   expect(await currentOf(agent, player, ashes.id)).toBeNull();
-  expect(await join(playerSocket, a)).toMatchObject({ success: false, error: "Encounter not found" });
+  expect(await join(playerSocket, a)).toEqual(missingBoard);
   // Editing the status label is metadata only.
   await asToken(agent.put(`/api/dnd5e/encounters/${a}`), gm.token).send({ data: { status: "active" } });
   expect(await currentOf(agent, player, ashes.id)).toBeNull();
@@ -208,7 +211,8 @@ test("joins and watches check campaign access, and a delayed join of an old boar
   await prepareAndStart(gmSocket, a, entity);
 
   await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), outsider.token).expect(404);
-  expect(await join(outsiderSocket, a)).toMatchObject({ success: false, error: "Encounter not found" });
+  expect(await join(outsiderSocket, a)).toEqual(missingBoard);
+  expect(await join(outsiderSocket, 2_147_483_647)).toEqual(missingBoard);
   expect(await emitWithAck(outsiderSocket, CampaignSocketEvents.WATCH, { campaignId: campaign.id }))
     .toMatchObject({ success: false });
 
@@ -226,7 +230,7 @@ test("joins and watches check campaign access, and a delayed join of an old boar
   expect(await join(playerSocket, b)).toMatchObject({ success: true });
   release();
   await busy;
-  expect(await lateJoinA).toMatchObject({ success: false, error: "Join superseded" });
+  expect(await lateJoinA).toMatchObject({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Join superseded" });
   // Only the abandoned join's acknowledgement says so; the socket's current board hears nothing.
   expect(socketErrors).toEqual([]);
 
@@ -283,8 +287,7 @@ test("a join that waits behind a reset is refused once the reset has cleared the
 
   expect(await reset).toEqual({ success: true });
   const answer = await lateJoin;
-  expect(answer).toMatchObject({ success: false, error: "Encounter not found" });
-  expect(answer).not.toHaveProperty("encounterState");
+  expect(answer).toEqual(missingBoard);
   expect(await currentOf(agent, player, campaign.id)).toBeNull();
   // The refused socket is not in the room: a later start of A sends it nothing.
   expect(await send(gmSocket, a, phase("startCombat"))).toEqual({ success: true });
@@ -304,7 +307,7 @@ test("a join that waits while another start replaces the board is refused and le
   const idle = vi.spyOn(encounterEngineManager, "startInactivityTimeout");
   await release();
 
-  expect(await lateJoin).toMatchObject({ success: false, error: "Encounter not found" });
+  expect(await lateJoin).toEqual(missingBoard);
   expect(idle).toHaveBeenCalledWith(a);
 });
 
@@ -322,7 +325,7 @@ test.each(["access check", "engine load"])("a superseded join whose %s fails ans
   expect(await join(playerSocket, b)).toMatchObject({ success: true });
   fail();
 
-  expect(await oldJoin).toMatchObject({ success: false, error: "storage unavailable" });
+  expect(await oldJoin).toMatchObject({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "storage unavailable" });
   const onB = waitForEvent(playerSocket, "encounter:operation");
   expect(await send(gmOnB, b, { type: "damage", values: { targetId: 0, amount: 1 } })).toEqual({ success: true });
   expect(((await onB)[0] as EncounterOperation).encounterId).toBe(b);
@@ -333,8 +336,8 @@ test("a failed join that nothing superseded still reports a connection error", a
   const { a, playerSocket } = await startedBoard();
   vi.spyOn(encounterModel, "getEncounterDetailsById").mockRejectedValueOnce(new Error("storage unavailable"));
   const reported = waitForEvent(playerSocket, "error");
-  expect(await join(playerSocket, a)).toMatchObject({ success: false, error: "storage unavailable" });
-  expect((await reported)[0]).toMatchObject({ message: "storage unavailable" });
+  expect(await join(playerSocket, a)).toMatchObject({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "storage unavailable" });
+  expect((await reported)[0]).toMatchObject({ code: EncounterErrorCode.REQUEST_FAILED, message: "storage unavailable" });
 });
 
 test("removing a member signals their active campaign watch before the next admission check", async () => {
@@ -344,6 +347,10 @@ test("removing a member signals their active campaign watch before the next admi
   const campaign = await createCampaign(gm.user, { members: [player.user] });
   const server = await startSocketServer();
   const socket = await server.connect("/encounter", player.token);
+  const board = await createEncounter(gm, campaign.id, "Current");
+  const gmSocket = await server.connect("/encounter", gm.token);
+  await prepareAndStart(gmSocket, board, await createEntity(agent, gm));
+  expect(await join(socket, board)).toMatchObject({ success: true });
   const watch = { campaignId: campaign.id };
   expect(await emitWithAck(socket, CampaignSocketEvents.WATCH, watch)).toEqual({ success: true });
 
@@ -351,5 +358,6 @@ test("removing a member signals their active campaign watch before the next admi
   await asToken(agent.delete(`/api/campaigns/${campaign.id}/members/${player.user.id}`), gm.token).expect(204);
   expect(await signal).toEqual([watch]);
   await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), player.token).expect(404);
+  expect(await join(socket, board)).toEqual(missingBoard);
   expect(await emitWithAck(socket, CampaignSocketEvents.WATCH, watch)).toMatchObject({ success: false });
 });

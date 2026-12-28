@@ -204,3 +204,55 @@ test("A trimmed 128-character rename survives a later location-only edit", async
   await asToken(agent.put(`${base}/${id}`), gm.token).send({ data: { location: "Tower" } }).expect(200);
   expect(await details(id)).toMatchObject({ name, location: "Tower" });
 });
+
+test("Malformed edits are refused whole and leave the encounter as it was", async () => {
+  const { agent, gm, create, details } = await setup();
+  const id = await create({
+    name: "Ford", description: "Ambush", location: "Bridge", difficulty: "Moderate",
+    gmNotes: { text: "Hidden guards", timestamp: "2026-12-21T00:00:00.000Z" },
+  });
+  const before = await details(id);
+  const put = (body: object | undefined, target: number | string = id) =>
+    asToken(agent.put(`${base}/${target}`), gm.token).send(body);
+  const bodies: (object | undefined)[] = [
+    undefined, {}, ...[null, "Crossing", ["Crossing"], {}, { phase: "ended" }, { campaignId: 2, id: 3 }].map(data => ({ data })),
+    // A good name beside a bad field is not saved either.
+    ...[
+      { description: 42 }, { description: null }, { description: "x".repeat(65_536) },
+      { location: ["Tower"] }, { location: "🐉".repeat(129) }, { difficulty: { level: "hard" } }, { difficulty: "x".repeat(65) },
+      { status: null }, { status: "" }, { status: "ended" }, { status: ["active"] },
+      { gmNotes: null }, { gmNotes: "Nobody" }, { gmNotes: [] }, { gmNotes: { text: 42, timestamp: "" } }, { gmNotes: { text: "Nobody" } },
+    ].map(field => ({ data: { name: "Crossing", ...field } })),
+  ];
+  for (const body of bodies) {
+    const response = await put(body);
+    expect.soft(response.status, JSON.stringify(body)?.slice(0, 80)).toBe(400);
+    expect.soft(await details(id)).toEqual(before);
+  }
+  for (const target of ["0", "-1", "1.5", "ford", `${id}x`]) {
+    expect.soft((await put({ data: { name: "Crossing" } }, target)).status, target).toBe(400);
+  }
+  expect(await details(id)).toEqual(before);
+});
+
+test("A rename after another GM deleted the encounter answers not found, unlike saving the same name", async () => {
+  const { agent, gm, player, campaignId, create, details, current } = await setup();
+  await startSocketServer();
+  const selected = await create({ name: "Ford" });
+  await currentEncounterModel.setCurrentEncounter(corePool, selected);
+  const id = await create({ name: "Bridge" });
+  const rename = (name: string, token = gm.token) => asToken(agent.put(`${base}/${id}`), token).send({ data: { name } });
+  const before = await details(id);
+  await rename("Bridge").expect(200);
+  expect(await details(id)).toEqual(before);
+
+  const otherGm = await createGm();
+  const review = await asToken(agent.get(`${base}/${id}/lifecycle`), otherGm.token)
+    .query({ campaignId, action: "deleteEncounter" }).expect(200);
+  await asToken(agent.delete(`${base}/${id}`), otherGm.token).send({ campaignId, review: review.body.review }).expect(200);
+  await rename("Crossing").expect(404, { message: "Encounter not found" });
+  await rename("Crossing", player.token).expect(403);
+  await expectBoards(selected);
+  expect(await details(selected)).toMatchObject({ name: "Ford" });
+  expect(await current()).toBe(selected);
+});

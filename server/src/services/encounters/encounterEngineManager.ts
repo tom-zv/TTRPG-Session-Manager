@@ -103,14 +103,22 @@ export class EncounterEngineManager {
         
         console.log(`Cleaning up encounter engine for encounter ${encounterId}`);
         
-        // Clear any pending timeout
-        this.clearInactivityTimeout(encounterId);
-        
-        // Persist final state
+        // Keep the idle timer as an ownership token through both writes. Shutdown cancels it up front.
+        const timeout = this.inactivityTimeouts.get(encounterId);
+        if (!onlyIfInactive) {
+            this.clearInactivityTimeout(encounterId);
+        }
+
         await engine.cleanup();
-        
-        if (onlyIfInactive && encounterConnectionManager.getUserCount(encounterId) > 0) {
-            return;
+
+        if (onlyIfInactive) {
+            if (this.inactivityTimeouts.get(encounterId) !== timeout) {
+                return;
+            }
+            this.clearInactivityTimeout(encounterId);
+            if (encounterConnectionManager.getUserCount(encounterId) > 0) {
+                return;
+            }
         }
 
         // Remove from active engines only if this cleanup still owns the current engine.
@@ -148,7 +156,15 @@ export class EncounterEngineManager {
             }
 
             console.log(`Inactivity timeout reached for encounter ${encounterId}, cleaning up`);
-            await this.cleanupEngine(encounterId, { onlyIfInactive: true });
+            try {
+                await this.cleanupEngine(encounterId, { onlyIfInactive: true });
+            } catch (error) {
+                console.error(`Failed to save inactive encounter ${encounterId}`, error);
+                if (this.inactivityTimeouts.get(encounterId) === timeout &&
+                    encounterConnectionManager.getUserCount(encounterId) === 0) {
+                    this.startInactivityTimeout(encounterId);
+                }
+            }
         }, this.TIMEOUT_DURATION);
         
         this.inactivityTimeouts.set(encounterId, timeout);

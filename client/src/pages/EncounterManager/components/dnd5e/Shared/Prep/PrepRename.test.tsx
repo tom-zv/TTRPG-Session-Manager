@@ -42,6 +42,20 @@ test("a refused rename keeps the typed name, and the next try saves it once", as
   expect(sent).toEqual([{ data: { name: "Ford at dawn" } }, { data: { name: "Ford at dawn" } }]);
 });
 
+test("renaming an encounter another GM deleted says so and keeps the typed name", async () => {
+  server.use(http.put("/api/dnd5e/encounters/9", () => apiError(404, "Encounter not found")));
+  const { user, queryClient, onRenamed, onUnanswered } = renderRename();
+  const details = ENCOUNTER_KEYS.details(1, 1, 9);
+  queryClient.setQueryData(details, { name: "Ford" });
+  await user.click(rename());
+  await user.type(field(), " at dawn{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("This encounter was deleted.");
+  expect(field()).toHaveValue("Ford at dawn");
+  expect(onRenamed).not.toHaveBeenCalled();
+  expect(onUnanswered).not.toHaveBeenCalled();
+  expect(queryClient.getQueryState(details)?.isInvalidated).toBe(false);
+});
+
 test("a rename without an answer is not told as refused, and only the lists are read again", async () => {
   let sent = 0;
   server.use(http.put("/api/dnd5e/encounters/9", () => ++sent === 1 ? HttpResponse.error() : json({})));

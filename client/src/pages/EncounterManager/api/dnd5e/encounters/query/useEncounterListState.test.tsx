@@ -14,7 +14,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { go, RouterProbe } from "src/test/routerProbe.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { ENCOUNTER_KEYS } from "./keys.js";
 import { useCreateDnD5eEncounter, useDeleteDnD5eEncounter } from "./useDnD5eEncounterMutations.js";
 import { useEncounterListState } from "./useEncounterListState.js";
@@ -205,6 +205,28 @@ describe("reads that straddle a change", () => {
     act(() => fakeSocket("/encounter").serverConnect());
     await waitFor(() => expect(named(result.current)).toBe("Copper Mine running"));
   });
+});
+
+test("a GM whose watch got no reply reads the selection again, and an open board stays in place", async () => {
+  const socket = fakeSocket("/encounter");
+  let shown: State | undefined;
+  const Probe = () => { shown = useEncounterListState(ASHES); return null; };
+  server.use(http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: ford })));
+  renderWithProviders(<><EncounterManager /><Probe /><RouterProbe /></>, {
+    user: gm, route: `/encounter-manager/${ASHES}/${ford.id}`, campaigns: [testCampaign({ id: ASHES })],
+  });
+  const board = await screen.findByText("Open board");
+  await waitFor(() => expect(shown && named(shown)).toBe("Blackwater Ford running"));
+
+  current = shows(mine);
+  act(() => socket.ack("campaign:watch"));
+  await waitFor(() => expect(shown && named(shown)).toBe("Copper Mine running"));
+  await waitFor(() => expect(socket.emitsOf("campaign:watch")).toHaveLength(2), { timeout: 4_000 });
+  current = shows(ford);
+  act(() => socket.ack("campaign:watch", { success: true }));
+  await waitFor(() => expect(shown && named(shown)).toBe("Blackwater Ford running"));
+  expect(screen.getByText("Open board")).toBe(board);
+  expect(currentUrl()).toBe(`/encounter-manager/${ASHES}/${ford.id}`);
 });
 
 describe("another campaign or session in a view that stays mounted", () => {

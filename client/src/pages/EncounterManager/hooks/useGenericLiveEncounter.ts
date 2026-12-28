@@ -14,7 +14,7 @@ import {
   SystemType,
 } from "shared/domain/encounters/coreEncounter.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
-import { EncounterError } from "shared/sockets/encounters/errors.js";
+import { EncounterError, EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { EncounterActions, TransmitBatch } from "../services/EncounterActions.js";
 import type { QueryKeyProvider } from "../services/LocalStateManager.js";
 import { LiveOperationQueue } from "../services/LiveOperationQueue.js";
@@ -23,8 +23,10 @@ import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
-/** What a refused join says when the viewer may no longer open the board. */
-const ACCESS_REFUSAL = /not found|not authori[sz]ed|not authenticated|membership/i;
+const refusesAccess = (code: EncounterErrorCode) =>
+  code === EncounterErrorCode.ENCOUNTER_NOT_FOUND ||
+  code === EncounterErrorCode.NOT_AUTHENTICATED ||
+  code === EncounterErrorCode.NOT_AUTHORIZED;
 /** What a control beside its own field says when its request got no answer. */
 export const NO_ANSWER_NOTICE = "No answer. It may have applied. Check the board before repeating it.";
 /** The `commandError` of a request without an acknowledgement, which is no refusal. */
@@ -197,7 +199,6 @@ export function useGenericLiveEncounter<
   // The last read of the board after a failed send did not finish, so no state came back from it.
   const [readFailed, setReadFailed] = useState(false);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
-  const syncCount = useRef(0);
   // Automatic reconnection gave up; only the Reconnect button gets the session back.
   const [reconnectGaveUp, setReconnectGaveUp] = useState(false);
   // The encounter was deleted while this session was open.
@@ -406,15 +407,20 @@ export function useGenericLiveEncounter<
 
     // Deletion is final for this visit, even if the shared socket reconnects or a join is in flight.
     let deleted = false;
+    // A reconnect or recovery read supersedes every older join, including its failure.
+    let joinGeneration = 0;
+    const isCurrentJoin = (joining: number) => !deleted && isCurrentSession() && joining === joinGeneration;
+
     /** Join (or re-join) the encounter's room; the acknowledgement carries the current state. */
-    const joinEncounter = async (): Promise<TState | undefined> => {
+    const joinEncounter = async (joining: number): Promise<TState | undefined> => {
       const socketService = socketServiceRef.current;
       if (!socketService || deleted || !isCurrentSession()) return undefined;
 
       const joinAck = await socketService.join<TState>(encounterId);
-      if (deleted || !isCurrentSession()) return undefined;
+      if (!isCurrentJoin(joining)) return undefined;
       if (!joinAck.success) {
-        if (!("unconfirmed" in joinAck) && ACCESS_REFUSAL.test(joinAck.error)) {
+        // Older servers give no reason for an explicit failure. Withhold player details until readmitted.
+        if (!("unconfirmed" in joinAck) && ("code" in joinAck ? refusesAccess(joinAck.code) : !isGm)) {
           setAccessRefused(true);
           // What players are shown, and which campaigns this account may open, decide what comes next.
           if (userId !== undefined) {
@@ -456,7 +462,7 @@ export function useGenericLiveEncounter<
       // Admission is proven by the state itself, never by the join answering before its templates and state arrive.
       setAccessRefused(false);
       setJoinedVisit(JSON.stringify([encounterId, campaignId, isGm, userId]));
-      syncCount.current += 1;
+      setReadFailed(false);
       setSyncs(count => count + 1);
       onLiveChange?.(encounterState);
       // A join or resync may skip operations that changed the combat log.
@@ -472,11 +478,17 @@ export function useGenericLiveEncounter<
       }
     };
 
-    const syncFromServer = async (): Promise<void> => {
-      const encounterState = await joinEncounter();
-      if (encounterState) {
+    const syncFromServer = async (joining: number): Promise<boolean> => {
+      try {
+        const encounterState = await joinEncounter(joining);
+        if (!encounterState || !isCurrentJoin(joining)) return false;
         setLifecycleError(null);
         commitServerState(encounterState);
+        return true;
+      } catch (error) {
+        // A gap can overtake a recovery read. Its failure must offer the waiting draft a retry too.
+        if (isCurrentJoin(joining)) setReadFailed(true);
+        throw error;
       }
     };
 
@@ -511,7 +523,7 @@ export function useGenericLiveEncounter<
           invalidateStats(phaseAfter, phaseBefore === phaseAfter ? true : undefined);
         }
       },
-      resync: syncFromServer,
+      resync: async () => { await syncFromServer(++joinGeneration); },
       onError: (error) => {
         if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
       },
@@ -543,21 +555,18 @@ export function useGenericLiveEncounter<
 
     // A refused control can reveal a missed operation or a changed template without a version gap.
     // Callers that ask while a read is under way share it: one failed send, one read.
-    let reading: Promise<boolean> | undefined;
-    const readBoard = async () => {
+    let reading: { joining: number; result: Promise<boolean> } | undefined;
+    const readBoard = async (joining: number) => {
       setReadFailed(false);
       let committed = false;
       try {
-        const before = syncCount.current;
-        await syncFromServer();
-        committed = syncCount.current !== before;
+        committed = await syncFromServer(joining);
+        if (!committed || !isCurrentJoin(joining)) return committed;
         operationQueue.flush();
         const state = getState();
         if (isCurrentSession() && state) await refreshTemplates?.(queryClient, state);
       } catch (error) {
-        if (isCurrentSession()) {
-          // A failed template refresh still follows a committed state: only a missing state is a failed read.
-          if (!committed) setReadFailed(true);
+        if (isCurrentJoin(joining)) {
           setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
         }
       }
@@ -565,14 +574,18 @@ export function useGenericLiveEncounter<
     };
     rejoinRef.current = async () => {
       if (!isCurrentSession() || !isLifecycleReadyRef.current) return false;
-      reading ??= readBoard().finally(() => { reading = undefined; });
-      return reading;
+      if (reading?.joining === joinGeneration) return reading.result;
+      const joining = ++joinGeneration;
+      const result = readBoard(joining).finally(() => {
+        if (reading?.joining === joining) reading = undefined;
+      });
+      reading = { joining, result };
+      return result;
     };
 
     // A dropped connection took its room with it: a join begun on it must not open the board.
-    let connection = 0;
     const markDisconnected = () => {
-      connection += 1;
+      joinGeneration += 1;
       if (isCurrentSession()) {
         isLifecycleReadyRef.current = false;
         setIsLifecycleReady(false);
@@ -584,8 +597,7 @@ export function useGenericLiveEncounter<
         return;
       }
 
-      const joining = connection;
-      const isCurrentJoin = () => !deleted && isCurrentSession() && joining === connection;
+      const joining = ++joinGeneration;
       try {
         setLifecycleError(null);
         // The reconnect that follows a lost answer must not hide that it was lost.
@@ -595,19 +607,19 @@ export function useGenericLiveEncounter<
         setIsLifecycleReady(false);
         isLifecycleReadyRef.current = false;
 
-        const encounterState = await joinEncounter();
+        const encounterState = await joinEncounter(joining);
         if (!encounterState) return;
 
         // Templates first: once the state is cached the view composes entities from them.
         await refreshTemplates?.(queryClient, encounterState);
-        if (!isCurrentJoin()) return;
+        if (!isCurrentJoin(joining)) return;
         commitServerState(encounterState);
 
         isLifecycleReadyRef.current = true;
         setIsLifecycleReady(true);
         operationQueue.flush();
       } catch (error) {
-        if (isCurrentJoin()) {
+        if (isCurrentJoin(joining)) {
           isLifecycleReadyRef.current = false;
           setIsLifecycleReady(false);
           setLifecycleError(

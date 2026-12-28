@@ -45,6 +45,7 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
   // what it shows, and a send reads for itself: it never depends on what the panel is doing.
   const readCount = useRef(0);
   const shown = useRef(0);
+  const latestCheck = useRef(0);
   const board = useRef(0);
   const choicesRef = useRef(choices);
   useEffect(() => { choicesRef.current = choices; });
@@ -59,14 +60,16 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
   }
   const working = state.kind === "sending" || state.kind === "reconciling" || state.kind === "started";
 
-  /** Always the server's answer now, whatever other reads are in flight. Undefined only when the board changed meanwhile. */
-  const readNumbered = useCallback(async (): Promise<{ next: OpeningHpReview; mine: number } | undefined> => {
+  /** Start reads for itself. Panel reads and lost-reply checks yield to a newer check or displayed review. */
+  const readNumbered = useCallback(async (purpose: "panel" | "start" | "check" = "panel"): Promise<{ next: OpeningHpReview; mine: number } | undefined> => {
     const mine = ++readCount.current;
     const at = board.current;
+    if (purpose === "check") latestCheck.current = mine;
+    const superseded = () => at !== board.current || (purpose !== "start" && (mine < latestCheck.current || mine < shown.current));
     setReading("reading");
     try {
       const next = await readOpeningHp(campaignId, encounterId);
-      if (at !== board.current) return undefined;
+      if (superseded()) return undefined;
       if (mine > shown.current) {
         shown.current = mine;
         setReview(next);
@@ -74,11 +77,19 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
       if (mine === readCount.current) setReading("idle");
       return { next, mine };
     } catch (error) {
-      if (at === board.current && mine === readCount.current) setReading("failed");
+      if (superseded()) return undefined;
+      if (error instanceof StartReadError && error.status === 409) {
+        // Even the panel can discover that setup ended. Retire all outstanding reads for this setup.
+        board.current++;
+        setReading("idle");
+        setState({ kind: "ended" });
+        return undefined;
+      }
+      if (mine === readCount.current) setReading("failed");
       throw error;
     }
   }, [campaignId, encounterId]);
-  const read = useCallback(async () => (await readNumbered())?.next, [readNumbered]);
+  const readPanel = () => void readNumbered().catch(() => undefined);
 
   const describe = useCallback((changed: number[], setChanged: boolean) => [
     ...changed.map(id => `${names.get(id) ?? `PC ${id}`}'s sheet or fight changed. Choose again.`),
@@ -88,7 +99,7 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (next) void read().catch(() => undefined);
+    if (next) readPanel();
   };
   const setAll = () => {
     if (!review || working) return;
@@ -126,20 +137,16 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
   const send = async () => {
     setState({ kind: "sending" });
     let request;
-    let reviewed = review;
     if (choices.byPc.size) {
+      let reviewed;
       // Choices go out only on the vitals now. Anything that moved since the GM chose needs another look.
       try {
-        reviewed = await read();
-      } catch (error) {
-        setState({ kind: "refused", notes: [error instanceof StartReadError && error.status === 409
-          ? "Setup has ended on the board. Refresh it." : "Could not read the starting HP. Your choices are kept."] });
+        reviewed = (await readNumbered("start"))?.next;
+      } catch {
+        setState({ kind: "refused", notes: ["Could not read the starting HP. Your choices are kept."] });
         return;
       }
-      if (!reviewed) {
-        setState({ kind: "idle" });
-        return;
-      }
+      if (!reviewed) return;
       const next = reconcile(choices, reviewed);
       if (next.changed.length || next.setChanged) {
         setChoices(next.choices);
@@ -148,7 +155,7 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
       }
       request = openingRequest(choices, reviewed);
     }
-    const sentVersion = reviewed?.version;
+    const at = board.current;
     onStart?.(true);
     const accepted = request ? await actions.global.startWithOpeningHp(request) : await actions.global.start();
     if (accepted) {
@@ -156,25 +163,26 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
       return;
     }
     onStart?.(false);
-    const silent = unanswered();
+    if (at === board.current) await checkBoard(unanswered(), request?.expectedVersion);
+  };
+
+  /** The automatic check and Check the board both review choices without resending Start. */
+  const checkBoard = async (silent: boolean, sentVersion?: number) => {
     setState(silent ? { kind: "reconciling" } : { kind: "sending" });
     try {
-      const now = await read();
-      if (!now) {
-        setState({ kind: "idle" });
-        return;
-      }
+      const result = await readNumbered(silent ? "check" : "start");
+      if (!result) return;
+      const now = result.next;
       const next = reconcile(choices, now);
-      if (silent && sentVersion !== undefined && now.version === sentVersion && !next.changed.length && !next.setChanged) {
-        setState({ kind: "notApplied" });
-        return;
-      }
+      const notes = describe(next.changed, next.setChanged);
       setChoices(next.choices);
-      setState(silent && !request ? { kind: "notApplied" } : { kind: "refused", notes: describe(next.changed, next.setChanged) });
-    } catch (error) {
-      // A board that left setup answers 409. The live board decides what happened, not this reply.
-      if (error instanceof StartReadError && error.status === 409) setState({ kind: "ended" });
-      else setState(silent ? { kind: "reconciling" } : { kind: "refused", notes: ["Start was refused. Your choices are kept."] });
+      if (silent && !notes.length && (sentVersion === undefined || now.version === sentVersion)) {
+        setState({ kind: "notApplied" });
+      } else {
+        setState({ kind: "refused", notes });
+      }
+    } catch {
+      if (!silent) setState({ kind: "refused", notes: ["Start was refused. Your choices are kept."] });
     }
   };
 
@@ -191,21 +199,12 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
     void send();
   };
   const cancel = () => setState({ kind: "idle" });
-  /** After a lost reply, only a successful read of the board allows another send. */
-  const recheck = async () => {
-    setState({ kind: "reconciling" });
-    try {
-      const now = await read();
-      setState(now ? { kind: "notApplied" } : { kind: "idle" });
-    } catch (error) {
-      setState(error instanceof StartReadError && error.status === 409 ? { kind: "ended" } : { kind: "reconciling" });
-    }
-  };
+  const recheck = () => checkBoard(true);
 
   return {
     state, begin, startWithBlanks, cancel, recheck,
     /** Sending or waiting for the board: nothing that Start reads may change meanwhile. */
     locked: working,
-    hp: { open, toggle, review, reading, choices, notes, setAll, pick, clear, reread: () => void read().catch(() => undefined) },
+    hp: { open, toggle, review, reading, choices, notes, setAll, pick, clear, reread: readPanel },
   };
 }

@@ -1,3 +1,4 @@
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -1473,7 +1474,7 @@ describe("several controlled characters", () => {
     await rejoinWithHeldRunRead();
     act(() => socket().serverDisconnect());
     await screen.findByText("Reconnecting… Changes paused.");
-    socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+    socket().autoAck("encounter:join", () => ({ success: false, code: EncounterErrorCode.NOT_AUTHORIZED, error: "Access withdrawn" }));
     act(() => socket().serverConnect());
     await screen.findByText(/no longer available to you/);
     expect(bar("Activity")).toBeNull();
@@ -1635,7 +1636,7 @@ describe("P18 fix round 2 · several controlled characters through real entries"
     await waitFor(() => expect(statusLines().length).toBeGreaterThan(0));
     expect(statusLines()).toHaveLength(1);
     // The automatic attempts end when the join is refused: the one status then carries Reconnect.
-    socket().autoAck("encounter:join", () => ({ success: false, error: "Try again" }));
+    socket().autoAck("encounter:join", () => ({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Try again" }));
     act(() => socket().serverConnect());
     expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Reconnect" })).toHaveLength(1);

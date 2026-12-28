@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -261,7 +262,7 @@ test("until the board has been read whole, a lost use says only that, and no rea
   const { user, area } = await open("desktop");
   await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
   answer = () => undefined;
-  socket().autoAck("encounter:join", () => ({ success: false, error: "The server is busy" }));
+  socket().autoAck("encounter:join", () => ({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "The server is busy" }));
   await user.click(area.getByRole("button", riposte));
   const note = (await screen.findByText(/No answer came for Riposte\./)).closest("[data-lost-use]")!;
   await waitFor(() => expect(note).toHaveTextContent("The board could not be read again."));

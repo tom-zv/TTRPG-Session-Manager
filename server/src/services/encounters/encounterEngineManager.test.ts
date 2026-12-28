@@ -63,7 +63,7 @@ function modelStorage() {
     writes.push({ id, snapshot: stored });
   };
   const save = vi.spyOn(snapshotModel, "saveSnapshot").mockImplementation(persist);
-  function holdNextSave() {
+  function holdNextSave(failure?: Error) {
     let started!: () => void;
     const pending = new Promise<void>((resolve) => { started = resolve; });
     let release!: () => void;
@@ -71,15 +71,16 @@ function modelStorage() {
     save.mockImplementationOnce(async (id, snapshot) => {
       started();
       await hold;
+      if (failure) throw failure;
       await persist(id, snapshot);
     });
     return { pending, release };
   }
   const memberships: { id: number; copies: Map<number, number> }[] = [];
-  vi.spyOn(encounterModel, "replaceEncounterEntities").mockImplementation(async (id, copies) => {
+  const replace = vi.spyOn(encounterModel, "replaceEncounterEntities").mockImplementation(async (id, copies) => {
     memberships.push({ id, copies: new Map(copies) });
   });
-  return { metadata, load, save, writes, memberships, holdNextSave };
+  return { metadata, load, save, replace, writes, memberships, holdNextSave };
 }
 
 const setTempHp = (engine: IEncounterEngine, tempHp: number) =>
@@ -245,6 +246,114 @@ test("A failed cleanup retains the engine and its state for a later successful c
     { id: encounterId, snapshot: current },
   ]);
   expect(memberships).toEqual([{ id: encounterId, copies: new Map([[100, 1], [101, 1]]) }]);
+});
+
+test("After each failed idle save the same board waits another five minutes before retrying both writes.", async () => {
+  const { save, replace, writes, memberships } = modelStorage();
+  const engine = await manager.getOrLoadEngine(encounterId);
+  connections.addUser(encounterId, socketId);
+  await setTempHp(engine, 4);
+  const current = engine.snapshot();
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  save.mockRejectedValueOnce(new Error("Snapshot unavailable"));
+  replace.mockRejectedValueOnce(new Error("Membership unavailable"));
+  leaveAndStartExpiry();
+
+  for (const attempt of [1, 2]) {
+    await vi.advanceTimersByTimeAsync(inactivityWindow - 1);
+    expect(save).toHaveBeenCalledTimes(attempt);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(manager.getEngine(encounterId)).toBe(engine);
+    expect(engine.snapshot()).toEqual(current);
+    expect(memberships).toEqual([]);
+    expect(errors).toHaveBeenCalledTimes(attempt);
+    expect(vi.getTimerCount()).toBe(1);
+  }
+
+  await vi.advanceTimersByTimeAsync(inactivityWindow - 1);
+  expect(manager.getEngine(encounterId)).toBe(engine);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(manager.getEngine(encounterId)).toBeNull();
+  // The command, the partial save and the successful retry all wrote the same snapshot.
+  expect(writes.map(write => write.snapshot)).toEqual([current, current, current]);
+  expect(memberships).toEqual([{ id: encounterId, copies: new Map([[100, 1], [101, 1]]) }]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("Rejoining before a retry protects the next command and starts a fresh idle window on leave.", async () => {
+  const { save, writes, memberships } = modelStorage();
+  const engine = await manager.getOrLoadEngine(encounterId);
+  connections.addUser(encounterId, socketId);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  save.mockRejectedValueOnce(new Error("Snapshot unavailable"));
+  leaveAndStartExpiry();
+  await vi.advanceTimersByTimeAsync(inactivityWindow + 1000);
+
+  await encounterRequestQueue.enqueue(encounterId, async () => {
+    expect(await manager.getOrLoadEngine(encounterId)).toBe(engine);
+    connections.addUser(encounterId, socketId);
+  });
+  expect(vi.getTimerCount()).toBe(0);
+  await encounterRequestQueue.enqueue(encounterId, () => setTempHp(engine, 7));
+  const current = engine.snapshot();
+  leaveAndStartExpiry();
+
+  await vi.advanceTimersByTimeAsync(inactivityWindow - 1);
+  expect(writes).toEqual([{ id: encounterId, snapshot: current }]);
+  expect(memberships).toEqual([]);
+  expect(manager.getEngine(encounterId)).toBe(engine);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(manager.getEngine(encounterId)).toBeNull();
+  expect((await manager.getOrLoadEngine(encounterId)).snapshot()).toEqual(current);
+});
+
+test("A stalled retry delays deletion on its board alone and a failed retry cannot revive the deleted board.", async () => {
+  const { save, holdNextSave, writes, memberships } = modelStorage();
+  const engine = await manager.getOrLoadEngine(encounterId);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  save.mockRejectedValueOnce(new Error("Snapshot unavailable"));
+  manager.startInactivityTimeout(encounterId);
+  await vi.advanceTimersByTimeAsync(inactivityWindow);
+
+  const { pending, release } = holdNextSave(new Error("Still unavailable"));
+  vi.advanceTimersByTime(inactivityWindow);
+  await pending;
+  const deletion = encounterRequestQueue.enqueue(encounterId, async () => manager.discardEngine(encounterId));
+  try {
+    await encounterRequestQueue.enqueue(encounterId + 1, async () => {
+      expect(manager.getEngine(encounterId)).toBe(engine);
+    });
+  } finally {
+    release();
+    await deletion;
+  }
+
+  await setImmediate();
+  expect(manager.getEngine(encounterId)).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(inactivityWindow);
+  expect(writes).toEqual([]);
+  expect(memberships).toEqual([]);
+});
+
+test("A late save failure cannot schedule cleanup for a replacement engine.", async () => {
+  const { holdNextSave, writes, memberships } = modelStorage();
+  const engine = await manager.getOrLoadEngine(encounterId);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { pending, release } = holdNextSave(new Error("Snapshot unavailable"));
+  manager.startInactivityTimeout(encounterId);
+  vi.advanceTimersByTime(inactivityWindow);
+  await pending;
+  manager.discardEngine(encounterId);
+  const replacement = await manager.getOrLoadEngine(encounterId);
+  release();
+  await setImmediate();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(inactivityWindow);
+  expect(replacement).not.toBe(engine);
+  expect(manager.getEngine(encounterId)).toBe(replacement);
+  expect(writes).toEqual([]);
+  expect(memberships).toEqual([]);
 });
 
 test("Discarding a deleted encounter cancels expiry and drops its engine without saving it.", async () => {

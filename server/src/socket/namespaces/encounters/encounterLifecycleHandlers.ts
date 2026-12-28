@@ -20,33 +20,25 @@ import { NotFoundError } from "src/api/HttpErrors.js";
 import { CampaignSocketEvents, CampaignWatchRequest } from "shared/sockets/campaigns/types.js";
 import { assertMayJoin } from "./encounterAccess.js";
 
-type FailureAck = (ack: { success: false; error: string }) => void;
-
 /** The acknowledgement argument comes from the client, so it may be missing or not a function. */
 const toCallback = <TAck>(callback: unknown): ((ack: TAck) => void) | undefined =>
   typeof callback === "function" ? (callback as (ack: TAck) => void) : undefined;
 
-const handleLifecycleError = (
-  socket: Socket,
-  callback: FailureAck | undefined,
+const lifecycleFailure = (
   error: unknown,
   fallbackMessage: string
-): void => {
+): Extract<EncounterJoinAck, { success: false }> => {
   if (error instanceof EncounterHandlerError) {
-    emitEncounterError(socket, error.code, error.message);
-    callback?.({ success: false, error: error.message });
-    return;
+    return { success: false, code: error.code, error: error.message };
   }
-
   if (error instanceof EncounterNotFoundError) {
-    emitEncounterError(socket, EncounterErrorCode.ENCOUNTER_NOT_FOUND, error.message);
-    callback?.({ success: false, error: error.message });
-    return;
+    return { success: false, code: EncounterErrorCode.ENCOUNTER_NOT_FOUND, error: error.message };
   }
-
-  const errorMessage = error instanceof Error ? error.message : fallbackMessage;
-  emitEncounterError(socket, EncounterErrorCode.REQUEST_FAILED, errorMessage);
-  callback?.({ success: false, error: errorMessage });
+  return {
+    success: false,
+    code: EncounterErrorCode.REQUEST_FAILED,
+    error: error instanceof Error ? error.message : fallbackMessage,
+  };
 };
 
 const requireAuthenticatedUserId = (socket: Socket): number => {
@@ -188,13 +180,14 @@ export const registerEncounterLifecycleHandlers = (socket: Socket): void => {
       console.log(`User ${socket.data.user?.username} joined encounter ${encounterId}`);
       callback?.({ success: true, encounterState });
     } catch (error) {
+      const failure = lifecycleFailure(error, "Failed to join encounter");
       // Only the abandoned join's own caller hears about it; the socket's newer session must not.
       if (pending && !isCurrentJoin(socket, pending)) {
-        const message = error instanceof Error ? error.message : "Failed to join encounter";
-        callback?.({ success: false, error: message });
+        callback?.({ ...failure, code: EncounterErrorCode.REQUEST_FAILED });
         return;
       }
-      handleLifecycleError(socket, callback, error, "Failed to join encounter");
+      emitEncounterError(socket, failure.code, failure.error);
+      callback?.(failure);
     } finally {
       if (pending && isCurrentJoin(socket, pending)) pendingJoins.delete(socket);
     }
@@ -227,7 +220,9 @@ export const registerEncounterLifecycleHandlers = (socket: Socket): void => {
       leaveTrackedEncounter(socket, encounterId, userId);
       callback?.({ success: true });
     } catch (error) {
-      handleLifecycleError(socket, callback, error, "Failed to leave encounter");
+      const failure = lifecycleFailure(error, "Failed to leave encounter");
+      emitEncounterError(socket, failure.code, failure.error);
+      callback?.({ success: false, error: failure.error });
     }
   });
 

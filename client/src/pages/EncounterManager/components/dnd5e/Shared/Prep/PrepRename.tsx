@@ -22,7 +22,7 @@ interface Props {
 /** Sits beside the page title during setup. A rename that was refused or got no answer keeps the typed name for another try. */
 export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed, onUnanswered }: Props) {
   // Only return focus to Rename on close (null), never on initial mount (undefined).
-  const [renaming, setRenaming] = useState<{ text: string; status?: "refused" | "unanswered" } | null>();
+  const [renaming, setRenaming] = useState<{ text: string; status?: "refused" | "deleted" | "unanswered" } | null>();
   const [saving, setSaving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
@@ -48,7 +48,8 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed,
         onUnanswered();
         void refreshEncounterLists(client, campaignId);
       }
-      setRenaming(current => current === renaming ? { ...current, status: refused ? "refused" : "unanswered" } : current);
+      const status = !refused ? "unanswered" : error.status === 404 ? "deleted" : "refused";
+      setRenaming(current => current === renaming ? { ...current, status } : current);
     } finally {
       setSaving(false);
     }
@@ -65,6 +66,7 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed,
     <Button size="sm" onClick={() => setRenaming(null)}>Cancel</Button>
     {issue && <span role="alert">{issue}</span>}
     {!saving && renaming.status === "refused" && <span role="alert">Could not rename. The old name is kept.</span>}
+    {!saving && renaming.status === "deleted" && <span role="alert">This encounter was deleted.</span>}
     {!saving && renaming.status === "unanswered" && <span role="alert">No answer. The new name may have been saved. Save it again to be sure.</span>}
   </form>;
 }

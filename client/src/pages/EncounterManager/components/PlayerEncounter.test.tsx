@@ -295,6 +295,45 @@ describe("player board", () => {
     expect(await encounterPage().findByRole("heading", { name: "Bridge of bones" })).toBeInTheDocument();
   });
 
+  describe("a Start missed while the watch got no reply", () => {
+    /** The watch the server never answered, and so may never have admitted. */
+    const openUnanswered = async (route: string) => {
+      const socket = fakeSocket("/encounter");
+      socket.holdAcks("campaign:watch");
+      renderShell(route);
+      await waitFor(() => expect(currentRequests).toContain(ashes.id));
+      await waitFor(() => expect(socket.emitsOf("campaign:watch")).toHaveLength(1));
+    };
+    /** Three Starts: one missed, one before the watch is back, and one signalled on the new watch. */
+    const startThrice = async (shows: (name: string) => Promise<unknown>) => {
+      const socket = fakeSocket("/encounter");
+      current[ashes.id] = ambush;
+      act(() => socket.ack("campaign:watch"));
+      await shows("Ambush at the ford");
+      current[ashes.id] = bridge;
+      await waitFor(() => expect(socket.emitsOf("campaign:watch")).toHaveLength(2), { timeout: 4_000 });
+      act(() => socket.ack("campaign:watch", { success: true }));
+      await shows("Bridge of bones");
+      current[ashes.id] = ambush;
+      await signal(ashes.id);
+      await shows("Ambush at the ford");
+    };
+
+    test("replaces the waiting page without a reload, and later ones follow", async () => {
+      await openUnanswered(`/encounter-manager/${ashes.id}`);
+      expect(await screen.findByText("Waiting for the GM to start an encounter.")).toBeInTheDocument();
+      await startThrice((name) => encounterPage().findByRole("heading", { name }));
+    });
+
+    test("is offered to a player who browses, and so are later ones", async () => {
+      await openUnanswered("/compendium");
+      await userEvent.setup().type(await screen.findByLabelText("Search compendium"), "fireball");
+      await startThrice((name) => waitFor(() => expect(screen.getByRole("status", { name: "New encounter" })).toHaveTextContent(name)));
+      expect(currentUrl()).toBe("/compendium");
+      expect(screen.getByLabelText("Search compendium")).toHaveValue("fireball");
+    });
+  });
+
   test.each(["a change signal", "a successful watch"])("%s during the first read is followed by a read that starts after it", async (source) => {
     let releaseFirst!: () => void;
     const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });

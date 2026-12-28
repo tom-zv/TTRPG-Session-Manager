@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -1175,7 +1176,7 @@ test.each([
 
   // No answer on a connected board. The recovery read also fails once.
   socket().autoAck("encounter:request", () => undefined);
-  socket().autoAck("encounter:join", () => ({ success: false, error: "Server unavailable" }));
+  socket().autoAck("encounter:join", () => ({ success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Server unavailable" }));
   const joins = socket().emitsOf("encounter:join").length;
   await user.click(mark());
   await waitFor(() => expect(screen.getAllByRole("button", { name: "Read the board again" }).length).toBeGreaterThan(0));
@@ -1193,6 +1194,36 @@ test.each([
   expect(mark()).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryAllByRole("button", { name: "Read the board again" })).toHaveLength(0);
   expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 2);
+  expect(requests()).toHaveLength(1);
+});
+
+test.each(["first", "last"])("a missed operation overtaking reaction recovery still offers a retry when the older read fails %s", async order => {
+  const user = await board(false);
+  const mark = () => within(row("Seren")).getByRole("button", { name: /^Reaction (ready|spent)/ });
+  const joins = socket().emitsOf("encounter:join").length;
+  socket().autoAck("encounter:request", () => undefined);
+  socket().holdAcks("encounter:join");
+  await user.click(mark());
+  await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+
+  const failOlder = () => act(async () => socket().ack("encounter:join", {
+    success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Join superseded",
+  }));
+  const failure = { success: false, code: EncounterErrorCode.REQUEST_FAILED, error: "Server unavailable" };
+  if (order === "last") socket().autoAck("encounter:join", () => failure);
+  deliver(43, { type: "nextTurn", values: {} });
+  await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 2));
+  if (order === "first") {
+    await failOlder();
+    await act(async () => socket().ack("encounter:join", failure));
+  }
+
+  expect(mark()).toBeDisabled();
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  await user.click(screen.getAllByRole("button", { name: "Read the board again" })[0]);
+  await waitFor(() => expect(mark()).toBeEnabled());
+  if (order === "last") await failOlder();
+  expect(screen.queryByRole("button", { name: "Read the board again" })).toBeNull();
   expect(requests()).toHaveLength(1);
 });
 

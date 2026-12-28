@@ -7,7 +7,9 @@ import boardSheetsService from "./dnd5e/boardSheetsService.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "src/api/requestParams.js";
 import { MAX_DAMAGE_RECIPIENTS } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
-import { isSupportedSystem, SystemType } from "shared/domain/encounters/coreEncounter.js";
+import { isSupportedSystem, STATUS_BY_PHASE } from "shared/domain/encounters/coreEncounter.js";
+import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
+import { isPlainObject } from "shared/domain/encounters/settings.js";
 import {
   dnd5eEncounterDbToDomainSummary,
   dnd5eEncounterToInsertDb,
@@ -27,6 +29,43 @@ function parseEncounterName(value: unknown): string {
     throw new ValidationError("Encounter name must be at most 128 characters.");
   }
   return name;
+}
+
+function parseText(value: unknown, label: string, fits: (text: string) => boolean): string {
+  if (typeof value !== "string") throw new ValidationError(`Encounter ${label} must be text.`);
+  if (!fits(value)) throw new ValidationError(`Encounter ${label} is too long.`);
+  return value;
+}
+
+const atMost = (characters: number) => (text: string) => Array.from(text).length <= characters;
+
+/** The metadata an edit may change. Other fields are ignored, but an edit of nothing else is refused. */
+function parseEncounterUpdate(data: unknown): Partial<DnD5eEncounterDetails> {
+  if (!isPlainObject(data)) throw new ValidationError("Update data is required");
+  const { name, description, location, difficulty, status, gmNotes } = data;
+  const update: Partial<DnD5eEncounterDetails> = {};
+
+  if (name !== undefined) update.name = parseEncounterName(name);
+  // The limits are the columns': TEXT counts bytes, VARCHAR characters.
+  if (description !== undefined) {
+    update.description = parseText(description, "description", text => Buffer.byteLength(text) <= 65_535);
+  }
+  if (location !== undefined) update.location = parseText(location, "location", atMost(128));
+  if (difficulty !== undefined) update.difficulty = parseText(difficulty, "difficulty", atMost(64));
+  if (status !== undefined) {
+    const known = Object.values(STATUS_BY_PHASE).find(value => value === status);
+    if (!known) throw new ValidationError("Status must be one of: planned, active, completed");
+    update.status = known;
+  }
+  if (gmNotes !== undefined) {
+    if (!isPlainObject(gmNotes) || typeof gmNotes.text !== "string" || typeof gmNotes.timestamp !== "string") {
+      throw new ValidationError("GM notes must have a text and a timestamp.");
+    }
+    update.gmNotes = { text: gmNotes.text, timestamp: gmNotes.timestamp };
+  }
+
+  if (Object.keys(update).length === 0) throw new ValidationError("Update data is required");
+  return update;
 }
 
 async function insertEncounter(
@@ -228,41 +267,25 @@ async function updateEncounter(
   res: Response,
   next: NextFunction
 ) {
-  // Expected body: { data: UpdatePayload<DnD5eEncounterDetails> }
-  // Which is: Partial<Omit<DnD5eEncounterDetails, 'id' | 'createdAt'>>
-  const { id, system } = req.params as { id: string; system?: SystemType };
-  const { data } = req.body;
+  // Expected body: { data: Partial<Omit<DnD5eEncounterDetails, 'id' | 'system' | 'campaignId' | 'createdAt'>> }
+  const { id, system } = req.params;
 
   try {
-    if (!id) {
-      throw new ValidationError("Encounter ID is required");
-    }
-    
-    if (!data || Object.keys(data).length === 0) {
-      throw new ValidationError("Update data is required");
-    }
-
     if (!isSupportedSystem(system)) {
       throw new ValidationError("Unsupported system.");
     }
-    
-    // Validate status enum if provided
-    if (data.status && !['planned', 'active', 'completed'].includes(data.status)) {
-      throw new ValidationError("Status must be one of: planned, active, completed");
-    }
-    
+    const encounterId = parseId(id, "encounter ID");
+
     let formattedData;
     switch (system) {
       case "dnd5e":
-        formattedData = dnd5eEncounterToUpdateDb(
-          data.name === undefined ? data : { ...data, name: parseEncounterName(data.name) }
-        );
+        formattedData = dnd5eEncounterToUpdateDb(parseEncounterUpdate(req.body?.data));
         break;
       default:
         throw new ValidationError("Unsupported system.");
     }
 
-    const result = await encounterService.updateEncounter(Number(id), formattedData);
+    const result = await encounterService.updateEncounter(encounterId, formattedData);
     res.status(200).json(result);
     
   } catch (error) {
