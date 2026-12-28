@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -8,7 +8,9 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { acquireItemId } from "../features/acquireDraft.js";
 import { StopSpellPicksContext, type StopSpellPicks } from "../features/choosers/ChoiceChooser.js";
 import { initialLevelUp, LevelUpBody, type LevelUpState } from "../host/LevelUpBody.js";
+import { StopFootnoteContext } from "./BuildShell.js";
 import { classSpellAdditions } from "./classSpells.js";
+import { ClassPicks, StopPicksContext } from "./heldPicks.js";
 
 /**
  * A Level stop's answers while it is open, by entity id (design §4.1). They outlive the view, so closing
@@ -77,7 +79,7 @@ type LevelStopProps = {
  * The open Level stop: the level-up decisions, confirmed with one build save that records the level. On a
  * build without a class it is Level 1 (creation, design §9): the class first, and the maximum set, not added.
  */
-export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }: LevelStopProps) {
+export function LevelStop({ level, blocked, onPendingChange, earlierOrigin, onOrigin }: LevelStopProps) {
   const { sheet, latest } = usePcSheetAdapter();
   const entityId = sheet.entity.templateId;
   // The level the answers started from stays with them, so a save whose answer was lost is caught.
@@ -87,6 +89,7 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
     justCreated.delete(entityId);
   }, [entityId]);
   const spellPicks = useStopSpellPicks(state, sheet.build);
+  const footnote = useContext(StopFootnoteContext);
   const update = (next: LevelUpState) => {
     levelAnswers.set(entityId, next);
     setState(next);
@@ -99,7 +102,12 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
   };
   return (
     <StopSpellPicksContext.Provider value={spellPicks}>
-      <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+      {/* The answers outlive the view (levelAnswers), so this stop can be left for an earlier one and come back to. */}
+      <StopPicksContext.Provider value={{ level, classId: state.newClass?.id ?? state.classId }}>
+        <StopFootnoteContext.Provider value={<><ClassPicks />{footnote}</>}>
+          <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+        </StopFootnoteContext.Provider>
+      </StopPicksContext.Provider>
     </StopSpellPicksContext.Provider>
   );
 }

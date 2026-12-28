@@ -82,3 +82,35 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* Picks a level lets the player replace, each with the way to the stop that holds it. */
+.held,
+.heldLine {
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.heldHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.heldPicks {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heldPick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}

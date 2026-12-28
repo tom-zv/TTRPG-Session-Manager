@@ -11,6 +11,7 @@ import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
 import { UNSHOWN_SPELLS } from "./hiddenLosses.js";
+import { HeldPicks } from "./heldPicks.js";
 import type { StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
 import styles from "../features/FeaturesTab.module.css";
@@ -292,6 +293,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
         key: `${node.id}:${choice.key}`,
         label,
         ...(label === choice.label ? { note: node.option.name } : {}),
+        promises: choice.allowances?.map(line => line.text),
         answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice`
           : review ? `${answer.text} · Needs review: the training this replaces is no longer held`
           : eligibility && draft?.picks.length ? <>{answer.text}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></> : answer.text,
@@ -316,6 +318,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             classId={nodeClassId(preview.build, node)}
           />
           {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
+          <HeldPicks choice={choice} />
         </>),
       };
     });

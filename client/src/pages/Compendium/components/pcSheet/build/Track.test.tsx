@@ -1818,3 +1818,88 @@ describe("a level that only raises numbers", () => {
     expect(row(form, "What this level gave")).toHaveAccessibleDescription("To choose Nothing recorded");
   });
 });
+
+describe("a pick the level lets the player replace", () => {
+  const RUNE_LINE = "When you learn new runes, you can also replace one you know.";
+  const STYLE_LINE = "When you gain a Runeguard level, you can replace this style with another.";
+  const target = (id: number, name: string): PcCatalogOptionDetail => ({ ...runeWard, id, kind: "feat", name, level: 1 });
+  const styles = [target(961, "Defense"), target(962, "Archery")];
+  const runes = [target(963, "Frost Rune"), target(964, "Fire Rune")];
+  const choice = (key: string, label: string, level: number, options: PcCatalogOptionDetail[], text: string): PcCatalogChoice =>
+    ({ kind: "catalog", key, label, level, count: 1, options: options.map(identity), allowances: [{ text }] });
+  const options = () => [
+    ...catalogOptions().map(option => option.id !== runeguardD10.id ? option : { ...option, choices: [
+      choice("style", "Fighting style", 1, styles, STYLE_LINE),
+      choice("rune-1", "First rune", 1, runes, RUNE_LINE),
+      choice("rune-3", "Second rune", 3, runes, RUNE_LINE),
+    ] }),
+    ...styles, ...runes,
+  ];
+  const held = () => withClassAnswers(tracked(), [
+    { key: "style", selections: [{ key: "961", label: "Defense", catalogId: 961 }] },
+    { key: "rune-1", selections: [{ key: "963", label: "Frost Rune", catalogId: 963 }] },
+  ], {});
+  const render = (sheet: PcSheet) => renderTrack(sheet, createFakeCatalog({ options: options() }).adapter, options());
+  const openStop = async (user: User, level: number) => {
+    await user.click(track().getByRole("button", { name: new RegExp(`^Level ${level}`) }));
+    return screen.findByRole("form", { name: `Finished Level ${level}` });
+  };
+
+  test("the decision that says so names the held pick, and goes to the stop that holds it", async () => {
+    const user = userEvent.setup();
+    render(held());
+    await openBuild(user);
+    const form = await openStop(user, 3);
+    await user.click(row(form, "Second rune"));
+    const panel = within(within(form).getByRole("region", { name: "Replace one you know" }));
+    expect(panel.getByRole("listitem")).toHaveTextContent("Frost Rune");
+    await user.click(panel.getByRole("button", { name: "Change Frost Rune at level 1" }));
+
+    const first = await screen.findByRole("form", { name: "Finished Level 1" });
+    expect(row(first, "First rune")).toHaveAttribute("aria-current", "true");
+    expect(row(first, "First rune")).toHaveFocus();
+    // Nothing was learned before the first stop, so it offers no way elsewhere.
+    expect(within(first).queryByRole("button", { name: /^Change .* at level/ })).toBeNull();
+  });
+
+  test("a line about every class level is said under a later stop that has no decision for it", async () => {
+    const user = userEvent.setup();
+    render(held());
+    await openBuild(user);
+    const form = await openStop(user, 2);
+    const panel = within(within(form).getByRole("region", { name: "You can also replace" }));
+    expect(panel.getByText(STYLE_LINE)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Change Defense at level 1" })).toBeEnabled();
+    // The rune line waits for the level that learns a new one.
+    expect(panel.queryByText(RUNE_LINE)).toBeNull();
+  });
+
+  test("unsaved answers on a finished stop keep the player there until saved or cleared", async () => {
+    const user = userEvent.setup();
+    const { recorder } = render(held());
+    await openBuild(user);
+    const form = await openStop(user, 3);
+    await user.click(row(form, "Second rune"));
+    await user.click(within(form).getByRole("button", { name: "Fire Rune" }));
+    expect(within(form).getByRole("button", { name: "Change Frost Rune at level 1" })).toBeDisabled();
+    expect(form).toHaveTextContent("Save or clear your answers here first.");
+    await user.click(within(form).getByRole("button", { name: "Clear answers" }));
+    expect(within(form).getByRole("button", { name: "Change Frost Rune at level 1" })).toBeEnabled();
+    expect(recorder.saves).toEqual([]);
+  });
+
+  test("the open Level stop keeps its answers while the player is away changing a pick", async () => {
+    const user = userEvent.setup();
+    render(withGrantedLevel(held(), 4));
+    await openBuild(user);
+    const level = await screen.findByRole("form", { name: "Level 4" });
+    await user.click(row(level, "Hit points"));
+    await user.click(within(level).getByRole("radio", { name: /^Average/ }));
+    await user.click(within(level).getByRole("button", { name: "Change Defense at level 1" }));
+    await screen.findByRole("form", { name: "Finished Level 1" });
+    await user.click(track().getByRole("button", { name: /^Level 4/ }));
+    const back = await screen.findByRole("form", { name: "Level 4" });
+    await user.click(row(back, "Hit points"));
+    expect(within(back).getByRole("radio", { name: /^Average/ })).toBeChecked();
+  });
+});

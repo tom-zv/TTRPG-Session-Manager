@@ -15,6 +15,7 @@ import { BuildLayoutContext, DetailsNav, ModeBar, StopEffectsContext, StopFootno
 import { originDone, startsAtOrigin, stopKey, type StopKey } from "./buildStatus.js";
 import styles from "./BuildView.module.css";
 import { FinishedStop } from "./FinishedStop.js";
+import { BuildPicksContext } from "./heldPicks.js";
 import { LevelStop, openOnClassPicker } from "./LevelStop.js";
 import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { LooseEnds } from "./LooseEnds.js";
@@ -127,6 +128,9 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
   // Decisions answered outside the standard whose standard chooser a mark's "Reset to standard" showed again; nothing
   // changes until a standard answer is saved, and clearing the stop's answers closes them.
   const [reopened, setReopened] = useState<ReadonlySet<string>>(new Set());
+  // The decision a pick's "Change at level N" leads to.
+  const [arrival, setArrival] = useState<string>();
+  const arrived = useCallback(() => setArrival(undefined), []);
 
   const hasClass = sheet.build.classes.length > 0;
   // A character without a class takes Level 1 here (creation), so the stop is not gated on a class.
@@ -154,6 +158,15 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
     if (stopPending) return;
     setChosen(target);
     setSection(null);
+  };
+
+  const picks = {
+    answered: status.answered,
+    go: (target: StopKey, decision: string) => {
+      if (stopPending) return;
+      setArrival(decision);
+      showStopOf(target);
+    },
   };
 
   // The stop's answers survive leaving on their own (LevelStop), so only Details asks; a stop's save
@@ -254,7 +267,7 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
       : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>;
   } else if (finished) {
     stop = <FinishedStop changes={changes} key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending}
-      reopened={reopened} onSettled={() => setReopened(new Set())} />;
+      reopened={reopened} onSettled={() => setReopened(new Set())} arrival={arrival} onArrived={arrived} />;
   } else {
     stop = canEdit
       ? <OriginStop changes={changes} key={sheet.entity.templateId} blocked={blocked} open={[...status.decisions, ...status.setAside.filter(decision => reopened.has(decision.key))].filter(decision => decision.stop === "origin")}
@@ -357,7 +370,9 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
             </div>
             <div className={styles.main}>
               {/* Both stay mounted: a stop's save in flight and Details' one draft outlive switching. */}
-              <div className={styles.stopArea} hidden={!showStop}>{stop}</div>
+              <div className={styles.stopArea} hidden={!showStop}>
+                <BuildPicksContext.Provider value={canEdit ? picks : null}>{stop}</BuildPicksContext.Provider>
+              </div>
               <PcBuildEditor
                 onClose={closeDetails}
                 leaveGuard={detailsGuard}

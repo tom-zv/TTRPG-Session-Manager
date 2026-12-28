@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FiCheck, FiChevronRight, FiEdit2, FiSliders, FiZap } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
+import { PromisedContext } from "./heldPicks.js";
 import styles from "./BuildShell.module.css";
 
 /** One thing the open stop changes, for the bar under the header ("Level 2 → 3"). */
@@ -66,6 +67,8 @@ export type StopDecision = {
   actions?: ReactNode;
   /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). A row with only a status to say has none: its row says it. */
   workspace?: ReactNode;
+  /** The exchange lines of the row's choice (what may be replaced), as its panel says them. */
+  promises?: readonly string[];
   /** False: the panel beside the rows has no heading of its own, where it would only repeat the row's label (P6-N4); it is still named by that label. */
   panelHeading?: false;
 };
@@ -251,7 +254,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
           </details>
         )}
         {after}
-        {footnote}
+        <PromisedContext.Provider value={decisions.flatMap(decision => decision.promises ?? [])}>{footnote}</PromisedContext.Provider>
       </div>
       {beside && <div className={styles.workspaceColumn}>{workspace}</div>}
       <div ref={foot} className={styles.foot}>

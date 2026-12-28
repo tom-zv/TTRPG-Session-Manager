@@ -38,7 +38,7 @@ import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
-import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
+import { BuildLayoutContext, type ChangeHost, StopFootnoteContext, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
 import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, numberedDecisions, RemovesNote, SlotTablesNote } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
@@ -46,6 +46,7 @@ import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "./stopLines.js";
+import { ClassPicks, HeldPicks, StopPicksContext } from "./heldPicks.js";
 import { levelGains, proficiencyGain } from "./levelGains.js";
 import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
@@ -65,6 +66,9 @@ type FinishedStopProps = {
    */
   reopened?: ReadonlySet<string>;
   onSettled?: () => void;
+  /** The decision the player came here to change; it takes the focus once. */
+  arrival?: string;
+  onArrived?: () => void;
 };
 
 const average = (faces: number) => Math.floor(faces / 2) + 1;
@@ -138,13 +142,14 @@ export function placingAt(adapter: PcSheetAdapter, level: number, extra = false)
  * in its row. Answers are one build
  * save with only their own acquire keys; the level and its record stay as they were.
  */
-export function FinishedStop({ changes, stop, status, blocked, onPendingChange, reopened, onSettled }: FinishedStopProps) {
+export function FinishedStop({ changes, stop, status, blocked, onPendingChange, reopened, onSettled, arrival, onArrived }: FinishedStopProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
   const command = useCommand();
   const focus = useDecisionFocus();
   const hintId = useId();
+  const footnote = useContext(StopFootnoteContext);
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const key = `level:${stop.level}` as const;
   const reopenedHere = status.setAside.filter(decision => decision.stop === key && reopened?.has(decision.key));
@@ -175,6 +180,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     onPendingChange?.(command.pending);
   }, [command.pending, onPendingChange]);
   useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
+  useEffect(() => {
+    if (arrival === undefined) return;
+    focus.returnTo(arrival);
+    onArrived?.();
+  }, [arrival, focus, onArrived]);
 
   const subclassesOpen = decisions.filter((decision): decision is Extract<OpenDecision, { kind: "subclass" }> => decision.kind === "subclass");
   const chosenSubclasses = subclassesOpen.flatMap(decision => subclasses[decision.key] ? [{ decision, subclass: subclasses[decision.key] }] : []);
@@ -451,6 +461,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           classId={nodeClassId(preview.build, node)}
         />
         {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
+        <HeldPicks choice={choice} />
       </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
@@ -474,6 +485,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       label: decision.label,
       state: answered ? "done" : "open",
       answer: answer ?? (answered ? "Answered" : "Not chosen"),
+      promises: choice?.allowances?.map(line => line.text),
       // A typed answer from before the choice became a list is a hint on its row, until it is answered.
       note: typed && !answered ? `${decision.source} · Typed earlier: ${typed}` : decision.source,
       workspace,
@@ -813,7 +825,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
         if (saved && changing.kind === "class") setHp({ value: "" });
       }} />
   );
+  // Answers not saved live in this stop alone, so going to another one is refused while there are any.
+  const unsaved = answers !== NO_ANSWERS || Object.keys(subclasses).length > 0 || hp.method !== undefined || Object.keys(featsTaken).length > 0;
   return (
+    <StopPicksContext.Provider value={{ level: stop.level, classId: entry?.id, locked: unsaved }}>
+    <StopFootnoteContext.Provider value={<><ClassPicks />{footnote}</>}>
     <StopShell
       label={`Finished ${heading}`}
       heading={heading}
@@ -861,5 +877,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
         </>
       )}
     />
+    </StopFootnoteContext.Provider>
+    </StopPicksContext.Provider>
   );
 }
