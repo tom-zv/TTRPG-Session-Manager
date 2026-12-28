@@ -1,3 +1,4 @@
+import { druidStands, sheetPayments } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import type { PoolConnection } from "mysql2/promise";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
@@ -60,8 +61,8 @@ const viewerOf = ({ user }: Scope, campaignId: number) => ({ isGm: Boolean(user.
 async function paidSheets(db: PoolConnection, scope: Scope, campaignId: number, history: readonly ActionRecord[]) {
   const { user } = scope;
   const sheets = new Map<number, PoolStands>();
-  const asked = new Set(history.flatMap(({ sheetUse, actorUserId }) =>
-    (sheetUse?.pools.length || sheetUse?.artificer) && (user.is_gm || actorUserId === user.id) ? [sheetUse.entityId] : []));
+  const asked = new Set(history.flatMap(action => user.is_gm || action.actorUserId === user.id
+    ? [...sheetPayments(action).map(payment => payment.entityId), ...action.sheetUse?.artificer ? [action.sheetUse.entityId] : []] : []));
   for (const entityId of asked) {
     const stands = await readPoolStands(db, entityId, viewerOf(scope, campaignId));
     if (stands) sheets.set(entityId, stands);
@@ -85,6 +86,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: access.current },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
+    druids: state.phase === "running" ? await druidStands(db, history) : undefined,
   };
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
   context.mayReadCast = entityId => sheets.has(entityId);
@@ -293,6 +295,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
     const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
       sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
+    for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
     const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
       const pool = sheets.get(entityId)?.get(poolId), instanceId = owners.get(entityId);
@@ -304,7 +307,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       if (!stands || instanceId === undefined) return [];
       // One that is gone from the sheet has the name it was paid under.
       const pool = stands.get(poolId);
-      const label = pool?.label ?? targets.flatMap(({ sheetUse }) => sheetUse?.entityId === entityId ? sheetUse.pools : [])
+      const label = pool?.label ?? targets.flatMap(sheetPayments).flatMap(payment => payment.entityId === entityId ? payment.pools : [])
         .find(fact => fact.poolId === poolId)!.label;
       const now = pool ? left(pool, pool.spent) : null;
       return [{ instanceId, label, before: now, after: now, kept: true }];

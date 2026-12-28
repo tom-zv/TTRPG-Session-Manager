@@ -16,6 +16,7 @@ import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, PC
 import { pcRollBonusMark } from "../pcRollBonuses.js";
 import { pcFixedIdentity, pcHeldIdentity, pcSaveOf, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
 import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
+import { druidMarks, PC_DRUID_MARK } from "../pcDruid/rules.js";
 
 // ─── Training ownership ───────────────────────────────────────────────────────
 // Server-owned marks on the owning origin (design §1, 06-F003). `prior.<line>` names one training line of the owner's
@@ -302,11 +303,12 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK];
+  const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
   const applied = [
+    ...druidMarks(option),
     ...kept, ...artificerMark(option), ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
     ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
     ...option.metadata.toolExpertise ? [pcEffectMark("toolExpertise", "all")] : [],

@@ -1,4 +1,5 @@
-import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
+import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffect, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
+import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
@@ -70,18 +71,26 @@ export type GearContributions = {
  * whose item the players can see have rules, so a hidden item contributes nothing and says nothing.
  */
 export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalculatedSheet, "itemModifiers">): GearContributions {
+  const describe = (effect: ItemEffect) => {
+    const scope = (effect.kind === "spellAttack" || effect.kind === "spellDc") && castingItemScope(row.rules?.castingItem);
+    return scope ? `${describeEffect(effect)} · ${scope} spells` : describeEffect(effect);
+  };
   const active = calculated.itemModifiers
     .filter(modifier => modifier.rowId === row.rowId)
-    .map((modifier): GearContribution => ({ text: describeEffect(modifier.effect), ...(modifier.overruled ? { overruled: true as const } : {}) }));
+    .map((modifier): GearContribution => ({ text: modifier.featureId ? describeEffect(modifier.effect) : describe(modifier.effect),
+      ...(modifier.overruled ? { overruled: true as const } : {}) }));
   const worn = Boolean(row.rules?.effects?.some(isArmorBase))
     || WORN_CATEGORY.test(row.rules?.category ?? "");
   const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
     if (effect.kind === "spell") return [];
     const needs = effectRequirement(effect, row.rules?.requiresAttunement);
+    if (row.rules?.castingItem && !row.equipped && (effect.kind === "spellAttack" || effect.kind === "spellDc")) {
+      return [{ needs: "equipped", text: describe(effect) }];
+    }
     // Attunement alone does not put armor on.
     if (effect.kind === "armorClass" && worn && !row.equipped) return [{ needs: "equipped", text: describeEffect(effect) }];
     if (needs === "equipped" && !row.equipped) return [{ needs, text: describeEffect(effect) }];
-    if (needs === "attuned" && !row.copy?.attuned) return [{ needs, text: describeEffect(effect) }];
+    if (needs === "attuned" && !row.copy?.attuned) return [{ needs, text: describe(effect) }];
     return [];
   });
   return { active, waiting };

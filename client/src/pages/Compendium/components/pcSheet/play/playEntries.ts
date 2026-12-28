@@ -1,5 +1,8 @@
 import type { PcBuild, PcInventoryRow, PcPlayModule, PcPoolId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { shownBy, type ActionEntry, type PlayEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
+import { guardianPool, wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
+import { stowedStarMapPool } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 
 export type LimitedEntry = PlayEntry & (
   | { kind: "pool"; pool: PcPoolView }
@@ -14,12 +17,15 @@ export const poolsInActions = (entries: ActionEntry[]): ReadonlySet<PcPoolId> =>
 /** Everything Limited uses can count: pools, carried charges and the spell-slot summary. */
 export function limitedEntries(sheet: PcSheet, inActions?: ReadonlySet<PcPoolId>): LimitedEntry[] {
   const { pools } = sheet.calculated;
+  const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
+  const guardian = hide && guardianPool(hide, sheet.play).id;
+  const stowedMap = stowedStarMapPool(sheet.calculated.spells);
   const isSlot = (pool: PcPoolView) => pool.kind === "slot" || pool.kind === "pact";
   const slots = pools.filter(isSlot);
   const entry = (key: string, label: string, suggested = true): PlayEntry =>
     ({ key, label, suggested, shown: shownBy(sheet.build, "limitedUses", key, suggested) });
   return [
-    ...pools.filter(pool => !isSlot(pool))
+    ...pools.filter(pool => !isSlot(pool) && pool.id !== INNERVATE_SLOT && pool.id !== guardian && pool.id !== stowedMap)
       .map((pool): LimitedEntry => ({ ...entry(pool.id, pool.label, !inActions?.has(pool.id)), kind: "pool", pool })),
     ...sheet.inventory.items.filter(item => item.copy?.charges)
       .map((item): LimitedEntry => ({ ...entry(`item:${item.rowId}`, `${item.name} charges`), kind: "item", item })),

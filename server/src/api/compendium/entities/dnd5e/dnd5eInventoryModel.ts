@@ -3,6 +3,8 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
+import { pcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
+import { guardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import {
   INVENTORY_LIMITS,
   resolveInventoryRowIds,
@@ -75,7 +77,7 @@ type CatalogLink = {
 };
 
 /** The catalog columns behind DnD5eInventoryItemRules. JSON_OBJECT gives null for a missing detail. */
-const RULES_SQL = `i.requires_attunement, JSON_OBJECT(
+const RULES_SQL = `i.requires_attunement, i.import_key, i.locally_edited, JSON_OBJECT(
               'effects', JSON_EXTRACT(i.details, '$.effects'), 'damage', JSON_EXTRACT(i.details, '$.damage'),
               'strength', JSON_EXTRACT(i.details, '$.strength'), 'weaponCategory', JSON_EXTRACT(i.details, '$.weaponCategory'), 'range', JSON_EXTRACT(i.details, '$.range'),
               'properties', JSON_EXTRACT(i.details, '$.properties'), 'mastery', JSON_EXTRACT(i.details, '$.mastery')) AS rules`;
@@ -90,7 +92,11 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
   // What a plain item is says whether an infusion can go on it.
   if (!effects?.length && !damage) return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
+  const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
+  const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
   return {
+    ...(castingItem && { castingItem }),
+    ...(feralGuardian && { feralGuardian }),
     ...(row.category ? { category: row.category as ItemCategory } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),
     ...(effects?.length ? { effects } : {}),

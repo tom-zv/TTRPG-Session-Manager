@@ -1,9 +1,11 @@
 import type { PcCauldron, PcCauldronAction } from "./bubblingCauldron.js";
 import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
 import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState } from "./artificer.js";
+import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
+import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type {
@@ -133,6 +135,8 @@ export interface PcItemBonus {
 
 /** One active effect of a carried item. Unequipping or unattuning the row removes it. */
 export interface PcItemModifier {
+  /** Restricts an active spell bonus without changing the catalog's generic effect. */
+  castingItem?: PcCastingItem;
   rowId: PcInventoryRowId;
   item: string;
   effect: Exclude<ItemEffect, { kind: "spell" }>;
@@ -387,7 +391,7 @@ export interface PcStory {
 /** Uses of one spell of a carried item: `item:<row>:<spell name>`. */
 export type PcItemPoolId = `item:${PcInventoryRowId}:${string}`;
 export type PcSlotPoolId = `slot:${number}`;
-export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | PcSlotPoolId | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
+export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | PcSlotPoolId | "slot:innervate" | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
 export type PcRestKind = "short" | "long";
 /** A level gate reads the pool's owning class. Without that link a gated rule is inactive. */
 export type PcRecoveryRule = { fromLevel?: number } & (
@@ -567,6 +571,9 @@ export interface PcPlayState {
   cauldron?: PcCauldron;
   startingGear?: PcStartingReceipts;
   artificer?: ArtificerState;
+  druid?: PcDruidPlay;
+  /** Instantaneous gifts, in the order received. Only a self-cast slot has an owning class. */
+  innervate?: { at: number; classId?: PcClassId }[];
   version: 1;
   xp: number;
   inspired: boolean;
@@ -598,7 +605,7 @@ export interface PcPoolView {
   spent: number;
   /** Uses without a limit (`unlimitedFrom`): nothing is counted, and the stored count waits for a level below it. */
   unlimited?: true;
-  /** A counter a feat adds as a spell slot (`slotLevel`): the only spells it casts. */
+  /** A special-purpose spell slot (`slotLevel`) can cast only these spells. */
   slotFor?: PcSpellId[];
   /**
    * An item spell's uses spent before its effect was linked to the spell's ID, under the spell's name.
@@ -619,6 +626,9 @@ export interface PcPoolView {
 export interface PcSpellView extends PcSpell {
   /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
   toolHours?: number;
+  druidGrant?: "circle" | "companion" | "dreams";
+  starMapStowed?: true;
+  potentSpellcasting?: number;
   /** Closed set for a bound spell. Missing pool means the corresponding debit is unavailable. */
   rights?: { withSlot: boolean; ritual: boolean; atWill: boolean; poolId?: PcPoolId };
   sourceId: PcSpellSourceId;
@@ -635,6 +645,7 @@ export interface PcSpellView extends PcSpell {
 export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] };
 
 export interface PcCalculatedSheet {
+  druidForm?: { name: string; senses: string[] };
   level: number;
   proficiency: number;
   derivedProficiency: number;
@@ -671,6 +682,8 @@ export interface PcCalculatedSheet {
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
   speeds: DnD5eEntityDetails["speeds"];
   defenses: Record<"resist" | "immune" | "vulnerable" | "conditionImmune", { value: string; note?: string; rowId?: PcInventoryRowId; item?: string }[]>;
+  /** Changes a critical hit to a normal hit unless Incapacitated. Never modifies a typed damage total. */
+  criticalProtection?: "fungalBody";
   cantripMultiplier: number;
   spells: PcSpellView[];
   spellPreparation: {
@@ -738,6 +751,10 @@ export type PcSheetAuthority =
       instanceId: PcEncounterInstanceId;
       encounterName?: string;
       operationVersion: number;
+      /** The current board round when an action starts a timed effect. */
+      currentRound?: number;
+      /** Only the bound character's timing, never another combatant's identity. */
+      druidTurn?: boolean;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "reactionUsed" | "isConcentrating">;
     };
@@ -764,6 +781,9 @@ export interface PcFeatureCatalogEntry {
 }
 
 export interface PcSheet {
+  druidBeasts?: PcDruidBeastChoice[];
+  /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
+  druidCalls?: PcSpellId[];
   entity: DnD5eEntityDetails;
   build: PcBuild;
   play: PcPlayState;
@@ -819,6 +839,8 @@ export type PcBuildPatch =
   | { kind: "spellSource" }
   | { kind: "spell"; spell: {
     name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared";
+    /** A fixed PHB grant on a revised subclass. The catalog's source still identifies the original grant line. */
+    preferRevised?: true;
     spellGrant?: PcCatalogSpellGrant; level?: number; ability?: PcAbility; choice?: string; branch?: PcCatalogBranch;
   } }
   | { kind: "pool"; resource: PcCatalogResource }
@@ -901,6 +923,8 @@ export interface PcBuildSave {
 }
 
 interface PcRestSelection {
+  naturalRecovery?: { slots: { poolId: PcPoolId; amount: number }[] };
+  walkerInDreams?: { spellId: PcSpellId; hasDestination?: boolean };
   /** Allowance IDs selected for this short rest. */
   optional?: PcPoolId[];
   hitDice?: { poolId: PcPoolId; roll: number }[];
@@ -911,7 +935,7 @@ interface PcRestSelection {
 export type PcRest =
   | ({ kind: "short"; completed: true } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | { kind: "long"; completed: true; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] }
+  | { kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] }
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 
@@ -938,9 +962,10 @@ export type PcSheetCommand =
     | { kind: "damage"; amount: number }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
+    | { kind: "druid"; action: PcDruidAction }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast; druidChoice?: number }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean }
   ))

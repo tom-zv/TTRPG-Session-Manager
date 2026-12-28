@@ -54,6 +54,7 @@ const NEEDS_TEXT = { equipped: "Needs equipping", attuned: "Needs attunement" } 
  */
 export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] = sheet.inventory.items): ItemSpellGroup[] {
   return rows.flatMap(row => {
+    if (row.rules?.feralGuardian) return []; // Choose the armor's form and pay together on Play.
     const source = sheet.calculated.itemSpells.find(entry => entry.rowId === row.rowId);
     const waiting = (row.rules?.effects ?? []).flatMap((effect): ItemSpellEntry[] => {
       if (effect.kind !== "spell") return [];

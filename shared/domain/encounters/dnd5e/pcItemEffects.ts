@@ -7,6 +7,7 @@ import type { DnD5eEntityDetails } from "./entity.js";
 import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
 import { canBePactWeapon, isPcAttackAtHand } from "./pcAttackCount.js";
 import { pcItemPickModifiers, type PcActiveItemPick } from "./pcItemPicks.js";
+import { castingItemActive } from "./pcCastingItems.js";
 import { fightsAsMonk, hasPcPactRule, isFirearm, pcMarkedWeaponAttack, pcWeaponHas, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
@@ -64,8 +65,12 @@ export function projectItemEffects(
   for (const row of rows) {
     for (const effect of row.rules?.effects ?? []) {
       if (!applies(row, effect, build)) continue;
+      // The Hide's self-only Polymorph and its dawn price are one action in the form controls.
+      if (row.rules?.feralGuardian && effect.kind === "spell") continue;
+      const castingItem = effect.kind === "spellAttack" || effect.kind === "spellDc" ? row.rules?.castingItem : undefined;
+      if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
-      else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect });
+      else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect, ...(castingItem && { castingItem }) });
     }
   }
   projection.modifiers.push(...pcItemPickModifiers(picks));

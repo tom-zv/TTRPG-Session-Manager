@@ -23,6 +23,12 @@ import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { artificerBoardEffects, releaseArtificerField, restoreArtificerField, type ArtificerFieldChange } from "./history/artificerField.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
+import { bindGuardian, bindSymbiosis, druidBoardEffects, druidBoundary } from "./druidBoard.js";
+import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
+import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 
 interface LivePc {
   campaignId: number;
@@ -41,11 +47,14 @@ function firstCopy(state: DnD5eEncounterState, entityId: number) {
  * boards in selection order, including snapshots which predate the membership index.
  * Writers call this after locking the entity, using READ COMMITTED. GET uses its consistent view.
  */
-export async function readLivePc(db: SqlExecutor, entityId: number, row: PcSheetRow): Promise<LivePc | null> {
+export async function readLivePc(
+  db: SqlExecutor, entityId: number, row: Pick<PcSheetRow, "binding" | "authorityInitializedAt">, current?: DnD5eEncounterState,
+): Promise<LivePc | null> {
   if (!row.binding && row.authorityInitializedAt) return null;
   const boards = await readLiveBoardCandidates(db, entityId, row.binding?.encounterId ?? null);
   for (const board of boards) {
-    const snapshot = await getSnapshot(Number(board.encounter_id), db);
+    const id = Number(board.encounter_id);
+    const snapshot = current?.id === id ? current : await getSnapshot(id, db);
     if (!snapshot || snapshot.phase !== "running" || (!row.binding && snapshot.secondaryPcIds?.includes(entityId))) continue;
     const instance = row.binding
       ? snapshot.entityStates.find(entity => entity.instanceId === row.binding?.instanceId && entity.templateId === entityId)
@@ -65,6 +74,27 @@ function combatProjection(instance: DnD5eEntityState) {
   return { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating };
 }
 
+function druidTurn(snapshot: DnD5eEncounterState, instanceId: number) {
+  return currentSlot(rosterState(snapshot))?.memberIds.includes(instanceId) ?? false;
+}
+
+/** Read the actual recipient's board HP and conditions, even when the same template has several copies. */
+export function livePcAuthority(
+  snapshot: Pick<DnD5eEncounterState, "id" | "version">, instance: DnD5eEntityState, play: PcPlayState | null,
+): Extract<PcSheetAuthority, { kind: "live" }> {
+  return {
+    kind: "live", encounterId: snapshot.id, instanceId: instance.instanceId, operationVersion: snapshot.version,
+    vitals: {
+      currentHp: instance.currentHp, maxHp: instance.maxHp, tempHp: instance.tempHp ?? 0,
+      conditions: lastingConditions(instance), exhaustion: instance.exhaustion ?? play?.exhaustion ?? 0,
+    },
+    combat: {
+      ...combatProjection(instance),
+      conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
+    },
+  };
+}
+
 export async function projectPcAuthority({ connection, entityId, viewer, row }: {
   connection: SqlExecutor;
   entityId: number;
@@ -79,19 +109,10 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   }
   return {
     authority: {
-      kind: "live",
-      encounterId: snapshot.id,
+      ...livePcAuthority(snapshot, instance, row.play),
+      currentRound: snapshot.currentRound,
       encounterName: live.encounterName,
-      instanceId: instance.instanceId,
-      operationVersion: snapshot.version,
-      vitals: {
-        currentHp: instance.currentHp, maxHp: instance.maxHp, tempHp: instance.tempHp ?? 0,
-        conditions: lastingConditions(instance), exhaustion: instance.exhaustion ?? row.play?.exhaustion ?? 0,
-      },
-      combat: {
-        ...combatProjection(instance),
-        conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
-      },
+      ...(row.build && pcDruid(row.build) && { druidTurn: druidTurn(snapshot, instance.instanceId) }),
     },
     liveActions: !instance.inReserve && (viewer.isGm || !instance.inGrave),
   };
@@ -144,7 +165,27 @@ function advance(value: number): number {
   return value + 1;
 }
 
-function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], reset = true) {
+/**
+ * No default for `reset`: a caller says whether the board's vitals are discarded (Reset) or kept (bind, end of combat).
+ * A binding whose board is gone has no copy to carry from, so the sheet keeps what it held before combat, as on Reset.
+ */
+interface BindingTransition {
+  reset: boolean;
+  /** The board's round, when binding to a live board. */
+  round?: number;
+}
+
+function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: BindingTransition) {
+  const { reset, round } = options;
+  if (bindSymbiosis(pc.row, !!binding, reset)) pc.playChanged = true;
+  if (bindGuardian(pc.row, !!binding, reset)) pc.playChanged = true;
+  if (pc.row.play?.druid) {
+    const next = enterDruidRound(pc.row.play, round);
+    if (next !== pc.row.play) {
+      pc.row.play = next;
+      pc.playChanged = true;
+    }
+  }
   pc.row.binding = binding;
   if (!binding && pc.row.play) {
     const released = releaseArtificerField(pc.row.play, reset);
@@ -197,11 +238,19 @@ export interface PcEncounterChanges {
   templateIds: number[];
 }
 
+/** What a reversal puts back beside the pool counts. Each class has its own named field. */
+export interface RestorePoolExtras {
+  redo: boolean;
+  artificer?: { reactions?: ArtificerReaction[]; field?: ArtificerFieldChange };
+  druid?: DruidChange["after"];
+}
+
 export class PcEncounterAuthority {
   private readonly now = Date.now();
   /** Characters whose sheet this request wrote on its own, beside the locked rows here. */
   private readonly written = new Set<number>();
   readonly artificerFields: ArtificerFieldChange[] = [];
+  readonly druidChanges: DruidChange[] = [];
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
   /** Whether the character's sheet is bound to exactly this combatant. Another copy has no part in its resources. */
@@ -231,24 +280,60 @@ export class PcEncounterAuthority {
     }
   }
 
+  updateDruids(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
+    const expired: DnD5eEncounterEvent[] = [];
+    if (state.phase !== "running" || this.selection !== state.id) return expired;
+    const turn = druidBoundary(before, rosterState(state), applied);
+    for (const member of state.entityStates) {
+      const { templateId, instanceId } = member;
+      const pc = this.pcs.get(templateId);
+      if (!pc?.row.play?.druid || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
+      const next = druidBoardEffects(pc.row.play, member, applied, turn, {
+        before: before.phase === "running" ? before.effects : undefined, after: state.effects,
+        checks: state.settings.automation.concentrationChecks,
+      });
+      if (next === pc.row.play) continue;
+      let source = pc.row.symbiosisOnReset;
+      if (source && member.tempHp && pc.row.play.druid.symbiosis && turn?.countRound && turn.memberIds.includes(instanceId)) {
+        if (!next.druid?.symbiosis) source = undefined;
+        else if (source === "cube" && next.druid.symbiosis === "halo") source = "halo";
+      }
+      const change = druidChange(templateId, instanceId, pc.row, { play: next, symbiosisOnReset: source });
+      if (!change) continue;
+      if (pc.row.play.druid.shape?.guardianTemp && next.druid?.shape?.form !== "guardian" && member.tempHp) {
+        expired.push({ type: "setTempHp", values: { targetId: instanceId, tempHp: 0 } });
+      }
+      this.druidChanges.push(change);
+      pc.row.symbiosisOnReset = source;
+      pc.row.play = next;
+      if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
+      pc.playChanged = true;
+    }
+    return expired;
+  }
+
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
   async restorePools(
-    db: SqlExecutor, entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>, artificer: ArtificerReaction[], redo: boolean,
-    field?: ArtificerFieldChange,
+    db: SqlExecutor, entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>, extras?: RestorePoolExtras,
   ): Promise<void> {
     const row = this.pcs.get(entityId)?.row;
     if (!row) throw new Error("Missing locked character");
     const current = row.play ?? initialPcPlayState();
-    const restored = restoreArtificerReactions(current, row.buildRevision, artificer, redo);
-    const play = restoreArtificerField(restored, field, redo);
-    if (!stands.size && play === current) return;
+    const { redo = false, artificer, druid } = extras ?? {};
+    // Each class restores its own private fields, in one fixed order, before the counts and the single write below.
+    let play = restoreArtificerReactions(current, row.buildRevision, artificer?.reactions ?? [], redo);
+    play = restoreArtificerField(play, artificer?.field, redo);
+    play = restoreDruidState(play, druid);
+    if (!stands.size && play === current && !druid) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) {
       if (stand.spent > 0) spent[poolId] = stand.spent;
       else delete spent[poolId];
     }
-    await storePcPlay(db, entityId, { ...play, spent }, { play: advance(row.playRevision), carry: row.carryRevision },
-      new Map([...stands].map(([poolId, { at }]) => [poolId, at])));
+    await storePcPlay(db, entityId, { ...play, spent }, {
+      play: advance(row.playRevision), carry: row.carryRevision,
+      ...(druid && { symbiosisOnReset: druid.symbiosisOnReset ?? null }),
+    }, new Map([...stands].map(([poolId, { at }]) => [poolId, at])));
     this.sheetWritten(entityId);
   }
 
@@ -336,9 +421,9 @@ export class PcEncounterAuthority {
     // Materialize the same legacy pair a consistent sheet read already projects. The old
     // persisted snapshot, rather than this request's draft, established that pair.
     for (const pc of pcs.values()) {
-      if (pc.row.binding && !pc.live) setBinding(pc, null);
+      if (pc.row.binding && !pc.live) setBinding(pc, null, { reset: true });
       if (!pc.row.binding && pc.live?.snapshot.id === boardId) {
-        setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId });
+        setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId }, { reset: false, round: pc.live.snapshot.currentRound });
       }
     }
     return authority;
@@ -390,7 +475,7 @@ export class PcEncounterAuthority {
         entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId,
       });
       if (transfer) carry(pc, instance, this.now);
-      setBinding(pc, null, !transfer);
+      setBinding(pc, null, { reset: !transfer });
       pc.live = null;
     }
   }
@@ -548,7 +633,7 @@ export class PcEncounterAuthority {
     if (pc.row.binding || pc.live) {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
-    setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId });
+    setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId }, { reset: false, round: state.currentRound });
     this.transitions.push({ kind: "claim", entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId });
     const seed = added ? this.seed(pc, instance, true) : this.startingSeed(pc, instance);
     if (openingHp !== undefined) {
@@ -601,7 +686,11 @@ export class PcEncounterAuthority {
       }
       if (pc.maxHpChanged) await storePcBuildRevision(db, entityId, row.buildRevision);
       if (pc.playChanged || row.carryRevision !== original.carryRevision) {
-        await storePcPlay(db, entityId, pc.playChanged ? row.play : null, { play: row.playRevision, carry: row.carryRevision });
+        await storePcPlay(db, entityId, pc.playChanged ? row.play : null, {
+          play: row.playRevision, carry: row.carryRevision, symbiosisOnReset: row.symbiosisOnReset ?? null,
+          guardianOnReset: row.guardianOnReset ?? null,
+          sporeClocksOnReset: row.sporeClocksOnReset ?? null,
+        });
       }
       if (bindingChanged) {
         await storePcBinding(db, entityId, row.binding, row.playRevision, { initialized: true });
@@ -618,6 +707,7 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
+          !(row.build && pcDruid(row.build) && druidTurn(next, instance.instanceId) !== druidTurn(pc.live.snapshot, instance.instanceId)) &&
           sameJson(combatProjection(instance), combatProjection(previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
@@ -641,7 +731,7 @@ export class PcEncounterAuthority {
     const authority = new PcEncounterAuthority(pcs, encounterId, null, true, encounterId, encounterId);
     if (state) authority.release(state, true);
     for (const pc of pcs.values()) {
-      if (pc.row.binding?.encounterId === encounterId) setBinding(pc, null);
+      if (pc.row.binding?.encounterId === encounterId) setBinding(pc, null, { reset: true });
     }
     return authority.persist(db);
   }

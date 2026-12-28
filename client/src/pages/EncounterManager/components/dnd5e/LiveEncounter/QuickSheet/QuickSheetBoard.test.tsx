@@ -9,6 +9,7 @@ import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/e
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -163,6 +164,31 @@ async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?
 const limitedUses = () => within(within(panel()).getByRole("region", { name: "Limited uses" }));
 
 describe("encounter quick sheet", () => {
+  test.each([true, false])("a Druid accepts an equal live grant on the board and keeps the old one on the sheet (replace %s)", async replace => {
+    const user = userEvent.setup();
+    const context = liveContext();
+    context.capabilities.commands = [...COMMANDS, "druid"];
+    served = reprojectSheet(druidFixture(3, "spores"), { entity: neris, context });
+    joinState.entityStates[0].tempHp = 12;
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json(served);
+    }));
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
+    await user.click(await within(panel()).findByRole("button", { name: "Spores" }));
+    const keep = screen.getByLabelText("Keep 12 temporary HP instead of taking 12");
+    if (!replace) await user.click(keep);
+    await user.click(screen.getByRole("button", { name: replace ? "Awaken spores · 1 Wild Shape" : "Spend 1 Wild Shape without activating benefits" }));
+    const events = () => socket().emitsOf("encounter:request").map(args => args[0]);
+    await waitFor(() => expect(events().length + commands.length).toBe(1));
+    expect(events()).toMatchObject(replace ? [{ baseVersion: 4, requestedEvents: [{ type: "useDruid", values: {
+      targetId: 0, command: { kind: "druid", action: { kind: "symbiosis" } },
+    } }] }] : []);
+    expect(commands).toMatchObject(replace ? [] : [{ kind: "druid", action: { kind: "symbiosis", keepTemp: true } }]);
+  });
+
   test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {
     const user = userEvent.setup();
     await openPlayerBoard();

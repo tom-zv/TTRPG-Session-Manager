@@ -454,6 +454,7 @@ describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
     await user.type(temp, "5");
     await user.click(vitals.getByRole("button", { name: "Set temporary HP" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /\+5 temp/i })).toBeInTheDocument());
+    expect(vitals.getByText(/Set replaces temporary HP even on a tie/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Edit conditions" }));
     await user.click(screen.getByRole("button", { name: "Remove Poisoned" }));

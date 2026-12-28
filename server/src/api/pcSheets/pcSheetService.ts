@@ -1,3 +1,5 @@
+import { readDruidBeasts, readDruidCalls } from "./pcDruidModel.js";
+import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolveStartingGear } from "./startingGearService.js";
@@ -53,6 +55,7 @@ import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineag
 import { sameJson } from "shared/domain/sameJson.js";
 import { BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
+import { acquireDruidLand, landAtRest } from "./pcDruidLand.js";
 
 // ─── Character sheet service ──────────────────────────────────────────────────
 // GET, PUT /build and POST /commands under /api/dnd5e/entities/:id/pc-sheet?campaignId=. Owners
@@ -648,9 +651,11 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
+  live?: { druidLive: true },
 ) {
   const editsBuild = typeof command !== "function" && command.kind === "artificer" && (command.action.type === "swapCantrip" || command.action.type === "prepare");
-  const locked = await lockSheet(connection, entityId, viewer, editsBuild);
+  // A change of land also writes the subclass grants and possibly a defense to the stat block.
+  const locked = await lockSheet(connection, entityId, viewer, editsBuild || (typeof command !== "function" && !!landAtRest(command)));
   const asOf = Date.now();
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
@@ -674,7 +679,13 @@ export async function commandOnLockedSheet(
   const startingGear = chosen.kind === "startingGear" ? await resolveStartingGear(connection, input, chosen.choices) : undefined;
   const artificer = chosen.kind === "artificer" ? await resolveArtificerAction(connection, input, chosen.action) : undefined;
   const cauldron = await resolveCauldron(connection, input, chosen);
-  const outcome = applyPcSheetCommand(input, chosen, { itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
+  const druidBeasts = chosen.kind === "druid" ? await readDruidBeasts(connection, viewer.campaignId, input.build, chosen.action,
+    wornGuardian(input.inventory.items, input.play.druid)?.rules?.feralGuardian) : undefined;
+  if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
+  const outcome = applyPcSheetCommand(input, chosen, {
+    ...live, druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
+    rollDie: sides => randomInt(1, sides + 1),
+  });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
   const { change } = outcome;
@@ -713,7 +724,15 @@ export async function commandOnLockedSheet(
       playRevision: outcome.revisions.play,
       carryRevision: Math.max(row.carryRevision, locked.row.carryRevision + Number(carried)),
     };
-    await storePcPlay(connection, entityId, change.play ?? null, { play: row.playRevision, carry: row.carryRevision });
+    // Wild Shape itself ends the original spores even when the player keeps the old HP and later reverts.
+    if (row.symbiosisOnReset && chosen.kind === "druid") {
+      const { kind } = chosen.action;
+      if (kind === "shape" || kind === "endSpores") delete row.symbiosisOnReset;
+      else if (kind === "spread" || kind === "stopSpread") row.symbiosisOnReset = row.play?.druid?.symbiosis;
+    }
+    await storePcPlay(connection, entityId, change.play ?? null, {
+      play: row.playRevision, carry: row.carryRevision, symbiosisOnReset: row.symbiosisOnReset ?? null,
+    });
     if (change.currentHp !== undefined) {
       // Planned against the maximum before the inventory write: full is full of the one it leaves.
       currentHp = change.currentHp === locked.entity.hp ? entity.hp : Math.min(change.currentHp, entity.hp);
@@ -721,7 +740,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed };
+  return { locked, input, entity, row, currentHp, inventory, changed, druidVitals: change.druidVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
@@ -730,6 +749,16 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
   const viewer = await viewerFor(user, campaignId);
   const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
     const { locked, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
+    const land = landAtRest(command);
+    if (land && row.build) {
+      const next = await acquireDruidLand(new BuildResolver(connection, viewer), row.build, acquireEntity(dnd5eEntityDbToDomain(entity)), land);
+      if (next) {
+        if (row.buildRevision >= PC_LIMITS.revision) throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
+        // In the same transaction use the rested play state and any newly recharged inventory, with private links intact.
+        const rested = inventory ? await lockSheet(connection, entityId, viewer, true) : { ...locked, entity, row, currentHp };
+        return storeBuild(connection, entityId, viewer, rested, next.build, next.entity);
+      }
+    }
     const shown = inventory ?? await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     return { sheet: await project(connection, viewer, entity, row, currentHp, shown, locked.context), changed };
   }, "READ COMMITTED");

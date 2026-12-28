@@ -52,6 +52,8 @@ export type PcSheetAdapter = {
   owner?: string;
   /** Absent outside a running fight: a Cast is then an ordinary one, and features have no Use. */
   reactions?: PcReactionDesk;
+  /** The bound copy can combine Druid spending with HP and reaction changes on this board. */
+  druidBoard?: boolean;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */

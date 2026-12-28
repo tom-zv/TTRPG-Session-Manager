@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
+import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { DnD5eEncounterActions } from "../../../services/dnd5e/DnD5eEncounterActions.js";
 
 /** What the server said about one use. `unanswered`: no reply came, and the board has been read again as far as it could. */
@@ -26,13 +27,14 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
   // Until the whole board has come back, nothing about the use is known, and nothing says otherwise.
   const read = !own ? undefined : syncs > own.since && !held ? "done" as const : readFailed ? "failed" as const : "reading" as const;
 
-  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest, version: number): Promise<UseAnswer> => {
+  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | PcDruidCommand, version: number): Promise<UseAnswer> => {
     if (!actions || sending.current) return { kind: "refused", message: "Another use is still being sent. Nothing was sent." };
     sending.current = true;
     setBusy(true);
     setLost(undefined);
     try {
-      await actions.combat.useReaction(targetId, request, version);
+      if ("action" in request) await actions.combat.useDruid(targetId, request, version);
+      else await actions.combat.useReaction(targetId, request, version);
       return { kind: "applied" };
     } catch (error) {
       if (!lastSendUnconfirmed()) return { kind: "refused", message: error instanceof Error ? error.message : "The use was refused." };

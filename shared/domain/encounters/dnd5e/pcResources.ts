@@ -4,7 +4,7 @@ import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.j
 import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
 import { withCastingTools } from "./artificer/casting.js";
 import { withHomunculus } from "./artificer/companions.js";
-import { settleArtificerField, withWorkshopEffects } from "./artificer/benefits.js";
+import { settleArtificerField } from "./artificer/benefits.js";
 import { planArtificer } from "./artificer/actions.js";
 import { needsAtlas } from "./artificer/spellcraft.js";
 import { restArtificer } from "./artificer/resources.js";
@@ -20,8 +20,15 @@ import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
-import { PC_CREATED_SLOT_LIMIT, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
-import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { PC_CREATED_SLOT_LIMIT, pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
+import { calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { afterDruidCommand, restDruid } from "./pcDruid/recovery.js";
+import { afterDruidCast } from "./pcDruid/calls.js";
+import { planDruid } from "./pcDruid/commands.js";
+import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
+import { INNERVATE_SLOT } from "./pcDruid/rules.js";
+import { guardianPool } from "./pcDruid/guardian.js";
+import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -33,6 +40,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"],
+  druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -56,6 +64,9 @@ export interface PcCommandOptions {
   startingGear?: StartingCatalog;
   artificer?: ArtificerOptions;
   newRowId?: () => PcInventoryRowId;
+  /** Only the encounter executor can commit the associated live vitals change. */
+  druidLive?: true;
+  druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
   /** Rules for the locked rows, keyed by carried ID, regardless of link visibility. */
   itemRules?: ReadonlyMap<PcInventoryRowId, PcItemRules>;
   /** Candidate allocated by the caller. Required only when creating an individual copy. */
@@ -74,6 +85,7 @@ export interface PcCommandOptions {
 interface PcCommandChange {
   /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
   replacedTempHp?: true;
+  druidVitals?: { currentHp?: number; tempHp?: number; reaction?: true };
   build?: PcBuild;
   play?: PcPlayState;
   currentHp?: number;
@@ -202,7 +214,7 @@ function planConversion(sheet: PcSheet, { poolId, slotPoolId, gain, expected }: 
     return { change: { play: { ...play, spent } }, conversion: conversionOutcome };
   }
   spend(spent, slotPoolId, used);
-  const created = slot?.created ?? 0;
+  const created = pcCreatedSlots(sheet.build, play).get(level) ?? 0;
   if (created >= PC_CREATED_SLOT_LIMIT) return conflict("resource", "No more slots of this level can be created before a Long Rest.", "play");
   return { change: { play: { ...play, spent, createdSlots: { ...play.createdSlots, [pcSlotPoolId(level)]: created + 1 } } }, conversion: conversionOutcome };
 }
@@ -228,6 +240,8 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   }
 
   const { payment } = command;
+  const blocked = druidSpellBlock(sheet, spell);
+  if (blocked) return conflict("eligibility", blocked, "play");
   if (!spell.eligible) return conflict("eligibility", "The granting source cannot cast this spell level.", "build");
   const cast = {
     sourceId: source.id, spellId: spell.id, payment, castLevel: spell.level, attack: spell.attack, dc: spell.dc,
@@ -258,6 +272,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       break;
     case "freeUse":
       if (needsAtlas(sheet, payment.poolId)) return conflict("eligibility", "Carry your magical map for this free cast.", "play");
+      if (naturalRecoveryCast(sheet.build, spell) === payment.poolId) break;
       if (binding ? binding.kind !== "limited" || !rights?.poolId || rights.poolId !== payment.poolId : spell.freeUsePoolId !== payment.poolId) {
         return conflict("eligibility", "The pool does not pay for this spell.", "build");
       }
@@ -448,14 +463,17 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   if (long) delete rested.createdSlots;
   if (rested.cauldron?.remaining) rested.cauldron = { ...rested.cauldron, remaining: 0 };
   const items = restArtificer(sheet, rested, recharged, benefits.kind, dawn);
+  const druidResult = restDruid(sheet, benefits, rested, spent);
+  if (typeof druidResult === "string") return conflict("resource", druidResult, "play");
   const expiredIds = new Set(expires.map(condition => condition.id));
   return {
     change: {
+      ...druidResult,
       ...(hp !== vitals.currentHp ? { currentHp: hp } : {}),
       ...(items ? { items } : {}),
       play: {
         ...rested, spent,
-        tempHp: long && !build.rest?.keepTempHp ? 0 : play.tempHp,
+        tempHp: long && !build.rest?.keepTempHp ? 0 : rested.tempHp,
         exhaustion: long && !build.rest?.keepExhaustion ? Math.max(0, play.exhaustion - 1) : play.exhaustion,
         conditions: play.conditions.filter(condition => !expiredIds.has(condition.id)),
       },
@@ -598,10 +616,11 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "startingGear":
       return planStartingGear(sheet, command.choices, options);
     case "artificer":
-      return planArtificer({ ...sheet, calculated: withWorkshopEffects(sheet.build, sheet.play, sheet.inventory.items, sheet.calculated) },
-        command.action, options, rowId => planGear(sheet, {
-          kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
-        }, options));
+      // `checkedCommand` already applied the workshop effects to `sheet.calculated`.
+      return planArtificer(sheet, command.action, options, rowId => planGear(sheet, {
+        kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
+      }, options));
+    case "druid": return planDruid(sheet, command.action, options);
     case "setHp":
       if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
@@ -639,6 +658,11 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "spendPool":
     case "restorePool":
     case "correctPool":
+      if (command.poolId === INNERVATE_SLOT) return conflict("eligibility", "Use Innervate to cast a prepared spell.", "play");
+      if (command.poolId === stowedStarMapPool(sheet.calculated.spells)) return conflict("eligibility", "Hold your Star Map first.", "play");
+      if (sheet.inventory.items.some(row => row.rules?.feralGuardian && guardianPool(row, play).id === command.poolId)) {
+        return conflict("eligibility", "Choose a Polymorph form on Play. The armor recharges at dawn.", "inventory");
+      }
       return planPool(sheet, command);
     case "answerRecovery": {
       const { allowanceId, accept } = command;
@@ -696,20 +720,27 @@ export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand): 
 
 /** Play and inventory predictions retain grant decisions, never projected prices or balances. */
 export function calculatePcSheetPreview(sheet: PcSheet) {
-  const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
-  retainGrantDecisions(calculated.spells, sheet.calculated.spells, sheet.build);
-  return withWorkshopEffects(sheet.build, sheet.play, sheet.inventory.items, calculated);
+  const calculated = calculatePcPlaySheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet.context.authority);
+  retainGrantDecisions(calculated.spells, sheet.calculated.spells, sheet.build, sheet.play);
+  return calculated;
 }
 
 type SpellViews = PcSheet["calculated"]["spells"];
 
-function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: PcBuild) {
+function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: PcBuild, play: PcPlayState) {
+  for (const row of projected) if (row.druidGrant) {
+    const spell = spells.find(entry => entry.sourceId === row.sourceId && entry.id === row.id);
+    if (spell) {
+      spell.druidGrant = row.druidGrant;
+      if (row.starMapStowed && play.druid?.starMap?.held === false) spell.starMapStowed = true;
+    }
+  }
   for (const spell of spells) {
     if (!spell.binding) continue;
     const row = projected.find(entry => entry.sourceId === spell.sourceId && entry.id === spell.id);
     spell.rights = row?.binding ? row.rights : undefined;
-    spell.eligible = !!spell.rights && !!row?.eligible;
-    spell.prepared = spell.eligible && !!row?.prepared;
+    spell.eligible = !spell.starMapStowed && !!spell.rights && !!(row?.eligible || row?.starMapStowed);
+    spell.prepared = spell.eligible && !!(row?.prepared || row?.starMapStowed);
   }
   pcFollowPreparation(spells, build);
 }
@@ -726,11 +757,17 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
 
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
-  const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
-  if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build);
+  const calculated = calculatePcPlaySheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet.context.authority);
+  if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build, sheet.play);
   const result = planCommand({ ...sheet, calculated }, command, options, projected !== undefined);
   if ("ok" in result) return result;
   const { change } = result;
+  if (result.cast && command.kind === "cast") {
+    const issue = afterDruidCast({ ...sheet, calculated }, result.cast, command.druidChoice, change);
+    if (issue) return conflict("eligibility", issue, "play");
+  }
+  afterDruidCommand(sheet, command, change);
+  // After the Druid hooks, which can still replace or clear temporary HP.
   if (change.play?.artificer?.field) {
     const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
     const replaced = command.kind === "setTempHp" || (change.replacedTempHp === true && !raisedField);

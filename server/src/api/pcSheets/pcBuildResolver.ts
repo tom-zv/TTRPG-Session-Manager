@@ -8,6 +8,8 @@ import type {
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
+import { druidCircleIssue } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
+import { druidWalkerGrant } from "./pcDruidGrants.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
@@ -1615,7 +1617,8 @@ export class BuildResolver {
       const casterId = caster?.origin.catalogId;
       const lenders = (option.kind === "subclass" || option.kind === "classFeature") && casterId !== undefined ? await this.lenders(casterId) : [];
       if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
-        && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId) {
+        && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId
+        && !druidWalkerGrant(caster, subclass, option, request.classLevel)) {
         throw issue("classId", "This spell grant belongs to another class.");
       }
     }
@@ -2342,6 +2345,12 @@ export class BuildResolver {
         origin: await this.buildOrigin(entry.origin, previous?.origin, `${path}.origin`, ["class"]),
         ...(entry.subclass ? { subclass: await this.buildOrigin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"]) } : {}),
       }, previous));
+      const resolved = classes[index];
+      const circle = resolved.subclass?.catalogId;
+      if (circle !== undefined && circle !== previous?.subclass?.catalogId) {
+        const issue = druidCircleIssue(resolved, await this.option(circle));
+        if (issue) throw buildIssue(`${path}.subclass`, issue);
+      }
     }
     const features = [];
     for (const [index, feature] of build.features.entries()) {

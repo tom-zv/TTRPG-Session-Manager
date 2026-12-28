@@ -5,7 +5,7 @@ import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
 import { pcPickAncestors, pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire/origins.js";
 import { PC_AWARD_MARK } from "../../encounters/dnd5e/pcAcquire/marks.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
-import { itemBonuses, itemBonusTotal } from "../../encounters/dnd5e/pcItemEffects.js";
+import { pcSpellItemBonuses } from "../../encounters/dnd5e/pcCastingItems.js";
 import { pcSlotRank, pcSpellMarks, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
 
 export interface Casting {
@@ -92,7 +92,6 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     grant(actor, "spell", spell.spellId, { ability: spell.ability, dc: spell.dc });
   }
 
-  const bonus = itemBonusTotal(itemBonuses(calculated.itemModifiers, "spellDc"));
   const heldPicks = new Set(build.features.flatMap(({ from, source }) => from && source.catalogId !== undefined ? [`${from.ref} ${from.choice} ${source.catalogId}`] : []));
   for (const { ref, origin, classId, featureId, selections } of owners) {
     if (!visibleOwner(ref)) continue;
@@ -107,6 +106,8 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     const castings = sources.length ? sources : [undefined];
     for (const source of castings) {
       const ability = source?.ability ?? classAbility;
+      const owner = source?.classId ?? casterId;
+      const { dc: bonus } = pcSpellItemBonuses(calculated.itemModifiers, owner ? classes.get(owner) : undefined);
       const dc = source?.dcOverride ?? (ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus);
       grant(actor, "option", origin.catalogId, { ability, dc });
       for (const choice of selections) {
@@ -124,6 +125,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   const ability = abilities.size === 1 ? [...abilities][0] : undefined;
   const printed = new Set<number>();
   const unclear = new Set<number>();
+  const { dc: bonus } = pcSpellItemBonuses(calculated.itemModifiers);
   for (const row of inventory.items) {
     if (!row.item || row.itemId === undefined) continue;
     const attunement = row.rules?.requiresAttunement || (row.attunement && !row.attunement.optional);

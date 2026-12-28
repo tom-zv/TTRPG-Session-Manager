@@ -144,6 +144,7 @@ function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }:
         size="sm"
         variant="secondary"
         aria-label={setLabel}
+        aria-describedby={kind === "setTempHp" && sheet.vitals.tempHp > 0 ? `${id}-replace` : undefined}
         disabled={!canRun(context, kind) || command.locked || value === undefined}
         onClick={async () => {
           if (value === undefined) return;
@@ -153,7 +154,11 @@ function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }:
       >
         Set
       </Button>
-      <div className={styles.stepperNote}><CommandNote command={command} /></div>
+      <div className={styles.stepperNote}>
+        {kind === "setTempHp" && sheet.vitals.tempHp > 0 &&
+          <small id={`${id}-replace`}>Set replaces temporary HP even on a tie. Close without setting to keep them.</small>}
+        <CommandNote command={command} />
+      </div>
     </>
   );
 }

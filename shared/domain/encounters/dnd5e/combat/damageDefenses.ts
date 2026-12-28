@@ -1,5 +1,5 @@
 import type { DamageModifier, DnD5eEntityDetails } from "../entity.js";
-import type { PcBuild, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { pcItemPicks } from "../pcItemPicks.js";
 import { itemDefenses, projectItemEffects } from "../pcItemEffects.js";
 
@@ -16,7 +16,7 @@ export interface DamageDefense extends DamageModifier {
  * - `settled`: enter the amount agreed at the table. It never says why, or whether a rule exists.
  */
 export type RecipientDefenses = { targetId: number } & (
-  | { status: "known"; defenses: DamageDefense[] }
+  | { status: "known"; defenses: DamageDefense[]; criticalProtection?: PcCalculatedSheet["criticalProtection"] }
   | { status: "unknown" }
   | { status: "settled" }
 );
@@ -56,7 +56,11 @@ export function damageDefenses(
   entity: Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities">, items: readonly PcInventoryRow[] = [],
   build?: Pick<PcBuild, "classes" | "features" | "story"> | null,
 ): DamageDefense[] {
-  const { resist, immune, vulnerable } = itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : [], build ?? undefined).modifiers, entity);
+  return resolvedDamageDefenses(itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : [], build ?? undefined).modifiers, entity));
+}
+
+/** A sheet has already applied its form, active gear, and class rules. Only damage types and conditions leave it. */
+export function resolvedDamageDefenses({ resist, immune, vulnerable }: PcCalculatedSheet["defenses"]): DamageDefense[] {
   const rules = (entries: typeof resist, kind: DefenseKind) =>
     entries.map(({ value, note }): DamageDefense => ({ damageType: value, kind, ...(note ? { conditionNote: note } : {}) }));
   return normalizeDamageDefenses([

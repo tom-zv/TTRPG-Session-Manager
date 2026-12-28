@@ -49,7 +49,9 @@ function basis(hit: DamageHit & Rolled, onlyType?: string) {
   }
   const rules = hit.facts.status === "known" ? normalizeDamageDefenses(hit.facts.defenses) : [];
   const keys = rules.filter(rule => types.has("") || types.has(rule.damageType)).map(damageDefenseKey);
-  return JSON.stringify([hit.share, portions.sort(), keys.sort()]);
+  // The roll may already include doubled dice. Ask for a fresh review when its critical-hit basis changed.
+  const critical = hit.facts.status === "known" && hit.share !== "zero" ? hit.facts.criticalProtection : undefined;
+  return JSON.stringify([hit.share, portions.sort(), keys.sort(), critical]);
 }
 
 function sameHit(a: DamageHit, b: DamageHit): boolean {

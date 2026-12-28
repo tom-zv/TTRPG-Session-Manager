@@ -27,7 +27,7 @@ function stillAsked(rulings: readonly DamageRuling[] | undefined, hit: DamageHit
 
 /** Who was hit and what protects them. A draft that was entered on others is asked about again. */
 export const factsKey = ({ recipient, facts }: Pick<DamageHit, "recipient" | "facts">) =>
-  JSON.stringify([recipient.templateId, facts.status === "known" ? facts.defenses.map(damageDefenseKey).sort() : facts.status]);
+  JSON.stringify([recipient.templateId, facts.status === "known" ? [facts.defenses.map(damageDefenseKey).sort(), facts.criticalProtection] : facts.status]);
 
 /** What a target was answered with before, on the hit as it is now. */
 function kept(previous: DamageReview, hit: DamageHit): Omit<DamageReview, "hit"> {

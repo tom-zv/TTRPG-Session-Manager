@@ -15,8 +15,10 @@ import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
 import { onlyPrivateSince } from "./privateWork.js";
+import { type druidStands, reverseDruidChanges, sheetPayments } from "./druidHistory.js";
 
 export interface ReversalContext extends ActionRun {
+  druids?: Awaited<ReturnType<typeof druidStands>>;
   state: RestoredState;
   /** Complete run in ascending order, including reversal rows. */
   history: readonly ActionRecord[];
@@ -89,9 +91,9 @@ export type PoolStands = ReadonlyMap<number, ReadonlyMap<PcPoolId, PoolStand>>;
 function walkPools({ poolOf, mayReadCast }: ReversalContext, targets: readonly ActionRecord[], kind: ActionReversal["kind"], left: readonly KeptPool[]) {
   const redo = kind === "redo";
   const uses = new Map<number, Map<PcPoolId, PoolFact[]>>();
-  for (const { sheetUse } of redo ? targets : [...targets].reverse()) {
-    if (sheetUse?.artificer && !mayReadCast?.(sheetUse.entityId)) return "forbidden";
-    if (!sheetUse?.pools.length) continue;
+  const ordered = redo ? targets : [...targets].reverse();
+  for (const { sheetUse } of ordered) if (sheetUse?.artificer && !mayReadCast?.(sheetUse.entityId)) return "forbidden";
+  for (const sheetUse of ordered.flatMap(sheetPayments)) {
     const pools = uses.get(sheetUse.entityId) ?? new Map<PcPoolId, PoolFact[]>();
     uses.set(sheetUse.entityId, pools);
     for (const fact of sheetUse.pools) pools.set(fact.poolId, [...pools.get(fact.poolId) ?? [], fact]);
@@ -259,6 +261,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const walked = walkPools(context, targets, kind, left);
   if (typeof walked === "string") return refuse(walked);
   const { stands: pools, kept } = walked;
+  const druids = reverseDruidChanges(context.druids, targets, redo);
+  if (!druids) return refuse("resource");
 
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
@@ -277,7 +281,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, pools, statistics, targets, restored };
+  return { ok: true as const, preview, restore, pools, druids, statistics, targets, restored };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

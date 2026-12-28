@@ -61,14 +61,14 @@ async function table() {
 
   const viewer = ({ user }: typeof mira, campaignId = home.id) => ({ isGm: Boolean(user.is_gm), userId: user.id, campaignId });
   const preview = (who: ReturnType<typeof viewer>, targetIds: number[]) => withReadSnapshot(dnd5ePool, async db =>
-    readDamageDefenses(db, (await snapshots.getSnapshot(encounterId, db))!.entityStates, who, targetIds));
+    readDamageDefenses(db, (await snapshots.getSnapshot(encounterId, db))!, who, targetIds));
   /** The locks and isolation of a real encounter request, then the read Apply makes. */
   type Read = (db: SqlExecutor) => ReturnType<typeof readDamageDefenses>;
   const applying = (task: (db: SqlExecutor, read: Read) => Promise<void>, targetIds: number[]) => withTransaction(corePool, async db => {
     const campaign = await lockCampaignAndCurrentEncounter(db, home.id);
     const state = (await snapshots.getSnapshot(encounterId, db))!;
     await PcEncounterAuthority.open(db, home.id, campaign, state, [], false);
-    const read: Read = executor => readDamageDefenses(executor, state.entityStates, viewer(gm), targetIds);
+    const read: Read = executor => readDamageDefenses(executor, state, viewer(gm), targetIds);
     await task(db, read);
     return read(db);
   }, "READ COMMITTED");
@@ -226,9 +226,9 @@ test("a hit spanning more than 65,535 item links includes late matches from the 
       [insertId, JSON.stringify(items)]);
     templateIds.push(insertId);
   }
-  const members = templateIds.map((templateId, instanceId) => ({ instanceId, templateId, hidden: false, inGrave: false }));
+  const members = templateIds.map((templateId, instanceId) => ({ ...t.board.state.entityStates[0], instanceId, templateId }));
   const targets = members.map(member => member.instanceId);
-  const read = (db: SqlExecutor) => readDamageDefenses(db, members, t.viewer(t.gm), targets);
+  const read = (db: SqlExecutor) => readDamageDefenses(db, { ...t.board.state, entityStates: members }, t.viewer(t.gm), targets);
   await withTransaction(corePool, async db => {
     const hide = vi.fn(() => t.itemHidden(true));
     const during = await read(changingAfterCatalogRead(db, hide));

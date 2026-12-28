@@ -3,6 +3,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
+import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
+import { liveDruid } from "./druidSheet.js";
+import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
 import type { PcCommandOutcome, PcReactionDesk, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import type { PcQuickVitals } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
@@ -21,21 +24,24 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "artificer", "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
+  "artificer", "druid",
+  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["artificer", "spendPool", "cast", "spendCharge", "answerRecovery", "convertSlot"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["artificer", "spendPool", "cast", "spendCharge", "answerRecovery", "convertSlot", "druid"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
 /** The quick header's vitals, always from the board's encounter snapshot (design §5.4). */
-export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {
+export function boardQuickVitals(entity: DnD5eEntity, sheet?: PcSheet): PcQuickVitals {
+  const form = sheet?.context.authority.kind === "live" && sheet.context.authority.instanceId === entity.instanceId
+    && (sheet.calculated.druidForm || sheet.play.druid?.tree || sheet.play.druid?.dropped?.length);
   return {
     currentHp: entity.currentHp,
     maxHp: entity.maxHp,
     tempHp: entity.tempHp,
-    ac: entity.ac,
+    ac: form ? sheet.calculated.ac.total : entity.ac,
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
@@ -125,7 +131,8 @@ export type QuickSheetBinding = {
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
-export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired, reaction }: {
+export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired, reaction, entity }: {
+  entity?: DnD5eEntity;
   userId: number;
   /** The board copy this render opens: work started here is bound to it, never to the copy shown later. */
   instanceId: number;
@@ -252,7 +259,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   }, [client, viewer, userId, isGm, campaignId, templateId, scope, drop]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  const data = sheet.data;
+  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined);
   const { run: runSheet, refresh, latest } = sheet;
 
   /**
@@ -287,7 +294,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
 
   let adapter: PcSheetAdapter | undefined;
   if (data) {
-    const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind));
+    const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind))
+      && (kind !== "druid" || bound);
     // Fixed when this adapter was built, as the board version the user saw is.
     const pressedOn = connection;
     const stale = () => paused || pauseRef.current.paused || pauseRef.current.generation !== generation;
@@ -325,6 +333,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       role: isGm ? "gm" : "owner",
       inGrave: inGrave || undefined,
       owner,
+      druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
@@ -333,6 +342,18 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         }
         const refusal = await held(command.kind);
         if (refusal) return refusal;
+        if (command.kind === "druid" && reaction?.sendDruid) {
+          const plan = planDruid(data, command.action, { druidLive: true });
+          if (shapechangerNeedsBoard(data, command.action) || ("change" in plan && plan.change.druidVitals)) {
+            if (reaction.locked || reaction.barred) return PAUSED;
+            const answer = await reaction.sendDruid(command);
+            await refresh();
+            const sheet = latest() ?? data;
+            if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
+            if (answer.kind === "unanswered") return { kind: "failed", message: "No answer came. Check Activity before trying again.", retryable: false };
+            return { kind: "ok", sheet };
+          }
+        }
         // Read again after the sheet's own refreshes, right before the request leaves.
         return runSheet(command, () => refuse(instanceId, command.kind, pressedOn, stale));
       },

@@ -2,6 +2,7 @@ import { Button } from "src/components/Button/Button.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
+import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
@@ -10,6 +11,7 @@ import type { UseAnswer } from "./useNamedUses.js";
 /** The board's part of a sheet's reactions. The sheet adds whether it is bound to this copy. */
 export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   send: (label: string, request: ReactionRequest) => Promise<UseAnswer>;
+  sendDruid?: (command: PcDruidCommand) => Promise<UseAnswer>;
 };
 
 /** Named reactions of an open sheet. Undefined where the board marks none: outside a running fight and in reserve. */
@@ -27,6 +29,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     barred: entity.inGrave || undefined,
     blockedReason: reactionConditionIssue(entity.conditions) ?? null,
     send: (label, request) => uses.send(label, id, request, encounter.version),
+    sendDruid: command => uses.send(`${entity.displayName ?? entity.name}’s Druid action`, id, command, encounter.version),
     mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}
       onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}
       recovery={marking?.id === id && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />,

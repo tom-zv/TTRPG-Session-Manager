@@ -1,0 +1,53 @@
+import type { PcClass, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
+
+// Eligibility to attune is separate from which of the wearer's spells get the bonus.
+const wielders = {
+  sickle: ["Druid", "Ranger"], grimoire: ["Wizard"], tool: ["Artificer"], devout: ["Cleric", "Paladin"],
+  vial: ["Sorcerer"], drum: ["Bard"], concertina: ["Bard"], rod: ["Warlock"],
+};
+export type PcCastingItem = keyof typeof wielders;
+
+/** Only the unedited catalog item can narrow a bonus. Never infer it from an inventory label. */
+const castingItems = new Map<string, PcCastingItem>([
+  ["named:reveler's concertina|tce", "concertina"],
+  // AU pp. 130, 133. All three evolve from the +1 Rod. The imported effect keeps its original amount.
+  ["named:vigilant rod of the honed mind|au", "rod"],
+  ["named:psionic rod of the honed mind|au", "rod"],
+  ["named:tranquil rod of the honed mind|au", "rod"],
+]);
+for (const rank of [1, 2, 3]) {
+  for (const [key, kind] of [
+    ["moon sickle|tce", "sickle"], ["arcane grimoire|tce", "grimoire"], ["all-purpose tool|tce", "tool"],
+    ["amulet of the devout|tce", "devout"], ["bloodwell vial|tce", "vial"], ["rhythm-maker's drum|tce", "drum"],
+    ["rod of the pact keeper|xdmg", "rod"], ["rod of the pact keeper|dmg", "rod"],
+  ] as const) castingItems.set(`named:+${rank} ${key}`, kind);
+}
+
+export const pcCastingItem = (key: unknown) => typeof key === "string" ? castingItems.get(key) : undefined;
+
+function qualifies(entry: PcClass, item: PcCastingItem) {
+  const { name, book, catalogId } = entry.origin;
+  if (!entry.level || catalogId === undefined || !wielders[item].includes(name)) return false;
+  if (name === "Artificer") return book === "EFA" || book === "TCE";
+  return book === "XPHB" || book === "PHB" || (book === "WoW" && ["Druid", "Paladin", "Warlock"].includes(name));
+}
+
+export function castingItemActive(row: PcInventoryRow, classes: readonly PcClass[]) {
+  const item = row.rules?.castingItem;
+  return !!item && row.itemId !== undefined && !!row.copy?.attuned && !!row.equipped && classes.some(entry => qualifies(entry, item));
+}
+
+export const castingItemScope = (item?: PcCastingItem) =>
+  item && item !== "devout" ? wielders[item].join(" and ") : undefined;
+
+/** One calculation for the character and for encounter suggestions. A spell from an item has no owning class. */
+export function pcSpellItemBonuses(modifiers: readonly PcItemModifier[], caster?: PcClass) {
+  let attack = 0;
+  let dc = 0;
+  for (const { effect, castingItem } of modifiers) {
+    if (castingItem && castingItem !== "devout" && (!caster || !qualifies(caster, castingItem))) continue;
+    if (effect.kind === "spellAttack") attack += effect.bonus;
+    if (effect.kind === "spellDc") dc += effect.bonus;
+  }
+  return { attack, dc };
+}

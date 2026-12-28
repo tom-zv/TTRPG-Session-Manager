@@ -2,6 +2,7 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcBuild, PcItemRules, PcPlayState, PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcCatalogChoice, PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { itemRecharge, OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
 import { PC_LIMITS, pcPoolSpent } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -28,8 +29,15 @@ export interface PcSheetBinding {
  */
 export type PcPoolStamps = Partial<Record<PcPoolId, number>>;
 
+/** Sources of the out-of-combat temporary HP while a different balance is authoritative. Server only. */
+interface DruidReset {
+  symbiosisOnReset?: PcDruidPlay["symbiosis"];
+  sporeClocksOnReset?: PcDruidPlay["clocks"];
+  guardianOnReset?: number;
+}
+
 /** A pc_sheets row as stored, or its defaults when there is none. */
-export interface PcSheetRow {
+export interface PcSheetRow extends DruidReset {
   build: PcBuild | null;
   play: PcPlayState | null;
   spentAt: PcPoolStamps;
@@ -50,11 +58,21 @@ function readJsonColumn<T>(value: unknown): T | null {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
-function readPlay(value: unknown): Pick<PcSheetRow, "play" | "spentAt"> {
-  const stored = readJsonColumn<PcPlayState & { spentAt?: PcPoolStamps }>(value);
+function readPlay(value: unknown): Pick<PcSheetRow, "play" | "spentAt"> & DruidReset {
+  const stored = readJsonColumn<PcPlayState & DruidReset & { spentAt?: PcPoolStamps }>(value);
   if (!stored) return { play: null, spentAt: {} };
-  const { spentAt = {}, ...play } = stored;
-  return { play, spentAt };
+  const { spentAt = {}, symbiosisOnReset, sporeClocksOnReset, guardianOnReset, ...play } = stored;
+  return { play, spentAt, ...(symbiosisOnReset && { symbiosisOnReset }), ...(sporeClocksOnReset && { sporeClocksOnReset }),
+    ...(guardianOnReset && { guardianOnReset }) };
+}
+
+function readBinding(row: RowDataPacket): Pick<PcSheetRow, "binding" | "authorityInitializedAt"> {
+  return {
+    binding: row.bound_encounter_id === null || row.bound_instance_id === null
+      ? null
+      : { encounterId: Number(row.bound_encounter_id), instanceId: Number(row.bound_instance_id) },
+    authorityInitializedAt: (row.authority_initialized_at as Date | null) ?? null,
+  };
 }
 
 /**
@@ -70,17 +88,13 @@ export async function readPcSheetRow(db: SqlExecutor, entityId: number, lock = f
   );
   const row = rows[0];
   if (!row) return { ...EMPTY_ROW };
-  const { play, spentAt } = readPlay(row.play);
   return {
     build: readJsonColumn<PcBuild>(row.build),
-    play, spentAt,
+    ...readPlay(row.play),
     buildRevision: Number(row.build_revision),
     playRevision: Number(row.play_revision),
     carryRevision: Number(row.carry_revision),
-    binding: row.bound_encounter_id === null || row.bound_instance_id === null
-      ? null
-      : { encounterId: Number(row.bound_encounter_id), instanceId: Number(row.bound_instance_id) },
-    authorityInitializedAt: (row.authority_initialized_at as Date | null) ?? null,
+    ...readBinding(row),
   };
 }
 
@@ -94,6 +108,20 @@ export async function readPcBuilds(db: SqlExecutor, entityIds: readonly number[]
     const build = readJsonColumn<PcBuild>(row.build);
     return build ? [[row.entity_id as number, build] as const] : [];
   }));
+}
+
+/** Current sheet documents for all authorized targets in the caller's snapshot or locked transaction. */
+export async function readPcCombatSheets(
+  db: SqlExecutor, ids: readonly number[],
+): Promise<Map<number, Pick<PcSheetRow, "build" | "play" | "binding" | "authorityInitializedAt">>> {
+  if (!ids.length) return new Map();
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT entity_id, build, play, bound_encounter_id, bound_instance_id, authority_initialized_at
+     FROM dnd5e.pc_sheets WHERE entity_id IN (${ids.map(() => "?").join(", ")})`, [...ids],
+  );
+  return new Map(rows.map(row => [row.entity_id as number, {
+    build: readJsonColumn<PcBuild>(row.build), play: readPlay(row.play).play, ...readBinding(row),
+  }]));
 }
 
 /** readPcSheetRow FOR UPDATE: call after locking the character's dnd5e.entities row. */
@@ -119,7 +147,7 @@ export async function storePcPlay(
   connection: SqlExecutor,
   entityId: number,
   play: PcPlayState | null,
-  revisions: { play: number; carry: number },
+  revisions: { play: number; carry: number } & { [K in keyof DruidReset]?: DruidReset[K] | null },
   restored?: ReadonlyMap<PcPoolId, number | null>,
 ): Promise<void> {
   let document: string | null = null;
@@ -135,7 +163,13 @@ export async function storePcPlay(
       if (stamp === null) delete spentAt[id];
       else spentAt[id] = stamp;
     }
-    document = JSON.stringify({ ...play, ...(Object.keys(spentAt).length && { spentAt }) });
+    // Unrelated sheet commands and history reversals keep the precombat source until release.
+    const symbiosisOnReset = revisions.symbiosisOnReset === undefined ? before.symbiosisOnReset : revisions.symbiosisOnReset;
+    const sporeClocksOnReset = revisions.sporeClocksOnReset === undefined ? before.sporeClocksOnReset : revisions.sporeClocksOnReset;
+    const guardianOnReset = revisions.guardianOnReset === undefined ? before.guardianOnReset : revisions.guardianOnReset;
+    document = JSON.stringify({ ...play, ...(Object.keys(spentAt).length && { spentAt }),
+      ...(symbiosisOnReset && { symbiosisOnReset }), ...(sporeClocksOnReset && { sporeClocksOnReset }),
+      ...(guardianOnReset && { guardianOnReset }) });
   }
   await connection.execute(
     `INSERT INTO dnd5e.pc_sheets (entity_id, play, play_revision, carry_revision) VALUES (?, ?, ?, ?)

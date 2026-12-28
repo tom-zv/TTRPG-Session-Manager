@@ -87,7 +87,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired, reaction });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired, reaction, entity });
   // A GM whose refresh failed sees board vitals and a retry, never the sheet as it was before the failure.
   // A plain reconnect has no error and stays readable with commands paused.
   const refreshFailed = places !== undefined && binding.status === "ready" && !!binding.error;
@@ -234,7 +234,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               features: <FeaturesTab layout="compact" focus={target && "featureId" in target ? target : undefined} />,
               gear: <GearTab layout="compact" />,
             } : undefined}
-            quickVitals={boardQuickVitals(entity)}
+            quickVitals={boardQuickVitals(entity, binding.adapter.sheet)}
             identitySwitch={!isGm && openable.length > 1 ? identity => (
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>

@@ -23,6 +23,7 @@ import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { PlayerSlotRecovery, PlayerSlots } from "../ui/PlayerSlots.js";
+import { InnervateSummary, ReceivedInnervate } from "../druid/Innervate.js";
 import { itemSpellGroups, ItemSpellList } from "../gear/ItemSpells.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
@@ -211,8 +212,8 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           {spell.ritual && <SpellMarker short="R" full="Ritual" />}
         </span>
         <span className={styles.spellActions}>
-          <FreeCastInline spell={spell} />
-          {showPrepColumn && (
+          {!spell.starMapStowed && <FreeCastInline spell={spell} />}
+          {showPrepColumn && !spell.starMapStowed && (
             <span className={styles.prepSlot}>
               {spell.canPrepare && canRun(context, "setPrepared") ? (
                 <PrepareToggle spell={spell} full={full} limitId={limitId} limitText={limitText} />
@@ -222,7 +223,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             </span>
           )}
           <span className={styles.castSlot}>
-            {barred ? null : blocked || player && (spent || paused) ? (
+            {spell.starMapStowed ? <span className={styles.freeLabel}>Hold your Star Map first</span> : barred ? null : blocked || player && (spent || paused) ? (
               <button type="button" className={styles.castAction} disabled aria-description={blocked} aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
             ) : spent ? (
               <>
@@ -382,8 +383,10 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   const comparator = compareSpells(sort);
 
   const readyGroups = READY_GROUPS
-    .map(group => ({ label: group.label, entries: spells.filter(group.test).sort(comparator) }))
+    .map(group => ({ label: group.label, entries: spells.filter(spell => !spell.starMapStowed && group.test(spell)).sort(comparator) }))
     .filter(group => group.entries.length > 0);
+  const stowed = spells.filter(spell => spell.starMapStowed);
+  if (stowed.length) readyGroups.push({ label: "Star Map stowed", entries: stowed.sort(comparator) });
   const unprepared = spells.filter(isUnprepared).sort(comparator);
   const unpreparedLabel = unprepared.some(spell => spell.inSpellbook) ? "Unprepared (Spellbook)" : "Unprepared";
 
@@ -609,6 +612,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           </ul>
         </section>
       )}
+      {!editing && <InnervateSummary />}
       {!editing && finding && (
         <div className={styles.toolbar}>
           <input
@@ -693,6 +697,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
         </div>
       )}
       {player && !editing && slots.length > 0 && <PlayerSlotRecovery pools={slots} />}
+      {!editing && <ReceivedInnervate />}
     </div>
   );
 }

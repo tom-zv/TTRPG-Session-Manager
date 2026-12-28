@@ -2,8 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eInventory, DnD5eInventoryEntry } from "shared/domain/encounters/dnd5e/inventory.js";
-import { withWorkshopEffects } from "shared/domain/encounters/dnd5e/artificer/benefits.js";
-import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
@@ -64,7 +63,8 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
       play: playSource.revisions.play,
       inventory: inventorySource.revisions.inventory,
     },
-    calculated: withWorkshopEffects(build, play, inventory.items, calculatePcSheet(entity, build, play, inventory.items)),
+    druidBeasts: buildSource.druidBeasts,
+    calculated: calculatePcSheetPreview({ ...buildSource, context, vitals, play, inventory }),
   };
   // Only the answer to `refreshOrigin` carries what it dropped; the cached sheet never does.
   delete sheet.refreshIssues;
@@ -88,8 +88,7 @@ function reconcileInventory(client: QueryClient, scope: SheetScope, sheet: PcShe
     ...sheet,
     inventory: { items: cached.items, revision: cached.revision },
     revisions: { ...sheet.revisions, inventory: cached.revision },
-    calculated: withWorkshopEffects(sheet.build, sheet.play, cached.items,
-      calculatePcSheet(sheet.entity, sheet.build, sheet.play, cached.items)),
+    calculated: calculatePcSheetPreview({ ...sheet, inventory: { items: cached.items, revision: cached.revision } }),
   };
 }
 

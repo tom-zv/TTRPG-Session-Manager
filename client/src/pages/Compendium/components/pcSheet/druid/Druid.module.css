@@ -1,0 +1,185 @@
+.strip,
+.panel,
+.stack,
+.active,
+.status,
+.field,
+.use {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--spacing-sm);
+}
+
+.strip {
+  padding-block: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+}
+
+.strip .row {
+  gap: var(--spacing-xs);
+}
+
+.strip button {
+  font-size: var(--fs-xs);
+  padding-inline: var(--spacing-sm);
+}
+
+.panel {
+  width: min(32rem, calc(100vw - 4rem));
+  max-width: 100%;
+  gap: var(--spacing-md);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+
+.panel :where(h3, p, output) {
+  margin: 0;
+}
+
+.panel h3 {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.panel button,
+.strip button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-h-sm);
+  text-align: left;
+}
+
+.status {
+  gap: var(--spacing-xs);
+}
+
+.panel output,
+.count {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  color: var(--accent-text);
+}
+
+.status p[role="status"]:empty,
+.panel output:empty {
+  display: none;
+}
+
+.panel p[role="status"] {
+  font-weight: var(--fw-medium);
+  color: var(--accent-text);
+}
+
+.panel > section + section {
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.active {
+  padding: var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+}
+
+.panel details {
+  min-width: 0;
+}
+
+.panel details[open] > summary {
+  margin-bottom: var(--spacing-sm);
+}
+
+.panel summary {
+  padding-block: var(--spacing-xs);
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.panel small,
+.strip small,
+.note {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.row,
+.gear,
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.row:has(.field) {
+  align-items: end;
+}
+
+.gear {
+  justify-content: space-between;
+  margin-top: var(--spacing-xs);
+}
+
+.stats {
+  gap: var(--spacing-sm) var(--spacing-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.field {
+  gap: var(--spacing-xs);
+  font-weight: var(--fw-medium);
+}
+
+.field :where(input, select),
+.gear select {
+  max-width: 100%;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  min-height: var(--control-h);
+}
+
+.row > .field {
+  flex: 1 1 10rem;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.check input {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.use {
+  gap: var(--spacing-xs);
+  align-items: flex-start;
+}
+
+.row > .use:has(small) {
+  flex: 1 1 11rem;
+}
+
+@media (pointer: coarse) {
+  .strip button,
+  .panel button,
+  .panel summary,
+  .check,
+  .field :where(input, select),
+  .gear select {
+    min-height: var(--control-h-lg);
+  }
+
+  .panel summary {
+    padding-block: var(--spacing-sm);
+  }
+}

@@ -27,6 +27,7 @@ import { pcIgnoredIncreases } from "./originPackage.js";
 import { pcAbilityAward, pcFittingPoints, pcWastingPlacements } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
 import { pcCopyOwner, pcHoldsSharedFeat } from "./sharedFeats.js";
+import { prefersRevisedGrants } from "./revisedSpells.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
 // A character keeps a snapshot of what it acquires. resolveAcquirePlan lists what one option adds to
@@ -391,12 +392,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source))))));
     // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
     const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
-    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
+    const revised = !present && spell.preferRevised && option.revisedSpellNames?.includes(spell.name);
+    add("spell", detail, revised ? `${spell.name} · XPHB` : spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
   };
   const packages = option.choices.some(choice => choice.key === "spell-package");
+  const revised = prefersRevisedGrants(option, entry);
   for (const { suggestion, detail } of suggestions) {
     const { name, source, mode } = suggestion;
-    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, detail, suggestion, packages ? "choice" : undefined);
+    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared",
+      ...revised && source.toLowerCase() === "phb" && { preferRevised: true } }, detail, suggestion, packages ? "choice" : undefined);
   }
   for (const { spell, offer, detail } of slotSpells) addSpell(spell, detail, offer);
 

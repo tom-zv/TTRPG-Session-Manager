@@ -14,7 +14,9 @@ export async function playerOptionRecord(
   const { spellSuggestions } = option.metadata;
   if (!spellSuggestions?.length) return option;
   const found = await findGrantSpellIds(db, campaignId, option, spellSuggestions);
-  return withoutGrantedSpells(option, index => found[index] !== undefined);
+  const record = withoutGrantedSpells(option, index => found[index] !== undefined);
+  const revisedSpellNames = spellSuggestions.flatMap(({ name }, index) => found[index]?.revisedId !== undefined ? [name] : []);
+  return revisedSpellNames.length ? { ...record, revisedSpellNames } : record;
 }
 
 /**

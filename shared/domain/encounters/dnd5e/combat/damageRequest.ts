@@ -97,7 +97,8 @@ function validChoice(value: Fields, mode: DamageRequest["mode"], targetId: numbe
       && (share !== "zero" || value.settledAmount === 0)
       && (!("expression" in value) || (text(value.expression) && parseAmount(value.expression, true) === value.settledAmount));
   }
-  if (mode === "settled" || !fields(facts, ["targetId", "status", "defenses"]) || facts.status !== "known"
+  if (mode === "settled" || !fields(facts, ["targetId", "status", "defenses"], ["criticalProtection"]) || facts.status !== "known"
+    || ("criticalProtection" in facts && facts.criticalProtection !== "fungalBody")
     || facts.targetId !== targetId || !validDefenses(facts.defenses)) return false;
   if (mode === "resolved") return fields(value, required);
   if ("finalAmount" in value) return fields(value, [...required, "finalAmount"]) && amount(value.finalAmount);

@@ -69,7 +69,7 @@ async function readDamagePreview(request: DamagePreviewRequest): Promise<DamageP
     const { runId } = await runningFight(db, request);
     const { board, viewer } = await actingBoard(db, request);
     const { source, recipients } = damageParticipants(viewer, board.entityStates, sourceId, targetIds);
-    const facts = await readDamageDefenses(db, board.entityStates, { isGm: viewer.isGm, userId: user.id, campaignId }, targetIds);
+    const facts = await readDamageDefenses(db, board, { isGm: viewer.isGm, userId: user.id, campaignId }, targetIds);
     return {
       encounterId, runId, version: board.version, source,
       recipients: recipients.map((recipient, index) => ({ recipient, facts: facts[index] })),

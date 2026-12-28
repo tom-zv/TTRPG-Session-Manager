@@ -754,15 +754,20 @@ export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePo
 }
 
 /** The stored damage rules of a template. A template without any has empty lists; a missing one has no entry. */
-export type EntityDamageRules = Required<Pick<DnD5eEntityDB, "role" | "resistances" | "immunities" | "vulnerabilities">>;
+export type EntityDamageRules = DnD5eEntityDB & Required<Pick<DnD5eEntityDB, "resistances" | "immunities" | "vulnerabilities">>;
 
 /** Imported and custom stat blocks share these rows. Items are not part of them. */
 export async function getDamageRules(ids: number[], db: SqlExecutor): Promise<Map<number, EntityDamageRules>> {
   if (!ids.length) return new Map();
   const list = ids.map(() => "?").join(",");
-  const [entities] = await db.execute<RowDataPacket[]>(`SELECT id, role FROM dnd5e.entities WHERE id IN (${list})`, ids);
+  // Include the template inputs needed for the sheet calculation, without loading prose, spells or actions.
+  const [entities] = await db.execute<(RowDataPacket & DnD5eEntityDB)[]>(
+    `SELECT e.id, c.name, c.created_at, e.role, e.hp, e.ac, e.speeds, e.size, e.alignment, e.ability_scores,
+            e.source, e.import_key IS NOT NULL AS imported, e.locally_edited
+     FROM dnd5e.entities e JOIN core.entities c ON c.id = e.id WHERE e.id IN (${list})`, ids,
+  );
   const rules = new Map(entities.map((row): [number, EntityDamageRules] =>
-    [row.id as number, { role: row.role as EntityDamageRules["role"], resistances: [], immunities: [], vulnerabilities: [] }]));
+    [row.id, { ...row, resistances: [], immunities: [], vulnerabilities: [] }]));
   for (const kind of ["resistances", "immunities", "vulnerabilities"] as const) {
     const [rows] = await db.execute<RowDataPacket[]>(
       `SELECT entity_id, damage_type, condition_note FROM dnd5e.entity_${kind} WHERE entity_id IN (${list}) ORDER BY id`, ids,

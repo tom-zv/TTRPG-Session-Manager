@@ -14,7 +14,8 @@ import { fetchSpellById, type SpellWithTags } from "src/api/compendium/spells/sp
 export async function findGrantSpell(
   connection: PoolConnection, campaignId: number | null, option: PcCatalogOptionDetail, spell: PcGrantSpell,
 ): Promise<SpellWithTags | null> {
-  const id = spell.spellId ?? (await findGrantSpellIds(connection, campaignId, option, [spell]))[0];
+  const found = spell.spellId === undefined ? (await findGrantSpellIds(connection, campaignId, option, [spell]))[0] : undefined;
+  const id = spell.spellId ?? (spell.preferRevised ? found?.revisedId : undefined) ?? found?.id;
   return id === undefined ? null : fetchSpellById(connection, id, { isGm: false, campaignId });
 }
 

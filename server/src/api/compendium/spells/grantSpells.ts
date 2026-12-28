@@ -1,6 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import type { PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { revisedGrantClass } from "shared/domain/encounters/dnd5e/pcAcquire/revisedSpells.js";
 import { fetchSpellRefIndex, readVisibleSpellIds } from "./spellModel.js";
 
 /**
@@ -8,19 +9,24 @@ import { fetchSpellRefIndex, readVisibleSpellIds } from "./spellModel.js";
  * rule for what a save gives (`findGrantSpell`) and what a player reads of the option. Reads the whole list at once.
  */
 export async function findGrantSpellIds(
-  db: Parameters<typeof fetchSpellRefIndex>[0], campaignId: number | null, option: Pick<PcCatalogOptionDetail, "origin">,
+  db: Parameters<typeof fetchSpellRefIndex>[0], campaignId: number | null, option: PcCatalogOptionDetail,
   grants: readonly Pick<PcGrantSpell, "name" | "source" | "choice">[],
-): Promise<(number | undefined)[]> {
+): Promise<({ id: number; revisedId?: number } | undefined)[]> {
   const lookup = buildSpellLookup(await fetchSpellRefIndex(db, [...new Set(grants.map(({ name }) => name.trim()))]));
+  const mayRevise = revisedGrantClass(option) !== undefined;
   const named = grants.map(({ name, source, choice }) => {
     // The index includes hidden and out-of-campaign spells. A match must pass its own visibility check below.
-    const exact = resolveSpell(lookup, { name, source });
-    if (exact) return exact.id;
-    if (option.origin !== "imported" || choice !== undefined || source?.trim().toLowerCase() !== "phb") return undefined;
+    const exact = resolveSpell(lookup, { name, source })?.id;
+    if ((exact !== undefined && !mayRevise) || option.origin !== "imported" || choice !== undefined
+      || source?.trim().toLowerCase() !== "phb") return { id: exact };
     // Only a live canonical name qualifies, never an alias or a former name. Verify its immutable import identity too.
     const candidates = lookup.byName.get(name.trim().toLowerCase())?.filter(row => row.source.trim().toLowerCase() === "xphb");
-    return candidates?.length === 1 && candidates[0].importKey === spellKey(name.trim(), "XPHB") ? candidates[0].id : undefined;
+    const revised = candidates?.length === 1 && candidates[0].importKey === spellKey(name.trim(), "XPHB") ? candidates[0].id : undefined;
+    return { id: exact ?? revised, revisedId: mayRevise ? revised : undefined };
   });
-  const visible = await readVisibleSpellIds(db, named.filter(id => id !== undefined), { isGm: false, campaignId });
-  return named.map(id => id !== undefined && visible.has(id) ? id : undefined);
+  const ids = named.flatMap(({ id, revisedId }) => [id, revisedId]).filter(id => id !== undefined);
+  const visible = await readVisibleSpellIds(db, ids, { isGm: false, campaignId });
+  // Never use a second printing to bypass a hidden exact match. A visible original remains usable on its own.
+  return named.map(({ id, revisedId }) => id === undefined || !visible.has(id) ? undefined
+    : { id, ...revisedId !== undefined && visible.has(revisedId) && { revisedId } });
 }

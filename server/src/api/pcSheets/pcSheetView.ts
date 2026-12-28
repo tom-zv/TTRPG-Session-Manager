@@ -1,3 +1,6 @@
+import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
+import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
+import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
@@ -422,7 +425,13 @@ export async function project(
   }
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
+  if (row.build) druidSpellOwners(row.build, sheet.calculated.spells, sheet.play);
+  const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
+  const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
+  const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
   const shown: PcSheet = {
+    ...(druidCalls && { druidCalls }),
+    ...(druidBeasts ? { druidBeasts } : {}),
     ...sheet,
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
     ...(states ? { catalogStates: states } : {}),

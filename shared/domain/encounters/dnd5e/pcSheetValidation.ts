@@ -17,6 +17,9 @@ import {
   isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
 } from "./pcSheet.js";
+import { druidActionCheck } from "./pcDruid/validation.js";
+import { INNERVATE_SLOT } from "./pcDruid/rules.js";
+import { PC_DRUID_LANDS } from "shared/DTO/pcSheets/druid.js";
 
 type Check = (value: unknown, path: string) => WriteIssue | undefined;
 
@@ -91,7 +94,7 @@ const id = matches(localId, "Expected a bounded character-local ID.");
 const poolId = matches(value => {
   if (typeof value !== "string") return false;
   if (!localId(value)) return false;
-  if (/^slot:[1-9]$/.test(value)) return true;
+  if (/^slot:[1-9]$/.test(value) || value === INNERVATE_SLOT) return true;
   const generated = /^(?:hd|pact|arcane-recovery|item):(.+)$/.exec(value);
   if (generated) return localId(generated[1]);
   return isPcManualPoolId(value);
@@ -443,6 +446,8 @@ const reactionUse = object({
 export const validReactionUse = (value: unknown): boolean => reactionUse(value, "values") === undefined;
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const shortRestSelection = {
+  naturalRecovery: optional(object({ slots: list(object({ poolId, amount: positive }), 5, 1) })),
+  walkerInDreams: optional(object({ spellId: id, hasDestination: optional(flag) })),
   optional: optional(list(manualPoolId)),
   hitDice: optional(list(object({ poolId, roll: integer(1, Math.max(...PC_HIT_DICE)) }), PC_LIMITS.level)),
   recoveries,
@@ -455,7 +460,8 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
-    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), recoveries }
+    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), recoveries,
+      druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object(shortRestSelection)) }),
   }),
 });
@@ -494,9 +500,11 @@ const commandFields = {
       ? object({ manual: confirmed })(value, path) : object({ roll: integer(1, 100) })(value, path)),
   }) },
   artificer: { action: artificerActionCheck({ object, choices, optional, integer, list, taggedVariant, rowId, id, slotPoolId, catalogId, label, confirmed }) },
+  druid: { action: druidActionCheck({ choices, object, taggedVariant, list, optional, integer, id, slotPoolId, rowId,
+    revision: integer(0, PC_LIMITS.revision), positive, flag, confirmed, amount }) },
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
-  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, potionId: optional(catalogId), artificer: artificerCast }, rest: { rest },
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
   answerRecovery: { allowanceId: manualPoolId, accept: flag },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },

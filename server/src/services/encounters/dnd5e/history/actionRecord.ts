@@ -98,6 +98,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   sheetUse?: SheetUse;
   /** Bound Defensive Fields spent by this action. Private journal data only. */
   artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
+  /** Private sheet costs and status changes. Never replayed to clients. */
+  druid?: import("./druidHistory.js").DruidChange[];
 }
 
 export interface ActionRecord extends NewAction {

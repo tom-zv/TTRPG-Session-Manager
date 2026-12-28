@@ -71,7 +71,7 @@ export async function prepareReviewedDamage(
   if (request.link && !viewer.isGm) throw new ConflictError("The hit changed. Review it and try again.");
   if (request.link && !linkedRecipients(state.effects, state, request.link, targetIds)) throw new ConflictError(LINK_REFUSED);
 
-  const facts = await readDamageDefenses(db, state.entityStates, { ...viewer, campaignId: campaign.id }, targetIds);
+  const facts = await readDamageDefenses(db, state, { ...viewer, campaignId: campaign.id }, targetIds);
   const prepared = prepareDamageRequest(request, {
     encounterId: state.id, runId, source,
     recipients: recipients.map((recipient, index) => ({ recipient, facts: facts[index] })),

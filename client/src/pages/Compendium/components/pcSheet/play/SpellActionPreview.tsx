@@ -59,6 +59,7 @@ export function SheetSpellText({ spell }: { spell: PcSpellView }) {
         <span className={styles.muted}>{[spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, source].filter(Boolean).join(" · ")}</span>
       </header>
       {facts.length > 0 && <p className={styles.muted}>{facts.filter(Boolean).join(" · ")}</p>}
+      {spell.potentSpellcasting !== undefined && <p>Potent Spellcasting · add {spell.potentSpellcasting} to damage.</p>}
       {details?.paragraphs.map((text, index) => <p key={index}><RichText inline text={text} /></p>)}
       {details?.higherLevels?.map((text, index) => <p key={`higher-${index}`}><RichText inline text={text} /></p>)}
       {!details && <p className={styles.muted}>This sheet has no rules text for this spell.</p>}

@@ -82,6 +82,8 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
   const { groups, types, missing } = prompts(rows);
   const member = (id: number) => targets.members.find(m => m.instanceId === id)!;
   const name = (id: number) => display ? display.label(id) : member(id).privateLabel || member(id).displayName || member(id).name;
+  const protectedTargets = save || resolved ? [] : rows.flatMap(({ id, share, review: { hit } }) =>
+    share !== "zero" && hit.facts.status === "known" && hit.facts.criticalProtection === "fungalBody" ? [name(id)] : []);
   // Numbers a viewer may not read stay out of every line, the accessible text included.
   const readable = (id: number) => !display || display.hp(id) === "exact";
   const answers: Record<number, DamageReview> = Object.fromEntries(rows.map(row => [row.id, row.review]));
@@ -298,6 +300,11 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
         targets.back();
       }
     }}>
+    {!!protectedTargets.length && <p className={styles.help} role="status">
+      Fungal Body · Critical hits count as normal hits against {protectedTargets.join(", ")} unless Incapacitated.
+      {draft.printed?.mode === "critical" && (protectedTargets.length === rows.length
+        ? " Choose Roll again for normal dice." : " Adjust damage by target to enter normal damage for them.")}
+    </p>}
     {!before && <>
       {display && !display.common && <details className={player.more}><summary>Damage options</summary>
         <label><input type="checkbox" checked={!!resolved}

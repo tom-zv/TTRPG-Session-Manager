@@ -9,6 +9,8 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { artificerRestChanges } from "../artificer/rest.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
+import { DruidRest, shortRestChoices, type DruidRestChoices } from "../druid/DruidRest.js";
+import { druidRestChanges } from "../druid/restChanges.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import styles from "./RestDialog.module.css";
 
@@ -16,6 +18,7 @@ type HitDieRoll = { poolId: PcPoolId; roll: number };
 type RecoveryChoice = { amount: number; conditionMet: boolean };
 
 type Draft = {
+  druid?: DruidRestChoices;
   rolls: HitDieRoll[];
   optional: PcPoolId[];
   recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
@@ -31,7 +34,9 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
-  if (kind === "long") return { kind: "long", completed: true, ...(draft.dawn ? { dawn: true } : {}), ...(recoveries.length ? { recoveries } : {}) };
+  if (kind === "long") return { kind: "long", completed: true, ...(draft.dawn ? { dawn: true } : {}),
+    ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
+    ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
     .filter(choice => !choice.unavailable && draft.optional.includes(choice.allowanceId))
     .map(choice => choice.allowanceId);
@@ -41,6 +46,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     .map(([poolId, amount]) => ({ poolId, amount }));
   return {
     kind: "short", completed: true,
+    ...shortRestChoices(draft.druid),
     ...(optional.length ? { optional } : {}),
     ...(draft.rolls.length ? { hitDice: draft.rolls } : {}),
     ...(recoveries.length ? { recoveries } : {}),
@@ -67,6 +73,7 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   const play = change.play ?? sheet.play;
   const after = calculatePcSheet(sheet.entity, sheet.build, play, change.items ?? sheet.inventory.items);
   const changes: Change[] = [];
+  changes.push(...druidRestChanges(sheet, play, rest));
   const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: sheet.vitals.maxHp });
   if (play.tempHp !== sheet.play.tempHp) changes.push({ label: "Temporary HP", before: sheet.play.tempHp, after: play.tempHp });
@@ -346,6 +353,7 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
           </label>
         ))}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
+        <DruidRest kind={kind} value={draft.druid} change={druid => setDraft({ ...draft, druid })} />
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>
           {preview.ok ? (

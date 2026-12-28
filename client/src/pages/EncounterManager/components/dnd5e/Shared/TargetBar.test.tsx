@@ -1982,6 +1982,31 @@ test("a number of a read creature's action opens a hit credited to that creature
   expect(button("Next source · Lookout 8 ×")).toBeVisible();
 });
 
+test("Fungal Body flags the protected recipient while leaving printed and typed damage in the GM's hands", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const user = await board(fight(), [wyrm, seren]);
+  server.use(previewHandler(() => 0, targetId => ({ targetId, status: "known", defenses: [], criticalProtection: "fungalBody" })));
+  await user.click(button("Lookout 4"));
+  await user.keyboard("{Control>}");
+  await user.click(button("Seren"));
+  await user.keyboard("{/Control}");
+  await user.click(await inspector().findByRole("button", { name: "Roll and open Damage: Bite, 16 (2d10 + 5)" }));
+  expect(await screen.findByText(/Fungal Body .*normal hits against Seren/)).toBeVisible();
+  await user.click(button("Critical, double dice"));
+  expect(screen.getByLabelText("piercing damage")).toHaveValue("29");
+  expect(await screen.findByText(/Choose Roll again for normal dice/)).toBeVisible();
+  await user.click(button("Roll again"));
+  expect(screen.getByLabelText("piercing damage")).toHaveValue("17");
+  await user.clear(screen.getByLabelText("piercing damage"));
+  await user.keyboard("19");
+  await ready();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    portions: [{ amount: 19, damageType: "piercing" }, { amount: 8, damageType: "fire" }],
+    recipients: [{ facts: { criticalProtection: "fungalBody" } }],
+  } }] });
+});
+
 test("those marked as saved take half of each type, in the same shares Adjust shows", async () => {
   const user = await board(fight(), [wyrm, seren]);
   await user.click(button("Lookout 4"));

@@ -1,0 +1,108 @@
+import { expect, test } from "vitest";
+import type { PcBuild, PcClass, PcClassId, PcInventoryRow, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcEffectSources } from "../../dnd5e/effects/suggestions.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "./pcSheet.js";
+import { pcCastingItem, type PcCastingItem } from "./pcCastingItems.js";
+
+const pc: DnD5eEntityDetails = {
+  templateId: 7, name: "Calla", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 15,
+  abilityScores: { str: 10, dex: 14, con: 12, int: 16, wis: 16, cha: 16 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+};
+
+function focus(castingItem: PcCastingItem, bonus = 2): PcInventoryRow {
+  return { name: "A gift", rowId: castingItem, itemId: 78, item: { name: "A gift", source: "TCE" }, copy: { attuned: true }, equipped: true, quantity: 1,
+    rules: { castingItem, requiresAttunement: true, effects: castingItem === "concertina" ? [{ kind: "spellDc", bonus }]
+      : [{ kind: "spellAttack", bonus }, { kind: "spellDc", bonus }] } };
+}
+
+const caster = (name: string, catalogId: number): PcClass => ({
+  id: name as PcClassId, level: 3, hitDie: 8, origin: { name, catalogId, choices: [], book: name === "Artificer" ? "EFA" : "XPHB" },
+  ...(name === "Artificer" && { rules: { spellcasting: { progression: "half", preparation: "prepared", ability: "int", roundUp: true } } }),
+});
+
+function result(classes: PcClass[], items: PcInventoryRow[]) {
+  const build: PcBuild = { ...initialPcBuild(pc), classes,
+    spellSources: classes.map(({ id: classId, origin: { name, catalogId } }, i) => ({
+      origin: { name, catalogId }, classId, id: name as PcSpellSourceId,
+      spells: [{ id: name as PcSpellId, spellId: i + 1, name: "Ice", level: 1, availability: "alwaysPrepared" },
+        { id: `${name}-override` as PcSpellId, spellId: i + 10, name: "Storm", level: 1, availability: "alwaysPrepared", attackOverride: 9, dcOverride: 10 }],
+    })),
+  };
+  const calculated = calculatePcSheet(pc, build, initialPcPlayState(), items);
+  const { grants } = pcEffectSources({ build, calculated, inventory: { items, revision: 1 } });
+  return { ...calculated, grants };
+}
+
+test.each([
+  ["Druid", "sickle"], ["Ranger", "sickle"], ["Wizard", "grimoire"], ["Artificer", "tool"], ["Bard", "drum"],
+  ["Sorcerer", "vial"], ["Warlock", "rod"], ["Bard", "concertina"],
+] as const)("%s spells benefit from the %s in both multiclass orders", (name, kind) => {
+  const owner = caster(name, 33);
+  const other = caster(kind === "sickle" ? "Wizard" : "Druid", 34);
+  for (const order of [[owner, other], [other, owner]]) {
+    const { spells, grants } = result(order, [focus(kind)]);
+    for (const [index, entry] of order.entries()) {
+      const dc = entry === owner ? 16 : 14;
+      const attack = entry === owner && kind !== "concertina" ? 8 : 6;
+      expect(spells.find(spell => spell.sourceId === String(entry.id))).toMatchObject({ attack, dc });
+      expect(grants.get(`local:option:${entry.origin.catalogId}`)?.dc).toBe(dc);
+      expect(grants.get(`local:spell:${index + 1}`)?.dc).toBe(dc);
+      expect(grants.get(`local:spell:${index + 10}`)?.dc).toBe(10);
+    }
+    expect(spells.filter(spell => spell.name === "Storm")).toMatchObject([{ attack: 9 }, { attack: 9 }]);
+  }
+});
+
+test("a worn and attuned Amulet affects all spells and stacks once with an applicable class bonus", () => {
+  const classes = [caster("Paladin", 33), caster("Druid", 34)];
+  const amulet = focus("devout");
+  const sickle = focus("sickle", 1);
+  const bonuses = (row: PcInventoryRow) => {
+    const { spells, grants } = result(classes, [row, sickle]);
+    return [spells[0].attack, spells[0].dc, grants.get("local:spell:1")?.dc,
+      spells[2].attack, spells[2].dc, grants.get("local:option:34")?.dc];
+  };
+  expect(bonuses(amulet)).toEqual([8, 16, 16, 9, 17, 17]);
+  expect(bonuses({ ...amulet, equipped: false })).toEqual([6, 14, 14, 7, 15, 15]);
+  expect(bonuses({ ...amulet, copy: undefined })).toEqual([6, 14, 14, 7, 15, 15]);
+  expect(bonuses({ ...amulet, itemId: undefined, item: undefined, rules: undefined })).toEqual([6, 14, 14, 7, 15, 15]);
+  expect(bonuses(amulet)).toEqual([8, 16, 16, 9, 17, 17]);
+});
+
+test("no qualifying class, no Amulet bonus, and a weapon or book in the pack gives no bonus", () => {
+  const classes = [caster("Wizard", 33), caster("Druid", 34)];
+  const { spells, itemModifiers } = result(classes, [focus("devout"), { ...focus("grimoire"), equipped: false },
+    { ...focus("sickle"), copy: undefined }]);
+  expect(itemModifiers).toEqual([]);
+  expect(spells[0]).toMatchObject({ attack: 6, dc: 14 });
+  expect(spells[2]).toMatchObject({ attack: 6, dc: 14 });
+});
+
+test("a manual namesake cannot activate an imported bonus and a manual global effect stays global", () => {
+  expect(pcCastingItem("named:+2 moon sickle|custom")).toBeUndefined();
+  expect(pcCastingItem("+2 Moon Sickle")).toBeUndefined();
+  const manual = caster("Druid", 33);
+  delete manual.origin.catalogId;
+  const classes = [manual, caster("Wizard", 34)];
+  const row = focus("sickle");
+  expect(result(classes, [row]).itemModifiers).toEqual([]);
+  expect(result(classes, [{ ...row, name: "+2 Moon Sickle", rules: { effects: [{ kind: "spellDc", bonus: 1 }] } }])
+    .spells.map(spell => spell.dc)).toEqual([15, 10, 15, 10]);
+});
+
+test("a class-only bonus cannot change a wand DC or replace the item's own fixed numbers", () => {
+  const wand: PcInventoryRow = { name: "Wand", rowId: "wand", itemId: 42, item: { name: "Wand", source: "HB" }, equipped: true, quantity: 1,
+    rules: { effects: [
+      { kind: "spell", name: "Cloud", spellId: 21, cost: { kind: "atWill" } },
+      { kind: "spell", name: "Gust", spellId: 22, cost: { kind: "atWill" }, saveDc: 17, attackBonus: 9 },
+      { kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 1 },
+    ] } };
+  const { spells, grants, itemSpells } = result([caster("Wizard", 33)], [focus("grimoire"), wand]);
+  expect(spells[0]).toMatchObject({ attack: 8, dc: 16 });
+  expect(itemSpells[0]).toMatchObject({ attack: 6, dc: 14 });
+  expect(itemSpells[0].spells[1]).toMatchObject({ saveDc: 17, attackBonus: 9 });
+  expect(grants.get("local:spell:21")?.dc).toBe(14);
+  expect(grants.get("local:spell:22")?.dc).toBe(17);
+});

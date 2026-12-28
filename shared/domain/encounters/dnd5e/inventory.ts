@@ -10,6 +10,8 @@ import {
 import type { ArtificerCopy } from "shared/DTO/pcSheets/artificer.js";
 import { isArtificerCopy } from "./artificer/rules.js";
 import { isFeaturedNpc, type EntitySettings } from "./settings.js";
+import type { PcCastingItem } from "./pcCastingItems.js";
+import type { GuardianRank } from "./pcDruid/guardian.js";
 
 /**
  * A manual record of what a template carries. Order is the GM's; names may repeat
@@ -95,6 +97,10 @@ export type DnD5eInventoryItemLink = {
  * read's campaign can see the item, also in a GM's read, so every viewer calculates the same sheet.
  */
 export type DnD5eInventoryItemRules = {
+  /** Exact identity of a visible, unedited item with special spell bonus requirements. */
+  castingItem?: PcCastingItem;
+  /** The three printed states of the Hide of the Feral Guardian. */
+  feralGuardian?: GuardianRank;
   category?: ItemCategory;
   /** The catalog's name, for an item with neither effects nor a weapon's attack. */
   name?: string;

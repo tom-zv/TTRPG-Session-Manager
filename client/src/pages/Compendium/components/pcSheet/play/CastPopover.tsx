@@ -3,6 +3,9 @@ import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
+import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
+import { DruidCallChoice } from "../druid/DruidCallChoice.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -37,6 +40,8 @@ export function castPoolId(spell: PcSpellView) {
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   const atlas = castPoolId(spell);
   if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
+  const blocked = druidSpellBlock(sheet, spell);
+  if (blocked) return blocked;
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -59,11 +64,13 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
+  const natural = naturalRecoveryCast(sheet.build, spell);
   const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
   const use = spell.binding?.kind === "pactSlot" ? pools.find(entry => entry.id === poolId) : undefined;
   const candidates: { payment: PcCastingPayment; label: string }[] = [
     { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
+    ...(natural ? [{ payment: { kind: "freeUse", poolId: natural } as const, label: "Natural Recovery" }] : []),
     ...(poolId ? [{ payment: { kind: resource ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
     // A feat's own slot, Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
     ...[...pools.filter(pool => pool.slotFor), ...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
@@ -94,7 +101,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
 
 /** A row's text. Slot pools are named for a list ("Level 2 spell slots"); one cast uses one slot. */
 const choiceLabel = ({ payment, label, castLevel }: PcCastChoice) =>
-  payment.kind === "slot" && payment.poolId.startsWith("slot:") ? `Level ${castLevel} slot` : label;
+  payment.kind === "slot" && payment.poolId === `slot:${castLevel}` ? `Level ${castLevel} slot` : label;
 
 type CastPopoverProps = {
   /** The Cast button that was pressed. Mount one popup per press. */
@@ -123,6 +130,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
+  const [druidChoice, setDruidChoice] = useState(0);
   const { moved, review } = useReactionMoved(sent);
   const soleChoice = () => {
     const choices = pcCastChoices(sheet, sourceId, spellId);
@@ -166,6 +174,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const options = pcCastChoices(sheet, sourceId, spellId);
+  const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
+  const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, details?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
@@ -203,7 +213,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     const { payment } = choice;
     const outcome = await command.submit(
       { kind: "cast", sourceId, spellId, payment, ...artificer && { artificer: artificer.input },
-        ...cauldron && { potionId: cauldron.potionId },
+        ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } },
       {
         describe: () => `Cast ${spell.name} using ${choice.label}.`,
@@ -239,6 +249,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
         </header>
         {artificer?.control}
         {cauldron?.control}
+        <DruidCallChoice call={call} choice={druidChoice} choose={setDruidChoice} spell={spell} options={options} />
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
         {blocked ? <p role="status" className={styles.empty}>{blocked}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />

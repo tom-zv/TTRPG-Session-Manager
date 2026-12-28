@@ -22,6 +22,7 @@ import {
 import { ActionList, ChooseActions, renderedPoolOwners } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
 import { RecoveryOffers } from "./RecoveryOffers.js";
+import { DruidActions } from "../druid/DruidActions.js";
 import { PlayChooser } from "./PlayChooser.js";
 import type { ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
@@ -270,7 +271,7 @@ function defenseRows(sheet: PcSheet): FactRow[] {
   const speeds = Object.entries(calculated.speeds).filter(([mode, value]) => mode !== "walk" && value !== undefined && value > 0)
     .map(([mode, value]) => `${mode} ${value} ft`);
   return [
-    { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(entity.senses ?? [])] },
+    { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(calculated.druidForm?.senses ?? entity.senses ?? [])] },
     { label: "Resistances", values: defenseItems(defenses.resist) },
     { label: "Vulnerabilities", values: defenseItems(defenses.vulnerable), tone: "warning" },
     { label: "Immunities", values: defenseItems(defenses.immune) },
@@ -384,7 +385,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} />
         <PlayViewMenu entries={playerActions} onChange={() => { look.fold(); shownActions.fold(); }} /></span>}
     >
-      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} />)}
+      {body(<><DruidActions /><ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} /></>)}
     </SheetSection>
   );
   const limitedModule = (className?: string, jump?: ReactNode) => (

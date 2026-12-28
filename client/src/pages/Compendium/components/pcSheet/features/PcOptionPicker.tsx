@@ -5,6 +5,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity, type PcCatalogOptionSummary,
 } from "shared/DTO/pcCatalog/types.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { supersededDruidCircle } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { Button } from "src/components/Button/Button.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -289,7 +290,8 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   }, { enabled: assigning });
   const ordinary = catalog.useSearch(query, { enabled: !assigning });
   const page = assigning && eligible ? eligible : ordinary;
-  const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
+  const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id)
+    && (filter.parentId === undefined || !supersededDruidCircle(row)));
   const { rows, loading, failed, retry } = usePickerRows(catalog, matches);
   // A row's rules come with its detail, read here only where there is something to judge.
   const judged = catalog.useDetails(prerequisites ? rows.map(row => row.id) : []);
@@ -310,7 +312,8 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
   // Browsing references stays read-only. Assignment can follow a link within the caller's allowed kind.
   const allowed = !linked || (assigning && (!filter.kind || filter.kind === shown?.kind));
-  const selected = shown && allowed && available && !shown.placement?.hidden && !excludeIds?.has(shown.id) ? shown : undefined;
+  const selected = shown && allowed && available && !shown.placement?.hidden && !excludeIds?.has(shown.id)
+    && (filter.parentId === undefined || !supersededDruidCircle(shown)) ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 
   useEffect(() => {

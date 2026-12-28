@@ -14,6 +14,7 @@ import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
 import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
+import { druidStands, sheetPayments } from "./druidHistory.js";
 
 function participantsOf(actions: ActionRecord[]) {
   const participants = new Map<number, ActionParticipant>();
@@ -74,12 +75,15 @@ export async function prepareReversal(
   // Whether the sheet may be read is asked now, not when the correction was reviewed.
   // The same reading as the review's, so a pool that is gone from the sheet is gone here too, though its count is still stored.
   const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
-  for (const { operationId, sheetUse } of history) {
-    if (!(sheetUse?.pools.length || sheetUse?.artificer) || !requested.has(operationId) || sheets.has(sheetUse.entityId)) continue;
+  const selected = history.filter(action => requested.has(action.operationId));
+  // A named reaction can hold a private casting decision with no pool payment.
+  const read = [...selected.flatMap(sheetPayments), ...selected.flatMap(({ sheetUse }) => sheetUse?.artificer ? [sheetUse] : [])];
+  for (const sheetUse of read) {
+    if (sheets.has(sheetUse.entityId)) continue;
     sheets.set(sheetUse.entityId, await readPoolStands(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }, true));
   }
   const plan = planReversal({
-    ...run, state, history, bindings,
+    ...run, state, history, bindings, druids: await druidStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
     poolOf: (entityId, poolId) => {
       const stands = sheets.get(entityId);
@@ -100,13 +104,19 @@ export async function prepareReversal(
   // One field can be spent per binding. Its recipient need not be the attacker or pay a pool.
   const fields = new Map(sequence.flatMap(action => action.artificerFields ?? [])
     .filter(field => pcAuthority.isBound(field.entityId, field.instanceId)).map(field => [field.entityId, field]));
-  for (const entityId of new Set([...sheets.keys(), ...fields.keys()])) {
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...fields.keys(), ...plan.druids.keys()])) {
     const kept = plan.preview.kept?.some(pool => pool.entityId === entityId);
-    const artificer = kept ? [] : sequence.flatMap(({ sheetUse }) =>
+    const reactions = kept ? [] : sequence.flatMap(({ sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer ? [sheetUse.artificer] : []);
     const stands = plan.pools.get(entityId);
     const field = fields.get(entityId);
-    if (stands || artificer.length || field) await pcAuthority.restorePools(transaction, entityId, stands ?? new Map(), artificer, redo, field);
+    const druid = plan.druids.get(entityId);
+    if (!stands && !reactions.length && !field && !druid) continue;
+    await pcAuthority.restorePools(transaction, entityId, stands ?? new Map(), {
+      redo,
+      ...((reactions.length || field) && { artificer: { ...(reactions.length && { reactions }), ...(field && { field }) } }),
+      ...(druid && { druid }),
+    });
   }
 
   const { kind, targets, kept, version, runId } = plan.preview;

@@ -13,6 +13,7 @@ import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
 import type { OpeningVitals } from "../openingHp.js";
 import type { ReactionRequest, ReactionUse } from "../../../../DTO/pcSheets/reactions.js";
+import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 
 export interface TurnAdvance {
   token: TurnToken;
@@ -63,6 +64,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setReactionUsed', { used: boolean }>
   // Request only, alone in its request. The cost is taken from the sheet in the same transaction.
   | TargetedEventBase<'useReaction', ReactionRequest>
+  /** Request only. Neither the chosen form nor its cost is part of the public operation. */
+  | TargetedEventBase<'useDruid', { command: Extract<PcSheetCommand, { kind: "druid" }> }>
   // Replay only. Marks the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
   | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
@@ -114,11 +117,11 @@ export type DnD5eEncounterEvent =
     correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
-export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useDruid' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useDruid' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
-  return 'targetId' in e.values && e.type !== 'useReaction';
+  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useDruid';
 }
 
 export type GlobalHandlerMap = {

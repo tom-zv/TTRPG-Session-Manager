@@ -597,6 +597,8 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
    * gives a different one if it is known already. Always sent, for a reader to tell them without the name.
    */
   spellPairs?: { groupId: string; named: string; other: string }[];
+  /** Player preview only. Fixed PHB grants with a usable revised printing for an eligible class. */
+  revisedSpellNames?: string[];
   /** Rises whenever the option's rules, text or links change. */
   revision?: number;
   /** GM only: the option this one was duplicated from. */
