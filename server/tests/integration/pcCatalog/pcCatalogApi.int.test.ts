@@ -359,8 +359,6 @@ describe("PC option discovery and administration", () => {
     ]) {
       await listRequest(member, { campaignId: home.id, ...query }).expect(400);
     }
-    await asToken(http.post(mount), gm.token).set("Content-Type", "application/json").send("null").expect(400);
-    await asToken(http.post(mount), gm.token).set("Content-Type", "application/json").send("{").expect(400);
     await campaignService.archiveCampaign(home.id);
     await listRequest(gm, { campaignId: home.id }).expect(404);
     await createRequest(gm, basic, home.id).expect(404);

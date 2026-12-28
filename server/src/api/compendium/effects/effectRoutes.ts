@@ -1,20 +1,10 @@
 import express from "express";
-import { HttpError } from "src/api/HttpErrors.js";
 import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 import { requireGm, userAuth } from "src/middleware/userAuth.js";
+import { compendiumJson } from "../compendiumRequest.js";
 import controller from "./effectController.js";
 
-const parseJson = express.json();
-const effectJson: express.RequestHandler = (req, res, next) => {
-  parseJson(req, res, (error?: unknown) => {
-    if (error && typeof error === "object" && "status" in error
-      && typeof error.status === "number" && error.status >= 400 && error.status < 500) {
-      next(new HttpError(error.status, "Invalid effect request body."));
-      return;
-    }
-    next(error);
-  });
-};
+const effectJson = compendiumJson(express.json(), "Invalid effect request body.");
 
 const router = express.Router();
 router.use(userAuth());

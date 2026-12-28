@@ -1,8 +1,21 @@
-import type { Request } from "express";
+import type { Request, RequestHandler } from "express";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
-import { ValidationError } from "../HttpErrors.js";
+import { HttpError, ValidationError } from "../HttpErrors.js";
 import { viewerFor, type CompendiumViewer } from "./compendiumScope.js";
+
+export function compendiumJson(parse: RequestHandler, message: string): RequestHandler {
+  return (req, res, next) => {
+    parse(req, res, (error?: unknown) => {
+      if (error && typeof error === "object" && "status" in error
+        && typeof error.status === "number" && error.status >= 400 && error.status < 500) {
+        next(new HttpError(error.status, message));
+        return;
+      }
+      next(error);
+    });
+  };
+}
 
 export async function viewerOf(req: Request): Promise<CompendiumViewer> {
   const user = (req as AuthRequest).userSession!.userDb;
