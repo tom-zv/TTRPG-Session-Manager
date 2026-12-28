@@ -15,15 +15,18 @@ export const automaticBackupDir = path.join(serverConfig.rootDir, 'db', 'backups
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SETS_KEPT = 14;
 const TEST_DATABASE_PORT = 3307;
+const RECHECK_MS = 60 * 60 * 1000;
 /** Long enough for MySQL to notice that a restarted server's connection is gone. */
 const LOCK_WAIT_SECONDS = 10;
 
 const ending = new AbortController();
 let running: Promise<unknown> = Promise.resolve();
+let nextCheck: NodeJS.Timeout | undefined;
 
-/** For the server's end: breaks off the backup under way and settles once nothing of it is left. */
+/** For the server's end: no further check, and settles once nothing of a backup under way is left. */
 export async function stopBackup(): Promise<void> {
   ending.abort();
+  clearTimeout(nextCheck);
   await running.catch(() => {});
 }
 
@@ -33,13 +36,24 @@ async function hasFreshSet(directory: string, report?: (warning: string) => void
 }
 
 /**
- * Called once when the server starts. Backs up every schema when the newest complete set is over a
- * day old. It runs beside the server: a failure is logged and changes nothing else.
+ * Called once when the server starts: checks now, then an hour after each check has ended, until
+ * `stopBackup`. Checks therefore never overlap.
+ */
+export async function keepBackupsCurrent(directory = automaticBackupDir): Promise<void> {
+  await backUpOnStart(directory);
+  if (ending.signal.aborted) return;
+  nextCheck = setTimeout(() => void keepBackupsCurrent(directory), RECHECK_MS).unref();
+}
+
+/**
+ * One check, as made at the start and at every recheck. Backs up every schema when the newest complete
+ * set is over a day old. It runs beside the server: a failure is logged and changes nothing else.
  */
 export async function backUpOnStart(directory = automaticBackupDir): Promise<void> {
   if (dbConfig.port === TEST_DATABASE_PORT) return;
   try {
     if (await hasFreshSet(directory, console.warn) || await isTestDatabase(corePool)) return;
+    ending.signal.throwIfAborted();
     await backUpIfDue(directory);
   } catch (error) {
     if (ending.signal.aborted) {
@@ -60,11 +74,15 @@ export function backUpIfDue(directory: string): Promise<string | undefined> {
 async function takeTurn(directory: string): Promise<string | undefined> {
   const { signal } = ending;
   const connection = await corePool.getConnection();
+  // Removed after the wait: a server that stays up must not gather one for every attempt.
+  let stopWaiting = (): void => {};
   try {
     signal.throwIfAborted();
     // The wait for the lock blocks its connection for longer than the server's end may take.
     const aborted = new Promise<never>((_, reject) => {
-      signal.addEventListener('abort', () => { reject(signal.reason); }, { once: true });
+      const onAbort = (): void => { reject(signal.reason); };
+      signal.addEventListener('abort', onAbort, { once: true });
+      stopWaiting = () => { signal.removeEventListener('abort', onAbort); };
     });
     if (!(await Promise.race([acquireBackupLock(connection, LOCK_WAIT_SECONDS), aborted]))) {
       console.log('Automatic backup: another server is already taking one.');
@@ -74,6 +92,7 @@ async function takeTurn(directory: string): Promise<string | undefined> {
     if (await hasFreshSet(directory)) return undefined;
     return await takeBackup(directory, signal);
   } finally {
+    stopWaiting();
     // The lock lives as long as its connection, so one that may still hold it never returns to the pool.
     if (signal.aborted) connection.destroy();
     else await releaseBackupLock(connection).then(() => connection.release(), () => connection.destroy());

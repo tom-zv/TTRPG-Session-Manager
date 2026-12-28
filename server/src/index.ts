@@ -1,6 +1,6 @@
 import { createServer } from './app.js';
 import { galleryCalendar, serverConfig } from './config/server-config.js';
-import { backUpOnStart } from './services/dataBackup/automaticBackup.js';
+import { keepBackupsCurrent } from './services/dataBackup/automaticBackup.js';
 import { endCleanlyOnSignals } from './shutdown.js';
 
 // A rejected promise nobody awaited must not take down the server (and every live encounter with it).
@@ -13,7 +13,7 @@ console.log("Gallery calendar", galleryCalendar.resolvedOptions().timeZone);
 
 httpServer.listen(serverConfig.port, serverConfig.host, () => {
   console.log(`Server running at http://${serverConfig.host}:${serverConfig.port}`);
-  void backUpOnStart();
+  void keepBackupsCurrent();
 });
 
 endCleanlyOnSignals(httpServer);
