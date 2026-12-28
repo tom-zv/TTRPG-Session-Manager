@@ -31,14 +31,21 @@ const SOURCES: { label: string; family?: PcSpecialFeatureFamily; categories?: Pc
 
 const normalizedName = (name: string) => name.trim().toLowerCase();
 
+/** Progression markers from the class tables ("Wizard Subclass", "Subclass Feature"); they have no effect of their own. */
+export const isProgressionMarker = (name: string): boolean => / subclass$|^subclass feature$/.test(normalizedName(name));
+
 export function featureSourceName(feature: PcFeature): string | undefined {
   return normalizedName(feature.name) === normalizedName(feature.source.name) ? undefined : feature.source.name;
 }
+
+const isClassFeature = (feature: PcFeature) => feature.category === "class" || feature.category === "subclass";
 
 function isBuildReference(feature: PcFeature, build: PcBuild): boolean {
   if (feature.category === "background") return true;
   if (feature.timing || feature.actionLabel || feature.poolIds?.length) return false;
   const name = normalizedName(feature.name);
+  // A marker row stands for no feature of its own; with the hidden features it is out of the reading and still in reach.
+  if (isClassFeature(feature) && feature.choices.length === 0 && isProgressionMarker(name)) return true;
   if (feature.category === "class") return build.classes.some(entry => name === normalizedName(entry.origin.name));
   if (feature.category === "subclass") return build.classes.some(entry => entry.subclass && name === normalizedName(entry.subclass.name));
   return feature.category === "species" && name === normalizedName(build.species?.name ?? "")
@@ -46,7 +53,6 @@ function isBuildReference(feature: PcFeature, build: PcBuild): boolean {
 }
 
 const isStartingOrigin = (feature: PcFeature) => feature.category === "background" || feature.category === "species";
-const isClassFeature = (feature: PcFeature) => feature.category === "class" || feature.category === "subclass";
 
 function isStartingClass(feature: PcFeature, build: PcBuild): boolean {
   const starting = build.classes.find(entry => entry.id === build.startingClassId);

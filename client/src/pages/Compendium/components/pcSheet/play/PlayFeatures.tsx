@@ -1,5 +1,6 @@
 import type { PcBuild, PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import { isProgressionMarker } from "../features/featureGroups.js";
 import { FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { featuresInAttacks } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
@@ -24,9 +25,6 @@ const SPELL_MECHANICS = new Set([
   "absorb spells", "beast spells", "empowered spells", "psychic spells", "sculpt spells", "share spells", "signature spells",
 ]);
 
-/** Progression markers from the class tables ("Wizard Subclass", "Subclass Feature"); they have no effect of their own. */
-const PLACEHOLDER = / subclass$|^subclass feature$/;
-
 const playEligible = (feature: PcFeature) => PLAY_CATEGORIES.includes(feature.category);
 
 /**
@@ -40,7 +38,7 @@ function playSuggested(feature: PcFeature, build: PcBuild): boolean {
   const identities = build.classes.flatMap(entry => [entry.origin.name, entry.subclass?.name])
     .filter((value): value is string => !!value)
     .map(value => value.trim().toLowerCase());
-  if (identities.includes(name) || COVERED_NAMES.has(name) || PLACEHOLDER.test(name)) return false;
+  if (identities.includes(name) || COVERED_NAMES.has(name) || isProgressionMarker(name)) return false;
   // A class or subclass spell list ("Oath of Devotion Spells") is read on Spells; a feat that features
   // spells (Magic Initiate) is still the player's own pick and stays suggested.
   if (feature.category !== "class" && feature.category !== "subclass") return true;
