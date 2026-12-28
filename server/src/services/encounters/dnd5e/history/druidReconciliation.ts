@@ -1,7 +1,7 @@
 import type { CombatRestore, RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { endGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { concentrationId } from "../druidBoard.js";
+import { concentrationId } from "../classBoard.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { BoardRepair, CrossedRepair } from "./boardRepairs.js";
 import type { DruidChange, DruidStand } from "./druidHistory.js";

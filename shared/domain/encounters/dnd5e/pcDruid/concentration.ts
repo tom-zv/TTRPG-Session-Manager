@@ -2,6 +2,7 @@ import type { PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { endGuardian } from "./guardian.js";
 import { retainDruidClocks } from "./timing.js";
+import { concentrationDc } from "../spellcasting.js";
 
 export const druidConcentration = (state: PcDruidPlay) => state.shape?.form === "guardian" ? state.shape : state.call;
 
@@ -16,7 +17,7 @@ export function druidDamage(play: PcPlayState, damage: number) {
   const held = play.druid && druidConcentration(play.druid);
   if (!held || !play.druid || damage <= 0) return play;
   const druid = { ...play.druid };
-  const dc = Math.min(30, Math.max(10, Math.floor(damage / 2)));
+  const dc = concentrationDc(damage);
   replaceSaves(druid, [...held.concentrationSaves ?? [], dc]);
   return { ...play, druid };
 }

@@ -1,6 +1,7 @@
 import type { PcCatalogSlotConversion } from "shared/DTO/pcCatalog/types.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type { PcBuild, PcFeature, PcFeatureId, PcOrigin, PcPlayState, PcPoolId, PcSlotPoolId } from "shared/DTO/pcSheets/types.js";
+import { setSpentCount } from "./pcPoolCounts.js";
 
 /**
  * Server-owned on a linked feature's `applied`: the option's `slotConversion` as one mark,
@@ -91,8 +92,7 @@ export function withoutLostCreatedSlots(build: HeldBuild, play: PcPlayState): Pc
   const spent = { ...play.spent };
   for (const [id, count] of lost) {
     const left = (spent[id] ?? 0) - (isCount(count) ? count : 0);
-    if (left > 0) spent[id] = left;
-    else delete spent[id];
+    setSpentCount(spent, id, left);
   }
   const next: PcPlayState = { ...play, spent, createdSlots: Object.fromEntries([...kept].map(([level, count]) => [pcSlotPoolId(level), count])) };
   if (kept.size === 0) delete next.createdSlots;

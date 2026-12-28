@@ -1,7 +1,7 @@
 import type { PcClassId } from "shared/DTO/pcSheets/types.js";
 import type { CombatRestore, RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { concentrationId } from "../druidBoard.js";
+import { concentrationId } from "../classBoard.js";
 import { linkedForm } from "../wizardBoard.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { BoardRepair } from "./boardRepairs.js";

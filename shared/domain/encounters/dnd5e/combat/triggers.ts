@@ -7,6 +7,7 @@ import type { DueDamage, EffectsState, PendingEffect, SaveTurn } from "./effects
 import type { RosterState } from "./rosterTypes.js";
 import { countedBoundary, passedTurns, type TurnBoundary } from "./timing.js";
 import { currentSlot } from "./turnSlots.js";
+import { concentrationDc } from "../spellcasting.js";
 
 /** A hit absorbed by temporary HP still counts. Dropping to zero ends concentration
  * outright, so excess damage never creates a check for a dead or unconscious caster. */
@@ -33,7 +34,7 @@ export function afterDamage(state: EffectsState, instanceId: number, damage: num
   const prompt: PendingEffect = {
     occurrenceId: state.nextId, id: state.nextId + 1, revision: 1, instanceId,
     applicationId: app?.id ?? 0, recipientId: null, reason: "concentration", status: "due",
-    save: { ability: "con", dc: Math.min(30, Math.max(10, Math.floor(damage / 2))),
+    save: { ability: "con", dc: concentrationDc(damage),
       anchor: "source", boundary: "end", onSuccess: "manual", onFailure: "manual" },
   };
   return { ...state, nextId: state.nextId + 2, pending: [...state.pending, prompt] };

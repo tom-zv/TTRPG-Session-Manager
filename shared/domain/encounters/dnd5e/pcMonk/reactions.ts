@@ -1,6 +1,7 @@
 import type { PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { monkPool, pcMonk, type PcMonkGrant } from "./grants.js";
-import { monkIncapacitated, monkState, monkVitals } from "./state.js";
+import { monkState, monkVitals } from "./state.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 const reactions = new Set<PcMonkGrant>(["deflect", "fall", "redirect", "oldRedirect", "sunShield", "body", "elusive", "mist", "opportunist", "disciple"]);
 
@@ -10,7 +11,7 @@ export function monkReactions(sheet: PcSheet) {
   const ids = new Map<PcFeature["id"], PcMonkGrant>();
   if (!monk) return ids;
   const vitals = monkVitals(sheet);
-  if (monkIncapacitated(vitals)) return ids;
+  if (pcIncapacitated(vitals)) return ids;
   const { effects } = monkState(monk, sheet.play, vitals);
   for (const [grant, feature] of monk.features) {
     if (!reactions.has(grant)) continue;

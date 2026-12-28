@@ -1,6 +1,7 @@
 import type { PcMonkEffect, PcMonkPlay, PcMonkSource } from "shared/DTO/pcSheets/monk.js";
 import type { PcBuild, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcMonk, type PcMonk, type PcMonkGrant } from "./grants.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 const held = (monk: PcMonk, source: PcMonkSource) => monk.features.get(source.grant)?.id === source.featureId;
 
@@ -98,10 +99,6 @@ export function monkVitals({ context: { authority }, vitals }: Pick<PcSheet, "co
   };
 }
 
-export const monkIncapacitated = ({ currentHp, exhaustion, conditions }: MonkVitals) =>
-  (currentHp ?? 1) <= 0 || exhaustion >= 6
-  || conditions.some(({ name }) => /^(incapacitated|paralyzed|petrified|stunned|unconscious|dead)$/i.test(name.trim()));
-
 export const disciplineRounds = new Map<PcMonkGrant, number>([
   ["clench", 10], ["gale", 10], ["hungry", 10], ["wave", 100], ["ride", 100], ["mistStance", 600], ["mountain", 600],
 ]);
@@ -113,7 +110,7 @@ const endsOnIncapacity = new Set(["superior", "attune", "stride", "cloak", "arms
  * Agile Parry instead checks incapacity while the bonus would apply. */
 export function retireMonkEffects(play: PcPlayState, vitals: MonkVitals): PcPlayState {
   if (!play.monk?.effects.length) return play;
-  const unable = monkIncapacitated(vitals);
+  const unable = pcIncapacitated(vitals);
   const immobile = vitals.conditions.some(({ name }) => /^(grappled|restrained)$/i.test(name.trim()));
   if (!unable && !immobile) return play;
   const effects = play.monk.effects.filter(row =>

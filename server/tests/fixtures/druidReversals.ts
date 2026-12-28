@@ -12,7 +12,8 @@ import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { effectReplay } from "src/services/encounters/dnd5e/dnd5eRequestExecutor.js";
-import { concentrationId, druidBoardEffects, druidBoundary } from "src/services/encounters/dnd5e/druidBoard.js";
+import { classTurn, concentrationId } from "src/services/encounters/dnd5e/classBoard.js";
+import { druidBoardEffects } from "src/services/encounters/dnd5e/druidBoard.js";
 import type { DruidStand } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import type { ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
 import { recordMove, type ReversalScenario } from "../support/reversalSequences.js";
@@ -36,7 +37,7 @@ function board(table: ReversalContext, ...events: DnD5eEncounterEvent[]) {
   const after = rosterState(move.table.state);
   const member = after.entityStates[0];
   const play = { ...initialPcPlayState(), druid: live(before) };
-  const changed = druidBoardEffects(play, member, events, druidBoundary(previous, after, events), { before: previous, after });
+  const changed = druidBoardEffects(play, member, events, classTurn(previous, after, events), { before: previous, after });
   if (changed === play) return move.table;
   const { shape, call, clocks } = changed.druid!;
   const next = { shape, call, clocks };

@@ -70,6 +70,7 @@ import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDru
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
+import { setPoolSpent, setSpentCount } from "./pcPoolCounts.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -213,17 +214,6 @@ function conflict(reason: PcConflictReason, message: string, domain?: Domain): F
   return { ok: false, issue: { kind: "conflict", reason, message, domain } };
 }
 
-function spend(spent: PcPlayState["spent"], poolId: PcPoolId, count: number): void {
-  if (count > 0) spent[poolId] = count;
-  else delete spent[poolId];
-}
-
-/** Writes a pool's count, which replaces any count it still read from its key before a link (`legacyId`). */
-function spendPool(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "legacyId">, count: number): void {
-  spend(spent, pool.id, count);
-  if (pool.legacyId !== undefined) delete spent[pool.legacyId];
-}
-
 function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId; amount: number }>): Plan {
   const { poolId, amount, kind } = command;
   if (!isPcInteger(amount, kind === "correctPool" ? 0 : 1)) return invalid("amount", "Expected a bounded whole number.");
@@ -248,7 +238,7 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   }
   if (count === pool.spent) return { change: {} };
   const spent = { ...sheet.play.spent };
-  spendPool(spent, pool, count);
+  setPoolSpent(spent, pool, count);
   return { change: { play: { ...sheet.play, spent } } };
 }
 
@@ -289,10 +279,10 @@ function planConversion(sheet: PcSheet, { poolId, slotPoolId, gain, expected }: 
   const spent = { ...play.spent };
   if (conversion.slot === "recover") {
     if (used < 1) return conflict("resource", "The pool has too few expended uses.", "play");
-    spend(spent, slotPoolId, used - 1);
+    setSpentCount(spent, slotPoolId, used - 1);
     return { change: { play: { ...play, spent } }, conversion: conversionOutcome };
   }
-  spend(spent, slotPoolId, used);
+  setSpentCount(spent, slotPoolId, used);
   const created = pcCreatedSlots(sheet.build, play).get(level) ?? 0;
   if (created >= PC_CREATED_SLOT_LIMIT) return conflict("resource", "No more slots of this level can be created before a Long Rest.", "play");
   return { change: { play: { ...play, spent, createdSlots: { ...play.createdSlots, [pcSlotPoolId(level)]: created + 1 } } }, conversion: conversionOutcome };
@@ -419,9 +409,9 @@ function applyArcaneRecovery(
     budget -= amount * slot.slotLevel;
     if (budget < 0) return conflict("resource", "The selection exceeds the Arcane Recovery level budget.", "play");
     seen.add(poolId);
-    spend(spent, poolId, pcPoolSpent(spent, poolId) - amount);
+    setSpentCount(spent, poolId, pcPoolSpent(spent, poolId) - amount);
   }
-  spend(spent, tracker.id, pcPoolSpent(spent, tracker.id) + 1);
+  setSpentCount(spent, tracker.id, pcPoolSpent(spent, tracker.id) + 1);
 }
 
 function restBenefits(rest: PcRest): Extract<PcRest, { completed: true }> | undefined {
@@ -491,7 +481,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
         return conflict("resource", "No Hit Die or missing HP remains for this roll.", "play");
       }
       hp = Math.min(maximum, hp + Math.max(1, roll + abilities.con.modifier));
-      spend(spent, pool.id, count + 1);
+      setSpentCount(spent, pool.id, count + 1);
     }
   } else {
     hp = maximum;
@@ -507,7 +497,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   if (dawn) {
     recoverDevout(spent);
-    for (const pool of inactiveEtherealnessPools(sheet.inventory.items)) spendPool(spent, pool, 0);
+    for (const pool of inactiveEtherealnessPools(sheet.inventory.items)) setPoolSpent(spent, pool, 0);
   }
   for (const pool of pools) {
     const choice = choices.get(pool.id);
@@ -526,8 +516,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
       choices.delete(pool.id);
     }
     // A full recovery also clears a count the current level hides, so a later level gain finds the pool full.
-    if (full || (dawn && pool.recovery.some(rule => rule.on === "dawn"))) spendPool(spent, pool, 0);
-    else if (regain > 0) spendPool(spent, pool, count - regain);
+    if (full || (dawn && pool.recovery.some(rule => rule.on === "dawn"))) setPoolSpent(spent, pool, 0);
+    else if (regain > 0) setPoolSpent(spent, pool, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
   // The uses of a counter the lineage set aside come back as they would on the sheet.
@@ -543,8 +533,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
       const pool = pools.find(entry => entry.id === option.poolId)!;
       const used = pcPoolUsed(spent, pool);
       if (!used) return conflict("resource", "Nothing remains to recover.", "play");
-      spendPool(spent, pool, Math.max(0, used - option.restores));
-      spend(spent, allowanceId, 1);
+      setPoolSpent(spent, pool, Math.max(0, used - option.restores));
+      setSpentCount(spent, allowanceId, 1);
     }
   }
 
@@ -856,8 +846,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       if (!accept) return { change: { play: { ...play, offers } } };
       const pool = sheet.calculated.pools.find(entry => entry.id === offer.poolId)!;
       const spent = { ...play.spent };
-      spendPool(spent, pool, Math.max(0, pool.spent - offer.restores));
-      spend(spent, allowanceId, 1);
+      setPoolSpent(spent, pool, Math.max(0, pool.spent - offer.restores));
+      setSpentCount(spent, allowanceId, 1);
       if (command.mysticSlot && !recoverMysticSlot(sheet, spent, command.mysticSlot, pool.id)) {
         return conflict("resource", "Mystic Focus cannot recover that spell slot now.", "play");
       }

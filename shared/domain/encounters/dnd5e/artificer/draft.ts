@@ -5,6 +5,7 @@ import type { PcCommandOptions, PcCommandResult } from "../pcResources.js";
 import { artificerCasting, artificerPool, artificerState, type Artificer } from "./rules.js";
 import { workshopGear } from "./benefits.js";
 import { trimGear } from "./resources.js";
+import { setSpentCount } from "../pcPoolCounts.js";
 
 export type ActionPlan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "revisions"> | Extract<PcCommandResult, { ok: false }>;
 
@@ -91,8 +92,7 @@ export class Workshop {
 
   setSpent(pool: PcPoolView, used: number) {
     requireAction(used >= 0 && used <= pool.capacity, `No uses of ${pool.label} remain for that action.`, "resource");
-    if (used) this.play.spent[pool.id] = used;
-    else delete this.play.spent[pool.id];
+    setSpentCount(this.play.spent, pool.id, used);
   }
 
   use(key: string) {

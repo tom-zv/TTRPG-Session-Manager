@@ -11,7 +11,8 @@ import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { effectReplay } from "src/services/encounters/dnd5e/dnd5eRequestExecutor.js";
 import { monkReactionChange } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import type { ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
-import { monkBoardEffects, monkBoundary } from "src/services/encounters/dnd5e/monkBoard.js";
+import { classTurn } from "src/services/encounters/dnd5e/classBoard.js";
+import { monkBoardEffects } from "src/services/encounters/dnd5e/monkBoard.js";
 import { recordMove, type ReversalScenario } from "../support/reversalSequences.js";
 import { combatProfile, damage, encounterEntity, encounterState } from "./encounters.js";
 
@@ -30,7 +31,7 @@ function board(table: ReversalContext, ...applied: DnD5eEncounterEvent[]) {
   const move = recordMove(table, applied);
   const before = rosterState(table.state), after = rosterState(move.table.state);
   const current = play({ monk: actor(table).state });
-  const next = monkBoardEffects(current, after.entityStates[0], monkBoundary(before, after, applied), { before, after, applied });
+  const next = monkBoardEffects(current, after.entityStates[0], classTurn(before, after, applied), { before, after, applied });
   if (next === current) return move.table;
   move.row.monk = [{ entityId: pc, instanceId: 0, monk: monkReactionChange(1, current.monk, next.monk!) }];
   return sheet(move.table, next.monk);

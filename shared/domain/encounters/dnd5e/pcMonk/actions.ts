@@ -18,6 +18,7 @@ import { addFourElements } from "./fourElements.js";
 import { addMysticStyle, type MonkCasting } from "./mysticStyle.js";
 import { addOptionalActions } from "./optional.js";
 import { addWarcraft, comboBonus, offerCocoon, recordMelee } from "./warcraft.js";
+import { setSpentCount } from "../pcPoolCounts.js";
 
 export function monkActions(sheet: PcSheet, casting: MonkCasting = {}) {
   const kit = monkKit(sheet);
@@ -204,7 +205,6 @@ function recoverFocus(kit: MonkKit, play: PcPlayState, amount: number, say: Monk
   const focus = kit.focus;
   if (!focus || focus.unlimited) return;
   const gained = Math.min(focus.spent, Math.max(0, amount));
-  if (gained < focus.spent) play.spent[focus.id] = focus.spent - gained;
-  else delete play.spent[focus.id];
+  setSpentCount(play.spent, focus.id, focus.spent - gained);
   say(`Regained ${gained} Focus.`);
 }

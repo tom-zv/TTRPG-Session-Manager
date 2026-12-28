@@ -8,14 +8,13 @@ import { pcWornRows } from "../pcTypedArmor.js";
 import { pcMarkedWeaponAttack } from "../pcWeaponRules.js";
 import { isWizard, wizardFeature } from "./features.js";
 import { wizardState, withWizard } from "./state.js";
-
-const incapacitated = (name: string) => /^(incapacitated|paralyzed|petrified|stunned|unconscious)$/i.test(name.trim());
+import { isIncapacitatingCondition } from "../pcConditions.js";
 
 export function canSing(build: PcBuild, items: readonly PcInventoryRow[], vitals: PcVitals) {
   const { armor, shield } = pcWornArmor(pcWornRows(build, items));
   const selected = build.armor.options.find(option => option.id === build.armor.selectedId);
   return !armor.size && !shield && !selected?.shieldBonus && vitals.currentHp > 0
-    && !vitals.conditions.some(row => incapacitated(row.name));
+    && !vitals.conditions.some(isIncapacitatingCondition);
 }
 
 /** Harvest Undead responds to becoming Bloodied from damage, only once for that crossing. */
@@ -33,7 +32,7 @@ export function wizardBloodied(sheet: { build: PcBuild; vitals: Pick<PcVitals, "
 
 /** Incapacitation ends a song even if a later command clears the condition before the next attack. */
 export function interruptWizardEffects(play: PcPlayState, vitals: { currentHp: number; conditions: readonly { name: string }[] }) {
-  if (!play.wizards?.length || (vitals.currentHp > 0 && !vitals.conditions.some(row => incapacitated(row.name)))) return play;
+  if (!play.wizards?.length || (vitals.currentHp > 0 && !vitals.conditions.some(isIncapacitatingCondition))) return play;
   let next = play;
   for (const row of play.wizards) {
     if (row.singing || row.concentrating || row.horizon || row.density || row.alteration) {
@@ -74,7 +73,7 @@ export function wizardBonuses(
   for (const entry of build.classes.filter(isWizard)) {
     const state = wizardState(play, entry);
     const singing = !!state.singing && wizardFeature(build, entry, "bladesong") && canSing(build, items, vitals)
-      && !(authority.kind === "live" && authority.combat.conditions?.some(row => incapacitated(row.name)));
+      && !(authority.kind === "live" && authority.combat.conditions?.some(isIncapacitatingCondition));
     const concentration = trackedSpell(play) || (authority.kind === "live" ? authority.combat.isConcentrating
       : authority.kind === "persistent" && state.concentrating);
     const durable = !!concentration && wizardFeature(build, entry, "durableMagic");

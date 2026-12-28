@@ -1,26 +1,21 @@
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { countedBoundary, scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import { countedBoundary } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { currentSlot, isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { endPaladinTurn, startPaladinTurn } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
 import { onPaladinConditions } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
 import { releaseBloodMaximum } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
-import { concentrationId } from "./monkBoard.js";
+import { boardConcentrationId, startsTurn } from "./classBoard.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 import { paladinDamageSave } from "shared/domain/encounters/dnd5e/pcPaladin/turn.js";
 
 type Member = Pick<DnD5eEntityState, "instanceId" | "currentHp" | "maxHp" | "tempHp" | "conditions" | "exhaustion" | "deathSaveFailures">;
 type Turn = { outgoing: readonly number[]; incoming: readonly number[]; extra?: boolean; round?: number };
 
-/** Reordering a group can leave its turn intact. Losing its last member can start another creature's
- * turn without a Next command. Use the same boundaries as the board's ongoing effects. */
 export function paladinBoundary(before: RosterState, after: RosterState, applied: readonly DnD5eEncounterEvent[]): Turn | undefined {
-  if (!applied.length || after.phase !== "running" || applied.some(event => event.type === "restoreCombat")) return;
-  const advance = applied.some(event => event.type === "nextTurn");
-  const type = applied.some(event => event.type === "startCombat") ? "start" : "roster";
-  if (!advance && !scheduledBoundaries(before, { type, after }).length) return;
+  if (!startsTurn(before, after, applied)) return;
   const incoming = currentSlot(after);
   return { outgoing: currentSlot(before)?.memberIds ?? [], incoming: incoming?.memberIds ?? [],
     extra: !!incoming && isExtraTurn(incoming.id), round: after.currentRound };
@@ -57,8 +52,8 @@ export function paladinBoardEffects(
   if (clock?.buried.length) state.buried = clock.buried;
   else if (board) delete state.buried;
   const focus = state.spells?.find(row => row.focus);
-  const prior = board && concentrationId(board.before, instanceId);
-  const current = board && concentrationId(board.after, instanceId);
+  const prior = board && boardConcentrationId(board.before, instanceId);
+  const current = board && boardConcentrationId(board.after, instanceId);
   if (focus && board && (focus.boardLink !== undefined || current !== prior && current !== undefined)) {
     if (focus.boardLink !== undefined) {
       if (current !== focus.boardLink) state.spells = state.spells?.filter(row => row !== focus);

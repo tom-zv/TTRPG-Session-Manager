@@ -1,10 +1,12 @@
-import type { PcBuild, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetCommand, PcSpell, PcVitals } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetCommand, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { WizardState } from "shared/DTO/pcSheets/wizard.js";
 import type { PcCommandResult } from "../pcResources.js";
 import { PC_GRANT_MARK, PC_OWN_MARK, PC_SHARE_MARK, pcClaimedTraining, pcPriorRanks } from "../pcAcquire/marks.js";
 import { pcTrainingOwners } from "../pcAcquire/origins.js";
 import { wizardClass, wizardFeature } from "./features.js";
 import { wizardState, withWizard } from "./state.js";
+import { pcIncapacitated } from "../pcConditions.js";
+import { concentrationDc, needsPricedOrConsumedMaterial } from "../spellcasting.js";
 
 type Calculate = typeof import("../pcSheet.js").calculatePcSheet;
 type Change = Extract<PcCommandResult, { ok: true }>["change"];
@@ -16,8 +18,7 @@ export function activeWizardForm(build: PcBuild, play: PcPlayState) {
 }
 
 export function canCastTransmuted(spell: PcSpell) {
-  return spell.magic?.school === "transmutation" && !spell.details?.materialCost
-    && !/\b(consum\w+|\d[\d,.]*\+?\s*(?:cp|sp|ep|gp|pp))\b/i.test(spell.details?.components ?? "");
+  return spell.magic?.school === "transmutation" && !needsPricedOrConsumedMaterial(spell);
 }
 
 /** AU p. 20 retains the character's mental scores, training, class features and feats.
@@ -88,13 +89,8 @@ export function endWizardShape(play: PcPlayState, state: WizardState) {
   return withWizard(state.form?.temporary && play.tempHp ? { ...play, tempHp: 0 } : play, { ...state, form: undefined });
 }
 
-export function incapacitatedInShape(vitals: Pick<PcVitals, "currentHp" | "exhaustion"> & { conditions: readonly { name: string }[] }) {
-  return vitals.currentHp <= 0 || vitals.exhaustion >= 6 || vitals.conditions.some(row =>
-    /^(incapacitated|dead|paralyzed|petrified|stunned|unconscious)$/i.test(row.name.trim()));
-}
-
 export function wizardConcentrationSaves(form: NonNullable<WizardState["form"]>, damage: number[]) {
-  const saves = damage.filter(value => value > 0).map(value => Math.min(30, Math.max(10, Math.floor(value / 2))));
+  const saves = damage.filter(value => value > 0).map(concentrationDc);
   return saves.length ? { ...form, saves: [...form.saves ?? [], ...saves] } : form;
 }
 
@@ -116,7 +112,7 @@ export function afterWizardShape(sheet: PcSheet, command: PcSheetCommand, change
       if (state !== current) change.play = withWizard(play, state);
       continue;
     }
-    if (!play.tempHp || incapacitatedInShape({ currentHp: hp, exhaustion: play.exhaustion, conditions: play.conditions })) {
+    if (!play.tempHp || pcIncapacitated({ currentHp: hp, exhaustion: play.exhaustion, conditions: play.conditions })) {
       change.play = endWizardShape(play, state);
       continue;
     }

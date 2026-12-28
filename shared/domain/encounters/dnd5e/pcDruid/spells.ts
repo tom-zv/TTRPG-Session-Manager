@@ -2,6 +2,7 @@ import type { PcBuild, PcPlayState, PcPoolId, PcSheet, PcSpellView } from "share
 import { pcSpellMarks } from "../pcSpellGrants.js";
 import { pcFollowPreparation } from "../pcSheet.js";
 import { druidState, pcDruid, type PcDruid } from "./rules.js";
+import { needsPricedOrConsumedMaterial } from "../spellcasting.js";
 
 /** The mark belongs to a single local copy. A separately learned copy keeps its ordinary rights. */
 export function druidSpellOwners(build: PcBuild, spells: PcSpellView[], play: PcPlayState) {
@@ -52,7 +53,7 @@ export function druidSpellBlock({ build, play }: Pick<PcSheet, "build" | "play">
   if (spell.druidGrant === "circle" && druid.circle === "stars" && state.starMap?.held === false) return "Hold your Star Map first";
   if (state.shape && state.shape.form !== "fluid" && !(druid.circle === "moon" && spell.druidGrant === "circle")) {
     if (druid.level < 18) return "No spellcasting in this form";
-    if (spell.details?.materialCost || /\b(consum\w+|\d[\d,.]*\+?\s*(?:cp|sp|ep|gp|pp))\b/i.test(spell.details?.components ?? "")) {
+    if (needsPricedOrConsumedMaterial(spell)) {
       return "Beast Spells excludes priced or consumed materials";
     }
   }

@@ -2,14 +2,14 @@ import type { PcBuild, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { WizardForm } from "shared/DTO/pcSheets/wizard.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { interruptWizardEffects, wizardBloodied } from "shared/domain/encounters/dnd5e/pcWizard/bonuses.js";
 import { retainWizardBeast } from "shared/domain/encounters/dnd5e/pcWizard/live.js";
-import { incapacitatedInShape } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { clearManualWizardConcentration, withWizard } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
+import { replacesTempHp, startsTurn } from "./classBoard.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 import { expireVolumeTriggers } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
 
@@ -58,7 +58,7 @@ export function wizardBoardEffects(
 ) {
   const id = member.instanceId;
   const prior = before.entityStates.find(row => row.instanceId === id);
-  const grant = events.some(event => event.type === "setTempHp" && event.values.targetId === id && !event.values.correction);
+  const grant = replacesTempHp(events, id);
   const hit = events.some(event => event.type === "damage" && event.values.targetId === id && event.values.amount > 0);
   const hp = member.tempHp ?? 0;
   if (grant || hit || (prior && hp !== (prior.tempHp ?? 0))) play = expireVolumeTriggers(play);
@@ -68,13 +68,12 @@ export function wizardBoardEffects(
   const vitals = { currentHp: member.currentHp, conditions: member.conditions ?? [], exhaustion: member.exhaustion ?? play.exhaustion };
   play = interruptWizardEffects(play, vitals);
   const change: WizardConsequence = {};
-  const start = events.some(event => event.type === "startCombat");
-  const turn = events.some(event => event.type === "nextTurn") || scheduledBoundaries(before, { type: start ? "start" : "roster", after: board }).length;
+  const turn = startsTurn(before, board, events);
   for (let state of play.wizards ?? []) {
     if (state.deflection || (turn && state.usedThisTurn)) {
-      const clock = state.deflection && pcBuriedTurns(before, board, id, !!turn, state.deflectionBuried);
+      const clock = state.deflection && pcBuriedTurns(before, board, id, turn, state.deflectionBuried);
       const begin = clock ? !!clock.starts.length : turn && currentSlot(board)?.memberIds.includes(id);
-      const end = !!turn && (state.deflectionTurn || !!clock?.starts.some(start => start.passed));
+      const end = turn && (state.deflectionTurn || !!clock?.starts.some(start => start.passed));
       state = { ...state, ...(turn && { usedThisTurn: undefined }),
         deflection: end ? undefined : state.deflection,
         deflectionAt: end ? undefined : state.deflectionAt,
@@ -86,7 +85,7 @@ export function wizardBoardEffects(
     if (!form) continue;
     const owns = !grant && form.temporary;
     const held = linkedForm(board.effects, id, form);
-    if (!hp || incapacitatedInShape(vitals) || member.inGrave || (form.board?.application !== undefined && !held)) {
+    if (!hp || pcIncapacitated(vitals) || member.inGrave || (form.board?.application !== undefined && !held)) {
       if (owns && hp) change.clearHp = true;
       if (held) change.effect = { type: "endConcentration", instanceId: id };
       play = retainWizardBeast(play, state, form);

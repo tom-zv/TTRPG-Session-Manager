@@ -3,7 +3,9 @@ import type { PcPlayState, PcSheet, PcSheetCommand, PcSpellView } from "shared/D
 import type { PcCastOutcome } from "../pcResources.js";
 import { castNeedsConcentration, replacesConcentration, type PcCastRules, type PcCastTiming } from "../pcCastingTime.js";
 import { pcMonk, type PcMonk } from "./grants.js";
-import { disciplineRounds, monkConcentration, monkIncapacitated, monkState, monkVitals } from "./state.js";
+import { disciplineRounds, monkConcentration, monkState, monkVitals } from "./state.js";
+import { pcIncapacitated } from "../pcConditions.js";
+import { concentrationDc } from "../spellcasting.js";
 
 export const shadowSight = (source?: string) => source === "PHB" ? 60 : 150;
 
@@ -46,7 +48,7 @@ export function beginMonkSpell(state: PcMonkPlay, effect: PcMonkEffect, sheet: P
 export function monkDamage(play: PcPlayState, amount: number): PcPlayState {
   const held = play.monk?.effects.find(monkConcentration);
   if (!held || !play.monk || amount <= 0) return play;
-  const dc = Math.min(30, Math.max(10, Math.floor(amount / 2)));
+  const dc = concentrationDc(amount);
   const effects = play.monk.effects.map(row => row === held
     ? { ...row, concentrationSaves: [...row.concentrationSaves ?? [], dc] } : row);
   return { ...play, monk: { ...play.monk, effects } };
@@ -69,9 +71,6 @@ export function mistPreventsItem(sheet: PcSheet, command: PcSheetCommand) {
     || (command.kind === "spendPool" && sheet.calculated.pools.some(row => row.id === command.poolId && row.kind === "item")))
     && monkInMist(sheet);
 }
-
-export type MonkCastRules = PcCastRules;
-export const monkCastConcentration = castNeedsConcentration;
 
 function grantedSpell(sheet: PcSheet, monk: PcMonk, spell: PcSpellView): PcMonkEffect | undefined {
   const { binding } = spell;
@@ -103,13 +102,13 @@ export function monkConcentrationWarning(sheet: PcSheet) {
 }
 
 export function monkCastWarning(
-  sheet: PcSheet, spell: PcSpellView, payment: Pick<PcCastOutcome, "payment" | "castLevel">, rules?: MonkCastRules,
+  sheet: PcSheet, spell: PcSpellView, payment: Pick<PcCastOutcome, "payment" | "castLevel">, rules?: PcCastRules,
 ) {
   const warning = monkConcentrationWarning(sheet);
   if (!warning) return;
   const monk = pcMonk(sheet.build);
   const grant = monk && payment.payment.kind === "resource" && grantedSpell(sheet, monk, spell);
-  if ((grant && monkConcentration(grant)) || monkCastConcentration(spell, payment, rules)) {
+  if ((grant && monkConcentration(grant)) || castNeedsConcentration(spell, payment, rules)) {
     return warning;
   }
 }
@@ -117,7 +116,7 @@ export function monkCastWarning(
 /** An ordinary spell row and a class command both come here after the payment is checked.
  * A refused spell commits neither the payment nor a new effect. */
 export function afterMonkCast(
-  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, rules?: MonkCastRules, timing?: PcCastTiming,
+  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, rules?: PcCastRules, timing?: PcCastTiming,
 ): PcPlayState | string {
   if (!play.monk?.effects.length && cast.payment.kind !== "resource") return play;
   const monk = pcMonk(sheet.build);
@@ -129,10 +128,10 @@ export function afterMonkCast(
   if (!spell) return play;
   const effect = cast.payment.kind === "resource" && grantedSpell(sheet, monk, spell);
   if (effect) {
-    if (monkIncapacitated(vitals)) return "Unavailable while Incapacitated.";
+    if (pcIncapacitated(vitals)) return "Unavailable while Incapacitated.";
     beginMonkSpell(state, effect, sheet);
   } else {
-    const breaks = timing ? replacesConcentration(timing) : monkCastConcentration(spell, cast, rules);
+    const breaks = timing ? replacesConcentration(timing) : castNeedsConcentration(spell, cast, rules);
     state.effects = state.effects.filter(row => row.key !== "oldCloak" && !(breaks && monkConcentration(row)));
     if (state.effects.length === (play.monk?.effects.length ?? 0)) return play;
   }

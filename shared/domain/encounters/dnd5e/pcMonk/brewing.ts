@@ -2,6 +2,7 @@ import { MONK_BREWS, type PcBrew, type PcBrewChoice, type PcMonkPlay } from "sha
 import type { PcBuild, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcMonk, type PcMonk } from "./grants.js";
 import { monkState } from "./state.js";
+import { setSpentCount } from "../pcPoolCounts.js";
 
 export const brewFlavors = (monk: PcMonk): readonly PcBrew[] =>
   !monk.has("brew") ? [] : monk.has("wizened") ? MONK_BREWS : MONK_BREWS.slice(0, 3);
@@ -37,9 +38,7 @@ export function finishMonkBrew(
   const owned = (key: string) => sheet.build.pools.find(pool => pool.resourceKey === key && pool.scaling?.classId === monk.entry.id);
   const dip = owned("refreshing-dip");
   if (dip && activeBrew(state)?.flavors?.includes("Refreshing Dip")) {
-    const used = sheet.play.spent[dip.id];
-    if (used) spent[dip.id] = used;
-    else delete spent[dip.id];
+    setSpentCount(spent, dip.id, sheet.play.spent[dip.id] ?? 0);
   }
   const pint = owned("mystic-brew");
   if (pint) delete spent[pint.id];

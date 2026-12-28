@@ -1,9 +1,5 @@
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import type { EffectSlice } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
-import { currentSlot, isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { druidConcentration, druidDamage, endDruidConcentration } from "shared/domain/encounters/dnd5e/pcDruid/concentration.js";
 import { advanceDruidTurn, healingChangesOnTurn, retainDruidClocks } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -11,6 +7,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { afterDruidVitals, afterLiveDruidVitals } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
 import type { PcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { boardConcentrationId, concentrationId, replacesTempHp, type ClassTurn } from "./classBoard.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 
 /** Ignore private answers, timers and resource counts. Only the body and
@@ -70,38 +67,11 @@ export function bindGuardian(row: PcSheetRow, bound: boolean, reset: boolean) {
   return stored !== guardianOnReset || row.play !== play;
 }
 
-interface DruidTurn {
-  memberIds: readonly number[];
-  countRound: boolean;
-  round: number;
-}
-
-/** A roster edit can open the next turn. Losing only a representative of a group cannot. */
-export function druidBoundary(before: RosterState, after: RosterState, applied: readonly DnD5eEncounterEvent[]): DruidTurn | undefined {
-  if (after.phase !== "running" || !applied.length || applied.some(event => event.type === "restoreCombat")) return;
-  const type = applied.some(event => event.type === "startCombat") ? "start" : "roster";
-  if (!applied.some(event => event.type === "nextTurn") && !scheduledBoundaries(before, { type, after }).length) return;
-  const slot = currentSlot(after);
-  return { memberIds: slot?.memberIds ?? [], round: after.currentRound,
-    countRound: !!slot && after.currentRound > 1 && !isExtraTurn(slot.id) };
-}
-
 type DruidBoard = { before: RosterState; after: RosterState };
-
-// Linked and manually tracked spells already have public board checks. Distinguish a replacement from an edit.
-export function concentrationId(effects: EffectSlice | undefined, instanceId: number) {
-  if (effects?.manualConcentration.includes(instanceId)) return 0;
-  return effects?.applications.find(app => app.source === instanceId &&
-    app.recipients.some(recipient => !recipient.dormant && linked(app, recipient)))?.id;
-}
-
-export function replacesTempHp(events: readonly DnD5eEncounterEvent[], instanceId: number) {
-  return events.some(event => event.type === "setTempHp" && event.values.targetId === instanceId && !event.values.correction);
-}
 
 /** Resolve duration and turn limits on the bound copy. This observes events after their other consequences. */
 export function druidBoardEffects(
-  play: PcPlayState, member: DnD5eEntityState, events: readonly DnD5eEncounterEvent[], turn?: DruidTurn,
+  play: PcPlayState, member: DnD5eEntityState, events: readonly DnD5eEncounterEvent[], turn?: ClassTurn,
   board?: DruidBoard,
 ) {
   const replaced = replacesTempHp(events, member.instanceId);
@@ -110,7 +80,7 @@ export function druidBoardEffects(
   }, member, replaced);
   const held = next.druid && druidConcentration(next.druid);
   if (next.druid && held) {
-    const prior = concentrationId(board?.before.phase === "running" ? board.before.effects : undefined, member.instanceId);
+    const prior = board && boardConcentrationId(board.before, member.instanceId);
     const current = concentrationId(board?.after.effects, member.instanceId);
     if (held.boardLink !== undefined && held.boardLink !== current) {
       next = endDruidConcentration(next);

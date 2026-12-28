@@ -7,6 +7,7 @@ import { pcPoolUsed } from "../pcSheet.js";
 import type { PcCastOutcome, PcCommandOptions, PcCommandResult } from "../pcResources.js";
 import { paladinOf } from "./traits.js";
 import { refuse, spendTime } from "./use.js";
+import { concentrationDc } from "../spellcasting.js";
 
 type SpellResult = {
   cast?: PcCastOutcome & { slotExpended?: boolean };
@@ -25,7 +26,7 @@ function costOf(castingTime: string | undefined, ritual: boolean): PcTiming {
 /** Damage queues a save even when temporary HP absorbed all of it. Corrections never do. */
 export function paladinDamageSave(state: PaladinState, damage: number) {
   if (damage <= 0 || !state.spells?.some(spell => spell.focus)) return;
-  const dc = Math.min(30, Math.max(10, Math.floor(damage / 2)));
+  const dc = concentrationDc(damage);
   state.spells = state.spells.map(spell => spell.focus ? { ...spell, saves: [...spell.saves ?? [], dc] } : spell);
 }
 

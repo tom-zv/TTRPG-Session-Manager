@@ -1,9 +1,9 @@
 import type { PcClass, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
-import type { MonkCastRules } from "./concentration.js";
+import type { PcCastRules } from "../pcCastingTime.js";
 import { option, signed, type MonkKit, type MonkOption } from "./kit.js";
 
-export interface MonkCasting extends MonkCastRules {
+export interface MonkCasting extends PcCastRules {
   /** The server checks multiclass sources by visible import key, including after a local class rename. */
   sorcerers?: ReadonlySet<number>;
   sorcererSubclasses?: ReadonlySet<number>;

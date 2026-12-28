@@ -3,13 +3,13 @@ import type { WizardCasting, WizardState } from "shared/DTO/pcSheets/wizard.js";
 import type { PcCastOutcome, PcCommandOptions } from "../pcResources.js";
 import { applyDamage } from "../entity.js";
 import { itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "../pcCastingTime.js";
-import { canCastTransmuted, incapacitatedInShape } from "./shape.js";
-export { canCastTransmuted } from "./shape.js";
+import { canCastTransmuted } from "./shape.js";
 import { conjuredCreature } from "./summons.js";
 import { expireVolumeTriggers, volumeTrigger } from "./volumePowers.js";
 import { isWizard, wizardClass, wizardFeature, type WizardFeature } from "./features.js";
 import { wardPool, wizardPool, wizardSlots, wizardSpend, type WizardCounter } from "./pools.js";
 import { inBook, insufficient, unavailable, wizardSource, wizardSpells, wizardState, withWizard, type WizardPlan } from "./state.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 type Cast = Extract<PcSheetCommand, { kind: "cast" }>;
 export const isCounter = (spell: PcSpell) => !!spell.magic && /^(counterspell|dispel magic)$/i.test(spell.name);
@@ -229,7 +229,7 @@ export function wizardCast(
       if (choices.shape) {
         if (sheet.play.druid?.shape) return unavailable("Leave your current Beast form before using Shape-Shifter.");
         const found = services.wizardBeast;
-        if (!found || found.id !== choices.shape.beastId || found.beast.cr > sheet.calculated.level || incapacitatedInShape(sheet.vitals)) {
+        if (!found || found.id !== choices.shape.beastId || found.beast.cr > sheet.calculated.level || pcIncapacitated(sheet.vitals)) {
           return unavailable("Choose a visible Beast with a Challenge Rating no higher than your level.");
         }
         if (sheet.context.authority.kind !== "persistent" && !services.wizardLive) return unavailable("Use the live encounter to apply Shape-Shifter.");

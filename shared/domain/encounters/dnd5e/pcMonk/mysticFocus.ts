@@ -2,6 +2,7 @@ import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcSheet } from "shared
 import { classCasting, spellcastingSlots } from "../pcClassRules.js";
 import { pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "../pcSlotConversion.js";
 import { pcPoolSpent } from "../pcSheet.js";
+import { setSpentCount } from "../pcPoolCounts.js";
 
 type Held = Pick<PcBuild, "classes" | "features" | "pools">;
 
@@ -47,8 +48,7 @@ export function recoverMysticSlot(sheet: PcSheet, spent: PcPlayState["spent"], s
   const pick = mysticSlots(sheet, spent, focusId).find(({ slot }) => slot.id === slotId);
   if (!pick) return false;
   spent[pick.focus.id] = pick.used + pick.points;
-  if (pick.expended === 1) delete spent[slotId];
-  else spent[slotId] = pick.expended - 1;
+  setSpentCount(spent, slotId, pick.expended - 1);
   return true;
 }
 

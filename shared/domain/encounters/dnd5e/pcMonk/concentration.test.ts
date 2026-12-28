@@ -4,8 +4,9 @@ import type { PcCastingPayment, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } f
 import { applyPcSheetCommand } from "../pcResources.js";
 import { catalogCasting } from "../pcPlayEntries.js";
 import { pcSpellMark } from "../pcSpellGrants.js";
-import { monkCastConcentration, monkCastWarning } from "./concentration.js";
+import { monkCastWarning } from "./concentration.js";
 import { attempt, changed, classId, focusId, held, marked, play, sheetOf, use } from "./monk.testSupport.js";
+import { castNeedsConcentration } from "../pcCastingTime.js";
 
 const sourceId = "spell-source" as PcSpellSourceId;
 const id = "spell" as PcSpellId;
@@ -42,11 +43,11 @@ test("a hidden link never uses a visible namesake, and a sheet without a link st
   const rules = { catalog: catalogCasting([visible]) };
   const view = { ...spell("Action"), details: undefined, sourceId, eligible: true, prepared: true, canPrepare: false, proficiency: 3 };
   const payment = { payment: { kind: "atWill" }, castLevel: 0 } as const;
-  expect(monkCastConcentration(view, payment, rules)).toBe(true);
-  expect(monkCastConcentration({ ...view, source: "PHB" }, payment, rules)).toBe(false);
-  expect(monkCastConcentration({ ...view, spellId: 2 }, payment, rules)).toBe(false);
-  expect(monkCastConcentration({ ...view, spellId: 1, name: "Old name" }, payment, rules)).toBe(true);
-  expect(monkCastConcentration({ ...view, ...spell("Action", false) }, payment, rules)).toBe(false);
+  expect(castNeedsConcentration(view, payment, rules)).toBe(true);
+  expect(castNeedsConcentration({ ...view, source: "PHB" }, payment, rules)).toBe(false);
+  expect(castNeedsConcentration({ ...view, spellId: 2 }, payment, rules)).toBe(false);
+  expect(castNeedsConcentration({ ...view, spellId: 1, name: "Old name" }, payment, rules)).toBe(true);
+  expect(castNeedsConcentration({ ...view, ...spell("Action", false) }, payment, rules)).toBe(false);
 });
 
 test("a Shadow Arts spell from the ordinary sheet consumes exactly two Focus and replaces the aura", () => {
@@ -69,19 +70,19 @@ test.each([["Major Image", "XPHB", 4], ["Major Image", "PHB", 6], ["Bestow Curse
   "%s (%s) drops Concentration at slot %i only on that linked spell", (name, source, rank) => {
     const view = { ...spell("Action", true), name, source, spellId: 123, level: 3, sourceId, eligible: true, prepared: true, canPrepare: false, proficiency: 5 };
     const payment = { kind: "slot", poolId: "slot:5" } as const;
-    expect(monkCastConcentration(view, { payment, castLevel: rank - 1 })).toBe(true);
-    expect(monkCastConcentration(view, { payment, castLevel: rank })).toBe(false);
-    expect(monkCastConcentration({ ...view, spellId: undefined }, { payment, castLevel: rank })).toBe(true);
+    expect(castNeedsConcentration(view, { payment, castLevel: rank - 1 })).toBe(true);
+    expect(castNeedsConcentration(view, { payment, castLevel: rank })).toBe(false);
+    expect(castNeedsConcentration({ ...view, spellId: undefined }, { payment, castLevel: rank })).toBe(true);
   },
 );
 
 test("mixed time and a fast ritual still respect the spell’s own requirement", () => {
   const view = { ...spell("Action or 8 hours"), sourceId, eligible: true, prepared: true, canPrepare: false, proficiency: 5 };
-  expect(monkCastConcentration(view, { payment: { kind: "atWill" }, castLevel: 3 }, { longCast: true })).toBe(true);
+  expect(castNeedsConcentration(view, { payment: { kind: "atWill" }, castLevel: 3 }, { longCast: true })).toBe(true);
   const ritual = { payment: { kind: "ritual" }, castLevel: 1 } as const;
-  expect(monkCastConcentration(view, ritual, { fastRitual: true })).toBe(false);
-  expect(monkCastConcentration({ ...view, ...spell("Action", true) }, ritual, { fastRitual: true })).toBe(true);
-  expect(monkCastConcentration({ ...view, ...spell("1 minute") }, ritual, { fastRitual: true })).toBe(true);
+  expect(castNeedsConcentration(view, ritual, { fastRitual: true })).toBe(false);
+  expect(castNeedsConcentration({ ...view, ...spell("Action", true) }, ritual, { fastRitual: true })).toBe(true);
+  expect(castNeedsConcentration({ ...view, ...spell("1 minute") }, ritual, { fastRitual: true })).toBe(true);
 });
 
 const damage = (sheet: PcSheet, amount: number) =>

@@ -1,6 +1,6 @@
 import type { PcCatalogOptionDetail, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import type { PcBuild, PcClass, PcOrigin, PcPlayState, PcPoolId, PcSheet, PcVitals } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcOrigin, PcPlayState, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { PcDruidBeast, PcDruidBeastChoice, PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import { EFA_SHIFTER_MARK, FLUID_FORMS_MARK, fluidFormsPool, fluidSnapshot, isBeast, shiftingHp } from "./shapechanger.js";
 import { endGuardian, guardianSnapshot } from "./guardian.js";
@@ -8,6 +8,7 @@ import { reconcileInnervate } from "./innervate.js";
 import { retainDruidClocks } from "./timing.js";
 import { finishDruidStrike } from "./warcraft.js";
 import { setBeastUses } from "./beastUses.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 export const PC_DRUID_MARK = "effect.druid=";
 export { INNERVATE_SLOT } from "./innervate.js";
@@ -120,14 +121,9 @@ export const druidSummonHp = (druid: PcDruid, beast: PcDruidBeast) =>
   beast.hp + (druid.circle === "shepherd" && druid.level >= 6 ? 2 * druidBeastDice(beast) : 0);
 export const wildfireHp = (level: number) => 5 + 5 * level;
 
-export function druidIncapacitated(vitals: PcVitals, live: readonly { name: string }[] = []) {
-  return vitals.currentHp <= 0 || vitals.exhaustion >= 6 || [...vitals.conditions, ...live]
-    .some(({ name }) => /^(incapacitated|unconscious|stunned|paralyzed|petrified|dead)$/i.test(name.trim()));
-}
-
 export function druidUnableToAct(sheet: Pick<PcSheet, "vitals" | "context">) {
   const { authority } = sheet.context;
-  return druidIncapacitated(sheet.vitals, authority.kind === "live" ? authority.combat.conditions ?? [] : []);
+  return pcIncapacitated(sheet.vitals, authority.kind === "live" ? authority.combat.conditions ?? [] : []);
 }
 
 /** Only current resources count. A temporary slot is independent of the class spell list and of Font of Magic. */

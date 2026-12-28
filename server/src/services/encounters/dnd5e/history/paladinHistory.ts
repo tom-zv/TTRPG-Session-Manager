@@ -4,7 +4,7 @@ import { sameJson } from "shared/domain/sameJson.js";
 import type { PoolFact } from "src/api/pcSheets/pcReactionUse.js";
 import type { SqlExecutor } from "src/db.js";
 import { readPcSheetRow, type PcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
-import { concentrationId } from "../monkBoard.js";
+import { boardConcentrationId } from "../classBoard.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
 import type { ReversalContext } from "./planReversal.js";
@@ -230,7 +230,7 @@ export function planPaladinChanges(stands: ReadonlyMap<number, Stand> | undefine
       const state = states.has(entityId) ? states.get(entityId) : stands?.get(entityId)?.play?.paladin;
       const spell = state?.spells?.find(row => row.focus);
       if (!state?.spells || spell?.boardLink !== prior.boardLink || casting(spell) !== casting(prior)) continue;
-      if (concentrationId(restored, instanceId) !== spell.boardLink) {
+      if (boardConcentrationId(restored, instanceId) !== spell.boardLink) {
         states.set(entityId, { ...state, spells: state.spells.map(row => row === spell ? { ...row, boardLink: undefined } : row) });
       }
     }

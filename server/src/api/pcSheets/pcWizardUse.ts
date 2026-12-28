@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { incapacitatedInShape } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { shapeEffect } from "src/services/encounters/dnd5e/wizardBoard.js";
 import { reactionPayment } from "./pcReactionUse.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
@@ -23,11 +23,11 @@ export async function payForWizard(
   const events: DnD5eEncounterEvent[] = [];
   const { shape, tempHp, reaction } = wizardBoard;
   if (reaction) {
-    if (member.reactionUsed || incapacitatedInShape({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
+    if (member.reactionUsed || pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
       conditions: member.conditions ?? [] })) throw new Error("Clearcasting requires an available Reaction.");
     events.push({ type: "setReactionUsed", values: { targetId, used: true } });
   }
-  if (shape === "start" && incapacitatedInShape({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
+  if (shape === "start" && pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
     conditions: member.conditions ?? [] })) throw new Error("A character who cannot concentrate cannot use Shape-Shifter.");
   if (shape === "start" && member.isConcentrating) throw new Error("End the current Concentration on the board before using Shape-Shifter.");
   const effect = shape === "start" ? shapeEffect(targetId)

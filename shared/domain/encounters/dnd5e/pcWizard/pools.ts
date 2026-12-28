@@ -1,6 +1,7 @@
 import type { PcBuild, PcClass, PcManualPoolId, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey } from "../pcSpellGrants.js";
 import { wizardCounter, wizardFeature, type WizardFeature } from "./features.js";
+import { setSpentCount } from "../pcPoolCounts.js";
 
 const counters = {
   ward: "arcane-ward", portent: "portent", thirdEye: "the-third-eye", bladesong: "bladesong", illusorySelf: "illusory-self",
@@ -25,9 +26,7 @@ export function wizardSlots(sheet: PcSheet, minimum = 1) {
 
 export function wizardSpend(play: PcPlayState, pool: PcPoolView, amount = 1): PcPlayState {
   const spent = { ...play.spent };
-  const count = pool.spent + amount;
-  if (count <= 0) delete spent[pool.id];
-  else spent[pool.id] = count;
+  setSpentCount(spent, pool.id, pool.spent + amount);
   return { ...play, spent };
 }
 

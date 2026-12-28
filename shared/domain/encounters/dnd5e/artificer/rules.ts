@@ -1,4 +1,4 @@
-import { sheetReactionIssue } from "../pcReactionConditions.js";
+import { sheetReactionIssue } from "../pcConditions.js";
 import { ARTISAN_TOOLS } from "../pcTools.js";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { ARMOR_MODELS, ELIXIRS, type ArtificerCopy, type ArtificerState, type Elixir, type Modification } from "shared/DTO/pcSheets/artificer.js";
@@ -111,7 +111,6 @@ export function isArtificerCopy(value: unknown): value is ArtificerCopy {
     && "rarity" in value && ["common", "uncommon", "rare", "very rare"].some(rarity => rarity === value.rarity);
 }
 
-export const elixirCount = (level: number) => level >= 15 ? 5 : level >= 9 ? 4 : level >= 5 ? 3 : 2;
 export const elixirDice = (level: number) => level >= 15 ? 4 : level >= 9 ? 3 : 2;
 export function elixirEffect(effect: Elixir, level: number, int: number) {
   const tier = elixirDice(level) - 2;

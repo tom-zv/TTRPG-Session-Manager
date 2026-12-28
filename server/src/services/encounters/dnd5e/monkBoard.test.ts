@@ -9,7 +9,8 @@ import { held, sheetOf, use } from "shared/domain/encounters/dnd5e/pcMonk/monk.t
 import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
 import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import { encounterEntity } from "../../../../tests/fixtures/encounters.js";
-import { monkBoardEffects, monkBoundary } from "./monkBoard.js";
+import { classTurn } from "./classBoard.js";
+import { monkBoardEffects } from "./monkBoard.js";
 
 const lin = encounterEntity(1);
 const first = { memberIds: [1, 2], countRound: false, round: 1 };
@@ -23,7 +24,7 @@ function burial(initial: RosterState, play = use(use(sheetOf(held(18, undefined,
     const after = structuredClone(before);
     DnD5eEventProcessor.applyEvent(after, event);
     const member = after.entityStates.find(row => row.instanceId === 1)!;
-    const turn = monkBoundary(before, after, [event]);
+    const turn = classTurn(before, after, [event]);
     play = monkBoardEffects(play, member, turn, { before, after });
     before = after;
     return play;
@@ -153,7 +154,7 @@ test.each([false, true])("a precombat effect counts ten rounds whether or not an
   const apply = (event: { type: "startCombat"; values: { blanksLast: true } } | { type: "nextTurn"; values: Record<string, never> }) => {
     const after = structuredClone(before);
     DnD5eEventProcessor.applyEvent(after, event);
-    const boundary = monkBoundary(before, after, [event]);
+    const boundary = classTurn(before, after, [event]);
     expect(boundary?.memberIds).toEqual([member.instanceId]);
     play = monkBoardEffects(play, member, boundary);
     before = after;
@@ -174,9 +175,9 @@ test("only losing the last acting group member hands over to the Monk", () => {
     { type: "group", name: "Band", memberIds: [0, 1], rollerId: 0 })!;
   const first = applyRosterChange(before, { type: "bury", instanceId: 1 })!;
   const bury = (targetId: number) => ({ type: "moveToGrave", values: { targetId } } as const);
-  expect(monkBoundary(before, first, [bury(1)])).toBeUndefined();
+  expect(classTurn(before, first, [bury(1)])).toBeUndefined();
   const after = applyRosterChange(first, { type: "bury", instanceId: 0 })!;
-  const turn = monkBoundary(first, after, [bury(0)]);
+  const turn = classTurn(first, after, [bury(0)]);
   expect(turn).toEqual({ memberIds: [2], countRound: true, round: 5 });
   const monk = encounterEntity(2);
   const play = use(sheetOf(held(18, undefined, ["superior"])), "superior", "resist").play;

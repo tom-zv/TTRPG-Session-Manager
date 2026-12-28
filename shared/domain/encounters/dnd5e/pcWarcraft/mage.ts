@@ -1,8 +1,8 @@
 import type { PcBuild, PcPlayState, PcSheet, PcSheetCommand, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { MageCast, MageSpell } from "shared/DTO/pcSheets/warcraft.js";
-import { incapacitatedInShape } from "../pcWizard/shape.js";
 import { insufficient, unavailable, type WizardSuccess } from "../pcWizard/state.js";
 import { mageFeats } from "./identity.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 type Feats = ReturnType<typeof mageFeats>;
 
@@ -49,7 +49,7 @@ export function checkClearcasting(sheet: PcSheet, command: Extract<PcSheetComman
   }
   const authority = sheet.context.authority;
   if (authority.kind !== "persistent" && !live) return unavailable("Use Clearcasting on your bound encounter sheet.");
-  if (incapacitatedInShape(sheet.vitals) || (authority.kind === "live" && authority.combat.reactionUsed)) {
+  if (pcIncapacitated(sheet.vitals) || (authority.kind === "live" && authority.combat.reactionUsed)) {
     return insufficient("Clearcasting needs an available Reaction.");
   }
 }

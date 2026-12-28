@@ -3,9 +3,10 @@ import { monkEquipment } from "./gear.js";
 import { activeBrew } from "./brewing.js";
 import { pcMonk } from "./grants.js";
 import { kenseiRows, sharpenable } from "./kensei.js";
-import { monkIncapacitated, monkState, type MonkVitals } from "./state.js";
+import { monkState, type MonkVitals } from "./state.js";
 import { isPcUnarmedStrike, pcMartialArtsDieAt } from "../pcUnarmedRules.js";
 import { isMelee, pcWeaponHas } from "../pcWeaponRules.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 /** FTD p23, PHB pp78–81. A discipline cast through a Ki grant uses the same
  * save DC bonus as its Monk action. Ordinary slot casts and explicit overrides do not. */
@@ -95,7 +96,7 @@ export function monkView(
   const state = monkState(monk, play, vitals);
   const { effects } = state;
   const on = (key: string) => effects.find(row => row.key === key);
-  const held = !monkIncapacitated(vitals);
+  const held = !pcIncapacitated(vitals);
   const speeds = { ...calculated.speeds };
   const walk = (speeds.walk ?? 0) + (on("brewSpeed") || on("drunken") ? 10 : 0) + (on("stride") ? 20 : 0);
   if (walk) speeds.walk = walk;

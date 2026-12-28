@@ -2,6 +2,7 @@ import type { PaladinDuration, PaladinState } from "shared/DTO/pcSheets/paladin.
 import type { PcBuild, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "../pcLevels.js";
 import { CANTRIP_STYLES, cantripLevel, deathKnight, paladinOf, type Paladin, type PaladinTrait } from "./traits.js";
+import { isIncapacitatingCondition } from "../pcConditions.js";
 
 /** Persistent and round-limited conditions are separate on a live sheet. Neither must be copied into the other. */
 export type PaladinConditions = readonly { name: string }[];
@@ -13,8 +14,7 @@ export function paladinConditions({ vitals, context }: Pick<PcSheet, "vitals" | 
     ? [...all, { name: "Unconscious" }] : all;
 }
 
-export const incapacitated = (conditions: PaladinConditions) => conditions.some(({ name }) =>
-  /^(incapacitated|paralyzed|petrified|stunned|unconscious)$/i.test(name.trim()));
+export const incapacitated = (conditions: PaladinConditions) => conditions.some(isIncapacitatingCondition);
 
 export function currentPaladinState(play: PcPlayState, paladin: Paladin): PaladinState {
   return play.paladin?.owner === paladin.entry.id ? play.paladin : { owner: paladin.entry.id };

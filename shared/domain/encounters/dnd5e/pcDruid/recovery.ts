@@ -1,11 +1,13 @@
 import type { PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcPlayState, PcPoolId, PcRest, PcSheet, PcVitals } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityState } from "../entity.js";
-import { druidIncapacitated, druidState, expireDruidBenefits, INNERVATE_SLOT, pcFormUser } from "./rules.js";
+import { druidState, expireDruidBenefits, INNERVATE_SLOT, pcFormUser } from "./rules.js";
 import { guardianPool } from "./guardian.js";
 import { retainDruidClocks } from "./timing.js";
 import { druidDamage } from "./concentration.js";
 import { setBeastUses } from "./beastUses.js";
+import { pcIncapacitated } from "../pcConditions.js";
+import { setPoolSpent, setSpentCount } from "../pcPoolCounts.js";
 
 type Rest = Extract<PcRest, { completed: true }>;
 
@@ -19,9 +21,7 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
   }
   // The item still recharges at dawn if it is stowed or no longer attuned.
   if (rest.kind === "long" && rest.dawn) for (const row of sheet.inventory.items) if (row.rules?.feralGuardian) {
-    const pool = guardianPool(row, sheet.play);
-    delete spent[pool.id];
-    if (pool.legacyId) delete spent[pool.legacyId];
+    setPoolSpent(spent, guardianPool(row, sheet.play), 0);
   }
   const requested = rest.kind === "long" ? rest.druidOmen || rest.druidLand : rest.naturalRecovery || rest.walkerInDreams;
   if (!druid || (druid.level < 2 && (requested || (!druid.fluid && !guardian && !sheet.play.druid?.strikes)))) {
@@ -58,8 +58,7 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
   const pay = (id: PcPoolId | undefined) => {
     const pool = calculated.pools.find(counter => counter.id === id);
     if (!pool || !pool.current) return false;
-    spent[pool.id] = pool.spent + 1;
-    if (pool.legacyId) delete spent[pool.legacyId];
+    setPoolSpent(spent, pool, pool.spent + 1);
     return true;
   };
   if (rest.naturalRecovery) {
@@ -77,8 +76,7 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
       }
       budget -= amount * slot.slotLevel;
       if (budget < 0) return "Choose fewer slot levels for Natural Recovery.";
-      if (used === amount) delete spent[poolId];
-      else spent[poolId] = used - amount;
+      setSpentCount(spent, poolId, used - amount);
       seen.add(poolId);
     }
   }
@@ -122,7 +120,7 @@ export function afterLiveDruidVitals(
   const conditions = combat.conditions ?? [];
   const died = combat.deathSaveFailures >= 3 || vitals.exhaustion >= 6
     || [...vitals.conditions, ...conditions].some(({ name }) => /^dead$/i.test(name.trim()));
-  return afterDruidVitals(play, died || druidIncapacitated(vitals, conditions), !vitals.tempHp || replaced, !vitals.tempHp || died, died);
+  return afterDruidVitals(play, died || pcIncapacitated(vitals, conditions), !vitals.tempHp || replaced, !vitals.tempHp || died, died);
 }
 
 export function afterDruidCommand(
@@ -147,7 +145,7 @@ export function afterDruidCommand(
   if (sheet.context.authority.kind !== "persistent" || (!change.play && change.currentHp === undefined)) return;
   const vitals = { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp, tempHp: play.tempHp,
     conditions: command.kind === "setConditions" ? play.conditions : sheet.vitals.conditions, exhaustion: play.exhaustion };
-  const incapacitated = druidIncapacitated(vitals);
+  const incapacitated = pcIncapacitated(vitals);
   const died = vitals.exhaustion >= 6 || vitals.conditions.some(condition => /^dead$/i.test(condition.name.trim()));
   const updated = afterDruidVitals(change.play ?? play, incapacitated,
     play.tempHp === 0 || command.kind === "setTempHp",

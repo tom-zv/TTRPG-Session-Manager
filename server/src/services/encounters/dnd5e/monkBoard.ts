@@ -1,43 +1,17 @@
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
-import { currentSlot, isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { boardConcentrationId, type ClassTurn } from "./classBoard.js";
 import { advanceMonkTurn, monkConcentration, retireMonkEffects } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import { endMonkConcentration, monkDamage, monkSpellName } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 import { sameJson } from "shared/domain/sameJson.js";
 
-interface MonkTurn {
-  memberIds: readonly number[];
-  countRound: boolean;
-  round: number;
-}
-
-/** Losing the last member of an acting group can start a turn without an advance request.
- * A timed effect already present in setup gets its first full round, as in effectClock. */
-export function monkBoundary(before: RosterState, after: RosterState, applied: readonly DnD5eEncounterEvent[]): MonkTurn | undefined {
-  if (after.phase !== "running" || !applied.length || applied.some(event => event.type === "restoreCombat")) return;
-  const type = applied.some(event => event.type === "startCombat") ? "start" : "roster";
-  if (!applied.some(event => event.type === "nextTurn") && !scheduledBoundaries(before, { type, after }).length) return;
-  const slot = currentSlot(after);
-  return { memberIds: slot?.memberIds ?? [], round: after.currentRound,
-    countRound: !!slot && after.currentRound > 1 && !isExtraTurn(slot.id) };
-}
-
-// A public effect can switch to a different spell without changing the member's boolean flag.
-export function concentrationId(board: Pick<RosterState, "phase" | "effects">, id: number) {
-  if (board.phase !== "running") return;
-  if (board.effects?.manualConcentration.includes(id)) return 0;
-  return board.effects?.applications.find(app => app.source === id && app.recipients.some(row => !row.dormant && linked(app, row)))?.id;
-}
-
 /** Observe only the bound member after the actual event. Extra turns end per-turn effects
  * but do not count another six seconds against a duration measured in minutes. */
 export function monkBoardEffects(
-  play: PcPlayState, member: DnD5eEntityState, turn?: MonkTurn,
+  play: PcPlayState, member: DnD5eEntityState, turn?: ClassTurn,
   board?: { before: RosterState; after: RosterState; applied?: readonly DnD5eEncounterEvent[] },
 ) {
   let next = retireMonkEffects(play, {
@@ -46,8 +20,8 @@ export function monkBoardEffects(
   });
   const held = next.monk?.effects.find(monkConcentration);
   if (board && next.monk && held) {
-    const prior = concentrationId(board.before, member.instanceId);
-    const current = concentrationId(board.after, member.instanceId);
+    const prior = boardConcentrationId(board.before, member.instanceId);
+    const current = boardConcentrationId(board.after, member.instanceId);
     // A public application already present at cast time cannot own a later recast.
     // Before casting identities were recorded, an existing board flag was the link.
     const link = held.boardLink ?? (held.castAt === undefined ? prior : undefined);

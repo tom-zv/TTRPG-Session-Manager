@@ -1,6 +1,6 @@
 import type { ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { sheetReactionIssue } from "../pcReactionConditions.js";
+import { sheetReactionIssue } from "../pcConditions.js";
 
 /** Reactions taken by the inventor. Deflect Attack and Channel Magic belong to the companions. */
 export function artificerReactionName(action: ArtificerAction) {

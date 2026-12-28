@@ -8,7 +8,8 @@ import { fightsAsMonk, heldWeapons, isMonkWeapon } from "../pcWeaponRules.js";
 import { monkEquipment } from "./gear.js";
 import { monkPool, pcMonk, type PcMonk, type PcMonkGrant } from "./grants.js";
 import { extraMonkWeapons, kenseiRows } from "./kensei.js";
-import { monkIncapacitated, monkState, monkVitals } from "./state.js";
+import { monkState, monkVitals } from "./state.js";
+import { pcIncapacitated } from "../pcConditions.js";
 
 export interface MonkRoll {
   faces: number;
@@ -133,7 +134,7 @@ export function monkKit(sheet: PcSheet) {
     if (has(grant) && options.length) actions.push({ id, grant, name, group, timing, options });
   };
   const persistent = sheet.context.authority.kind === "persistent";
-  const incapacitated = monkIncapacitated(vitals);
+  const incapacitated = pcIncapacitated(vitals);
   return {
     ...monk, sheet, level, die, dex, wis, str, proficiency, dc, grapple, state, effect, gear, kensei, weapons,
     martial, unarmored, incapacitated, conditions: vitals.conditions, persistent, actions, add, pool, focus: pool("focus-points"),

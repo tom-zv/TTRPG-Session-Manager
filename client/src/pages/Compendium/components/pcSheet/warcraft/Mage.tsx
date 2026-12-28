@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { mageFeats } from "shared/domain/encounters/dnd5e/pcWarcraft/identity.js";
 import { clearcastingCantrip, clearcastingTrigger } from "shared/domain/encounters/dnd5e/pcWarcraft/mage.js";
-import { incapacitatedInShape } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { MageEffects, type MagePanel } from "./MageDamage.js";
@@ -18,7 +18,7 @@ function Clearcasting({ spell, at }: { spell: Pick<PcSpellView, "name">; at: num
   const [critical, confirm] = useState(false);
   const [pick, choose] = useState<{ spell: PcSpellView; anchor: HTMLElement }>();
   const authority = context.authority;
-  const issue = !canRun(context, "cast") || incapacitatedInShape(sheet.vitals) ? "Casting is unavailable."
+  const issue = !canRun(context, "cast") || pcIncapacitated(sheet.vitals) ? "Casting is unavailable."
     : authority.kind !== "persistent" && !wizardBoard ? "Use the bound character’s quick sheet on the encounter board."
     : authority.kind === "live" && (reactions?.spent ?? authority.combat.reactionUsed) ? "Reaction already spent."
     : sheet.calculated.untrainedArmor?.reason;

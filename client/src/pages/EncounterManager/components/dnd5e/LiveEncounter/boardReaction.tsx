@@ -1,6 +1,6 @@
 import { Button } from "src/components/Button/Button.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
+import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";

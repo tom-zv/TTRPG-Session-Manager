@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ReactionPayment, ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
+import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";

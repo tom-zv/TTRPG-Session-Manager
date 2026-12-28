@@ -5,7 +5,8 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { entity, state, withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { druidFixture, id, run, src, summonerFixture, use } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
-import { druidBoardEffects, druidBoundary } from "./druidBoard.js";
+import { classTurn } from "./classBoard.js";
+import { druidBoardEffects } from "./druidBoard.js";
 
 const totem = () => use(druidFixture(12, "shepherd"), { kind: "totem", spirit: "hawk" }).play;
 
@@ -18,7 +19,7 @@ test.each([false, true])("Totem lasts ten regular rounds even when an extra turn
     const event: DnD5eEncounterEvent = step ? { type: "nextTurn", values: {} } : { type: "startCombat", values: { blanksLast: true } };
     const after = structuredClone(before);
     DnD5eEventProcessor.applyEvent(after, event);
-    const boundary = druidBoundary(before, after, [event]);
+    const boundary = classTurn(before, after, [event]);
     expect(boundary?.memberIds).toEqual([member.instanceId]);
     play = druidBoardEffects(play, member, [event], boundary);
     const elapsed = extra ? Math.max(0, Math.floor((step - 1) / 2)) : step;
@@ -34,9 +35,9 @@ test("losing a group member keeps the turn, losing the last one opens it and bin
     { type: "group", name: "Band", memberIds: [0, 1], rollerId: 0 })!;
   const first = applyRosterChange(before, { type: "bury", instanceId: 1 })!;
   const bury = (targetId: number) => ({ type: "moveToGrave", values: { targetId } } as const);
-  expect(druidBoundary(before, first, [bury(1)])).toBeUndefined();
+  expect(classTurn(before, first, [bury(1)])).toBeUndefined();
   const after = applyRosterChange(first, { type: "bury", instanceId: 0 })!;
-  const turn = druidBoundary(first, after, [bury(0)]);
+  const turn = classTurn(first, after, [bury(0)]);
   expect(turn).toEqual({ memberIds: [2], countRound: true, round: 5 });
   const druid = after.entityStates.find(({ instanceId }) => instanceId === 2)!;
   const play = totem();
@@ -101,7 +102,7 @@ function burial(initial = normalizeRoster(state(2)), play = totem()) {
     const after = structuredClone(before);
     DnD5eEventProcessor.applyEvent(after, event);
     const owner = after.entityStates.find(row => row.instanceId === 1)!;
-    play = druidBoardEffects(play, owner, [event], druidBoundary(before, after, [event]), { before, after });
+    play = druidBoardEffects(play, owner, [event], classTurn(before, after, [event]), { before, after });
     before = after;
     return play;
   }

@@ -12,6 +12,7 @@ import { calledHp, druidHealing } from "./calls.js";
 import { maintainDruidConcentration } from "./concentration.js";
 import { setBeastUses, spendBeastUse, startBeastTurn } from "./beastUses.js";
 import { finishDruidStrike } from "./warcraft.js";
+import { setPoolSpent } from "../pcPoolCounts.js";
 
 function refuse(message: string, reason: "resource" | "eligibility" | "liveAuthority" = "eligibility"): { ok: false; issue: PcCommandIssue } {
   return { ok: false, issue: { kind: "conflict", reason, message, domain: "play" } };
@@ -67,10 +68,7 @@ export function planDruid(sheet: PcSheet, action: PcDruidAction, options: PcComm
   const move = (id: PcPoolId | undefined, amount: number) => {
     const counter = pool(id);
     if (!counter || amount > counter.current || -amount > counter.spent) return false;
-    const count = counter.spent + amount;
-    if (counter.legacyId) delete spent[counter.legacyId];
-    if (count > 0) spent[counter.id] = count;
-    else delete spent[counter.id];
+    setPoolSpent(spent, counter, counter.spent + amount);
     return true;
   };
   const pay = (key: string, amount = 1) => move(druid.pool(key), amount);

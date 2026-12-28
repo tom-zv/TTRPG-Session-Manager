@@ -2,7 +2,7 @@ import type { PoolConnection } from "mysql2/promise";
 import type { ReactionCost, ReactionPayment, ReactionRequest, ReactionUse } from "shared/DTO/pcSheets/reactions.js";
 import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
+import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";

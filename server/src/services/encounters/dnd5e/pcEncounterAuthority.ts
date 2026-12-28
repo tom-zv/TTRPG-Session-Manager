@@ -24,7 +24,9 @@ import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReac
 import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { monkReactionChange, restoreMonkReaction, type MonkBoardChange } from "./history/monkHistory.js";
-import { monkBoardEffects, monkBoundary } from "./monkBoard.js";
+import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
+import { classTurn, replacesTempHp } from "./classBoard.js";
+import { monkBoardEffects } from "./monkBoard.js";
 import { payMastery, type SurvivalPayment } from "./monkMastery.js";
 import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
@@ -41,7 +43,7 @@ import { restoreWizardState, wizardChange, type WizardChange } from "./history/w
 import { sameJson } from "shared/domain/sameJson.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
-import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects, druidBoundary, replacesTempHp } from "./druidBoard.js";
+import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects } from "./druidBoard.js";
 import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
 import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 
@@ -427,7 +429,7 @@ export class PcEncounterAuthority {
     const expired: DnD5eEncounterEvent[] = [];
     if (state.phase !== "running" || this.selection !== state.id) return expired;
     const after = rosterState(state);
-    const turn = druidBoundary(before, after, applied);
+    const turn = classTurn(before, after, applied);
     for (const member of state.entityStates) {
       const { templateId, instanceId } = member;
       const pc = this.pcs.get(templateId);
@@ -508,7 +510,7 @@ export class PcEncounterAuthority {
   updateMonks(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
     if (state.phase !== "running" || this.selection !== state.id) return;
     const after = rosterState(state);
-    const turn = monkBoundary(before, after, applied);
+    const turn = classTurn(before, after, applied);
     for (const member of state.entityStates) {
       const { templateId: entityId, instanceId } = member;
       const pc = this.pcs.get(entityId);
@@ -539,10 +541,7 @@ export class PcEncounterAuthority {
     play = restorePaladinState(play, extras?.paladin);
     if (!stands.size && play === current && !druid && monk === undefined) return;
     const spent = { ...play.spent };
-    for (const [poolId, stand] of stands) {
-      if (stand.spent > 0) spent[poolId] = stand.spent;
-      else delete spent[poolId];
-    }
+    for (const [poolId, stand] of stands) setSpentCount(spent, poolId, stand.spent);
     row.play = restoreMonkReaction({ ...play, spent }, monk);
     if (druid) row.symbiosisOnReset = druid.symbiosisOnReset;
     pc.restoredStamps = new Map([...stands].map(([poolId, { at }]) => [poolId, at]));

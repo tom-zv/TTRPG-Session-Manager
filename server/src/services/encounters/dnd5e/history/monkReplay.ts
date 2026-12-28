@@ -1,7 +1,7 @@
 import type { PcMonkEffect, PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import { monkConcentration } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { concentrationId } from "../monkBoard.js";
+import { boardConcentrationId } from "../classBoard.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { artificerFieldUsers } from "./artificerFieldReplay.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
@@ -134,7 +134,7 @@ export function planMonkChanges(context: ReversalContext, ordered: readonly Acti
       const held = state?.effects.find(monkConcentration);
       if (state?.classId !== monk.classId || held?.boardLink !== prior.boardLink || castId(held) !== castId(prior)) continue;
       const binding = context.bindings.find(row => row.kind === "bound" && row.entityId === entityId);
-      if (!binding || concentrationId(restored, binding.instanceId) === held.boardLink) continue;
+      if (!binding || boardConcentrationId(restored, binding.instanceId) === held.boardLink) continue;
       const effects = state.effects.map(row => row === held ? { ...row, boardLink: undefined } : row);
       states.set(entityId, { ...state, effects });
     }
