@@ -25,7 +25,6 @@ afterEach(async () => {
 
 describe("trouble with the agent", () => {
   test("a crash, a silent start, a missing program and no sign-in say what to do, and the next prompt works", async () => {
-    agentTimings.startMs = 1500;
     const browser = await openAiBrowser();
     const chat = await newChat(browser);
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -46,7 +45,10 @@ describe("trouble with the agent", () => {
 
       await tryOnce("crash");
       await desk.scripted.behave({ start: "hang" });
+      // A program that hangs takes all of this, so only this start gets so little.
+      agentTimings.startMs = 300;
       expect(await tryOnce("say: hello")).toMatchObject({ state: "failed", notice: { title: "Claude does not answer" } });
+      agentTimings.startMs = timings.startMs;
       await desk.scripted.behave({});
 
       vi.stubEnv("AI_CLAUDE_COMMAND", "/nowhere/agent");
