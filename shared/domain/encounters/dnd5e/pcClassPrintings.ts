@@ -1,5 +1,5 @@
-import type { PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
-import type { PcClass } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import { PC_EFFECT_MARK, type PcClass } from "shared/DTO/pcSheets/types.js";
 import { artificerPrinting, holdsArtificer } from "./artificer/rules.js";
 import { PC_DRUID_MARK } from "./pcDruid/rules.js";
 import { holdsMonk, monkPrinting } from "./pcMonk/grants.js";
@@ -25,6 +25,16 @@ const paladinPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" &
   && ((row.name === "Paladin" && (row.source === "XPHB" || row.source === "WoW"))
     || row.name === "Death Knight" && row.source === "WoW");
 
+// WoW p65: the Warrior is the revised Fighter under another name.
+const fighterPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
+  && ((row.name === "Fighter" && row.source === "XPHB") || (row.name === "Warrior" && row.source === "WoW"));
+
+export const FIGHTER_MARK = PC_EFFECT_MARK + "fighter=";
+
+/** Neither class has another rule of its own to be recognised by once the catalog link is hidden. */
+export const fighterMarks = (option: PcCatalogOptionDetail): string[] =>
+  fighterPrinting(option) ? [FIGHTER_MARK + option.source] : [];
+
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [
   { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },
@@ -32,6 +42,11 @@ export const classPrintings: readonly ClassPrinting[] = [
     names: ["Paladin", "Death Knight"], printing: paladinPrinting,
     holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark === PALADIN_MARK + "paladin" || mark === PALADIN_MARK + "deathKnight")
       || (!!linked && linked.id === origin.catalogId && paladinPrinting(linked)),
+  },
+  {
+    names: ["Fighter", "Warrior"], printing: fighterPrinting,
+    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(FIGHTER_MARK))
+      || (!!linked && linked.id === origin.catalogId && fighterPrinting(linked)),
   },
   { names: ["Monk"], printing: monkPrinting, holds: holdsMonk },
   {
