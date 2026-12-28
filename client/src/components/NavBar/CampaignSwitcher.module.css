@@ -184,17 +184,23 @@
   font-size: var(--fs-md);
 }
 
+@media (max-width: 1220px) {
+  [data-player-nav] :is(.root, .trigger) {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  [data-player-nav] :is(.trigger, .item) {
+    min-height: var(--control-h-lg);
+  }
+}
+
 @media (max-width: 768px) {
   [data-player-nav] .root {
     /* The menu anchors to the full bar when the trigger can be narrower than the menu. */
     position: static;
-    min-width: 0;
     padding-right: var(--spacing-xs);
-  }
-
-  [data-player-nav] .trigger {
-    min-width: 0;
-    min-height: var(--control-h-lg);
   }
 
   [data-player-nav] .menu {
@@ -202,9 +208,5 @@
     inset-inline: var(--spacing-sm);
     margin-inline: auto;
     min-width: 0;
-  }
-
-  [data-player-nav] .item {
-    min-height: var(--control-h-lg);
   }
 }

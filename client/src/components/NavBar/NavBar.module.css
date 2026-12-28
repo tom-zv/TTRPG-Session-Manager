@@ -104,6 +104,7 @@ a.brand:focus-visible {
 
 .driveLink {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.35rem;
   padding: 0.35rem 0.6rem;
@@ -142,6 +143,7 @@ a.brand:focus-visible {
 
 .shortcutsButton {
   display: grid;
+  flex: none;
   place-items: center;
   width: var(--control-h-sm);
   height: var(--control-h-sm);
@@ -211,13 +213,6 @@ a.brand:focus-visible {
     gap: var(--spacing-xs);
   }
 
-  [data-player-nav] :is(.driveLink, .shortcutsButton) {
-    flex: none;
-    justify-content: center;
-    min-width: var(--control-h-lg);
-    min-height: var(--control-h-lg);
-  }
-
   .container {
     flex-wrap: wrap;
     height: auto;
@@ -270,5 +265,24 @@ a.brand:focus-visible {
 @media (min-width: 769px) and (max-width: 1220px) {
   .tabs {
     overflow-x: auto;
+  }
+
+  /* A player's tabs keep their room: a long campaign name gives way first. */
+  [data-player-nav] .tabs {
+    min-width: max-content;
+  }
+
+  [data-player-nav] .actions {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+}
+
+/* A phone held sideways is wider than the stacked bar's breakpoint but still used by touch. */
+@media (max-width: 768px), (pointer: coarse) {
+  [data-player-nav] :is(.driveLink, .shortcutsButton) {
+    justify-content: center;
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
   }
 }

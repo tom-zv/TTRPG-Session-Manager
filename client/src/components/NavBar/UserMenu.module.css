@@ -55,6 +55,7 @@
   margin: 0;
   color: var(--text-primary);
   font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
 }
 
 .role {
@@ -81,20 +82,25 @@
   outline-offset: -2px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) {
   [data-player-nav] :is(.trigger, .menuItem) {
     min-height: var(--control-h-lg);
   }
+}
 
+@media (max-width: 1220px) {
+  /* The whole name is in the open menu and in the button's label. */
   [data-player-nav] .accountName {
-    max-width: 6rem;
+    max-width: 8rem;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+}
 
-  [data-player-nav] .username {
-    overflow-wrap: anywhere;
+@media (max-width: 768px) {
+  [data-player-nav] .accountName {
+    max-width: 6rem;
   }
 }
 
