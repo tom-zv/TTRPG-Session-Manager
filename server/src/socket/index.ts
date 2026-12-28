@@ -50,11 +50,28 @@ export const getSocketIO = (): Server => {
   return io;
 };
 
+const NAMESPACES = ['/encounter', '/download', '/ai'] as const;
+
+/**
+ * For the server's end: closes every live connection once what was told on it is sent. The page takes it for
+ * a lost connection and connects again by itself, which it does not after `socket.disconnect()`.
+ */
+export const closeSockets = async (): Promise<void> => {
+  const server = io;
+  if (!server) return;
+  // The namespaces of a page share one connection.
+  const connections = new Set(NAMESPACES.flatMap(name => [...server.of(name).sockets.values()].map(({ conn }) => conn)));
+  await Promise.all([...connections].map(connection => new Promise<void>(resolve => {
+    connection.once('close', () => { resolve(); });
+    connection.close();
+  })));
+};
+
 /** Drops the live connections of a user whose sessions ended, all but those of `exceptToken`. */
 export const disconnectUserSockets = (userId: number, exceptToken?: string): void => {
   // Without a socket server (HTTP tests) nobody is connected.
   if (!io) return;
-  for (const name of ['/encounter', '/download', '/ai']) {
+  for (const name of NAMESPACES) {
     for (const socket of io.of(name).sockets.values()) {
       if (socket.data.user?.id === userId && socket.data.sessionToken !== exceptToken) socket.disconnect();
     }

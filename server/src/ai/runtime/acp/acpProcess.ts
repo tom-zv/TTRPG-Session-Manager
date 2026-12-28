@@ -386,6 +386,11 @@ export class AcpProcess {
     return answered;
   }
 
+  /** For a server that ends before the program did. */
+  killNow(): void {
+    this.child.kill("SIGKILL");
+  }
+
   /** Ends the program: its input closes, then it is told to, then it is made to. */
   async kill(): Promise<void> {
     if (this.hasEnded) return;

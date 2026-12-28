@@ -3,6 +3,7 @@ import { findAgent } from "shared/domain/ai/library.js";
 import type { AiProviderDTO } from "shared/DTO/ai/chats.js";
 import { createAcpRuntime } from "./runtime/acp/acpRuntime.js";
 import { AgentError, type AgentLearned, type AgentRuntime } from "./runtime/agentRuntime.js";
+import { isServerEnding, SERVER_ENDING } from "src/serverEnding.js";
 import { agentEnvironment, findProgram } from "./runtime/programs.js";
 
 /** How long things may take. Tests shorten them. */
@@ -103,6 +104,8 @@ export function getRuntime(id: string): AgentRuntime {
   if (known) return known;
   const provider = getProvider(id);
   const runtime = createAcpRuntime(() => {
+    // What was asked before the server's end can get here after its programs were closed.
+    if (isServerEnding()) throw new AgentError("missing", SERVER_ENDING);
     const command = provider.command().trim();
     const path = command && findProgram(command);
     if (!path) throw new AgentError("missing", `${provider.name} is not set up`);
@@ -146,3 +149,5 @@ export function describeFailure(providerId: string, error: unknown): AiNotice {
 }
 
 export const closeRuntimes = async (): Promise<void> => { await Promise.all([...runtimes.values()].map(runtime => runtime.close())); };
+/** For a server that cannot wait: leaves no program behind. */
+export const killRuntimes = (): void => { for (const runtime of runtimes.values()) runtime.kill(); };

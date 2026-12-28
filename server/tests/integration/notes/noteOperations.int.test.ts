@@ -1,9 +1,11 @@
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteDTO, NoteImagesDTO, NoteOperationDTO, NoteOperationPreviewDTO, NoteOperationsDTO, NoteTrashDTO, NoteVersionsDTO } from "shared/DTO/notes/types.js";
 import { corpusWithMira, linkCorpus } from "../../fixtures/noteLinkCorpus.js";
+import { forkAiServer } from "../../support/aiServer.js";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { installFakeObsidian, type FakeObsidian } from "../../support/fakeObsidian.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -216,3 +218,24 @@ test("only a GM may use it, for the open vault, with a complete request", async 
   expect(await fs.readdir(vault)).toEqual([".obsidian", "Crew", "Log.md"]);
   expect(await obsidian.moves()).toEqual([]);
 });
+
+test("a rename that a stopped server had begun is finished, so it asks nothing of the GM afterwards", async () => {
+  const other = forkAiServer();
+  try {
+    const [port] = await once(other, "message") as [number];
+    const send = async <T>(url: string, body: object) => (await fetch(`http://127.0.0.1:${port}/api/notes/operations/${url}`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    })).json() as Promise<T>;
+    const { vaultId } = await get();
+    const { id } = await send<NoteOperationPreviewDTO>("preview", { vaultId, kind: "move", source: "Crew/Captain.md", destination: "Crew/Skipper.md" });
+    // Answered once it is recorded. The files are moved after that.
+    expect(await send<NoteOperationDTO>("commit", { vaultId, operationId: id })).toMatchObject({ id, state: "running" });
+    const ended = once(other, "exit") as Promise<[number | null]>;
+    other.kill("SIGTERM");
+    expect((await ended)[0]).toBe(0);
+    expect((await get()).operation).toMatchObject({ id, state: "verified" });
+    expect(await fs.readFile(path.join(vault, "Log.md"), "utf8")).toBe("[[Skipper]]\n");
+  } finally {
+    other.kill("SIGKILL");
+  }
+}, 20_000);

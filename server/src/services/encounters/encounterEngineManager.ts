@@ -184,8 +184,7 @@ export class EncounterEngineManager {
     }
     
     /**
-     * Clean up all active engines.
-     * Useful for graceful shutdown.
+     * Clean up all active engines. The server's end does not: every action is stored already.
      */
     async cleanupAll(): Promise<void> {
         console.log(`Cleaning up all ${this.engines.size} active encounter engines`);

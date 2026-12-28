@@ -100,4 +100,6 @@ export interface AgentRuntime {
   isRunning(): boolean;
   /** Ends the program. The next `open` or `resume` starts it again. */
   close(): Promise<void>;
+  /** Kills what still runs, without waiting for it. */
+  kill(): void;
 }

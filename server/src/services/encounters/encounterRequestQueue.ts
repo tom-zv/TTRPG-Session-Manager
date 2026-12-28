@@ -25,6 +25,11 @@ export class EncounterRequestQueue {
     }
   }
 
+  /** Whether no request of any encounter runs or waits. */
+  isIdle(): boolean {
+    return this.queues.size === 0;
+  }
+
   cleanup(encounterId: number): void {
     this.queues.delete(encounterId);
   }

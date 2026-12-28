@@ -16,6 +16,6 @@ httpServer.listen(serverConfig.port, serverConfig.host, () => {
   void backUpOnStart();
 });
 
-endCleanlyOnSignals();
+endCleanlyOnSignals(httpServer);
 
 export default app;

@@ -18,6 +18,15 @@ const TEST_DATABASE_PORT = 3307;
 /** Long enough for MySQL to notice that a restarted server's connection is gone. */
 const LOCK_WAIT_SECONDS = 10;
 
+const ending = new AbortController();
+let running: Promise<unknown> = Promise.resolve();
+
+/** For the server's end: breaks off the backup under way and settles once nothing of it is left. */
+export async function stopBackup(): Promise<void> {
+  ending.abort();
+  await running.catch(() => {});
+}
+
 async function hasFreshSet(directory: string, report?: (warning: string) => void): Promise<boolean> {
   const [newest] = await listBackupSets(directory, report);
   return newest !== undefined && Date.now() - newest.takenAt.getTime() <= MAX_AGE_MS;
@@ -33,41 +42,59 @@ export async function backUpOnStart(directory = automaticBackupDir): Promise<voi
     if (await hasFreshSet(directory, console.warn) || await isTestDatabase(corePool)) return;
     await backUpIfDue(directory);
   } catch (error) {
+    if (ending.signal.aborted) {
+      console.log('Automatic backup: broken off because the server ends. The next start takes it.');
+      return;
+    }
     console.error('AUTOMATIC BACKUP FAILED. No complete set was saved. The server keeps running.', error);
   }
 }
 
 /** Returns the new set's file, or undefined when a fresh set exists or another server is taking one. */
-export async function backUpIfDue(directory: string): Promise<string | undefined> {
+export function backUpIfDue(directory: string): Promise<string | undefined> {
+  const backup = takeTurn(directory);
+  running = backup;
+  return backup;
+}
+
+async function takeTurn(directory: string): Promise<string | undefined> {
+  const { signal } = ending;
   const connection = await corePool.getConnection();
   try {
-    if (!(await acquireBackupLock(connection, LOCK_WAIT_SECONDS))) {
+    signal.throwIfAborted();
+    // The wait for the lock blocks its connection for longer than the server's end may take.
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => { reject(signal.reason); }, { once: true });
+    });
+    if (!(await Promise.race([acquireBackupLock(connection, LOCK_WAIT_SECONDS), aborted]))) {
       console.log('Automatic backup: another server is already taking one.');
       return undefined;
     }
     // Checked under the lock: the server that held it may just have finished a set.
     if (await hasFreshSet(directory)) return undefined;
-    return await takeBackup(directory);
+    return await takeBackup(directory, signal);
   } finally {
     // The lock lives as long as its connection, so one that may still hold it never returns to the pool.
-    await releaseBackupLock(connection).then(() => connection.release(), () => connection.destroy());
+    if (signal.aborted) connection.destroy();
+    else await releaseBackupLock(connection).then(() => connection.release(), () => connection.destroy());
   }
 }
 
-async function takeBackup(directory: string): Promise<string> {
+async function takeBackup(directory: string, signal: AbortSignal): Promise<string> {
   await mkdir(directory, { recursive: true });
   await removePartialSets(directory);
   const { complete, partial } = backupSetPaths(directory, new Date());
   console.log(`Automatic backup: saving ${SCHEMAS.join(', ')}`);
   try {
-    await dumpSchemas(dbConfig, SCHEMAS, partial);
+    await dumpSchemas(dbConfig, SCHEMAS, partial, signal);
     const dump = await lstat(partial);
     if (!dump.isFile() || dump.size === 0) throw new Error('mysqldump did not produce a nonempty file.');
     // New immutable files are published before their database rows. Reading after the dump
     // covers every original referenced by it, including during concurrent imports.
     try {
-      await backUpOriginals(await assets(corePool), path.join(directory, 'gallery-originals'));
+      await backUpOriginals(await assets(corePool), path.join(directory, 'gallery-originals'), signal);
     } catch (cause) {
+      if (signal.aborted) throw cause;
       // Retain the database even when an original is missing. These dumps neither
       // displace complete sets nor postpone the next attempt to save a complete one.
       const fallback = path.join(directory, 'sql-only');

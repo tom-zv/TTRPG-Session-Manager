@@ -13,6 +13,7 @@ import { EncounterAuthorizationError } from "src/services/encounters/EncounterAu
 import { EncounterNotFoundError } from "src/services/encounters/encounterSystems.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { preparePlayerCommit } from "./encounterAccess.js";
+import { isServerEnding, SERVER_ENDING } from "src/serverEnding.js";
 
 const assertSocketJoinedEncounter = (socket: Socket, encounterId: number): void => {
   const trackedEncounterId = encounterConnectionManager.getEncounterIdBySocketId(socket.id);
@@ -36,6 +37,8 @@ export const registerEncounterRequestHandlers = (namespace: Namespace, socket: S
       : undefined;
 
     try {
+      if (isServerEnding()) throw new EncounterHandlerError(EncounterErrorCode.REQUEST_FAILED, SERVER_ENDING);
+
       const requestValidation = validateRequest(payload);
       if (!requestValidation.valid) {
         throw new EncounterHandlerError(requestValidation.code, requestValidation.error);

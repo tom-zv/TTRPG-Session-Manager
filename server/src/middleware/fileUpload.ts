@@ -1,3 +1,4 @@
+import type { RequestHandler } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
@@ -58,10 +59,18 @@ export function createUploadMiddleware(
   });
 
   return {
-    single: (fieldName: string = 'file') => upload.single(fieldName),
-    array: (fieldName: string = 'files', maxCount: number = 100) => upload.array(fieldName, maxCount),
-    fields: (fields: { name: string; maxCount: number }[]) => upload.fields(fields),
-    none: () => upload.none()
+    single: (fieldName: string = 'file') => unlessGone(upload.single(fieldName)),
+    array: (fieldName: string = 'files', maxCount: number = 100) => unlessGone(upload.array(fieldName, maxCount)),
+    fields: (fields: { name: string; maxCount: number }[]) => unlessGone(upload.fields(fields)),
+    none: () => unlessGone(upload.none())
+  };
+}
+
+/** Multer never answers for a request whose browser left before it began to read, so that one ends here. */
+function unlessGone(upload: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    if (req.destroyed) next(new ValidationError("The upload was broken off"));
+    else upload(req, res, next);
   };
 }
 

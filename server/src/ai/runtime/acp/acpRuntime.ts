@@ -37,5 +37,6 @@ export function createAcpRuntime(
     discover: async request => current().discover(request),
     isRunning: () => [...processes].some(({ isOpen }) => isOpen),
     close: async () => { await Promise.all([...processes].map(candidate => candidate.kill())); },
+    kill: () => { for (const candidate of processes) candidate.killNow(); },
   };
 }

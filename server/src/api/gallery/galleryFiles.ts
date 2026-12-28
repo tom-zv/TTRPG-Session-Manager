@@ -10,7 +10,7 @@ async function verified(file: string, hash: string) {
 }
 
 /** Immutable keys may be shared by any number of retained SQL backups. Never prune them by age. */
-export async function backUpOriginals(assets: StoredAsset[], destination: string) {
+export async function backUpOriginals(assets: StoredAsset[], destination: string, signal?: AbortSignal) {
   const root = await privateDirectory();
   const originals = new Map(assets.map(asset => [asset.key, asset]));
   // A collection may have been edited or deleted since the SQL snapshot. Include all
@@ -20,6 +20,7 @@ export async function backUpOriginals(assets: StoredAsset[], destination: string
   }
   const failures: Error[] = [];
   for (const asset of originals.values()) {
+    signal?.throwIfAborted();
     try {
       await backUpOriginal(asset, root, destination);
     } catch (cause) {

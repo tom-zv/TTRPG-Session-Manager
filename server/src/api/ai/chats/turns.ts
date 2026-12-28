@@ -30,6 +30,8 @@ type End = Extract<AiChatUpdate, { type: "end" }>;
 
 /** Set while the server ends: its turns were not stopped by anyone. */
 let isShuttingDown = false;
+/** Turns until all of them is stored, which is after their chat takes the next message. */
+const unstored = new Set<Promise<void>>();
 
 function titleFrom(text: string): string {
   const line = text.trim().split("\n", 1)[0]!.replace(/\s+/g, " ").trim();
@@ -137,7 +139,9 @@ export async function startTurn(
       texts: [setup.words, ...context, setup.isReadOnly ? AI_READ_ONLY_INSTRUCTION : ""].filter(Boolean),
       pictures: message.pictures ?? [], setup,
     };
-    turn.done = runTurn(live, turn, area, sentAlong, position + 2, release);
+    const done = runTurn(live, turn, area, sentAlong, position + 2, release).finally(() => { unstored.delete(done); });
+    turn.done = done;
+    unstored.add(done);
   }, (error: unknown) => {
     live.turn = null;
     release();
@@ -401,6 +405,8 @@ export async function endAllTurns(): Promise<void> {
   const turns = findTurns().map(({ turn }) => turn);
   for (const turn of turns) turn.stop();
   await closeRuntimes();
-  await Promise.all(turns.map(({ done }) => done));
+  // One whose messages are only being stored has no end to wait for before that.
+  await Promise.all(turns.map(({ accepted }) => accepted.catch(() => {})));
+  await Promise.all(unstored);
   await Promise.all(findComparisons().map(({ done }) => done));
 }

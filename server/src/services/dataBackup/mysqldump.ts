@@ -25,8 +25,8 @@ function mysqldumpCommand(config: DatabaseConfig): { args: string[]; env: NodeJS
 }
 
 /** An automatic set restores all schemas from one snapshot, including their database names. */
-export function dumpSchemas(config: DatabaseConfig, schemas: readonly string[], file: string): Promise<void> {
-  return writeDump(config, ['--databases', ...schemas], file, 'mysqldump was not found in PATH. Install mysql-client.');
+export function dumpSchemas(config: DatabaseConfig, schemas: readonly string[], file: string, signal?: AbortSignal): Promise<void> {
+  return writeDump(config, ['--databases', ...schemas], file, 'mysqldump was not found in PATH. Install mysql-client.', signal);
 }
 
 /** A manual dump loads into whichever database the user selects. */
@@ -36,12 +36,13 @@ export function dumpSchema(config: DatabaseConfig, schema: string, file: string)
 
 /**
  * Resolves once the whole dump is on disk. Removes its own incomplete file on failure.
+ * `signal` breaks it off.
  * The output passes through this process, so a mysqldump whose server was stopped cannot keep
  * writing: its pipe is closed and it exits.
  */
-async function writeDump(config: DatabaseConfig, schemaArgs: string[], file: string, missingCli: string): Promise<void> {
+async function writeDump(config: DatabaseConfig, schemaArgs: string[], file: string, missingCli: string, signal?: AbortSignal): Promise<void> {
   const { args, env } = mysqldumpCommand(config);
-  const dump = spawn('mysqldump', [...args, ...schemaArgs], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const dump = spawn('mysqldump', [...args, ...schemaArgs], { env, stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
   // Listens for a failed start before anything else: unhandled, it would stop the server.
   const closing = once(dump, 'close').catch((error: NodeJS.ErrnoException) => {
     throw error.code === 'ENOENT'

@@ -5,6 +5,9 @@ export const audioPool = mysql.createPool({...dbConfig, database: 'audio'});
 export const corePool = mysql.createPool({...dbConfig, database: 'core'});
 export const dnd5ePool = mysql.createPool({...dbConfig, database: 'dnd5e'});
 
+/** Ends every connection after the statements already sent on it. */
+export const endPools = async (): Promise<void> => { await Promise.all([audioPool, corePool, dnd5ePool].map(pool => pool.end())); };
+
 /** A pool or a connection inside a transaction. Models that may join a transaction accept one. */
 export type SqlExecutor = Pick<Pool | PoolConnection, 'execute'>;
 

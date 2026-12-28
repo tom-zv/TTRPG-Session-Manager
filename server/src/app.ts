@@ -23,6 +23,7 @@ import encounterLibraryRoutes from './api/encounters/library/libraryRoutes.js';
 import notesRoutes from './api/notes/notesRoutes.js';
 import path from 'path';
 import { initSocketServer } from './socket/index.js';
+import { acceptRequest } from './middleware/acceptedRequests.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { mediaAuth } from './middleware/mediaAuth.js';
 import { compressJson } from './middleware/compressJson.js';
@@ -79,6 +80,7 @@ export function createApp() {
     return cb(new Error(`CORS blocked origin: ${origin}`));
   }));
 
+  app.use(acceptRequest);
   app.use(compressJson);
 
   // Routes whose valid bodies exceed Express's 100 KiB default get their own bounded parser. A body

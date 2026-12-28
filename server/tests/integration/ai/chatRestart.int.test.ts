@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AiChatSnapshot } from "shared/domain/ai/chat.js";
 import { vaultIdentity } from "src/api/notes/vaultStore.js";
@@ -42,6 +43,12 @@ async function askOther(text: string) {
   expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text })).status).toBe(204);
   return { browser, chat, child: started };
 }
+
+/** MySQL renews this table only when nobody read it for a tenth of a second. */
+const waitForLockWait = () => vi.waitFor(async () => {
+  const [rows] = await corePool.query("SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'");
+  expect(rows).toHaveLength(1);
+}, { timeout: 8000, interval: 150 });
 
 test.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server's end (%s) is kept so far, leaves no program, and the chat goes on", async signal => {
   const { browser, chat, child: other } = await askOther("say: The guild\nwait: 1500\nsay: owns\nhang");
@@ -163,3 +170,75 @@ test("a server ended by SIGTERM after an ignored stop finishes the last comparis
   const answer = lastAnswer(await readChat(browser, deaf));
   expect(answer.changes).toMatchObject([{ path: "Towns/Saltmere.md", kind: "changed", state: "open" }]);
 }, 15_000);
+
+test("a message being stored as the server is told to end is kept with its answer, which says it was cut off", async () => {
+  const { browser, child: other, post, createChat } = await startOther();
+  const chat = await createChat();
+  const connection = await corePool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query("SELECT id FROM core.agent_chats WHERE id = ? FOR UPDATE", [chat]);
+    const sent = post(`chats/${chat}/prompts`, { id: randomUUID(), text: "say: x\nhang" });
+    await waitForLockWait();
+    const ended = once(other, "exit") as Promise<[number | null]>;
+    other.kill("SIGTERM");
+    await pause(300);
+    await connection.rollback();
+    expect((await sent).status).toBe(204);
+    expect((await ended)[0]).toBe(0);
+  } finally {
+    connection.destroy();
+  }
+  // As stored, before a reader settles what a killed server left.
+  const [rows] = await corePool.query("SELECT content FROM core.agent_messages WHERE role = 'answer'");
+  expect(JSON.stringify(rows)).toContain("interrupted");
+  expect(lastAnswer(await readChat(browser, chat)).isMissingChanges).toBeUndefined();
+  expect(await desk.scripted.log("prompt")).toEqual([]);
+});
+
+test("an answer that ended while an earlier part of it was being stored is kept whole", async () => {
+  const { browser, child: other, post, createChat, readOtherChat } = await startOther();
+  const chat = await createChat();
+  expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text: "ask: hold\nsay: The end" })).status).toBe(204);
+  const { id: answerId } = lastAnswer(await readOtherChat(chat));
+  const connection = await corePool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query("SELECT id FROM core.agent_messages WHERE id = ? FOR UPDATE", [answerId]);
+    const approval = await vi.waitFor(async () => {
+      const found = (await readOtherChat(chat)).approvals[0];
+      expect(found).toBeDefined();
+      return found!;
+    }, 8000);
+    await waitForLockWait();
+    expect((await post(`chats/${chat}/approvals/${approval.id}`, { choiceId: "once" })).status).toBe(204);
+    // Over for the page, while the write of its last words waits for the one before.
+    await vi.waitFor(async () => expect(isOver(await readOtherChat(chat))).toBe(true), 8000);
+    const ended = once(other, "exit") as Promise<[number | null]>;
+    other.kill("SIGTERM");
+    await pause(300);
+    await connection.rollback();
+    expect((await ended)[0]).toBe(0);
+  } finally {
+    connection.destroy();
+  }
+  const answer = lastAnswer(await readChat(browser, chat));
+  expect(answer.state).toBe("done");
+  expect(textOf(answer)).toContain("The end");
+}, 20_000);
+
+test("an agent that will not end is killed when a second signal cuts the server's end short", async () => {
+  await desk.scripted.behave({ stubborn: true });
+  const { child: other } = await askOther("say: x\nhang");
+  const { pid } = await vi.waitFor(async () => {
+    const [started] = await desk.scripted.log("start");
+    expect(started).toBeDefined();
+    return started!;
+  }, 8000);
+  const ended = once(other, "exit") as Promise<[number | null]>;
+  other.kill("SIGTERM");
+  await pause(1100);
+  other.kill("SIGTERM");
+  expect((await ended)[0]).toBe(1);
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 500);
+}, 20_000);
