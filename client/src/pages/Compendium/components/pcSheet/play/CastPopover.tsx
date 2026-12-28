@@ -4,6 +4,7 @@ import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
+import { pcTelekinesisDie } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { pcPlantGrowth } from "shared/domain/encounters/dnd5e/pcPlantGrowth.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
@@ -83,11 +84,13 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
   const natural = naturalRecoveryCast(sheet.build, spell);
+  const psi = pcTelekinesisDie(sheet, spell);
   const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
   const use = spell.binding?.kind === "pactSlot" ? pools.find(entry => entry.id === poolId) : undefined;
   const candidates: { payment: PcCastingPayment; label: string }[] = [
     { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
+    ...(psi ? [{ payment: { kind: "resource", poolId: psi } as const, label: "Psionic Energy Die" }] : []),
     ...(natural ? [{ payment: { kind: "freeUse", poolId: natural } as const, label: "Natural Recovery" }] : []),
     ...(poolId ? [{ payment: { kind: resource ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
     // A feat's own slot, Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
@@ -110,7 +113,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     return [{
       payment,
       castLevel,
-      label: payment.kind === "resource" ? `${pool?.label} × ${resource?.amount}` : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
+      label: payment.kind === "resource" ? resource ? `${pool?.label} × ${resource.amount}` : label : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
         : raised ? `${label} at level ${castLevel}` : label,
       remaining: pool ? `${usesLeft(pool)}${recharge}` : undefined,
     }];

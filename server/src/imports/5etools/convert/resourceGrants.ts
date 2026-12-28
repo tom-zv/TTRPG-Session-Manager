@@ -164,6 +164,7 @@ const UNMARKED_COSTS: Readonly<Record<string, string>> = {
   "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": "Channel Divinity",
   "subclassFeature:control undead|paladin|phb|oathbreaker|dmg|3|dmg": "Channel Divinity",
   "subclassFeature:dreadful aspect|paladin|phb|oathbreaker|dmg|3|dmg": "Channel Divinity",
+  "subclassFeature:guarded mind|fighter|phb|psi warrior|tce|10|tce": "Psionic Energy Die",
   // TCE p. 63 spends one die.
   "subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce": "Psionic Energy Die",
 };
@@ -193,6 +194,8 @@ const SOULKNIFE = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xph
 const PSI_WARRIOR_TCE = "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce";
 const SOULKNIFE_TCE = "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce";
 const PSI_COSTS = new Map([
+  ["subclassFeature:guarded mind|fighter|phb|psi warrior|tce|10|tce", PSI_WARRIOR_TCE],
+  ["subclassFeature:guarded mind|fighter|xphb|psi warrior|xphb|10|xphb", PSI_WARRIOR],
   ["subclassFeature:protective field|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
   ["subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
   ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb", SOULKNIFE],
@@ -348,6 +351,19 @@ const POOL_RULES: Readonly<Record<string, PcCatalogPoolRule[]>> = {
 
 // WoW's Battle Master grants the XPHB features. PHB Relentless instead refills on Initiative.
 const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
+  "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb": "psiDice",
+  "subclassFeature:telekinetic movement|fighter|xphb|psi warrior|xphb|3|xphb": "psiUse",
+  "subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb": "psiUse",
+  "subclassFeature:bulwark of force|fighter|xphb|psi warrior|xphb|15|xphb": "psiUse",
+  "subclassFeature:telekinetic master|fighter|xphb|psi warrior|xphb|18|xphb": "telekinesis",
+  "subclass:psi warrior|fighter|xphb|xphb": "psi",
+  "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce": "psiDiceTce",
+  "subclassFeature:telekinetic movement|fighter|phb|psi warrior|tce|3|tce": "psiUseTce",
+  "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": "psiUseTce",
+  "subclassFeature:bulwark of force|fighter|phb|psi warrior|tce|15|tce": "psiUseTce",
+  "subclassFeature:telekinetic master|fighter|phb|psi warrior|tce|18|tce": "telekinesisTce",
+  "subclass:psi warrior|fighter|phb|tce": "psiTce",
+  "subclass:psi warrior|fighter|xphb|tce": "psiTce",
   "subclass:battle master|fighter|xphb|xphb": "master",
   "subclass:battle master|warrior|wow|wow": "master",
   "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb": "superiority",

@@ -4,13 +4,16 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
-import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import { pcCostPools, pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcFighterExchange, pcRelentless } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
-import { initialPcBuild, initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { initialPcBuild, initialPcPlayState, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -36,7 +39,7 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
 
   function option(name: string, source: string, kind: PcCatalogOptionDetail["kind"] = "subclassFeature"): PcCatalogOptionDetail {
     const row = rows.find(entry => entry.name === name && entry.source === source && entry.kind === kind)!;
-    return { id: rows.indexOf(row) + 1, kind: row.kind, name, source, origin: "imported", revision: 2,
+    return { id: rows.indexOf(row) + 1, kind: row.kind, name, source, level: row.level, origin: "imported", revision: 2,
       metadata: row.content.metadata, sections: [], choices: [], references: [] };
   }
 
@@ -67,7 +70,7 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
   function held(level: number, subclass: PcCatalogOptionDetail, ...features: PcCatalogOptionDetail[]): PcBuild {
     const pools: PcPoolDefinition[] = [];
     const rows = features.map((detail): PcFeature => {
-      const source = pcWithFeatureMarks({ name: detail.name, catalogId: detail.id }, detail);
+      const source = pcWithFeatureMarks({ name: detail.name, catalogId: detail.id }, { ...detail, parent: subclass });
       const poolIds = detail.metadata.resources?.map(grant => {
         const id = grant.key as PcManualPoolId;
         pools.push({ id, resourceKey: grant.key, label: grant.label, source, capacity: 0, scaling: { ...grant.capacity, classId }, recovery: grant.recovery });
@@ -94,5 +97,78 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
       expect(pcFighterExchange(copy, enemy)).toBeUndefined();
       expect(pcRelentless(copy, dice)).toBe(false);
     }
+  });
+
+  const sheet = (build: PcBuild, spent: Record<string, number>) => projectPcSheet({
+    entity, build, play: { ...initialPcPlayState(), spent },
+    context: { campaignId: 1, authority: { kind: "persistent" }, capabilities: { editBuild: true, liveActions: false, commands: ["exchangePool", "cast", "spendPool"] } },
+  });
+  const dice = "psionic-energy-dice" as PcManualPoolId;
+  const exchange = (build: PcBuild, poolId: PcManualPoolId, spent: Record<string, number>, payerId = dice) => {
+    const from = sheet(build, spent);
+    return applyPcSheetCommand(from, { kind: "exchangePool", poolId, payerId, expected: from.revisions });
+  };
+
+  test("TCE Psionic Power returns a die from level 3 on the Fighter's own allowance", () => {
+    const regain = "regain-psionic-die" as PcManualPoolId;
+    const spend = (level: number) => {
+      const build = held(level, option("Psi Warrior", "TCE", "subclass"), option("Psionic Power", "TCE"));
+      const from = sheet(build, { [dice]: 1 });
+      return applyPcSheetCommand(from, { kind: "spendPool", poolId: regain, amount: 1, expected: from.revisions });
+    };
+    const before = spend(2);
+    expect(before.ok && before.change.play?.spent).not.toEqual({ [regain]: 1 });
+    const after = spend(3);
+    expect(after.ok && after.change.play?.spent).toEqual({ [regain]: 1 });
+  });
+
+  describe.each(["XPHB", "TCE"])("%s Psi Warrior", book => {
+    const psi = () => option("Psi Warrior", book, "subclass");
+    const at = (level: number, power: string) => held(level, psi(), option("Psionic Power", book), option(power, book));
+
+    test.each([["Telekinetic Movement", 3], ["Psi-Powered Leap", 7], ["Bulwark of Force", 15]] as const)(
+      "%s spends one die only after the free use, and only XPHB restores the counter", (power, level) => {
+        const build = at(level, power);
+        const id = build.features[1].poolIds![0] as PcManualPoolId;
+        expect(exchange(at(level - 1, power), id, { [id]: 1 }).ok).toBe(false);
+        expect(exchange(build, id, {}).ok).toBe(false);
+        const result = exchange(build, id, { [id]: 1 });
+        expect(result.ok && result.change.play?.spent).toEqual({ [dice]: 1, ...(book === "TCE" && { [id]: 1 }) });
+      });
+
+    test("Guarded Mind costs one die at level 10", () => {
+      const feature = option("Guarded Mind", book);
+      const subclass = psi();
+      subclass.references = [{ relation: "progression", option: feature }];
+      const offers = (level: number) => resolveAcquirePlan(subclass, { classId, characterLevel: 10, build: held(level, subclass) })
+        .lines.some(line => line.apply?.kind === "feature" && line.apply.optionId === feature.id);
+      expect([offers(9), offers(10)]).toEqual([false, true]);
+      const build = at(10, "Guarded Mind");
+      expect([...pcCostPools(build, build.features[1]).keys()]).toEqual([dice]);
+      expect(feature.metadata.consumes).toEqual([{ resourceKey: dice, amount: 1 }]);
+    });
+
+    test("Telekinetic Master uses the subclass's actual Telekinesis grant at 18", () => {
+      const context = { entity, classId, characterLevel: 18, build: at(18, "Telekinetic Master") };
+      const lines = resolveAcquirePlan(psi(), context).lines.filter(line => line.apply?.kind === "spell");
+      const { build } = applyAcquireLines(psi(), context, lines, {
+        options: new Map(), spells: new Map(lines.map(line => [line.key, { name: "Telekinesis", level: 5 }])), newId: prefix => prefix,
+      });
+      const source = build.spellSources[0];
+      const spell = source.spells[0];
+      const poolId = spell.freeUsePoolId as PcManualPoolId;
+      const cast = (level: number, spent: Record<string, number>) => {
+        const from = sheet({ ...build, classes: [{ ...build.classes[0], level }] }, spent);
+        return applyPcSheetCommand(from, { kind: "cast", sourceId: source.id, spellId: spell.id, payment: { kind: "resource", poolId: dice }, expected: from.revisions });
+      };
+      const used = { [poolId]: 1 };
+      expect(cast(17, used).ok).toBe(false);
+      expect(cast(18, {}).ok).toBe(false);
+      expect(exchange({ ...build, classes: [{ ...build.classes[0], level: 17 }] }, poolId, used).ok).toBe(false);
+      const again = cast(18, used);
+      const restore = exchange(build, poolId, used);
+      expect(again.ok && again.change.play?.spent).toEqual(book === "TCE" && { ...used, [dice]: 1 });
+      expect(restore.ok && restore.change.play?.spent).toEqual(book === "XPHB" && { [dice]: 1 });
+    });
   });
 });

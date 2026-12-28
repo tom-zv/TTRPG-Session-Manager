@@ -1026,12 +1026,13 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
   const WARRIOR = 'subclassFeature:%|fighter|phb|psi warrior|tce|3|tce';
   const KNIFE = 'subclassFeature:%|rogue|phb|soulknife|tce|';
 
-  async function psionics(filter: Parameters<typeof createSourceFilter>[0]) {
+  async function psionics(filter: Parameters<typeof createSourceFilter>[0], withMovement = false) {
     const made = await setup();
     const rules = (className: string, subclass: string) => (name: string, level: number, nested: string[] = [], pays = false) => ({
       name, level, className, classSource: 'PHB', source: 'TCE', subclassShortName: subclass, subclassSource: 'TCE',
       ...(pays ? { consumes: { name: 'Psionic Energy Die' } } : {}),
-      entries: ['Rules.', ...nested.map(target => ({ type: 'refSubclassFeature', subclassFeature: `${target}|${className}||${subclass}|TCE|${level}` }))],
+      entries: [withMovement && className === 'Fighter' && ['Psionic Power', 'Telekinetic Movement'].includes(name)
+        ? "You can't use this feature again until you finish a short or long rest." : 'Rules.', ...nested.map(target => ({ type: 'refSubclassFeature', subclassFeature: `${target}|${className}||${subclass}|TCE|${level}` }))],
     });
     const [warrior, knife] = [rules('Fighter', 'Psi Warrior'), rules('Rogue', 'Soulknife')];
     const printed = (name: string, className: string, reprint: string, levels: string[]) => {
@@ -1051,7 +1052,8 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
           ...printed('Soulknife', 'Rogue', 'Soulknife|Rogue|XPHB|XPHB', ['Soulknife|Rogue||Soulknife|TCE|3', 'Soul Blades|Rogue||Soulknife|TCE|9']),
         ],
         subclassFeature: [
-          warrior('Psi Warrior', 3, ['Psionic Power']), warrior('Psionic Power', 3, ['Protective Field', 'Psionic Strike']),
+          warrior('Psi Warrior', 3, ['Psionic Power']), warrior('Psionic Power', 3, ['Protective Field', 'Psionic Strike', ...(withMovement ? ['Telekinetic Movement'] : [])]),
+          ...(withMovement ? [warrior('Telekinetic Movement', 3)] : []),
           warrior('Protective Field', 3, [], true), warrior('Psionic Strike', 3, [], true),
           knife('Soulknife', 3, ['Psionic Power']), knife('Psionic Power', 3),
           knife('Soul Blades', 9, ['Psychic Teleportation']), knife('Psychic Teleportation', 9, [], true),
@@ -1103,6 +1105,28 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
   const FIELD = WARRIOR.replace('%', 'protective field');
   const STRIKE = WARRIOR.replace('%', 'psionic strike');
   const TELEPORT = `${KNIFE.replace('%', 'psychic teleportation')}9|tce`;
+
+  test('only Psi Warrior dice pay for another TCE use and its bonus action regains a spent die once', async () => {
+    const made = await psionics({}, true);
+    await made.both('xphb', 'xphb');
+    const { sheet, psi, knife } = await made.state();
+    const id = (key: string) => sheet.build.pools.find(pool => pool.resourceKey === key)!.id;
+    const poolId = id('telekinetic-movement');
+    const regain = id('regain-psionic-die');
+    const spend = (target: string, expected: PcSheet['revisions']) => made.command({ kind: 'spendPool', poolId: target, amount: 1, expected });
+    await spend(regain, sheet.revisions).expect(409);
+    await spend(poolId, sheet.revisions).expect(200);
+    const expected = (await made.read()).revisions;
+    const repeat = (payerId: string) => made.command({ kind: 'exchangePool', payerId, poolId, expected });
+    await repeat(knife).expect(409);
+    await repeat(psi).expect(200);
+    await repeat(psi).expect(409);
+    const paid = await made.read();
+    expect(paid.play.spent).toEqual({ [psi]: 1, [poolId]: 1 });
+    await spend(regain, paid.revisions).expect(200);
+    await spend(regain, paid.revisions).expect(409);
+    expect((await made.read()).play.spent).toEqual({ [poolId]: 1, [regain]: 1 });
+  });
 
   test.each([
     ['the default selection, 2024 classes', {}, 'xphb', 'xphb'],

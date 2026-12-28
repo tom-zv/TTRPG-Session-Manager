@@ -3506,7 +3506,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     for (const r of paid) expect(r.content.metadata.consumes).toEqual([{ resourceKey: "psionic-energy-dice", amount: 1 }]);
   });
 
-  test("only the three reviewed powers follow their own XPHB Psionic Power table", () => {
+  test("only the reviewed direct costs follow their own XPHB Psionic Power table", () => {
     const fighter = "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb";
     const rogue = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xphb";
     for (const state of ["present", "missing", "changed"] as const) {
@@ -3526,7 +3526,8 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
         ]);
       }
       const paid = ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb"];
-      if (state === "present") paid.push(fighter.replace("psionic power", "protective field"), fighter.replace("psionic power", "psionic strike"));
+      if (state === "present") paid.push(fighter.replace("psionic power", "protective field"), fighter.replace("psionic power", "psionic strike"),
+        "subclassFeature:guarded mind|fighter|xphb|psi warrior|xphb|10|xphb");
       expect(rows.filter(r => r.content.metadata.consumes).map(r => r.key).sort()).toEqual(paid.sort());
       for (const key of paid) expect(row(rows, key).content.metadata.consumes).toEqual([{ resourceKey: "psionic-energy-dice", amount: 1 }]);
       expect(unsupported.filter(issue => issue.message.includes('Unresolved resource "Psionic Energy Die"'))).toHaveLength(6 - paid.length);

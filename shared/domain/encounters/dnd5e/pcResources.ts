@@ -49,7 +49,7 @@ import { recoverDevout } from "./pcPaladin/devout.js";
 import { onPaladinConditions, paladinConditions, restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
-import { pcFighterExchange } from "./pcFighterResources.js";
+import { pcFighterExchange, pcRegainDie, pcTelekinesisDie } from "./pcFighterResources.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcArmorCastingIssue } from "./pcArmorTraining.js";
@@ -243,6 +243,15 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   return { change: { play: { ...sheet.play, spent } } };
 }
 
+function tradeUse(sheet: PcSheet, payerId: PcPoolId, poolId: PcPoolId, repeat = false): Plan {
+  const pool = sheet.calculated.pools.find(row => row.id === poolId);
+  if (!pool?.spent) return conflict("resource", "There is no spent use to replace.", "play");
+  const expected = sheet.revisions;
+  const paid = planPool(sheet, { kind: "spendPool", poolId: payerId, amount: 1, expected });
+  if ("ok" in paid || repeat) return paid;
+  return planPool({ ...sheet, play: paid.change.play ?? sheet.play }, { kind: "restorePool", poolId, amount: 1, expected });
+}
+
 /** A spell slot into points, or points into a slot. A refusal of either part leaves both pools. */
 function planConversion(sheet: PcSheet, { poolId, slotPoolId, gain, expected }: Extract<PcSheetCommand, { kind: "convertSlot" }>): Plan {
   const { pools } = sheet.calculated;
@@ -347,6 +356,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       return pcRitualAvailable(spell, source)
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
     case "resource":
+      if (pcTelekinesisDie(sheet, spell) === payment.poolId) break;
       if (binding?.kind !== "resource" || !rights?.poolId || rights.poolId !== payment.poolId || !isPcInteger(binding.amount, 1, 100)) {
         return conflict("eligibility", binding?.kind === "resource" && rights && !rights.poolId
           ? "The class's own counter for this spell is missing or was made manual, so nothing can pay for it."
@@ -835,6 +845,10 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       if (sheet.inventory.items.some(row => row.rules?.feralGuardian && guardianPool(row, play).id === command.poolId)) {
         return conflict("eligibility", "Choose a Polymorph form on Play. The armor recharges at dawn.", "inventory");
       }
+      if (command.kind === "spendPool" && command.amount === 1) {
+        const die = pcRegainDie(sheet.build, command.poolId);
+        if (die) return tradeUse(sheet, command.poolId, die);
+      }
       return planPool(sheet, command);
     case "answerRecovery": {
       const { allowanceId, accept } = command;
@@ -855,12 +869,11 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return { change: { play: { ...play, offers, spent } } };
     }
     case "exchangePool": {
-      const { poolId, payerId, expected } = command;
+      const { poolId, payerId } = command;
       const exchange = pcFighterExchange(sheet.build, poolId);
       if (!exchange || exchange.payerId !== payerId) return conflict("eligibility", "This resource cannot pay for that use.", "build");
-      const paid = planPool(sheet, { kind: "spendPool", poolId: payerId, amount: 1, expected });
-      if ("ok" in paid) return paid;
-      return planPool({ ...sheet, play: paid.change.play ?? play }, { kind: "restorePool", poolId, amount: 1, expected });
+      // TCE pays for the next use itself. XPHB can bank a free use for later.
+      return tradeUse(sheet, payerId, poolId, exchange.repeat);
     }
     case "convertSlot":
       return planConversion(sheet, command);

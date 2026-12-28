@@ -1,9 +1,11 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { PC_EFFECT_MARK, type PcBuild, type PcClass, type PcOrigin, type PcPoolDefinition, type PcPoolId } from "shared/DTO/pcSheets/types.js";
+import { PC_EFFECT_MARK, type PcBuild, type PcClass, type PcOrigin, type PcPoolDefinition, type PcPoolId, type PcSheet, type PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { PC_SPELL_POOL, pcSpellMarks } from "./pcSpellGrants.js";
 
 export const FIGHTER_USE_MARK = PC_EFFECT_MARK + "fighterUse=";
 
-export const FIGHTER_USES = ["master", "superiority", "enemy", "relentless"] as const;
+export const FIGHTER_USES = ["master", "superiority", "enemy", "relentless",
+  "psi", "psiTce", "psiDice", "psiDiceTce", "psiUse", "psiUseTce", "telekinesis", "telekinesisTce"] as const;
 export type FighterUse = typeof FIGHTER_USES[number];
 
 export function fighterUseMarks(option: PcCatalogOptionDetail): string[] {
@@ -31,15 +33,58 @@ export function pcRelentless(build: PcBuild, poolId: PcPoolId): boolean {
 export interface FighterExchange {
   payerId: PcPoolId;
   cost: string;
+  repeat?: true;
+}
+
+const psionicPowers = new Map<string, number>([["telekinetic-movement", 3], ["psi-powered-leap", 7], ["bulwark-of-force", 15]]);
+
+function psiDice(build: PcBuild, owner: PcClass) {
+  const tce = holds(owner.subclass, "psiTce");
+  if (owner.level < 3 || !(tce || holds(owner.subclass, "psi"))) return;
+  return counter(build, owner, tce ? "psiDiceTce" : "psiDice", "psionic-energy-dice");
+}
+
+/** The TCE bonus action is itself a use of the Psionic Power feature. */
+export function pcRegainDie(build: PcBuild, allowanceId: PcPoolId) {
+  const owner = build.classes.find(entry => holds(entry.subclass, "psiTce")
+    && counter(build, entry, "psiDiceTce", "regain-psionic-die")?.id === allowanceId);
+  return owner && psiDice(build, owner)?.id;
+}
+
+/** The subclass owns the spell's free cast. Telekinetic Master doesn't have a second counter. */
+function telekinesisOwner(build: PcBuild, pool: PcPoolDefinition, spellId?: PcSpellView["id"]) {
+  if (!pool.id.startsWith(PC_SPELL_POOL)) return;
+  return build.classes.find(owner => owner.level >= 18 && owner.subclass && owner.subclass.catalogId === pool.source.catalogId
+    && has(build, owner, holds(owner.subclass, "psiTce") ? "telekinesisTce" : "telekinesis")
+    && pcSpellMarks(owner.subclass).some(mark => mark.level === 18 && (!spellId || mark.id === spellId) && build.spellSources.some(source =>
+      source.spells.some(spell => spell.id === mark.id && spell.freeUsePoolId === pool.id))));
+}
+
+/** TCE pays for another casting, through the same cast planner as the free use. */
+export function pcTelekinesisDie(sheet: PcSheet, spell: PcSpellView) {
+  if (!spell.freeUsePoolId || spell.binding) return;
+  if (!sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId)?.spent) return;
+  const pool = sheet.build.pools.find(entry => entry.id === spell.freeUsePoolId);
+  const owner = pool && telekinesisOwner(sheet.build, pool, spell.id);
+  if (owner && holds(owner.subclass, "psiTce")) return psiDice(sheet.build, owner)?.id;
 }
 
 /** The pressed counter chooses the feature. Only its own class can supply the payment. */
 export function pcFighterExchange(build: PcBuild, poolId: PcPoolId): FighterExchange | undefined {
   const pool = build.pools.find(entry => entry.id === poolId);
-  const owner = build.classes.find(entry => entry.id === pool?.scaling?.classId);
+  if (!pool) return;
+  const owner = pool.scaling ? build.classes.find(entry => entry.id === pool.scaling?.classId) : telekinesisOwner(build, pool);
   if (!owner) return;
   if (owner.level >= 7 && holds(owner.subclass, "master") && counter(build, owner, "enemy", "know-your-enemy")?.id === poolId) {
     const dice = counter(build, owner, "superiority", "superiority-dice");
     if (dice) return { payerId: dice.id, cost: "Superiority Die" };
+  }
+  const tce = holds(owner.subclass, "psiTce");
+  const key = pool.resourceKey;
+  const level = key && psionicPowers.get(key);
+  if ((key && level && owner.level >= level && counter(build, owner, tce ? "psiUseTce" : "psiUse", key)?.id === poolId)
+    || (!pool.scaling && !tce)) {
+    const dice = psiDice(build, owner);
+    if (dice) return { payerId: dice.id, cost: "Psionic Energy Die", ...(tce && { repeat: true }) };
   }
 }

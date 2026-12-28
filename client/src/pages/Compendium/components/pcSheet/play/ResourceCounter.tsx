@@ -1,13 +1,14 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiMinus, FiPlus } from "react-icons/fi";
 import type { PcInventoryRowId, PcPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { pcFighterExchange, pcRelentless } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import { pcFighterExchange, pcRelentless, type FighterExchange } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { GmReaderContext, swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
 import { counterText, usesLeft } from "./counterText.js";
+import castStyles from "./CastPopover.module.css";
 import styles from "./PlayTab.module.css";
 
 /** `unlimited`: the uses have no limit now, so the count below is not shown and nothing is spent. */
@@ -229,6 +230,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
           </button>
         )}
       </div>
+      {spendCommand?.kind === "spendPool" && <FighterPoolActions poolId={spendCommand.poolId} />}
       {typing && value && (spend || restore) && <AmountEntry label={label} value={value} canSpend={!!spend && canSpend} canRestore={!!restore && canRestore} notice={refused} onSend={sendAmount} onClose={closeAmount} />}
       <CommandNote command={command} />
     </div>
@@ -238,27 +240,31 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
 /** The same alternatives beside a held use in Actions, Limited uses and the feature reader. */
 export function FighterPoolActions({ poolId }: { poolId: PcPoolId }) {
   const { sheet, context, inGrave, rollDie } = usePcSheetAdapter();
-  const command = useCommand();
   const [roll, setRoll] = useState<number>();
   if (inGrave || !canRun(context, "exchangePool")) return null;
   if (pcRelentless(sheet.build, poolId)) return (
     <span className={styles.actionPills}>
-      <Button size="sm" variant="ghost" onClick={() => setRoll(rollDie?.(8) ?? 1 + Math.floor(Math.random() * 8))}>Roll d8 free</Button>
+      <Button size="sm" variant="ghost" className={castStyles.convert} onClick={() => setRoll(rollDie?.(8) ?? 1 + Math.floor(Math.random() * 8))}>Roll d8 free</Button>
       <span className={styles.muted}>Once per turn</span>
       {roll !== undefined && <output aria-label="Relentless roll">{roll}</output>}
     </span>
   );
   const exchange = pcFighterExchange(sheet.build, poolId);
-  if (!exchange) return null;
+  return exchange && <ExchangeUse poolId={poolId} exchange={exchange} />;
+}
+
+function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: FighterExchange }) {
+  const { sheet } = usePcSheetAdapter();
+  const command = useCommand();
   const pool = sheet.calculated.pools.find(row => row.id === poolId);
   const payer = sheet.calculated.pools.find(row => row.id === exchange.payerId);
   if (!pool || !payer) return null;
   const { build, play } = sheet.revisions;
   return (
     <div>
-      <Button size="sm" variant="ghost" disabled={command.locked || !payer.current || !pool.spent}
+      <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || !payer.current || !pool.spent}
         onClick={() => void command.submit({ kind: "exchangePool", poolId, payerId: payer.id, expected: { build, play } })}>
-        Restore for 1 {exchange.cost}
+        {exchange.repeat ? "Use for" : "Restore for"} 1 {exchange.cost}
       </Button>
       <CommandNote command={command} />
     </div>
