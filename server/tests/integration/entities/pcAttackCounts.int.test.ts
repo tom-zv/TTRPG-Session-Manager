@@ -7,7 +7,8 @@ import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { dnd5ePool } from 'src/db.js';
+import { storePcBuild } from 'src/api/pcSheets/pcSheetModel.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import { asToken } from '../../support/http.js';
 import { pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
@@ -165,7 +166,7 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
       await made.load(pinned, { 'classFeature:extra attack|fighter|xphb|5|xphb': { metadata: {} } });
       await made.level('Fighter', 5);
       const extra = [...made.options.values()].find(option => option.name === 'Extra Attack')!;
-      // The GM's save: a player may not add the second class's levels.
+      // A second Fighter is refused now: the pair is stored as one saved before that rule.
       const edit = (build: PcBuild): PcBuild => {
         const [fighter] = build.classes;
         const other = { ...fighter, id: 'second' as PcClassId };
@@ -174,7 +175,8 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
           levels: [...levels, ...levels.map((_entry, index) => ({ level: levels.length + index + 1, classId: other.id, spells: [] }))] } : {}) };
       };
       const fighter = await made.read();
-      await made.save({ expectedRevision: fighter.revisions.build, build: edit(fighter.build) }).expect(200);
+      if (second) await withTransaction(dnd5ePool, db => storePcBuild(db, made.id, edit(fighter.build), fighter.revisions.build + 1));
+      else await made.save({ expectedRevision: fighter.revisions.build, build: edit(fighter.build) }).expect(200);
       const five = await made.read();
       const plain = await made.detail(extra.id);
       const keys = resolveAcquirePlan(plain, { build: five.build, characterLevel: 5 }).lines.filter(line => line.apply).map(line => line.key);
