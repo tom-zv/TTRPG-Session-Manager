@@ -70,7 +70,7 @@ test('loading a set brings back a campaign, a character sheet and a playlist', a
 
   // As a restore is documented: the schemas are dropped first, dnd5e before the core it references. Loading over them
   // would also drop every table one by one, which took as long again as the load.
-  execFileSync('mysql', [`--host=${dbConfig.host}`, `--port=${dbConfig.port}`, `--user=${dbConfig.user}`], {
+  execFileSync('mysql', ['--protocol=tcp', `--host=${dbConfig.host}`, `--port=${dbConfig.port}`, `--user=${dbConfig.user}`], {
     env: { ...process.env, MYSQL_PWD: dbConfig.password },
     input: Buffer.concat([Buffer.from('DROP DATABASE audio; DROP DATABASE dnd5e; DROP DATABASE core;\n'), await fs.readFile(file!)]),
   });
