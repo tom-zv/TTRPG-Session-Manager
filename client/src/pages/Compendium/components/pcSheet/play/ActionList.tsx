@@ -19,7 +19,7 @@ import { isNamedReaction, type ActionEntry, type PlayAttack as Attack } from "sh
 import { withModuleChoices } from "./playEntries.js";
 import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
-import { poolCounter } from "./ResourceCounter.js";
+import { FighterPoolActions, poolCounter } from "./ResourceCounter.js";
 import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { FeatureReaction } from "../monk/MonkActions.js";
 import { PaladinActions } from "./paladin/PaladinActions.js";
@@ -340,7 +340,7 @@ function FeaturePools({ feature, rowKey }: { feature: PcFeature; rowKey: string 
   return (feature.poolIds ?? [])
     .filter(id => !owners || owners.get(id) === rowKey)
     .flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id))
-    .map(pool => <Fragment key={pool.id}><PipCounter label={pool.label} hideLabel {...poolCounter(pool.id)} /><ConvertSlots pool={pool} /></Fragment>);
+    .map(pool => <Fragment key={pool.id}><PipCounter label={pool.label} hideLabel {...poolCounter(pool.id)} /><ConvertSlots pool={pool} /><FighterPoolActions poolId={pool.id} /></Fragment>);
 }
 
 function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { feature: PcFeature; rowKey: string; reaction?: ActionEntry; onOpenInFeatures?: (id: PcFeatureId) => void }) {

@@ -46,7 +46,7 @@ const COMMANDS = Object.keys({
   startingGear: true,
   artificer: true,
   monk: true,
-  setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true, answerRecovery: true, convertSlot: true,
+  setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true, answerRecovery: true, convertSlot: true, exchangePool: true,
   druid: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
   spendCoin: true, consumeItem: true, castItem: true, spendCharge: true, setCharges: true,

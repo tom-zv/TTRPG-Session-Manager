@@ -39,7 +39,7 @@ import { limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } 
 import { PlayViewContext, PlayViewMenu } from "./PlayViewMenu.js";
 import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
 import { ConvertSlots } from "./ConvertSlots.js";
-import { chargeCounter, poolCounter } from "./ResourceCounter.js";
+import { chargeCounter, FighterPoolActions, poolCounter } from "./ResourceCounter.js";
 import { useCatalogCastingTime } from "./SpellActionPreview.js";
 import { RevealReactionsContext } from "./revealReactions.js";
 import { PlayVitals } from "./VitalsStrip.js";
@@ -178,7 +178,7 @@ function LimitedUses({ entries, variant, onTabChange }: {
           {pools.map(pool => (
             <li key={pool.id} className={styles.counterItem}>
               <PipCounter inline label={pool.label} detail={poolRecoveryLabel(pool)} {...poolCounter(pool.id)} />
-              <ConvertSlots pool={pool} />
+              <ConvertSlots pool={pool} /><FighterPoolActions poolId={pool.id} />
             </li>
           ))}
           {charged.map(item => (

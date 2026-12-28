@@ -346,8 +346,18 @@ const POOL_RULES: Readonly<Record<string, PcCatalogPoolRule[]>> = {
   "feat:spell subterfuge|au": [{ resourceKey: "spell-subterfuge", uses: { abilityOf: "ability-1" } }],
 };
 
+// WoW's Battle Master grants the XPHB features. PHB Relentless instead refills on Initiative.
+const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
+  "subclass:battle master|fighter|xphb|xphb": "master",
+  "subclass:battle master|warrior|wow|wow": "master",
+  "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb": "superiority",
+  "subclassFeature:know your enemy|fighter|xphb|battle master|xphb|7|xphb": "enemy",
+  "subclassFeature:relentless|fighter|xphb|battle master|xphb|15|xphb": "relentless",
+};
+
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
+  if (Object.hasOwn(FIGHTER_USES, key)) metadata.fighterUse = FIGHTER_USES[key];
   if (Object.hasOwn(REVIEWED_USES, key)) metadata.resources = REVIEWED_USES[key].map(entry => ({ ...entry, recovery: entry.recovery.map(rule => ({ ...rule })) }));
   if (Object.hasOwn(POOL_RULES, key)) metadata.poolRules = structuredClone(POOL_RULES[key]);
   switch (key) {

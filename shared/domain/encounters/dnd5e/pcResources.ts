@@ -49,6 +49,7 @@ import { recoverDevout } from "./pcPaladin/devout.js";
 import { onPaladinConditions, paladinConditions, restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
+import { pcFighterExchange } from "./pcFighterResources.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcArmorCastingIssue } from "./pcArmorTraining.js";
@@ -86,7 +87,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   monk: ["build", "play", "inventory"],
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
-  answerRecovery: ["build", "play"], convertSlot: ["build", "play"],
+  answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"],
   druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
@@ -852,6 +853,14 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         return conflict("resource", "Mystic Focus cannot recover that spell slot now.", "play");
       }
       return { change: { play: { ...play, offers, spent } } };
+    }
+    case "exchangePool": {
+      const { poolId, payerId, expected } = command;
+      const exchange = pcFighterExchange(sheet.build, poolId);
+      if (!exchange || exchange.payerId !== payerId) return conflict("eligibility", "This resource cannot pay for that use.", "build");
+      const paid = planPool(sheet, { kind: "spendPool", poolId: payerId, amount: 1, expected });
+      if ("ok" in paid) return paid;
+      return planPool({ ...sheet, play: paid.change.play ?? play }, { kind: "restorePool", poolId, amount: 1, expected });
     }
     case "convertSlot":
       return planConversion(sheet, command);

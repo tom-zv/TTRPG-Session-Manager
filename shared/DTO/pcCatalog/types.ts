@@ -1,3 +1,4 @@
+import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -454,6 +455,7 @@ export interface PcCatalogTableColumn {
 export interface PcCatalogMetadata {
   /** Identifies the printed Paladin rule to keep with the class, oath or feature on acquisition. */
   paladin?: PaladinGrant;
+  fighterUse?: FighterUse;
   wizardRule?: WizardRule;
   warcraftRule?: WarcraftRule;
   spellRecall?: true;

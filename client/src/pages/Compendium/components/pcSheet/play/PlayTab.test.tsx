@@ -922,6 +922,24 @@ describe("A maneuver paying Superiority Dice", () => {
   const ambushRow = () => within(actions().getByRole("button", { name: "Ambush" }).closest("li") as HTMLElement);
   const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
 
+  test("Relentless rolls a d8 beside Ambush with no dice left and sends no spend", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(brakka, {
+      build: { ...brakka.build,
+        classes: [{ ...brakka.build.classes[0], level: 15, subclass: { name: "Battle Master", applied: ["effect.fighterUse=master"] } }],
+        features: [{ ...provider, source: { ...provider.source, applied: ["effect.fighterUse=superiority"] } }, ambush,
+          maneuver("relentless", "Relentless", { poolIds: [], source: { name: "Relentless", applied: ["effect.fighterUse=relentless"] } })],
+      },
+      context: { ...brakka.context, capabilities: { ...brakka.context.capabilities, commands: ["exchangePool", "spendPool"] } },
+      play: { ...brakka.play, spent: { [dice]: 4 } },
+    });
+    const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet, rollDie: sides => sides });
+    await user.click(ambushRow().getByRole("button", { name: /Roll d8 free/ }));
+    expect(ambushRow().getByRole("status", { name: "Relentless roll" })).toHaveTextContent("8");
+    expect(ambushRow().getByText("Once per turn")).toBeVisible();
+    expect(recorder.runs).toEqual([]);
+  });
+
   test("one pip press on Ambush is one spend of the pool's ID; Limited uses counts the pool only once Ambush is hidden", async () => {
     const user = userEvent.setup();
     const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: brakka });

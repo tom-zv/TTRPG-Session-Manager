@@ -1,3 +1,4 @@
+import { FIGHTER_USES } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
@@ -169,6 +170,7 @@ const rollBonus: Check = (value, path) => {
 
 const metadata = object<PcCatalogMetadata>({
   paladin: optional(oneOf(...PALADIN_GRANTS)),
+  fighterUse: optional(oneOf(...FIGHTER_USES)),
   wizardRule: optional(oneOf(...WIZARD_RULES)),
   warcraftRule: optional(oneOf(...WARCRAFT_RULES)),
   spellRecall: optional(oneOf(true)),

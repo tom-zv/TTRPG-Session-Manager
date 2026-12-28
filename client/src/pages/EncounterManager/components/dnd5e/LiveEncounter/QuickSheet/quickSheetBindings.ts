@@ -33,11 +33,11 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
   "paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft",
-  "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
+  "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 

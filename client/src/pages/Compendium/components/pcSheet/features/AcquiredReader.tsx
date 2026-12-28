@@ -22,7 +22,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { FeatureDetail, FeatureUse, featureSourceLine } from "../play/FeaturePreview.js";
 import { counterText } from "../play/counterText.js";
-import { poolCounter } from "../play/ResourceCounter.js";
+import { FighterPoolActions, poolCounter } from "../play/ResourceCounter.js";
 import { GmReaderContext } from "../ui/gmReader.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { SheetPreview, useCloseSheetPreview } from "../play/SheetPreview.js";
@@ -240,6 +240,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
           </div>
         )}
       </div>
+      {pools.map(pool => <FighterPoolActions key={pool.id} poolId={pool.id} />)}
       {organization && placement && (
         <Popover id={placementId} label={placementLabel} anchorRef={placement.anchorRef} align="end"
           portalContainer={placement.portalContainer} className={styles.placementPopup} onClose={organization.onClosePlacement}>
