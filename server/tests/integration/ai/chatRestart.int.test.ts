@@ -38,10 +38,20 @@ async function startOther(extraEnv: Record<string, string> = {}) {
 
 /** Starts another server and asks it something. */
 async function askOther(text: string) {
-  const { browser, child: started, post, createChat } = await startOther();
+  const { browser, child: started, post, createChat, readOtherChat } = await startOther();
   const chat = await createChat();
   expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text })).status).toBe(204);
-  return { browser, chat, child: started };
+  return { browser, chat, child: started, readOtherChat };
+}
+
+/**
+ * The answer's ID once the agent has its prompt. What it says is stored only once a second, and a case
+ * about notes left behind needs none of it.
+ */
+async function answerUnderWay(): Promise<string> {
+  await vi.waitFor(async () => expect(await desk.scripted.log("prompt")).toHaveLength(1), 8000);
+  const [rows] = await corePool.query("SELECT id FROM core.agent_messages WHERE role = 'answer'");
+  return (rows as { id: string }[])[0]!.id;
 }
 
 /** MySQL renews this table only when nobody read it for a tenth of a second. */
@@ -51,12 +61,14 @@ const waitForLockWait = () => vi.waitFor(async () => {
 }, { timeout: 8000, interval: 150 });
 
 test.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server's end (%s) is kept so far, leaves no program, and the chat goes on", async signal => {
-  const { browser, chat, child: other } = await askOther("say: The guild\nwait: 1500\nsay: owns\nhang");
-  await vi.waitFor(async () => {
-    const [rows] = await corePool.query("SELECT content FROM core.agent_messages WHERE role = 'answer'");
-    // A clean end stores the rest itself. After a kill only what was stored once a second is there.
-    expect(JSON.stringify(rows)).toContain(signal === "SIGKILL" ? "owns" : "The guild");
-  }, 8000);
+  // Just over the second between two stores, so that one lies between the words. A longer wait made a slow
+  // machine's second word miss the next store and wait for a third.
+  const { browser, chat, child: other, readOtherChat } = await askOther("say: The guild\nwait: 1050\nsay: owns\nhang");
+  // A clean end stores what is not stored yet. After a kill only what was stored once a second is there.
+  const heard = async () => textOf(lastAnswer(await readOtherChat(chat)));
+  const stored = async () => JSON.stringify((await corePool.query("SELECT content FROM core.agent_messages WHERE role = 'answer'"))[0]);
+  const [look, word] = signal === "SIGTERM" ? [heard, "The guild"] : [stored, "owns"];
+  await vi.waitFor(async () => expect(await look()).toContain(word), 8000);
   const { pid } = (await desk.scripted.log("start"))[0]!;
   other.kill(signal);
   await once(other, "exit");
@@ -94,11 +106,7 @@ test("a server killed after an edit has the note in its list with the old text, 
 test("a note named just before the kill is compared when the chat is read: unchanged it is not listed, and another text is never replaced", async () => {
   await fs.writeFile(path.join(desk.vault, "Same.md"), "# Same\n");
   const { browser, chat, child: other } = await askOther("say: x\nhang");
-  const answerId = await vi.waitFor(async () => {
-    const [rows] = await corePool.query("SELECT id FROM core.agent_messages WHERE role = 'answer' AND content LIKE '%x %'");
-    expect(rows).toHaveLength(1);
-    return (rows as { id: string }[])[0]!.id;
-  }, 8000);
+  const answerId = await answerUnderWay();
   other.kill("SIGKILL");
   await once(other, "exit");
   // As the server leaves it between the agent's announcement and the next look.
@@ -116,11 +124,7 @@ test("a note named just before the kill is compared when the chat is read: uncha
 
 test("a note named just before the kill is still listed when the vault was away as the chat was first read", async () => {
   const { browser, chat, child: other } = await askOther("say: x\nhang");
-  const answerId = await vi.waitFor(async () => {
-    const [rows] = await corePool.query("SELECT id FROM core.agent_messages WHERE role = 'answer' AND content LIKE '%x %'");
-    expect(rows).toHaveLength(1);
-    return (rows as { id: string }[])[0]!.id;
-  }, 8000);
+  const answerId = await answerUnderWay();
   other.kill("SIGKILL");
   await once(other, "exit");
   await corePool.query(
@@ -138,7 +142,7 @@ test("a note named just before the kill is still listed when the vault was away 
     await fs.rename(`${desk.vault}-away`, desk.vault);
   }
   // More chats than are kept in memory, so that it is read from the database again.
-  for (let count = 0; count < 25; count += 1) await newChat(browser);
+  for (let count = 0; count < 21; count += 1) await newChat(browser);
   expect(lastAnswer(await readChat(browser, chat)).changes).toMatchObject([{ path: "Towns/Saltmere.md", state: "edited" }]);
 });
 
