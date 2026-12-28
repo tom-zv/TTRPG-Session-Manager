@@ -84,7 +84,7 @@ describe("production missing API and media paths", () => {
     }
   });
 
-  test("absent GM sounds, absent signed-in pictures and media directories answer 404 instead of the app document", async () => {
+  test("absent GM sounds and retired picture paths answer 404 instead of the app document", async () => {
     const [gm, player] = [await createGm(), await createPlayer()];
     const cases: Array<{ url: string; token: string }> = [
       { url: "/audio/music/Missing.wav", token: gm.token },
@@ -106,7 +106,7 @@ describe("production missing API and media paths", () => {
     const [gm, player, aiGm] = [await createGm(), await createPlayer(), await createAiGm()];
 
     // Anonymous gets 401 for present and absent media alike.
-    for (const url of [SOUND, "/audio/music/Missing.wav", PICTURE, "/images/missing.png"]) {
+    for (const url of [SOUND, "/audio/music/Missing.wav"]) {
       await agent.get(url).expect(401);
     }
 
@@ -146,8 +146,9 @@ describe("production missing API and media paths", () => {
       "content-length": "100",
     });
 
-    const picture = await withMediaCookie("get", PICTURE, player.token).expect(200);
-    expect(picture.headers["cache-control"]).toBe("private, max-age=0");
+    await agent.get(PICTURE).expect(404);
+    await withMediaCookie("get", PICTURE, player.token).expect(404);
+    await withMediaCookie("head", PICTURE, gm.token).expect(404);
 
     const session = await asToken(agent.get("/api/auth/user-session"), gm.token)
       .expect(200)

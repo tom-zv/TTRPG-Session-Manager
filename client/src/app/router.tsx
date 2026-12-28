@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { GalleryProvider } from "src/pages/Gallery/index.js";
 import NavBar from '../components/NavBar/NavBar.js';
 import { useHistoryButtons } from '../hooks/useHistoryButtons.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
@@ -37,6 +38,7 @@ function lazySection(load: () => Promise<React.ComponentType>) {
   };
 }
 
+const Gallery = lazySection(async () => (await import('src/pages/Gallery/components/Gallery.js')).Gallery);
 const Home = lazySection(async () => (await import('src/pages/Home/components/Home.js')).Home);
 const Campaigns = lazySection(async () => (await import('src/pages/Campaigns/components/Campaigns.js')).Campaigns);
 const EncounterManager = lazySection(async () =>
@@ -118,6 +120,7 @@ export function AppRoutes() {
             <Route path="encounter-manager/:campaignId?/:encounterId?" element={null} />
             <Route path="campaigns" element={null} />
             <Route path="compendium" element={null} />
+            <Route path="gallery" element={null} />
             <Route path="notes" element={null} />
           </Route>
         </Route>
@@ -149,6 +152,7 @@ const AppPages = React.memo(function AppPages({ isGm, userId }: { isGm: boolean;
         </>
       )}
       {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
+      <div id="gallery-page" className="app-page"><Gallery /></div>
       <div id="compendium-page" className="app-page">
         <Compendium />
       </div>
@@ -231,6 +235,14 @@ const GlobalNavigationShortcuts: React.FC<{ isGm: boolean }> = ({ isGm }) => {
         ]
         : []),
       {
+        id: 'nav-gallery',
+        bindings: [{ chord: ['g', 'a'] }],
+        label: 'Go to Gallery',
+        chordLabel: 'Gallery',
+        section: 'navigation',
+        action: () => { navigate('/gallery'); },
+      },
+      {
         id: 'global-help',
         bindings: [{ key: '?' }],
         label: 'Show keyboard shortcuts',
@@ -257,25 +269,27 @@ const AppLayout: React.FC = () => {
   }, []);
   const closeQuickOpen = useCallback(() => setQuickOpen(null), []);
   if (!currentUser) return null;
-  // A player has Compendium and the Encounter destination of the selected campaign.
+  // Player sections are available outside a live encounter.
   const section = pathname.split('/')[1];
-  if (!isGm && section !== 'compendium' && section !== 'encounter-manager') return <Navigate to="/compendium" replace />;
+  if (!isGm && section !== 'gallery' && section !== 'compendium' && section !== 'encounter-manager') return <Navigate to="/compendium" replace />;
 
   return (
     // Keyed by account: another account in this tab starts from its own stored campaign.
     <CampaignSelectionProvider key={currentUser.id} userId={currentUser.id}>
       <KeyboardShortcutsProvider>
-        <GlobalNavigationShortcuts isGm={isGm} />
-        <div className="app-shell">
-          <NavBar isGm={isGm} onQuickOpen={isGm ? openQuickOpen : undefined} />
-          {!isGm && <OpenEncounterNotice />}
-          <main className="app-content">
-            <AppPages isGm={isGm} userId={currentUser.id} />
-          </main>
-        </div>
-        <ChordHud />
-        <ShortcutsHelpDialog />
-        {isGm && <QuickOpenLauncher request={quickOpen} onOpen={openQuickOpen} onClose={closeQuickOpen} />}
+        <GalleryProvider>
+          <GlobalNavigationShortcuts isGm={isGm} />
+          <div className="app-shell">
+            <NavBar isGm={isGm} onQuickOpen={isGm ? openQuickOpen : undefined} />
+            {!isGm && <OpenEncounterNotice />}
+            <main className="app-content">
+              <AppPages isGm={isGm} userId={currentUser.id} />
+            </main>
+          </div>
+          <ChordHud />
+          <ShortcutsHelpDialog />
+          {isGm && <QuickOpenLauncher request={quickOpen} onOpen={openQuickOpen} onClose={closeQuickOpen} />}
+        </GalleryProvider>
       </KeyboardShortcutsProvider>
     </CampaignSelectionProvider>
   );

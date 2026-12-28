@@ -1,10 +1,11 @@
 import { Link, NavLink } from 'react-router-dom';
 import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
-import { FiExternalLink, FiSearch } from 'react-icons/fi';
+import { FiExternalLink, FiImage, FiSearch } from 'react-icons/fi';
 import { useSelectedCampaign } from 'src/app/contexts/CampaignSelectionContext.js';
 import { useKeyboardShortcutsContext } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import { formatBindingTokens } from 'src/services/keyboard/shortcuts.js';
 import styles from './NavBar.module.css';
+import { useGallery, useUnreadCount } from "src/pages/Gallery/index.js";
 import UserMenu from './UserMenu.js';
 import CampaignSwitcher from './CampaignSwitcher.js';
 
@@ -31,6 +32,8 @@ const DriveLink = () => {
 };
 
 const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void }) => {
+  const { openPanel, scope } = useGallery();
+  const unread = useUnreadCount();
   const shortcuts = useKeyboardShortcutsContext();
   // The Encounter tab opens the selected campaign; the section resolves that campaign itself.
   // Campaigns have no tab: a GM reaches them through the campaign switcher or Home.
@@ -46,6 +49,7 @@ const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void
       { path: '/compendium', label: 'Compendium', keyHint: 'g then c', ariaShortcut: 'g c' },
     ];
 
+  tabs.push({ path: '/gallery', label: 'Gallery', keyHint: 'g then a', ariaShortcut: 'g a' });
   const brand = (
     <>
       <GiDiceTwentyFacesTwenty className={styles.brandMark} aria-hidden="true" />
@@ -80,6 +84,7 @@ const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void
                 className={({ isActive }) => (isActive ? `${styles.tab} ${styles.active}` : styles.tab)}
               >
                 {tab.label}
+                {tab.path === '/gallery' && unread > 0 && <span className={styles.badge} aria-label={`${unread} unread`}>{unread}</span>}
               </NavLink>
             </li>
           ))}
@@ -87,6 +92,11 @@ const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void
         <div className={styles.actions}>
           <CampaignSwitcher isGm={isGm} />
           <DriveLink />
+          {isGm && <button type="button" className={styles.quickOpenButton} aria-label="Share image"
+            title={scope ? "Share image (g then i)" : "Choose a campaign to share images"} disabled={!scope}
+            aria-keyshortcuts="g i" onClick={openPanel}>
+            <FiImage aria-hidden="true" /><span className={styles.quickOpenText}>Share image</span>
+          </button>}
           {onQuickOpen && (
             <button
               type="button"

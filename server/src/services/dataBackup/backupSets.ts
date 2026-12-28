@@ -85,6 +85,10 @@ export function formatAge(takenAt: Date, now = new Date()): string {
 export async function backupStatus(directory: string, now = new Date()): Promise<string> {
   const warnings: string[] = [];
   const [newest] = await listBackupSets(directory, warning => warnings.push(warning));
+  const [sqlOnly] = await listBackupSets(path.join(directory, 'sql-only'));
+  if (sqlOnly && (!newest || sqlOnly.takenAt > newest.takenAt)) {
+    warnings.push(`Gallery backup incomplete. The latest database-only dump is ${sqlOnly.file}.`);
+  }
   const summary = newest
     ? `Automatic backup: newest nonempty set is ${formatAge(newest.takenAt, now)} old (${newest.file}). SQL contents unchecked.`
     : 'Automatic backup: no nonempty set found. The server takes one when it starts.';

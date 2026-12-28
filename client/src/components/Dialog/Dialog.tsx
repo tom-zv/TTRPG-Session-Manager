@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useId,
   useRef,
+  useSyncExternalStore,
 } from "react";
 import ReactDOM from "react-dom";
 import { addHistoryButtonHandler, type HistoryButtonHandler } from "src/services/historyButtons.js";
@@ -119,7 +120,19 @@ const restoreHiddenElement = (element: HTMLElement) => {
   hiddenElementState.delete(element);
 };
 
+const stackListeners = new Set<() => void>();
+function subscribeStack(listener: () => void) {
+  stackListeners.add(listener);
+  return () => { stackListeners.delete(listener); };
+}
+
+/** Notices with interactive controls must be inside the top focus and outside-press boundary. */
+export function useNoticeContainer() {
+  return useSyncExternalStore(subscribeStack, () => topDialog()?.getDialogElement() ?? document.body);
+}
+
 const syncDialogDocumentState = () => {
+  for (const listener of stackListeners) listener();
   if (openDialogStack.length === 0) {
     if (documentListenersAttached) {
       document.removeEventListener("mousedown", handleDocumentMouseDown);

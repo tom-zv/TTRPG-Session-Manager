@@ -43,7 +43,7 @@ export async function authenticateSession(token: string): Promise<UserSessionDB 
 }
 
 /**
- * Whose live session a token is, for the files behind `/audio` and `/images`. One query and no renewal: seeking in a
+ * Whose live session a token is, for the files behind `/audio`. One query and no renewal: seeking in a
  * track asks many times at once.
  */
 export async function readSessionRole(token: string): Promise<{ isGm: boolean } | null> {

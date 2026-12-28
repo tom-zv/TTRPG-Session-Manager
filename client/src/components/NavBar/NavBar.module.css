@@ -241,3 +241,34 @@ a.brand:focus-visible {
     padding: 0 0.75rem;
   }
 }
+
+.badge {
+  min-width: 1.25rem;
+  padding: 0.1rem 0.35rem;
+  margin-left: 0.3rem;
+  border-radius: var(--radius-lg);
+  background: var(--accent-primary);
+  color: var(--text-primary);
+  text-align: center;
+  font-size: var(--fs-xs);
+}
+
+@media (max-width: 1480px) {
+  .brandName, .quickOpenText {
+    display: none;
+  }
+
+  .container {
+    gap: var(--spacing-sm);
+  }
+
+  .tab {
+    padding-inline: 0.625rem;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1220px) {
+  .tabs {
+    overflow-x: auto;
+  }
+}

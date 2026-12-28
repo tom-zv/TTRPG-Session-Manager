@@ -6,6 +6,7 @@
 export const noVaultToolsEnv = {
   NOTES_BACKUP_DIR: '', NOTES_MOVE_WITH: '', NOTES_OBSIDIAN_CLI: '', NOTES_OBSIDIAN_VAULT: '', AI_CLAUDE_COMMAND: '',
   AI_ANTIGRAVITY_COMMAND: '', AI_CODEX_COMMAND: '',
+  TTRPG_GALLERY_DIR: '', TTRPG_GALLERY_TIME_ZONE: 'UTC',
 };
 
 /** The shared test server on :3307: standalone UI seeding, `npm run db:diff` and `db:* --test`. */

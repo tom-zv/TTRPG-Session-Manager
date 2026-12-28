@@ -41,6 +41,7 @@ test('deep links and the entry document use the same revalidated, compressed HTM
   const entry = await http.get('/index.html').set('Accept-Encoding', 'br').expect(200)
     .expect('Content-Encoding', 'br').expect('Content-Type', /html/).expect('Cache-Control', 'no-cache');
   expect(entry.headers.etag).toBeTruthy();
+  await http.get('/gallery').set('Accept-Encoding', 'identity').expect(200, '<html>app</html>');
   await http.get('/encounter-manager/1/2').set('Accept-Encoding', 'br')
     .set('If-None-Match', entry.headers.etag).expect(304).expect('Cache-Control', 'no-cache');
   await http.get('/').set('Accept-Encoding', 'gzip').expect(200, '<html>app</html>').expect('Content-Encoding', 'gzip');

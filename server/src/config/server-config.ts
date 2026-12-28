@@ -8,7 +8,7 @@ dotenv.config();
 export const rootDir = process.cwd();
 
 /**
- * The directory served as `/audio` and `/images`, which holds the audio library. `TTRPG_PUBLIC_DIR`
+ * The directory served as `/audio`, which holds the audio library. `TTRPG_PUBLIC_DIR`
  * (an absolute path) replaces it, so tests and checks can write library files to a temp directory
  * instead of the real library under `server/public`.
  */
@@ -94,3 +94,13 @@ const getServerConfig = (): ServerConfig => {
 // Export configurations
 export const dbConfig = getDatabaseConfig();
 export const serverConfig = getServerConfig();
+
+export function galleryRoot() {
+  const dir = process.env.TTRPG_GALLERY_DIR ?? path.join(rootDir, "private", "gallery");
+  if (!path.isAbsolute(dir)) throw new Error("TTRPG_GALLERY_DIR must be an absolute path");
+  return path.normalize(dir);
+}
+
+export const galleryCalendar = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric", month: "2-digit", day: "2-digit", timeZone: process.env.TTRPG_GALLERY_TIME_ZONE || undefined,
+});

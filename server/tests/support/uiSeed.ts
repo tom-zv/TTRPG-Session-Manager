@@ -16,7 +16,10 @@ import { testDatabaseEnv, uiSessionPort } from './env.js';
 // Set these before importing config (dotenv preserves existing environment variables).
 const shared = process.argv[2] === '--shared';
 if (!shared) process.on('disconnect', () => process.exit(1));
-Object.assign(process.env, testDatabaseEnv, { DB_PORT: shared ? testDatabaseEnv.DB_PORT : uiSessionPort() });
+const galleryDir = shared ? "" : process.env.TTRPG_GALLERY_DIR;
+Object.assign(process.env, testDatabaseEnv, {
+  DB_PORT: shared ? testDatabaseEnv.DB_PORT : uiSessionPort(), TTRPG_GALLERY_DIR: galleryDir ?? "",
+});
 const { dbConfig } = await import('../../src/config/server-config.js');
 const { rebuildSchema } = await import('./testDb.js');
 const { registerUser } = await import('../../src/api/auth/authService.js');
@@ -77,6 +80,34 @@ const pcInput: PlayerCharacterInput = {
 const pc = created<{ entity: DnD5eEntityDetails }>(
   await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send(pcInput).expect(201),
 ).entity;
+
+// Opt in so a second campaign never changes the default single-campaign checks.
+if (!shared && galleryDir && process.env.TTRPG_UI_GALLERY === "1") {
+  const { default: sharp } = await import("sharp");
+  const { writeFile } = await import("node:fs/promises");
+  const { join, resolve } = await import("node:path");
+  const vault = resolve(galleryDir, "../vault");
+  if (vault !== process.env.NOTES_VAULT_DIR) throw new Error("Expected the private UI vault");
+  const other = "ui-guest";
+  const gallery = created<{ campaign: { id: number } }>(
+    await asGm(http.post("/api/campaigns")).send({ name: "Gallery Table" }).expect(201),
+  ).campaign;
+  const invitation = created<CreatedInvitationResponse>(
+    await asGm(http.post(`/api/campaigns/${gallery.id}/invitations`)).expect(201),
+  );
+  await http.post("/api/auth/register").send({
+    username: other, email: "ui-guest@example.test", password: UI_SEED.password, invitation: invitation.code,
+  }).expect(201);
+  await asGm(http.put(`/api/campaigns/${gallery.id}/members/${player.id}`)).expect(200);
+  await asGm(http.put(`/api/campaigns/${gallery.id}/party/${pc.templateId}`)).expect(200);
+  const image = (background: string) => sharp({ create: { width: 720, height: 480, channels: 4, background } }).png().toBuffer();
+  await writeFile(join(vault, "secret-name.png"), await image("#276372"), { flag: "wx" });
+  for (const title of ["Inn", "Harbor"]) {
+    await writeFile(join(vault, title + ".md"), `# ${title}\n\n![[secret-name.png]]\n`, { flag: "wx" });
+  }
+  await asGm(http.post(`/api/campaigns/${gallery.id}/gallery/images`))
+    .type("image/png").send(await image("#7a2742")).expect(201);
+}
 
 // Compendium: one shared creature, item and spell.
 const goblin = created<{ entity: DnD5eEntityDetails }>(await asGm(http.post('/api/dnd5e/entities')).send({

@@ -1,3 +1,4 @@
+import { galleryChanged } from "../gallery/galleryChanges.js";
 import { Request, Response, NextFunction } from "express";
 import { CAMPAIGN_LIMITS, type CampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
@@ -123,6 +124,7 @@ async function archiveCampaign(req: Request, res: Response, next: NextFunction) 
   try {
     const id = parseId(req.params.id, "campaign ID");
     const campaign = await campaignService.archiveCampaign(id);
+    galleryChanged({ campaignId: id, players: "all" });
     // Watching players re-read the current encounter, which the archive refuses from now on.
     notifyCurrentEncounterChanged(id);
     const body: CampaignResponse = { campaign: campaignToDto(campaign) };
@@ -196,7 +198,9 @@ async function addMember(req: Request, res: Response, next: NextFunction) {
 async function removeMember(req: Request, res: Response, next: NextFunction) {
   try {
     const id = parseId(req.params.id, "campaign ID");
-    await campaignService.removeMember(id, parseId(req.params.userId, "user ID"));
+    const userId = parseId(req.params.userId, "user ID");
+    await campaignService.removeMember(id, userId);
+    galleryChanged({ campaignId: id, players: [userId] });
     notifyCurrentEncounterChanged(id);
     res.status(204).end();
   } catch (error) { next(error); }

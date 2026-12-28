@@ -1,7 +1,9 @@
-import fs from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import sharp from "sharp";
 import path from "node:path";
-import { beforeEach, describe, expect, test } from "vitest";
-import { serverConfig } from "../../../src/config/server-config.js";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { importCover } from "../../../src/api/gallery/imageStore.js";
 import { corePool } from "../../../src/db.js";
 import { useTempLibrary, wav, writeAudio } from "../../support/audioLibrary.js";
 import { createGm, createPlayer, factoryPassword } from "../../support/factories.js";
@@ -9,7 +11,8 @@ import { asToken, createHttpAgent } from "../../support/http.js";
 
 const DAY = 86_400_000;
 const SOUND = "/audio/music/Theme.wav";
-const PICTURE = "/images/goblin.png";
+let cover: string;
+let media: string;
 const PLAIN = "ttrpg-media";
 const OVER_HTTPS = "__Secure-ttrpg-media";
 
@@ -18,15 +21,22 @@ useTempLibrary();
 let agent: ReturnType<typeof createHttpAgent>;
 beforeEach(async () => {
   await writeAudio("music/Theme.wav", wav(2));
-  await fs.mkdir(path.join(serverConfig.publicDir, "images"), { recursive: true });
-  await fs.writeFile(path.join(serverConfig.publicDir, "images/goblin.png"), "picture");
+  media = await mkdtemp(path.join(tmpdir(), "audio-covers-"));
+  vi.stubEnv("TTRPG_GALLERY_DIR", media);
+  const data = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#ff00aa" } }).png().toBuffer();
+  cover = await importCover(data);
   agent = createHttpAgent();
 });
 
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(media, { recursive: true, force: true });
+});
+
 const withCookie = (url: string, token: string, name = PLAIN) => agent.get(url).set("Cookie", `${name}=${token}`);
-const statuses = async (token: string) => [(await withCookie(SOUND, token)).status, (await withCookie(PICTURE, token)).status];
+const statuses = async (token: string) => [(await withCookie(SOUND, token)).status, (await withCookie(cover, token)).status];
 /** What the agent's own cookies open. */
-const opens = async () => [(await agent.get(SOUND)).status, (await agent.get(PICTURE)).status];
+const opens = async () => [(await agent.get(SOUND)).status, (await agent.get(cover)).status];
 const signIn = (username: string) => agent.post("/api/auth/login").send({ username, password: factoryPassword }).expect(200);
 const loadPage = (token: string) => asToken(agent.get("/api/auth/user-session"), token).expect(200);
 const setSessionEnd = (token: string, end: number) =>
@@ -34,10 +44,10 @@ const setSessionEnd = (token: string, end: number) =>
 const setCookies = (headers: Record<string, unknown>) => (headers["set-cookie"] ?? []) as string[];
 
 describe("who gets a file", () => {
-  test("a GM gets sounds and pictures, a player pictures only, a stranger nothing", async () => {
+  test("only a GM gets sounds and private covers", async () => {
     const [gm, player] = [await createGm(), await createPlayer()];
     expect(await statuses(gm.token)).toEqual([200, 200]);
-    expect(await statuses(player.token)).toEqual([403, 200]);
+    expect(await statuses(player.token)).toEqual([403, 403]);
     expect(await statuses("made-up")).toEqual([401, 401]);
     expect(await opens()).toEqual([401, 401]);
   });
@@ -49,10 +59,10 @@ describe("who gets a file", () => {
       return { status, body, headers: { ...headers, date: undefined } };
     };
     expect(await answer("/audio/music/Missing.wav")).toEqual(await answer(SOUND));
-    expect(await answer("/images/missing.png")).toEqual(await answer(PICTURE));
+    expect(await answer("/audio/covers/missing.webp")).toEqual(await answer(cover));
     expect(await answer("/audio/music")).toEqual(await answer(SOUND));
     expect(await answer("/audio/music/Missing.wav", player.token)).toEqual(await answer(SOUND, player.token));
-    expect((await answer("/images/missing.png", player.token)).status).toBe(404);
+    expect((await answer("/audio/covers/missing.webp", player.token)).status).toBe(403);
   });
 
   test("an ended session and a GM who is none any more are refused at the next request", async () => {
@@ -60,7 +70,7 @@ describe("who gets a file", () => {
     expect([await statuses(ended.token), await statuses(demoted.token)]).toEqual([[200, 200], [200, 200]]);
     await setSessionEnd(ended.token, Date.now() - 5_000);
     await corePool.execute("UPDATE core.users SET is_gm = 0 WHERE id = ?", [demoted.user.id]);
-    expect([await statuses(ended.token), await statuses(demoted.token)]).toEqual([[401, 401], [403, 200]]);
+    expect([await statuses(ended.token), await statuses(demoted.token)]).toEqual([[401, 401], [403, 403]]);
   });
 
   test("the cookie alone does not open the API", async () => {
@@ -106,7 +116,7 @@ describe("how a browser gets and loses the cookies", () => {
     expect(await opens()).toEqual([200, 200]);
     await signIn(player.user.username);
     // The GM's cookie for sounds is gone, so the server sees a stranger there.
-    expect(await opens()).toEqual([401, 200]);
+    expect(await opens()).toEqual([401, 401]);
     await signIn(gm.user.username);
     expect(await opens()).toEqual([200, 200]);
   });
@@ -123,24 +133,24 @@ describe("how a browser gets and loses the cookies", () => {
     await loadPage(gm.token);
     const logout = () => asToken(agent.post("/api/auth/logout"), gm.token);
     const left = await logout().expect(205);
-    expect(setCookies(left.headers).map(cookie => cookie.split(";")[0])).toEqual([`${PLAIN}=`, `${PLAIN}=`]);
+    expect(setCookies(left.headers).map(cookie => cookie.split(";")[0])).toEqual([`${PLAIN}=`]);
     expect(await opens()).toEqual([401, 401]);
     expect(await statuses(gm.token)).toEqual([401, 401]);
-    expect(setCookies((await logout().expect(404)).headers)).toHaveLength(2);
+    expect(setCookies((await logout().expect(404)).headers)).toHaveLength(1);
   });
 
   test("scripts cannot read them, other sites cannot use them, and they end with the session", async () => {
     const gm = await createGm();
     const { headers, body } = await loadPage(gm.token);
     const expires = new Date(body.session.expiresAt).toUTCString();
-    expect(setCookies(headers)).toEqual(["/audio", "/images"].map(folder =>
-      `${PLAIN}=${gm.token}; Path=${folder}; Expires=${expires}; HttpOnly; SameSite=Strict`));
+    expect(setCookies(headers)).toEqual([
+      `${PLAIN}=${gm.token}; Path=/audio; Expires=${expires}; HttpOnly; SameSite=Strict`]);
   });
 
   test("over HTTPS behind a proxy they are Secure and separate from those of a plain address", async () => {
     const gm = await createGm();
     const { headers } = await loadPage(gm.token).set("X-Forwarded-Proto", "https");
-    expect(setCookies(headers)).toHaveLength(2);
+    expect(setCookies(headers)).toHaveLength(1);
     for (const cookie of setCookies(headers)) expect(cookie).toMatch(/^__Secure-ttrpg-media=.*; HttpOnly; Secure; SameSite=Strict$/);
 
     await withCookie(SOUND, gm.token, OVER_HTTPS).set("X-Forwarded-Proto", "https").expect(200);
@@ -156,7 +166,7 @@ describe("how a browser gets and loses the cookies", () => {
     expect(setCookies((await use()).headers)).toEqual([]);
     await setSessionEnd(gm.token, Date.now() + 5 * DAY);
     const cookies = setCookies((await use()).headers);
-    expect(cookies).toHaveLength(2);
+    expect(cookies).toHaveLength(1);
     for (const cookie of cookies) {
       const end = Date.parse(/Expires=([^;]+)/.exec(cookie)![1]);
       expect(Math.abs(end - Date.now() - 30 * DAY)).toBeLessThan(60_000);

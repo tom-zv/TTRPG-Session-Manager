@@ -7,7 +7,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { dbConfig } from 'src/config/server-config.js';
 import { backUpIfDue, backUpOnStart } from 'src/services/dataBackup/automaticBackup.js';
-import { backupSetPaths, listBackupSets } from 'src/services/dataBackup/backupSets.js';
+import { backupSetPaths, backupStatus, listBackupSets } from 'src/services/dataBackup/backupSets.js';
 import { fileRows, session, useTempLibrary, writeAudio } from '../../support/audioLibrary.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -19,6 +19,7 @@ const HOUR = 60 * 60 * 1000;
 let directory: string;
 beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(tmpdir(), 'ttrpg-backups-'));
+  vi.stubEnv('TTRPG_GALLERY_DIR', directory + '-media');
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => fs.rm(directory, { recursive: true, force: true }));
@@ -76,6 +77,26 @@ test('loading a set brings back a campaign, a character sheet and a playlist', a
   expect(campaigns).toContain('Ashes of Ünther 🜂');
   expect(await readSheet()).toEqual(sheet);
   expect(await readPlaylist()).toEqual(playlist);
+});
+
+test('a missing cover preserves the SQL separately and the next start retries the full backup', async () => {
+  const previous = await existingSet(30);
+  const gm = await createGm();
+  const http = createHttpAgent();
+  const playlists = '/api/audio/collections/playlist';
+  const created = await asToken(http.post(playlists), gm.token).send({ name: 'Docks' }).expect(201);
+  const url = `${playlists}/${created.body.id}`;
+  const imageUrl = `/audio/covers/${'a'.repeat(64)}.webp`;
+  await asToken(http.put(url), gm.token).send({ imageUrl }).expect(200);
+  await expect(backUpIfDue(directory)).rejects.toThrow(/Gallery backup incomplete/);
+  expect(await setFiles()).toEqual([previous]);
+  const [saved] = await listBackupSets(path.join(directory, 'sql-only'));
+  expect(await fs.readFile(saved.file, 'utf8')).toContain(imageUrl);
+  expect(await backupStatus(directory)).toContain(saved.file);
+  await asToken(http.put(url), gm.token).send({ imageUrl: '' }).expect(200);
+  const complete = await backUpIfDue(directory);
+  expect(await setFiles()).toEqual([complete, previous]);
+  expect(await backupStatus(directory)).not.toContain(saved.file);
 });
 
 describe('when a backup is due', () => {

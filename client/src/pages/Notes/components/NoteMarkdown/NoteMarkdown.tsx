@@ -161,10 +161,10 @@ const MarkedReference: FC<{ found: FoundCompendiumReference; words: string; chil
 };
 
 /** A picture of the note, with the way to its description while the note can be edited. */
-const NotePicture: FC<{ src?: string; alt?: string; width?: number | string; offset?: number }> = ({ src, alt = "", width, offset }) => {
+const NotePicture: FC<{ src?: string; alt?: string; width?: number | string; offset?: number; shareable: boolean }> = ({ src, alt = "", width, offset, shareable }) => {
   const { editable, editsDisabled, onDescribePicture } = useContext(EditingContext);
   const text = readPictureText(alt);
-  const picture = <AuthImage src={src} alt={text.description} width={width ?? text.width} />;
+  const picture = <AuthImage shareable={shareable} src={src} alt={text.description} width={width ?? text.width} />;
   if (!editable || !onDescribePicture || offset === undefined) return picture;
   return (
     <span className={styles.picture}>
@@ -505,7 +505,11 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       h4: Heading,
       h5: Heading,
       h6: Heading,
-      a: ({ href, children, node }) => {
+      a: function MarkdownLink({ href, children, node }) {
+        // Give a linked picture its own preview and actions, with the destination beside it.
+        if (!inPreview && !readOnly && node?.children.some(child => child.type === "element" && child.tagName === "img")) {
+          return <>{children}<MarkdownLink href={href}>Open link</MarkdownLink></>;
+        }
         // The URL filter turns a blocked link into "": keep its text, drop the link.
         if (!href) return <span>{children}</span>;
         if (href.startsWith(REFERENCE_SCHEME)) {
@@ -647,6 +651,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       },
       img: ({ src, alt, width, node }) => (
         <NotePicture
+          shareable={!inPreview && !readOnly}
           src={typeof src === "string" ? src : undefined}
           alt={alt}
           width={width}

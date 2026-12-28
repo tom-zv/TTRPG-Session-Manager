@@ -1,5 +1,5 @@
 import { createServer } from './app.js';
-import { serverConfig } from './config/server-config.js';
+import { galleryCalendar, serverConfig } from './config/server-config.js';
 import { backUpOnStart } from './services/dataBackup/automaticBackup.js';
 import { endCleanlyOnSignals } from './shutdown.js';
 
@@ -9,6 +9,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const { app, httpServer } = createServer();
+console.log("Gallery calendar", galleryCalendar.resolvedOptions().timeZone);
 
 httpServer.listen(serverConfig.port, serverConfig.host, () => {
   console.log(`Server running at http://${serverConfig.host}:${serverConfig.port}`);

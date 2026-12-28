@@ -61,10 +61,10 @@ async function session(): Promise<void> {
   try {
     const tmp = `/tmp/${servers.project}`;
     const audioDirs = ['music', 'sfx', 'ambience', 'upload'].map((folder) => `public/audio/${folder}`);
-    for (const dir of [...audioDirs, 'public/images', 'vault', 'vault-backups']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
+    for (const dir of [...audioDirs, 'gallery', 'vault', 'vault-backups']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
     Object.assign(process.env, testDatabaseEnv, {
       DB_PORT: servers.ports[0], TTRPG_PUBLIC_DIR: tmp + '/public', NOTES_VAULT_DIR: tmp + '/vault',
-      NOTES_BACKUP_DIR: tmp + '/vault-backups', NOTES_MOVE_WITH: moveWith,
+      NOTES_BACKUP_DIR: tmp + '/vault-backups', NOTES_MOVE_WITH: moveWith, TTRPG_GALLERY_DIR: tmp + '/gallery',
       // Moves in Notes run against a stand-in; its behaviour.json can make them fail (support/fakeObsidian.ts).
       ...(await installFakeObsidian(`${tmp}/obsidian`, `${tmp}/vault`)).env,
       // The chat talks to a stand-in too; what it understands is said in fixtures/scriptedAgent.mjs.

@@ -13,3 +13,6 @@ backups/
 
 # 5etools data mirror (npm run import:5etools)
 .cache/
+
+# Private gallery media
+/server/private/gallery/

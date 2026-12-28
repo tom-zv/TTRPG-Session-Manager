@@ -22,6 +22,7 @@ const SECTION_NAMES: Record<string, string> = {
   "encounter-manager": "Encounter Manager",
   compendium: "Compendium",
   notes: "Notes",
+  gallery: "Gallery",
   campaigns: "Campaigns",
 };
 

@@ -3,7 +3,17 @@ import collectionService from './collectionService.js';
 import { collectionToDTO, collectionWithItemsToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
 import { parseId } from 'src/api/requestParams.js';
+import { variantBytes, coverAsset } from '../../gallery/imageStore.js';
 import { isId } from '../macros/macroWrite.js';
+
+/** GM media cookie, like a sound. Only a rendered cover can leave the private store. */
+export async function collectionCover(req: Request, res: Response, next: NextFunction) {
+  try {
+    const bytes = await variantBytes(coverAsset(String(req.params.digest)), 'display');
+    res.set({ 'Cache-Control': 'private, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+    res.type('image/webp').send(bytes);
+  } catch (error) { next(error); }
+}
 
 // Valid collection types - macros are now handled separately
 const collectionTypes = ['playlist', 'ambience', 'sfx'];

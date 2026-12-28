@@ -1,3 +1,5 @@
+import { collectionCover } from './api/audio/collections/collectionController.js';
+import galleryRoutes from "./api/gallery/galleryRoutes.js";
 import express from 'express';
 import http from 'http';
 import cors from 'cors';
@@ -107,6 +109,7 @@ export function createApp() {
   app.put('/api/dnd5e/entities/:id/pc-sheet/build', boundedJson('4mb', 'Character build request body exceeds 4 MiB.'));
   // Notes parse their own bodies after the GM check, so they come before the app-wide parsers.
   app.use('/api/notes', notesRoutes);
+  app.use('/api/campaigns/:campaignId/gallery', galleryRoutes);
   app.use('/api/dnd5e/pc-options', pcCatalogRoutes);
   app.use('/api/dnd5e/effects', effectRoutes);
   app.use('/api/dnd5e/sources', sourceRoutes);
@@ -117,14 +120,13 @@ export function createApp() {
 
   // Static File Serving
   // -----------------
-  // Sounds for GMs, pictures for everybody signed in, from the public directory (TTRPG_PUBLIC_DIR when set).
-  // `private` keeps them out of shared caches; a browser asks again before each use, as with Express's default.
-  const mediaFiles = (root: string) => express.static(root, {
+  // Covers and sounds share the GM media cookie. Never expose the Gallery directory.
+  app.use('/audio', mediaAuth);
+  app.get('/audio/covers/:digest.webp', collectionCover);
+  app.use('/audio', express.static(serverConfig.audioDir, {
     cacheControl: false,
     setHeaders: res => { res.setHeader('Cache-Control', 'private, max-age=0'); },
-  });
-  app.use('/audio', mediaAuth({ gmOnly: true }), mediaFiles(serverConfig.audioDir));
-  app.use('/images', mediaAuth(), mediaFiles(path.join(serverConfig.publicDir, 'images')));
+  }));
 
   // API Routes
   // ---------

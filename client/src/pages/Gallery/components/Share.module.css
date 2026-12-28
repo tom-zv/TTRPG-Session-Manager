@@ -1,0 +1,91 @@
+.controls, .feedback, .row, .member {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+.controls {
+  padding-block: var(--spacing-xs);
+  line-height: 1.4;
+  font-size: var(--fs-sm);
+}
+
+.destination {
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.feedback, .error {
+  flex-basis: 100%;
+  color: var(--accent-text);
+}
+
+.error {
+  color: var(--danger-text);
+}
+
+.member {
+  padding: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.panel, .drop, .row label {
+  display: grid;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.row {
+  gap: var(--spacing-sm);
+}
+
+.row > input, .row label {
+  flex: 1;
+  gap: var(--spacing-xs);
+  font-size: var(--fs-sm);
+}
+
+.panel input, .panel select {
+  min-width: 0;
+  width: 100%;
+}
+
+.preview img {
+  max-width: 100%;
+  max-height: 40dvh;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  cursor: zoom-in;
+}
+
+.drop {
+  padding: var(--spacing-xl);
+  min-height: 13rem;
+  place-content: center;
+  justify-items: center;
+  background: var(--bg-secondary);
+  border: 1px dashed var(--border-color-light);
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.drop strong {
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+}
+
+.drop svg {
+  color: var(--accent-text);
+  font-size: var(--fs-xl);
+}
+
+.drop:hover, .member:hover {
+  background: var(--bg-hover);
+}

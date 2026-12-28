@@ -1,0 +1,87 @@
+.viewer {
+  width: 94vw;
+  height: 88dvh;
+}
+
+.viewer :global(.dialog-content) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.bar, .banner {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  color: var(--text-primary);
+}
+
+.bar strong, .banner strong {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--spacing-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar button, .dismiss {
+  display: grid;
+  place-items: center;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-lg);
+  color: inherit;
+}
+
+.bar button:hover, .dismiss:hover {
+  background: var(--bg-hover);
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-primary);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.stage > div, .stage img {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  object-fit: contain;
+}
+
+.stage > div {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.banner {
+  position: fixed;
+  z-index: var(--z-toast);
+  top: max(1rem, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(31rem, calc(100vw - 1rem));
+  background: var(--surface-popover);
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.banner img, .loading {
+  width: clamp(3.5rem, 16vw, 5rem);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}

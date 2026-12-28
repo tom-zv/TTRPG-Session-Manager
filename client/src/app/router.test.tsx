@@ -80,7 +80,8 @@ describe("GM audio workspace", () => {
     expect(within(nav()).getByRole("link", { name: "Compendium" })).toBeInTheDocument();
     expect(screen.queryByText("Encounter prep mounted")).not.toBeInTheDocument();
     expect(screen.queryByText("Notes Coming Soon")).not.toBeInTheDocument();
-    expect(within(nav()).getAllByRole("link").map(link => link.textContent)).toEqual(["Encounter", "Compendium"]);
+    expect(within(nav()).getAllByRole("link").map(link => link.textContent)).toEqual(["Encounter", "Compendium", "Gallery"]);
+    expect(within(nav()).queryByRole("button", { name: "Share image" })).not.toBeInTheDocument();
     expect(audioRequests).toEqual([]);
     expect(getSocket).not.toHaveBeenCalledWith("/download");
     expect(FakeHowl.instances).toHaveLength(0);
@@ -202,6 +203,23 @@ describe("GM audio workspace", () => {
       expect(compendium?.inert).toBe(false);
     });
   });
+});
+
+test("a player can open Gallery directly without a running encounter or the GM workspace", async () => {
+  server.use(
+    http.get("/api/campaigns", () => json({ campaigns: [{ id: 5, name: "Harbor", archived: false, driveUrl: null, description: "" }] })),
+    http.get("/api/campaigns/5/current-encounter", () => json({ encounter: null })),
+    http.get("/api/campaigns/5/encounter-history", () => json({ encounters: [] })),
+    http.get("/api/campaigns/5/gallery/index", () => json({ albums: [], images: [], sessions: [] })),
+  );
+  await import("src/pages/Gallery/components/Gallery.js");
+  renderWithProviders(<AppRoutes />, { route: "/gallery", user: player });
+
+  const gallery = within(await screen.findByRole("region", { name: "Campaign gallery" }));
+  expect(gallery.getByText("Harbor")).toBeInTheDocument();
+  expect(gallery.getByRole("button", { name: "Albums" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "Share image" })).not.toBeInTheDocument();
+  expect(audioRequests).toEqual([]);
 });
 
 describe("checking a stored session on load", () => {

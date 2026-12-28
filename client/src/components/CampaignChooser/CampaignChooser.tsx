@@ -1,23 +1,22 @@
-import React from "react";
-import { Link, useLocation } from "react-router-dom";
+import React, { useId } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "src/app/contexts/AuthContext.js";
-import { parseEncounterPath } from "src/app/campaignSelection.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { useJoinableCampaigns, useJoinCampaign, useReadWhileShown, WAITING_READ_MS } from "src/api/query/useCampaignQueries.js";
 import styles from "./CampaignChooser.module.css";
 
 /**
- * What the encounter section shows before a campaign is resolved: loading, a failed read, no
+ * What Encounter and Gallery show before a campaign is resolved: loading, a failed read, no
  * campaign at all (a GM creates one) or a list to choose from. A player also picks campaigns to
  * join here.
  */
-export const CampaignChooser: React.FC<{ isGm: boolean }> = ({ isGm }) => {
+export const CampaignChooser: React.FC<{ isGm: boolean; active?: boolean }> = ({ isGm, active = true }) => {
+  const headingId = useId();
   const { campaigns, error, select } = useCampaignSelection();
   const userId = useAuth().currentUser?.id ?? 0;
   // A player waits here for the GM to create a campaign or add them to one.
-  const shown = parseEncounterPath(useLocation().pathname) !== null;
-  useReadWhileShown(shown && !isGm, [CAMPAIGN_KEYS.list(userId), CAMPAIGN_KEYS.joinable(userId)], WAITING_READ_MS);
+  useReadWhileShown(active && !isGm, [CAMPAIGN_KEYS.list(userId), CAMPAIGN_KEYS.joinable(userId)], WAITING_READ_MS);
 
   if (error) return <p role="alert" className={styles.notice}>Could not load campaigns: {error.message}</p>;
   if (!campaigns) return <p className={styles.notice}>Loading campaigns…</p>;
@@ -29,8 +28,8 @@ export const CampaignChooser: React.FC<{ isGm: boolean }> = ({ isGm }) => {
 
   return (
     <>
-      <section className={styles.chooser} aria-labelledby="campaign-chooser-heading">
-        <h2 id="campaign-chooser-heading">Choose a campaign</h2>
+      <section className={styles.chooser} aria-labelledby={headingId}>
+        <h2 id={headingId}>Choose a campaign</h2>
         <ul className={styles.list}>
           {campaigns.map((campaign) => (
             <li key={campaign.id}>
@@ -47,6 +46,7 @@ export const CampaignChooser: React.FC<{ isGm: boolean }> = ({ isGm }) => {
 
 /** A player's campaigns to join. Joining selects the campaign. */
 const JoinCampaigns: React.FC = () => {
+  const headingId = useId();
   const { campaigns, select } = useCampaignSelection();
   const joinable = useJoinableCampaigns();
   const join = useJoinCampaign();
@@ -64,8 +64,8 @@ const JoinCampaigns: React.FC = () => {
   }
 
   return (
-    <section className={styles.chooser} aria-labelledby="campaign-join-heading">
-      <h2 id="campaign-join-heading">{hasCampaigns ? "Join another campaign" : "Join a campaign"}</h2>
+    <section className={styles.chooser} aria-labelledby={headingId}>
+      <h2 id={headingId}>{hasCampaigns ? "Join another campaign" : "Join a campaign"}</h2>
       {join.error && <p role="alert" className={styles.notice}>{join.error.message}</p>}
       <ul className={styles.list}>
         {joinable.data.map((campaign) => (

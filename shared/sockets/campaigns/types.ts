@@ -11,8 +11,13 @@ export enum CampaignSocketEvents {
   UNWATCH = "campaign:unwatch",
   /** Server → client, `CurrentEncounterChanged`, sent after the change is committed. */
   CURRENT_ENCOUNTER_CHANGED = "campaign:currentEncounterChanged",
+  GALLERY_CHANGED = "campaign:galleryChanged",
+  IMAGE_SHARED = "campaign:imageShared",
 }
 
 export type CampaignWatchRequest = { campaignId: number };
 
 export type CurrentEncounterChanged = { campaignId: number };
+
+export type GalleryChanged = { campaignId: number };
+export type ImageShared = GalleryChanged & { shareId: number };

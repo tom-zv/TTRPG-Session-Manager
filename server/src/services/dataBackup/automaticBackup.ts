@@ -1,4 +1,6 @@
 import { lstat, mkdir, rename, rm } from 'node:fs/promises';
+import { backUpOriginals } from '../../api/gallery/galleryFiles.js';
+import { assets } from '../../api/gallery/galleryModel.js';
 import path from 'node:path';
 import { dbConfig, serverConfig } from '../../config/server-config.js';
 import { corePool } from '../../db.js';
@@ -31,7 +33,7 @@ export async function backUpOnStart(directory = automaticBackupDir): Promise<voi
     if (await hasFreshSet(directory, console.warn) || await isTestDatabase(corePool)) return;
     await backUpIfDue(directory);
   } catch (error) {
-    console.error('AUTOMATIC BACKUP FAILED. No new backup was saved; the server keeps running.', error);
+    console.error('AUTOMATIC BACKUP FAILED. No complete set was saved. The server keeps running.', error);
   }
 }
 
@@ -61,6 +63,20 @@ async function takeBackup(directory: string): Promise<string> {
     await dumpSchemas(dbConfig, SCHEMAS, partial);
     const dump = await lstat(partial);
     if (!dump.isFile() || dump.size === 0) throw new Error('mysqldump did not produce a nonempty file.');
+    // New immutable files are published before their database rows. Reading after the dump
+    // covers every original referenced by it, including during concurrent imports.
+    try {
+      await backUpOriginals(await assets(corePool), path.join(directory, 'gallery-originals'));
+    } catch (cause) {
+      // Retain the database even when an original is missing. These dumps neither
+      // displace complete sets nor postpone the next attempt to save a complete one.
+      const fallback = path.join(directory, 'sql-only');
+      const file = path.join(fallback, path.basename(complete));
+      await mkdir(fallback, { recursive: true });
+      await rename(partial, file);
+      await pruneBackupSets(fallback, SETS_KEPT);
+      throw new Error(`Gallery backup incomplete. Saved the database alone at ${file}`, { cause });
+    }
     await rename(partial, complete);
   } finally {
     await rm(partial, { force: true });

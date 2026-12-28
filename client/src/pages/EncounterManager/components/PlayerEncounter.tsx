@@ -30,7 +30,7 @@ export const PlayerEncounter: React.FC = () => {
 
   const redirect = route?.campaignId === null && selected;
   if (route && urlUnavailable && !redirect) return <div className="page-container"><CampaignUnavailable /></div>;
-  if (!selected) return <div className="page-container"><CampaignChooser isGm={false} /></div>;
+  if (!selected) return <div className="page-container"><CampaignChooser isGm={false} active={route !== null} /></div>;
 
   return <>
     {/* The Encounter tab names no campaign. The board stays mounted beside the redirect, with what was marked on it. */}

@@ -6,6 +6,7 @@ import { apiError } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentHash, currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { GalleryContext } from "src/pages/Gallery/hooks/useGallery.js";
 import { NoteMarkdown } from "./NoteMarkdown.js";
 
 afterEach(() => {
@@ -210,6 +211,52 @@ test("An embedded image is loaded with the user's session token and shown with i
   expect(createObjectURL).toHaveBeenCalledOnce();
   expect(revokeObjectURL).not.toHaveBeenCalled();
   view.unmount();
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:vault-image");
+});
+
+test("A remote picture shares exactly its preview. A new campaign cannot reuse those bytes when the source fails.", async () => {
+  const user = userEvent.setup();
+  const { revokeObjectURL } = stubBlobUrls();
+  const preview = vi.fn();
+  const uploads: string[] = [];
+  const sends: unknown[] = [];
+  let downloads = 0;
+  server.use(
+    http.post("/api/campaigns/4/gallery/url-preview", () => {
+      downloads++;
+      return new HttpResponse("first-picture", { headers: { "Content-Type": "image/png" } });
+    }),
+    http.post("/api/campaigns/4/gallery/images", async ({ request }) => {
+      uploads.push(await request.text());
+      return HttpResponse.json({ imageId: 41, revision: 1, reused: false });
+    }),
+    http.post("/api/campaigns/4/gallery/shares", async ({ request }) => {
+      sends.push(await request.json());
+      return HttpResponse.json({ imageId: 41, revision: 2, shareId: 100, replayed: false, sharedAt: 1 });
+    }),
+    http.post("/api/campaigns/5/gallery/url-preview", () => apiError(502, "Unavailable")),
+  );
+  const url = "https://art.example/secret.png";
+  const note = (campaignId: number) => {
+    const scope = { userId: 1, gm: true, campaignId, active: true, name: "Table " + campaignId };
+    return <GalleryContext.Provider value={{ scope, preview, openPanel: vi.fn() }}>
+      <NoteMarkdown path="GM.md" content={`![Secret](${url})`} notePaths={[]} assetPaths={[]} />
+    </GalleryContext.Provider>;
+  };
+  const page = renderWithProviders(note(4), { route: "/notes", user: testUser() });
+  await user.click(await screen.findByRole("button", { name: "Preview image" }));
+  expect(preview).toHaveBeenCalledWith({ local: "blob:vault-image" });
+  expect(uploads).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Notify party" }));
+  await screen.findByText("Sent to party · Table 4");
+  expect(uploads).toEqual(["first-picture"]);
+  expect(downloads).toBe(1);
+  expect(sends).toEqual([{ audience: "party", mode: "notify", imageId: 41, expectedRevision: 1, requestId: expect.any(String) }]);
+
+  page.rerender(note(5));
+  expect(screen.queryByRole("button", { name: "Notify party" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("img", { name: "Secret" })).toHaveAttribute("src", url);
+  expect(screen.queryByRole("button", { name: "Notify party" })).not.toBeInTheDocument();
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:vault-image");
 });
 

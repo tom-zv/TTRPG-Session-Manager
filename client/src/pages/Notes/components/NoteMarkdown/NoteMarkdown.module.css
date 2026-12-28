@@ -1270,3 +1270,15 @@
 .previewBody > .markdown {
   font-size: inherit;
 }
+
+.galleryArt {
+  display: inline-flex;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.previewArt {
+  max-width: 100%;
+  cursor: zoom-in;
+}

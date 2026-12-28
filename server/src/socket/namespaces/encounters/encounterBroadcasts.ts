@@ -1,3 +1,5 @@
+import type { GalleryChanged, ImageShared } from "shared/sockets/campaigns/types.js";
+import type { GalleryChange } from "src/api/gallery/galleryChanges.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { getSocketIO } from "src/socket/index.js";
 import { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -99,5 +101,22 @@ export async function emitMemberReactionsChanged(namespace: Namespace, campaignI
     if (encounterId === null || viewerOf(socket)?.id !== userId) continue;
     const encounter = await encounterModel.getEncounterDetailsById(encounterId);
     if (encounter?.campaign_id === campaignId) socket.emit(EncounterSocketEvents.REACTIONS_CHANGED);
+  }
+}
+
+/** Private sends must not even invalidate an unrelated player's gallery. */
+export function emitGalleryChange(namespace: Namespace, change: GalleryChange) {
+  const { campaignId, players, liveShareId } = change;
+  const room = namespace.adapter.rooms.get(getCampaignRoom(campaignId));
+  if (!room) return;
+  for (const socketId of room) {
+    const socket = namespace.sockets.get(socketId);
+    if (!socket) continue;
+    const user = viewerOf(socket);
+    if (!user || (user.is_gm ? change.playersOnly : players !== "all" && !players.includes(user.id))) continue;
+    socket.emit(CampaignSocketEvents.GALLERY_CHANGED, { campaignId } satisfies GalleryChanged);
+    if (!user.is_gm && liveShareId) {
+      socket.emit(CampaignSocketEvents.IMAGE_SHARED, { campaignId, shareId: liveShareId } satisfies ImageShared);
+    }
   }
 }

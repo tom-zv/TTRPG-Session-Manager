@@ -20,6 +20,8 @@ export const builtInTermRows = (): VocabularyTerm[] =>
  * preparation for the HP its PCs would open on. A test that cares serves its own.
  */
 export const handlers = [
+  // The app shell reads this on every player campaign watch, independently of the active page.
+  http.get("/api/campaigns/:id/gallery/summary", () => HttpResponse.json({ unread: 0, latestShareId: 0 })),
   http.get("/api/dnd5e/vocabulary", () => HttpResponse.json({ terms: builtInTermRows() })),
   http.get("/api/dnd5e/sources", () => HttpResponse.json({ sources: [] })),
   http.post("/api/dnd5e/rules/resolve", async ({ request }) => {

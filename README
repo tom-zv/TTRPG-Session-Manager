@@ -50,7 +50,7 @@ For production, run `npm run build:all` and then `npm start` from the repository
 3. Under **Players**, choose **Invite a player**. Select **Copy** before **Done** and send the link privately. Registration requires a single-use link. It appears only once and expires after seven days. If the address was wrong, revoke the link and make a new one.
 4. The player opens the link while signed out, enters a username, email and password, and selects **Register**. Registration adds them to the campaign and signs them in. If prompted, they can log in with the new account.
 
-Players land in **Compendium** and can open **Encounter** for the selected campaign. Campaign management, Sound Manager and Notes are GM-only.
+Players land in **Compendium** and can open **Encounter** or [**Gallery**](docs/campaign-gallery.md) for the selected campaign. Campaign management, Sound Manager and Notes are GM-only.
 
 Players who already have an account can sign in and join any active campaign under **Join a campaign** in the campaign menu. A GM can also select them under **Add player**.
 
@@ -68,7 +68,7 @@ For owner-only chat in Notes, install a supported program and sign in under the 
 
 **Files outside MySQL** need separate protection.
 
-- **Media.** The audio database holds the library records. Back up the actual tracks and images separately, by default in `server/public/audio/` and `server/public/images/`.
+- **Media.** The audio database holds the library records. Back up the tracks in `server/public/audio/`. For campaign images and collection covers, keep `server/db/backups/auto/gallery-originals/` with the automatic SQL files. A manual dump needs a copy of `server/private/gallery/` (or `TTRPG_GALLERY_DIR`). If an image cannot be backed up, `db:status` reports the separate database dump under `auto/sql-only/`.
 - **Notes.** Set `NOTES_BACKUP_DIR` to the absolute path of an existing folder outside both the vault and the server’s public directory, ideally on another disk. Leave it blank to disable vault backups. In Notes, open **Vault backups** and choose **Back up now**. Saving a note in the app can also start a background backup if there’s none for that day. Vault backups skip dotfiles, hidden folders such as `.obsidian` and symbolic links.
 - **Drafts.** Unsaved note drafts stay in the browser’s local storage. Neither backup includes them. Save changes to the vault before switching devices or clearing browser data.
 
