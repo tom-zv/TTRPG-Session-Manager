@@ -61,7 +61,7 @@ async function paidSheets(db: PoolConnection, scope: Scope, campaignId: number, 
   const { user } = scope;
   const sheets = new Map<number, PoolStands>();
   const asked = new Set(history.flatMap(({ sheetUse, actorUserId }) =>
-    sheetUse?.pools.length && (user.is_gm || actorUserId === user.id) ? [sheetUse.entityId] : []));
+    (sheetUse?.pools.length || sheetUse?.artificer) && (user.is_gm || actorUserId === user.id) ? [sheetUse.entityId] : []));
   for (const entityId of asked) {
     const stands = await readPoolStands(db, entityId, viewerOf(scope, campaignId));
     if (stands) sheets.set(entityId, stands);
@@ -87,6 +87,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
   };
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
+  context.mayReadCast = entityId => sheets.has(entityId);
   context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.get(poolId) ?? null : undefined;
   const events = (await combatEventsModel.listForHistory(encounterId, db)).map(toCombatEventRecord);
   return { state, context, events, sheets };

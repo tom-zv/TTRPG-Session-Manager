@@ -1,3 +1,4 @@
+import { artificerActionCheck } from "./artificer/validation.js";
 import type { ReactionPayment } from "../../../DTO/pcSheets/reactions.js";
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
@@ -433,9 +434,10 @@ const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
   slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
   pool: object({ kind: choices("pool"), poolId }),
 });
+const artificerCast = optional(object({ focus: label, conduit: optional(confirmed) }));
 const reactionUse = object({
-  targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag,
-  expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reactionUsed: flag }),
+  targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag, artificer: artificerCast,
+  expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reactionUsed: flag, inventory: optional(integer(0, PC_LIMITS.revision)) }),
 });
 /** The values of a `useReaction` request. */
 export const validReactionUse = (value: unknown): boolean => reactionUse(value, "values") === undefined;
@@ -475,10 +477,26 @@ const originRef = matches(value => {
 }, "Expected one of the character's origins.");
 const coin = choices(...Object.keys(PC_COIN_VALUES));
 const spellIds = { sourceId: id, spellId: featureId };
+const startingPackage = optional(object({
+  optionId: catalogId, revision: integer(0, PC_LIMITS.revision), choice: choices("equipment", "gold", "manual"),
+  answers: list(object({ key: id, value: label }), 30),
+}));
 const commandFields = {
+  cauldron: { action: taggedVariant("type", {
+    withdraw: object({ type: choices("withdraw"), ally: optional(label) }),
+    give: object({ type: choices("give"), rowId, ally: label }),
+    consumed: object({ type: choices("consumed"), index: integer(0, 9) }),
+    expire: object({ type: choices("expire") }),
+  }) },
+  startingGear: { choices: object({
+    firstClass: startingPackage, background: startingPackage,
+    trinket: optional((value, path) => isInput(value) && "manual" in value
+      ? object({ manual: confirmed })(value, path) : object({ roll: integer(1, 100) })(value, path)),
+  }) },
+  artificer: { action: artificerActionCheck({ object, choices, optional, integer, list, taggedVariant, rowId, id, slotPoolId, catalogId, label, confirmed }) },
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
-  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, potionId: optional(catalogId), artificer: artificerCast }, rest: { rest },
   answerRecovery: { allowanceId: manualPoolId, accept: flag },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },

@@ -11,6 +11,8 @@ import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd
 import { pcWeaponTrained } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
+import { artificerOf } from "shared/domain/encounters/dnd5e/artificer/rules.js";
+import { PlanPicker } from "../../artificer/PlanPicker.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
 import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
@@ -272,6 +274,11 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       break;
     }
     case "manual":
+      if (definition.key.startsWith("item-plan-") && build && artificerOf(build)) {
+        body = <PlanPicker question={definition.key} value={draft.text ?? ""} disabled={disabled}
+          change={text => onChange({ ...draft, text, dirty: true })} />;
+        break;
+      }
       body = (
         <>
           <label htmlFor={textId} className={styles.muted}><RichText inline text={definition.text} /></label>

@@ -613,3 +613,47 @@ export async function fetchSpellUsage(db: Queryable, spell: { id: number; source
       .map(({ id, name }) => ({ id, name })),
   };
 }
+
+/** EFA pp. 7–8, 11. Preparation and the one-cantrip exchange use the class list. Storage also accepts reached subclass spells. */
+export async function fetchArtificerSpells(
+  db: PoolConnection, campaignId: number, classId: number, expanded: number[], always: number[],
+) {
+  const viewer = { isGm: false, campaignId };
+  if (!(await fetchListOptionIds(db, viewer, [classId])).length) return [];
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id, s.name, s.level, s.source, s.concentration, s.ritual,
+            (s.level BETWEEN 1 AND 3 AND s.casting_unit = 'action' AND s.material_consumed = 0) AS storable
+     ${fromSpells}
+     WHERE ${visibleTo(viewer)} AND s.import_key IS NOT NULL AND s.locally_edited = 0 AND s.level <= 5
+       AND (EXISTS (SELECT 1 FROM dnd5e.spell_list_entries l WHERE l.spell_id = s.id AND l.option_id = ?)
+            OR s.id IN (?) OR (s.level > 0 AND s.id IN (?)))
+     ORDER BY s.level, s.name, s.source`,
+    [campaignId, classId, expanded.length ? expanded : [0], always.length ? always : [0]],
+  );
+  return rows.map(row => ({
+    id: row.id as number, name: row.name as string, source: row.source as string, level: row.level as number, concentration: !!row.concentration,
+    storable: !!row.storable, ...(row.ritual && { ritual: true as const }),
+  }));
+}
+
+/** TCE's All-Purpose Tool requires membership on a published class list visible in this campaign. */
+export async function fetchToolCantrips(db: PoolConnection, campaignId: number, spellId?: number) {
+  const viewer = { isGm: false, campaignId };
+  const visibility = pcCatalogOptionVisibility("o", { campaignId });
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id, s.name, s.source, s.concentration
+     ${fromSpells}
+     WHERE ${visibleTo(viewer)} AND s.import_key IS NOT NULL AND s.locally_edited = 0 AND s.level = 0
+       AND EXISTS (
+         SELECT 1 FROM dnd5e.spell_list_entries l
+         JOIN dnd5e.pc_catalog_options o ON o.id = l.option_id
+         JOIN dnd5e.spell_list_imports i ON i.spell_id = l.spell_id AND i.option_key = o.import_key
+         WHERE l.spell_id = s.id AND o.kind = 'class' AND o.locally_edited = 0 AND ${visibility.sql}
+       ) ${spellId === undefined ? "" : "AND s.id = ?"}
+     ORDER BY s.name, s.source`,
+    [campaignId, ...visibility.params, ...(spellId === undefined ? [] : [spellId])],
+  );
+  return rows.map(row => ({
+    id: row.id as number, name: row.name as string, source: row.source as string, level: 0, concentration: !!row.concentration,
+  }));
+}

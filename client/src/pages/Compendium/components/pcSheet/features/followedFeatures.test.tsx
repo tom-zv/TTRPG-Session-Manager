@@ -194,3 +194,35 @@ test("a follower whose ability is none of the several it can follow asks in the 
   expect(recorder.saves[0].acquire?.map(({ optionId, selections }) => [optionId, selections?.map(answer => [answer.key, answer.selections[0].key])]))
     .toEqual([[first.id, [["spellcasting-ability", "int"]]], [follower.id, [["initiate-ability", "cha"]]]]);
 });
+
+test("changing to Dreadnaught sends Perfected Armor's answer even when it adds no counter", async () => {
+  const guardian = option(71, "Guardian", 3);
+  const dread = option(72, "Dreadnaught", 3);
+  const first = option(73, "Armor Model", 3, { choices: [{
+    key: "armor-model", label: "Choose an armor model", kind: "catalog", count: 1, options: [guardian, dread],
+  }] });
+  const upgrade = option(74, "Perfected Armor", 15, {
+    references: [{ relation: "mention", option: first }],
+    metadata: { groups: [{ id: "armor-model", label: "Armor model", alternatives: [
+      { id: "guardian", label: "Guardian", textOnly: true }, { id: "dreadnaught", label: "Dreadnaught", textOnly: true },
+    ] }] },
+  });
+  const model = { ...first, references: [{ relation: "mention" as const, option: upgrade }] };
+  const artificer = option(75, "Artificer", undefined, { kind: "class", references: [
+    { relation: "progression", option: model, level: 3 }, { relation: "progression", option: upgrade, level: 15 },
+  ] });
+  const options = new Map([guardian, dread, model, upgrade, artificer].map(entry => [entry.id, entry]));
+  const id = "inventor" as PcClassId;
+  const build: PcBuild = { ...base, classes: [{ id, origin: pcBuildOrigin(artificer), level: 15, hitDie: 8 }], startingClassId: id,
+    levels: Array.from({ length: 15 }, (_, i) => ({ level: i + 1, classId: id, spells: [] })) };
+  const drafts = { [`${artificer.id}@${id}>${artificer.id}:feature:${model.id}`]: {
+    "armor-model": { picks: [{ key: "1", label: guardian.name, catalogId: guardian.id }], dirty: true },
+  } };
+  const { requests } = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: artificer.id, classId: id }],
+    { ticks: {}, choices: drafts }, { options, failed: new Set() });
+  const before = acquireAsServer(build, emptyCaster.entity, requests, options);
+  const { acquire } = await edit(before, model.name, /^Dreadnaught/, options);
+  expect(acquire?.find(request => request.optionId === upgrade.id)).toMatchObject({
+    keys: [], selections: [{ key: "branch.armor-model", selections: [{ key: "dreadnaught" }] }],
+  });
+});

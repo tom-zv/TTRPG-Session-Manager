@@ -93,6 +93,7 @@ export function pcSpellPlaces(build: PcBuild, entry: PcClass): (spell: PcSpell) 
   const extra = new Set([...own.filter(mark => !mark.choice), ...others.flatMap(pcSpellMarks)]
     .filter(mark => mark.mark.startsWith(PC_SPELL_MARK)).map(mark => mark.id));
   return spell => {
+    if ("toolHours" in spell) return undefined;
     if (awards.has(spell.id)) return "spell";
     if (extra.has(spell.id) && (spell.level === 0 || spell.availability === "learned")) return undefined;
     return spell.level === 0 ? "cantrip" : "spell";

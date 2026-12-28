@@ -96,6 +96,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reviewedDamage?: ReviewedDamage;
   /** Only on a named reaction. */
   sheetUse?: SheetUse;
+  /** Bound Defensive Fields spent by this action. Private journal data only. */
+  artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
 }
 
 export interface ActionRecord extends NewAction {

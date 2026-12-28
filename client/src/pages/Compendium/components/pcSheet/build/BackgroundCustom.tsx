@@ -1,3 +1,4 @@
+import { RULE_TOOLS } from "shared/domain/encounters/dnd5e/pcTools.js";
 import { useId, useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
@@ -38,18 +39,6 @@ const ANY_ABILITY: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
   values: ABILITY_KEYS.map(ability => ({ value: ability, label: ABILITY_NAMES[ability] })), distributions: [[2, 1], [1, 1, 1]], ceiling: 20,
 };
 const ANY_FEAT: FamilyChoice = { kind: "feat", key: "custom-feat", label: "Feat", count: 1, filter: { families: [] } };
-
-/**
- * The tools a 2024 character can be proficient with, by the rules' names. A Compendium background's own tool
- * list (its instruments, with their items) comes first; these are offered beside it and for a typed one.
- */
-const RULE_TOOLS = [
-  "Alchemist's Supplies", "Brewer's Supplies", "Calligrapher's Supplies", "Carpenter's Tools", "Cartographer's Tools", "Cobbler's Tools",
-  "Cook's Utensils", "Glassblower's Tools", "Jeweler's Tools", "Leatherworker's Tools", "Mason's Tools", "Painter's Supplies", "Potter's Tools",
-  "Smith's Tools", "Tinker's Tools", "Weaver's Tools", "Woodcarver's Tools", "Disguise Kit", "Forgery Kit", "Herbalism Kit", "Navigator's Tools",
-  "Poisoner's Kit", "Thieves' Tools", "Dice Set", "Dragonchess Set", "Playing Cards", "Three-Dragon Ante Set", "Bagpipes", "Drum", "Dulcimer",
-  "Flute", "Horn", "Lute", "Lyre", "Pan Flute", "Shawm", "Viol",
-];
 
 /**
  * The custom parts while Origin is open. A key that is present is that part made custom (a switch that is on);

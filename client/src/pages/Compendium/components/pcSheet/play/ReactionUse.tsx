@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { ReactionPayment } from "shared/DTO/pcSheets/reactions.js";
+import type { ReactionPayment, ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -13,6 +14,13 @@ import { describeCounter } from "./ResourceCounter.js";
 import { useCatalogCastingTime } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
 
+/** Only named payments use this check. The board's manual mark and counter corrections remain separate. */
+export function useReactionBlock(named = true) {
+  const { reactions, sheet } = usePcSheetAdapter();
+  if (!named || !reactions?.use) return undefined;
+  return reactions.blockedReason === undefined ? sheetReactionIssue(sheet) : reactions.blockedReason ?? undefined;
+}
+
 /** The named reaction a control stands for, as the server will resolve it. Undefined outside a running fight. */
 export function useNamedReaction(find: ((entry: ActionEntry, sheet: PcSheet) => boolean) | undefined): ActionEntry | undefined {
   const { sheet, reactions } = usePcSheetAdapter();
@@ -22,18 +30,20 @@ export function useNamedReaction(find: ((entry: ActionEntry, sheet: PcSheet) => 
   return entry && isNamedReaction(entry) ? entry : undefined;
 }
 
-type SendUse = (request: { entry: ActionEntry; payment?: ReactionPayment; pool?: PcPoolView; override: boolean }) => Promise<"done" | "kept">;
+type SendUse = (request: { entry: ActionEntry; payment?: ReactionPayment; pool?: PcPoolView; override: boolean; artificer?: ReactionRequest["artificer"] }) => Promise<"done" | "kept">;
 
 /** Sends one use with what the sheet and the board show now. `kept`: it was refused, and the control's note says why. */
 export function useSendReaction(command: CommandState): SendUse {
   const { sheet, reactions } = usePcSheetAdapter();
-  return async ({ entry, payment, pool, override }) => {
-    if (!reactions?.use) return "kept";
+  const blocked = useReactionBlock();
+  return async ({ entry, payment, pool, override, artificer }) => {
+    if (blocked || !reactions?.use) return "kept";
     const { use, spent } = reactions;
-    const { build, play } = sheet.revisions;
+    const { build, play, inventory } = sheet.revisions;
     let unanswered = false;
     const outcome = await command.submit(async () => {
-      const answer = await use(entry.label, { key: entry.key, payment, override, expected: { build, play, reactionUsed: spent } });
+      const answer = await use(entry.label, { key: entry.key, payment, override, ...artificer && { artificer },
+        expected: { build, play, reactionUsed: spent, ...artificer && { inventory } } });
       if (answer.kind !== "unanswered") return answer;
       unanswered = true;
       // The board says that no answer came. Nothing is known here, so nothing is announced.
@@ -175,7 +185,8 @@ export function UseReaction({ entry, inline = false }: { entry: ActionEntry; inl
     return () => { mounted.current = false; };
   }, []);
   const offered = !!reactions?.use && !inGrave && !reactions.barred;
-  const allowed = offered && canRun(context, "spendPool");
+  const blocked = useReactionBlock();
+  const allowed = offered && !blocked && canRun(context, "spendPool");
   const pools = linkedPools(sheet, entry);
   const empty = pools.length > 0 && pools.every(pool => pool.current < 1);
   // Buried, paused or with nothing left to pay: an open choice goes, it is not left to pay later.
@@ -199,6 +210,7 @@ export function UseReaction({ entry, inline = false }: { entry: ActionEntry; inl
   return (
     <span className={inline ? styles.useInline : styles.useHost}>
       <Button ref={button} size="sm" data-use disabled={!allowed || empty || command.blocked} aria-disabled={command.locked || reactions.locked || undefined}
+        aria-description={blocked}
         aria-label={`Use ${entry.label}${price ? ` · ${price}` : ""} · Reaction`} aria-expanded={asking} aria-controls={asking ? panelId : undefined}
         // With nothing left the words stand in its place, as on a spell without slots.
         className={empty ? "visually-hidden" : undefined}
@@ -208,6 +220,7 @@ export function UseReaction({ entry, inline = false }: { entry: ActionEntry; inl
         Use
       </Button>
       {empty && <span className={styles.none}>None left</span>}
+      {inline && blocked && <span role="status" className={styles.none}>{blocked}</span>}
       {choice && (inline ? <div id={panelId} className={styles.inlineChoice}>{choice}</div> : (
         <Popover id={panelId} label={`Use ${entry.label}`} anchorRef={button} align="end" portalContainer={modalContainer(anchor)}
           className={styles.popover} onClose={() => setAnchor(null)}>

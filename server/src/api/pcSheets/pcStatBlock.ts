@@ -13,6 +13,7 @@ import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetVa
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { workshopGear } from "shared/domain/encounters/dnd5e/artificer/benefits.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -174,6 +175,17 @@ export async function syncPcStatBlock(
   };
   const next = { ac, skills, saves, passivePerception, size, printedDetails, hp: settled?.hp ?? entity.hp };
   if (!sameJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
+  if (play?.artificer && !sameJson(play, workshopGear(play, rows))) {
+    const row = settled?.row ?? await lockPcSheetRow(connection, entityId);
+    const updated = workshopGear(play, rows, !!await readLivePc(connection, entityId, row));
+    const carried = updated.tempHp !== play.tempHp;
+    const moved = settled && entity.hp !== settled.hp;
+    const playRevision = row.playRevision + Number(!moved);
+    const carryRevision = row.carryRevision + Number(carried && !moved);
+    if (playRevision > PC_LIMITS.revision || carryRevision > PC_LIMITS.revision) throw revisionLimit();
+    await storePcPlay(connection, entityId, updated, { play: playRevision, carry: carryRevision });
+    return { row: { ...row, play: updated, playRevision, carryRevision }, currentHp: settled ? settled.currentHp : await readPcCurrentHp(connection, entityId) };
+  }
   return settled;
 }
 

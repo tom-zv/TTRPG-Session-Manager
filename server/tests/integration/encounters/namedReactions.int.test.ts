@@ -162,6 +162,32 @@ test("nobody uses a reaction for someone in the Grave or in reserve, and a burie
   expect(await t.standing()).toEqual({ ...READY, dice: 3 });
 });
 
+test("incapacity blocks paid and free reactions for both users, leaving the manual mark and counters editable", async () => {
+  const t = await reactionTable();
+  const player = await t.join(t.mira);
+  for (const name of ["Incapacitated", "Stunned", "Unconscious", "Paralyzed", "Petrified"]) {
+    await t.send({ type: "setConditions", values: {
+      targetId: LIN, conditions: [{ name, duration: null, startedOnRound: null }],
+    } });
+    const before = await t.stored();
+    const refusal = { success: false, error: `${name} prevents reactions.` };
+    expect(await t.use(player)).toEqual(refusal);
+    expect(await t.use(t.table, { key: "sidestep" })).toEqual(refusal);
+    expect((await t.stored()).version).toBe(before.version);
+    expect(await t.standing()).toEqual(READY);
+  }
+
+  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: true } });
+  expect((await t.use(t.table, { key: "parry", payment: dice })).success).toBe(false);
+  const correction = { kind: "spendPool", poolId: "dice", amount: 1 } as const;
+  await t.command(correction);
+  expect(await t.standing()).toEqual({ ...READY, dice: 3, spent: true });
+  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: false } });
+  await t.send({ type: "setConditions", values: { targetId: LIN, conditions: [{ name: "Prone", duration: null, startedOnRound: null }] } });
+  expect(await t.use(player)).toEqual({ success: true });
+  expect(await t.standing()).toEqual({ ...READY, dice: 3, slots: 1, spent: true });
+});
+
 test("a hidden character's use tells the table no name, and no stamp or count reaches any client", async () => {
   const t = await reactionTable();
   const sam = await t.join(t.sam);

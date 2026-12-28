@@ -1,3 +1,6 @@
+import type { PcCauldron, PcCauldronAction } from "./bubblingCauldron.js";
+import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
+import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState } from "./artificer.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -561,6 +564,9 @@ export interface PcOptionalRecovery extends PcRecoveryOffer {
 }
 
 export interface PcPlayState {
+  cauldron?: PcCauldron;
+  startingGear?: PcStartingReceipts;
+  artificer?: ArtificerState;
   version: 1;
   xp: number;
   inspired: boolean;
@@ -611,6 +617,8 @@ export interface PcPoolView {
 }
 
 export interface PcSpellView extends PcSpell {
+  /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
+  toolHours?: number;
   /** Closed set for a bound spell. Missing pool means the corresponding debit is unavailable. */
   rights?: { withSlot: boolean; ritual: boolean; atWill: boolean; poolId?: PcPoolId };
   sourceId: PcSpellSourceId;
@@ -692,6 +700,8 @@ export interface PcInventoryRow extends DnD5eInventoryEntry {
 }
 
 export interface PcItemCopyState {
+  cauldron?: true;
+  artificer?: ArtificerCopy;
   attuned?: true;
   /** Server-owned marker and shared item identity for copies of a custom item. */
   customAttunement?: { identity: string };
@@ -920,6 +930,9 @@ export type PcCastingPayment =
 export type PcSettleMaxHpCommand = PcExpected<"build" | "play"> & { kind: "settleMaxHp" };
 
 export type PcSheetCommand =
+  | (PcExpected<"build" | "play" | "inventory"> & { kind: "cauldron"; action: PcCauldronAction })
+  | (PcExpected<"build" | "play" | "inventory"> & { kind: "startingGear"; choices: PcStartingChoices })
+  | (PcExpected<"build" | "play" | "inventory"> & { kind: "artificer"; action: ArtificerAction })
   | (PcExpected<"build" | "play"> & (
     | { kind: "setHp"; hp: number }
     | { kind: "damage"; amount: number }
@@ -927,7 +940,7 @@ export type PcSheetCommand =
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean }
   ))

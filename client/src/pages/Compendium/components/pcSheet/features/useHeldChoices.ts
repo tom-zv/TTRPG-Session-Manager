@@ -140,6 +140,9 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
           && request.selections?.some(answer => answer.key === choice.key || (choice.branch && answer.key === `branch.${choice.branch.groupId}`)));
       };
       const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at) || adopts(request, at)
+        // A follower's own answer must change even if its new branch grants nothing. Perfected Armor
+        // drops the former model's counter when Dreadnaught replaces Guardian or Infiltrator.
+        || (request.featureId !== undefined && request.featureId !== feature.id && request.selections?.some(answer => answer.key === "branch.armor-model"))
         // So does an effect of an answer that no line names.
         || (option?.id === request.optionId && request.selections !== undefined && pcHasBranchEffects(option)));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point

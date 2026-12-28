@@ -206,7 +206,7 @@ export function pcWithoutDisplacedBranches(
  * `after`, holding the counters its features lost to a change of answer: their spent uses stay in play under their IDs, so
  * the same counter comes back with them (D4). Marked on the owner of the answer, which stays.
  */
-function pcWithRestingPools(before: PcBuild, after: PcBuild, owner: PcOriginRef): PcBuild {
+export function pcWithRestingPools(before: PcBuild, after: PcBuild, owner: PcOriginRef): PcBuild {
   const held = new Set<string>(after.pools.map(pool => pool.id));
   const marks = before.pools.filter(pool => !held.has(pool.id) && pool.source.catalogId !== undefined && pool.resourceKey !== undefined
     && pool.recovery.length > 0 && pool.recovery.every(rule => rule.on === "long"))

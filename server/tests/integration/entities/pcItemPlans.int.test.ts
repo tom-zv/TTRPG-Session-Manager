@@ -3,10 +3,22 @@ import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcConditionId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
+import type { ArtificerAction, ArtificerOptions } from 'shared/DTO/pcSheets/artificer.js';
+import { knownPlans } from 'shared/domain/encounters/dnd5e/artificer/plans.js';
+import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
+import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
+import { import5eToolsItems } from 'src/imports/5etools/5eToolsItemImportService.js';
 import { dnd5ePool } from 'src/db.js';
 import { asToken } from '../../support/http.js';
+import type { EncounterHistory } from 'shared/DTO/encounterHistory.js';
+import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
+import encounterService from 'src/api/encounters/encounterService.js';
+import { addEntity, damage } from '../../fixtures/encounters.js';
+import { reviewed } from '../../fixtures/lifecycle.js';
+import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
+import { startSocketServer } from '../../support/socket.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
@@ -30,8 +42,25 @@ const records = () => ({ classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|
 const plan = (slot: number | 'armor', id: string, named?: string): PcFeatureChoice[] =>
   [picks(`branch.item-plan-${slot}`, [id, id]), ...(named ? [picks(`item-plan-${slot}-${id}`, ['manual', named])] : [])];
 
+/** Concrete printings for the open rows in Build, plus ineligible items and family variants. */
+function pinnedItems() {
+  type Record = { name: string; source: string; inherits?: { source: string } };
+  const rows = (file: string, key: string) => (JSON.parse(readFileSync(join(pinnedData, file), 'utf8')) as { [k: string]: Record[] })[key];
+  const names = ['Alchemy Jug', 'Bag of Holding', 'Clockwork Amulet', 'Cloak of Billowing', 'Broom of Flying', 'Wand of Secrets',
+    'Potion of Healing', 'Potion of Growth', 'Potion of Flying', '+1 Wand of the War Mage', 'Wand of Magic Detection', 'Spell-Refueling Ring', "Harkon's Bite", '+1 All-Purpose Tool', '+1 Wraps of Unarmed Power', 'Manifold Tool', 'Mind Sharpener', 'Repulsion Shield'];
+  return buildItemImportPlan({
+    items: { item: rows('items.json', 'item').filter(row => (['XDMG', 'EFA', 'RHW', 'TCE'].includes(row.source) && names.includes(row.name)) || (row.source === 'XPHB' && ['Shovel', 'Torch'].includes(row.name))) },
+    base: { itemProperty: rows('items-base.json', 'itemProperty'),
+      baseitem: rows('items-base.json', 'baseitem').filter(row => row.source === 'XPHB' && ['Leather Armor', 'Dagger'].includes(row.name)) },
+    variants: { magicvariant: rows('magicvariants.json', 'magicvariant').filter(row => row.inherits?.source === 'XDMG' && row.name === 'Cast-Off Armor') },
+  });
+}
+let planItems: ReturnType<typeof pinnedItems> | undefined;
+
 async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earlier?: Parameters<typeof pinnedWorld>[1]) {
   const made = await pinnedWorld(first, earlier);
+  planItems ??= pinnedItems();
+  expect((await import5eToolsItems(planItems, { revision: 'pinned' })).failed).toBe(0);
   const options = new Map<number, PcCatalogOptionDetail>();
   const readAll = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
@@ -103,7 +132,19 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
   /** The saved answers, as the feature lists them. */
   const known = (sheet: PcSheet, name = 'Replicate Magic Item') => Object.fromEntries(featureOf(sheet, name).choices.map(({ key, selections }) => [key.replace('branch.', ''), selections[0].label]));
   const gear = async () => (await asToken(made.http.get(`/api/dnd5e/entities/${made.id}/inventory?campaignId=${made.campaign.id}`), made.owner.token).expect(200)).body as unknown;
-  return { ...made, gear, options, readAll, named, featureOf, preview, take, level, edit, open, offers, known };
+  const list = async () => (await asToken(made.http.get(`/api/dnd5e/entities/${made.id}/pc-sheet/artificer?campaignId=${made.campaign.id}`),
+    made.owner.token).expect(200)).body as ArtificerOptions;
+  const act = async (sheet: PcSheet, action: ArtificerAction, status = 200) => {
+    const result = await made.command({ kind: 'artificer', expected: sheet.revisions, action });
+    if (result.status !== status) throw new Error(JSON.stringify(result.body).slice(0, 400));
+    return made.read();
+  };
+  const rest = async (sheet: PcSheet, kind: 'long' | 'short' = 'long') => {
+    const { build, play } = sheet.revisions;
+    await made.command({ kind: 'rest', expected: { build, play }, rest: { kind, completed: true } }).expect(200);
+    return made.read();
+  };
+  return { ...made, gear, options, readAll, named, featureOf, preview, take, level, edit, open, offers, known, list, act, rest };
 }
 
 const FOUR = [...plan(1, 'alchemy-jug'), ...plan(2, 'common-item', 'Clockwork Amulet'), ...plan(3, 'common-item', 'Cloak of Billowing'), ...plan(4, 'bag-of-holding')];
@@ -113,7 +154,7 @@ const START = {
 };
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('item plans', () => {
-  test('are learned at 2, 6 and 10, exchanged by editing, and Undo takes only the one of its level', async () => {
+  test('are learned at 2, 6 and 10, exchanged once per class level, and restored when that level is undone', async () => {
     const made = await world();
     const { named, level, take, edit, known, open, offers, featureOf, undo, options, unchanged, save, read, owner, gear } = made;
     const [artificer, feature] = [named('Artificer'), named('Replicate Magic Item')];
@@ -138,11 +179,282 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await save({ expectedRevision: sheet.revisions.build, build: sheet.build }).expect(409);
     sheet = await read();
     expect(known(sheet)).toEqual({ ...ten, 'item-plan-1': 'Elven Chain' });
+    await edit(400, feature.name, plan(4, 'wand-of-secrets'), owner.token);
     sheet = await undo(10, [...options.values()]);
-    expect(known(sheet)).toEqual({ ...START, 'item-plan-1': 'Elven Chain', 'item-plan-5': 'Armor +1' });
+    expect(known(sheet)).toEqual({ ...START, 'item-plan-5': 'Armor +1' });
     expect(open(sheet, feature.name)).toEqual([]);
     sheet = await undo(6, [...options.values()].filter(option => option.id !== feature.id));
-    expect(known(sheet)).toEqual({ ...START, 'item-plan-1': 'Elven Chain' });
+    expect(known(sheet)).toEqual(START);
+  });
+
+  test('crafting debits the purse once, rechecks visibility during work, and delivers to Gear', async () => {
+    const { named, level, act, read, http, id, campaign, owner, gm, command } = await world();
+    let sheet = await level(named('Artificer'), 1);
+    await command({ kind: 'addCoin', coin: 'gp', amount: 16, expected: { play: sheet.revisions.play } }).expect(200);
+    sheet = await read();
+    const gold = sheet.play.coins.gp;
+    const craft = await asToken(http.get(`/api/dnd5e/entities/${id}/pc-sheet/artificer?campaignId=${campaign.id}&craft=Shovel`), owner.token).expect(200);
+    const [shovel] = (craft.body as ArtificerOptions).items;
+    expect(shovel.valueCp).toBe(200);
+    const start = { type: 'craft', itemId: shovel.id, tool: "Tinker's Tools", tools: true, assistants: 0, materials: true } as const;
+    sheet = await act(sheet, start);
+    expect(sheet.play.coins.gp).toBe(gold - 1);
+    expect(sheet.play.artificer?.project).toMatchObject({ name: 'Shovel', hours: 8, costCp: 100 });
+    await act(sheet, start, 409);
+    const work = { type: 'work', hours: 4, materials: true } as const;
+    sheet = await act(sheet, work);
+    const hide = async (hidden: boolean) => asToken(http.put(`/api/dnd5e/items/${shovel.id}/visibility`), gm.token)
+      .send({ scope: 'library', hidden }).expect(200);
+    await hide(true);
+    expect((await read()).play.artificer?.project?.itemId).toBeUndefined();
+    await act(sheet, work, 409);
+    await hide(false);
+    sheet = await act(await read(), work);
+    expect(sheet.play.artificer?.project).toBeUndefined();
+    expect(sheet.play.coins.gp).toBe(gold - 1);
+    expect(sheet.inventory.items.filter(row => row.itemId === shovel.id)).toHaveLength(1);
+  });
+
+  test('only visible eligible plans become individual items. Charge, drain and plan replacement settle the same copies after reload', async () => {
+    const { named, level, edit, list, act, rest, read, command, gm, http } = await world();
+    const feature = named('Replicate Magic Item');
+    const answers = [...plan(1, 'wand-of-secrets'), ...plan(2, 'wand-of-the-war-mage-1'), ...plan(3, 'bag-of-holding'), ...plan(4, 'common-item', 'Clockwork Amulet')];
+    let sheet = await level(named('Artificer'), 6, [[feature, answers]]);
+    expect(knownPlans(sheet.build).map(p => p.key)).toEqual(['wand of secrets', 'wand of the war mage +1', 'bag of holding', 'clockwork amulet']);
+    const { items } = await list();
+    expect(items.some(item => item.name === 'Potion of Healing' || item.name === "Harkon's Bite")).toBe(false);
+    await edit(400, feature.name, plan(5, 'common-item', 'Potion of Healing'));
+    await edit(400, feature.name, plan(5, 'common-item', 'Imaginary Charm'));
+    const secrets = items.find(row => row.name === 'Wand of Secrets')!;
+    const attack = items.find(row => row.name === '+1 Wand of the War Mage')!;
+    const wand = { type: 'replicate', plan: 'wand of secrets', itemId: secrets.id, tools: true } as const;
+    await act(sheet, wand, 409);
+    sheet = await rest(sheet);
+    await act(sheet, { ...wand, itemId: attack.id }, 409);
+    const stale = sheet;
+    sheet = await act(sheet, wand);
+    await act(stale, wand, 409);
+    await act(sheet, wand, 409);
+    sheet = await act(sheet, { ...wand, itemId: attack.id, plan: 'wand of the war mage +1', attune: true, prerequisiteMet: true });
+    expect(sheet.calculated.attunement.used).toBe(1);
+    const [first, second] = sheet.inventory.items;
+    expect([first.chargeCapacity, second.copy?.attuned]).toEqual([3, true]);
+    await command({ kind: 'spendCharge', rowId: first.rowId, amount: 3, expected: { inventory: sheet.revisions.inventory } }).expect(200);
+    sheet = await act(await read(), { type: 'charge', rowId: first.rowId, slot: 'slot:2' });
+    expect(sheet.inventory.items[0].copy?.charges?.current).toBe(2);
+    const capacity = () => sheet.calculated.pools.find(p => p.id === 'slot:2')?.capacity;
+    const usual = capacity();
+    sheet = await act(sheet, { type: 'drain', rowId: second.rowId });
+    expect([capacity(), sheet.calculated.attunement.used]).toEqual([usual! + 1, 0]);
+    await act(sheet, { type: 'drain', rowId: first.rowId }, 409);
+    sheet = await rest(sheet);
+    expect(capacity()).toBe(usual);
+    await asToken(http.put(`/api/dnd5e/items/${secrets.id}/visibility`), gm.token).send({ scope: 'library', hidden: true }).expect(200);
+    expect((await list()).items.some(row => row.id === secrets.id)).toBe(false);
+    await act(await read(), wand, 409);
+    await edit(200, feature.name, plan(1, 'alchemy-jug'));
+    expect((await read()).inventory.items).toEqual([]);
+  });
+
+  test('only the held Repulsion Shield spends a charge and a depleted copy recovers at dawn', async () => {
+    const { named, level, act, list, read, replaceInventory, command } = await world();
+    await level(named('Artificer'), 1);
+    const shield = (await list()).items.find(item => item.plans.includes('repulsion-shield'))!;
+    expect(shield).toBeDefined();
+    await replaceInventory([{ itemId: shield.id, name: 'Twin shields', quantity: 2, equipped: true }]);
+    let sheet = await read();
+    const stack = sheet.inventory.items[0];
+    expect(stack.chargeCapacity).toBe(4);
+    const reaction = { type: 'repel', rowId: stack.rowId, hit: true, target: 'Ogre', distance: 15 } as const;
+    await act(sheet, { ...reaction, distance: 16 }, 400);
+    await act(sheet, { type: 'sharpener', rowId: stack.rowId, failedConcentration: true }, 409);
+    sheet = await act(sheet, reaction);
+    expect(sheet.inventory.items.map(row => [row.quantity, row.copy?.charges?.current, !!row.equipped])).toEqual([[1, undefined, false], [1, 3, true]]);
+    expect(sheet.play.artificer?.last).toContain('Ogre');
+    await act(sheet, reaction, 409);
+    const used = sheet.inventory.items[1];
+    for (let i = 0; i < 3; i++) sheet = await act(sheet, { ...reaction, rowId: used.rowId });
+    await act(sheet, { ...reaction, rowId: used.rowId }, 409);
+    const recover = async (dawn: boolean) => {
+      await command({ kind: 'rest', rest: { kind: 'long', completed: true, dawn }, expected: sheet.revisions }).expect(200);
+      sheet = await read();
+      const copy = sheet.inventory.items.find(row => row.rowId === used.rowId)!;
+      return copy.copy?.charges?.current ?? copy.chargeCapacity;
+    };
+    expect(await recover(false)).toBe(0);
+    expect(await recover(true)).toBeGreaterThanOrEqual(1);
+  });
+
+  test('attuned All-Purpose Tool borrows only from visible, published class lists and casts through the Artificer', async () => {
+    const first = records();
+    first.classFile.class.push({ name: 'Warlock', source: 'XPHB', edition: 'one' });
+    const { named, level, list, act, rest, command, replaceInventory, read, save, hide, http, owner, gm, campaign } = await world(first);
+    const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
+    const { results } = await import5eToolsSpells(spells.filter(spell => spell.name === 'Eldritch Blast'), { listLookup: () => ['class:warlock|xphb'] });
+    expect(results).toHaveLength(1);
+    let sheet = await level(named('Artificer'), 1);
+    const source = { id: 'casting', origin: { name: 'Artificer' }, classId: ID, ability: 'int', spells: [] };
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: [source] } }).expect(200);
+    const tools = await asToken(http.get(`/api/dnd5e/items?search=All-Purpose%20Tool&campaignId=${campaign.id}`), owner.token).expect(200);
+    const item = (tools.body.items as { id: number; name: string }[]).find(row => row.name === '+1 All-Purpose Tool')!;
+    await replaceInventory([{ name: 'My screwdriver', itemId: item.id, quantity: 1 }]);
+    sheet = await read();
+    const rowId = sheet.inventory.items[0].rowId;
+    const shape = { type: 'shapeTool', rowId, form: "Cartographer's Tools" } as const;
+    await act(sheet, shape, 409);
+    await command({ kind: 'attune', completedRest: true, prerequisiteMet: true, rowId,
+      expected: { build: sheet.revisions.build, inventory: sheet.revisions.inventory } }).expect(200);
+    sheet = await act(await read(), shape);
+    expect(sheet.play.artificer?.toolForms?.[0]).toEqual({ rowId, itemId: item.id, form: shape.form });
+    const options = await list();
+    expect(options.toolCantrips?.map(row => row.name)).toEqual(['Eldritch Blast']);
+    const borrow = { type: 'borrowCantrip', rowId, spellId: options.toolCantrips![0].id } as const;
+    await hide(named('Warlock').id);
+    expect((await list()).toolCantrips).toEqual([]);
+    await act(sheet, borrow, 409);
+    await hide(named('Warlock').id, false);
+    sheet = await act(sheet, borrow);
+    await act(sheet, borrow, 409);
+    const held = sheet.calculated.spells.find(row => row.toolHours === 8)!;
+    expect(held).toMatchObject({ name: 'Eldritch Blast', ability: 'int', prepared: true });
+    expect(sheet.build.spellSources[0].spells).toEqual([]);
+    const cast = { kind: 'cast', sourceId: held.sourceId, spellId: held.id, payment: { kind: 'atWill' }, artificer: { focus: rowId } };
+    await command({ ...cast, artificer: undefined, expected: sheet.revisions }).expect(409);
+    expect((await read()).revisions).toEqual(sheet.revisions);
+    await command({ ...cast, expected: sheet.revisions }).expect(200);
+    expect((await read()).play.artificer?.cast).toMatchObject({ spellId: held.id, focus: rowId });
+    const hideTool = (hidden: boolean) => asToken(http.put(`/api/dnd5e/items/${item.id}/visibility`), gm.token)
+      .send({ scope: 'library', hidden }).expect(200);
+    await hideTool(true);
+    sheet = await read();
+    expect(sheet.play.artificer?.toolUses).toEqual([]);
+    expect(sheet.play.artificer?.toolForms).toEqual([]);
+    expect(sheet.calculated.spells.some(spell => !!spell.toolHours)).toBe(false);
+    await command({ ...cast, expected: sheet.revisions }).expect(409);
+    await hideTool(false);
+    expect((await read()).calculated.spells.some(spell => !!spell.toolHours)).toBe(true);
+    sheet = await rest(await read());
+    await command({ ...cast, expected: sheet.revisions }).expect(409);
+    await act(sheet, borrow, 409);
+  });
+
+  test('an ordinary Wizard cauldron spends its slot, tracks vials across rests and clears only its stock on a successful recast', async () => {
+    const made = await world({ classFile: pinnedClasses(['wizard', 'XPHB']) });
+    const { named, level, read, rest, save, command, http, owner, gm, campaign, replaceInventory } = made;
+    const name = "Tasha's Bubbling Cauldron";
+    const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
+    const { results } = await import5eToolsSpells(spells.filter(row => row.name === name));
+    const spellId = results[0].spellId!;
+    const itemList = await asToken(http.get(`/api/dnd5e/items?campaignId=${campaign.id}`), owner.token).expect(200);
+    const potion = (wanted: string) => (itemList.body.items as { id: number; name: string }[]).find(item => item.name === wanted)!.id;
+    const healing = potion('Potion of Healing');
+    const growth = potion('Potion of Growth');
+    let sheet = await level(named('Wizard'), 13);
+    const chosen = { spellId, name, source: 'XPHB', level: 6, availability: 'alwaysPrepared' };
+    const spellSources = [
+      { id: 'w', origin: { name: 'Wizard' }, classId: ID, ability: 'int', spells: [{ id: 'pot', ...chosen }] },
+      { id: 'other', origin: { name: 'Other source' }, ability: 'cha', spells: [{ id: 'again', withSlot: true, ...chosen }] },
+    ];
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources },
+      entity: { abilityScores: { ...sheet.entity.abilityScores, int: 18, cha: 8 } } }).expect(200);
+    await replaceInventory([{ name: 'Bought separately', itemId: healing, quantity: 1 }]);
+    sheet = await read();
+    const cast = { kind: 'cast', sourceId: 'w', spellId: 'pot', potionId: healing, payment: { kind: 'slot', poolId: 'slot:6' } };
+    const run = async (request: object, status = 200) => {
+      const response = await command({ expected: sheet.revisions, ...request });
+      if (response.status !== status) throw new Error(`HTTP ${response.status} · ${JSON.stringify([response.body.error, response.body.message, response.body.reason, response.body.domain])}`);
+      sheet = await read();
+    };
+    const draw = { kind: 'cauldron', action: { type: 'withdraw' } };
+    const slots = () => sheet.calculated.pools.find(pool => pool.id === 'slot:6')!.current;
+    const stock = () => sheet.inventory.items.map(row => row.copy?.cauldron ? 'vial' : row.name);
+    await run({ ...cast, potionId: potion('Potion of Flying') }, 409);
+    await run({ ...cast, potionId: potion('Alchemy Jug') }, 409);
+    expect(slots()).toBe(1);
+    await run(cast);
+    expect([slots(), sheet.play.cauldron]).toEqual([0, { potionId: healing, remaining: 4, allies: [] }]);
+    const old = sheet.revisions;
+    await run(draw);
+    await run({ ...draw, expected: old }, 409);
+    await run({ kind: 'cauldron', action: { type: 'withdraw', ally: 'Scout' } });
+    expect(stock()).toEqual(['Bought separately', 'vial']);
+    expect(sheet.play.cauldron).toEqual({ potionId: healing, remaining: 2, allies: ['Scout'] });
+    await run(cast, 409);
+    const hidden = async (hidden: boolean) => asToken(http.put(`/api/dnd5e/items/${healing}/visibility`), gm.token)
+      .send({ scope: 'library', hidden }).expect(200);
+    await hidden(true);
+    await run(draw, 409);
+    expect(sheet.play.cauldron?.potionId).toBeUndefined();
+    await hidden(false);
+    sheet = await rest(sheet, 'short');
+    expect(sheet.play.cauldron).toEqual({ potionId: healing, remaining: 0, allies: ['Scout'] });
+    await run(draw, 409);
+    sheet = await rest(sheet);
+    expect(stock()).toEqual(['Bought separately', 'vial']);
+    const recast = { ...cast, sourceId: 'other', spellId: 'again', potionId: growth };
+    await run({ ...recast, expected: { ...sheet.revisions, inventory: old.inventory } }, 409);
+    expect([stock(), slots(), sheet.play.cauldron?.allies]).toEqual([['Bought separately', 'vial'], 1, ['Scout']]);
+    await run(recast);
+    expect([stock(), slots(), sheet.play.cauldron]).toEqual([['Bought separately'], 0, { potionId: growth, remaining: 1, allies: [] }]);
+    await run(draw);
+    expect(sheet.inventory.items[1].itemId).toEqual(growth);
+    await run(draw, 409);
+    await run({ kind: 'consumeItem', rowId: sheet.inventory.items[1].rowId, amount: 1 });
+    expect(stock()).toEqual(['Bought separately']);
+  });
+
+  test('stores an unprepared action spell once, keeps spent uses through a rest and exchanges only an ordinary cantrip', async () => {
+    const { named, level, list, act, rest, read, save, replaceInventory, onList, createSpell, command } = await world();
+    const klass = named('Artificer');
+    const names = ['Fire Bolt', 'Acid Splash', 'Web', 'Sanctuary', 'Revivify'];
+    const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
+    const { results } = await import5eToolsSpells(spells.filter(spell => names.includes(spell.name)));
+    expect(results).toHaveLength(names.length);
+    for (const { spellId } of results) await onList(spellId!, klass.id);
+    await onList(await createSpell('Created Locally'), klass.id);
+    let sheet = await level(klass, 11);
+    const options = await list();
+    expect(options.spells.map(spell => spell.name)).toEqual(['Acid Splash', 'Fire Bolt', 'Web']);
+    const [acid, fire, web] = options.spells;
+    expect(options.preparations?.map(spell => spell.name)).toEqual(['Sanctuary', 'Web', 'Revivify']);
+    const first = { ...sheet.build, spellSources: [{ id: 'casting', origin: { name: 'Artificer' }, classId: ID, spells: [
+      { id: 'acid', spellId: acid.id, name: acid.name, source: acid.source, level: 0, availability: 'learned' },
+      { id: 'ordinary', spellId: web.id, name: web.name, source: web.source, level: 2, availability: 'preparable' },
+    ] }] };
+    await save({ expectedRevision: sheet.revisions.build, build: first }).expect(200);
+    await replaceInventory([{ name: "Tinker's Tools", quantity: 1 }]);
+    sheet = await read();
+    const { id: sourceId, spells: learned } = sheet.build.spellSources[0];
+    const old = learned.find(spell => spell.name === 'Web')!.id;
+    await command({ kind: 'setPrepared', sourceId, spellId: old, prepared: true, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    sheet = await read();
+    const swap: ArtificerAction = { type: 'prepare', changes: [{ from: old, spellId: options.preparations![0].id }] };
+    await act(sheet, swap, 409);
+    sheet = await rest(sheet);
+    await act(sheet, { ...swap, changes: [{ from: old, spellId: fire.id }] }, 409);
+    sheet = await act(sheet, swap);
+    expect(sheet.calculated.spells.find(spell => spell.id === old)).toMatchObject({ name: 'Sanctuary', prepared: true });
+    const rowId = sheet.inventory.items[0].rowId;
+    const from = sheet.build.spellSources[0].spells[0].id;
+    sheet = await act(sheet, { type: 'swapCantrip', from, spellId: fire.id });
+    expect(sheet.build.spellSources[0].spells[0]).toMatchObject({ spellId: fire.id, name: 'Fire Bolt' });
+    await act(sheet, { type: 'swapCantrip', from, spellId: acid.id }, 409);
+    const store = { type: 'store', rowId, spellId: web.id } as const;
+    await act(sheet, { ...store, spellId: acid.id }, 409);
+    sheet = await act(sheet, store);
+    expect(sheet.play.artificer?.stored?.spell).toMatchObject({ name: 'Web', concentration: true, details: { castingTime: expect.any(String) } });
+    const remaining = () => sheet.calculated.pools.find(p => p.source.name === 'Spell-Storing Item')?.current;
+    expect(remaining()).toBe(2);
+    sheet = await act(sheet, { type: 'useStored' });
+    await act(sheet, { type: 'useStored' }, 409);
+    await act(sheet, store, 409);
+    sheet = await rest(sheet);
+    expect(remaining()).toBe(1);
+    sheet = await act(sheet, { type: 'useStored' });
+    expect(sheet.play.artificer?.stored).toBeUndefined();
+    sheet = await act(sheet, store);
+    expect(remaining()).toBe(2);
+    expect(sheet.calculated.pools.filter(p => p.kind === 'slot').every(pool => pool.current === pool.capacity)).toBe(true);
   });
 
   test('are known once each, an open row once for each item named, and only from the tables of the level', async () => {
@@ -163,6 +475,16 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(known(await read())).toEqual(START);
   });
 
+  test('a Wondrous Item answer cannot repeat a named plan using the catalog spelling of its bonus', async () => {
+    const { named, level, edit, read } = await world();
+    const feature = named('Replicate Magic Item');
+    const artificer = named('Artificer');
+    await level(artificer, 2, [[feature, plan(1, 'wraps-of-unarmed-power-1')]]);
+    await level(artificer, 10);
+    await edit(400, feature.name, plan(6, 'uncommon-item', '+1 Wraps of Unarmed Power'));
+    expect(knownPlans((await read()).build).map(entry => entry.key)).toEqual(['wraps of unarmed power, +1']);
+  });
+
   test('a plan cleared in Edit choices frees its item for another plan in the same save', async () => {
     const { named, level, preview, save, read, known, featureOf } = await world();
     const feature = named('Replicate Magic Item');
@@ -177,6 +499,182 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
       : { ...entry, choices: [...entry.choices.filter(choice => !changed.has(choice.key)), ...moved] }) } }).expect(200);
     const after = known(await read());
     expect([after['item-plan-1'], after['item-plan-4']]).toEqual(['Bag of Holding', undefined]);
+  });
+
+  test('a Dreadnaught chooses its attack ability, gains reach and loses it again when doffed', async () => {
+    const { named, level, read, act, owner, http, campaign, replaceInventory } = await world();
+    const model = named('Armor Model', 'subclassFeature');
+    await level(named('Artificer'), 15, [[model, [picks('armor-model', ['new-0', 'Dreadnaught',
+      { catalogId: named('Dreadnaught', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
+    const gear = await asToken(http.get(`/api/dnd5e/items?search=Leather%20Armor&campaignId=${campaign.id}`), owner.token).expect(200);
+    const armor = (gear.body.items as { id: number; name: string }[]).find(row => row.name === 'Leather Armor')!;
+    await replaceInventory([{ itemId: armor.id, name: armor.name, quantity: 1, equipped: true }]);
+    const worn = await read();
+    const { rowId, name, itemId } = worn.inventory.items[0];
+    const attack = (sheet: PcSheet) => sheet.calculated.attacks.find(row => row.name === 'Force Demolisher');
+    expect(attack(worn)).toBeUndefined();
+    const designated = await act(worn, { type: 'armor', tools: true, rowId });
+    expect(attack(designated)?.range).toBe('10 ft.');
+    const powerful = await act(designated, { type: 'armorAbility', ability: 'usual' });
+    expect(attack(powerful)).toMatchObject({ roll: { ability: 'str' }, damage: [{ ability: 'str', dice: { count: 2, sides: 6 } }] });
+    await act(powerful, { type: 'armorAbility', ability: 'int' });
+    const clever = await read();
+    expect(attack(clever)).toMatchObject({ roll: { ability: 'int' }, damage: [{ ability: 'int' }] });
+    expect(attack(clever)?.rollValue).toBe(clever.calculated.abilities.int.modifier + clever.calculated.proficiency + 1);
+    const giant = await act(clever, { type: 'armorPower', model: 'Dreadnaught', size: 'Huge' });
+    expect(giant.calculated.size).toBe('huge');
+    expect(attack(giant)?.range).toBe('20 ft.');
+    const push = { type: 'demolish', target: 'Ogre', size: 'large', distance: 10, direction: 'push' } as const;
+    expect((await act(giant, push)).play.artificer?.last).toContain('Push Ogre 10 ft.');
+    await replaceInventory([{ rowId, name, itemId, quantity: 1, equipped: false }]);
+    const doffed = await read();
+    expect(attack(doffed)).toBeUndefined();
+    expect(doffed.calculated.size).toBe(worn.calculated.size);
+    await act(doffed, push, 409);
+  });
+
+  test('only the bound Guardian field follows damage, grant, correction, Undo, Redo, Reset and End', async () => {
+    const { named, level, read, command, act, id, gm, owner, http, campaign, replaceInventory } = await world();
+    const model = named('Armor Model', 'subclassFeature');
+    await level(named('Artificer'), 12, [[model, [picks('armor-model', ['new-1', 'Guardian',
+      { catalogId: named('Guardian', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
+    const gear = await asToken(http.get(`/api/dnd5e/items?search=Leather%20Armor&campaignId=${campaign.id}`), owner.token).expect(200);
+    const armor = (gear.body.items as { id: number; name: string }[]).find(row => row.name === 'Leather Armor')!;
+    await replaceInventory([{ itemId: armor.id, name: armor.name, quantity: 1, equipped: true }]);
+    const worn = await read();
+    const { rowId, name, itemId } = worn.inventory.items[0];
+    const setArmor = (equipped: boolean) => replaceInventory([{ rowId, name, itemId, quantity: 1, equipped }]);
+    const armored = await act(worn, { type: 'armor', tools: true, rowId });
+    const { build, play } = armored.revisions;
+    await command({ kind: 'setHp', hp: 1, expected: { build, play } }).expect(200);
+    const raised = await act(await read(), { type: 'defensiveField' });
+    expect(raised.vitals.tempHp).toBe(12);
+
+    const server = await startSocketServer();
+    const boardId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: campaign.id, name: 'Workshop', gm_notes: [],
+    }, gm.user);
+    const board = await scriptedEncounterClient(await server.connect('/encounter', gm.token), boardId, 'Workshop');
+    const operations: unknown[] = [];
+    board.socket.on('encounter:operation', event => operations.push(event));
+    const send = async (...events: DnD5eEncounterEvent[]) => {
+      const version = board.state.version + 1;
+      await board.send(events);
+      await board.waitForVersion(version);
+      return version;
+    };
+    const reverse = async (version: number) => {
+      const history = await asToken(http.get(`/api/dnd5e/encounters/${boardId}/history`), gm.token).query({ undone: 'show' }).expect(200);
+      expect(history.text).not.toMatch(/artificerFields|fieldOnReset/);
+      const entry = (history.body as EncounterHistory).entries.find(row => row.version === version);
+      if (!entry?.correction?.ok) throw new Error(JSON.stringify(entry));
+      await send({ type: 'history', values: entry.correction.preview });
+    };
+    const check = async (hp: number, field?: number) => {
+      const sheet = await read();
+      expect([sheet.vitals.tempHp, sheet.play.artificer?.field]).toEqual([hp, field]);
+      expect(sheet.play.artificer).not.toHaveProperty('fieldOnReset');
+      return sheet.revisions.play;
+    };
+    const start = { type: 'startCombat', values: {} } as const;
+    await send(addEntity(id), addEntity(id));
+    await send(start);
+    const opening = await check(12, 12);
+    await send({ type: 'setTempHp', values: { targetId: 1, tempHp: 5 } });
+    await send(damage(0, 4));
+    expect(await check(8, 12)).toBe(opening);
+    await send({ type: 'setTempHp', values: { targetId: 0, tempHp: 7, correction: true } });
+    expect(await check(7, 12)).toBe(opening);
+    const tie = await send({ type: 'setTempHp', values: { targetId: 0, tempHp: 7 } });
+    expect(await check(7)).toBe(opening + 1);
+    await reverse(tie);
+    await check(7, 12);
+    await reverse(tie);
+    await check(7);
+    await send(await reviewed(boardId, 'resetEncounter'));
+    await check(12, 12);
+    await send(start);
+    const hit = await send(damage(0, 12));
+    await check(0);
+    await reverse(hit);
+    await check(12, 12);
+    await reverse(hit);
+    await check(0);
+    await send({ type: 'setTempHp', values: { targetId: 0, tempHp: 5 } });
+    await send(await reviewed(boardId, 'endCombat'));
+    await check(5);
+    await setArmor(false);
+    await check(5);
+    expect(JSON.stringify(operations)).not.toMatch(/artificerFields|fieldOnReset|artificer|classId/i);
+  });
+
+  test('a Reanimator uses the installed modifications until losing level 9, with no stale or unearned triggers', async () => {
+    const { named, level, act, options, undo } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Reanimator|RHW']) });
+    const [artificer, reanimator, plans] = [named('Artificer'), named('Reanimator', 'subclass'), named('Replicate Magic Item')];
+    await level(artificer, 2, [[plans, FOUR]]);
+    const before = await level(artificer, 9, [[plans, plan(5, 'shield-1')]], reanimator);
+    const { proficiency, abilities } = before.calculated;
+    const dc = 8 + proficiency + abilities.int.modifier;
+    const gaunt = { type: 'gaunt', target: 'Ogre', startsWithin10: true, save: dc - 1 } as const;
+    const moist = { type: 'moist', target: 'Ogre', hitWithin10: true } as const;
+    await act(before, gaunt, 409);
+    let sheet = await act(before, { type: 'createCompanion', kind: 'companion', tools: true, modifications: ['Gaunt', 'Moist'] });
+    sheet = await act(sheet, gaunt);
+    expect(sheet.play.artificer?.last).toContain('Ogre · Wisdom ' + (dc - 1) + ' vs DC ' + dc + ' · Frightened');
+    await act(before, moist, 409);
+    sheet = await act(sheet, { ...gaunt, save: dc });
+    expect(sheet.play.artificer?.last).toContain('Saved');
+    sheet = await act(sheet, moist);
+    expect(sheet.play.artificer?.last).toContain(`Ogre takes ${Math.max(0, abilities.int.modifier)} Acid damage`);
+    expect(sheet.play.artificer?.companions?.[0].hp).toBe(50);
+    sheet = await undo(9, [...options.values()]);
+    expect(sheet.play.artificer?.companions).toMatchObject([{ hp: 45, modifications: [] }]);
+    await act(sheet, gaunt, 409);
+    await act(sheet, moist, 409);
+  });
+
+  test('undoing Battle Smith removes its defender and allows an initial defender again on retaking level 3', async () => {
+    const { named, level, act, options, undo } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Battle Smith|EFA']) });
+    const [artificer, smith] = [named('Artificer'), named('Battle Smith', 'subclass')];
+    const make = { type: 'createCompanion', kind: 'defender', tools: true } as const;
+    await level(artificer, 2, [[named('Replicate Magic Item'), FOUR]]);
+    let sheet = await act(await level(artificer, 3, [], smith), make);
+    expect(sheet.play.artificer?.companions).toEqual([{ kind: 'defender', hp: 20 }]);
+    await act(sheet, make, 409);
+    sheet = await undo(3, [...options.values()]);
+    expect(sheet.play.artificer?.companions).toEqual([]);
+    expect(sheet.play.artificer?.last).toBeUndefined();
+    await act(sheet, make, 409);
+    sheet = await act(await level(artificer, 3, [], smith), make);
+    expect(sheet.play.artificer?.companions).toEqual([{ kind: 'defender', hp: 20 }]);
+  });
+
+  test('Flash on a persistent sheet requires the ability to react and spends only after that condition clears', async () => {
+    const { named, level, act, command, read } = await world();
+    const initial = await level(named('Artificer'), 7, [[named('Replicate Magic Item'), FOUR]]);
+    const flash = { type: 'flash', target: 'You', roll: 8 } as const;
+    await command({ kind: 'setConditions', conditions: [{ id: 'held' as PcConditionId, name: 'Paralyzed' }],
+      expected: initial.revisions }).expect(200);
+    const held = await read();
+    expect((await act(held, flash, 409)).revisions).toEqual(held.revisions);
+    await command({ kind: 'setConditions', conditions: [], expected: held.revisions }).expect(200);
+    const ready = await read();
+    const left = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.label === 'Flash of Genius')!.current;
+    expect(left(ready)).toBe(left(initial));
+    expect(left(await act(ready, flash))).toBe(left(ready) - 1);
+  });
+
+  test('Arcane Jolt validates the owned recipient and saves the defender HP with its one paid use', async () => {
+    const { named, level, act } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Battle Smith|EFA']) });
+    const sheet = await level(named('Artificer'), 9, [[named('Replicate Magic Item'), FOUR]], named('Battle Smith', 'subclass'));
+    const made = await act(sheet, { type: 'createCompanion', kind: 'defender', tools: true });
+    const hurt = await act(made, { type: 'companion', index: 0, operation: 'damage', amount: 8 });
+    const jolt = { type: 'jolt', mode: 'healing', target: { ally: 'defender' }, amount: 10 } as const;
+    expect((await act(hurt, { ...jolt, target: { ally: 'homunculus' } }, 409)).revisions).toEqual(hurt.revisions);
+    const count = (row: PcSheet) => row.calculated.pools.find(pool => pool.label === 'Arcane Jolt')!.current;
+    const healed = await act(hurt, jolt);
+    expect([healed.play.artificer?.companions?.[0].hp, count(healed), healed.vitals.currentHp]).toEqual([50, count(hurt) - 1, hurt.vitals.currentHp]);
+    expect((await act(healed, jolt, 409)).revisions).toEqual(healed.revisions);
   });
 
   test('come with one more Armor plan at Armorer 9, which goes with that level', async () => {

@@ -667,3 +667,11 @@ async function appendInventoryItem(
 }
 
 export default { getInventory, replaceInventory, appendInventoryItem };
+
+/** A Build write already holds this inventory lock and settles its own stats and HP from the surviving rows. */
+export async function pruneArtificerItems(connection: PoolConnection, locked: LockedInventory, ids: ReadonlySet<string>) {
+  const items = locked.items.filter(row => !row.copy?.artificer || !ids.has(row.rowId));
+  if (items.length === locked.items.length) return locked;
+  const revision = await writeInventory(connection, locked.entityId, items);
+  return { ...locked, items, revision };
+}

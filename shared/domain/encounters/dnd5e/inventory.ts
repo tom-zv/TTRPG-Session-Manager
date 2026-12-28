@@ -7,6 +7,8 @@ import {
   type ItemEffect,
   type ItemRarity,
 } from "../../dnd5e/item.js";
+import type { ArtificerCopy } from "shared/DTO/pcSheets/artificer.js";
+import { isArtificerCopy } from "./artificer/rules.js";
 import { isFeaturedNpc, type EntitySettings } from "./settings.js";
 
 /**
@@ -55,6 +57,8 @@ export type DnD5eInventoryRowId = string;
  * copy preserves its state and link, and requires quantity one.
  */
 export type DnD5eInventoryCopyState = {
+  cauldron?: true;
+  artificer?: ArtificerCopy;
   attuned?: true;
   /** Shared identity that lets copies of a custom (unlinked) item be attuned; see PcItemCopyState. */
   customAttunement?: { identity: string };
@@ -272,7 +276,9 @@ export function validateInventory(value: unknown): DnD5eInventoryItem[] {
 function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eInventoryCopyState | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) throw new Error(`${row}: copy state must be an object`);
-  const { attuned, charges, customAttunement } = raw;
+  const { attuned, charges, customAttunement, artificer, cauldron } = raw;
+  if (cauldron !== undefined && cauldron !== true) throw new Error(`${row}: invalid cauldron vial`);
+  if (artificer !== undefined && !isArtificerCopy(artificer)) throw new Error(`${row}: invalid Artificer copy`);
   if (attuned !== undefined && typeof attuned !== "boolean") throw new Error(`${row}: attuned must be true or false`);
   let validCharges: DnD5eInventoryCopyState["charges"];
   if (charges !== undefined && charges !== null) {
@@ -294,6 +300,8 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
     validCustom = { identity };
   }
   const state: DnD5eInventoryCopyState = {
+    ...(cauldron && { cauldron }),
+    ...(artificer ? { artificer } : {}),
     ...(attuned === true ? { attuned: true as const } : {}),
     ...(validCustom ? { customAttunement: validCustom } : {}),
     ...(validCharges ? { charges: validCharges } : {}),

@@ -1,5 +1,6 @@
 import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
+import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import type { PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
@@ -54,7 +55,7 @@ const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
 
 /** Worn or wielded makes a difference: a visible weapon, armor or shield, or an item with effects. Always true while equipped, so it can be taken off. */
 export const isEquippable = (row: PcInventoryRow): boolean =>
-  Boolean(row.equipped || row.rules?.weapon || row.rules?.effects?.length || WORN_CATEGORY.test(row.rules?.category ?? ""));
+  Boolean(row.equipped || row.rules?.weapon || row.rules?.effects?.length || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
 
 type GearContribution = { text: string; overruled?: true };
 export type GearContributions = {

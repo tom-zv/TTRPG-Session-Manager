@@ -24,6 +24,8 @@ export interface ReversalContext extends ActionRun {
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
   /** Current binding facts from the sheet, never inferred from the action log. */
   bindings: readonly PcAuthorityFact[];
+  /** Private casting decisions can change even with no payment. */
+  mayReadCast?: (entityId: number) => boolean;
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
 }
@@ -84,10 +86,11 @@ export type PoolStands = ReadonlyMap<number, ReadonlyMap<PcPoolId, PoolStand>>;
  * A rewind keeps a pool that fails at any step, whole. Its Redo skips the pools on that record, whatever they stand at now.
  * Anything else is refused by one such pool, and by a sheet that the viewer may not read.
  */
-function walkPools({ poolOf }: ReversalContext, targets: readonly ActionRecord[], kind: ActionReversal["kind"], left: readonly KeptPool[]) {
+function walkPools({ poolOf, mayReadCast }: ReversalContext, targets: readonly ActionRecord[], kind: ActionReversal["kind"], left: readonly KeptPool[]) {
   const redo = kind === "redo";
   const uses = new Map<number, Map<PcPoolId, PoolFact[]>>();
   for (const { sheetUse } of redo ? targets : [...targets].reverse()) {
+    if (sheetUse?.artificer && !mayReadCast?.(sheetUse.entityId)) return "forbidden";
     if (!sheetUse?.pools.length) continue;
     const pools = uses.get(sheetUse.entityId) ?? new Map<PcPoolId, PoolFact[]>();
     uses.set(sheetUse.entityId, pools);

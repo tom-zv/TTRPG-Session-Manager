@@ -1,30 +1,8 @@
+import { ARMOR_PLANS as ARMOR, ARTIFICER_PLANS as PLANS, PLAN_LEVELS, planRows as from } from "shared/domain/encounters/dnd5e/artificer/plans.js";
 import type { SavedAlternative, SavedQuestion } from "./featureBenefits.js";
 
 // The items an Artificer learns to make, by the level of the printed table (C6c-5), worded as the record prints them. An
 // answer is a known recipe: it adds no item, effect, attunement or charge. `itemPlans.test.ts` reads the tables again.
-
-/** The rows of one printed table, from this Artificer level on. */
-const from = (level: number, ...labels: string[]): SavedAlternative[] => labels.map(label => ({ label, level }));
-/** An open row: each item named there is a plan of its own. */
-const open = (level: number, id: string, label: string): SavedAlternative => ({ id, label, level, typed: "Name the item. Each different item is its own plan." });
-
-/** EFA p8, the four Magic Item Plans tables of `classFeature:replicate magic item|artificer|efa|2|efa`. */
-const PLANS: readonly SavedAlternative[] = [
-  ...from(2, "Alchemy Jug", "Bag of Holding", "Cap of Water Breathing"),
-  open(2, "common-item", "Common magic item that isn't a Potion, a Scroll, or cursed"),
-  ...from(2, "Goggles of Night", "Manifold Tool", "Repeating Shot", "Returning Weapon", "Rope of Climbing", "Sending Stones", "Shield +1",
-    "Wand of Magic Detection", "Wand of Secrets", "Wand of the War Mage +1", "Weapon +1", "Wraps of Unarmed Power, +1"),
-  ...from(6, "Armor +1", "Boots of Elvenkind", "Boots of the Winding Path", "Cloak of Elvenkind", "Cloak of the Manta Ray", "Dazzling Weapon",
-    "Eyes of Charming", "Eyes of Minute Seeing", "Gloves of Thievery", "Helm of Awareness", "Lantern of Revealing", "Mind Sharpener",
-    "Necklace of Adaptation", "Pipes of Haunting", "Repulsion Shield", "Ring of Swimming", "Ring of Water Walking", "Sentinel Shield",
-    "Spell-Refueling Ring", "Wand of Magic Missiles", "Wand of Web", "Weapon of Warning"),
-  ...from(10, "Armor of Resistance", "Dagger of Venom", "Elven Chain", "Ring of Feather Falling", "Ring of Jumping", "Ring of Mind Shielding", "Shield, +2"),
-  open(10, "uncommon-item", "Uncommon Wondrous Item that isn't cursed"),
-  ...from(10, "Wand of the War Mage, +2", "Weapon, +2", "Wraps of Unarmed Power, +2"),
-  ...from(14, "Armor, +2", "Arrow-Catching Shield", "Flame Tongue"),
-  open(14, "rare-item", "Rare Wondrous Item that isn't cursed"),
-  ...from(14, "Ring of Free Action", "Ring of Protection", "Ring of the Ram"),
-];
 
 const LIST = "item-plan";
 
@@ -38,14 +16,7 @@ const plan = (slot: string, label: string, alternatives: readonly SavedAlternati
  * EFA p8, the Plans Known column: 4 at 2, then one more at 6, 10, 14 and 18. Each plan is a question of its own, so the
  * one learned at 10 stays the sixth whatever it is exchanged for, and Undo of 10 takes that one.
  */
-export const ITEM_PLANS: readonly SavedQuestion[] = [2, 2, 2, 2, 6, 10, 14, 18].map((level, at) => plan(`${at + 1}`, `Magic item plan ${at + 1}`, PLANS, level));
-
-/**
- * The rows in the Armor category, by the item records: body armor (LA, MA, HA), a shield (S), or a variant of them. The open
- * common row is one too, for a common magic armor. A Wondrous Item is another category.
- */
-const ARMOR = new Set(["common-item", "Shield +1", "Armor +1", "Repulsion Shield", "Sentinel Shield", "Armor of Resistance", "Elven Chain", "Shield, +2",
-  "Armor, +2", "Arrow-Catching Shield"]);
+export const ITEM_PLANS: readonly SavedQuestion[] = PLAN_LEVELS.map((level, at) => plan(`${at + 1}`, `Magic item plan ${at + 1}`, PLANS, level));
 
 /** EFA p16, Armor Replication: one more plan, of the Armor category only. */
 export const ARMOR_PLAN: SavedQuestion = plan("armor", "Armor plan", PLANS.filter(({ id, label }) => ARMOR.has(id ?? label))

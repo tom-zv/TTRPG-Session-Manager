@@ -102,6 +102,32 @@ async function open(host: Host) {
 const riposte = { name: /^Use Riposte/ };
 
 describe.each(HOSTS)("a named reaction on the sheet of the %s", host => {
+  test("incapacity arriving on the board disables Use and Cast, even with a payment chooser already open", async () => {
+    const { user, area } = await open(host);
+    const shield = { name: "Cast Shield" };
+    await waitFor(() => expect(area.getByRole("button", shield)).toBeEnabled());
+    await user.click(area.getByRole("button", shield));
+    const chooser = within(screen.getByRole("dialog", shield));
+    expect(chooser.getByRole("group", { name: "Use" })).toBeVisible();
+    deliver({ type: "setConditions", values: { targetId: PC, conditions: [{ name: "Stunned", duration: 1, startedOnRound: 1 }] } });
+    expect(await chooser.findByText("Stunned prevents reactions.")).toBeVisible();
+    expect(chooser.queryByRole("group", { name: "Use" })).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(area.getByRole("button", riposte)).toBeDisabled();
+    expect(area.getByRole("button", shield)).toBeDisabled();
+    expect(area.getByText("Stunned prevents reactions.")).toBeVisible();
+    await user.click(area.getByRole("tab", { name: "Spells" }));
+    expect(area.getByRole("button", shield)).toBeDisabled();
+    expect(area.getByText("Stunned prevents reactions.")).toBeVisible();
+    expect(uses()).toEqual([]);
+    expect(commands).toEqual([]);
+    deliver({ type: "setConditions", values: { targetId: PC, conditions: [] } });
+    await waitFor(() => expect(area.getByRole("button", shield)).toBeEnabled());
+    await user.click(area.getByRole("tab", { name: "Play" }));
+    expect(area.getByRole("button", riposte)).toBeEnabled();
+    expect(area.getByRole("button", shield)).toBeEnabled();
+  });
+
   test("one press of Use pays with its counter and marks in one request, and nothing is sent to the sheet", async () => {
     const { user, area } = await open(host);
     await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());

@@ -10,6 +10,7 @@ import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
+import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -19,6 +20,7 @@ import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dn
 import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
+import { artificerBoardEffects, releaseArtificerField, restoreArtificerField, type ArtificerFieldChange } from "./history/artificerField.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { sameJson } from "shared/domain/sameJson.js";
 
@@ -142,8 +144,15 @@ function advance(value: number): number {
   return value + 1;
 }
 
-function setBinding(pc: LockedPc, binding: PcSheetRow["binding"]) {
+function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], reset = true) {
   pc.row.binding = binding;
+  if (!binding && pc.row.play) {
+    const released = releaseArtificerField(pc.row.play, reset);
+    if (released !== pc.row.play) {
+      pc.row.play = released;
+      pc.playChanged = true;
+    }
+  }
   if (!binding && pc.row.play?.offers?.length) {
     pc.row.play = { ...pc.row.play, offers: [] };
     pc.playChanged = true;
@@ -192,6 +201,7 @@ export class PcEncounterAuthority {
   private readonly now = Date.now();
   /** Characters whose sheet this request wrote on its own, beside the locked rows here. */
   private readonly written = new Set<number>();
+  readonly artificerFields: ArtificerFieldChange[] = [];
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
   /** Whether the character's sheet is bound to exactly this combatant. Another copy has no part in its resources. */
@@ -206,11 +216,32 @@ export class PcEncounterAuthority {
     this.written.add(entityId);
   }
 
+  updateArtificers(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[]) {
+    if (state.phase !== "running" || this.selection !== state.id) return;
+    for (const member of state.entityStates) {
+      const { templateId, instanceId } = member;
+      const pc = this.pcs.get(templateId);
+      if (!pc?.row.play?.artificer?.field || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
+      const result = artificerBoardEffects(pc.row.play, member, applied);
+      if (!result) continue;
+      this.artificerFields.push(result.change);
+      pc.row.play = result.play;
+      if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
+      pc.playChanged = true;
+    }
+  }
+
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
-  async restorePools(db: SqlExecutor, entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>): Promise<void> {
+  async restorePools(
+    db: SqlExecutor, entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>, artificer: ArtificerReaction[], redo: boolean,
+    field?: ArtificerFieldChange,
+  ): Promise<void> {
     const row = this.pcs.get(entityId)?.row;
     if (!row) throw new Error("Missing locked character");
-    const play = row.play ?? initialPcPlayState();
+    const current = row.play ?? initialPcPlayState();
+    const restored = restoreArtificerReactions(current, row.buildRevision, artificer, redo);
+    const play = restoreArtificerField(restored, field, redo);
+    if (!stands.size && play === current) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) {
       if (stand.spent > 0) spent[poolId] = stand.spent;
@@ -359,7 +390,7 @@ export class PcEncounterAuthority {
         entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId,
       });
       if (transfer) carry(pc, instance, this.now);
-      setBinding(pc, null);
+      setBinding(pc, null, !transfer);
       pc.live = null;
     }
   }
@@ -370,6 +401,7 @@ export class PcEncounterAuthority {
     if (event.type === "resetEncounter") {
       this.release(state, false);
       this.transitions.length = 0;
+      this.artificerFields.length = 0;
       if (this.selection === state.id && state.phase !== "setup") this.selection = null;
     }
   }

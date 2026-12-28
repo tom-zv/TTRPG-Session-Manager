@@ -5,6 +5,8 @@ import { acquiredFeatures, actionEntries, isNamedReaction } from "shared/domain/
 import { shownInView } from "shared/domain/users/playViews.js";
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { Button } from "src/components/Button/Button.js";
+import { CauldronButton } from "../spells/BubblingCauldron.js";
+import { ArtificerButton } from "../artificer/Workshop.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
 import { AddMenu } from "../features/AddMenu.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
@@ -391,7 +393,11 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       className={className}
       aside={<span className={styles.headingTools}>{shownLimited.toggle}{jump}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
     >
-      {body(<LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />)}
+      {body(<>
+        <CauldronButton />
+        <ArtificerButton onTabChange={onTabChange} quick={variant === "quick"} />
+        <LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />
+      </>)}
     </SheetSection>
   );
 

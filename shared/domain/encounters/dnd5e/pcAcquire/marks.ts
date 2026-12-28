@@ -1,4 +1,5 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
+import { ARTIFICER_MARK, artificerMark } from "../artificer/rules.js";
 import { PC_NO_SHIELD_MARK } from "../pcVitals.js";
 import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
@@ -301,12 +302,12 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK];
+  const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
   const applied = [
-    ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
+    ...kept, ...artificerMark(option), ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
     ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
     ...option.metadata.toolExpertise ? [pcEffectMark("toolExpertise", "all")] : [],
     ...noShield ? [PC_NO_SHIELD_MARK] : [],

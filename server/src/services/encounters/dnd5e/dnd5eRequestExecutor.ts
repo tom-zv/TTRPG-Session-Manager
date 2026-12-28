@@ -564,6 +564,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const applied = this.applyRequested(requested);
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         if (requested.type !== "history") {
+            this.pcAuthority?.updateArtificers(this.state, applied);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
             const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];
             if (passed.length) {
@@ -626,7 +627,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // The engine runs every request in one transaction on a pooled connection.
         const paid = await this.payForReaction(transaction as PoolConnection,
             { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request);
-        if (paid.pools.length) pcAuthority.sheetWritten(member.templateId);
+        if (paid.pools.length || paid.artificer) pcAuthority.sheetWritten(member.templateId);
         this.paidReaction = { entityId: member.templateId, ...paid };
     }
 

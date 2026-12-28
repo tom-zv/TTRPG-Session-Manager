@@ -6,6 +6,7 @@ import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dn
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import { artificerRestChanges } from "../artificer/rest.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
@@ -64,7 +65,7 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   }
   const { change } = result;
   const play = change.play ?? sheet.play;
-  const after = calculatePcSheet(sheet.entity, sheet.build, play, sheet.inventory.items);
+  const after = calculatePcSheet(sheet.entity, sheet.build, play, change.items ?? sheet.inventory.items);
   const changes: Change[] = [];
   const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: sheet.vitals.maxHp });
@@ -76,6 +77,7 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
     // Created slots end with the rest, and take their level's counter with them where the class has none.
     if (pool.created && !next?.created) changes.push({ label: "Created slots end", ends: `${pool.label} (${pool.created})` });
   }
+  changes.push(...artificerRestChanges(sheet, play, change.items));
   for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
   return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter };
 }

@@ -5,6 +5,7 @@ import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { canRun, usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
+import { StartingGear } from "../gear/StartingGear.js";
 import { CommandNote } from "../CommandNote.js";
 import { DETAILS_SECTIONS, DetailsDraftContext, PcBuildEditor, useDetailsDraft, type BuildLeaveGuard, type DetailsSectionKey } from "../host/PcBuildEditor.js";
 import { SheetHeaderBar } from "../PcSheetFrame.js";
@@ -279,6 +280,7 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
     <BuildLayoutContext.Provider value={layout}>
       <StopFootnoteContext.Provider value={<LooseEnds gear={startsHere} onOpenTab={onOpenTab && (tab => close(() => onOpenTab(tab)))} />}>
       <StopEffectsContext.Provider value={setStopEffects}>
+        {canEdit && <StartingGear key={sheet.entity.templateId} afterFirstLevel />}
         <article className={styles.view} data-layout={layout} aria-label={`${sheet.entity.name} build`}>
           <SheetHeaderBar
             nameAside={chips.length > 0 ? chips : undefined}

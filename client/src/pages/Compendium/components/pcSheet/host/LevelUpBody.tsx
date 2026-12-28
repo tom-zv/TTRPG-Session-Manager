@@ -926,7 +926,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
 
   // Before Level 1 is confirmed, the loose ends name the starting gear of the class taken here too (P5-U10).
   const startingClass = firstLevel && state.newClass?.origin.catalogId !== undefined
-    ? { name: state.newClass.origin.name, catalogId: state.newClass.origin.catalogId } : undefined;
+    ? preview.build.classes.find(entry => entry.id === state.newClass?.id)?.origin ?? state.newClass.origin : undefined;
   return (
     <ClassSpellsAskedContext.Provider value={spellAsk?.classId}>
     <StartingClassContext.Provider value={startingClass}>

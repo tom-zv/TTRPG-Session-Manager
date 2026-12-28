@@ -5,6 +5,8 @@ import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
+import { CauldronButton } from "./BubblingCauldron.js";
+import { ArtificerButton } from "../artificer/Workshop.js";
 import { SpellCard } from "../../spells/SpellCard.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { useSpellChanges } from "../build/classSpells.js";
@@ -15,7 +17,7 @@ import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
-import { useNamedReaction } from "../play/ReactionUse.js";
+import { useNamedReaction, useReactionBlock } from "../play/ReactionUse.js";
 import { SheetSpellText, SpellActionName, useCatalogCastingTime } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
@@ -151,10 +153,13 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
 }) {
   const { sheet, context, reactions } = usePcSheetAdapter();
   // In the Grave a reaction is not cast, by the GM either.
-  const barred = !!useNamedReaction(reactions?.barred ? (entry, from) => {
+  const issue = useReactionBlock();
+  const named = useNamedReaction(reactions?.barred || issue ? (entry, from) => {
     const own = entrySpell(from, entry);
     return own?.sourceId === spell.sourceId && own.id === spell.id;
   } : undefined);
+  const barred = named && reactions?.barred;
+  const blocked = named && issue;
   /** The pressed Cast button while its popup is open. */
   const [castAnchor, setCastAnchor] = useState<HTMLElement | null>(null);
   // Offered when step 01's planner accepts some payment now (slot, Pact, free use, ritual or at will).
@@ -192,6 +197,8 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           <SpellActionName spell={spell} fallback={<SpellDetailFallback spell={spell} />}>
             {spell.name}
           </SpellActionName>
+          {blocked && <small className={styles.timing}>{blocked}</small>}
+          {spell.toolHours && <small className={styles.timing}>All-Purpose Tool · {spell.toolHours} h</small>}
           {gm && <small className={styles.timing}>{timingLine(spell, spell.details?.castingTime || catalogTime?.(spell))}</small>}
         </span>
         {player && <small className={styles.playerNote} data-spent={spent || undefined}>
@@ -215,8 +222,8 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             </span>
           )}
           <span className={styles.castSlot}>
-            {barred ? null : player && (spent || paused) ? (
-              <button type="button" className={styles.castAction} disabled aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
+            {barred ? null : blocked || player && (spent || paused) ? (
+              <button type="button" className={styles.castAction} disabled aria-description={blocked} aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
             ) : spent ? (
               <>
                 <span id={spentId} className={styles.noSlots} title={uncastableTitle}>
@@ -648,6 +655,8 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
               </div>
             )}
           </div>}
+          <CauldronButton icon />
+          <ArtificerButton start="spells" icon quick={gm || player} />
           {context.capabilities.editBuild && (
             <Button ref={editRef} size="sm" variant="ghost" className={styles.editSpells} onClick={() => setEditing(true)}>Edit spells</Button>
           )}

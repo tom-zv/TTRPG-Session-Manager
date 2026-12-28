@@ -1,5 +1,8 @@
 import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { resolveStartingGear } from "./startingGearService.js";
+import { resolveCauldron } from "./cauldron.js";
+import { reconcileArtificerBuild, resolveArtificerAction } from "./artificerService.js";
 import { notifyPcSheetChanged } from "./pcSheetChanges.js";
 import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
@@ -353,7 +356,9 @@ async function storeBuild(
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
   const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
-  const settledArmor = pcWithoutLostArmorFormula(held, resolved);
+  const workshop = await reconcileArtificerBuild(connection, locked, pcWithoutLostArmorFormula(held, resolved));
+  const settledArmor = workshop.build;
+  locked = { ...locked, inventory: workshop.inventory };
   const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
   const armored = locked.row.build || requested.ac !== undefined ? settledArmor : pcWithDerivedFirstArmor(settledArmor, currentDomain, carried);
   const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, armored), { ...currentDomain, ...requested }, locked.row.build);
@@ -377,8 +382,8 @@ async function storeBuild(
     throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "build");
   }
 
-  const lockedPlay = locked.row.play ?? initialPcPlayState();
-  const reconciled = reconcilePcPlayState(build, lockedPlay);
+  const lockedPlay = workshop.original;
+  const reconciled = reconcilePcPlayState(build, workshop.play);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;
@@ -420,12 +425,13 @@ async function storeBuild(
   const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
   await storePcBuild(connection, entityId, build, row.buildRevision);
   if (play !== lockedPlay || maxHpChanged) {
-    if (row.playRevision >= PC_LIMITS.revision || (maxHpChanged && row.carryRevision >= PC_LIMITS.revision)) {
+    const carried = maxHpChanged || play.tempHp !== lockedPlay.tempHp;
+    if (row.playRevision >= PC_LIMITS.revision || (carried && row.carryRevision >= PC_LIMITS.revision)) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
     }
     row.play = play;
     row.playRevision += 1;
-    row.carryRevision += Number(maxHpChanged);
+    row.carryRevision += Number(carried);
     await storePcPlay(connection, entityId, play !== lockedPlay ? play : null, { play: row.playRevision, carry: row.carryRevision });
   }
 
@@ -643,7 +649,8 @@ export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
 ) {
-  const locked = await lockSheet(connection, entityId, viewer, false);
+  const editsBuild = typeof command !== "function" && command.kind === "artificer" && (command.action.type === "swapCantrip" || command.action.type === "prepare");
+  const locked = await lockSheet(connection, entityId, viewer, editsBuild);
   const asOf = Date.now();
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
@@ -664,12 +671,25 @@ export async function commandOnLockedSheet(
     return rules ? [[row.rowId, rules] as const] : [];
   }));
   const splitRowId = newInventoryRowId();
-  const outcome = applyPcSheetCommand(input, chosen, { itemRules, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
+  const startingGear = chosen.kind === "startingGear" ? await resolveStartingGear(connection, input, chosen.choices) : undefined;
+  const artificer = chosen.kind === "artificer" ? await resolveArtificerAction(connection, input, chosen.action) : undefined;
+  const cauldron = await resolveCauldron(connection, input, chosen);
+  const outcome = applyPcSheetCommand(input, chosen, { itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
   const { change } = outcome;
+  // Rest exchanges keep the class list and its level records together. They have no stat-block fields or grant payments.
+  if (editsBuild && change.build) {
+    row = { ...row, build: change.build, buildRevision: outcome.revisions.build };
+    await storePcBuild(connection, entityId, change.build, row.buildRevision);
+  }
   if (change.items) {
     const rows = storedRows(change.items, stack);
+    if (chosen.kind === "artificer" || chosen.kind === "startingGear" || chosen.kind === "cauldron") {
+      // Only the inventory writer assigns permanent identities to new rows.
+      const held = new Set(locked.inventory.items.map(row => row.rowId));
+      for (const row of rows) if (row.rowId && !held.has(row.rowId)) delete row.rowId;
+    }
     const splits = "rowId" in chosen && rows.some(row => row.rowId === splitRowId)
       ? [{ sourceRowId: chosen.rowId, rowId: splitRowId }] : [];
     const saved = await storeLockedInventory(connection, locked.inventory, rows, inventoryViewer(viewer), { splits });

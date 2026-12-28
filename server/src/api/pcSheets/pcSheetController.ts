@@ -6,6 +6,7 @@ import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { validatePcBuildSave, validatePcPartyLevelGrant, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { parseEntityId } from "../requestParams.js";
+import { getArtificerOptions } from "./artificerService.js";
 import pcSheetService from "./pcSheetService.js";
 
 // Character sheets are D&D 5e only. Every route needs ?campaignId=; see pcSheetAccess for access.
@@ -40,6 +41,17 @@ async function getPcSheet(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+async function artificerOptions(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { user, campaignId, entityId } = sheetRequest(req);
+    const { craft } = req.query;
+    if (craft !== undefined && (typeof craft !== "string" || craft.length > 255)) throw new ValidationError("Invalid item search.");
+    res.status(200).json(await getArtificerOptions(user, campaignId, entityId, craft));
+  } catch (error) {
+    next(error);
+  }
+}
+
 /** PUT /entities/:id/pc-sheet/build?campaignId=: body PcBuildSave; answers the saved PcSheet. */
 async function savePcBuild(req: Request, res: Response, next: NextFunction) {
   try {
@@ -61,7 +73,10 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
     const command = validatePcSheetCommand(req.body);
     if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
     const sheet = await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value);
-    if (WRITES_STAT_BLOCK.has(command.value.kind) || settledMaximum(command.value, sheet)) notifyEntityTemplateUpdated(entityId);
+    if (WRITES_STAT_BLOCK.has(command.value.kind) || settledMaximum(command.value, sheet)
+      || ((command.value.kind === "artificer" || command.value.kind === "startingGear" || command.value.kind === "cauldron") && sheet.revisions.inventory !== command.value.expected.inventory)
+      || (command.value.kind === "cast" && command.value.potionId !== undefined)
+      || (command.value.kind === "rest" && sheet.play.artificer)) notifyEntityTemplateUpdated(entityId);
     res.status(200).json(sheet);
   } catch (error) {
     next(error);
@@ -90,4 +105,4 @@ async function grantPartyLevels(req: Request, res: Response, next: NextFunction)
   }
 }
 
-export default { getPartyLevels, grantPartyLevels, getPcSheet, savePcBuild, runPcSheetCommand };
+export default { artificerOptions, getPartyLevels, grantPartyLevels, getPcSheet, savePcBuild, runPcSheetCommand };

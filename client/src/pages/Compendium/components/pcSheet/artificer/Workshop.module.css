@@ -1,0 +1,112 @@
+.dialog {
+  width: 40rem;
+}
+
+.workshop, .entry, .fields, .input, .fields > label {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workshop {
+  gap: var(--spacing-md);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.entry {
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-color-light);
+}
+
+.workshop :is(h3, h4, p) {
+  margin: 0;
+}
+
+.workshop h3 {
+  font-size: var(--fs-md);
+}
+
+.workshop :is(details, select, button), .fields select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workshop button {
+  width: fit-content;
+  white-space: normal;
+}
+
+.workshop summary {
+  padding-block: var(--spacing-xs);
+  cursor: pointer;
+  font-weight: var(--fw-medium);
+}
+
+.result {
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-sm);
+  background: var(--bg-tertiary);
+}
+
+.hint {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.line, .check {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: center;
+  min-width: 0;
+}
+
+.line {
+  flex-wrap: wrap;
+}
+
+.entry > header {
+  justify-content: space-between;
+}
+
+.check {
+  padding-block: var(--spacing-xs);
+}
+
+.fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  align-items: end;
+}
+
+.fields > .hint {
+  grid-column: 1 / -1;
+}
+
+.input, .fields > label {
+  gap: var(--spacing-xs);
+}
+
+.workshop input:not([type="checkbox"]), .workshop select, .fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+}
+
+@media (pointer: coarse) {
+  .workshop :is(button, select, summary, input:not([type="checkbox"])), .check, .fields :is(input, select) {
+    min-height: 2.75rem;
+  }
+
+  .workshop :is(input, select), .fields :is(input, select) {
+    font-size: var(--fs-base);
+  }
+}

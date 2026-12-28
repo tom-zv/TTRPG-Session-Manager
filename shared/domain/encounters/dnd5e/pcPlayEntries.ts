@@ -2,6 +2,7 @@ import type {
   PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
 import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
+import { withFlashTiming } from "./artificer/rules.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
 /** What can sit on a character's Play tab, under which key, with which timing. Used by Play and by the server's reaction summary. */
@@ -71,10 +72,11 @@ export const featuresInAttacks = (build: PcBuild): ReadonlySet<PcFeatureId> =>
  * forget on a turn. Other spells wait for the player to pick them.
  */
 export function actionEntries(
-  sheet: PcSheet, features: PcFeature[], catalogCastingTime?: (spell: PcSpellView) => string | undefined,
+  sheet: PcSheet, entries: PcFeature[], catalogCastingTime?: (spell: PcSpellView) => string | undefined,
 ): ActionEntry[] {
   const { attacks, spells } = sheet.calculated;
-  const covered = featuresInAttacks(sheet.build);
+  const features = withFlashTiming(sheet, entries);
+  const covered = featuresInAttacks(features === entries ? sheet.build : { ...sheet.build, features });
   const timed = features.filter(feature => feature.timing && !covered.has(feature.id));
   const named = new Set([...attacks, ...timed].map(entry => entry.name.trim().toLowerCase()));
   const entry = (key: string, label: string, suggested: boolean): PlayEntry =>

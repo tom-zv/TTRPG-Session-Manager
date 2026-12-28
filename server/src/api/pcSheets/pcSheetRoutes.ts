@@ -12,6 +12,7 @@ const router = express.Router({ mergeParams: true });
 // PUT /entities/:id/pc-sheet/build?campaignId= - Body: PcBuildSave. Stale expectedRevision: 409.
 // POST /entities/:id/pc-sheet/commands?campaignId= - Body: PcSheetCommand with its expected revisions.
 router.get("/", pcSheetController.getPcSheet);
+router.get("/artificer", pcSheetController.artificerOptions);
 router.put("/build", trimBodyStrings, pcSheetController.savePcBuild);
 router.post("/commands", trimBodyStrings, pcSheetController.runPcSheetCommand);
 

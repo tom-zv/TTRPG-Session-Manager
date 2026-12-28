@@ -268,6 +268,9 @@ const rules = new Map<string, SpellPaymentRule[]>([
   ["subclass:alchemist|artificer|efa|efa", [{
     level: "9", bucket: "daily", quantity: "int", spells: ["lesser restoration|xphb"], withSlot: false,
     terms: { ...once, recovery: "long", capacity: { kind: "ability", ability: "int" } },
+  }, {
+    // EFA p. 14. Chemical Mastery casts this level-six spell before the class could ever pay for it with slots.
+    level: "15", bucket: "daily", quantity: "1", spells: ["tasha's bubbling cauldron|xphb"], withSlot: false, terms: onceLong,
   }]],
   ["subclass:archfey|warlock|xphb|xphb", [{
     level: "_", bucket: "daily", quantity: "cha", spells: ["misty step|xphb"], mergePrepared: "misty step|xphb", withSlot: true,
@@ -364,7 +367,7 @@ const printedSpells = new Map<string, PrintedSpell[]>([
   ["classFeature:primal awareness|ranger|phb|3|tce", ([
     [3, "speak with animals"], [5, "beast sense"], [9, "speak with plants"], [13, "locate creature"], [17, "commune with nature"],
   ] as const).map(([level, spell]) => ({ spell, level, terms: onceLong, withSlot: true }))],
-  // EFA p. 21: without preparing it, so no slot casts it. That the caster holds a map stays text.
+  // EFA p. 21: the caster must hold one of their maps. No spell slot pays for this grant.
   ["subclassFeature:superior atlas|artificer|efa|cartographer|efa|15|efa", [
     { spell: "find the path|xphb", level: 15, terms: onceLong, withSlot: false },
   ]],

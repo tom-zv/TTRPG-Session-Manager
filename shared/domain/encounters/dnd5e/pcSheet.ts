@@ -21,6 +21,10 @@ import {
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
+import { withToolCantrips } from "./artificer/tools.js";
+import { modelAttacks } from "./artificer/armor.js";
+import { inactiveArmor, withWorkshopEffects } from "./artificer/benefits.js";
+import { artificerRecovery, withDrainedSlot } from "./artificer/resources.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
   pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
@@ -395,6 +399,7 @@ export function calculatePcSheet(
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
+  const inactiveSuit = inactiveArmor(build, play, items, effects);
   for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
   const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con);
   const jack = pcJackOfAllTrades(build, effects);
@@ -454,7 +459,7 @@ export function calculatePcSheet(
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")) + (effects.attackBonus ?? 0), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
   };
-  const spells = spellViews(build, play, modifiers, proficiency, itemCasting, pcSpellUsePayments(build, effects.spellUses ?? [], level));
+  const spells = spellViews(withToolCantrips(build, play, items), play, modifiers, proficiency, itemCasting, pcSpellUsePayments(build, effects.spellUses ?? [], level));
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
@@ -472,7 +477,8 @@ export function calculatePcSheet(
     };
   });
   const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
-  const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
+  const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context), withDrainedSlot(build, play, pcCreatedSlots(build, play)));
+  artificerRecovery(build, play, attuned, pools);
   const slotted = pcWithFeatSpellSlots(pcWithSpellPoolNames(pools, build), build, effects.featSpellSlots ?? [], level);
   const poolViews = [...slotted, ...itemSpellPools(itemSpells)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
@@ -492,7 +498,7 @@ export function calculatePcSheet(
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
     attacks: deriveAttacks([
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
-      ...unarmedAttacks, ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
+      ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
     ], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
     suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map((attack, index) => ({
@@ -502,7 +508,7 @@ export function calculatePcSheet(
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
-    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0),
+    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: poolViews,
@@ -694,12 +700,12 @@ function wearsArcaneArmor(build: PcBuild): boolean {
  * Whether worn armor asks for more Strength than the character has. A species saved before this rule keeps its exemption
  * by its own name and book; a typed dwarf that names no book keeps its speed too.
  */
-function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[]): boolean {
+function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], inactiveSuit: boolean): boolean {
   if (!items.some(row => row.equipped && row.rules?.category === "heavy armor" && (row.rules.strength ?? 0) > strength)) return false;
   const { species } = build;
   if (species ? (/\bdwarf\b/i.test(species.name) && STEADY_DWARF_BOOKS.includes(species.book)) || isSteadyDuergar(species.name, species.book)
     : TYPED_DWARF_LINEAGE.test(build.lineage?.trim() ?? "")) return false;
-  if (wearsArcaneArmor(build)) return false;
+  if (!inactiveSuit && wearsArcaneArmor(build)) return false;
   return !modifiers.some(({ item, effect }) => effect.kind === "speed" && item === STEADY_BOOTS);
 }
 
@@ -714,7 +720,7 @@ function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInven
  */
 export function pcSpeeds(
   build: PcBuild, own: DnD5eEntityDetails["speeds"], effects: Pick<PcGrantedEffects, "walking" | "speedBonus" | "fixedSpeeds">, strength: number, items: readonly PcInventoryRow[],
-  modifiers: readonly PcItemModifier[], ownShield: boolean,
+  modifiers: readonly PcItemModifier[], ownShield: boolean, inactiveSuit = false,
 ): DnD5eEntityDetails["speeds"] {
   const base = { ...own };
   const worn = pcWornArmor(items);
@@ -730,7 +736,7 @@ export function pcSpeeds(
     .reduce((sum, entry) => sum + (entry.modes.includes(mode)
       && !(entry.when === "noHeavyArmor" && worn.armor.has("heavy")) && !(entry.when === "armor" && worn.armor.size === 0) ? entry.amount : 0), 0);
   if (base.walk !== undefined && (own.walk ?? 0) > 0) base.walk += added("walk");
-  if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers)) base.walk = Math.max(0, base.walk - 10);
+  if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers, inactiveSuit)) base.walk = Math.max(0, base.walk - 10);
   const speeds = itemSpeeds(modifiers, base);
   for (const mode of ["climb", "swim"] as const) {
     const speed = speeds[mode] ?? 0;
@@ -811,7 +817,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   return {
     entity, build, play, revisions, context, vitals,
     inventory: { items, revision: revisions.inventory },
-    calculated: calculatePcSheet(entity, build, play, items),
+    calculated: withWorkshopEffects(build, play, items, calculatePcSheet(entity, build, play, items)),
     legacyFeatures: legacyPcFeatures(entity),
   };
 }

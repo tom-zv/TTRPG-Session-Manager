@@ -4,6 +4,7 @@ import type { PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
 import { PC_CATALOG_KEYS } from "../../../api/query/pcSheetKeys.js";
+import { ITEM_KEYS } from "../../../api/query/itemKeys.js";
 import { OFFICIAL_KEYS, SPELL_KEYS } from "../../../api/query/keys.js";
 import { PcSheetApi } from "../../../api/pcSheetApi.js";
 import {
@@ -106,6 +107,29 @@ const TOOL_FILTERS: ItemIndexFilters = { kinds: ["concrete"], categories: ["tool
 const NO_VIEWER = { userId: -1, isGm: false, campaignId: null };
 
 /** The tool items the viewer can see, one per name (the first printing in the index's name-then-source order). */
+const useArtificer: NonNullable<PcCatalogAdapter["useArtificer"]> = (sheet, craft) => {
+  const viewer = useItemViewer();
+  const { templateId } = sheet.entity;
+  const { campaignId } = sheet.context;
+  const query = useQuery({
+    queryKey: viewer ? [...ITEM_KEYS.viewer(viewer), "artificer", campaignId, templateId, sheet.revisions.build, craft ?? null] : ["artificer", "none"],
+    queryFn: ({ signal }) => PcSheetApi.artificer(campaignId, templateId, craft, signal),
+    enabled: viewer?.campaignId === campaignId,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  return catalogLoad({ ...query, isLoading: query.isFetching, data: query.isFetching || query.isError ? undefined : query.data });
+};
+
+const POTIONS: ItemIndexFilters = { kinds: ["concrete"], categories: ["potion"], origins: ["imported"], rarities: ["common", "uncommon"] };
+
+const useCauldronPotions: NonNullable<PcCatalogAdapter["useCauldronPotions"]> = enabled => {
+  const viewer = useItemViewer();
+  const index = useItemIndex(viewer ?? NO_VIEWER, POTIONS, { enabled: !!viewer && enabled });
+  const data = index.data?.items.filter(item => !item.gm?.hidden && !item.gm?.hiddenByFamily);
+  return catalogLoad({ ...index, data });
+};
+
 function useToolItems(options?: { enabled?: boolean }): PcCatalogLoad<PcToolItem[]> {
   const viewer = useItemViewer();
   const index = useItemIndex(viewer ?? NO_VIEWER, TOOL_FILTERS, { enabled: viewer !== null && (options?.enabled ?? true) });
@@ -150,7 +174,7 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
   return useMemo(() => ({
     campaignId: scope.viewer.campaignId,
     canAuthor: scope.viewer.isGm,
-    useSearch, useEligible, useDetail, useDetails, useSpellSearch, useSpellDetail, useToolItems,
+    useSearch, useEligible, useDetail, useDetails, useSpellSearch, useSpellDetail, useToolItems, useArtificer, useCauldronPotions,
     create: input => catalogWrite(scope, () => create({ scope, input })),
     update: (id, input) => catalogWrite(scope, () => update({ scope, id, input })),
     setVisibility: (id, hidden) => catalogWrite(scope, () => setVisibility({ scope, id, input: { hidden } })),

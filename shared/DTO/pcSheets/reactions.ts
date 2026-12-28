@@ -1,3 +1,4 @@
+import type { ArtificerCast } from "./artificer.js";
 import type { PcCastingPayment, PcPoolId, PcRevisions } from "./types.js";
 
 /** What pays for a named reaction: a cast's payment, or the counter linked to a feature. */
@@ -9,9 +10,11 @@ export interface ReactionRequest {
   key: string;
   /** Absent when nothing pays: a feature without a counter. */
   payment?: ReactionPayment;
+  /** Private spell focus picked on the sheet. Never echoed to the table. */
+  artificer?: ArtificerCast;
   /** Use it although the reaction is spent. Holds for this one use. */
   override: boolean;
-  expected: Pick<PcRevisions, "build" | "play"> & { reactionUsed: boolean };
+  expected: Pick<PcRevisions, "build" | "play"> & { reactionUsed: boolean; inventory?: number };
 }
 
 /** What a use took, in words everyone who sees the combatant may read. Never an ID or a balance. A free use is no more than that. */

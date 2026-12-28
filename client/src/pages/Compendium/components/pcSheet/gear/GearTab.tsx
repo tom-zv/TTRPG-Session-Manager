@@ -7,6 +7,9 @@ import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcAttack, PcCalculatedSheet, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { canConsumeVial } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
+import { CauldronButton } from "../spells/BubblingCauldron.js";
+import { ArtificerButton, LiveFieldCue } from "../artificer/Workshop.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { canReadItems } from "../../../api/query/itemKeys.js";
 import { currentTerms } from "../../../api/query/libraryVocabulary.js";
@@ -51,6 +54,7 @@ import {
 } from "./gearGroups.js";
 import { GearRowEditor, type EditFocus } from "./GearRowEditor.js";
 import { RowItemSpells } from "./ItemSpells.js";
+import { StartingGear } from "./StartingGear.js";
 import { Purse } from "./Purse.js";
 import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
 import styles from "./GearTab.module.css";
@@ -625,7 +629,7 @@ function InventoryRow({
       onSelect: () => edit("name"),
     });
   }
-  if (!tracked && canRun(context, "consumeItem")) {
+  if ((!tracked || canConsumeVial(row)) && canRun(context, "consumeItem")) {
     menu.push({
       label: "Consume one",
       disabled: command.blocked,
@@ -974,6 +978,8 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
           triggerClassName={`btn btn-icon btn-ghost ${styles.viewTrigger}`}
           items={viewItems}
         />
+        <CauldronButton icon />
+        <ArtificerButton start="plans" icon quick={gm || player} />
         {inventoryEdit && (
           <Button
             size="sm"
@@ -1006,6 +1012,8 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
   return (
     <div ref={gearRef} className={styles.gear} data-layout={layout}>
       {!gm && !player && holdings}
+      {!gm && !player && inventoryEdit && <StartingGear />}
+      <LiveFieldCue />
       {(gm || player) && <div className={styles.finder}>{finder}</div>}
       {chargedRows.length > 0 && (
         <SheetSection

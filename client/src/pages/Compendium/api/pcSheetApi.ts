@@ -1,3 +1,4 @@
+import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import type { PcBuildSave, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSheetConflict } from "shared/DTO/pcSheets/types.js";
 import { inCampaign, requestJson, send } from "src/api/request.js";
@@ -76,6 +77,10 @@ const grantPartyLevels = (campaignId: number, grant: PcPartyLevelGrant) =>
 export const PcSheetApi = {
   read,
   spellListIds,
+  artificer: (campaignId: number, entityId: number, craft: string | undefined, signal?: AbortSignal) => requestJson<ArtificerOptions>(
+    url(campaignId, entityId, craft === undefined ? "/artificer" : `/artificer?craft=${encodeURIComponent(craft)}`),
+    "Failed to load Artificer options", { signal }, writeFailure,
+  ),
   partyLevels,
   grantPartyLevels,
   saveBuild: (campaignId: number, entityId: number, build: PcBuildSave) =>

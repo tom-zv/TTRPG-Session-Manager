@@ -25,7 +25,7 @@ type Preview = {
 };
 
 type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
-type Item = { option: PcCatalogOptionDetail; featureId?: string };
+type Item = { option: PcCatalogOptionDetail; featureId?: string; editChoices?: boolean };
 
 /** The classes a case takes, and no others: every option is imported and read for each case. */
 const CLERIC = () => pinnedClasses(['cleric', 'PHB', 'Life|PHB']);
@@ -73,7 +73,11 @@ async function world(classes: () => ReturnType<typeof pinnedClasses>, earlier?: 
     removed.splice(0, removed.length, ...new Set(final.nodes.flatMap(node => node.removes)));
     // The test world holds no spells: the subclasses' spell lines are left out.
     const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) }));
-    const response = await made.save({ expectedRevision: sheet.revisions.build, build: next, acquire }, token);
+    // Edit choices writes the owner's changed answer on the build as well as sending the acquisition requests.
+    const editing = items.find(item => item.editChoices);
+    const submitted = editing ? { ...next, features: next.features.map(feature => feature.id === editing.featureId
+      ? { ...feature, choices: given.get(editing.option.id)! } : feature) } : next;
+    const response = await made.save({ expectedRevision: sheet.revisions.build, build: submitted, acquire }, token);
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
@@ -245,7 +249,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     const model = await named('subclassFeature', 'Armor Model', 'EFA');
     const target = async (name: string) => await named('subclassFeature', name, 'EFA');
     const models = (sheet: PcSheet) => held(sheet).filter(name => ['Dreadnaught', 'Guardian', 'Infiltrator'].includes(name));
-    const choose = async (name: string, owner: string) => take([{ option: model, featureId: owner }],
+    const choose = async (name: string, owner: string) => take([{ option: model, featureId: owner, editChoices: true }],
       [[model, [picks('armor-model', ['new-1', name, { catalogId: (await target(name)).id }])]]]);
 
     let sheet = await level(artificer, 15, armorer);
@@ -261,6 +265,14 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     const id = await spend(after, 'Guardian');
     sheet = await choose('Infiltrator', owner);
     expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator')]).toEqual([['Infiltrator'], undefined, 0]);
+    sheet = await choose('Dreadnaught', owner);
+    expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator'), spent(sheet, 'Giant Stature')])
+      .toEqual([['Dreadnaught'], undefined, undefined, 0]);
+    expect(featureOf(sheet, 'Perfected Armor').choices.map(choice => choice.selections[0]?.label)).toEqual(['Dreadnaught']);
+    const stature = await spend(sheet, 'Giant Stature');
+    sheet = await choose('Guardian', owner);
+    sheet = await choose('Dreadnaught', owner);
+    expect([spent(sheet, 'Giant Stature'), sheet.build.pools.some(entry => entry.id === stature)]).toEqual([1, true]);
     sheet = await choose('Guardian', owner);
     expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator'), sheet.build.pools.some(entry => entry.id === id)])
       .toEqual([['Guardian'], 1, undefined, true]);
@@ -293,9 +305,25 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     await replaceInventory([{ name: 'Leather Armor', quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
     sheet = await read();
     const walk = sheet.calculated.speeds.walk!;
+    // Wearing ordinary armor alone does not activate the Arcane Armor model.
+    expect(lines(sheet)).toEqual([]);
+    const { rowId, itemId, name } = sheet.inventory.items[0];
+    await command({ kind: 'artificer', action: { type: 'armor', rowId, tools: true }, expected: sheet.revisions }).expect(200);
+    sheet = await read();
     // Int 20 is +5, the proficiency bonus at 15 is +5.
     expect(lines(sheet)).toEqual([['Thunder Pulse', 11, '1d10+6']]);
+    await command({ kind: 'setHp', hp: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    const field = async () => {
+      await command({ kind: 'artificer', action: { type: 'defensiveField' }, expected: (await read()).revisions }).expect(200);
+      expect((await read()).vitals.tempHp).toBe(15);
+    };
+    await field();
+    await replaceInventory([{ name, rowId, itemId, quantity: 1, equipped: false }]);
+    expect((await read()).vitals.tempHp).toBe(0);
+    await replaceInventory([{ name, rowId, itemId, quantity: 1, equipped: true }]);
+    await field();
     sheet = await choose('Infiltrator');
+    expect(sheet.vitals.tempHp).toBe(0);
     expect([lines(sheet), sheet.calculated.speeds.walk]).toEqual([[['Lightning Launcher', 11, '2d6+6']], walk + 5]);
     const { before, after } = await unchanged();
     expect(after).toEqual(before);
@@ -341,12 +369,17 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
 
   // TCE p. 15 and EFA p. 15, Arcane Armor: "the arcane armor lacks this requirement for you".
   test.each(['TCE', 'EFA'] as const)('%s: an Armorer is not slowed by armor above their Strength until the level that gave Arcane Armor is undone', async book => {
-    const { named, level, take, featureOf, undo, options, save, read, hide, gm, http, replaceInventory } = await world(ARTIFICER(book));
+    const { named, level, take, featureOf, undo, options, save, read, hide, gm, http, replaceInventory, command } = await world(ARTIFICER(book));
     const [artificer, armorer, model] = [await named('class', 'Artificer', book), await named('subclass', 'Armorer', book), await named('subclassFeature', 'Armor Model', book)];
     const wear = async (name: string, strength: number, value: number) => {
       const { body } = await asToken(http.post('/api/dnd5e/items'), gm.token).send({ name, category: 'heavy armor', source: 'HB', rarity: 'none', requiresAttunement: false, aliases: [],
         details: { armorClass: value, strength, effects: [{ kind: 'armorClass', mode: 'base', value, dexCap: 0 }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
       await replaceInventory([{ name, quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
+      const worn = await read();
+      expect(worn.calculated.speeds).toEqual({ walk: book === 'EFA' ? 20 : 30 });
+      if (book === 'EFA') {
+        await command({ kind: 'artificer', action: { type: 'armor', rowId: worn.inventory.items[0].rowId, tools: true }, expected: worn.revisions }).expect(200);
+      }
       return read();
     };
     let sheet = await level(artificer, 3, armorer);

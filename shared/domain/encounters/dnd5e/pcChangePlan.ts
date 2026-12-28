@@ -1,3 +1,4 @@
+import { previewWorkshop, withModelRecovery } from "./artificer/build.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
@@ -733,7 +734,7 @@ export function pcWithoutLostFeaturePicks(stored: PcBuild, next: PcBuild, option
   if (!lost.length) return next;
   const own = new Set<string>(lost.filter(pcKeepsOwnText).map(feature => feature.id));
   const shared = pcWithFeatHeirs(pcWithoutPickLink(next, own), lost.filter(feature => !own.has(feature.id)), options ?? new Map());
-  const build = shared.going.reduce((left, feature) => withoutFeature(left, feature.id), shared.build);
+  const build = shared.going.reduce((left, feature) => withModelRecovery(stored, left, withoutFeature(left, feature.id), feature), shared.build);
   const kept = new Set<string>(build.features.map(feature => feature.id));
   return relinkFeaturePreferences(build, new Set(next.features.map(feature => feature.id).filter(id => !kept.has(id))));
 }
@@ -1805,8 +1806,10 @@ function settle(draft: Draft): ChangePlan {
   const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
   // Play state is not this plan's to write: it names what the change leaves without meaning.
   const items = input.inventory?.items ?? [];
+  const workshop = previewWorkshop(before, build, input.play, items);
+  build = workshop.build;
   const sheetBefore = calculatePcSheet(input.entity, before, input.play, items);
-  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play, items);
+  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play, items.filter(item => !workshop.lost.includes(item)));
   const [poolsBefore, poolsAfter] = [new Set(sheetBefore.pools.map(pool => pool.id)), new Set(sheetAfter.pools.map(pool => pool.id))];
   const spellsBefore = ids(spellsOf(before));
   // A class that loses levels gives back its newest preparations above the lowered limit (Q69); the save does the same.
@@ -1818,6 +1821,7 @@ function settle(draft: Draft): ChangePlan {
     ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
     ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
     ...spellsOf(build).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
+    ...workshop.losses.map(label => ({ what: "feature" as const, label })),
     ...draft.increases, ...supersededRows(before, build, draft.options), ...movement.removes, ...draft.lastRemoves,
   ];
   const drops = {

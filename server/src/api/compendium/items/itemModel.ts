@@ -621,3 +621,37 @@ export async function fetchItemUsage(db: PoolConnection, item: ItemDB, viewer: I
       .map(row => row.id as number),
   });
 }
+
+/** Small projection for a sheet's workshop. Even a GM cannot put an unseen label into player Gear this way. */
+export async function fetchArtificerItems(
+  db: PoolConnection, campaignId: number, filter: { ids?: number[]; names?: string[]; craft?: string } = {},
+) {
+  const viewer = { isGm: false, campaignId };
+  const { ids, names, craft } = filter;
+  if (ids?.length === 0 || names?.length === 0) return [];
+  const limited = ids ? "i.id IN (?)" : names ? "(i.name IN (?) OR f.name IN (?))"
+    : craft !== undefined ? "i.name LIKE ?" : "i.rarity IN ('common', 'uncommon', 'rare', 'very rare')";
+  const args = ids ? [ids] : names ? [names, names] : craft !== undefined ? [likeContains(craft)] : [];
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT i.id, i.import_key, i.name, i.source, i.category, i.rarity, i.requires_attunement, i.attunement_note, i.value_cp,
+            f.name AS family_name, b.id AS base_id, b.name AS base_name, b.value_cp AS base_cost,
+            i.details->>'$.wondrous' AS wondrous, i.details->>'$.weaponCategory' AS weapon_kind,
+            i.official->>'$.upstream.record.curse' AS cursed, i.official->>'$.upstream.family.inherits.curse' AS family_cursed,
+            i.official->>'$.upstream.record.consumable' AS consumable, i.details->'$.spells' AS spells
+     ${fromItems(viewer)}
+     WHERE ${visibleTo(viewer)} AND i.kind = 'concrete' AND i.import_key IS NOT NULL AND i.locally_edited = 0
+       AND (i.family_id IS NULL OR (f.import_key IS NOT NULL AND f.locally_edited = 0 AND b.id IS NOT NULL))
+       AND ${limited} ${ORDER} ${craft !== undefined ? "LIMIT 100" : ""}`,
+    [campaignId, ...args],
+  );
+  return rows.map(row => ({
+    id: row.id as number, key: row.import_key as string, name: row.name as string, source: row.source as string,
+    category: (row.category as string | null) ?? undefined, rarity: row.rarity as string, family: (row.family_name as string | null) ?? undefined,
+    baseName: (row.base_name as string | null) ?? undefined, baseId: (row.base_id as number | null) ?? undefined,
+    valueCp: decimal(row.value_cp) ?? undefined, baseCostCp: decimal(row.base_cost) ?? undefined,
+    attuned: !!row.requires_attunement, note: row.attunement_note as string | null,
+    wondrous: row.wondrous === "true", curse: row.cursed === "true" || row.family_cursed === "true",
+    consumable: row.consumable === "true", martial: row.weapon_kind === "martial",
+    spells: (typeof row.spells === "string" ? JSON.parse(row.spells) : row.spells) as { name: string }[] | null,
+  }));
+}

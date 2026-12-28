@@ -1,17 +1,20 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { useCauldronCast } from "../spells/BubblingCauldron.js";
+import { useArtificerCast } from "../artificer/Casting.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import { CommandNote } from "../CommandNote.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
-import { ignoreHeldEnter, ReactionException, ReviewAgain, useNamedReaction, useReactionMoved, useSendReaction } from "./ReactionUse.js";
+import { ignoreHeldEnter, ReactionException, ReviewAgain, useNamedReaction, useReactionBlock, useReactionMoved, useSendReaction } from "./ReactionUse.js";
 import { SpellActionName, useCastingTimePending } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
 
@@ -32,6 +35,8 @@ export function castPoolId(spell: PcSpellView) {
 }
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
+  const atlas = castPoolId(spell);
+  if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -115,6 +120,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     return own?.sourceId === sourceId && own.id === spellId && (entryKey === undefined || entry.key === entryKey);
   });
   const desk = reaction && reactions?.use ? reactions : undefined;
+  const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
   const { moved, review } = useReactionMoved(sent);
@@ -154,6 +160,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     onClose();
   }, [retired, onClose, tellRetired]);
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
+  const artificer = useArtificerCast(sheet, spell);
+  const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const timing = useCastingTimePending(spell) && !!reactions?.use;
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
@@ -177,9 +185,9 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const asked = desk?.spent ? held : undefined;
   const poolOf = ({ payment }: PcCastChoice) => "poolId" in payment ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
   const react = async (choice: PcCastChoice, override: boolean) => {
-    if (!reaction || !desk || command.locked || desk.locked) return;
+    if (blocked || !reaction || !desk || command.locked || desk.locked) return;
     setSent(true);
-    if (await sendReaction({ entry: reaction, payment: choice.payment, pool: poolOf(choice), override }) === "done") finish();
+    if (await sendReaction({ entry: reaction, payment: choice.payment, pool: poolOf(choice), override, artificer: artificer?.input }) === "done") finish();
     else setSent(false);
   };
   const priceOf = (choice: PcCastChoice) => {
@@ -190,11 +198,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   };
 
   const cast = async (choice: PcCastChoice) => {
-    if (timing) return;
+    if (blocked || timing || (cauldron && !cauldron.potionId)) return;
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const outcome = await command.submit(
-      { kind: "cast", sourceId, spellId, payment, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
+      { kind: "cast", sourceId, spellId, payment, ...artificer && { artificer: artificer.input },
+        ...cauldron && { potionId: cauldron.potionId },
+        expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } },
       {
         describe: () => `Cast ${spell.name} using ${choice.label}.`,
         current: next => {
@@ -225,10 +235,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
           <p>{facts}</p>
           <p>{casting}</p>
           {owner && <p>Charges {owner}.</p>}
-          {details?.materialCost && <p>Material cost: {details.materialCost}</p>}
+          {details?.materialCost && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
+        {artificer?.control}
+        {cauldron?.control}
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
-        {desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
+        {blocked ? <p role="status" className={styles.empty}>{blocked}</p>
+          : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
           : desk && asked ? <ReactionException name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
             onCancel={finish} onConfirm={() => void react(asked, true)} />
           : options.length > 0 ? (
@@ -241,7 +254,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
                 key={paymentKey(option.payment)}
                 type="button"
                 className={styles.choice}
-                aria-disabled={command.locked || timing || desk?.locked || undefined}
+                aria-disabled={command.locked || timing || desk?.locked || (cauldron && !cauldron.potionId) || undefined}
                 // Enter held down on Cast must not go on to spend a slot.
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}

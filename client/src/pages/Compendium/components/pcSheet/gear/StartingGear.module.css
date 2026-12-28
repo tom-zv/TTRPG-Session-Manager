@@ -1,0 +1,79 @@
+.dialog {
+  width: 39rem;
+}
+
+.content, .newItems, .field {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.content {
+  gap: var(--spacing-md);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.content p, .newItems p {
+  margin: 0;
+}
+
+.group {
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  min-width: 0;
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-md);
+}
+
+.group > legend {
+  padding-inline: var(--spacing-xs);
+  font-weight: var(--fw-medium);
+}
+
+.choices, .option, .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.option {
+  gap: var(--spacing-xs);
+  padding-block: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.field {
+  gap: var(--spacing-xs);
+}
+
+.field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.actions {
+  justify-content: flex-end;
+}
+
+.help {
+  color: var(--text-secondary);
+}
+
+.notice {
+  padding: var(--spacing-sm);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+}
+
+@media (pointer: coarse) {
+  .content :is(button, select, input[type="number"]), .option {
+    min-height: 2.75rem;
+  }
+
+  .field :is(input, select) {
+    font-size: var(--fs-base);
+  }
+}

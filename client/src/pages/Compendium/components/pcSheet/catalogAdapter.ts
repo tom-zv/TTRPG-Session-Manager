@@ -5,6 +5,9 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
+import type { CauldronPotion } from "shared/DTO/pcSheets/bubblingCauldron.js";
+import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { createContext, useContext } from "react";
 import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
@@ -139,6 +142,9 @@ export type PcCatalogAdapter = {
    * proficiency (R8). Absent where the host reads no items; the rules' list of tool names stands in.
    */
   useToolItems?: (options?: { enabled?: boolean }) => PcCatalogLoad<PcToolItem[]>;
+  useCauldronPotions?: (enabled: boolean) => PcCatalogLoad<CauldronPotion[]>;
+  /** Official player-visible plan items and spells, or an item search for a crafting project. */
+  useArtificer?: (sheet: PcSheet, craft?: string) => PcCatalogLoad<ArtificerOptions>;
   /** GM: `POST /pc-options`. New rows start visible. */
   create: (input: PcCatalogCreateInput) => Promise<PcCatalogWriteOutcome>;
   /** GM, homebrew only: `PUT /pc-options/:id`, a whole replacement (start from `detail.authoring`). */

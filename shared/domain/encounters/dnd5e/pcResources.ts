@@ -1,3 +1,13 @@
+import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
+import type { CauldronPotion } from "shared/DTO/pcSheets/bubblingCauldron.js";
+import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.js";
+import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
+import { withCastingTools } from "./artificer/casting.js";
+import { withHomunculus } from "./artificer/companions.js";
+import { settleArtificerField, withWorkshopEffects } from "./artificer/benefits.js";
+import { planArtificer } from "./artificer/actions.js";
+import { needsAtlas } from "./artificer/spellcraft.js";
+import { restArtificer } from "./artificer/resources.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcFeatureChoice, PcInventoryRow, PcInventoryRowId,
@@ -17,6 +27,9 @@ type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
 
 const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
+  cauldron: ["build", "play", "inventory"],
+  startingGear: ["build", "play", "inventory"],
+  artificer: ["build", "play", "inventory"],
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"],
@@ -38,6 +51,11 @@ export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDoma
 }
 
 export interface PcCommandOptions {
+  cauldronSpell?: true;
+  potion?: CauldronPotion;
+  startingGear?: StartingCatalog;
+  artificer?: ArtificerOptions;
+  newRowId?: () => PcInventoryRowId;
   /** Rules for the locked rows, keyed by carried ID, regardless of link visibility. */
   itemRules?: ReadonlyMap<PcInventoryRowId, PcItemRules>;
   /** Candidate allocated by the caller. Required only when creating an individual copy. */
@@ -54,6 +72,8 @@ export interface PcCommandOptions {
 }
 
 interface PcCommandChange {
+  /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
+  replacedTempHp?: true;
   build?: PcBuild;
   play?: PcPlayState;
   currentHp?: number;
@@ -237,6 +257,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       amount = binding.amount;
       break;
     case "freeUse":
+      if (needsAtlas(sheet, payment.poolId)) return conflict("eligibility", "Carry your magical map for this free cast.", "play");
       if (binding ? binding.kind !== "limited" || !rights?.poolId || rights.poolId !== payment.poolId : spell.freeUsePoolId !== payment.poolId) {
         return conflict("eligibility", "The pool does not pay for this spell.", "build");
       }
@@ -421,10 +442,12 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     if (condition.expiresOn === "short" || (long && condition.expiresOn === "long")) return true;
     return hasPcConditionExpired(condition, options.asOf);
   });
-  const items = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
+  const recharged = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
   // Created slots end with a Long Rest, used or not.
   const rested: PcPlayState = { ...play };
   if (long) delete rested.createdSlots;
+  if (rested.cauldron?.remaining) rested.cauldron = { ...rested.cauldron, remaining: 0 };
+  const items = restArtificer(sheet, rested, recharged, benefits.kind, dawn);
   const expiredIds = new Set(expires.map(condition => condition.id));
   return {
     change: {
@@ -483,7 +506,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
   const row = items.find(entry => entry.rowId === command.rowId);
   if (!row) return conflict("stock", "The carried row is unavailable.", "inventory");
   if (command.kind === "consumeItem") {
-    if (row.copy !== undefined) {
+    if (row.copy !== undefined && !canConsumeVial(row)) {
       return conflict("eligibility", "End attunement or clear copy tracking before consuming this item.", "inventory");
     }
     const amount = command.amount;
@@ -567,9 +590,18 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
   return { change: { build, maxHp, ...(full || currentHp > maxHp ? { currentHp: maxHp } : {}) } };
 }
 
-function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions): Plan {
+function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions, preview: boolean): Plan {
   const play = sheet.play;
   switch (command.kind) {
+    case "cauldron":
+      return planCauldron(sheet, command.action, options);
+    case "startingGear":
+      return planStartingGear(sheet, command.choices, options);
+    case "artificer":
+      return planArtificer({ ...sheet, calculated: withWorkshopEffects(sheet.build, sheet.play, sheet.inventory.items, sheet.calculated) },
+        command.action, options, rowId => planGear(sheet, {
+          kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
+        }, options));
     case "setHp":
       if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
@@ -623,8 +655,11 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "convertSlot":
       return planConversion(sheet, command);
     case "setPrepared":
-    case "cast":
       return planSpell(sheet, command);
+    case "cast": {
+      const cast = withCastingTools(sheet, command.artificer, withHomunculus(sheet, planSpell(sheet, command)), preview);
+      return withCauldron(sheet, command, options, cast);
+    }
     case "rest":
       return planRest(sheet, command.rest, options);
     case "addCoin":
@@ -663,7 +698,7 @@ export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand): 
 export function calculatePcSheetPreview(sheet: PcSheet) {
   const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
   retainGrantDecisions(calculated.spells, sheet.calculated.spells, sheet.build);
-  return calculated;
+  return withWorkshopEffects(sheet.build, sheet.play, sheet.inventory.items, calculated);
 }
 
 type SpellViews = PcSheet["calculated"]["spells"];
@@ -693,9 +728,14 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
   const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
   if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build);
-  const result = planCommand({ ...sheet, calculated }, command, options);
+  const result = planCommand({ ...sheet, calculated }, command, options, projected !== undefined);
   if ("ok" in result) return result;
   const { change } = result;
+  if (change.play?.artificer?.field) {
+    const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
+    const replaced = command.kind === "setTempHp" || (change.replacedTempHp === true && !raisedField);
+    change.play = settleArtificerField(change.play, { live: sheet.context.authority.kind === "live", replaced });
+  }
   const revisions = {
     ...sheet.revisions,
     build: sheet.revisions.build + Number(change.build !== undefined),

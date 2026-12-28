@@ -31,6 +31,8 @@ export type PcReactionDesk = {
   locked: boolean;
   /** The character is in the Grave: no reaction can be used or marked. */
   barred?: boolean;
+  /** The current board's reason a named use is unavailable. Null clears a condition in a cached sheet. */
+  blockedReason?: string | null;
   /** Pays, marks the reaction and records it at once. Absent for a copy the sheet is not bound to: its Cast stays an ordinary one. */
   use?(label: string, request: ReactionRequest): Promise<PcReactionOutcome>;
   /** The board's own mark. It marks and pays nothing. */

@@ -1,5 +1,6 @@
 import { Button } from "src/components/Button/Button.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
@@ -24,6 +25,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     turn: controller.activeIds.includes(id) ? String(controller.board?.turnGeneration) : undefined,
     locked: uses.locked || !!marking,
     barred: entity.inGrave || undefined,
+    blockedReason: reactionConditionIssue(entity.conditions) ?? null,
     send: (label, request) => uses.send(label, id, request, encounter.version),
     mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}
       onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}

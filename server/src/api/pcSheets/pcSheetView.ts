@@ -21,6 +21,9 @@ import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOff
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
 import { readPcCatalogOption, readPcCatalogOptionStates, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
+import { cauldronStock } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
+import { visibleCauldronPotion } from "./cauldron.js";
+import { fetchArtificerItems } from "../compendium/items/itemModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
@@ -377,6 +380,30 @@ export async function project(
     context,
     asOf: Date.now(),
   });
+  const cauldron = sheet.play.cauldron;
+  if (cauldron && !cauldron.remaining && !cauldronStock(sheet)) {
+    sheet.play = { ...sheet.play, cauldron: undefined };
+  } else if (cauldron?.potionId && !await visibleCauldronPotion(connection, context.campaignId, cauldron.potionId)) {
+    sheet.play = { ...sheet.play, cauldron: { ...cauldron, potionId: undefined } };
+  }
+  if (sheet.play.artificer?.fieldOnReset) {
+    const artificer = { ...sheet.play.artificer };
+    if (context.authority.kind === "other-scope") artificer.field = artificer.fieldOnReset;
+    delete artificer.fieldOnReset;
+    sheet.play = { ...sheet.play, artificer };
+  }
+  const workshop = sheet.play.artificer;
+  if (workshop?.toolForms?.length || workshop?.toolUses?.length) {
+    const visible = (entry: { itemId: number; rowId: string }) => items.some(item =>
+      item.rowId === entry.rowId && item.itemId === entry.itemId && item.item && !item.item.hidden);
+    sheet.play = { ...sheet.play, artificer: {
+      ...workshop, toolForms: workshop.toolForms?.filter(visible), toolUses: workshop.toolUses?.filter(visible),
+    } };
+  }
+  const project = workshop?.project;
+  if (project?.itemId && !(await fetchArtificerItems(connection, context.campaignId, { ids: [project.itemId] })).length) {
+    sheet.play = { ...sheet.play, artificer: { ...sheet.play.artificer!, project: { ...project, itemId: undefined } } };
+  }
   // Redaction can make a borrower and the granting feature look like the same source.
   if (row.build && sheet.play.offers?.length) {
     sheet.calculated.offers = recoveryOfferViews(row.build, sheet.play, sheet.calculated.pools);

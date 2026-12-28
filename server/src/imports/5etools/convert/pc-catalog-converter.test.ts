@@ -127,7 +127,8 @@ describe("PC option import planning", () => {
     });
     const ability = (stat: string) => ({ kind: "limited", per: "spell", recovery: "long", capacity: { kind: "ability", ability: stat } });
     expect(grants("Alchemist")).toMatchObject([
-      paid("lesser restoration", 9, ability("int")), { level: 15, spellGrant: { daily: { uses: 1 } } },
+      paid("lesser restoration", 9, ability("int")),
+      paid("tasha's bubbling cauldron", 15, { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "spell", recovery: "long" }),
     ]);
     expect(grants("Archfey")).toMatchObject([
       { name: "sleep", mode: "prepared" }, paid("misty step", 3, ability("cha"), true),

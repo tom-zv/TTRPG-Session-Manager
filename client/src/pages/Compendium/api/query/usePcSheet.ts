@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eInventory, DnD5eInventoryEntry } from "shared/domain/encounters/dnd5e/inventory.js";
+import { withWorkshopEffects } from "shared/domain/encounters/dnd5e/artificer/benefits.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
@@ -63,7 +64,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
       play: playSource.revisions.play,
       inventory: inventorySource.revisions.inventory,
     },
-    calculated: calculatePcSheet(entity, build, play, inventory.items),
+    calculated: withWorkshopEffects(build, play, inventory.items, calculatePcSheet(entity, build, play, inventory.items)),
   };
   // Only the answer to `refreshOrigin` carries what it dropped; the cached sheet never does.
   delete sheet.refreshIssues;
@@ -87,7 +88,8 @@ function reconcileInventory(client: QueryClient, scope: SheetScope, sheet: PcShe
     ...sheet,
     inventory: { items: cached.items, revision: cached.revision },
     revisions: { ...sheet.revisions, inventory: cached.revision },
-    calculated: calculatePcSheet(sheet.entity, sheet.build, sheet.play, cached.items),
+    calculated: withWorkshopEffects(sheet.build, sheet.play, cached.items,
+      calculatePcSheet(sheet.entity, sheet.build, sheet.play, cached.items)),
   };
 }
 
@@ -351,7 +353,8 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
       const submitted = structuredClone(command);
       return submit(
         ({ viewer, entityId }) => PcSheetApi.command(viewer.campaignId, entityId, submitted),
-        submitted.kind === "refreshOrigin" || submitted.kind === "consumeItem",
+        submitted.kind === "refreshOrigin" || submitted.kind === "consumeItem" || submitted.kind === "startingGear" || submitted.kind === "artificer"
+          || submitted.kind === "cauldron" || (submitted.kind === "cast" && submitted.potionId !== undefined),
         permit,
       );
     },

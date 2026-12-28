@@ -1,11 +1,13 @@
 import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
+import { startingParts } from "shared/domain/encounters/dnd5e/startingGear/packages.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcFixedSpell, pcOpenSpellAwards, pcSpellMarks, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
-import type { PcBuild, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildOrigin, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { equipmentPreview, StartingGear } from "../gear/StartingGear.js";
 import { ClassSpellsAskedContext, unpreparedText, useUnprepared } from "./classSpells.js";
 import styles from "./BuildShell.module.css";
 
@@ -16,7 +18,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
  * The class the open Level 1 stop takes before it is confirmed: its starting gear is said beside the background's
  * from the start, not only after Confirm (P5-U10).
  */
-export const StartingClassContext = createContext<{ name: string; catalogId: number } | undefined>(undefined);
+export const StartingClassContext = createContext<PcBuildOrigin | undefined>(undefined);
 
 /**
  * Words ending in f or fe whose plural is -ves. Only these: most such words take -s ("Chiefs", "Roofs",
@@ -156,8 +158,8 @@ function equipmentLines(suggestions: readonly PcCatalogEquipmentSuggestion[]): s
 
 /**
  * The loose ends after the stops (D8, the mock's "Next, in its own tab"): spells left to pick under the
- * sheet's limits, and while the character carries nothing, the starting equipment its class and
- * background suggest. Each links to its tab; nothing is picked here. Under a Level stop whose Spells row
+ * sheet's limits, and each starting package still awaiting a decision. A class being considered
+ * appears as a preview only until saved. Under a Level stop whose Spells row
  * asks for a class's spells, that class's are left to the row (one place per concern); after Confirm this
  * is the reminder, with why the new spells were not prepared when that failed.
  */
@@ -170,13 +172,19 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
   // Said while any of the new spells is still unprepared, also under a later stop for the same class (L1).
   const unprepared = unpreparedText(sheet, useUnprepared(sheet.entity.templateId));
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
-  const origins = [starting?.origin ?? taking, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
+  const origins = startingParts.flatMap(part => {
+    if (!showGear || sheet.play.startingGear?.[part]) return [];
+    const origin = part === "firstClass" ? starting?.origin ?? taking : build.background;
+    return origin?.catalogId === undefined ? [] : [{ part, origin, id: origin.catalogId }];
+  });
   const knownCasters = build.classes.flatMap(entry => entry.id !== asked && classCasting(entry).knowsSpells ? entry.origin.catalogId ?? [] : []);
   const details = (catalog?.useDetails ?? noDetails)([...new Set([...origins.map(origin => origin.id), ...knownCasters])]);
   const spells = spellsToPick(build, asked, sheet.calculated, details.options);
-  const gear = !showGear || sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
-    const suggestions = details.options.get(id)?.metadata.equipmentSuggestions ?? [];
-    return suggestions.length > 0 ? [{ name, lines: equipmentLines(suggestions) }] : [];
+  const gear = sheet.calculated.level > 1 && sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, origin, part }) => {
+    const option = details.options.get(id);
+    if (!option?.metadata.equipmentSuggestions?.length) return [];
+    const lines = equipmentPreview({ part, origin, option }) ?? equipmentLines(option.metadata.equipmentSuggestions);
+    return [{ name: origin.name, lines }];
   });
   if (!spells && !unprepared && gear.length === 0) return null;
   const many = Boolean(spells || unprepared) && gear.length > 0;
@@ -203,6 +211,7 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
               </span>
             ))}
           </span>
+          <StartingGear />
           {onOpenTab && <Button size="sm" variant="ghost" onClick={() => onOpenTab("gear")}>Open Gear</Button>}
         </div>
       )}

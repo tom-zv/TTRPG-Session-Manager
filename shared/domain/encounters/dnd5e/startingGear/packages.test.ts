@@ -1,0 +1,73 @@
+import { describe, expect, test } from "vitest";
+import type { PcCatalogEquipmentSuggestion, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { goldAlternative, startingBundle, type StartingOwner } from "./packages.js";
+import { TRINKETS } from "./trinkets.js";
+
+function makeOwner(name: string, entries: PcCatalogEquipmentSuggestion[], changes: Partial<PcCatalogOptionDetail> = {}, training?: string): StartingOwner {
+  const option: PcCatalogOptionDetail = {
+    id: 1, name, source: "XPHB", kind: "background", edition: "2024", origin: "imported", revision: 1, choices: [], sections: [], references: [],
+    metadata: { equipmentSuggestions: entries }, ...changes,
+  };
+  return { part: option.kind === "background" ? "background" : "firstClass", option, origin: {
+    catalogId: 1, name, choices: training ? [{ key: "tool-1", selections: [{ key: "tool", label: training }] }] : [],
+  } };
+}
+const item = (name: string, displayName?: string) => ({ name, displayName, source: "xphb", group: "A" });
+const coins = (label: string, group = "A") => ({ label, kind: "text" as const, group });
+const gear = (owner: StartingOwner) => startingBundle(owner, "equipment");
+
+describe("starting packages", () => {
+  test("Monk follows its own saved proficiency, even if another tool is in the character's training", () => {
+    const entries = [item("spear"), { ...item("dagger"), quantity: 5 }, coins("Musical instrument or Artisan's tools"), coins("11 GP"), coins("50 GP", "B")];
+    expect(gear(makeOwner("Monk", entries, { kind: "class" })).blocked).toMatch(/tool proficiency/i);
+    for (const [selected, source] of [["Flute", "XPHB"], ["Woodcarver's Tools", "XPHB"], ["Cittern", "FRHoF"], ["Yarting", "FRHoF"], ["Zulkoon", "SCAG"]]) {
+      const owner = makeOwner("Monk", entries, { kind: "class" }, selected);
+      expect(gear(owner)).toMatchObject({ questions: [], coins: { gp: 11 }, items: [
+        { name: "Spear" }, { name: "Dagger", quantity: 5 }, { name: selected, link: { name: selected, source } },
+      ] });
+    }
+  });
+
+  test("linked quarterstaff focuses use the correct tradition, and a Paladin chooses the Holy Symbol's form", () => {
+    const staff = gear(makeOwner("Druid", [item("druidic focus")], { kind: "class" }));
+    expect(staff.items[0]).toMatchObject({ name: "Druidic Focus (Quarterstaff)", link: { name: "Quarterstaff" } });
+    const owner = makeOwner("Paladin", [{ ...item("javelin"), quantity: 6 }, item("holy symbol")], { kind: "class" });
+    const { questions: [question] } = gear(owner);
+    expect(question.values.map(row => row.label)).toEqual(["Amulet", "Emblem", "Reliquary"]);
+    expect(startingBundle(owner, "equipment", [{ key: question.key, value: "Emblem" }]).items).toMatchObject([
+      { name: "Javelin", quantity: 6 }, { name: "Emblem", link: { name: "Emblem" } },
+    ]);
+  });
+
+  test("source-specific contents and quantities survive abbreviated or bundled catalog labels", () => {
+    expect(gear(makeOwner("Scribe", [item("oil"), item("parchment")])).items).toMatchObject([
+      { name: "Oil", quantity: 3 }, { name: "Parchment", quantity: 12 },
+    ]);
+    const tomb = gear(makeOwner("Mulhorandi Tomb Raider", [item("waterskin", "Waterskin 26 GP"), coins("50 GP", "B")], { source: "FRHoF" }));
+    expect(tomb).toMatchObject({ items: [{ name: "Waterskin", quantity: 1 }], coins: { gp: 26 } });
+    const wanderer = makeOwner("Mist Wanderer", [item("oil", "Oil (5 flasks)"), coins("30 GP", "a"), coins("50 GP", "b")], { source: "RHW" });
+    expect(gear(wanderer)).toMatchObject({ items: [{ quantity: 5, name: "Oil" }], coins: { gp: 30 } });
+    expect(goldAlternative(wanderer)).toEqual({ gp: 50 });
+    const guard = makeOwner("Guard", [item("bolts (20)"), coins("Gaming set")], {}, "Dice Set");
+    expect(gear(guard).items).toMatchObject([{ name: "Bolt", quantity: 20, link: { name: "Bolt" } }, { name: "Dice Set" }]);
+    expect(gear(makeOwner("Wayfarer", [coins("Gaming set")])).questions[0].values).toHaveLength(4);
+  });
+
+  test("legacy packs disambiguate repeated a/b answers without parsing a keepsake's value as coins", () => {
+    const owner = makeOwner("Athlete", [
+      { ...item("club"), pack: 0, group: "a" }, { ...item("sling"), pack: 0, group: "b" },
+      { ...coins("10 GP"), pack: 1, group: undefined },
+      { ...coins("brooch (worth 20 GP)", "a"), pack: 2 }, { ...coins("medal", "b"), pack: 2 },
+    ], { source: "MOT", edition: "2014" });
+    const award = startingBundle(owner, "equipment", [{ key: "pack-0", value: "b" }, { key: "pack-2", value: "a" }]);
+    expect(award.questions.map(row => row.selected)).toEqual(["b", "a"]);
+    expect(award.items.map(row => row.name)).toEqual(["Sling", "brooch (worth 20 GP)"]);
+    expect(award.coins).toEqual({ gp: 10 });
+    expect(startingBundle(owner, "gold").blocked).toBeDefined();
+  });
+
+  test("one label per d100 result", () => {
+    expect(TRINKETS).toHaveLength(100);
+    expect(new Set(TRINKETS).size).toBe(100);
+  });
+});

@@ -75,11 +75,12 @@ export async function prepareReversal(
   // The same reading as the review's, so a pool that is gone from the sheet is gone here too, though its count is still stored.
   const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
   for (const { operationId, sheetUse } of history) {
-    if (!sheetUse?.pools.length || !requested.has(operationId) || sheets.has(sheetUse.entityId)) continue;
+    if (!(sheetUse?.pools.length || sheetUse?.artificer) || !requested.has(operationId) || sheets.has(sheetUse.entityId)) continue;
     sheets.set(sheetUse.entityId, await readPoolStands(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }, true));
   }
   const plan = planReversal({
     ...run, state, history, bindings,
+    mayReadCast: entityId => !!sheets.get(entityId),
     poolOf: (entityId, poolId) => {
       const stands = sheets.get(entityId);
       return stands ? stands.get(poolId) ?? null : undefined;
@@ -94,7 +95,19 @@ export async function prepareReversal(
 
   // Together with the marks, in this transaction. Nothing may be refused after this. Once per character: a second write
   // would start from the locked counts again and take back the first.
-  for (const [entityId, stands] of plan.pools) await pcAuthority.restorePools(transaction, entityId, stands);
+  const redo = plan.preview.kind === "redo";
+  const sequence = redo ? plan.targets : [...plan.targets].reverse();
+  // One field can be spent per binding. Its recipient need not be the attacker or pay a pool.
+  const fields = new Map(sequence.flatMap(action => action.artificerFields ?? [])
+    .filter(field => pcAuthority.isBound(field.entityId, field.instanceId)).map(field => [field.entityId, field]));
+  for (const entityId of new Set([...sheets.keys(), ...fields.keys()])) {
+    const kept = plan.preview.kept?.some(pool => pool.entityId === entityId);
+    const artificer = kept ? [] : sequence.flatMap(({ sheetUse }) =>
+      sheetUse?.entityId === entityId && sheetUse.artificer ? [sheetUse.artificer] : []);
+    const stands = plan.pools.get(entityId);
+    const field = fields.get(entityId);
+    if (stands || artificer.length || field) await pcAuthority.restorePools(transaction, entityId, stands ?? new Map(), artificer, redo, field);
+  }
 
   const { kind, targets, kept, version, runId } = plan.preview;
   const versions = new Set(plan.statistics.map(row => row.operationVersion));

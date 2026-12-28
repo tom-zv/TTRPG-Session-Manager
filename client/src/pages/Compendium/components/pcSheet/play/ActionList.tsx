@@ -19,7 +19,7 @@ import { withModuleChoices } from "./playEntries.js";
 import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
-import { reactionPrice, UseReaction } from "./ReactionUse.js";
+import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -185,6 +185,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
   const { attack, feature } = parts;
   const { sheet, context, reactions, ...adapter } = usePcSheetAdapter();
   const inGrave = adapter.inGrave || !!reaction && reactions?.barred;
+  const blocked = useReactionBlock(!!reaction);
   const roll = attack.roll;
   const spell = roll.kind === "spell"
     ? sheet.calculated.spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId)
@@ -235,7 +236,8 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
         {castable && !inGrave && (
           <Button
             size="sm"
-            disabled={spent || !canRun(context, "cast")}
+            disabled={!!blocked || spent || !canRun(context, "cast")}
+            aria-description={blocked}
             className={spent && !player ? "visually-hidden" : undefined}
             aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${attack.name}`}
@@ -256,6 +258,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
 function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; rowKey: string; reaction: boolean; onCast: OnCast }) {
   const { sheet, context, reactions, ...adapter } = usePcSheetAdapter();
   const inGrave = adapter.inGrave || reaction && reactions?.barred;
+  const blocked = useReactionBlock(reaction);
   const gm = useContext(GmReaderContext);
   const player = useContext(PlayerReaderContext);
   const short = gm || player;
@@ -286,7 +289,8 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
             : !payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
           <Button
             size="sm"
-            disabled={!payable || !canRun(context, "cast")}
+            disabled={!!blocked || !payable || !canRun(context, "cast")}
+            aria-description={blocked}
             className={spent && !player ? "visually-hidden" : undefined}
             aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${spell.name}`}
@@ -392,6 +396,7 @@ type ActionListProps = {
 /** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
 export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions: look }: ActionListProps) {
   const { sheet, reactions } = usePcSheetAdapter();
+  const blocked = useReactionBlock();
   const [casting, setCasting] = useState<(CastTarget & { anchor: HTMLElement }) | null>(null);
   const [editing, setEditing] = useState<PcAttack | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -437,6 +442,7 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions: l
           <div key={timing} className={styles.actionGroup} data-timing={timing} data-attacks={attacks && ""}
             {...kept && { ref: kept.ref, tabIndex: -1, role: "group", "aria-label": "Reaction actions" }}>
             <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}{mark && <span className={styles.reactionMark}>{mark}</span>}{kept?.toggle}</h4>
+            {timing === "reaction" && blocked && group.length > 0 && <p role="status" className={styles.muted}>{blocked}</p>}
             {group.length > 0 && <ul className={styles.actionList}>{group.map(row)}</ul>}
           </div>
         );

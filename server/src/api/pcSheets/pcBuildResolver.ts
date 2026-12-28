@@ -213,7 +213,7 @@ function weightedPart(definition: PcCatalogChoice, answer: PcFeatureChoice): [Pc
 }
 
 /** A compendium spell as a character acquires it, with its text. */
-function acquiredSpell({ spell }: SpellWithTags): Omit<PcSpell, "id" | "availability"> {
+export function acquiredSpell({ spell }: SpellWithTags): Omit<PcSpell, "id" | "availability"> {
   const components = [spell.comp_v ? "V" : "", spell.comp_s ? "S" : "", spell.comp_m ? (spell.material ? `M (${spell.material})` : "M") : ""];
   const cost = [spell.material_cost_cp ? `worth ${spell.material_cost_cp / 100} GP` : "", spell.material_consumed ? "consumed" : ""];
   const clip = (parts: string[]) => parts.filter(Boolean).join(", ").slice(0, PC_LIMITS.label);
