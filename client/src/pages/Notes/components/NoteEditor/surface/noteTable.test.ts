@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { composeNoteText, editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
 import { createEditorPlace, type SurfaceEvents, type SurfaceSettings } from "../../../services/noteSurface.js";
-import { createNoteSurface, insertRoundIn, insertTableIn, roundBlockedReasonOf, runTableCommand, tableStateOf } from "./noteSurface.js";
+import { createNoteSurface, insertRoundIn, insertTableIn, roundBlockedReasonOf, runTableCommand, tableStateOf, templateTarget } from "./noteSurface.js";
 import { findEditorTableAt } from "./noteTable.js";
 
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -351,5 +351,104 @@ describe("Caret-move locality in a 1 MiB note (09-R2 / 09-R7)", () => {
       expect(state?.inTable).toBe(target >= tablePos && target <= tablePos + 15);
     }
     expect(docToString).not.toHaveBeenCalled();
+  });
+});
+
+test("A template targets the chosen missing cell even when several share one offset", async () => {
+  const source = "| A | B | C |\r\n| --- | --- | --- |\r\n| x |";
+  const { surface, field, user } = open(source);
+  await typeNoteText(user, field, "{Tab}", noteText(field).indexOf("x"));
+  const previous = templateTarget(surface);
+  await user.keyboard("{Tab}");
+  expect(previous.insert("wrong")).toMatch(/selection/i);
+  expect(surface.source()).toBe(source);
+  expect(templateTarget(surface).insert("a|b\nc")).toBeNull();
+  expect(surface.source()).toBe(source + "  | a\\|b<br>c |");
+  const end = noteText(field).length - 2;
+  expect(noteSelection(field)).toEqual([end, end]);
+  undo(editorOf(field));
+  expect(surface.source()).toBe(source);
+});
+
+describe("Find and Replace in a grid", () => {
+  const source = "\uFEFFMira | Tor\r\n\r\n| Name | Ally |\n| --- | --- |\r\n| Mira | Tor |\r\n| Mira |\r\n";
+  async function searchFor(term: string, options: { sourceMode?: boolean; note?: string; replacement?: string } = {}) {
+    const { sourceMode = false, note = source, replacement = "Ash|Oak" } = options;
+    const { field, parent, user, surface } = open(note, { sourceMode });
+    await typeNoteText(user, field, "{Control>}h{/Control}", 0);
+    await user.click(parent.querySelector("[aria-label='Find']")!);
+    await user.keyboard(term + "{Enter}");
+    await user.click(parent.querySelector("[aria-label='Replace with']")!);
+    if (replacement) await user.keyboard(replacement);
+    return { field, parent, user, surface, all: parent.querySelector("[aria-label='Replace all matches']")! };
+  }
+
+  test("Replace all escapes only the matches in cells and keeps a short row short on reload", async () => {
+    const { field, user, surface, all } = await searchFor("Mira");
+    await user.click(all);
+    const saved = surface.source();
+    expect(saved).toBe(source.replace("Mira", "Ash|Oak").replaceAll("Mira", "Ash\\|Oak"));
+    undo(editorOf(field));
+    expect(surface.source()).toBe(source);
+    close();
+    const reloaded = open(saved).field;
+    const table = findEditorTableAt(editorOf(reloaded).state, noteText(reloaded).lastIndexOf("Ash"));
+    expect(table?.rows.map(row => row.cells.length)).toEqual([2, 2, 1]);
+  });
+
+  test("Replace via Enter selects the next match after the escaped pipe", async () => {
+    const { field, user, surface } = await searchFor("Mira");
+    await user.keyboard("{F3}{Enter}");
+    expect(surface.source()).toBe(source.replace("| Mira", "| Ash\\|Oak"));
+    const start = noteText(field).lastIndexOf("Mira");
+    expect(noteSelection(field)).toEqual([start, start + 4]);
+    undo(editorOf(field));
+    expect(surface.source()).toBe(source);
+  });
+
+  test("Replacing the only match selects the entire serialized replacement", async () => {
+    const { field, user, surface, parent } = await searchFor("Ally");
+    await user.click(parent.querySelector("[aria-label='Replace this match']")!);
+    expect(surface.source()).toBe(source.replace("Ally", "Ash\\|Oak"));
+    const start = noteText(field).indexOf("Ash");
+    expect(noteSelection(field)).toEqual([start, start + "Ash\\|Oak".length]);
+  });
+
+  test("Replace all also protects a grid far below the visible lines", async () => {
+    const paragraph = "Sail past the port at midnight. ".repeat(10) + "\n\n";
+    const note = "Mira\n\n" + paragraph.repeat(800) + "| A | B |\n| --- | --- |\n| Mira | Tor |";
+    const { user, surface, all } = await searchFor("Mira", { note });
+    await user.click(all);
+    expect(surface.source()).toBe(note.replace("Mira", "Ash|Oak").replace("Mira", "Ash\\|Oak"));
+  });
+
+  test("Wrapping to a replacement that still starts with the match selects all of it", async () => {
+    const { field, user, surface } = await searchFor("Ally", { replacement: "Ally|Oak" });
+    await user.keyboard("{Enter}");
+    const from = noteText(field).indexOf("Ally");
+    expect(noteSelection(field)).toEqual([from, from + "Ally\\|Oak".length]);
+    await user.keyboard("{Enter}");
+    expect(surface.source()).toBe(source.replace("Ally", "Ally\\|Oak"));
+    expect(noteSelection(field)).toEqual([from, from + 4]);
+  });
+
+  test("Emptying the first header keeps the caret inside the new leading pipe", async () => {
+    const { field, user, surface } = await searchFor("Name", { note: "Name | Ally\n--- | ---\nRen | Tor", replacement: "" });
+    await user.keyboard("{Enter}");
+    expect(surface.source()).toBe("|  | Ally\n--- | ---\nRen | Tor");
+    expect(noteSelection(field)).toEqual([2, 2]);
+  });
+
+  test("A match across columns stops the entire replacement, including earlier prose", async () => {
+    const { parent, user, surface, all } = await searchFor("Mira | Tor");
+    await user.click(all);
+    expect(surface.source()).toBe(source);
+    expect(parent.querySelector("[role=alert]")).toHaveTextContent(/table/i);
+  });
+
+  test("Source mode can still replace a separator", async () => {
+    const { user, surface, all } = await searchFor("Mira | Tor", { sourceMode: true });
+    await user.click(all);
+    expect(surface.source()).toBe(source.replaceAll("Mira | Tor", "Ash|Oak"));
   });
 });

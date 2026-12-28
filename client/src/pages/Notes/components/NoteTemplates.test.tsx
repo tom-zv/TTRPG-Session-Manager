@@ -465,3 +465,40 @@ describe("Session fields of a template", () => {
     expect(noteText(textbox)).toBe("{{party}} in Ashes, after {{last session}}\n");
   });
 });
+
+test("A multiline template in a split pane stays in the selected cell and undoes in one step", async () => {
+  const source = "| Name | Ally |\n| --- | --- |\n| Mira | Tor |\n| Ren | Kai |";
+  const files = new Map([["Party.md", source], ["Templates/Names.md", "Ash|Oak\nElm\\|Fir"]]);
+  server.use(
+    http.get("/api/notes/tree", () => json<NoteTreeDTO>({
+      configured: true, vaultId: "vault-1", notes: [...files.keys()].map(path => ({ path })), assets: [], truncated: false,
+    })),
+    http.get("/api/notes/operations", () => json({ operation: null })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, files.get(path)!));
+    }),
+  );
+  renderNotes("/notes?note=Party.md");
+  fireEvent.click(await screen.findByRole("button", { name: "Split pane right" }));
+  const pane = within(screen.getByRole("region", { name: "Pane 1" }));
+  fireEvent.click(await pane.findByRole("button", { name: "Edit" }));
+  const field = await pane.findByRole("textbox", { name: "Note text" });
+  const start = source.indexOf("Mira");
+  selectNoteText(field, start, source.indexOf("Tor") + 3);
+  fireEvent.click(pane.getByRole("button", { name: "Insert" }));
+  const command = screen.getByRole("button", { name: "Insert template" });
+  expect(command).toHaveAttribute("aria-disabled", "true");
+  expect(command).toHaveTextContent(/table/i);
+  selectNoteText(field, start, start + 4);
+  expect(command).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(command);
+  const dialog = within(await screen.findByRole("dialog", { name: "Insert template" }));
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Insert" })).toBeEnabled());
+  fireEvent.click(dialog.getByRole("button", { name: "Insert" }));
+  const written = "Ash\\|Oak<br>Elm\\|Fir";
+  expect(noteText(field)).toBe(source.replace("Mira", written));
+  expect(editorOf(field).state.selection.main.head).toBe(start + written.length);
+  act(() => { undo(editorOf(field)); });
+  expect(noteText(field)).toBe(source);
+});

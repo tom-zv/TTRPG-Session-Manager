@@ -3,7 +3,7 @@
  * stands around a table's lines, marks around its cells, and the pipes, the padding and the delimiter
  * line are replaced by nothing. What keeps typing inside a cell is in `noteTableGuard.ts`.
  */
-import { foldedRanges, syntaxTree } from "@codemirror/language";
+import { foldedRanges, forceParsing, syntaxTree } from "@codemirror/language";
 import { EditorSelection, RangeSet, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Range, type SelectionRange, type Transaction } from "@codemirror/state";
 import { BlockWrapper, Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command, type DecorationSet } from "@codemirror/view";
 import type { SourceRange } from "shared/domain/notes/actionScanner.js";
@@ -316,6 +316,15 @@ const gridField = StateField.define<Grid>({
     EditorView.atomicRanges.of(view => view.state.field(self).atoms),
   ],
 });
+
+/** A command may reach past the parser's viewport. Check the next line too, for a header's delimiter. */
+export function prepareGridEdit(view: EditorView, all = false): string | null {
+  const { state } = view;
+  if (state.field(gridField).sourceMode) return null;
+  const { doc } = state;
+  const upto = all ? doc.length : doc.line(Math.min(doc.lines, doc.lineAt(state.selection.main.to).number + 1)).to;
+  return forceParsing(view, upto, 250) ? null : "Still checking the note for tables. Try again in a moment.";
+}
 
 /** The tables shown as grids, in the order of the text. */
 export const gridTables = (state: EditorState): readonly GridTable[] => state.field(gridField, false)?.tables ?? [];

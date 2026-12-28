@@ -2,7 +2,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { renderHookWithProviders } from "src/test/render.js";
-import { getActiveNotePath } from "../services/workspaceState.js";
+import { getActiveNotePath, getActiveTab, NOTE_LINK_STATE, type PositionOf } from "../services/workspaceState.js";
 import type { LeaveProtection } from "./useDraftRecovery.js";
 import { useNotesWorkspace } from "./useNotesWorkspace.js";
 
@@ -16,10 +16,10 @@ beforeEach(() => {
   describeLeave = undefined;
 });
 
-function renderWorkspace(route = "/notes") {
+function renderWorkspace(route = "/notes", positionOf?: PositionOf) {
   return renderHookWithProviders(
     () => {
-      const workspace = useNotesWorkspace(dirty, describeLeave);
+      const workspace = useNotesWorkspace(dirty, describeLeave, positionOf);
       const location = useLocation();
       return { workspace, location, navigate: useNavigate() };
     },
@@ -56,6 +56,52 @@ test("The address names the note the workspace starts on, and opening a note put
   act(() => result.current.workspace.openNote("C.md", "new-tab"));
   expect(tabs(result)).toEqual(["B.md", "C.md"]);
   expect(url(result)).toBe(noteUrl("C.md"));
+});
+
+test.each(["reader", "editor"])("A repeated %s link into another tab keeps its prior passage one Back away.", source => {
+  const positions = new Map<string, { scrollTop: number; passage: null }>();
+  const { result } = renderWorkspace(noteUrl("Harbor.md") + "#Secrets", id => positions.get(id));
+  const harbor = activeTabId(result);
+  const pane = result.current.workspace.state.activePaneId;
+  positions.set(harbor, { scrollTop: 140, passage: null });
+  const docks = () => source === "reader"
+    ? void result.current.navigate(noteUrl("Harbor.md") + "#Docks", { state: NOTE_LINK_STATE })
+    : result.current.workspace.openNote("Harbor.md", "new-tab", { fragment: "Docks" });
+  act(() => result.current.workspace.openNote("Log.md", "new-tab"));
+  act(docks);
+  expect(activeTabId(result)).toBe(harbor);
+  expect(result.current.location.hash).toBe("#Docks");
+  positions.set(harbor, { scrollTop: 320, passage: null });
+  act(() => result.current.workspace.navigateNoteHistory(pane, "back"));
+  expect(result.current.location.hash).toBe("#Secrets");
+  expect(getActiveTab(result.current.workspace.state)?.arrival?.position?.scrollTop).toBe(140);
+  act(() => result.current.workspace.navigateNoteHistory(pane, "forward"));
+  expect(result.current.location.hash).toBe("#Docks");
+  expect(getActiveTab(result.current.workspace.state)?.arrival?.position?.scrollTop).toBe(320);
+
+  act(() => result.current.workspace.openNote("Log.md"));
+  act(docks);
+  act(() => result.current.workspace.navigateNoteHistory(pane, "back"));
+  expect(result.current.location.hash).toBe("#Secrets");
+});
+
+test("A fresh passage tab starts there, and browser Back and Forward follow its next block link.", () => {
+  const { result } = renderWorkspace(noteUrl("Log.md"));
+  act(() => result.current.workspace.openNote("Harbor.md", "new-tab", { fragment: "Secrets" }));
+  const pane = result.current.workspace.state.activePaneId;
+  act(() => result.current.workspace.navigateNoteHistory(pane, "back"));
+  expect(result.current.location.hash).toBe("#Secrets");
+  act(() => result.current.workspace.openNote("Harbor.md", "replace-active", { fragment: "^dock" }));
+  act(() => result.current.navigate(-1));
+  expect(result.current.workspace.address.fragment).toBe("Secrets");
+  act(() => result.current.navigate(1));
+  expect(result.current.workspace.address.fragment).toBe("^dock");
+  act(() => result.current.workspace.navigateNoteHistory(pane, "back"));
+  expect(result.current.location.hash).toBe("#Secrets");
+  act(() => result.current.workspace.openNote("Harbor.md"));
+  expect(result.current.location.hash).toBe("");
+  act(() => result.current.workspace.navigateNoteHistory(pane, "forward"));
+  expect(result.current.workspace.address.fragment).toBe("^dock");
 });
 
 test("A bare /notes address gets the active note put back.", () => {

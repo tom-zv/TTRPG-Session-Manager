@@ -21,6 +21,7 @@ import {
   validateNotePath,
   validateServedPath,
 } from "shared/domain/notes/vaultPath.js";
+import { originalRange } from "shared/domain/notes/noteSearch.js";
 import { diskNameProblem, newNameProblem } from "shared/domain/notes/vaultName.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { isCompleteImage } from "src/utils/imageBytes.js";
@@ -698,30 +699,6 @@ export function excerptAround(line: string, index: number, matchLength: number):
   start = Math.max(0, end - width);
   const text = line.slice(start, end).replace(/\s+/g, " ").trim();
   return `${start > 0 ? "…" : ""}${text}${end < line.length ? "…" : ""}`;
-}
-
-/**
- * The original-text range of a match found at `lowerStart` in `line.toLowerCase()`. Lowercasing
- * can lengthen a character ("İ" becomes "i̇"), so offsets in the lowered text are mapped back one
- * code point at a time.
- */
-function originalRange(line: string, lowerStart: number, lowerLength: number): { start: number; end: number } {
-  const lowerEnd = lowerStart + lowerLength;
-  let start = line.length;
-  let end = line.length;
-  let lowerPos = 0;
-  for (let i = 0; i < line.length; ) {
-    const char = String.fromCodePoint(line.codePointAt(i) ?? 0);
-    const nextLowerPos = lowerPos + char.toLowerCase().length;
-    if (start === line.length && nextLowerPos > lowerStart) start = i;
-    i += char.length;
-    if (nextLowerPos >= lowerEnd) {
-      end = i;
-      break;
-    }
-    lowerPos = nextLowerPos;
-  }
-  return { start: Math.min(start, end), end };
 }
 
 type SearchOutcome = { hit: NoteSearchHitDTO; title: boolean } | "miss" | "skipped";

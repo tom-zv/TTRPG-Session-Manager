@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
@@ -9,6 +9,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { Compendium } from "./Compendium.js";
+import { CompendiumLink } from "./RichText/CompendiumLink.js";
 import { catalogOption } from "./pcSheet/testSupport/catalogFixtures.js";
 
 const summary = (id: number, name: string, level: number): SpellSummary => ({
@@ -228,6 +229,228 @@ describe("Back returns to the page as it was left", () => {
 
     await go("/compendium?option=1");
     expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("the line being read, through a short editor and the Compendium link", () => {
+  const LINE = 900;
+  const wizard = catalogOption({
+    id: 1, kind: "class", name: "Wizard", source: "XPHB", origin: "imported",
+    metadata: { spellcasting: { ability: "int", progression: "full", preparation: "prepared" } },
+    authoring: { kind: "class", name: "Wizard", source: "XPHB", sections: [], choices: [], references: [], metadata: {} },
+  });
+  const bard = catalogOption({ id: 2, kind: "class", name: "Bard", source: "XPHB", origin: "imported" });
+
+  // jsdom does no layout. Here a class page is long only with its spell list open and an editor is
+  // always short; like a browser, a box that gets shorter moves up and tells it with a scroll event.
+  const tops = new Map<Element, number>();
+  const heightOf = (box: Element) => {
+    if (box.querySelector('[role="toolbar"][aria-label="Editing"], form')) return 300;
+    if (box.querySelector('[aria-label="Spell list"]')) return box.querySelector('[aria-label="Spell list"] [aria-expanded="true"]') ? 2000 : 300;
+    return box.querySelector("article") ? 2000 : 100;
+  };
+  let layout: MutationObserver;
+  beforeEach(() => {
+    tops.clear();
+    const settle = (box: Element) => {
+      const top = Math.min(tops.get(box) ?? 0, heightOf(box));
+      if (tops.has(box)) tops.set(box, top);
+      return top;
+    };
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return heightOf(this); });
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return settle(this); });
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, top: number) {
+      tops.set(this, Math.max(0, Math.min(top, heightOf(this))));
+    });
+    const told = new Map<Element, number>();
+    layout = new MutationObserver(() => tops.forEach((_, box) => {
+      const top = settle(box);
+      if (box.isConnected && told.get(box) !== top) {
+        told.set(box, top);
+        fireEvent.scroll(box);
+      }
+    }));
+    layout.observe(document.body, { subtree: true, childList: true, attributes: true });
+    server.use(
+      http.get("/api/dnd5e/pc-options/:id", ({ params }) => json(Number(params.id) === 2 ? bard : wizard)),
+      http.get("/api/dnd5e/pc-options/:id/usage", () => json({ entities: [] })),
+      http.get("/api/dnd5e/spells/:id/usage", () => json({ entities: [] })),
+      http.post("/api/dnd5e/items/resolve", () => json({ results: [] })),
+      http.post("/api/dnd5e/pc-options/resolve", () => json({ results: [] })),
+      http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
+    );
+  });
+  afterEach(() => {
+    layout.disconnect();
+    vi.restoreAllMocks();
+  });
+
+  const renderAs = (isGm: boolean, route: string) => renderWithProviders(
+    <><Compendium /><RouterProbe /><CompendiumLink section="options" id={1}>To the Wizard</CompendiumLink></>,
+    { route, user: testUser({ isGm }), campaigns: [testCampaign()] },
+  );
+  const scrollTo = (box: HTMLElement, top: number) => {
+    fireEvent.wheel(box);
+    box.scrollTop = top;
+    fireEvent.scroll(box);
+  };
+  const optionPane = () => screen.findByLabelText("Option details");
+  const spellPane = () => screen.findByLabelText("Spell details");
+  const listToggle = () => screen.findByRole("button", { name: "Spell list" });
+  const expectAt = (pane: () => Promise<HTMLElement>, top: number) => waitFor(async () => expect((await pane()).scrollTop).toBe(top));
+  /** The line stays once everything has settled. */
+  const expectSettledAt = async (pane: () => Promise<HTMLElement>, top: number) => {
+    await expectAt(pane, top);
+    await act(() => new Promise<void>(done => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))); }));
+    expect((await pane()).scrollTop).toBe(top);
+  };
+  const readClass = async (isGm = true) => {
+    const user = userEvent.setup();
+    renderAs(isGm, "/compendium?option=1");
+    await user.click(await listToggle());
+    scrollTo(await optionPane(), LINE);
+    return user;
+  };
+  const edit = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    if (name === "Wizard") await user.click(within(await optionPane()).getByRole("button", { name: "Edit Wizard" }));
+    else {
+      await user.click(await screen.findByRole("button", { name: `Options for ${name}` }));
+      await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    }
+    await screen.findByRole("button", { name: "Cancel" });
+  };
+
+  test("the Compendium link on an open class list keeps the list and the line, there and on Back", async () => {
+    await readClass();
+
+    await go("/compendium");
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?option=1"));
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(optionPane, LINE);
+
+    scrollTo(await optionPane(), 400);
+    await go(-1);
+    await expectSettledAt(optionPane, LINE);
+    await go(1);
+    await expectSettledAt(optionPane, 400);
+  });
+
+  test("the Compendium link from another page returns to the open class list at its line", async () => {
+    await readClass();
+
+    await go("/notes");
+    await go("/compendium");
+
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(optionPane, LINE);
+    // What the reader does next is theirs.
+    scrollTo(await optionPane(), 100);
+    await expectSettledAt(optionPane, 100);
+  });
+
+  test("a link to the same class still starts at the top with its list closed", async () => {
+    await readClass();
+    await go("/notes");
+    await go("/compendium?option=1");
+
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "false");
+    await expectSettledAt(optionPane, 0);
+  });
+
+  test("so does a link from the class to itself, and Back returns to the line", async () => {
+    const user = await readClass();
+    await user.click(screen.getByRole("link", { name: "To the Wizard" }));
+    await waitFor(async () => expect(await listToggle()).toHaveAttribute("aria-expanded", "false"));
+    await expectSettledAt(optionPane, 0);
+
+    await go(-1);
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(optionPane, LINE);
+  });
+
+  test("cancelling a short class editor returns to the open list at its line, with the focus in the reader", async () => {
+    const user = await readClass();
+    await edit(user, "Wizard");
+    // A press in jsdom's zero-size panes focuses the panel separator.
+    act(() => screen.getByRole("button", { name: "Cancel" }).focus());
+    await user.keyboard("{Enter}");
+
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(optionPane, LINE);
+    expect(await optionPane()).toHaveFocus();
+    await go(-1);
+    await expectSettledAt(optionPane, LINE);
+  });
+
+  test("cancelling a short spell editor returns to the line, and Back out of it does too", async () => {
+    const user = userEvent.setup();
+    renderAs(true, "/compendium?spell=7");
+    await within(await spellPane()).findByText("Magic Missile description.");
+    scrollTo(await spellPane(), LINE);
+
+    await edit(user, "Magic Missile");
+    await go(-1);
+    await expectSettledAt(spellPane, LINE);
+
+    // Read on, then Forward into the editor: Cancel returns to where the page was last.
+    scrollTo(await spellPane(), 700);
+    await go(1);
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await expectSettledAt(spellPane, 700);
+    expect(currentUrl()).toBe("/compendium?spell=7");
+  });
+
+  test("the editor's own scroll is not the reader's, and another record starts at the top", async () => {
+    const user = userEvent.setup();
+    renderAs(true, "/compendium?spell=7&edit=1");
+    await screen.findByRole("button", { name: "Cancel" });
+    scrollTo(await spellPane(), 200);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Magic Missile description.");
+    await expectSettledAt(spellPane, 0);
+
+    scrollTo(await spellPane(), LINE);
+    await edit(user, "Magic Missile");
+    await go("/compendium?spell=9");
+    await screen.findByText("Shield description.");
+    await expectSettledAt(spellPane, 0);
+    await go(-2);
+    await expectSettledAt(spellPane, LINE);
+    expect(currentUrl()).toBe("/compendium?spell=7");
+  });
+
+  test("Back to a page left at its top shows its top", async () => {
+    renderAs(true, "/compendium?spell=7");
+    await screen.findByText("Magic Missile description.");
+    await go("/compendium?spell=9");
+    await screen.findByText("Shield description.");
+    scrollTo(await spellPane(), LINE);
+    await go(-1);
+    expect(await screen.findByText("Magic Missile description.")).toBeVisible();
+    await expectSettledAt(spellPane, 0);
+  });
+
+  test("a player's phone dialog keeps the open list and the line through the Compendium link, Back and Forward", async () => {
+    installMatchMedia(390);
+    const box = async () => {
+      const dialog = await screen.findByRole("dialog", { name: "Option details" });
+      return dialog.querySelector<HTMLElement>(".dialog-content")!;
+    };
+    const user = userEvent.setup();
+    renderAs(false, "/compendium?option=1");
+    await user.click(await listToggle());
+    scrollTo(await box(), LINE);
+
+    await go("/gallery");
+    await go("/compendium");
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(box, LINE);
+
+    await go("/compendium?option=2");
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Bard"));
+    await go(-1);
+    expect(await listToggle()).toHaveAttribute("aria-expanded", "true");
+    await expectSettledAt(box, LINE);
   });
 });
 

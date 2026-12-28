@@ -3,6 +3,7 @@ import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, textareaValue, type DraftState } from "../hooks/useNoteDraft.js";
 import type { EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
+import { createImagePaste, type ImagePaste } from "./imagePaste.js";
 import { createEditorPlace, type EditorPlace } from "./noteSurface.js";
 import { TOP_POSITION, type NoteArrival, type ReaderPosition } from "./workspaceState.js";
 
@@ -70,6 +71,7 @@ export interface NoteEditSession {
   copy: "copied" | "failed" | null;
   /** The text editor, and what it keeps while no view shows it. */
   place: EditorPlace;
+  imagePaste: ImagePaste;
 }
 
 export interface ActionEditFailure {
@@ -233,6 +235,7 @@ function editSession(
     error: null,
     copy: null,
     place: createEditorPlace(),
+    imagePaste: createImagePaste(),
   };
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FiAlertTriangle, FiFileText, FiPlusSquare, FiX } from "react-icons/fi";
 import { LuTextSearch } from "react-icons/lu";
 import type { NoteSearchHitDTO } from "shared/DTO/notes/types.js";
+import { originalRange } from "shared/domain/notes/noteSearch.js";
 import { Button } from "src/components/Button/Button.js";
 import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
@@ -15,13 +16,15 @@ const titleOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(
 const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 function highlight(text: string, query: string): ReactNode {
-  const index = text.toLowerCase().indexOf(query.toLowerCase());
-  if (!query || index === -1) return text;
+  const needle = query.toLowerCase();
+  const index = text.toLowerCase().indexOf(needle);
+  if (!needle || index === -1) return text;
+  const { start, end } = originalRange(text, index, needle.length);
   return (
     <>
-      {text.slice(0, index)}
-      <mark className={styles.matchHighlight}>{text.slice(index, index + query.length)}</mark>
-      {text.slice(index + query.length)}
+      {text.slice(0, start)}
+      <mark className={styles.matchHighlight}>{text.slice(start, end)}</mark>
+      {text.slice(end)}
     </>
   );
 }

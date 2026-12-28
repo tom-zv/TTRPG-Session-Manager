@@ -1,9 +1,10 @@
 /**
  * Keeps a table a table while the GM types, pastes, drops and deletes in its grid. Every such change is
  * worked out as new text for the cells it touches, in the one transaction that makes it, so it is one
- * undo step. Commands and changes from elsewhere pass as they are.
+ * undo step. Templates and search replacements must fit entirely inside individual cells or outside grids.
  */
-import { Annotation, EditorSelection, EditorState, type ChangeSpec, type Extension, type Transaction, type TransactionSpec } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
+import { Annotation, EditorSelection, EditorState, StateEffect, Transaction, type ChangeSpec, type Extension, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { completeTableRow, shownCellText, writeTableCells, type CellSplice } from "shared/domain/notes/markdownTable.js";
 import type { PreviewHost } from "./notePreviews.js";
@@ -13,7 +14,7 @@ import { fromOutside } from "./noteSource.js";
 /** Makes room for a composition that is about to begin, so it is guarded also when it counts as begun. */
 const beforeComposition = Annotation.define<boolean>();
 
-/** What the GM does in the text. Commands, finished links and find and replace write what they mean to write. */
+/** Commands and finished links have their own selection and editing rules. */
 const isByHand = (transaction: Transaction) =>
   ["input", "delete", "move"].some(kind => transaction.isUserEvent(kind))
   && !["input.tool", "input.complete", "input.replace", "input.indent", "delete.dedent", "input.type.compose", "input.mark"].some(kind => transaction.isUserEvent(kind))
@@ -22,6 +23,25 @@ const isByHand = (transaction: Transaction) =>
 interface Edit { from: number; to: number; insert: string }
 
 interface TouchedCell { row: GridRow; shown: ShownCell; parts: Edit[] }
+
+export const replacementBlocked = StateEffect.define<string>();
+
+/** A literal edit may touch one cell, or no grid at all. Include hidden pipes and the delimiter in the check. */
+function literalTarget(state: EditorState, from: number, to: number) {
+  const grid = gridTables(state).find(({ table: { range } }) => from <= range.end && to >= range.start);
+  if (!grid) return { kind: "outside" } as const;
+  const line = state.doc.lineAt(from).number;
+  const row = line === grid.table.header.line ? grid.rows[0] : grid.rows[line - grid.table.delimiter.line];
+  const shown = row?.cells.find(cell => cell.from <= from && to <= cell.to);
+  if (row && shown) return { kind: "cell", row, shown } as const;
+  return { kind: "blocked", reason: "This edit would change the table structure. Select text within one cell or use Source mode." } as const;
+}
+
+export function templateBlockedReason(state: EditorState) {
+  const { from, to } = state.selection.main;
+  const target = literalTarget(state, from, to);
+  return target.kind === "blocked" ? target.reason : null;
+}
 
 const isBlank = (text: string) => /^[ \t>]*$/.test(text);
 
@@ -48,7 +68,10 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
   const { main } = state.selection;
   const { doc } = state;
   const isCaretDelete = main.empty && transaction.isUserEvent("delete");
-  const missing = missingCellAt(state);
+  const search = transaction.isUserEvent("input.replace");
+  const literal = search || transaction.isUserEvent("input.tool.template");
+  const missing = search ? null : missingCellAt(state);
+  const cellText = (insert: string) => literal ? insert : insert.replace(/\n$/, "");
 
   const edits: Edit[] = [];
   transaction.changes.iterChanges((from, to, _fromB, _toB, inserted) => { edits.push({ from, to, insert: inserted.toString() }); }, true);
@@ -56,11 +79,24 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
   const isWidened = transaction.isUserEvent("delete.selection") && edits.length === 1 && (edits[0]!.from < main.from || edits[0]!.to > main.to);
   if (isWidened) edits.splice(0, 1, { from: main.from, to: main.to, insert: "" });
 
-  const annotations = transaction.annotation(beforeComposition) ? [beforeComposition.of(true)] : [];
-  const userEvent = ["input.type", "input.paste", "input.drop", "input", "delete.selection", "delete.cut", "delete.backward", "delete.forward", "delete", "move.drop", "move"]
+  const annotations: Annotation<unknown>[] = transaction.annotation(beforeComposition) ? [beforeComposition.of(true)] : [];
+  if (literal) annotations.push(isolateHistory.of("full"));
+  const userEvent = literal ? transaction.annotation(Transaction.userEvent) : ["input.type", "input.paste", "input.drop", "input", "delete.selection", "delete.cut", "delete.backward", "delete.forward", "delete", "move.drop", "move"]
     .find(kind => transaction.isUserEvent(kind));
+  let wrapped: EditorSelection | undefined;
   const instead = (changes: ChangeSpec[], caretIn: (map: (pos: number, assoc: -1 | 1) => number) => number): readonly TransactionSpec[] => {
     const set = state.changes(changes);
+    if (search) {
+      // Search already selected the next match in the proposed document. Map it through the actual splices.
+      const mapping = transaction.changes.invertedDesc.composeDesc(set);
+      return [{
+        changes: set,
+        selection: wrapped ?? transaction.selection?.map(mapping),
+        effects: StateEffect.mapEffects(transaction.effects, mapping),
+        annotations,
+        userEvent,
+      }];
+    }
     return [{
       changes: set,
       selection: EditorSelection.cursor(caretIn((pos, assoc) => set.mapPos(pos, assoc))),
@@ -76,7 +112,7 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
     const [edit] = edits;
     const found = rowAt(state, missing.row);
     if (found && edits.length === 1 && edit && edit.from === edit.to && !transaction.isUserEvent("input.drop")) {
-      const splice = completeTableRow(found.grid.table, found.row, missing.column, edit.insert.replace(/\n$/, ""));
+      const splice = completeTableRow(found.grid.table, found.row, missing.column, cellText(edit.insert));
       return instead([{ from: splice.start, insert: splice.text }], map => map(splice.start, -1) + splice.caret);
     }
   }
@@ -109,6 +145,16 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
 
   let reaches = isWidened;
   for (const { from, to, insert } of edits) {
+    if (literal) {
+      const target = literalTarget(state, from, to);
+      if (target.kind === "blocked") return [{ effects: replacementBlocked.of(target.reason) }];
+      if (target.kind === "outside") outside.push({ from, to, insert });
+      else {
+        reaches = true;
+        put(target.row, target.shown, { from, to, insert });
+      }
+      continue;
+    }
     const near = tables.filter(({ table: { range } }) => from <= range.end && to >= range.start);
     const above = doc.lineAt(from);
     const over = from === to && !near.length && above.number > 1 ? gridAt(state, above.from - 1) : null;
@@ -179,7 +225,7 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
       let at = shown.from;
       let caretAt = -1;
       for (const part of parts.toSorted((a, b) => a.from - b.from || a.to - b.to)) {
-        text += row.text.slice(at - lineStart, Math.max(at, part.from) - lineStart) + part.insert.replace(/\n$/, "");
+        text += row.text.slice(at - lineStart, Math.max(at, part.from) - lineStart) + cellText(part.insert);
         at = Math.max(at, part.to);
         if (caretAt < 0 || part.insert) caretAt = text.length;
       }
@@ -196,6 +242,14 @@ function guarded(transaction: Transaction): Transaction | readonly TransactionSp
     if (edits.length === 1 && touched.size === 1 && !outside.length && edit && only && edit.from >= only.range.start && edit.to <= only.range.end) {
       const next = state.changes(changes).apply(doc);
       if (next.eq(transaction.newDoc)) return transaction;
+      // Replace next wraps to the replacement itself for a sole match. A minimal splice can
+      // keep a shared prefix or suffix, so mapping that range would select only the old text.
+      const selected = search ? transaction.newSelection.main : null;
+      if (selected?.from === edit.from && selected.to === edit.from + edit.insert.length) {
+        const end = only.range.start + written.get(only.shown)!.caret;
+        const [start] = writeTableCells(row, [{ ...only, caret: edit.from - only.range.start }]);
+        wrapped = EditorSelection.single(only.range.start + start!.caret, end);
+      }
     }
   }
   const at = caret as { cell: ShownCell } | { pos: number; past: number } | null;
@@ -247,6 +301,7 @@ export const tableGuard = (host: PreviewHost): Extension => [
   EditorState.transactionFilter.of(transaction => {
     if (!gridTables(transaction.startState).length) return transaction;
     if (!transaction.docChanged) return transaction.selection ? settled(transaction) : transaction;
+    if (transaction.isUserEvent("input.replace") || transaction.isUserEvent("input.tool.template")) return guarded(transaction);
     // Bold and italic never break a table, and they place their own selection. A missing cell has no words to mark.
     if (transaction.isUserEvent("input.mark")) return missingCellAt(transaction.startState) ? [] : transaction;
     if (transaction.startState.readOnly || !isByHand(transaction)) return transaction;

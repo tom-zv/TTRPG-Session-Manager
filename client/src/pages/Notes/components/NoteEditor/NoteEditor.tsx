@@ -45,7 +45,7 @@ import { uploadNoteImage, type NoteImageContentType } from "../../api/uploadNote
 import { NOTE_KEYS } from "../../api/query/keys.js";
 import { refreshReferences, useReloadNote } from "../../api/query/useNoteQueries.js";
 import { recoveryProblemText, useDraftRecoveryContext } from "../../hooks/useDraftRecovery.js";
-import { sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
+import { sourceLocator, sourceOffset, textareaValue, useStoredNoteDraft, type DraftState } from "../../hooks/useNoteDraft.js";
 import { useNoteSaving } from "../../hooks/useAutosave.js";
 import { useAutosaveMode } from "../../services/autosaveMode.js";
 import { autosaveProblem, editHandle, isChangedOnDisk, vaultProblem } from "../../services/noteSaver.js";
@@ -173,8 +173,7 @@ interface Creating {
 interface TemplateInsertion {
   source: string;
   sessionId: symbol;
-  start: number;
-  end: number;
+  insert: (text: string) => string | null;
   isEmptyNote: boolean;
 }
 
@@ -210,85 +209,7 @@ const NOT_A_LABEL = /[[\]|\r\n]/;
 /** A link to place: what it writes and the note it must lead to. */
 type ChosenLink = Parameters<Parameters<typeof LinkPopover>[0]["onPick"]>[0];
 
-type PasteState =
-  | { kind: "uploading" }
-  | { kind: "pending"; link: string }
-  | { kind: "error"; message: string }
-  | null;
-
-interface PasteSnapshot {
-  state: PasteState;
-  notice: string | null;
-}
-
-interface PasteEntry {
-  subscribers: number;
-  mountGeneration: number;
-  inFlight: boolean;
-  snapshot: PasteSnapshot;
-  listeners: Set<() => void>;
-}
-
 const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;
-const IDLE_PASTE_SNAPSHOT: PasteSnapshot = { state: null, notice: null };
-const pasteEntries = new Map<symbol, PasteEntry>();
-
-function pasteEntry(sessionId: symbol): PasteEntry {
-  let entry = pasteEntries.get(sessionId);
-  if (!entry) {
-    entry = {
-      subscribers: 0,
-      mountGeneration: 0,
-      inFlight: false,
-      snapshot: IDLE_PASTE_SNAPSHOT,
-      listeners: new Set(),
-    };
-    pasteEntries.set(sessionId, entry);
-  }
-  return entry;
-}
-
-function publishPasteSnapshot(entry: PasteEntry, state: PasteState, notice: string | null = null) {
-  entry.snapshot = { state, notice };
-  entry.listeners.forEach(listener => listener());
-}
-
-function subscribeToPasteSession(sessionId: symbol, listener: () => void) {
-  const entry = pasteEntry(sessionId);
-  entry.listeners.add(listener);
-  entry.subscribers += 1;
-  entry.mountGeneration += 1;
-  return () => {
-    entry.listeners.delete(listener);
-    entry.subscribers = Math.max(0, entry.subscribers - 1);
-    if (entry.subscribers !== 0 || entry.inFlight) return;
-    queueMicrotask(() => {
-      if (pasteEntries.get(sessionId) === entry && entry.subscribers === 0 && !entry.inFlight) {
-        pasteEntries.delete(sessionId);
-      }
-    });
-  };
-}
-
-function clearPasteSession(sessionId: symbol) {
-  const entry = pasteEntries.get(sessionId);
-  if (!entry) return;
-  pasteEntries.delete(sessionId);
-  entry.snapshot = IDLE_PASTE_SNAPSHOT;
-  entry.listeners.forEach(listener => listener());
-}
-
-function usePasteSession(sessionId: symbol) {
-  const subscribe = useCallback(
-    (listener: () => void) => subscribeToPasteSession(sessionId, listener),
-    [sessionId],
-  );
-  const getSnapshot = useCallback(
-    () => pasteEntries.get(sessionId)?.snapshot ?? IDLE_PASTE_SNAPSHOT,
-    [sessionId],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
 
 const isImageType = (type: string): type is NoteImageContentType =>
   type === "image/png" || type === "image/jpeg";
@@ -354,7 +275,8 @@ export function NoteEditor({
 }: NoteEditorProps) {
   const isActive = useLocation().pathname === "/notes" && isVisible;
   const queryClient = useQueryClient();
-  const pasteSnapshot = usePasteSession(session.id);
+  const { imagePaste } = session;
+  const pasteSnapshot = useSyncExternalStore(imagePaste.subscribe, imagePaste.getSnapshot);
   const draftRevisionRef = useRef(0);
   const updateDraft = useCallback((update: SetStateAction<DraftState>) => {
     updateSession(current => {
@@ -411,9 +333,7 @@ export function NoteEditor({
   /** Set by Escape until the next `[[`. */
   const dismissed = useRef(false);
   /** A selection the first `[` replaced, to be put back after the second, and the text that `[` left. */
-  const overSelection = useRef<{ at: number; text: string; source: string | null } | null>(null);
-  /** The words a `[[` typed over them keeps as its label. */
-  const typedOver = useRef<string | undefined>(undefined);
+  const overSelection = useRef<{ at: number; offset: number; text: string; source: string } | null>(null);
   /** Texts on their way from the editor to the session, oldest first. */
   const sentDrafts = useRef<string[]>([]);
   /** A save asked for during a composition; `close` as for `save`. */
@@ -570,24 +490,33 @@ export function NoteEditor({
   const keepSelection = (from: number, to: number, typed: string): boolean => {
     const { surface } = place;
     if (typed !== "[" || !surface) return false;
-    const shown = textareaValue(surface.source());
+    const source = surface.source();
     if (from < to) {
-      overSelection.current = { at: from, text: shown.slice(from, to), source: null };
+      const locate = sourceLocator(source);
+      const offset = locate(from);
+      const end = locate(to);
+      overSelection.current = {
+        at: from, offset, text: source.slice(offset, end),
+        source: source.slice(0, offset) + "[" + source.slice(end),
+      };
       return false;
     }
     const replaced = overSelection.current;
     overSelection.current = null;
-    if (!replaced || replaced.source !== surface.source() || from !== replaced.at + 1) return false;
-    if (!linkContext(`${shown.slice(0, from)}[${shown.slice(from)}`, from + 1)) return false;
-    const { at, text } = replaced;
+    if (!replaced || replaced.source !== source || from !== replaced.at + 1) return false;
+    const { at, offset, text } = replaced;
+    const before = source.slice(0, offset);
+    const after = source.slice(offset + 1);
+    if (!linkContext(`${before}[[${after}`, from + 1)) return false;
     // Spaces around the selection stay around the link, not inside its label.
     const core = text.trim();
     const usable = core !== "" && !NOT_A_LABEL.test(core);
     const lead = usable ? text.slice(0, text.indexOf(core)) : "";
+    const next = `${before}${lead}[[${text.slice(lead.length)}${after}`;
+    const caret = at + lead.replaceAll("\r\n", "\n").length + 2;
     dismissed.current = false;
-    typedOver.current = usable ? core : undefined;
-    surface.replace(at, at + 1, `${lead}[[${usable ? text.slice(lead.length) : text}`, at + lead.length + 2);
-    typedOver.current = undefined;
+    surface.editSource(next, caret);
+    followTyping(next, caret, usable ? core : undefined);
     return true;
   };
 
@@ -644,11 +573,7 @@ export function NoteEditor({
     return run("saving", async () => {
       const outcome = await saver.save(handle, "save");
       // A newer edit or an image still waiting to be inserted keeps the editor open.
-      const paste = pasteEntries.get(session.id);
-      if (close && outcome.kind === "saved" && outcome.text === latestDraftRef.current && !paste?.inFlight && !paste?.snapshot.state) {
-        clearPasteSession(session.id);
-        onClose();
-      }
+      if (close && outcome.kind === "saved" && outcome.text === latestDraftRef.current && !imagePaste.getSnapshot().state) closeNow();
     });
   };
 
@@ -858,7 +783,6 @@ export function NoteEditor({
   /** Takes an edit into the draft, and opens or follows a list or the picker where it was typed. */
   const takeEdit = ({ source, caret, typing, typed }: Omit<SurfaceEdit, "composing">) => {
     keepEdit(source);
-    if (overSelection.current?.source === null) overSelection.current.source = source;
     const range = typed === "%" ? actionTrigger(source, caret) : null;
     if (range && place.surface) {
       updateStatus({ error: null });
@@ -871,7 +795,7 @@ export function NoteEditor({
       return;
     }
     if (typed === "[" && textareaValue(source).slice(caret - 2, caret) === "[[") dismissed.current = false;
-    followTyping(source, caret, typedOver.current);
+    followTyping(source, caret);
   };
 
   /** The composition is over: the list looks at its text, and a save that waited for it runs. */
@@ -891,20 +815,18 @@ export function NoteEditor({
   };
 
   const insertPendingImage = () => {
-    const entry = pasteEntries.get(session.id);
-    const pending = entry?.snapshot.state;
-    // Saving or reloading would not see the link; it stays offered until that finishes.
-    if (!entry || pending?.kind !== "pending" || isBusy() || place.surface?.isComposing()) return;
-    publishPasteSnapshot(entry, null);
     const { surface } = place;
-    if (!mountedRef.current || !surface || !latestActiveRef.current) return;
+    // Saving or reloading would not see the link; it stays offered until that finishes.
+    if (!mountedRef.current || !surface || !latestActiveRef.current || isBusy() || surface.isComposing()) return;
+    const link = imagePaste.take();
+    if (link === null) return;
     const source = surface.source();
     const selection = surface.selection();
     insertLink(
       source,
       sourceOffset(source, selection.start),
       sourceOffset(source, selection.end),
-      pending.link,
+      link,
     );
     // The pressed button is gone; typing goes on after the picture.
     surface.focus();
@@ -916,29 +838,10 @@ export function NoteEditor({
     const pasted = event.clipboardData && pastedImage(event.clipboardData);
     if (!pasted || !surface) return false;
     if (handledPasteEvents.current.has(event)) return true;
-    const entry = pasteEntry(session.id);
-    if (entry.inFlight) {
-      publishPasteSnapshot(
-        entry,
-        entry.snapshot.state,
-        "An image paste is already uploading. Wait for it to finish before pasting another image.",
-      );
-      return true;
-    }
-    if (entry.snapshot.state?.kind === "pending") {
-      publishPasteSnapshot(
-        entry,
-        entry.snapshot.state,
-        "An uploaded image is waiting to be inserted. Choose Insert at cursor or Dismiss before pasting another image.",
-      );
-      return true;
-    }
+    if (!imagePaste.isFree()) return true;
     handledPasteEvents.current.add(event);
     if (pasted.file.size > MAX_PASTED_IMAGE_BYTES) {
-      publishPasteSnapshot(entry, {
-        kind: "error",
-        message: "The pasted image is larger than 8 MiB. Your draft was not changed.",
-      });
+      imagePaste.fail("The pasted image is larger than 8 MiB. Your draft was not changed.");
       return true;
     }
     const editSessionId = session.id;
@@ -949,65 +852,39 @@ export function NoteEditor({
     const draftRevision = draftRevisionRef.current;
     const selectionRevision = selectionRevisionRef.current;
     const activeRevision = activeRevisionRef.current;
-    const mountGeneration = entry.mountGeneration;
-    entry.inFlight = true;
-    publishPasteSnapshot(entry, { kind: "uploading" });
 
-    void (async () => {
-      try {
-        const uploaded = await uploadNoteImage(path, pasted.file, pasted.contentType);
-        void refreshReferences(queryClient);
-        queryClient.setQueryData<NoteTreeDTO>(NOTE_KEYS.tree(), tree => {
-          if (!tree || tree.assets.includes(uploaded.path)) return tree;
-          return { ...tree, assets: [...tree.assets, uploaded.path].sort(comparePaths) };
-        });
-        await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true }, { cancelRefetch: false });
-        if (pasteEntries.get(editSessionId) !== entry || entry.subscribers === 0) {
-          if (pasteEntries.get(editSessionId) === entry) pasteEntries.delete(editSessionId);
-          return;
-        }
-
-        const link = imageLink(path, uploaded.path);
-        if (entry.mountGeneration !== mountGeneration) {
-          publishPasteSnapshot(entry, { kind: "pending", link });
-          return;
-        }
-        if (!mountedRef.current || latestSessionIdRef.current !== editSessionId) return;
-        const selection = surface.selection();
-        // While saving or reloading the text is read-only: the link waits for Insert at cursor.
-        if (
-          !isBusy()
-          && !surface.isComposing()
-          && latestDraftRef.current === capturedDraft
-          && draftRevisionRef.current === draftRevision
-          && selectionRevisionRef.current === selectionRevision
-          && activeRevisionRef.current === activeRevision
-          && latestActiveRef.current
-          && place.surface === surface
-          && selection.start === selectionStart
-          && selection.end === selectionEnd
-        ) {
-          insertLink(capturedDraft, start, end, link);
-          publishPasteSnapshot(entry, null);
-        } else {
-          publishPasteSnapshot(entry, { kind: "pending", link });
-        }
-      } catch (failure) {
-        if (pasteEntries.get(editSessionId) !== entry || entry.subscribers === 0) {
-          if (pasteEntries.get(editSessionId) === entry) pasteEntries.delete(editSessionId);
-          return;
-        }
-        publishPasteSnapshot(entry, {
-          kind: "error",
-          message: "The image could not be pasted: " + messageOf(failure, "Failed to upload the image"),
-        });
-      } finally {
-        entry.inFlight = false;
-        if (pasteEntries.get(editSessionId) === entry && entry.subscribers === 0) {
-          pasteEntries.delete(editSessionId);
-        }
-      }
-    })();
+    const send = async () => {
+      const uploaded = await uploadNoteImage(path, pasted.file, pasted.contentType);
+      void refreshReferences(queryClient);
+      queryClient.setQueryData<NoteTreeDTO>(NOTE_KEYS.tree(), tree => {
+        if (!tree || tree.assets.includes(uploaded.path)) return tree;
+        return { ...tree, assets: [...tree.assets, uploaded.path].sort(comparePaths) };
+      });
+      await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true }, { cancelRefetch: false });
+      return imageLink(path, uploaded.path);
+    };
+    /** Puts the link where the picture was pasted, unless the text, the caret or the view changed since. */
+    const insertWherePasted = (link: string) => {
+      const selection = surface.selection();
+      // While saving or reloading the text is read-only: the link waits for Insert at cursor.
+      if (
+        !mountedRef.current
+        || latestSessionIdRef.current !== editSessionId
+        || isBusy()
+        || surface.isComposing()
+        || latestDraftRef.current !== capturedDraft
+        || draftRevisionRef.current !== draftRevision
+        || selectionRevisionRef.current !== selectionRevision
+        || activeRevisionRef.current !== activeRevision
+        || !latestActiveRef.current
+        || place.surface !== surface
+        || selection.start !== selectionStart
+        || selection.end !== selectionEnd
+      ) return false;
+      insertLink(capturedDraft, start, end, link);
+      return true;
+    };
+    imagePaste.upload(send, insertWherePasted);
     return true;
   };
 
@@ -1119,6 +996,7 @@ export function NoteEditor({
         current
         && next
         && current.inTable === next.inTable
+        && current.insertTemplateDisabledReason === next.insertTemplateDisabledReason
         && current.insertTableDisabledReason === next.insertTableDisabledReason
         && current.actions?.alignment === next.actions?.alignment
         && current.actions?.insertRowAbove === next.actions?.insertRowAbove
@@ -1176,9 +1054,13 @@ export function NoteEditor({
 
   const openTemplateDialog = () => {
     const { surface } = place;
-    if (!surface || isBusy() || surface.isComposing()) return;
+    if (!surface || !editor || isBusy() || surface.isComposing()) return;
     const source = surface.source();
-    const { start, end } = surface.selection();
+    const target = editor.templateTarget(surface);
+    if (target.reason) {
+      updateStatus({ error: target.reason });
+      return;
+    }
     updateStatus({ error: null });
     setInsertion(null);
     setCompletion(null);
@@ -1186,8 +1068,7 @@ export function NoteEditor({
     setTemplateDialog({
       source,
       sessionId: session.id,
-      start,
-      end,
+      insert: target.insert,
       isEmptyNote: textareaValue(source).length === 0,
     });
   };
@@ -1205,8 +1086,7 @@ export function NoteEditor({
       updateStatus({ error: "The note changed while the dialog was open. Nothing was inserted." });
       return;
     }
-    updateStatus({ error: null });
-    surface.replace(target.start, target.end, text);
+    updateStatus({ error: target.insert(text) });
     syncTableState(surface, editor);
   };
 
@@ -1500,6 +1380,7 @@ export function NoteEditor({
   }, [editor, isActive, place]);
 
   useLayoutEffect(configureEditor);
+  useLayoutEffect(() => { syncTableState(); }, [sourceMode]);
 
   // The draft goes into the editor only when something else than the editor changed it.
   useLayoutEffect(() => {
@@ -1595,13 +1476,8 @@ export function NoteEditor({
   };
 
   const closeNow = () => {
-    clearPasteSession(session.id);
+    imagePaste.close();
     onClose();
-  };
-
-  const dismissPaste = () => {
-    const entry = pasteEntries.get(session.id);
-    if (entry) publishPasteSnapshot(entry, null);
   };
 
   /** A command's label; it gives way to the icon alone when the pane is narrow. */
@@ -1653,7 +1529,7 @@ export function NoteEditor({
           referenceBlockedReason={referenceBlockedReason}
           recapBlockedReason={recapBlockedReason}
           insertTableDisabledReason={composing ? "Finish composing text first" : (tableState?.insertTableDisabledReason ?? null)}
-          insertTemplateDisabledReason={composing ? "Finish composing text first" : null}
+          insertTemplateDisabledReason={composing ? "Finish composing text first" : (tableState?.insertTemplateDisabledReason ?? null)}
           onInsertRound={insertNewRound}
           onInsertFile={openFilePicker}
           onInsertReference={openReferencePicker}
@@ -1906,7 +1782,7 @@ export function NoteEditor({
                 <p>The image was uploaded, but the draft or cursor changed. Insert it at the current cursor?</p>
                 <div className={styles.pasteActions}>
                   <Button size="sm" disabled={disabled} onClick={insertPendingImage}>Insert at cursor</Button>
-                  <Button size="sm" variant="ghost" onClick={dismissPaste}>
+                  <Button size="sm" variant="ghost" onClick={imagePaste.dismiss}>
                     Dismiss
                   </Button>
                 </div>
@@ -1920,7 +1796,7 @@ export function NoteEditor({
                   <p>{pasteSnapshot.state.message}</p>
                 </div>
                 <div className={styles.problemActions}>
-                  <Button size="sm" variant="ghost" onClick={dismissPaste}>
+                  <Button size="sm" variant="ghost" onClick={imagePaste.dismiss}>
                     Dismiss
                   </Button>
                 </div>

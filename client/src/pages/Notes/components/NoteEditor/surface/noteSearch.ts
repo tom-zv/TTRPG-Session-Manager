@@ -3,6 +3,8 @@ import {
   closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext, search, SearchQuery, setSearchQuery,
 } from "@codemirror/search";
 import { EditorView, runScopeHandlers, type Command, type KeyBinding, type Panel } from "@codemirror/view";
+import { prepareGridEdit } from "./noteTableGrid.js";
+import { replacementBlocked } from "./noteTableGuard.js";
 import styles from "./NoteSurface.module.css";
 
 /** Counting stops here, so a common letter in a long note does not hold up the keys. */
@@ -64,7 +66,16 @@ function searchPanel(view: EditorView): Panel {
   gap.className = styles.searchBreak!;
   const replacement = field("Replace with");
   replacement.dataset.replace = "";
-  const replaceButtons = [button("Replace", "Replace this match", replaceNext), button("Replace all", "Replace all matches", replaceAll)];
+  const replace = (all: boolean): Command => editor => {
+    const reason = prepareGridEdit(editor, all);
+    if (reason) {
+      editor.dispatch({ effects: replacementBlocked.of(reason) });
+      return true;
+    }
+    return (all ? replaceAll : replaceNext)(editor);
+  };
+  const replaceOne = replace(false);
+  const replaceButtons = [button("Replace", "Replace this match", replaceOne), button("Replace all", "Replace all matches", replace(true))];
   const close = button("×", "Close find (Escape)", closeSearchPanel);
   close.className += ` ${styles.searchClose}`;
 
@@ -84,7 +95,10 @@ function searchPanel(view: EditorView): Panel {
     const all = total === MOST_COUNTED ? `${MOST_COUNTED}+` : String(total);
     count.textContent = total === 0 ? "No matches" : current ? `${current} of ${all}` : all;
   };
+  const error = dom.appendChild(document.createElement("span"));
+  error.setAttribute("role", "alert");
   const show = () => {
+    error.hidden = true;
     if (find.value !== query.search) find.value = query.search;
     if (replacement.value !== query.replace) replacement.value = query.replace;
     matchCase.setAttribute("aria-pressed", String(query.caseSensitive));
@@ -101,7 +115,7 @@ function searchPanel(view: EditorView): Panel {
       (event.shiftKey ? findPrevious : findNext)(view);
     } else if (event.key === "Enter" && event.target === replacement) {
       event.preventDefault();
-      replaceNext(view);
+      replaceOne(view);
     }
   });
 
@@ -118,6 +132,10 @@ function searchPanel(view: EditorView): Panel {
       let changed = docChanged || selectionSet || startState.readOnly !== state.readOnly;
       for (const { effects } of transactions) {
         for (const effect of effects) {
+          if (effect.is(replacementBlocked)) {
+            error.textContent = effect.value;
+            error.hidden = false;
+          }
           if (!effect.is(setSearchQuery)) continue;
           query = effect.value;
           changed = true;

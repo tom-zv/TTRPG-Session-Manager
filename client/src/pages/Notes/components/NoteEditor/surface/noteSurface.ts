@@ -19,14 +19,17 @@ import {
   insertEditorRound,
   insertEditorTable,
   runEditorTableCommand,
-  type EditorTableState,
+  type EditorTableState as TableState,
   type TableCommand,
 } from "./noteTable.js";
-import { tableGrid } from "./noteTableGrid.js";
-import { tableGuard } from "./noteTableGuard.js";
+import { missingCellAt, prepareGridEdit, tableGrid } from "./noteTableGrid.js";
+import { tableGuard, templateBlockedReason } from "./noteTableGuard.js";
 import "./NoteSurface.module.css";
 
-export type { EditorTableState, TableCommand };
+export type { TableCommand };
+export interface EditorTableState extends TableState {
+  insertTemplateDisabledReason: string | null;
+}
 
 const views = new WeakMap<NoteSurface, EditorView>();
 
@@ -395,10 +398,40 @@ export function addLineUnseen(place: EditorPlace, source: string, line: AddedLin
   place.state = next.state;
 }
 
+/** A missing cell shares its document offset with the previous cell. Remember both while the picker is open. */
+export function templateTarget(surface: NoteSurface) {
+  const view = views.get(surface)!;
+  const { from, to } = view.state.selection.main;
+  const missing = missingCellAt(view.state);
+  return {
+    reason: templateBlockedReason(view.state),
+    insert(text: string): string | null {
+      const { state } = view;
+      const selection = state.selection.main;
+      if (views.get(surface) !== view || selection.from !== from || selection.to !== to || missingCellAt(state) !== missing) {
+        return "The selection changed. Choose where to insert the template again.";
+      }
+      if (state.readOnly || surface.isComposing()) return "The note cannot be edited right now";
+      const reason = prepareGridEdit(view) ?? templateBlockedReason(view.state);
+      if (reason) return reason;
+      const insert = state.toText(text);
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        userEvent: "input.tool.template",
+        annotations: isolateHistory.of("full"),
+        scrollIntoView: true,
+      });
+      view.focus();
+      return null;
+    },
+  };
+}
+
 /** Table toolbar state at the caret of `surface`, computed from CodeMirror's syntax tree. */
 export function tableStateOf(surface: NoteSurface): EditorTableState | null {
   const view = views.get(surface);
-  return view ? editorTableState(view.state) : null;
+  return view ? { ...editorTableState(view.state), insertTemplateDisabledReason: templateBlockedReason(view.state) } : null;
 }
 
 /** Runs a table toolbar command as one atomic transaction and undo step. */

@@ -181,16 +181,15 @@ function followAddress(
   const pane = state.panes.find(p => p.id === paneId);
   if (!pane) return state;
   const shown = findTabByPath(pane, path);
-  if (!shown) {
+  // A repeated link in the active reader still leaves a scroll position for browser Back.
+  if (!pop && shown && shown.id === pane.activeTabId && fragment !== undefined) {
+    return showPassage(activateTab(state, paneId, shown.id), paneId, shown.id, { fragment }, positionOf);
+  }
+  if (!shown || !pop) {
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
     const position = pop && replaced && entry?.slot === slotOf(replaced) ? entry.position : undefined;
     const arrival = fragment !== undefined || position ? { fragment, position } : undefined;
     return openNoteInPane(state, paneId, path, "replace-active", undefined, { arrival, positionOf });
-  }
-  if (!pop) {
-    return fragment === undefined
-      ? openNoteInPane(state, paneId, path, "replace-active")
-      : showPassage(activateTab(state, paneId, shown.id), paneId, shown.id, { fragment }, positionOf);
   }
   const active = activateTab(state, paneId, shown.id);
   if (shown.arrival?.fragment === fragment) return active;
@@ -505,15 +504,10 @@ export function useNotesWorkspace(
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return;
     const open = () => {
-      commit(s => {
-        const there = s.panes.find(p => p.id === pane.id)?.tabs.find(tab => tab.path === path);
-        const opened = openNoteInPane(s, pane.id, path, mode, toIndex, {
-          positionOf,
-          ...(fragment !== undefined && !there && { arrival: { fragment } }),
-        });
-        // A tab that was already there keeps where it was read, for Back.
-        return there && fragment !== undefined ? showPassage(opened, pane.id, there.id, { fragment }, positionOf) : opened;
-      });
+      commit(s => openNoteInPane(s, pane.id, path, mode, toIndex, {
+        positionOf,
+        arrival: fragment === undefined ? undefined : { fragment },
+      }));
       onOpen?.();
     };
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);

@@ -26,8 +26,18 @@ type Mention = { text: string; occurrence: number };
 /** One entry's page: its scroll position, the link followed from it and the parts opened on it. */
 type Position = { record: string; top: number; mention?: Mention; open?: ReadonlySet<string> };
 
+/**
+ * What a section's reader last showed: the entry it is kept under (no `key` while its record waits for
+ * an address) and its page. `away` says why the box no longer tells where the page was: an editor is
+ * in it, or the reader was put away for another section or page.
+ */
+type Shown = { key: string | null; position: Position; away: "editor" | "hidden" | null };
+
+/** Whom the focus goes to: a followed link, or else the reader. `lost` gives it only if nothing has it. */
+type Focus = { mention?: Mention; lost?: boolean };
+
 /** What still has to be put back once the page's text has arrived. */
-type Pending = { record: string; top: number | null; focus: { mention?: Mention } | null; stop: () => void };
+type Pending = { record: string; top: number | null; focus: Focus | null; stop: () => void };
 
 const MENTIONS = 'a[href], button[aria-haspopup="dialog"]';
 /** A mention that has not arrived by then is not coming back: the reader takes the focus. */
@@ -42,8 +52,7 @@ const mentionsOf = (box: HTMLElement, text: string) =>
 /** What each history entry's reader was like. Kept in memory only, so a reload starts at the top. */
 function createReaderStore() {
   const positions = new Map<string, Position>();
-  /** What each section's reader last showed; no `key` while its record waits for an address. */
-  const shown = new Map<string, { key: string | null; record: string }>();
+  const shown = new Map<string, Shown>();
   const listeners = new Set<() => void>();
   /**
    * The entry the history is on. Not `placed` until a reader's box has been there for it: a box can
@@ -73,7 +82,19 @@ function createReaderStore() {
     listeners.forEach(listener => listener());
   };
 
-  const restore = (position: Position, focus: boolean) => {
+  /**
+   * The page a visit shows. An entry without one of its own yet goes on with the page shown before it,
+   * if that is the same record: its address is still to be written, or was written around the page.
+   * A followed link and an entry returned to do not.
+   */
+  const pageOf = ({ key, record, action, addressed, followed }: ReaderVisit): Position | undefined => {
+    const saved = positions.get(key);
+    if (saved?.record === record) return saved;
+    if (addressed && (followed || action === "POP")) return undefined;
+    return [...shown.values()].find(page => page.position.record === record)?.position;
+  };
+
+  const restore = (position: Position, focus: Focus | null) => {
     const started = performance.now();
     let frames = 0;
     let frame = 0;
@@ -82,7 +103,7 @@ function createReaderStore() {
     const next: Pending = {
       record: position.record,
       top: position.top > 0 ? position.top : null,
-      focus: focus ? { mention: position.mention } : null,
+      focus,
       stop: () => {
         window.cancelAnimationFrame(frame);
         INPUTS.forEach(type => window.removeEventListener(type, stop, true));
@@ -102,16 +123,17 @@ function createReaderStore() {
     const giveFocus = (box: HTMLElement, waited: number) => {
       // A phone dialog moves focus into itself in the first frame; this comes after it.
       if (!next.focus || frames < 2) return;
-      const { mention } = next.focus;
+      const { mention, lost } = next.focus;
       const target = mention ? mentionsOf(box, mention.text)[mention.occurrence] : undefined;
       // While the page is still too short its text is still coming, the mention with it.
       if (next.top === null) readyAt ??= waited;
       if (!target && mention && (readyAt === null ? waited < SCROLL_WAIT : waited - readyAt < MENTION_WAIT)) return;
       const reader = box.closest<HTMLElement>('[role="dialog"]') ?? box;
+      next.focus = null;
+      if (lost && document.activeElement !== null && document.activeElement !== document.body) return;
       givingFocus = true;
       (target ?? reader).focus({ preventScroll: true });
       givingFocus = false;
-      next.focus = null;
     };
     const tick = () => {
       frames += 1;
@@ -132,7 +154,7 @@ function createReaderStore() {
     if (box) {
       scroll(box);
       // Until its text has arrived the page is read from the top, not from where the last one was.
-      if (next.top !== null) box.scrollTop = 0;
+      if (next.top !== null || position.top <= 0) box.scrollTop = 0;
     }
     frame = window.requestAnimationFrame(tick);
   };
@@ -146,71 +168,106 @@ function createReaderStore() {
       enter(visit);
       current = box ? { section, box } : null;
       if (!box) return;
-      const previous = shown.get(section);
-      const replaced = previous !== undefined && previous.record !== record;
+      const before = shown.get(section);
+      const same = before?.position.record === record;
+      const replaced = before !== undefined && !same;
+      const arrived = visit.addressed && !entry.placed;
+      if (visit.addressed) entry.placed = true;
+
+      if (!visit.enabled) {
+        // The page under an editor waits as it was last read, for the editor to close.
+        stop();
+        if (replaced && !visit.addressed) box.scrollTop = 0;
+        const page = same ? before.position : positions.get(key);
+        const position = page?.record === record ? { ...page } : { record, top: 0 };
+        if (visit.addressed) positions.set(key, position);
+        shown.set(section, { key: visit.addressed ? key : null, position, away: "editor" });
+        return;
+      }
+
+      /** Shows the page again where it was, after an editor or another section or page took its place. */
+      const resume = (page: Shown) => {
+        page.away = null;
+        restore(page.position, visit.hasRecord ? { lost: true } : null);
+      };
+
       if (!visit.addressed) {
         // The address has not caught up, so this entry is still the page before's. Another record
-        // (a row chosen) starts at the top at once.
+        // (a row chosen) starts at the top at once, and what is done to it goes with it.
         if (replaced) {
           stop();
           box.scrollTop = 0;
-          shown.set(section, { key: null, record });
+        }
+        if (!same) shown.set(section, { key: null, position: { record, top: 0 }, away: null });
+        else if (before.away && !visit.followed) resume(before);
+        return;
+      }
+
+      // Nothing new, unless it is back on an entry it showed before another reader was shown.
+      if (!arrived && same && before.key === key) {
+        if (before.away === "editor") resume(before);
+        before.away = null;
+        return;
+      }
+      if (replaced) stop();
+      const keep = (position: Position) => {
+        shown.set(section, { key, position, away: null });
+        set(key, position);
+      };
+
+      if (arrived && action === "POP") {
+        const saved = positions.get(key);
+        if (saved?.record === record) {
+          keep(saved);
+          restore(saved, visit.hasRecord ? { mention: saved.mention } : null);
+        } else {
+          keep({ record, top: 0 });
+          box.scrollTop = 0;
         }
         return;
       }
-      const arrived = !entry.placed;
-      entry.placed = true;
-      shown.set(section, { key, record });
-      // Nothing new, unless it is back on an entry it showed before another reader was shown.
-      if (!arrived && previous?.key === key && previous.record === record) return;
-      if (replaced) stop();
-      if (!visit.enabled) return stop();
-
-      const saved = positions.get(key);
-      if (arrived && action === "POP") {
-        set(key, saved?.record === record ? saved : { record, top: 0 });
-        if (saved?.record === record) restore(saved, visit.hasRecord);
-        else box.scrollTop = 0;
-        return;
-      }
-      const followed = arrived && visit.followed;
       // A followed link, or another record in this reader (a row chosen), starts at the top.
+      const followed = arrived && visit.followed;
       if (followed || replaced) box.scrollTop = 0;
-      // Otherwise the address was rewritten around the same page, which stays as it is.
-      const kept = !followed && !replaced && previous?.key ? positions.get(previous.key) : undefined;
-      set(key, { record, top: pending?.top ?? box.scrollTop, mention: kept?.mention, open: kept?.open });
+      // Otherwise the address was rewritten around the same page, or the page is shown again.
+      const kept = same && !followed ? before : undefined;
+      if (kept?.away) resume(kept);
+      keep({ ...kept?.position, record, top: pending?.top ?? box.scrollTop });
+    },
+
+    /** A section's reader is put away: another section or page is shown. */
+    hide(section: string) {
+      const page = shown.get(section);
+      if (page) page.away ??= "hidden";
     },
 
     /** The reader scrolled. */
     scrolled(section: string, box: HTMLElement) {
-      const at = shown.get(section);
-      const position = at?.key ? positions.get(at.key) : undefined;
-      if (position && position.record === at?.record && !pending) position.top = box.scrollTop;
+      const page = shown.get(section);
+      if (page && !page.away && !pending) page.position.top = box.scrollTop;
     },
 
     /** A link is being followed from `element`: a link in the reader, or the mention whose preview held it. */
     follow(element: HTMLElement) {
       if (!current?.box.contains(element)) return;
-      const at = shown.get(current.section);
-      const position = at?.key ? positions.get(at.key) : undefined;
+      const position = shown.get(current.section)?.position;
       const text = element.textContent ?? "";
       const occurrence = mentionsOf(current.box, text).indexOf(element);
       if (position && occurrence >= 0) position.mention = { text, occurrence };
     },
 
-    /** Whether the entry's page had `part` opened. */
-    isOpen: ({ key, record }: ReaderVisit, part: string) => {
-      const position = positions.get(key);
-      return position?.record === record && position.open?.has(part) === true;
-    },
+    /** Whether the entry's page has `part` opened. */
+    isOpen: (visit: ReaderVisit, part: string) => pageOf(visit)?.open?.has(part) === true,
 
-    setOpen({ key, record }: ReaderVisit, part: string, open: boolean) {
-      const saved = positions.get(key);
-      const position = saved?.record === record ? saved : { record, top: 0 };
-      const parts = new Set(position.open);
+    setOpen(visit: ReaderVisit, part: string, open: boolean) {
+      const page = pageOf(visit);
+      const parts = new Set(page?.open);
       if (open) parts.add(part);
       else parts.delete(part);
-      set(key, { ...position, open: parts });
+      if (page) {
+        page.open = parts;
+        listeners.forEach(listener => listener());
+      } else if (visit.addressed) set(visit.key, { record: visit.record, top: 0, open: parts });
     },
 
     subscribe(listener: () => void) {
@@ -262,6 +319,10 @@ export function useReaderScroll(section: string | null, detailPane: HTMLElement 
   const memory = useContext(ReaderMemory);
   const store = memory?.store;
   const visit = memory?.visit;
+  useLayoutEffect(() => {
+    if (!store || section === null) return;
+    return () => store.hide(section);
+  }, [store, section]);
   useLayoutEffect(() => {
     if (!store || !visit || section === null) return;
     const box = dialogShown ? dialogBody.current?.parentElement ?? null : detailPane;

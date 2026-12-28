@@ -328,5 +328,6 @@ test("Opening beside uses the pane to the right, else the left, in a new tab or 
   const again = openNoteBeside(back, back.panes[0]!.id, "B.md", "Gold");
   expect(again.panes[1]!.tabs.map(tab => tab.path)).toEqual(["B.md"]);
   expect(again.panes[1]!.tabs[0]!.arrival).toEqual({ fragment: "Gold" });
-  expect(again.panes[1]!.tabs[0]!.back).toHaveLength(1);
+  const repeated = openNoteBeside(again, back.panes[0]!.id, "B.md", "Gold");
+  expect(repeated.panes[1]!.tabs[0]!.back).toMatchObject([{ fragment: "Secrets" }]);
 });

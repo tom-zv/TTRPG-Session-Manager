@@ -197,6 +197,11 @@ export function openNoteInPane(
   const existing = findTabByPath(pane, path);
   if (existing) {
     const shown = activateTab(state, paneId, existing.id);
+    if (arrival) {
+      // Repeat the jump, but only a different passage adds a step Back.
+      const repeated = existing.arrival?.fragment === arrival.fragment;
+      return showPassage(shown, paneId, existing.id, arrival, repeated ? undefined : positionOf);
+    }
     // A note opened by name has no passage in its address.
     return existing.arrival?.fragment === undefined ? shown : showPassage(shown, paneId, existing.id, {});
   }
@@ -309,14 +314,11 @@ export function openNoteBeside(
   const at = state.panes.findIndex(pane => pane.id === paneId);
   if (at < 0) return state;
   const beside = state.panes[at + 1] ?? state.panes[at - 1];
-  const existing = beside && findTabByPath(beside, path);
-  const opened = beside
-    ? openNoteInPane(state, beside.id, path, "new-tab")
-    : splitPaneWithNote(state, paneId, "right", path);
+  const arrival = fragment === undefined ? undefined : { fragment };
+  if (beside) return openNoteInPane(state, beside.id, path, "new-tab", undefined, { arrival, positionOf });
+  const opened = splitPaneWithNote(state, paneId, "right", path);
   const tab = getActiveTab(opened);
-  if (!tab || fragment === undefined) return opened;
-  // A tab that was already there keeps where it was read, for Back.
-  return showPassage(opened, opened.activePaneId, tab.id, { fragment }, existing ? positionOf : undefined);
+  return tab && arrival ? showPassage(opened, opened.activePaneId, tab.id, arrival) : opened;
 }
 
 /** Drop the pane at `paneId`; the active pane moves to a neighbour only if it was the one removed. */

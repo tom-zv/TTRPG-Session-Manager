@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -841,6 +842,77 @@ test.each([400, 404, 413, 415, 500, 503])(
   },
 );
 
+test("A draft replaced by one of the same length during an upload keeps its text, and Dismiss drops the offered image", async () => {
+  const user = userEvent.setup();
+  vault("Before after.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  selectNoteText(text, 7, 12);
+  paste(text, image());
+  act(() => editorOf(text).dispatch({ changes: { from: 0, to: 6, insert: "Behind" }, userEvent: "input" }));
+  expect(noteSelection(text)).toEqual([7, 12]);
+  await act(async () => response.resolve());
+
+  await screen.findByRole("button", { name: "Insert at cursor" });
+  expect(noteText(text)).toBe("Behind after.");
+  await user.click(button("Dismiss"));
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+  expect(noteText(text)).toBe("Behind after.");
+
+  // Nothing waits any more, so the next picture goes straight in.
+  paste(text, image());
+  await waitFor(() => expect(noteText(text)).toBe(`Behind ${insertedLink}.`));
+});
+
+test("One Undo takes a pasted image out again, and its upload status is gone", async () => {
+  const user = userEvent.setup();
+  vault("Before after.");
+  const response = deferred();
+  server.use(http.post("/api/notes/asset", async () => {
+    await response.promise;
+    return json({ path: "pasted image (1).png" }, 201);
+  }));
+  const { text } = await openEditor(user);
+  selectNoteText(text, 7, 12);
+  paste(text, image());
+  expect(await screen.findByText("Uploading pasted image…")).toBeVisible();
+  await act(async () => response.resolve());
+  await waitFor(() => expect(noteText(text)).toBe(`Before ${insertedLink}.`));
+  expect(screen.queryByText("Uploading pasted image…")).not.toBeInTheDocument();
+
+  await user.keyboard("{Control>}z{/Control}");
+  expect(noteText(text)).toBe("Before after.");
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+});
+
+test.each(["finishes", "fails"])("An upload of a closed edit that %s late leaves the next edit's own upload alone", async outcome => {
+  const user = userEvent.setup();
+  vault("Shared text.");
+  const uploads: ((response: Response) => void)[] = [];
+  server.use(http.post("/api/notes/asset", () => new Promise<Response>(resolve => { uploads.push(resolve); })));
+  const { text } = await openEditor(user);
+  paste(text, image());
+  await waitFor(() => expect(uploads).toHaveLength(1));
+  await user.click(button("Back to note"));
+  await user.click(button("Edit"));
+  const next = screen.getByRole("textbox", { name: "Note text" });
+  expect(screen.queryByText("Uploading pasted image…")).not.toBeInTheDocument();
+  paste(next, image());
+  await waitFor(() => expect(uploads).toHaveLength(2));
+
+  // Answered in this order, so whatever the old upload does has happened once the new one is in.
+  uploads[0]!(outcome === "fails" ? apiError(500, "Disk full") : json({ path: "old.png" }, 201));
+  uploads[1]!(json({ path: "pasted image (1).png" }, 201));
+  await waitFor(() => expect(noteText(next)).toBe(insertedLink + "Shared text."));
+  expect(screen.queryByText("Uploading pasted image…")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Insert at cursor" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 test("An image larger than 8 MiB is rejected before upload without changing the draft", async () => {
   const user = userEvent.setup();
   vault("Keep every byte.");
@@ -1145,21 +1217,76 @@ test("Discard and Save close the open list, so it cannot write into another text
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
 
+test.each([
+  { first: "\r\n", selected: "\n", mode: "rendered" },
+  { first: "\n", selected: "\r\n", mode: "source" },
+])("Escape and undo/redo keep the selected lines' exact bytes after [[ in $mode mode.", async ({ first, selected, mode }) => {
+  const user = userEvent.setup();
+  const prefix = "Log 🐉";
+  const words = `one 🐉${selected}two`;
+  const content = `\uFEFF${prefix}${first}${words}${first}end`;
+  const { state, text } = await openLinkEditor(user, content);
+  if (mode === "source") await user.click(button("Source"));
+  const start = prefix.length + 1;
+  selectNoteText(text, start, start + "one 🐉\ntwo".length);
+  // user-event leaves empty lines behind when replacing a multiline DOM selection.
+  const view = editorOf(text);
+  act(() => {
+    const { from, to } = view.state.selection.main;
+    const insert = () => view.state.update(view.state.replaceSelection("["), { userEvent: "input.type" });
+    if (!view.state.facet(EditorView.inputHandler).some(handle => handle(view, from, to, "[", insert))) {
+      view.dispatch(insert());
+    }
+  });
+  await user.keyboard("[[");
+  expect(screen.getByRole("listbox")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(noteSelection(text)).toEqual([start + 2, start + 2]);
+  await user.keyboard("{Control>}s{/Control}");
+  const expected = bytes(content.replace(words, `[[${words}`));
+  await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
+  expect(sent(state)[0].body).toEqual(expected);
+  await waitFor(() => expect(text).toHaveFocus());
+
+  await user.keyboard("{Control>}z{/Control}");
+  expect(noteText(text)).toBe(`${prefix}\n[\nend`);
+  await user.keyboard("{Control>}z{/Control}");
+  expect(noteText(text)).toBe(`${prefix}\none 🐉\ntwo\nend`);
+  await user.keyboard("{Control>}s{/Control}");
+  await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
+  expect(sent(state)[1].body).toEqual(bytes(content));
+  await waitFor(() => expect(text).toHaveFocus());
+  await user.keyboard("{Control>}y{/Control}{Control>}y{/Control}{Control>}s{/Control}");
+  await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
+  expect(sent(state)[2].body).toEqual(expected);
+});
+
+test("An edit between brackets keeps the new draft and does not restore a stale selection.", async () => {
+  const user = userEvent.setup();
+  const { text } = await openLinkEditor(user, "Meet her.");
+  await typeNoteText(user, text, "[[", 5, 8);
+  expect(noteText(text)).toBe("Meet [.");
+  await typeNoteText(user, text, " Later");
+  await typeNoteText(user, text, "[[", 6);
+  expect(noteText(text)).toBe("Meet [[. Later");
+});
+
 test("Typing [[ over a selection keeps the selected words as the label, and Escape loses none of them.", async () => {
   const user = userEvent.setup();
   const { text } = await openLinkEditor(user, "Meet the captain tonight");
 
-  await typeNoteText(user, text, "[[[[", 9, 17);
+  await typeNoteText(user, text, "[[[[", 8, 17);
   await waitFor(() => expect(noteText(text)).toBe("Meet the [[captain tonight"));
   expect(screen.getByRole("listbox")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(noteText(text)).toBe("Meet the [[captain tonight");
 
   await user.click(button("Discard"));
-  await typeNoteText(user, text, "[[[[", 9, 17);
+  await typeNoteText(user, text, "[[[[", 8, 17);
   await waitFor(() => expect(noteText(text)).toBe("Meet the [[captain tonight"));
   await user.keyboard("capt{Enter}");
   expect(noteText(text)).toBe("Meet the [[Captain|captain]] tonight");
+  expect(noteSelection(text)[0]).toBe("Meet the [[Captain|captain]]".length);
 });
 
 test("Link to note turns the selection into a link's label, and points an existing link somewhere else.", async () => {

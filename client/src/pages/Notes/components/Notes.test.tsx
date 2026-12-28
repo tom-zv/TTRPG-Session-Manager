@@ -1380,6 +1380,31 @@ function watchReveals() {
   return { revealed, restore: () => spy.mockRestore() };
 }
 
+test.each([
+  { query: "docks", before: "İstanbul 🚢", match: "Docks", after: "🚢 Docks" },
+  { query: "i\u0307s", before: "🚢", match: "İs", after: "tanbul" },
+  { query: "İs", before: "🚢", match: "i\u0307s", after: "tanbul" },
+])("Find marks the first original title and excerpt text for '$query' across lowercase expansion", async ({
+  query, before, match, after,
+}) => {
+  const user = userEvent.setup();
+  installLayoutApis();
+  const title = before + match + after;
+  const excerpt = `…near ${title} today…`;
+  searchableVault({
+    [query]: () => json({ hits: [hit(`${title}.md`, 1, excerpt)], truncated: false, skipped: 0 }),
+  });
+  renderNotes();
+  await user.click((await loadedVault()).getByRole("button", { name: "Find in notes" }));
+  await user.type(findPanel().getByRole("combobox", { name: "Find in notes" }), query);
+
+  const option = await findPanel().findByRole("option");
+  const marks = within(option).getAllByRole("mark");
+  expect(marks.map(mark => mark.textContent)).toEqual([match, match]);
+  expect(marks.map(mark => mark.previousSibling?.textContent)).toEqual([before, `…near ${before}`]);
+  expect(marks.map(mark => mark.parentElement?.textContent)).toEqual([title, excerpt]);
+});
+
 test("Find sends nothing for one character, and Enter then a click reveal two passages in the same note.", async () => {
   const user = userEvent.setup();
   const { revealed, restore } = watchReveals();
@@ -2144,6 +2169,63 @@ describe("Draft recovery", () => {
     expect(stored()).toMatchObject([{ draft: "Theirs.![](map.png)", saved: "Theirs." }]);
   });
 
+  /** Holds every image upload until its note's entry is called with the answer. */
+  function heldUploads() {
+    const uploads = new Map<string, (response: Response) => void>();
+    server.use(http.post("/api/notes/asset", ({ request }) => new Promise<Response>(resolve => {
+      uploads.set(new URL(request.url).searchParams.get("note")!, resolve);
+    })));
+    return uploads;
+  }
+
+  test("Images uploading for two notes side by side each reach their own note, also after one moved to the other pane.", async () => {
+    installLayoutApis();
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    recoveryVault({ [overview]: "Overview.", "Atlas Primer.md": "Primer." });
+    const uploads = heldUploads();
+    renderNotes(noteUrl(overview));
+    const edit = async (paneNumber: number) => {
+      await screen.findByRole("region", { name: `Pane ${paneNumber}` });
+      const button = await pane(paneNumber).findByRole("button", { name: "Edit" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      return pane(paneNumber).getByRole("textbox", { name: "Note text" });
+    };
+    const left = await edit(1);
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+    fireEvent.click(await vault().findByRole("button", { name: "Atlas Primer" }));
+    await pane(2).findByText("Primer.");
+    const right = await edit(2);
+    pasteImage(left);
+    pasteImage(right);
+    await waitFor(() => expect(uploads.size).toBe(2));
+
+    // The later paste finishes first, and only its own note takes it.
+    uploads.get("Atlas Primer.md")!(json({ path: "primer.png" }, 201));
+    await waitFor(() => expect(noteText(right)).toBe("![](primer.png)Primer."));
+    expect(noteText(left)).toBe("Overview.");
+    expect(pane(1).getByText("Uploading pasted image…")).toBeVisible();
+    expect(pane(2).queryByText("Uploading pasted image…")).toBeNull();
+
+    fireEvent.click(pane(1).getByRole("button", { name: "New tab" }));
+    const target = pane(2).getByRole("tablist");
+    const dataTransfer = startDrag(pane(1).getByRole("tab", { name: "Overview" }));
+    stubDropRect(paneRegion(2), 600, 400);
+    dragAt("dragOver", target, dataTransfer, 960);
+    dragAt("drop", target, dataTransfer, 960);
+    const moved = pane(2).getByRole("textbox", { name: "Note text" });
+    expect(noteText(moved)).toBe("Overview.");
+    expect(pane(2).getByText("Uploading pasted image…")).toBeVisible();
+
+    uploads.get(overview)!(json({ path: "overview.png" }, 201));
+    await user.click(await pane(2).findByRole("button", { name: "Insert at cursor" }));
+    expect(noteText(moved)).toBe("![](overview.png)Overview.");
+    fireEvent.click(pane(2).getByRole("tab", { name: "Atlas Primer" }));
+    expect(noteText(pane(2).getByRole("textbox", { name: "Note text" }))).toBe("![](primer.png)Primer.");
+    expect(screen.queryByRole("button", { name: "Insert at cursor" })).toBeNull();
+  });
+
   /** Opens vault A's draft of `finals` in the editor, restored from a record or freshly typed. */
   const openVaultADraft = {
     "a restored draft": async (user: ReturnType<typeof userEvent.setup>) => {
@@ -2659,6 +2741,31 @@ describe("Draft recovery", () => {
     await waitFor(() => expect(recoveryRegion()).toBeNull());
     expect(stored().map(record => record.draft).sort()).toEqual(["Account one's draft.", "Overview. Typed by account one."]);
     expect(stored(scopeTwo).map(record => record.draft)).toEqual(["Account two's draft."]);
+  });
+
+  test.each(["finishes", "fails"])("An image upload that %s after another account signed in leaves that account's edit of the note alone.", async outcome => {
+    const user = userEvent.setup();
+    recoveryVault({ [overview]: "Overview." });
+    const uploads = heldUploads();
+    renderWithProviders(<><Notes /><RouterProbe /><AccountControls to={gmTwo} /></>, { route: noteUrl(overview), user: testUser() });
+    pasteImage(await startEditing(user));
+    await waitFor(() => expect(uploads.has(overview)).toBe(true));
+    const finishFirst = uploads.get(overview)!;
+    uploads.clear();
+
+    await user.click(screen.getByRole("button", { name: "Switch account" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+    const text = await startEditing(user);
+    expect(screen.queryByText("Uploading pasted image…")).toBeNull();
+    pasteImage(text);
+    await waitFor(() => expect(uploads.has(overview)).toBe(true));
+
+    // Answered in this order, so whatever the old upload does has happened once the new one is in.
+    finishFirst(outcome === "fails" ? apiError(500, "Disk full") : json({ path: "old.png" }, 201));
+    uploads.get(overview)!(json({ path: "map.png" }, 201));
+    await waitFor(() => expect(noteText(text)).toBe("![](map.png)Overview."));
+    expect(screen.queryByRole("button", { name: "Insert at cursor" })).toBeNull();
+    expect(screen.queryByText(/could not be pasted/)).toBeNull();
   });
 
   test.each([
