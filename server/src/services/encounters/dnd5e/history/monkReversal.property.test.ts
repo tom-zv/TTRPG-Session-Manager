@@ -21,18 +21,24 @@ test("Undo of a public adoption after a Build save leaves the same private casti
   expect(turn.boardMonks!.get(100)!.state?.effects).toMatchObject([{ key: "darkness", rounds: 99 }]);
 });
 
-// Keep the opening move inside each depth-five search so it can be undone too.
+// Both cast branches keep the opening move so it can be undone. Count that shared prefix only once.
 describe.each([
-  { label: "Monk turns, Deflect and Darkness saves", links: false, openings: { cast: 1144, flurry: 512, deflect: 698 } },
-  { label: "Public spell links and recasts", links: true, openings: { cast: 1035, Darkness: 605, Fly: 605 } },
-])("$label", ({ links, openings }) => {
-  test.each(Object.entries(openings))("sequences starting with %s survive Rewind and reordered replay", (opening, sequences) => {
+  { label: "Monk turns, Deflect and Darkness saves", links: false, casts: 1144, turnOrHit: 550, openings: { flurry: 512, deflect: 698 } },
+  { label: "Public spell links and recasts", links: true, casts: 1035, turnOrHit: 407, openings: { Darkness: 605, Fly: 605 } },
+])("$label", ({ links, casts, turnOrHit, openings }) => {
+  test.each([
+    { opening: "cast", next: "turn or hit", sequences: turnOrHit },
+    { opening: "cast", next: "other moves", sequences: casts - turnOrHit + 1 },
+    ...Object.entries(openings).map(([opening, sequences]) => ({ opening, next: "any move", sequences })),
+  ])("sequences starting with $opening then $next survive Rewind and reordered replay", ({ opening, next, sequences }) => {
     const scenario = monkReversals({ links });
     const result = checkReversalSequences({
       ...scenario,
       moves(state, step) {
         const moves = scenario.moves(state, step);
-        return step === 0 ? [...moves].filter(([name]) => name === opening) : moves;
+        if (step === 0) return [...moves].filter(([name]) => name === opening);
+        if (step !== 1 || opening !== "cast") return moves;
+        return [...moves].filter(([name]) => (name === "turn" || name === "hit") === (next === "turn or hit"));
       },
     }, 5);
     expect(result.sequences).toBe(sequences);
