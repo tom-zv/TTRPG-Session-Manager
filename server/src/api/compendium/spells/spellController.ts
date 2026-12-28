@@ -5,7 +5,7 @@ import {
   isCompendiumId, validateCampaignsInput, validatePlacement, validateVisibilityInput, type CompendiumPlacement,
 } from "shared/domain/compendiumScope.js";
 import {
-  SPELL_ORIGINS, validateSpellDuplicate, validateSpellInput, validateSpellLists,
+  SPELL_ORIGINS, validateSpellDuplicate, validateSpellInput, validateSpellLists, validateSpellListsChange,
   type SpellCampaignsResult, type SpellInput, type SpellOrigin, type SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -196,6 +196,17 @@ async function setLists(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+async function changeLists(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const change = validateSpellListsChange(req.body);
+    if (!change.ok) throw new ValidationError("Invalid spell lists.", change.issues);
+    res.status(200).json(await spellService.changeLists(readSpellId(req), change.value, viewer));
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function setSpellVisibility(req: Request, res: Response, next: NextFunction) {
   try {
     const viewer = await viewerOf(req);
@@ -244,6 +255,7 @@ export default {
   duplicateSpell,
   getLists,
   setLists,
+  changeLists,
   setSpellVisibility,
   setSpellCampaigns,
   deleteSpell,

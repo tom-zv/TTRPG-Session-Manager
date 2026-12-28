@@ -41,17 +41,15 @@ beforeEach(() => {
 describe("Add to class list", () => {
   const wizard: PcCatalogOptionSummary = { id: 31, kind: "class", name: "Wizard", source: "XPHB", origin: "imported" };
 
-  test("adds the picked class and keeps the lists the spell is already on", async () => {
+  test("adds only the picked class, so the spell's other lists stay as they are", async () => {
     const user = userEvent.setup();
     const saved = vi.fn();
     const onClose = vi.fn();
     server.use(
       http.get("/api/dnd5e/pc-options", () => json({ rows: [wizard], total: 1, limit: 50, offset: 0 })),
-      http.get("/api/dnd5e/spells/7/lists", () => json({ optionIds: [30] })),
-      http.put("/api/dnd5e/spells/7/lists", async ({ request }) => {
-        const body = await request.json();
-        saved(body);
-        return json(body);
+      http.patch("/api/dnd5e/spells/7/lists", async ({ request }) => {
+        saved(await request.json());
+        return json({ optionIds: [30, 31] });
       }),
     );
     render(<AddToClassListDialog spell={spell} scope={scope} onClose={onClose} />);
@@ -62,7 +60,7 @@ describe("Add to class list", () => {
     await user.click(await screen.findByRole("option", { name: /^Wizard/ }));
     await user.click(add);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(saved).toHaveBeenCalledExactlyOnceWith({ optionIds: [30, 31] });
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ add: [31] });
   });
 });
 

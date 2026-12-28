@@ -31,29 +31,34 @@ export function SpellListTab({ optionId, name, viewer }: { optionId: number; nam
   }, [spells]);
   const shown = filter === "all" ? spells : spells.filter(spell => spell.level === Number(filter));
 
-  const run = (spell: SpellSummary, kind: "add" | "remove") => {
+  // Awaited rather than given callbacks: those run only for the latest of several changes under way.
+  const run = async (spell: SpellSummary, kind: "add" | "remove") => {
     setNotice(undefined);
     setBusy(current => new Set(current).add(spell.id));
-    change.mutate({ spell, optionId, change: kind, scope }, {
-      onSettled: () => setBusy(current => {
+    try {
+      await change.mutateAsync({ spell, optionId, change: kind, scope });
+    } catch (error) {
+      setNotice(`${spell.name} was not ${kind === "add" ? "added" : "removed"}: ${error instanceof Error ? error.message : "try again"}`);
+    } finally {
+      setBusy(current => {
         const next = new Set(current);
         next.delete(spell.id);
         return next;
-      }),
-      onError: error => setNotice(`${spell.name} was not ${kind === "add" ? "added" : "removed"}: ${error.message}`),
-    });
+      });
+    }
   };
   const add = ({ name: spellName, source }: { name: string; source?: string }) => {
     const spell = index.data?.find(entry => entry.name === spellName && entry.source === source);
     if (!spell) setNotice(`${spellName} is not in the spell index.`);
     else if (spells.some(entry => entry.id === spell.id)) setNotice(`${spell.name} is already on the list.`);
-    else run(spell, "add");
+    else void run(spell, "add");
   };
 
   if (list.isPending) return <p className={styles.hint} role="status">Reading the spell list…</p>;
   if (list.isError) {
     return (
       <div role="alert">
+        {notice && <p className={styles.error}>{notice}</p>}
         <p>{list.error.message}</p>
         <Button size="sm" onClick={() => void list.refetch()}>Retry</Button>
       </div>
@@ -85,7 +90,7 @@ export function SpellListTab({ optionId, name, viewer }: { optionId: number; nam
               <li key={spell.id} className={styles.spell}>
                 <span>{spell.name}</span>
                 <span className={styles.spellMeta}>{levelName(spell.level)} · {spell.source}</span>
-                <Button size="sm" variant="danger-ghost" aria-label={`Remove ${spell.name} from the list`} loading={busy.has(spell.id)} onClick={() => run(spell, "remove")}>
+                <Button size="sm" variant="danger-ghost" aria-label={`Remove ${spell.name} from the list`} loading={busy.has(spell.id)} onClick={() => void run(spell, "remove")}>
                   Remove
                 </Button>
               </li>

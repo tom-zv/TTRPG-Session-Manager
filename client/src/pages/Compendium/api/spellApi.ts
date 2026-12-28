@@ -1,7 +1,7 @@
 import type { CompendiumCampaigns, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
-  Spell, SpellCampaignsResult, SpellCreateRequest, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellVisibilityInput,
-  SpellWriteResult,
+  Spell, SpellCampaignsResult, SpellCreateRequest, SpellUsageScope, SpellDuplicateInput, SpellInput, SpellLists, SpellListsChange, SpellSummary, SpellUsage,
+  SpellVisibilityInput, SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { inCampaign, requestJson as request, send } from "src/api/request.js";
 import { writeFailure } from "src/api/writeFailure.js";
@@ -15,9 +15,6 @@ const BASE = "/api/dnd5e/spells";
 function requestJson<T>(url: string, failure: string, init?: RequestInit): Promise<T> {
   return request<T>(url, failure, init, writeFailure);
 }
-
-/** Each spell's list change still in flight in this tab; the next one for that spell waits for it. */
-const listChanges = new Map<number, Promise<unknown>>();
 
 export const SpellApi = {
   /** Every spell available to this viewer in the campaign, as a summary; the browser filters on the client. */
@@ -41,42 +38,18 @@ export const SpellApi = {
     return requestJson<SpellUsage>(path, "Failed to load what uses the spell", { signal });
   },
 
-  /** GM only: the classes and subclasses in the campaign whose list has the spell. */
-  async getLists(id: number, campaignId: number | null): Promise<SpellLists> {
-    return requestJson<SpellLists>(inCampaign(`${BASE}/${id}/lists`, campaignId), "Failed to load the spell's class lists");
-  },
-
-  /** GM only: replaces those lists; answers them as stored. */
-  async setLists(id: number, lists: SpellLists, campaignId: number | null): Promise<SpellLists> {
-    return requestJson<SpellLists>(inCampaign(`${BASE}/${id}/lists`, campaignId), "Failed to change the spell's class lists", {
-      method: "PUT",
-      body: JSON.stringify(lists),
-    });
-  },
-
   /** GM only: the spells on a class's or subclass's list, as summaries. */
   async getListSpells(optionId: number, campaignId: number | null, signal?: AbortSignal): Promise<SpellSummary[]> {
     const data = await requestJson<{ spells: SpellSummary[] }>(inCampaign(`${BASE}?listOptionId=${optionId}`, campaignId), "Failed to load the spell list", { signal });
     return data.spells;
   },
 
-  /**
-   * GM only: puts the spell on these classes' lists and takes it off those, keeping its other lists.
-   * The endpoint replaces the lists, so each change reads them just before writing, and changes to
-   * one spell run one after another in this tab: two quick changes never drop each other.
-   */
-  changeLists(id: number, { add = [], remove = [] }: { add?: number[]; remove?: number[] }, campaignId: number | null): Promise<SpellLists> {
-    const run = (listChanges.get(id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-      const { optionIds } = await SpellApi.getLists(id, campaignId);
-      const kept = optionIds.filter(optionId => !remove.includes(optionId));
-      return SpellApi.setLists(id, { optionIds: [...kept, ...add.filter(optionId => !kept.includes(optionId))] }, campaignId);
+  /** GM only: puts the spell on these classes' lists and takes it off those, keeping its other lists; answers them all as stored. */
+  async changeLists(id: number, change: SpellListsChange, campaignId: number | null): Promise<SpellLists> {
+    return requestJson<SpellLists>(inCampaign(`${BASE}/${id}/lists`, campaignId), "Failed to change the spell's class lists", {
+      method: "PATCH",
+      body: JSON.stringify(change),
     });
-    listChanges.set(id, run);
-    const settle = () => {
-      if (listChanges.get(id) === run) listChanges.delete(id);
-    };
-    run.then(settle, settle);
-    return run;
   },
 
   /**

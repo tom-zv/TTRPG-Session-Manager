@@ -1,11 +1,11 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail, PcCatalogPage, PcCatalogRevisionConflict } from 'shared/DTO/pcCatalog/types.js';
 import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { Item } from 'shared/domain/dnd5e/item.js';
-import type { Spell, SpellInput, SpellLists, SpellSummary, SpellUsage, SpellWriteResult } from 'shared/domain/dnd5e/spell.js';
-import { dnd5ePool } from '../../../src/db.js';
+import type { Spell, SpellInput, SpellLists, SpellListsChange, SpellSummary, SpellUsage, SpellWriteResult } from 'shared/domain/dnd5e/spell.js';
+import { dnd5ePool, withTransaction } from '../../../src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import { import5eToolsSpells, type FiveEToolsSpellImportOptions } from 'src/imports/5etools/5eToolsSpellImportService.js';
@@ -91,10 +91,11 @@ async function setup() {
     (await asToken(http.post('/api/dnd5e/pc-options').query(campaignId === undefined ? {} : { campaignId }), gm.token)
       .send({ kind: 'class', name, description: 'A class.', ...patch }).expect(201)).body as PcCatalogOptionDetail;
   const setLists = (id: number, optionIds: number[], token = gm.token) => asToken(http.put(`${path}/${id}/lists`), token).send({ optionIds });
+  const changeLists = (id: number, change: SpellListsChange, token = gm.token) => asToken(http.patch(`${path}/${id}/lists`), token).send(change);
   const lists = async (id: number) => (await get<SpellLists>(`/${id}/lists`)).optionIds;
   return {
     http, gm, player, campaign, board, get, post, put, remove, create, read, list, rename,
-    createEntity, readEntity, monsterSpells, createItem, createOption, setLists, lists,
+    createEntity, readEntity, monsterSpells, createItem, createOption, setLists, changeLists, lists,
   };
 }
 
@@ -560,8 +561,74 @@ describe('spell lists', () => {
     expect((await at('get').expect(200)).body).toEqual({ optionIds: [local.id] });
   });
 
+  test('list changes other GMs send at the same moment all stand', async () => {
+    const { create, createOption, setLists, changeLists, lists } = await setup();
+    const lance = await create();
+    const [ember, frost, storm] = [await createOption('Emberblade'), await createOption('Frostblade'), await createOption('Stormblade')];
+    const other = await createGm();
+    await setLists(lance.id, [storm.id]).expect(200);
+    // Every request is under way before the first may read or write the lists.
+    const writes: Promise<{ status: number; body: SpellLists }>[] = [];
+    try {
+      await withTransaction(dnd5ePool, async blocker => {
+        await blocker.execute('SELECT id FROM spells WHERE id = ? FOR UPDATE', [lance.id]);
+        writes.push(...[
+          changeLists(lance.id, { add: [ember.id] }), changeLists(lance.id, { add: [frost.id] }, other.token), changeLists(lance.id, { remove: [storm.id] }, other.token),
+        ].map(request => request.then(({ status, body }) => ({ status, body: body as SpellLists }))));
+        await vi.waitFor(async () => {
+          const [waits] = await blocker.query<RowDataPacket[]>(
+            `SELECT DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+             JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+             WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'spells'`,
+          );
+          expect(waits).toHaveLength(3);
+        }, { timeout: 3000 });
+      });
+    } finally {
+      await Promise.allSettled(writes);
+    }
+    const answers = await Promise.all(writes);
+    expect(answers.map(answer => answer.status)).toEqual([200, 200, 200]);
+    expect(await lists(lance.id)).toEqual([ember.id, frost.id]);
+    // Each answers the lists as they then stood, so the last one to be saved knows of all three.
+    expect(answers.map(answer => answer.body)).toContainEqual({ optionIds: [ember.id, frost.id] });
+  });
+
+  test('a list change applies whole or not at all, repeats safely, and touches only what the GM can reach', async () => {
+    const { http, gm, player, campaign, create, read, createOption, setLists, changeLists, lists } = await setup();
+    const lance = await create();
+    const [ember, frost] = [await createOption('Emberblade'), await createOption('Frostblade')];
+    const local = await createOption('Local Order', campaign.id);
+    const inCampaign = (change: SpellListsChange) =>
+      asToken(http.patch(`${path}/${lance.id}/lists`).query({ campaignId: campaign.id }), gm.token).send(change);
+    await setLists(lance.id, [ember.id]).expect(200);
+    await inCampaign({ add: [local.id] }).expect(200, { optionIds: [ember.id, local.id] });
+
+    // The library read does not have the campaign's class: it cannot be added there, and its list stays.
+    await changeLists(lance.id, { add: [frost.id, local.id], remove: [ember.id] }).expect(400);
+    await changeLists(lance.id, { remove: [local.id] }).expect(200, { optionIds: [ember.id] });
+    for (const change of [{}, { add: [0] }, { add: [frost.id], remove: [frost.id] }]) await changeLists(lance.id, change).expect(400);
+    await changeLists(lance.id, { add: [frost.id] }, player.token).expect(403);
+    expect(await lists(lance.id)).toEqual([ember.id]);
+
+    for (let sent = 0; sent < 2; sent += 1) {
+      await inCampaign({ add: [frost.id], remove: [ember.id] }).expect(200, { optionIds: [frost.id, local.id] });
+    }
+    expect(await read(lance.id)).toMatchObject({ origin: 'homebrew', locallyEdited: false });
+
+    // A failure after the removal takes the removal back.
+    await dnd5ePool.query(`CREATE TRIGGER dnd5e.refuse_spell_list BEFORE INSERT ON dnd5e.spell_list_entries FOR EACH ROW
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'`);
+    try {
+      await changeLists(lance.id, { add: [ember.id], remove: [frost.id] }).expect(500);
+    } finally {
+      await dnd5ePool.query('DROP TRIGGER dnd5e.refuse_spell_list');
+    }
+    expect(await lists(lance.id)).toEqual([frost.id]);
+  });
+
   test('an import fills a class’s list once the class is imported too, and a list the GM changed stays changed', async () => {
-    const { list, setLists, lists, createOption } = await setup();
+    const { list, read, changeLists, lists, createOption } = await setup();
     const listLookup = buildSpellListLookup({ xphb: { fireball: { class: { XPHB: { Fighter: true, Wizard: true } } } } });
     const ownClass = upstream('Spark', 'A spark.', { classes: { fromClassList: [{ name: 'Fighter', source: 'XPHB' }] } });
     await importSpells([upstream(), ownClass], { listLookup });
@@ -575,9 +642,11 @@ describe('spell lists', () => {
     expect(await lists(spark.id)).toEqual([fighter]);
 
     const own = await createOption('Emberblade');
-    await setLists(fireball.id, [own.id]).expect(200);
+    await changeLists(fireball.id, { add: [own.id], remove: [fighter] }).expect(200);
     await importSpells([upstream('Fireball', 'New.')], { listLookup });
     expect(await lists(fireball.id)).toEqual([own.id]);
+    // The GM's list is not an edit of the spell, so the import still brought the new text.
+    expect(await read(fireball.id)).toMatchObject({ origin: 'imported', description: 'New.' });
     // Upstream takes Spark off the list.
     await importSpells([{ ...ownClass, classes: undefined }], { listLookup });
     expect(await lists(spark.id)).toEqual([]);

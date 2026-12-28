@@ -11,7 +11,7 @@ import { PC_LIST_LINEAGE_CHOICE, type PcSpellListOwner, type PcSpellListQuery } 
 import { pcOffersLineage } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
   SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
-  type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
+  type SpellListsChange, type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
@@ -368,6 +368,13 @@ async function getLists(id: number, viewer: SpellViewer): Promise<SpellLists> {
   });
 }
 
+async function requireListOptions(connection: PoolConnection, viewer: SpellViewer, path: string, optionIds: number[]): Promise<void> {
+  const available = new Set(await fetchListOptionIds(connection, viewer, optionIds));
+  if (optionIds.some(optionId => !available.has(optionId))) {
+    throw new ValidationError("Invalid spell lists.", [{ path, message: "Choose classes or subclasses available here." }]);
+  }
+}
+
 /**
  * Replaces the spell's lists among the classes and subclasses in the read's campaign; its lists
  * elsewhere stay. A list is not part of the spell's text, so this does not mark the spell as edited.
@@ -375,12 +382,22 @@ async function getLists(id: number, viewer: SpellViewer): Promise<SpellLists> {
 async function setLists(id: number, { optionIds }: SpellLists, viewer: SpellViewer): Promise<SpellLists> {
   return retryRename(() => withTransaction(dnd5ePool, async connection => {
     await lockInScope(connection, id, viewer);
-    const available = new Set(await fetchListOptionIds(connection, viewer, optionIds));
-    if (optionIds.some(optionId => !available.has(optionId))) {
-      throw new ValidationError("Invalid spell lists.", [{ path: "optionIds", message: "Choose classes or subclasses available here." }]);
-    }
+    await requireListOptions(connection, viewer, "optionIds", optionIds);
     const current = await fetchListOptionIds(connection, viewer, { spellId: id });
     await changeSpellLists(connection, id, current.filter(optionId => !optionIds.includes(optionId)), optionIds);
+    return { optionIds: await fetchListOptionIds(connection, viewer, { spellId: id }) };
+  }));
+}
+
+/**
+ * Adds and removes only the named lists, so changes made at the same time in other tabs stay. A list
+ * to remove that the read's campaign does not have is left as it is. Like setLists, not an edit.
+ */
+async function changeLists(id: number, { add, remove }: Required<SpellListsChange>, viewer: SpellViewer): Promise<SpellLists> {
+  return retryRename(() => withTransaction(dnd5ePool, async connection => {
+    await lockInScope(connection, id, viewer);
+    await requireListOptions(connection, viewer, "add", add);
+    await changeSpellLists(connection, id, await fetchListOptionIds(connection, viewer, remove), add);
     return { optionIds: await fetchListOptionIds(connection, viewer, { spellId: id }) };
   }));
 }
@@ -400,4 +417,5 @@ export default {
   deleteSpell,
   getLists,
   setLists,
+  changeLists,
 };

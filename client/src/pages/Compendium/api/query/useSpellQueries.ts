@@ -200,7 +200,7 @@ export function useAddSpellToList() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, optionId, scope }: SpellWrite & { optionId: number }) => SpellApi.changeLists(id, { add: [optionId] }, scope.viewer.campaignId),
-    onSuccess: () => refreshListReads(queryClient),
+    onSettled: (_lists, error) => settleListChange(queryClient, error),
   });
 }
 
@@ -209,11 +209,20 @@ const spellListKey = (viewer: ItemViewer, optionId: number) => [...SPELL_KEYS.vi
 
 /**
  * Spell reads carry their class names, class reads their lists, sheets the classes' spells, and
- * "Used by" the lists a spell is on.
+ * "Used by" the lists a spell is on. A first read already under way is cancelled, since invalidating
+ * alone would keep its answer from before the change.
  */
-function refreshListReads(queryClient: QueryClient): Promise<unknown> {
+async function refreshListReads(queryClient: QueryClient): Promise<void> {
   refreshUsage(queryClient);
-  return Promise.all([SPELL_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all].map(queryKey => queryClient.invalidateQueries({ queryKey })));
+  const families = [SPELL_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all];
+  await Promise.all(families.map(queryKey => queryClient.cancelQueries({ queryKey })));
+  await Promise.all(families.map(queryKey => queryClient.invalidateQueries({ queryKey })));
+}
+
+/** A refused change can mean the lists moved elsewhere, and a lost answer may have been saved. Its error does not wait for the reads. */
+function settleListChange(queryClient: QueryClient, error: Error | null): Promise<unknown> | undefined {
+  const refreshed = refreshListReads(queryClient);
+  return error ? undefined : refreshed;
 }
 
 /** GM only: the spells on a class's or subclass's list. */
@@ -229,7 +238,7 @@ export function useSpellList(optionId: number | null) {
 
 /**
  * Adds a spell to a class's or subclass's list, or takes it off. The list shows the answer at once;
- * the other reads that show lists are refreshed.
+ * the reads that show lists are refreshed, also after a failure.
  */
 export function useChangeSpellList() {
   const queryClient = useQueryClient();
@@ -241,7 +250,7 @@ export function useChangeSpellList() {
       queryClient.setQueryData<SpellSummary[]>(spellListKey(scope.viewer, optionId), spells => spells && (listed
         ? spells.some(entry => entry.id === spell.id) ? spells : [...spells, spell]
         : spells.filter(entry => entry.id !== spell.id)));
-      return refreshListReads(queryClient);
     },
+    onSettled: (_lists, error) => settleListChange(queryClient, error),
   });
 }

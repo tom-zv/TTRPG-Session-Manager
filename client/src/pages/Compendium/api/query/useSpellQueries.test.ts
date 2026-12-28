@@ -1,5 +1,5 @@
 import { act, waitFor } from "@testing-library/react";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { describe, expect, test } from "vitest";
 import { defaultPlacement } from "shared/domain/compendiumScope.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -12,7 +12,7 @@ import { useItemUsage } from "./useItemQueries.js";
 import { useCompendiumPcCatalog } from "../../components/pcSheet/host/compendiumBindings.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import {
-  useChangeSpellList, useCreateSpell, useDeleteSpell, useDuplicateSpell, useResetSpell, useSetSpellCampaigns,
+  useAddSpellToList, useChangeSpellList, useCreateSpell, useDeleteSpell, useDuplicateSpell, useResetSpell, useSetSpellCampaigns,
   useSpell, useSpellIndex, useSpellList, useUpdateSpell,
 } from "./useSpellQueries.js";
 
@@ -133,7 +133,7 @@ describe("the class list editor and sheet spell picker", () => {
       picker: useCompendiumPcCatalog(campaign).useSpellSearch({ q: "", listOptionId: optionId }),
       detail: useSpell(7),
       duplicate: useDuplicateSpell(), update: useUpdateSpell(), remove: useSetSpellCampaigns(),
-      deleteSpell: useDeleteSpell(), change: useChangeSpellList(),
+      deleteSpell: useDeleteSpell(), change: useChangeSpellList(), add: useAddSpellToList(),
     }), { user: testUser(), campaigns: [testCampaign()] });
     const check = async (expected: SpellSummary[]) => {
       await waitFor(() => {
@@ -279,15 +279,54 @@ describe("the class list editor and sheet spell picker", () => {
     const { result, queryClient, check, state } = openLists();
     await check([magicMissile]);
     server.use(
-      http.get("/api/dnd5e/spells/7/lists", () => json({ optionIds: [optionId] })),
-      http.put("/api/dnd5e/spells/7/lists", async ({ request }) => {
-        const body = await request.json() as { optionIds: number[] };
-        state.members = body.optionIds.includes(optionId) ? [7] : [];
-        return json(body);
+      http.patch("/api/dnd5e/spells/7/lists", () => {
+        state.members = [];
+        return json({ optionIds: [] });
       }),
     );
     await act(() => result.current.change.mutateAsync({ spell: magicMissile, optionId, scope: campaign, change: "remove" }));
     await check([]);
     expect(queryClient.getQueryData(SPELL_KEYS.index(gm))).toEqual([magicMissile]);
+  });
+
+  test("a class list first opened while a change is being saved shows that change, not the list from before it", async () => {
+    const { result, check, state } = openLists();
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    server.use(
+      http.get("/api/dnd5e/spells", async ({ request }) => {
+        const listed = new URL(request.url).searchParams.has("listOptionId");
+        const spells = state.index.filter(row => !listed || state.members.includes(row.id));
+        if (listed && (reads += 1) <= 2) await held;
+        return json({ spells });
+      }),
+      http.patch("/api/dnd5e/spells/7/lists", () => {
+        state.members = [];
+        return json({ optionIds: [] });
+      }),
+    );
+    await waitFor(() => expect(reads).toBe(2));
+    await act(() => result.current.change.mutateAsync({ spell: magicMissile, optionId, scope: campaign, change: "remove" }));
+    release();
+    await check([]);
+  });
+
+  test.each(["editor", "spell page"])("a list change from the %s whose answer is lost still shows what was saved", async from => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    const others = [PC_SHEET_KEYS.detail(gm, 11), SPELL_KEYS.usage(gm, 7, "campaign")];
+    for (const key of others) queryClient.setQueryData(key, {});
+    const added = { ...copy, name: "Added Elsewhere" };
+    server.use(http.patch("/api/dnd5e/spells/7/lists", () => {
+      state.index = [magicMissile, added];
+      state.members = [7, 8];
+      return HttpResponse.error();
+    }));
+    await act(() => expect(from === "editor"
+      ? result.current.change.mutateAsync({ spell: magicMissile, optionId, scope: campaign, change: "add" })
+      : result.current.add.mutateAsync({ id: 7, optionId, scope: campaign })).rejects.toThrow());
+    await check([magicMissile, added]);
+    for (const key of others) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 });

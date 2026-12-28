@@ -113,6 +113,15 @@ export interface SpellLists {
   optionIds: number[];
 }
 
+/**
+ * PATCH /api/dnd5e/spells/:id/lists (GM): puts the spell on these classes' and subclasses' lists and
+ * takes it off those. Every list it does not name stays. Answered with SpellLists.
+ */
+export interface SpellListsChange {
+  add?: number[];
+  remove?: number[];
+}
+
 /** POST /api/dnd5e/spells: the form's snapshot and where the new spell lives. */
 export interface SpellCreateRequest extends SpellInput {
   placement: CompendiumPlacement;
@@ -277,7 +286,7 @@ export const SPELL_LIMITS = {
   tag: 64,
 } as const;
 
-/** At most this many classes and subclasses in one PUT .../lists. */
+/** At most this many classes and subclasses in one list of a PUT or PATCH .../lists. */
 const SPELL_LIST_LIMIT = 1000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -372,10 +381,25 @@ export function validateSpellDuplicate(input: unknown): WriteValidation<SpellDup
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: { name, source } };
 }
 
+/** Option IDs without duplicates, or null for anything else. */
+const listOptionIds = (value: unknown): number[] | null =>
+  Array.isArray(value) && value.length <= SPELL_LIST_LIMIT && value.every(isCompendiumId) ? [...new Set(value)] : null;
+
+const listIssue = (path: string): WriteIssue => ({ path, message: `Spell lists must be at most ${SPELL_LIST_LIMIT} option IDs.` });
+
 /** Validates PUT .../lists; duplicates are dropped. */
 export function validateSpellLists(input: unknown): WriteValidation<SpellLists> {
-  const optionIds = isRecord(input) ? input.optionIds : undefined;
-  return Array.isArray(optionIds) && optionIds.length <= SPELL_LIST_LIMIT && optionIds.every(isCompendiumId)
-    ? { ok: true, value: { optionIds: [...new Set(optionIds)] } }
-    : { ok: false, issues: [{ path: "optionIds", message: `Spell lists must be at most ${SPELL_LIST_LIMIT} option IDs.` }] };
+  const optionIds = listOptionIds(isRecord(input) ? input.optionIds : undefined);
+  return optionIds ? { ok: true, value: { optionIds } } : { ok: false, issues: [listIssue("optionIds")] };
+}
+
+/** Validates PATCH .../lists: at least one list to change, and none both added and removed. Duplicates are dropped. */
+export function validateSpellListsChange(input: unknown): WriteValidation<Required<SpellListsChange>> {
+  const { add: added = [], remove: removed = [] } = isRecord(input) ? input : {};
+  const add = listOptionIds(added);
+  const remove = listOptionIds(removed);
+  if (!add || !remove) return { ok: false, issues: [...add ? [] : [listIssue("add")], ...remove ? [] : [listIssue("remove")]] };
+  if (add.length + remove.length === 0) return { ok: false, issues: [{ path: "", message: "Name a spell list to add or remove." }] };
+  if (add.some(id => remove.includes(id))) return { ok: false, issues: [{ path: "remove", message: "A spell list cannot be both added and removed." }] };
+  return { ok: true, value: { add, remove } };
 }

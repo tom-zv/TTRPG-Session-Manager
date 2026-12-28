@@ -20,8 +20,10 @@ router.get("/:id", spellController.getSpellById);
 router.get("/:id/usage", requireGm, spellController.getSpellUsage);
 
 // GET and PUT /spells/:id/lists - GM only. The classes and subclasses with the spell on their list (SpellLists)
+// PATCH /spells/:id/lists - GM only. Adds and removes only the lists it names (SpellListsChange); answers SpellLists
 router.get("/:id/lists", requireGm, spellController.getLists);
 router.put("/:id/lists", requireGm, spellController.setLists);
+router.patch("/:id/lists", requireGm, spellController.changeLists);
 
 // GET /spells/:id/official - GM only. The imported version, as a SpellInput; 409 for homebrew
 router.get("/:id/official", requireGm, spellController.getOfficial);
