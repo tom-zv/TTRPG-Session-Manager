@@ -201,6 +201,8 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
     const otherPrinting = request.ids ? undefined : await otherPrintings(connection, campaignId, bound);
     const barred = !!bound && warlockOnly(bound.option, classes);
     const taken = await takenCheck(connection, request);
+    // This answer's own picks are sent when its held rows are read: a saved repeat keeps its book and can be changed.
+    const answered = new Set(picks.filter(pick => pick.owner === bound?.owner && pick.key === request.choice?.key).map(pick => pick.targetId));
     // Each take of a repeatable option picks a different feat (Lessons of the First Ones, XPHB), a repeatable one too.
     const otherTakes = new Set(bound?.option.metadata.repeatable && definition?.kind === "feat"
       ? picks.filter(pick => pick.optionId === bound.option.id && pick.owner !== bound.owner).map(pick => pick.targetId) : []);
@@ -212,7 +214,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
         || (families?.length && !summary.families?.some(family => families.includes(family)))
         || (sources?.length && !sources.includes(row.source))
         || (bound && (!fits(bound.definition, summary)
-          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id, target: summary }, bound.option)))
+          || (!answered.has(row.id) && repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id, target: summary }, bound.option))))
         || otherPrinting?.(summary)) continue;
 
       const rules = decodePcPrerequisites(row.rules, new Set(row.positions));

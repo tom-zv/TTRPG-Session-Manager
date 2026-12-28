@@ -54,10 +54,10 @@ async function world(subclass: "Battle Master" | "Champion") {
     const next = at(await app.read(), level, own, sub);
     return app.refused(next.acquire, { build: next.build });
   };
-  const offered = async (level: number, key: string, picked: PcEligibilityPick[], held: { id: number; name: string }[] = []) => {
+  const offered = async (level: number, key: string, picked: PcEligibilityPick[], held: { id: number; name: string }[] = [], ids?: number[]) => {
     const { body } = await asToken(app.http.post(`/api/dnd5e/pc-options/eligible?campaignId=${app.campaign.id}`), app.owner.token).send({
       classes: [{ id: ID, level, catalogId: fighter.id, ...(level >= 3 ? { subclassId: taken.id } : {}) }],
-      choice: { owner: `subclass:${ID}`, optionId: taken.id, key }, picks: picked, ...(held.length ? { held } : {}), limit: 100,
+      choice: { owner: `subclass:${ID}`, optionId: taken.id, key }, picks: picked, ...(held.length ? { held } : {}), ...(ids ? { ids, includeUnmet: true } : {}), limit: 100,
     }).expect(200);
     return (body as PcEligibilityPage).rows.map(row => `${row.name} ${row.source}`);
   };
@@ -91,6 +91,9 @@ describe.skipIf(!existsSync(pinnedData))("a Fighter takes no maneuver or style t
       choices: entry.subclass!.choices!.map(choice => choice.key === seven ? answer(seven, oldParry, riposte) : choice) } })) };
     await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, pair, sheet.revisions.build + 1));
     await app.unchanged();
+    // The held rows of a saved pair are still read, each with its book.
+    const own = [oldParry, riposte].map(target => ({ owner: `subclass:${ID}` as const, optionId: taken.id, key: seven, targetId: target.id }));
+    expect(await offered(7, seven, [{ owner: `subclass:${ID}`, optionId: taken.id, key: three, targetId: parry.id }, ...own], [], [oldParry.id])).toEqual(["Parry PHB"]);
     const changed = await app.read();
     const build: PcBuild = { ...changed.build, classes: changed.build.classes.map(entry => ({ ...entry, subclass: { ...entry.subclass!,
       choices: entry.subclass!.choices!.map(choice => choice.key === seven ? answer(seven, oldParry, grapple) : choice) } })) };
