@@ -42,8 +42,7 @@ async function breakMysqldump() {
 
 test('loading a set brings back a campaign, a character sheet and a playlist', async () => {
   const http = createHttpAgent();
-  const gm = await createGm();
-  const player = await createPlayer();
+  const [gm, player] = await Promise.all([createGm(), createPlayer()]);
   const campaign = await createCampaign(gm.user, { name: 'Ashes of Ünther 🜂', members: [player.user] });
   const { entity } = (await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
     name: 'Lin', size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null,
@@ -69,8 +68,11 @@ test('loading a set brings back a campaign, a character sheet and a playlist', a
   await resetData();
   await asToken(http.get('/api/campaigns'), gm.token).expect(401);
 
+  // As a restore is documented: the schemas are dropped first, dnd5e before the core it references. Loading over them
+  // would also drop every table one by one, which took as long again as the load.
   execFileSync('mysql', [`--host=${dbConfig.host}`, `--port=${dbConfig.port}`, `--user=${dbConfig.user}`], {
-    env: { ...process.env, MYSQL_PWD: dbConfig.password }, input: await fs.readFile(file!),
+    env: { ...process.env, MYSQL_PWD: dbConfig.password },
+    input: Buffer.concat([Buffer.from('DROP DATABASE audio; DROP DATABASE dnd5e; DROP DATABASE core;\n'), await fs.readFile(file!)]),
   });
 
   const campaigns = JSON.stringify((await asToken(http.get('/api/campaigns'), gm.token).expect(200)).body);
