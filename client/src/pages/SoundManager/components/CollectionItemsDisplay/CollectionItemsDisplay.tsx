@@ -33,7 +33,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
 }) => {
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
-  const { data, isLoading, error } = useCollectionQuery(collectionType, collectionId);
+  const { data, isLoading, error, refetch } = useCollectionQuery(collectionType, collectionId);
 
   const collection = useMemo(() => {
     return (
@@ -147,12 +147,13 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
             isLoading={isLoading}
             error={error}
             isEmpty={items.length === 0}
+            onRetry={collectionType === "playlist" && collectionId > 0 ? () => void refetch() : undefined}
           />
         </div>
       );
     }
     return null;
-  }, [isLoading, error, items.length]);
+  }, [isLoading, error, items.length, collectionType, collectionId, refetch]);
 
   return (
     <div className="collection-items-display">

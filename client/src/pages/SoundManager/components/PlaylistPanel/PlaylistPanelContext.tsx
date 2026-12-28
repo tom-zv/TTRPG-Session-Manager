@@ -8,6 +8,8 @@ interface PlaylistPanelContextValue {
   revealCurrentTrack: (playlistId: number) => void;
   /** Bumped by every reveal request; the panel scrolls when it changes. */
   revealRequest: number;
+  clearFilter: () => void;
+  filterReset: number;
 }
 
 const PlaylistPanelContext = createContext<PlaylistPanelContextValue | null>(null);
@@ -15,6 +17,7 @@ const PlaylistPanelContext = createContext<PlaylistPanelContextValue | null>(nul
 /** Lets the play bar drive the playlist panel beside it. */
 export const PlaylistPanelProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [openPlaylistId, setOpenPlaylistId] = useState<number | null>(null);
+  const [filterReset, setFilterReset] = useState(0);
   const [revealRequest, setRevealRequest] = useState(0);
 
   const revealCurrentTrack = useCallback((playlistId: number) => {
@@ -23,8 +26,15 @@ export const PlaylistPanelProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const value = useMemo(
-    () => ({ openPlaylistId, openPlaylist: setOpenPlaylistId, revealCurrentTrack, revealRequest }),
-    [openPlaylistId, revealCurrentTrack, revealRequest]
+    () => ({
+      openPlaylistId,
+      openPlaylist: setOpenPlaylistId,
+      revealCurrentTrack,
+      revealRequest,
+      clearFilter: () => setFilterReset((value) => value + 1),
+      filterReset,
+    }),
+    [openPlaylistId, revealCurrentTrack, revealRequest, filterReset]
   );
 
   return <PlaylistPanelContext.Provider value={value}>{children}</PlaylistPanelContext.Provider>;

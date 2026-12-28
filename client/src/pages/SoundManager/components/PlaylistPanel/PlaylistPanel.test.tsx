@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { go, RouterProbe } from "src/test/routerProbe.js";
 import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
+import { collectionKeys } from "../../api/collections/useCollectionQueries.js";
 import { AudioProvider } from "../../services/AudioService/index.js";
 import { ItemDrawerProvider } from "../ItemDrawer/ItemDrawerContext.js";
 import PlaylistPanel from "./PlaylistPanel.js";
@@ -62,4 +63,50 @@ it("the mouse's Back leaves the open playlist and Forward returns to it, before 
   forward();
   expect(isOpen()).toBe(false);
   expect(page).toHaveBeenCalledTimes(1);
+});
+
+it("retries a failed playlist detail without showing an empty playlist or starting music", async () => {
+  installLayoutApis();
+  const harbor = { ...audioCollection(2, "playlist", [audioFile(22, { name: "Sea shanty" })]), name: "Harbor" };
+  const lists = vi.fn(() => json([{ ...harbor, itemCount: 0, items: [] }]));
+  server.use(
+    http.get("/api/audio/collections/playlist", lists),
+    http.get("/api/audio/collections/playlist/2", () => json({}, 500), { once: true }),
+    http.get("/api/audio/collections/playlist/2", () => json(harbor)),
+  );
+  renderWithProviders(
+    <AudioProvider><ItemDrawerProvider><PlaylistPanelProvider><PlaylistPanel /></PlaylistPanelProvider></ItemDrawerProvider></AudioProvider>,
+    { route: "/sound-manager", user: testUser() },
+  );
+  const row = await screen.findByText("Harbor");
+  fireEvent.click(row.closest("button") ?? row);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByText("No tracks yet")).toBeNull();
+  expect(screen.queryByText(/No tracks match/)).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Sea shanty")).toBeVisible();
+  expect(lists).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Play playlist" })).toBeEnabled();
+});
+
+it("keeps a loaded playlist playable when its refresh fails", async () => {
+  installLayoutApis();
+  const harbor = { ...audioCollection(2, "playlist", [audioFile(22, { name: "Sea shanty" })]), name: "Harbor" };
+  server.use(
+    http.get("/api/audio/collections/playlist", () => json([harbor])),
+    http.get("/api/audio/collections/playlist/2", () => json(harbor), { once: true }),
+    http.get("/api/audio/collections/playlist/2", () => json({}, 500)),
+  );
+  const { queryClient } = renderWithProviders(
+    <AudioProvider><ItemDrawerProvider><PlaylistPanelProvider><PlaylistPanel /></PlaylistPanelProvider></ItemDrawerProvider></AudioProvider>,
+    { route: "/sound-manager", user: testUser() },
+  );
+  const row = await screen.findByText("Harbor");
+  fireEvent.click(row.closest("button") ?? row);
+  await screen.findByText("Sea shanty");
+  await act(() => queryClient.invalidateQueries({ queryKey: collectionKeys.collection("playlist", 2) }));
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  expect(screen.getByText("Sea shanty")).toBeVisible();
+  expect(screen.getByText(/^1 track/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Play playlist" })).toBeEnabled();
 });

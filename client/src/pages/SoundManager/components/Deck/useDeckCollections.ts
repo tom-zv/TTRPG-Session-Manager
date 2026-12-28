@@ -4,13 +4,15 @@ import type { AudioCollection } from "../../types/AudioItem.js";
 
 export type DeckType = "sfx" | "ambience";
 
-/** The ambience scenes and the selected one, shared by the expanded deck and the collapsed bar. */
-export type AmbienceScenes = {
+/** Selection is shared by the workspace, expanded decks and collapsed mixer. */
+export type DeckCollections = {
   collections: readonly AudioCollection[];
   isLoading: boolean;
   error: Error | null;
   refetch: () => void;
   selected: AudioCollection | undefined;
+  revealRequest: number;
+  reveal: (id: number) => void;
   onSelect: (collectionId: number) => void;
 };
 
@@ -77,4 +79,20 @@ export function useDeckSelection(
   );
 
   return [selectedId, select] as const;
+}
+
+export function useSelectedDeck(type: DeckType, preferredId?: number): DeckCollections {
+  const list = useDeckCollections(type);
+  const [id, onSelect] = useDeckSelection(type, list.collections, preferredId);
+  const [revealRequest, setRevealRequest] = useState(0);
+  return {
+    ...list,
+    selected: list.collections.find((collection) => collection.id === id),
+    onSelect,
+    revealRequest,
+    reveal(target) {
+      onSelect(target);
+      setRevealRequest((request) => request + 1);
+    },
+  };
 }

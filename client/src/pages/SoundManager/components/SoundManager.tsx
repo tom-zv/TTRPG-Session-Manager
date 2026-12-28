@@ -1,19 +1,21 @@
-import React from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import type { AudioPack } from "shared/audio/packs.js";
+import { Button } from "src/components/Button/Button.js";
+import { PacksDialog } from "./Packs/PacksDialog.js";
+import { PackResult } from "./Packs/PackResult.js";
 import PlaylistPanel from "./PlaylistPanel/PlaylistPanel.js";
-import SoundCollectionsPanel from "./SoundCollectionsPanel/SoundCollectionsPanel.js";
-import { ItemDrawerProvider } from "./ItemDrawer/ItemDrawerContext.js";
+import SoundCollectionsPanel, { useSoundDecks } from "./SoundCollectionsPanel/SoundCollectionsPanel.js";
+import { ItemDrawerProvider, useItemDrawer } from "./ItemDrawer/ItemDrawerContext.js";
 import ItemDrawer from "./ItemDrawer/ItemDrawer.js";
 import { LibraryToggle } from "./ItemDrawer/LibraryToggle.js";
 import { AudioProvider } from "../services/AudioService/index.js";
 import PlayBar from "./PlayBar/PlayBar.js";
 import { DropArea } from "src/components/DropTargetContext/DropTargetContext.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
-import { PlaylistPanelProvider } from "./PlaylistPanel/PlaylistPanelContext.js";
+import { PlaylistPanelProvider, usePlaylistPanel } from "./PlaylistPanel/PlaylistPanelContext.js";
 import { FolderTreeProvider } from "./FolderTree/context/FolderTreeContext.js";
 import "./sound-manager.css";
-
-// One element, so passing it does not defeat the memoised PlaylistPanel.
-const libraryToggle = <LibraryToggle />;
 
 function blockFileDrop(event: React.DragEvent) {
   if (!event.dataTransfer.types.includes("Files")) return;
@@ -23,15 +25,48 @@ function blockFileDrop(event: React.DragEvent) {
 }
 
 const SoundManagerContent: React.FC = () => {
+  const decks = useSoundDecks();
+  const { openPlaylist, clearFilter } = usePlaylistPanel();
+  const { hideItemDrawer } = useItemDrawer();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const active = useLocation().pathname === "/sound-manager";
+  const [showPacks, setShowPacks] = useState(false);
+  const [result, setResult] = useState<AudioPack>();
+  if (!active && showPacks) setShowPacks(false);
+  // One element, so passing it does not defeat the memoised PlaylistPanel.
+  const headerEnd = useMemo(() => <>
+    <Button ref={trigger} size="sm" aria-haspopup="dialog" onClick={() => setShowPacks(true)}>Packs</Button>
+    <LibraryToggle />
+  </>, []);
+
+  function stage(pack: AudioPack) {
+    const { playlist, ambience, sfx } = pack.slots;
+    if (ambience.available && decks.ambience.panelRef.current?.isCollapsed()) decks.ambience.toggle();
+    if (playlist.available) {
+      openPlaylist(playlist.id);
+      clearFilter();
+    }
+    if (ambience.available) decks.scenes.reveal(ambience.id);
+    if (sfx.available) decks.boards.reveal(sfx.id);
+    if (playlist.available || ambience.available || sfx.available) hideItemDrawer();
+    setShowPacks(false);
+    setResult({ ...pack });
+  }
+
   return (
     <div className="sound-manager" onDragOverCapture={blockFileDrop} onDropCapture={blockFileDrop}>
+      {showPacks && active && (
+        <PacksDialog board={decks.boards.selected} scene={decks.scenes.selected} trigger={trigger}
+          onClose={() => setShowPacks(false)} onOpen={stage} />
+      )}
+      {result && <PackResult pack={result} dismiss={() => { setResult(undefined); trigger.current?.focus(); }} />}
       <div className="sound-manager-layout">
         <div className="sound-manager-left-panel">
           <DropArea
             className="drop-target playlist-panel-wrapper"
             zoneId={DROP_ZONES.SOUND_MANAGER_PLAYLIST}
           >
-            <PlaylistPanel headerEnd={libraryToggle} />
+            <PlaylistPanel headerEnd={headerEnd} />
           </DropArea>
           <div className="play-bar-container">
             <PlayBar />
@@ -39,7 +74,7 @@ const SoundManagerContent: React.FC = () => {
         </div>
         <ItemDrawer />
         <div className="sound-manager-main-panel">
-          <SoundCollectionsPanel />
+          <SoundCollectionsPanel {...decks} />
         </div>
       </div>
     </div>

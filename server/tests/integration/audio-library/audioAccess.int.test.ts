@@ -11,13 +11,15 @@ const routes = [
   { name: "files", read: "/api/audio/files", write: "post", writeUrl: "/api/audio/files/scan" },
   { name: "folders", read: "/api/audio/folders", write: "post", writeUrl: "/api/audio/folders" },
   { name: "collections", read: "/api/audio/collections/playlist", write: "post", writeUrl: "/api/audio/collections/playlist" },
+  { name: "pack list", read: "/api/audio/packs", write: "post", writeUrl: "/api/audio/packs" },
   { name: "macro", read: "/api/audio/macro", write: "post", writeUrl: "/api/audio/macro" },
 ] as const;
 
 async function countRows() {
   const [rows] = await audioPool.query(
     `SELECT (SELECT COUNT(*) FROM folders) AS folders, (SELECT COUNT(*) FROM files) AS files,
-            (SELECT COUNT(*) FROM collections) AS collections, (SELECT COUNT(*) FROM sfx_macros) AS macros`,
+            (SELECT COUNT(*) FROM collections) AS collections, (SELECT COUNT(*) FROM sfx_macros) AS macros,
+            (SELECT COUNT(*) FROM audio_packs) AS packs`,
   );
   return JSON.stringify(rows);
 }
@@ -45,6 +47,15 @@ test("a GM reads every audio sub-router", async () => {
   const agent = createHttpAgent();
   const { token } = await createGm();
   for (const route of routes) expect((await asToken(agent.get(route.read), token)).status).toBe(200);
+});
+
+test("pack lookup and deletion refuse anonymous callers and players before looking up an ID", async () => {
+  const agent = createHttpAgent();
+  const { token } = await createPlayer();
+  for (const method of ["get", "delete"] as const) {
+    expect((await agent[method]("/api/audio/packs/1")).status).toBe(401);
+    expect((await asToken(agent[method]("/api/audio/packs/1"), token)).status).toBe(403);
+  }
 });
 
 test("the download namespace refuses a player and a tokenless socket, and tells a GM", async () => {

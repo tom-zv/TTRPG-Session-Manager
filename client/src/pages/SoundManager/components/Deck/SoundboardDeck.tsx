@@ -29,7 +29,7 @@ import { PAD_GAP } from "./padLayout.js";
 import { SoundPad } from "./SoundPad.js";
 import { useAppendToCollection } from "./useAppendToCollection.js";
 import { useCollectionDialogs } from "./useCollectionDialogs.js";
-import { useDeckCollections, useDeckSelection } from "./useDeckCollections.js";
+import type { DeckCollections } from "./useDeckCollections.js";
 import { usePadLayout } from "./usePadLayout.js";
 import styles from "./Deck.module.css";
 
@@ -37,12 +37,11 @@ import styles from "./Deck.module.css";
 const SFX_DROP_TYPES = [audioFiles, audioMacros];
 
 /** The soundboard: a list of sfx collections beside the pads of the selected one. */
-export const SoundboardDeck: React.FC = () => {
+export const SoundboardDeck: React.FC<DeckCollections> = ({
+  collections, isLoading, error, refetch, selected, onSelect, revealRequest,
+}) => {
   const idPrefix = useId();
   const titleId = `${idPrefix}-title`;
-  const { collections, isLoading, error, refetch } = useDeckCollections("sfx");
-  const [selectedId, select] = useDeckSelection("sfx", collections);
-  const selected = collections.find((collection) => collection.id === selectedId);
   const { volume, setVolume, playingSoundIds, playingMacroIds, stopAll } = useSfxAudio();
   // Counted across boards: a long sound keeps playing after its board is left.
   const playingCount = playingSoundIds.length + playingMacroIds.length;
@@ -87,7 +86,8 @@ export const SoundboardDeck: React.FC = () => {
           label="Soundboard collections"
           collections={collections}
           selectedId={selected?.id ?? null}
-          onSelect={select}
+          onSelect={onSelect}
+          revealRequest={revealRequest}
           renderMeta={renderSoundCount}
           acceptedDropTypes={SFX_DROP_TYPES}
           onDropItems={(collection, items) => append({ collectionId: collection.id, items })}

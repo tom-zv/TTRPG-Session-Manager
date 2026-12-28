@@ -19,6 +19,7 @@ type CollectionIndexProps = {
   /** Accessible name of the tablist, e.g. "Soundboard collections". */
   label: string;
   collections: readonly AudioCollection[];
+  revealRequest?: number;
   selectedId: number | null;
   onSelect: (collectionId: number) => void;
   /** Placeholder and name of a search field above the rows; none without it. */
@@ -52,6 +53,7 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
   label,
   collections,
   selectedId,
+  revealRequest = 0,
   onSelect,
   findLabel,
   renderLead,
@@ -68,7 +70,9 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
   const tabRefs = useRef(new Map<number, HTMLButtonElement>());
   const springTimer = useRef<number | undefined>(undefined);
   const [dragOverId, setDragOverId] = useState<number | null>(null);
-  const [term, setTerm] = useState("");
+  const [filter, setFilter] = useState({ term: "", revealRequest });
+  const term = filter.revealRequest === revealRequest ? filter.term : "";
+  const setTerm = (term: string) => setFilter({ term, revealRequest });
 
   const needle = term.trim().toLowerCase();
   const shown = needle
@@ -86,7 +90,7 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
     const end = tab.offsetTop + tab.offsetHeight + SCROLL_MARGIN_PX;
     if (start < list.scrollTop) list.scrollTop = start;
     else if (end > list.scrollTop + list.clientHeight) list.scrollTop = end - list.clientHeight;
-  }, [selectedId, shown.length]);
+  }, [selectedId, shown.length, revealRequest]);
 
   const selectAndFocus = (index: number) => {
     const collection = shown[(index + shown.length) % shown.length];

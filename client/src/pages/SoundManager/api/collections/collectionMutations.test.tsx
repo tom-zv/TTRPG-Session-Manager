@@ -8,6 +8,7 @@ import type { AudioFileDTO } from "shared/DTO/audio/files.js";
 import type { AudioCollection, AudioFile, AudioMacro } from "../../types/AudioItem.js";
 import type { AudioCollectionDTO, AudioMacroDTO, MacroWrite } from "shared/DTO/audio/collections.js";
 import { collectionKeys, useCollectionQuery } from "./useCollectionQueries.js";
+import { usePacks } from "../packs/usePacks.js";
 import { useDeckCollections } from "../../components/Deck/useDeckCollections.js";
 import { endGmAudioSession } from "../../services/AudioService/session.js";
 import { useDeleteCollections, useUpdateCollection } from "./mutations/useCollectionBaseMutations.js";
@@ -995,4 +996,31 @@ describe("useAddToCollection on a stale cached soundboard", () => {
       ])
     );
   });
+});
+
+test("a renamed and then deleted scene updates the open pack list, including its saved name", async () => {
+  let scene: { available: true; id: number; name: string } | { available: false; savedName: string } =
+    { available: true, id: 3, name: "Forest" };
+  server.use(
+    http.get("/api/audio/packs", () => json([{ id: 7, name: "Docks", slots: { ambience: scene } }])),
+    http.put("/api/audio/collections/ambience/3", () => {
+      scene = { available: true, id: 3, name: "Waves" };
+      return json({});
+    }),
+    http.delete("/api/audio/collections/ambience/3", () => {
+      scene = { available: false, savedName: "Forest" };
+      return json({});
+    }),
+  );
+  const { result } = renderHookWithProviders(() => ({
+    packs: usePacks(),
+    rename: useUpdateCollection("ambience"),
+    remove: useDeleteCollections("ambience"),
+  }));
+  const slot = () => result.current.packs.list.data?.[0].slots.ambience;
+  await waitFor(() => expect(slot()).toEqual(scene));
+  await act(() => result.current.rename.mutateAsync({ id: 3, name: "Waves" }));
+  await waitFor(() => expect(slot()).toEqual({ available: true, id: 3, name: "Waves" }));
+  await act(() => result.current.remove.mutateAsync({ ids: [3] }));
+  await waitFor(() => expect(slot()).toEqual({ available: false, savedName: "Forest" }));
 });

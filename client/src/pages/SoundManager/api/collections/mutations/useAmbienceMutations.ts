@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useQueryClient, useMutation, type QueryClient } from "@tanstack/react-query";
-import { collectionKeys } from "../useCollectionQueries.js";
+import { collectionKeys, collectionListWriteKey } from "../useCollectionQueries.js";
 import { ambienceApi } from "../collectionApi.js";
 import { AudioCollection, AudioFile, AudioItem, isAudioFile } from "../../../types/AudioItem.js";
 
@@ -73,6 +73,7 @@ export const useSetAmbienceFileActive = (options: {
   const { onReverted } = options;
 
   const { mutate } = useMutation({
+    mutationKey: collectionListWriteKey,
     mutationFn: async (write: PendingActivation) => {
       const key = membershipKey(write.latest.collectionId, write.latest.file.id);
       const writes = pendingActivations.get(queryClient);

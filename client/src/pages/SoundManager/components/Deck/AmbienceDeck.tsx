@@ -33,7 +33,7 @@ import { RunningScene } from "./RunningScene.js";
 import { SceneArt } from "./SceneArt.js";
 import { useAppendToCollection } from "./useAppendToCollection.js";
 import { useCollectionDialogs } from "./useCollectionDialogs.js";
-import type { AmbienceScenes } from "./useDeckCollections.js";
+import type { DeckCollections } from "./useDeckCollections.js";
 import styles from "./Deck.module.css";
 import ambienceStyles from "./Ambience.module.css";
 
@@ -41,13 +41,14 @@ import ambienceStyles from "./Ambience.module.css";
 const AMBIENCE_DROP_TYPES = [audioFiles];
 
 /** The expanded ambience panel: a list of scenes beside the selected scene, its picture, play control and layers. */
-export const AmbienceDeck: React.FC<AmbienceScenes> = ({
+export const AmbienceDeck: React.FC<DeckCollections> = ({
   collections,
   isLoading,
   error,
   refetch,
   selected,
   onSelect,
+  revealRequest,
 }) => {
   const idPrefix = useId();
   const { playingCollectionId, playingFileIds } = useAmbienceAudio();
@@ -78,6 +79,7 @@ export const AmbienceDeck: React.FC<AmbienceScenes> = ({
           label="Ambience collections"
           collections={collections}
           selectedId={selected?.id ?? null}
+          revealRequest={revealRequest}
           onSelect={onSelect}
           findLabel="Find a scene"
           renderLead={(scene) => <SceneArt scene={scene} />}

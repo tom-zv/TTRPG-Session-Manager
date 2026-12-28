@@ -8,7 +8,9 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, go } from "src/test/routerProbe.js";
 import { AudioProvider } from "../../services/AudioService/index.js";
-import SoundCollectionsPanel from "./SoundCollectionsPanel.js";
+import SoundCollectionsPanel, { useSoundDecks } from "./SoundCollectionsPanel.js";
+
+const Decks = () => <SoundCollectionsPanel {...useSoundDecks()} />;
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
 
@@ -17,7 +19,7 @@ test("the resize handle catches presses only while the Sound Manager is showing"
   server.use(http.get("/api/audio/*", () => json([])));
   renderWithProviders(
     <KeyboardShortcutsProvider>
-      <AudioProvider><SoundCollectionsPanel /></AudioProvider>
+      <AudioProvider><Decks /></AudioProvider>
       <RouterProbe />
     </KeyboardShortcutsProvider>,
     { route: "/sound-manager", user: testUser() },

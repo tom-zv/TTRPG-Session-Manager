@@ -38,6 +38,7 @@
 }
 
 .headerEnd {
+  gap: var(--spacing-sm);
   display: flex;
   margin-inline-start: auto;
 }

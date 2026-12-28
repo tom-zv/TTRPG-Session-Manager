@@ -2,12 +2,12 @@ import React, { useId } from "react";
 import { PiCaretDownBold } from "react-icons/pi";
 import { AmbienceBar } from "./AmbienceBar.js";
 import { AmbienceDeck } from "./AmbienceDeck.js";
-import type { AmbienceScenes } from "./useDeckCollections.js";
+import type { DeckCollections } from "./useDeckCollections.js";
 import deckStyles from "./Deck.module.css";
 import styles from "./AmbiencePanel.module.css";
 
 type AmbiencePanelProps = {
-  scenes: AmbienceScenes;
+  scenes: DeckCollections;
   isCollapsed: boolean;
   /** The panel is sliding open or closed: both views show, and the one it leaves is inert. */
   isToggling: boolean;

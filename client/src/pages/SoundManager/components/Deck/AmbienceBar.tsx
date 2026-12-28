@@ -16,7 +16,7 @@ import { useAddSounds } from "../SoundPicker/useAddSounds.js";
 import { MasterVolume } from "./DeckHeader.js";
 import { RunningScene } from "./RunningScene.js";
 import { SceneArt } from "./SceneArt.js";
-import type { AmbienceScenes } from "./useDeckCollections.js";
+import type { DeckCollections } from "./useDeckCollections.js";
 import deckStyles from "./Deck.module.css";
 import styles from "./AmbienceBar.module.css";
 
@@ -25,7 +25,7 @@ import styles from "./AmbienceBar.module.css";
  * layers, add to it and set the ambience master. It shows the same selected scene as the expanded
  * deck, over a strip of the same picture.
  */
-export const AmbienceBar: React.FC<AmbienceScenes> = ({ collections, selected, onSelect }) => {
+export const AmbienceBar: React.FC<DeckCollections> = ({ collections, selected, onSelect }) => {
   const { volume, setMasterVolume, playingCollectionId, playingFileIds, toggleFileActivation } =
     useAmbienceAudio();
   const { toggleAudioItem } = useAudioItemControls();

@@ -12,7 +12,9 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { AudioProvider } from "../../services/AudioService/index.js";
 import { ambienceModule } from "../../services/AudioService/playback.js";
 import { resolveAudioSource } from "../../services/AudioService/utils/pathResolvers.js";
-import SoundCollectionsPanel from "./SoundCollectionsPanel.js";
+import SoundCollectionsPanel, { useSoundDecks } from "./SoundCollectionsPanel.js";
+
+const Decks = () => <SoundCollectionsPanel {...useSoundDecks()} />;
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
 vi.mock("../../services/AudioService/utils/pathResolvers.js", () => ({ resolveAudioSource: vi.fn() }));
@@ -42,7 +44,7 @@ beforeEach(async () => {
       json([...boards, ...scenes].find((collection) => collection.id === Number(params.id)))),
   );
   renderWithProviders(
-    <KeyboardShortcutsProvider><AudioProvider><SoundCollectionsPanel /></AudioProvider></KeyboardShortcutsProvider>,
+    <KeyboardShortcutsProvider><AudioProvider><Decks /></AudioProvider></KeyboardShortcutsProvider>,
     { route: "/sound-manager", user: testUser() },
   );
   await screen.findByRole("button", { name: "Play Forest" });
@@ -219,4 +221,12 @@ it("stops a playing layer removed from its scene", async () => {
   await user.click(screen.getByRole("menuitem", { name: "Remove" }));
   // It fades out for a second before it is released.
   await waitFor(() => expect(liveHowls()).toEqual([]), { timeout: 3000 });
+});
+
+it("remembers manual tab choices in both decks after lifting selection to the workspace", async () => {
+  fireEvent.click(screen.getByRole("tab", { name: /Beasts/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "Harbour" }));
+  expect(await screen.findByRole("button", { name: "Play Wolves howl" })).toBeVisible();
+  expect(localStorage.getItem("soundManager.deck.sfx.collectionId")).toBe("2");
+  expect(localStorage.getItem("soundManager.deck.ambience.collectionId")).toBe("4");
 });

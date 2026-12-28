@@ -7,7 +7,7 @@ import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { useAmbienceAudio } from "../../services/AudioService/AudioContext.js";
 import { SoundboardDeck } from "../Deck/SoundboardDeck.js";
 import { AmbiencePanel } from "../Deck/AmbiencePanel.js";
-import { useDeckCollections, useDeckSelection, type AmbienceScenes } from "../Deck/useDeckCollections.js";
+import { useSelectedDeck } from "../Deck/useDeckCollections.js";
 import { TOGGLE_MS, useAmbienceToggle } from "./useAmbienceToggle.js";
 import deckStyles from "../Deck/Deck.module.css";
 import styles from "./SoundCollectionsPanel.module.css";
@@ -17,14 +17,21 @@ const AMBIENCE_BAR_HEIGHT = "56px";
 
 const zoneClassName = `drop-target ${deckStyles.zone}`;
 
+export function useSoundDecks() {
+  const { playingCollectionId } = useAmbienceAudio();
+  const ambience = useAmbienceToggle();
+  const scenes = useSelectedDeck("ambience", playingCollectionId);
+  const boards = useSelectedDeck("sfx");
+  return { ambience, scenes, boards };
+}
+
 /**
  * The main area of the Sound Manager: the soundboard deck over the ambience deck, split by a
  * resize handle. The ambience panel collapses to a one-row mixer bar; both show the same selected
- * scene, which lives here.
+ * scene.
  */
-const SoundCollectionsPanel: React.FC = () => {
+const SoundCollectionsPanel: React.FC<ReturnType<typeof useSoundDecks>> = ({ ambience, scenes, boards }) => {
   const isActive = useLocation().pathname === "/sound-manager";
-  const ambience = useAmbienceToggle();
 
   useKeyboardShortcuts({
     id: "sound-manager-ambience",
@@ -42,18 +49,6 @@ const SoundCollectionsPanel: React.FC = () => {
     ],
   });
 
-  const { playingCollectionId } = useAmbienceAudio();
-  const { collections, isLoading, error, refetch } = useDeckCollections("ambience");
-  const [selectedSceneId, selectScene] = useDeckSelection("ambience", collections, playingCollectionId);
-  const scenes: AmbienceScenes = {
-    collections,
-    isLoading,
-    error,
-    refetch: () => void refetch(),
-    selected: collections.find((collection) => collection.id === selectedSceneId),
-    onSelect: selectScene,
-  };
-
   return (
     <div className={styles.soundCollectionsPanel}>
       {/* The library hit-tests every press on the document by position, so a hidden page's handle would catch it. */}
@@ -67,7 +62,7 @@ const SoundCollectionsPanel: React.FC = () => {
       >
         <Panel defaultSize="60%" minSize="25%">
           <DropArea zoneId={DROP_ZONES.SOUND_MANAGER_SFX} className={zoneClassName}>
-            <SoundboardDeck />
+            <SoundboardDeck {...boards} />
           </DropArea>
         </Panel>
 

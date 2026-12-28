@@ -50,7 +50,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   backRef,
   headerEnd,
 }) => {
-  const { openPlaylist, revealRequest } = usePlaylistPanel();
+  const { openPlaylist, revealRequest, filterReset } = usePlaylistPanel();
   const { currentPlaylistId } = usePlaylistAudio();
   const { isDrawerVisible, showItemDrawer } = useItemDrawer();
   const isSoundManagerActive = useLocation().pathname === "/sound-manager";
@@ -58,17 +58,19 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   const filterInputRef = useRef<HTMLInputElement>(null);
   const addSounds = useAddSounds("playlist", playlist);
 
-  const { data: detail, isLoading } = useGetCollectionById("playlist", playlist.id);
+  const { data: detail, isLoading, isError } = useGetCollectionById("playlist", playlist.id);
   const tracks = useMemo(() => detail?.items ?? [], [detail]);
+  // A failed refresh keeps the loaded tracks; only a failed first read leaves them unknown.
+  const isUnknown = isError && !detail;
   const trackCount = detail ? tracks.length : playlist.itemCount ?? 0;
   const totalDuration = formatTotalDuration(
     tracks.reduce((sum, item) => sum + (isAudioFile(item) ? item.duration || 0 : 0), 0)
   );
 
   // A filter typed before the latest reveal request is dropped, so the revealed row is listed.
-  const [filter, setFilter] = useState({ text: "", revealRequest });
-  const filterText = filter.revealRequest === revealRequest ? filter.text : "";
-  const setFilterText = (text: string) => setFilter({ text, revealRequest });
+  const [filter, setFilter] = useState({ text: "", revealRequest, filterReset });
+  const filterText = filter.revealRequest === revealRequest && filter.filterReset === filterReset ? filter.text : "";
+  const setFilterText = (text: string) => setFilter({ text, revealRequest, filterReset });
   const deferredFilter = useDeferredValue(filterText.trim().toLocaleLowerCase());
   const itemFilter = useMemo(
     () =>
@@ -150,7 +152,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
   });
 
   const heroStyle = { "--playlist-hue": playlistArtHue(playlist.id) } as React.CSSProperties;
-  const isEmpty = !isLoading && trackCount === 0;
+  const isEmpty = !isLoading && !isError && trackCount === 0;
   const meta = [
     `${trackCount} ${trackCount === 1 ? "track" : "tracks"}`,
     totalDuration,
@@ -180,7 +182,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
           <div className={styles.heroText}>
             <span className={styles.eyebrow}>Playlist</span>
             <h3 className={styles.heroTitle} title={playlist.name}>{playlist.name}</h3>
-            <span className={styles.heroMeta}>{meta}</span>
+            <span className={styles.heroMeta}>{!isUnknown && meta}</span>
           </div>
           <PlayPauseButton
             size="lg"
@@ -263,7 +265,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
             Pick music files, or drag them here from the Library.
           </EmptyState>
         )}
-        {!isEmpty && itemFilter && matchCount === 0 && (
+        {!isUnknown && !isEmpty && itemFilter && matchCount === 0 && (
           <p className={styles.noMatch}>
             No tracks match “{filterText.trim()}”.
           </p>

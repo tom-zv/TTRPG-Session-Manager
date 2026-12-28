@@ -1,7 +1,8 @@
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { CollectionType } from "shared/audio/types.js";
 import { AudioCollection } from "../../../types/AudioItem.js";
-import { getApiForType, collectionKeys } from "../useCollectionQueries.js";
+import { getApiForType, collectionKeys, collectionListWriteKey } from "../useCollectionQueries.js";
+import { refreshPacks } from "../../packs/usePacks.js";
 import { refreshCollectionQueries, rollbackOptimisticEntry } from "../refreshCollections.js";
 import { invalidateMacroQueries } from "../useSfxMutations.js";
 import { forgetDeletedMacro, playlistModule } from "../../../services/AudioService/playback.js";
@@ -16,6 +17,7 @@ export const useCreateCollection = (type: CollectionType) => {
   const api = getApiForType(type);
 
   return useMutation({
+    mutationKey: type === "macro" ? undefined : collectionListWriteKey,
     mutationFn: ({
       name,
       description,
@@ -87,6 +89,7 @@ export const useUpdateCollection = (type: CollectionType) => {
   const queryClient = useQueryClient();
   const api = getApiForType(type);
   return useMutation({
+    mutationKey: type === "macro" ? undefined : collectionListWriteKey,
     mutationFn: async ({
       id,
       name,
@@ -145,6 +148,7 @@ export const useUpdateCollection = (type: CollectionType) => {
         void invalidateMacroQueries(queryClient, id);
         return;
       }
+      void refreshPacks(queryClient);
       // Prefix-refreshes both the collections list and the detail query
       void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
     },
@@ -157,6 +161,7 @@ export const useDeleteCollections = (type: CollectionType) => {
   const api = getApiForType(type);
 
   return useMutation({
+    mutationKey: type === "macro" ? undefined : collectionListWriteKey,
     mutationFn: async ({ ids }: { ids: number[] }) => {
       // Every delete settles before the refresh, and each success ends that item's playback
       // even when another in the batch fails.
@@ -225,6 +230,7 @@ export const useDeleteCollections = (type: CollectionType) => {
         void invalidateMacroQueries(queryClient, ids);
         return;
       }
+      void refreshPacks(queryClient);
       // Cancel obsolete reads and invalidate the collections list query to refetch
       void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
     },

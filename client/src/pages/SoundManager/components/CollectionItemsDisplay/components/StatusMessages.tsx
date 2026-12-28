@@ -1,10 +1,12 @@
 import React from 'react';
+import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
 
 interface StatusMessagesProps {
   isLoading: boolean;
   error: Error | null;
   isEmpty: boolean;
+  onRetry?: () => void;
 }
 
 const SKELETON_ROWS = [0, 1, 2];
@@ -12,7 +14,8 @@ const SKELETON_ROWS = [0, 1, 2];
 const StatusMessages: React.FC<StatusMessagesProps> = ({
   isLoading,
   error,
-  isEmpty
+  isEmpty,
+  onRetry,
 }) => {
   if (isLoading) {
     return (
@@ -28,7 +31,8 @@ const StatusMessages: React.FC<StatusMessagesProps> = ({
   if (error) {
     return (
       <div className="collection-status-messages" data-status="error" role="alert">
-        <EmptyState compact headingLevel={4} title={error.message} />
+        <EmptyState compact headingLevel={4} title={onRetry ? "Could not load tracks" : error.message}
+          action={onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>} />
       </div>
     );
   }

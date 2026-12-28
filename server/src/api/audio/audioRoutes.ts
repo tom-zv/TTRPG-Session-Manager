@@ -4,6 +4,7 @@ import fileRoutes from './files/fileRoutes.js';
 import folderRoutes from './folders/folderRoutes.js';
 import collectionRoutes from './collections/collectionRoutes.js';
 import macroRoutes from './macros/macroRoutes.js';
+import packRoutes from './packs/packRoutes.js';
 import downloadRoutes from './downloads/downloadRoutes.js';
 
 // Base route - api/audio
@@ -23,6 +24,8 @@ router.use('/folders', folderRoutes);
 
 // Mount collection routes at /collections
 router.use('/collections', collectionRoutes);
+
+router.use('/packs', packRoutes);
 
 // Mount macro routes at /macros
 router.use('/macro', macroRoutes);

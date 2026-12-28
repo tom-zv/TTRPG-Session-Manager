@@ -39,6 +39,8 @@ export const getApiForType = (type: CollectionType): CollectionApi => {
  *     all                 specific type               specific collection    
  * ['collections'] --> ['collections', 'type'] --> ['collections', 'type', 'id'] 
  */
+export const collectionListWriteKey = ["audioCollectionListWrite"] as const;
+
 export const collectionKeys = {
   all: ["collections"] as const,
   type: (type: CollectionType) => [...collectionKeys.all, type] as const,
@@ -46,7 +48,7 @@ export const collectionKeys = {
     [...collectionKeys.type(type), id] as const,
 };
 
-const listQueryFn = (type: CollectionType) => async (): Promise<AudioCollection> => {
+export const listQueryFn = (type: CollectionType) => async (): Promise<AudioCollection> => {
   const collections = await getApiForType(type).getAllCollections();
   // Transform the array of collections into a virtual collection object
   return {
