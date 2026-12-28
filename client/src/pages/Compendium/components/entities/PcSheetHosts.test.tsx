@@ -71,6 +71,8 @@ test("the GM gets a PC sheet that edits the build, and keeps a stat block for NP
   const user = userEvent.setup();
   const reads = serveCharacters();
   renderCompendium(url, true);
+  // Let the session, campaign and entity resolve before querying the first sheet's accessibility tree.
+  await waitFor(() => expect(reads).toContain(pcId));
   expect(await within(within(await sheet()).getByRole("region", { name: "Actions" })).findByRole("button", { name: "Restore one Magical Cunning use (pip 1)" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
   expect(screen.getByRole("menuitem", { name: "Build" })).toBeVisible();
