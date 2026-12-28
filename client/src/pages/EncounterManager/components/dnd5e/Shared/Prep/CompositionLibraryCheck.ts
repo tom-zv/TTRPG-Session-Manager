@@ -7,7 +7,7 @@ import { useEffects } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 
 /** Compares an entry with the creatures and presets as they are now. Every write waits for it. */
-export function useEntryCheck({ campaignId, userId, destination, members, groups, effects }: {
+export function useEntryCheck({ campaignId, userId, destination, members, groups, effects, picking = false }: {
   campaignId: number;
   userId: number;
   /** Where the entry lives, which decides the presets it may name. */
@@ -15,11 +15,13 @@ export function useEntryCheck({ campaignId, userId, destination, members, groups
   members: readonly CompositionMember[];
   groups: readonly CompositionGroup[];
   effects: readonly StartingEffect[];
+  /** An effect can be edited here, so its picker offers the presets. */
+  picking?: boolean;
 }) {
   const prep = usePrepTemplates(campaignId, userId);
-  const presets = useEffects({ campaignId: destination, userId, isGm: true });
-  // The preset list only checks references to presets. An entry without any never waits on it.
+  // The full preset list is large. An entry that names no preset never waits on it, and reads it only to offer a choice.
   const usesPresets = effects.some(effect => effect.type === "preset");
+  const presets = useEffects({ campaignId: destination, userId, isGm: true }, { enabled: usesPresets || picking });
   const loading = prep.isFetching || (usesPresets && presets.isFetching);
   const failed = !!prep.error || (usesPresets && !!presets.error);
   const choices = members.map(member => {
@@ -45,6 +47,9 @@ export function useEntryCheck({ campaignId, userId, destination, members, groups
       void prep.refetch();
       if (usesPresets) void presets.refetch();
     },
+    /** The picker's own read. It holds back no save, and `loading` and `failed` tell of it once a preset is named. */
+    picker: !picking || usesPresets ? undefined
+      : { loading: presets.isFetching && !presets.isSuccess, failed: presets.isError && !presets.isFetching, retry: () => void presets.refetch() },
   };
 }
 

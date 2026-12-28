@@ -39,7 +39,7 @@ export function EntryEditor({ mode, row, campaignId, userId, fork, disabled, sav
   useUnsavedDraft(unsaved, [name, destination, members, groups, effects, [...leftOut].sort()]);
   const readonly = mode === "duplicate";
   const staying = members.filter(member => !leftOut.has(member.key));
-  const check = useEntryCheck({ campaignId, userId, destination, members: staying, groups, effects });
+  const check = useEntryCheck({ campaignId, userId, destination, members: staying, groups, effects, picking: !readonly && effects.length > 0 });
   const labels = labelsOf(members);
   const label = (key: string) => labels.get(key) ?? "a combatant who is not included";
   const parts = { members, groups, effects, reminders: row.reminders };
@@ -139,6 +139,7 @@ export function EntryEditor({ mode, row, campaignId, userId, fork, disabled, sav
       {effects.map((effect, index) => <EffectEditor key={index} effect={effect} members={options} presets={check.presets}
         readonly={readonly} change={next => setEffects(effects.map(item => item === effect ? next : item))}
         remove={() => setEffects(effects.filter(item => item !== effect))} />)}
+      <PickerStatus picker={check.picker} />
       {!readonly && <Button onClick={() => setEffects([...effects, { type: "manual", name: "", source: "manual", targets: [] }])}>
         Add starting effect
       </Button>}
@@ -168,6 +169,13 @@ function Policy({ label, value, change, rollable }: {
     {typeof value === "number" && <label>Fixed {label}<input type="number" required min={hp ? 1 : undefined}
       value={value} onChange={e => change(Number(e.target.value))} /></label>}
   </>;
+}
+
+/** Why the effect picker offers nothing but Manual. */
+export function PickerStatus({ picker }: { picker: ReturnType<typeof useEntryCheck>["picker"] }) {
+  if (picker?.loading) return <p role="status">Loading effects…</p>;
+  if (picker?.failed) return <p role="alert">Could not load effects. <Button onClick={picker.retry}>Retry</Button></p>;
+  return null;
 }
 
 export function EffectEditor({ effect, members, presets, readonly, change, remove }: {

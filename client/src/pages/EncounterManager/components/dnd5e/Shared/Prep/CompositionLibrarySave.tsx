@@ -7,7 +7,7 @@ import { playVersion, scheduleOf } from "shared/domain/encounters/dnd5e/combat/e
 import { Button } from "src/components/Button/Button.js";
 import type { LibraryWrite } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
 import { useEntryCheck, validateEffects } from "./CompositionLibraryCheck.js";
-import { EffectEditor } from "./CompositionLibraryEditor.js";
+import { EffectEditor, PickerStatus } from "./CompositionLibraryEditor.js";
 import { boardParts, counted, EntryPreview, OmissionReview, useOmissionAnswers } from "./CompositionLibraryEntry.js";
 import styles from "./CompositionLibrary.module.css";
 
@@ -61,7 +61,7 @@ export function SavePane({ encounter, campaignId, userId, disabled, save, outcom
   useUnsavedDraft(unsaved, [name, kind, destination, [...selected].sort(), [...characters].sort(), includeInitiative, withReminders, effects, answers]);
   const kept = leaveOut(parts, leftOut, answers);
   const members = board.members.filter(member => !leftOut.has(member.key));
-  const check = useEntryCheck({ campaignId, userId, destination, members: [], groups: [], effects });
+  const check = useEntryCheck({ campaignId, userId, destination, members: [], groups: [], effects, picking: effects.length > 0 });
   const options = chosen.map(entity => ({ key: "m" + entity.instanceId, label: numbered.get(entity.instanceId)! }));
   const labels = new Map(board.members.map(member => [member.key, label(member.key)]));
 
@@ -129,6 +129,7 @@ export function SavePane({ encounter, campaignId, userId, disabled, save, outcom
         {effects.map((effect, index) => <EffectEditor key={index} effect={effect} members={options} presets={check.presets} readonly={false}
           change={next => setEffects(effects.map(item => item === effect ? next : item))}
           remove={() => setEffects(effects.filter(item => item !== effect))} />)}
+        <PickerStatus picker={check.picker} />
         <Button variant="ghost" size="sm" className={styles.quiet} onClick={() => setEffects([...effects, { type: "manual", name: "", source: "manual", targets: [] }])}>Add starting effect</Button>
       </fieldset>
       <div className={styles.foot}><div className={styles.result}>

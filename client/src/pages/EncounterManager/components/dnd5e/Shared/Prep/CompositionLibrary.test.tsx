@@ -246,23 +246,122 @@ test("returning to base tracking inherits the shared clock, concentration and su
   expect(writes).toEqual([{ revision: 4, patch: { effects: [effect] } }]);
 });
 
-test("a composition without preset effects applies while the preset list is still loading", async () => {
+const mist = (more: { id?: number; revision?: number; name?: string } = {}) =>
+  ({ id: more.id ?? 2, revision: more.revision ?? 1, preset: { name: more.name ?? "Mist" } });
+const misty = { type: "preset" as const, presetId: 2, revision: 1, source: "manual" as const, targets: [{ key: "a" }] };
+
+/** Answers the full preset list and records the scope of each read. */
+function readPresets(answer: (scope: string | null) => Response | Promise<Response>) {
+  const reads: (string | null)[] = [];
+  server.use(http.get("/api/dnd5e/effects", ({ request }) => {
+    const scope = new URL(request.url).searchParams.get("campaignId");
+    reads.push(scope);
+    return answer(scope);
+  }));
+  return reads;
+}
+
+test("only an entry that names a preset reads the presets, in a library that holds both kinds", async () => {
   const user = userEvent.setup();
-  server.use(http.get("/api/dnd5e/effects", () => new Promise<Response>(() => undefined)));
+  const reads = readPresets(() => json([mist()]));
+  server.use(http.get(api, () => json([
+    row,
+    { ...row, id: 6, name: "Fogbound", effects: [{ type: "manual", name: "Fog", source: "manual", targets: [{ key: "a" }] }] },
+    { ...row, id: 7, name: "Misty", effects: [misty] },
+  ])));
   renderWithProviders(<BoardLibrary {...props} encounter={board} />);
   await user.click(await button("Encounter library"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
-  expect(screen.queryByText("Checking references…")).toBeNull();
+  const add = () => screen.getByRole("button", { name: "Add 1 combatant" });
+  for (const name of [/^Fogbound/, /^Patrol/]) {
+    await user.click(await button(name));
+    await waitFor(() => expect(add()).toBeEnabled());
+  }
+  await user.click(add());
+  await screen.findByText(/No answer came/);
+  expect(props.prep.applyComposition.mock.calls).toEqual([[7, { id: 5, revision: 4 }]]);
+  expect(reads).toEqual([]);
+
+  await user.click(await button(/^Misty/));
+  await screen.findByText(/^Mist\b/);
+  expect(reads).toEqual(["1"]);
 });
 
-test("a failed preset list shows no reference error for a composition without preset effects", async () => {
+test.each([
+  ["was revised", [mist({ revision: 2 })]],
+  ["is gone", []],
+])("an entry whose preset %s has to be reviewed before use", async (_case, presets) => {
   const user = userEvent.setup();
-  server.use(http.get("/api/dnd5e/effects", () => new Response("{}", { status: 500 })));
+  readPresets(() => json(presets));
+  server.use(http.get(api, () => json([{ ...row, effects: [misty] }])));
   renderWithProviders(<BoardLibrary {...props} encounter={board} />);
   await user.click(await button("Encounter library"));
+  await screen.findByText(/References changed/);
+  expect(await button("Add 1 combatant")).toBeDisabled();
+});
+
+test("a failed preset list blocks an entry that names a preset until Retry reads it", async () => {
+  const user = userEvent.setup();
+  let failing = true;
+  readPresets(() => failing ? new Response("{}", { status: 500 }) : json([mist()]));
+  server.use(http.get(api, () => json([{ ...row, effects: [misty] }])));
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await screen.findByText(/Could not check references/);
+  expect(await button("Add 1 combatant")).toBeDisabled();
+  failing = false;
+  await user.click(await button("Retry"));
   await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
-  expect(screen.queryByText(/Could not check references/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("a first added effect reads the presets, and a failed read keeps the draft savable and offers Retry", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  let failing = true;
+  const reads = readPresets(() => failing ? new Response("{}", { status: 500 }) : json([mist()]));
+  server.use(http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Squads"));
+  await user.click(await button("Edit"));
+  await user.type(screen.getByLabelText(/^Library name/), " two");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save library entry" })).toBeEnabled());
+  expect(reads).toEqual([]);
+
+  await user.click(await button("Add starting effect"));
+  await screen.findByText(/Could not load effects/);
+  await user.type(screen.getByLabelText("Effect name"), "Fog");
+  await user.click(screen.getByRole("checkbox", { name: "Scout" }));
+  expect(await button("Save library entry")).toBeEnabled();
+
+  failing = false;
+  await user.click(await button("Retry"));
+  await screen.findByRole("option", { name: /^Mist/ });
+  expect(screen.getByLabelText("Effect name")).toHaveValue("Fog");
+  expect(screen.queryByText(/Could not load effects/)).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Effect preset"), "2");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save library entry" })).toBeEnabled());
+  await user.click(await button("Save library entry"));
+  await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol two", effects: [misty] } }]));
+});
+
+test("a destination changed during a slow read offers only that destination's presets and keeps the draft", async () => {
+  const user = userEvent.setup();
+  const slow = Promise.withResolvers<void>();
+  const reads = readPresets(async scope => {
+    if (scope !== "1") return json([mist({ id: 3, name: "Global mist" })]);
+    await slow.promise;
+    return json([mist({ name: "Campaign mist" })]);
+  });
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await user.click(await button("Save from roster"));
+  await user.click(await button("Add starting effect"));
+  await user.type(screen.getByLabelText("Effect name"), "Fog");
+  await user.selectOptions(screen.getByLabelText("Destination"), "Global");
+  await screen.findByRole("option", { name: /^Global mist/ });
+  await act(async () => slow.resolve());
+  expect(reads).toEqual(["1", null]);
+  expect(screen.queryByRole("option", { name: /^Campaign mist/ })).toBeNull();
+  expect(screen.getByLabelText("Effect name")).toHaveValue("Fog");
 });
 
 test("the library opens on its entry, and Escape asks once before an unsaved draft is dropped", async () => {

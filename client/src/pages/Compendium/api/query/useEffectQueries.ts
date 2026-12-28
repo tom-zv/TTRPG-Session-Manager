@@ -22,8 +22,9 @@ const recheck = { refetchOnMount: "always", staleTime: 0, retry: false } as cons
 // and refresh in the background only when the cache was invalidated or the viewer asks.
 const cached = { refetchOnMount: true, staleTime: Infinity, retry: false } as const;
 
-export const useEffects = (viewer: ItemViewer, { reuse = false }: { reuse?: boolean } = {}) => useQuery({
+export const useEffects = (viewer: ItemViewer, { reuse = false, enabled = true }: { reuse?: boolean; enabled?: boolean } = {}) => useQuery({
   ...(reuse ? cached : recheck),
+  enabled,
   queryKey: EFFECT_KEYS.list(viewer),
   queryFn: ({ signal }) => listEffects(viewer.campaignId, signal),
 });
