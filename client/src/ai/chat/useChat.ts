@@ -12,6 +12,7 @@ import { AiChatError, answerAiApproval, createAiChat, deleteAiChat, expandAiProm
 import { AI_KEYS } from "../keys.js";
 import type { AiChatArea } from "./area.js";
 import { createChatFeed, type ChatFeed, type FeedState } from "./chatFeed.js";
+import { keepConnected } from "./connection.js";
 import { draftsKey, EMPTY_DRAFT, readDrafts, subscribeDrafts, writeDraft, type Draft } from "./draftStore.js";
 import { createStatusFeed } from "./statusFeed.js";
 import {
@@ -137,15 +138,17 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     if (!isOpen) return;
     const socket = getSocket("/ai");
     socket.on(AiSocketEvents.LOCK, heardLock);
+    const connection = keepConnected(socket, wasRefused);
     const statusFeed = createStatusFeed(socket, area.id, { onChats: hearAll, onChat: hearState, onGone: forget });
     return () => {
       statusFeed.end();
+      connection.end();
       socket.off(AiSocketEvents.LOCK, heardLock);
       disconnectSocket("/ai");
       known.clear();
       setStatuses(new Map());
     };
-  }, [isOpen, area.id, heardLock, hearAll, hearState, forget, known]);
+  }, [isOpen, area.id, heardLock, wasRefused, hearAll, hearState, forget, known]);
 
   const fail = (id: string, title: string, error: unknown) => {
     if (error instanceof AiChatError && error.isLocked) onRefused();

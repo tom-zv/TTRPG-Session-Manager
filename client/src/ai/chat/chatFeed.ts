@@ -60,12 +60,10 @@ export function createChatFeed(socket: Socket, chatId: string | null, events: Fe
     if (isOnline) { if (state.isOffline) change({ isOffline: false }); }
     else if (!state.isOffline) offline = setTimeout(() => change({ isOffline: true }), OFFLINE_AFTER_MS);
   };
-  /** Socket.IO tries again by itself only when it lost the connection, not when the server ended or refused it. */
   const tryAgain = () => {
     clearTimeout(again);
     again = setTimeout(() => {
       if (socket.connected) void watch();
-      else if (!socket.active) socket.connect();
     }, AGAIN_AFTER_MS);
   };
 
@@ -79,6 +77,7 @@ export function createChatFeed(socket: Socket, chatId: string | null, events: Fe
   };
 
   async function watch(): Promise<void> {
+    clearTimeout(again);
     if (chatId === null || hasEnded) return;
     const mine = asked += 1;
     early = [];
@@ -110,22 +109,11 @@ export function createChatFeed(socket: Socket, chatId: string | null, events: Fe
     setOnline(true);
     void watch();
   };
-  const onDisconnect = (reason: string) => {
-    setOnline(false);
-    if (reason !== "io server disconnect") return;
-    events.onRefused();
-    tryAgain();
-  };
-  const onConnectError = () => {
-    setOnline(false);
-    if (socket.active) return;
-    events.onRefused();
-    tryAgain();
-  };
+  const onOffline = () => setOnline(false);
   socket.on(AiSocketEvents.UPDATE, onUpdate);
   socket.on("connect", onConnect);
-  socket.on("disconnect", onDisconnect);
-  socket.on("connect_error", onConnectError);
+  socket.on("disconnect", onOffline);
+  socket.on("connect_error", onOffline);
   if (socket.connected) void watch();
   else setOnline(false);
 
@@ -140,8 +128,8 @@ export function createChatFeed(socket: Socket, chatId: string | null, events: Fe
       for (const timer of [telling, again, offline]) clearTimeout(timer);
       socket.off(AiSocketEvents.UPDATE, onUpdate);
       socket.off("connect", onConnect);
-      socket.off("disconnect", onDisconnect);
-      socket.off("connect_error", onConnectError);
+      socket.off("disconnect", onOffline);
+      socket.off("connect_error", onOffline);
     },
   };
 }

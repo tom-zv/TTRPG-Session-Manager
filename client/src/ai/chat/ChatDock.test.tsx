@@ -2,7 +2,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiChangesResultDTO, AiPromptDTO } from "shared/DTO/ai/chats.js";
 import type { AiExpandResultDTO, AiLibraryDTO } from "shared/DTO/ai/library.js";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
@@ -1074,5 +1074,171 @@ describe("two agents", () => {
     await waitFor(() => expect(prompts).toHaveLength(1));
     expect(prompts[0]).not.toHaveProperty("modelByHand");
     expect(made).toEqual([{ area: "notes", providerId: "claude" }]);
+  });
+});
+
+describe("reconnecting the AI socket", () => {
+  const other: AiChat = {
+    ...empty("other"), title: "The harbour", state: "working",
+    messages: [{ id: "u2", role: "user", text: "What lies in the harbour?" }, { id: "a2", role: "answer", state: "running", parts: [{ type: "text", text: "Old harbour text." }] }],
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  test.each([
+    ["the server disconnects", () => fakeSocket("/ai").serverDisconnect("io server disconnect")],
+    ["a connection attempt is refused", () => fakeSocket("/ai").serverRefuse()],
+  ])("switching tabs before the retry reconnects the visible chat and refreshes tab statuses after %s", async (_why, drop) => {
+    chats.set("other", other);
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["old", "other"], shown: "old", unseen: [], busy: [] }));
+    renderWithProviders(<ChatDock userId={1} area={area} />, { user: testUser() });
+    await screen.findByText("Mirela leads it.");
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    act(drop);
+    await advance(1000);
+    await user.click(screen.getByRole("tab", { name: /^The harbour/ }));
+    expect(fakeSocket("/ai").connected).toBe(false);
+
+    // While disconnected the other chat changed state and the newly shown chat moved ahead.
+    chats.set("old", { ...old, state: "asking" });
+    chats.set("other", {
+      ...other,
+      messages: [other.messages[0]!, { id: "a2", role: "answer", state: "running", parts: [{ type: "text", text: "Fresh snapshot" }] }],
+    });
+
+    await advance(2000);
+    await advance(0);
+    expect(screen.getByText("Fresh snapshot")).toBeInTheDocument();
+
+    tell("other", { type: "text", text: " and" });
+    tell("other", { type: "text", text: " live words." });
+    await advance(40);
+    expect(screen.getByText("Fresh snapshot and live words.")).toBeInTheDocument();
+
+    const guildTab = screen.getByRole("tab", { name: /The guild/ });
+    expect(within(guildTab).getByRole("img", { name: "Waiting for your answer" })).toBeInTheDocument();
+  });
+
+  test("switching tabs several times and to an empty chat during an outage leaves one retry and steady listener counts", async () => {
+    chats.set("other", other);
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["old", "other"], shown: "old", unseen: [], busy: [] }));
+    renderWithProviders(<ChatDock userId={1} area={area} />, { user: testUser() });
+    await screen.findByText("Mirela leads it.");
+
+    const socket = fakeSocket("/ai");
+    const events = ["connect", "disconnect", "connect_error", AiSocketEvents.UPDATE, AiSocketEvents.CHAT_STATE, AiSocketEvents.CHAT_GONE, AiSocketEvents.LOCK];
+    const counts = () => events.map(event => socket.listenerCount(event));
+    const baseline = counts();
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const connect = vi.spyOn(socket, "connect");
+
+    act(() => socket.serverDisconnect("io server disconnect"));
+    await advance(500);
+    await user.click(screen.getByRole("tab", { name: /^The harbour/ }));
+    await advance(500);
+    await user.click(screen.getByRole("tab", { name: /^The guild/ }));
+    await advance(500);
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.getByRole("tab", { name: "New chat" })).toHaveAttribute("aria-selected", "true");
+    expect(counts()).toEqual(baseline);
+
+    chats.set("old", { ...old, state: "asking" });
+    await advance(1500);
+    await advance(0);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(socket.connected).toBe(true);
+    expect(within(screen.getByRole("tab", { name: /The guild/ })).getByRole("img", { name: "Waiting for your answer" })).toBeInTheDocument();
+
+    await advance(10_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(counts()).toEqual(baseline);
+  });
+
+  test.each([
+    "lock closes",
+    "AI switches off",
+    "dock unmounts",
+  ] as const)("when %s before the retry, no connect runs and no listeners remain; a refusal rereads the lock", async mode => {
+    let lockReads = 0;
+    server.use(http.get("/api/ai/lock", () => {
+      lockReads += 1;
+      return json(lock);
+    }));
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["old"], shown: "old", unseen: [], busy: [] }));
+    const { unmount } = renderWithProviders(<ChatDock userId={1} area={area} />, { user: testUser() });
+    await screen.findByText("Mirela leads it.");
+
+    const socket = fakeSocket("/ai");
+    const connect = vi.spyOn(socket, "connect");
+    const readsBefore = lockReads;
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    if (mode === "lock closes") lock = locked;
+    act(() => socket.serverDisconnect("io server disconnect"));
+
+    await waitFor(() => expect(lockReads).toBe(readsBefore + 1));
+
+    if (mode === "AI switches off") {
+      const off: AiLockDTO = { ...locked, step: "off" };
+      lock = off;
+      act(() => socket.serverEmit(AiSocketEvents.LOCK, off));
+    } else if (mode === "dock unmounts") {
+      unmount();
+    }
+    await waitFor(() => expect(screen.queryByRole("tablist")).not.toBeInTheDocument());
+
+    await advance(10_000);
+    expect(connect).not.toHaveBeenCalled();
+    for (const event of ["connect", "disconnect", "connect_error", AiSocketEvents.UPDATE, AiSocketEvents.CHAT_STATE, AiSocketEvents.CHAT_GONE, AiSocketEvents.LOCK]) {
+      expect(socket.listenerCount(event)).toBe(0);
+    }
+  });
+
+  test("an update or WATCH answer for the old chat arriving after a tab switch neither shows nor alters the new one", async () => {
+    chats.set("other", other);
+    localStorage.setItem("ttrpg:ai:tabs:1:notes", JSON.stringify({ tabs: ["old", "other"], shown: "old", unseen: [], busy: [] }));
+    const user = show();
+    await screen.findByText("Mirela leads it.");
+
+    const socket = fakeSocket("/ai");
+    socket.holdAcks(AiSocketEvents.WATCH);
+    // Force a fresh WATCH on "old" via a version gap, leaving it unanswered across the tab switch.
+    act(() => socket.serverEmit(AiSocketEvents.UPDATE, { chatId: "old", run: "one", number: 99, update: { type: "text", text: "gap" } }));
+
+    await user.click(screen.getByRole("tab", { name: /^The harbour/ }));
+
+    // Deliver the stale WATCH answer and a late UPDATE for "old" while "other" is shown.
+    const staleOld: AiChat = {
+      ...old,
+      messages: [old.messages[0]!, { id: "a1", role: "answer", state: "done", parts: [{ type: "text", text: "Stale guild snapshot." }] }],
+    };
+    act(() => {
+      socket.ack(AiSocketEvents.WATCH, { success: true, snapshot: { run: "one", number: 1, chat: staleOld } });
+      socket.serverEmit(AiSocketEvents.UPDATE, { chatId: "old", run: "one", number: 2, update: { type: "text", text: "Late guild words." } });
+    });
+    expect(screen.queryByText("Stale guild snapshot.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Late guild words.")).not.toBeInTheDocument();
+
+    // Now deliver "other"'s WATCH answer and verify the new chat displays cleanly.
+    const freshOther: AiChat = {
+      ...other,
+      messages: [other.messages[0]!, { id: "a2", role: "answer", state: "running", parts: [{ type: "text", text: "Current harbour text." }] }],
+    };
+    act(() => socket.ack(AiSocketEvents.WATCH, { success: true, snapshot: { run: "one", number: 1, chat: freshOther } }));
+    expect(await screen.findByText("Current harbour text.")).toBeInTheDocument();
+    act(() => socket.serverEmit(AiSocketEvents.UPDATE, { chatId: "old", run: "one", number: 3, update: { type: "text", text: "Another late guild word." } }));
+    expect(screen.getByText("Current harbour text.")).toBeInTheDocument();
+    expect(screen.queryByText("Stale guild snapshot.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Late guild words.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Another late guild word.")).not.toBeInTheDocument();
   });
 });

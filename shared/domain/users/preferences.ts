@@ -108,7 +108,11 @@ export function mergeUserPreferences(current: UserPreferences, patch: UserPrefer
   const merged = { ...current };
   if (patch.playViews) merged.playViews = mergePlayViews(current.playViews, patch.playViews);
   if (patch.feedback) merged.feedback = { ...current.feedback, ...patch.feedback };
-  if (patch.ai) merged.ai = { ...current.ai, ...patch.ai };
+  if (patch.ai) {
+    merged.ai = { ...current.ai, ...patch.ai };
+    // Per provider, and each choice whole: an option left out of the new one is cleared.
+    if (patch.ai.choices) merged.ai.choices = { ...current.ai?.choices, ...patch.ai.choices };
+  }
   if (patch.encounterDefaults) {
     const defaults = { ...current.encounterDefaults };
     if (patch.encounterDefaults.dnd5e) {

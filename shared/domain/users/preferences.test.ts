@@ -76,7 +76,18 @@ test("AI is off until it is switched on with a plain yes, and switching it keeps
   const on = mergeUserPreferences(current, validatePreferencesPatch({ ai: { enabled: true } }));
   expect([on, resolveAiEnabled(on)]).toEqual([{ ...current, ai: { enabled: true } }, true]);
   expect(resolveAiEnabled(mergeUserPreferences(on, validatePreferencesPatch({ ai: { enabled: false } })))).toBe(false);
-  for (const ai of [null, true, [], { enabled: 1 }, { enabled: null }, { unlocked: true }]) {
+  for (const ai of [null, true, [], { enabled: 1 }, { enabled: null }, { unlocked: true }, { choices: {} }]) {
     expect(() => validatePreferencesPatch({ ai })).toThrow();
   }
+});
+
+test("a model choice replaces that agent's whole choice and leaves the other agents and AI settings alone", () => {
+  const codex = { modelId: "deep", options: { effort: "high" } };
+  const current: UserPreferences = { theme: "dark", ai: { enabled: true, provider: "codex", choices: { claude: { modelId: "large", options: { effort: "low", fast: true } }, codex } } };
+  const before = structuredClone(current);
+  const claude = { modelId: "large", options: {} };
+  expect(mergeUserPreferences(current, { ai: { choices: { claude } } })).toEqual({ theme: "dark", ai: { enabled: true, provider: "codex", choices: { claude, codex } } });
+  expect(mergeUserPreferences({}, { ai: { choices: { claude } } })).toEqual({ ai: { choices: { claude } } });
+  expect(mergeUserPreferences(current, { ai: { enabled: false } }).ai).toEqual({ ...current.ai, enabled: false });
+  expect(current).toEqual(before);
 });

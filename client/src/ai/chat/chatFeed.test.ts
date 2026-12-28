@@ -81,13 +81,29 @@ describe("the feed of a chat", () => {
     expect(watches()).toBe(2);
   });
 
-  test("when the server ends the connection it asks why, and connects again by itself", async () => {
+  test("a WATCH unanswered at the disconnect plus a quick reconnect sends one WATCH, not a second from the old timer", async () => {
     start();
-    await answer({ success: true, snapshot: { run: "one", number: 1, chat: chat() } });
     const connect = vi.spyOn(socket, "connect");
     socket.serverDisconnect("io server disconnect");
-    expect(events.onRefused).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(connect).toHaveBeenCalledOnce();
+    expect(events.onRefused).not.toHaveBeenCalled();
+    await answer(null);
+    await vi.advanceTimersByTimeAsync(1000);
+    socket.serverConnect();
+    await answer({ success: true, snapshot: { run: "one", number: 1, chat: chat("fresh") } });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(watches()).toBe(2);
+    expect(connect).not.toHaveBeenCalled();
+    expect(events.onRefused).not.toHaveBeenCalled();
+    expect(text()).toBe("fresh");
+  });
+
+  test("an answer that comes after the feed has ended tells nothing and asks nothing again", async () => {
+    start();
+    feed.end();
+    await answer({ success: true, snapshot: { run: "one", number: 1, chat: chat("late") } });
+    expect(events.onSnapshot).not.toHaveBeenCalled();
+    expect(feed.getState().chat).toBeNull();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(watches()).toBe(1);
   });
 });

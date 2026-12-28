@@ -21,8 +21,7 @@ export async function writeFavorites(userId: number, favorites: AiModelRef[]): P
 }
 
 export async function writeLastChoice(userId: number, providerId: string, choice: AiModelChoice): Promise<void> {
-  const { ai } = await read(userId);
-  await userModel.patchPreferences(userId, { ai: { choices: { ...ai?.choices, [providerId]: choice } } });
+  await userModel.patchPreferences(userId, { ai: { choices: { [providerId]: choice } } });
 }
 
 const offers = (option: AiModelOption, value: AiOptionValue): boolean =>

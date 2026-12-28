@@ -18,6 +18,7 @@ export interface EmittedEvent {
 
 export class FakeSocket {
   connected = false;
+  active = true;
   id: string | undefined;
   readonly emitted: EmittedEvent[] = [];
   private listeners = new Map<string, Listener[]>();
@@ -65,8 +66,8 @@ export class FakeSocket {
     const last = args.at(-1);
     const ack = typeof last === "function" ? (last as Ack) : undefined;
     const payload = ack ? args.slice(0, -1) : args;
-    this.emitted.push({ event, args: payload, ack });
     const responder = this.responders.get(event);
+    this.emitted.push({ event, args: payload, ack: responder ? undefined : ack });
     if (responder && ack) ack(responder(...payload));
     return this;
   }
@@ -87,6 +88,7 @@ export class FakeSocket {
   }
 
   connect(): this {
+    this.active = true;
     this.serverConnect();
     return this;
   }
@@ -109,14 +111,24 @@ export class FakeSocket {
 
   serverConnect(): void {
     this.connected = true;
+    this.active = true;
     this.id = `fake-${this.namespace}`;
     this.serverEmit("connect");
   }
 
   serverDisconnect(reason = "transport close"): void {
     this.connected = false;
+    this.active = reason !== "io server disconnect" && reason !== "io client disconnect";
     this.id = undefined;
     this.serverEmit("disconnect", reason);
+  }
+
+  /** Refuses a connection (`connect_error`, inactive so Socket.IO will not retry by itself). */
+  serverRefuse(error: Error = new Error("Connection refused")): void {
+    this.connected = false;
+    this.active = false;
+    this.id = undefined;
+    this.serverEmit("connect_error", error);
   }
 
   /** Answers the oldest unanswered emit of `event` that carried an ack. */

@@ -1,8 +1,10 @@
+import type { RowDataPacket } from "mysql2";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiProvidersDTO } from "shared/DTO/ai/chats.js";
+import type { AiChatSnapshot, AiModelChoice } from "shared/domain/ai/chat.js";
 import { closeRuntimes } from "src/ai/providers.js";
 import { settled } from "src/api/ai/catalog/catalogStore.js";
-import { corePool } from "src/db.js";
+import { corePool, withTransaction } from "src/db.js";
 import {
   closeAiSockets, isOver, lastAnswer, newChat, openAiBrowser, readChat, send, setUpAiDesk, textOf, waitForChat,
   type AiBrowser, type AiDesk,
@@ -18,7 +20,7 @@ beforeEach(async () => {
 afterEach(async () => {
   closeAiSockets();
   await desk.clear();
-  await settled("claude");
+  await Promise.all([settled("claude"), settled("antigravity")]);
 });
 
 const providers = async (browser: AiBrowser): Promise<AiProvidersDTO> => (await browser.get("/api/ai/providers").expect(200)).body as AiProvidersDTO;
@@ -176,5 +178,96 @@ describe("the choice of a chat", () => {
       expect(JSON.stringify(refusal)).toContain("locked");
     }
     await vi.waitFor(async () => expect(await desk.scripted.log("start")).toEqual([]));
+  });
+});
+
+describe("preferences saved at the same moment", () => {
+  const SMALL_HIGH: AiModelChoice = { modelId: "small", options: { effort: "high" } };
+  const SMALL_LOW: AiModelChoice = { modelId: "small", options: { effort: "low" } };
+  const LARGE_FAST: AiModelChoice = { modelId: "large", options: { effort: "low", fast: true } };
+
+  const chatWith = async (browser: AiBrowser, providerId: string): Promise<string> =>
+    ((await browser.post("/api/ai/chats", { area: "notes", providerId }).expect(201)).body as AiChatSnapshot).chat.id;
+  const chooseIn = (browser: AiBrowser, chatId: string, choice: AiModelChoice) => () => browser.post(`/api/ai/chats/${chatId}/choice`, choice);
+  const put = (browser: AiBrowser, url: string, body: object) => asToken(agent.put(url), browser.gm.token).set(browser.headers).send(body);
+  const patchPreferences = (browser: AiBrowser, body: object) => asToken(agent.patch("/api/users/me/preferences"), browser.gm.token).send(body);
+  const storedPreferences = async (browser: AiBrowser): Promise<unknown> =>
+    (await asToken(agent.get("/api/users/me/preferences"), browser.gm.token).expect(200)).body.preferences;
+  const choicesOf = async (browser: AiBrowser) => Object.fromEntries((await providers(browser)).providers.map(({ id, choice }) => [id, choice]));
+
+  /** Sends each request once the one before it waits for the GM's row, then lets them write in that order. */
+  async function saveTogether(browser: AiBrowser, requests: (() => ReturnType<typeof asToken>)[]): Promise<number[]> {
+    const sent: Promise<number>[] = [];
+    try {
+      await withTransaction(corePool, async blocker => {
+        await blocker.execute("SELECT id FROM core.users WHERE id = ? FOR UPDATE", [browser.gm.user.id]);
+        for (const request of requests) {
+          sent.push(request().then(({ status }) => status));
+          await vi.waitFor(async () => {
+            const [waiting] = await blocker.query<RowDataPacket[]>(
+              `SELECT DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+               JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+               WHERE l.OBJECT_SCHEMA = 'core' AND l.OBJECT_NAME = 'users'`,
+            );
+            expect(waiting).toHaveLength(sent.length);
+          }, { timeout: 3000 });
+        }
+      });
+    } finally {
+      await Promise.allSettled(sent);
+    }
+    return Promise.all(sent);
+  }
+
+  test.each(["claude", "antigravity"])("two chats with different agents each keep their own choice for new chats, %s written first", async first => {
+    const browser = await openAiBrowser();
+    await put(browser, "/api/ai/choice", { providerId: "claude", ...SMALL_HIGH }).expect(204);
+    const picks = [
+      { providerId: "claude", chatId: await chatWith(browser, "claude"), choice: LARGE_FAST },
+      { providerId: "antigravity", chatId: await chatWith(browser, "antigravity"), choice: SMALL_LOW },
+    ].sort((a, b) => Number(b.providerId === first) - Number(a.providerId === first));
+
+    expect(await saveTogether(browser, picks.map(({ chatId, choice }) => chooseIn(browser, chatId, choice)))).toEqual([204, 204]);
+
+    expect(await choicesOf(browser)).toMatchObject({ claude: LARGE_FAST, antigravity: SMALL_LOW });
+    for (const { providerId, choice } of picks) {
+      expect(await readChat(browser, await chatWith(browser, providerId))).toMatchObject({ providerId, choice });
+    }
+  });
+
+  test("of two chats with one agent the later choice counts whole for new chats, and each chat keeps its own", async () => {
+    const browser = await openAiBrowser();
+    await put(browser, "/api/ai/choice", { providerId: "antigravity", ...SMALL_LOW }).expect(204);
+    const [earlier, later] = [await chatWith(browser, "claude"), await chatWith(browser, "claude")];
+    const cleared: AiModelChoice = { modelId: "large", options: {} };
+
+    expect(await saveTogether(browser, [chooseIn(browser, earlier, LARGE_FAST), chooseIn(browser, later, cleared)])).toEqual([204, 204]);
+
+    expect(await choicesOf(browser)).toMatchObject({ antigravity: SMALL_LOW });
+    // Exact: an option of the earlier choice must not come back.
+    expect((await choicesOf(browser)).claude).toEqual(cleared);
+    expect((await readChat(browser, await chatWith(browser, "claude"))).choice).toEqual(cleared);
+    expect((await readChat(browser, earlier)).choice).toEqual(LARGE_FAST);
+    expect((await readChat(browser, later)).choice).toEqual(cleared);
+  });
+
+  test("a choice, the favourites, switching AI off and another setting all last, and the choices stay closed to a preferences patch", async () => {
+    const browser = await openAiBrowser();
+    await put(browser, "/api/ai/choice", { providerId: "antigravity", ...SMALL_LOW }).expect(204);
+    const chatId = await chatWith(browser, "claude");
+    const favorites = [{ providerId: "claude", modelId: "large" }];
+    await patchPreferences(browser, { ai: { choices: { claude: SMALL_HIGH } } }).expect(400);
+
+    expect(await saveTogether(browser, [
+      chooseIn(browser, chatId, LARGE_FAST),
+      () => put(browser, "/api/ai/favorites", { favorites }),
+      () => patchPreferences(browser, { feedback: { sound: true } }),
+      () => patchPreferences(browser, { ai: { enabled: false } }),
+    ])).toEqual([204, 204, 200, 200]);
+
+    expect(await storedPreferences(browser)).toMatchObject({
+      ai: { enabled: false, favorites, choices: { claude: LARGE_FAST, antigravity: SMALL_LOW } },
+      feedback: { sound: true },
+    });
   });
 });
