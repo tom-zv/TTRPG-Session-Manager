@@ -46,6 +46,7 @@ import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "./stopLines.js";
+import { levelGains, proficiencyGain } from "./levelGains.js";
 import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
@@ -695,8 +696,26 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       />
     </PcSheetAdapterContext.Provider>
   );
+  // A level the plan records nothing for may still have raised a counter, a die or a number the sheet applies by itself:
+  // the row says what. Only a class linked to the Compendium knows its levels; a typed one is asked.
+  const gains = useMemo(() => hole && entry?.origin.catalogId !== undefined && classLevel !== undefined
+    ? levelGains(sheet, entry.id, classLevel) : [], [hole, entry, classLevel, sheet]);
+  const raised = gains.length > 0 ? [...gains, proficiencyGain(sheet.build, stop.level) ?? []].flat() : [];
   // A level with nothing recorded is a decision of its own: what it gave is added from its row.
-  if (hole) rows.push({
+  const bare = hole && raised.length === 0;
+  if (raised.length > 0) rows.push({
+    key: "acquired",
+    label: "What this level gave",
+    state: "auto",
+    answer: raised.join(" · "),
+    workspace: (
+      <>
+        <ul className={styles.features}>{raised.map(line => <li key={line}>{line}</li>)}</ul>
+        <p className={styles.muted}>The sheet applies these by itself. There is nothing to add.</p>
+      </>
+    ),
+  });
+  if (bare) rows.push({
     key: "acquired",
     label: "What this level gave",
     state: "open",
@@ -810,7 +829,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <RemovesNote names={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.removes)}
             checks={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.checks ?? [])} />
           {changed && !preview.loading && <SlotTablesNote tables={preview.tables} />}
-          {!hole && addMenu}
+          {!bare && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">
               <strong>{origin.name}</strong> {state === "removed" ? "was removed from" : "changed in"} the Compendium since it was taken. The Features tab can review it.

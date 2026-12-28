@@ -1,0 +1,71 @@
+import type { PcCalculatedSheet, PcClassId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
+import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { poolClasses } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+
+/**
+ * What a class level raised that the sheet applies by itself: a counter, a die, a number. A level that gives nothing else
+ * has no feature or plan line to record, so this is what its finished stop shows instead of asking the player to add it.
+ */
+
+/** A counter this class's level sizes: its own uses, its Pact Magic and the spell slots. */
+const sizedBy = (pool: PcPoolView, classId: PcClassId) => pool.kind === "slot" || pool.kind === "pact" && pool.classId === classId
+  || pool.kind === "manual" && (poolClasses(pool.scaling).some(sharer => sharer.classId === classId)
+    || pool.scaling?.kind === "formula" && pool.scaling.by === "classLevel" && pool.scaling.classId === classId);
+
+const uses = (pool: PcPoolView | undefined) => pool === undefined ? "0" : pool.unlimited ? "unlimited" : String(pool.capacity);
+
+function classNumbers(classId: PcClassId, calculated: PcCalculatedSheet, build: PcSheet["build"]): Map<string, { label: string; value: string }> {
+  const numbers = new Map<string, { label: string; value: string }>();
+  for (const pool of calculated.pools) {
+    if (sizedBy(pool, classId)) numbers.set(`pool:${pool.id}`, { label: pool.kind === "pact" ? "Pact Magic slots" : pool.label, value: uses(pool) });
+    if (pool.kind === "pact" && pool.classId === classId) numbers.set(`pactLevel:${pool.id}`, { label: "Pact Magic slot level", value: String(pool.slotLevel) });
+  }
+  numbers.set("attacks", { label: "Attacks per Attack action", value: String(calculated.attacksPerAction) });
+  for (const [mode, distance] of Object.entries(calculated.speeds)) {
+    if (typeof distance === "number") numbers.set(`speed:${mode}`, { label: mode === "walk" ? "Speed" : `${mode} speed`, value: `${distance} ft` });
+  }
+  for (const source of build.spellSources.filter(entry => entry.classId === classId)) {
+    const row = calculated.spellPreparation.find(entry => entry.sourceId === source.id);
+    if (row?.limit !== undefined) numbers.set(`prepared:${source.id}`, { label: row.known ? "Spells known" : "Prepared spells", value: String(row.limit) });
+    if (row?.cantripLimit !== undefined) numbers.set(`cantrips:${source.id}`, { label: "Cantrips", value: String(row.cantripLimit) });
+  }
+  for (const feature of build.features.filter(entry => entry.classId === classId)) {
+    pcFeatureNumbers(feature, build, calculated).forEach((value, index) =>
+      numbers.set(`feature:${feature.id}:${index}`, { label: feature.name, value }));
+  }
+  return numbers;
+}
+
+/**
+ * The changes from `classLevel - 1` to `classLevel` of the class, as "Action Surge 1 → 2". Ability scores, items and the
+ * proficiency bonus stay as they are on both sides, so a number that moves only with the character level is not the
+ * class's gain.
+ */
+export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number): string[] {
+  if (classLevel < 2) return [];
+  const at = (level: number) => ({ ...sheet.build, classes: sheet.build.classes.map(entry => entry.id === classId ? { ...entry, level } : entry) });
+  const calculate = (build: PcSheet["build"]) => calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
+  const afterBuild = at(classLevel);
+  const after = calculate(afterBuild);
+  const beforeBuild = { ...at(classLevel - 1), proficiencyOverride: after.proficiency };
+  const before = classNumbers(classId, calculate(beforeBuild), beforeBuild);
+  const changed = new Map<string, string[]>();
+  for (const [key, { label, value }] of classNumbers(classId, after, afterBuild)) {
+    // A counter the lower level did not have yet (a first slot of a new level) was at none.
+    const was = before.get(key)?.value ?? (key.startsWith("pool:") ? "0" : undefined);
+    if (was === value) continue;
+    // Entries that show one number (a die every maneuver rolls) are named together.
+    const change = was === undefined ? value : `${was} → ${value}`;
+    changed.set(change, [...new Set([...changed.get(change) ?? [], label])]);
+  }
+  return [...changed].map(([change, labels]) => `${labels.join(", ")} ${change}`);
+}
+
+const proficiencyAt = (level: number) => 2 + Math.floor((level - 1) / 4);
+
+/** The proficiency bonus a character level raises, unless the player set their own. */
+export function proficiencyGain(build: PcSheet["build"], level: number): string | undefined {
+  if (build.proficiencyOverride !== undefined || level < 2 || proficiencyAt(level) === proficiencyAt(level - 1)) return undefined;
+  return `Proficiency bonus +${proficiencyAt(level - 1)} → +${proficiencyAt(level)}`;
+}

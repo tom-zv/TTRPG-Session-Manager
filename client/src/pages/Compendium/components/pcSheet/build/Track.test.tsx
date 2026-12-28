@@ -543,6 +543,12 @@ describe("a finished level saved without hit points (08-R3)", () => {
   });
 });
 
+/** The sheet with features alone: no spell slots and no counter grows with the class level. */
+const featuresOnly = (sheet: PcSheet) => reprojectSheet(sheet, { build: {
+  ...sheet.build, pools: [], spellSources: [], classes: sheet.build.classes.map(({ rules: _rules, ...entry }) => entry),
+  features: sheet.build.features.map(({ poolIds: _pools, ...feature }) => feature),
+} });
+
 describe("extra features on a finished level", () => {
   test("an extra from the catalog stays custom and removable after reopening the sheet", async () => {
     const user = userEvent.setup();
@@ -571,9 +577,10 @@ describe("extra features on a finished level", () => {
 
   test("adding and removing a custom feature restores an empty level", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderTrack(tracked());
+    const sheet = featuresOnly(tracked());
+    const { recorder } = renderTrack(sheet);
     await openBuild(user);
-    // Runeguard adds nothing at class level 2, and nothing was taken there.
+    // Without counters or slots Runeguard adds nothing at class level 2, and nothing was taken there.
     await user.click(track().getByRole("button", { name: "Level 2" }));
     const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
     expect(stop.getByText("Runeguard has nothing recorded for level 2. Add what this level gives you.")).toBeVisible();
@@ -586,14 +593,14 @@ describe("extra features on a finished level", () => {
 
     expect(recorder.saves).toHaveLength(1);
     expect(recorder.saves[0].build.features.find(feature => feature.name === "Hearthward")).toMatchObject({ acquiredAtLevel: 2 });
-    expect(recorder.saves[0].build.levels).toEqual(tracked().build.levels);
+    expect(recorder.saves[0].build.levels).toEqual(sheet.build.levels);
     await user.click(await stop.findByText(/^What this level added/));
     expect(stop.getByText("Custom")).toBeVisible();
     expect(track().getByRole("button", { name: "Level 2" })).toHaveAccessibleDescription(/1 custom/);
     await user.click(stop.getByRole("button", { name: "Remove Hearthward" }));
     const confirmation = within(stop.getByRole("group", { name: "Remove Hearthward" }));
     await user.click(confirmation.getByRole("button", { name: "Remove Hearthward" }));
-    expect(recorder.saves[1].build.features).toEqual(tracked().build.features);
+    expect(recorder.saves[1].build.features).toEqual(sheet.build.features);
     expect(stop.getByText(/Runeguard has nothing recorded/)).toBeVisible();
   });
 });
@@ -1775,5 +1782,39 @@ describe("weapon mastery at its stops (09)", () => {
     expect(view.stored.sheet!.build.classes[0].origin.choices).toEqual([{ key: "weapon-mastery-1", selections: [
       expect.objectContaining({ key: "weapon:longsword" }), expect.objectContaining({ key: "weapon:javelin" }), expect.objectContaining({ key: "weapon:greatsword" }),
     ] }]);
+  });
+});
+
+describe("a level that only raises numbers", () => {
+  test("says what it raised and asks for nothing", async () => {
+    const user = userEvent.setup();
+    renderTrack(tracked());
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const form = await screen.findByRole("form", { name: "Finished Level 2" });
+    expect(row(form, "What this level gave")).toHaveAccessibleDescription("Automatic Rune Charges 2 → 4 · Level 1 spell slots 0 → 2");
+    expect(form).not.toHaveTextContent("nothing recorded");
+    expect(within(form).getByRole("button", { name: "Add extra feature" })).toBeVisible();
+  });
+
+  test("names the proficiency bonus the level raised beside the class's own numbers", async () => {
+    const user = userEvent.setup();
+    const base = tracked(Array.from({ length: 5 }, (_, index) => record(index + 1, { method: "average", value: 6 })));
+    renderTrack(reprojectSheet(base, { build: { ...base.build, classes: [{ ...base.build.classes[0], level: 5 }] } }));
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 5" }));
+    expect(row(await screen.findByRole("form", { name: "Finished Level 5" }), "What this level gave"))
+      .toHaveAccessibleDescription(/Rune Charges 8 → 10.*Proficiency bonus \+2 → \+3/);
+  });
+
+  test("still asks on a typed class, whose numbers are the player's own", async () => {
+    const user = userEvent.setup();
+    const base = tracked();
+    const entry = base.build.classes[0];
+    renderTrack(reprojectSheet(base, { build: { ...base.build, classes: [{ ...entry, origin: { name: "Runeguard" } }] } }));
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const form = await screen.findByRole("form", { name: "Finished Level 2" });
+    expect(row(form, "What this level gave")).toHaveAccessibleDescription("To choose Nothing recorded");
   });
 });
