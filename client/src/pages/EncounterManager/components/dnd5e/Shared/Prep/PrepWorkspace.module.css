@@ -687,6 +687,10 @@
   border-radius: 5px;
 }
 
+.notesEditor textarea:focus {
+  border-color: var(--accent-primary);
+}
+
 .notesEditor > [role="alert"], .notesEditor > p {
   width: 100%;
   margin: 0;

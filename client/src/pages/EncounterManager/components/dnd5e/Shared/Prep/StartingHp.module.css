@@ -175,6 +175,10 @@
   text-align: center;
 }
 
+.cell input:focus {
+  border-color: var(--accent-primary);
+}
+
 .pc[data-changed] .cell input {
   border-color: #559786;
   color: #8edfc3;

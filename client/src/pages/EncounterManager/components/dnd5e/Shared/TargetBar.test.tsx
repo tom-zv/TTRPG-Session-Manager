@@ -14,7 +14,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { notesRead } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { LiveEncounter } from "../LiveEncounter/LiveEncounterView.js";
+import { GmLiveEncounter } from "../LiveEncounter/GmLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -76,7 +76,7 @@ async function board(snapshot = fight(), details = [scout, seren]) {
   socket().autoAck("encounter:request", () => ({ success: true }));
   renderWithProviders(
     <KeyboardShortcutsProvider>
-      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />
+      <GmLiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />
     </KeyboardShortcutsProvider>,
     { route: "/encounter-manager/1/7", campaigns: [campaign],
       user: testUser({ id: 1, isGm: true }) },

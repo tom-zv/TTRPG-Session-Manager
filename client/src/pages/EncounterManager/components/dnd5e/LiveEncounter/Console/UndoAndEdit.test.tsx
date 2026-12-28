@@ -25,7 +25,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { fightId, previewHandler } from "../../Shared/damagePreviewFixture.js";
-import { LiveEncounter } from "../LiveEncounterView.js";
+import { GmLiveEncounter } from "../GmLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 afterEach(() => resetFakeSockets());
@@ -103,7 +103,7 @@ async function open() {
   const { queryClient } = (() => {
     socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(world.board) }));
     socket().autoAck("encounter:leave", () => ({ success: true }));
-    return renderWithProviders(<KeyboardShortcutsProvider><LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm /></KeyboardShortcutsProvider>,
+    return renderWithProviders(<KeyboardShortcutsProvider><GmLiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm /></KeyboardShortcutsProvider>,
       { route: "/encounter-manager/1/7", campaigns: [testCampaign({ id: 1 })], user: testUser({ id: 1, isGm: true }) });
   })();
   const user = userEvent.setup();

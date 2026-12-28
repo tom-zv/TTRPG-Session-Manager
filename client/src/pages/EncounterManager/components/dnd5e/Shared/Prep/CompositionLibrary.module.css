@@ -299,6 +299,10 @@
   border-radius: var(--radius-md);
 }
 
+.field input:focus, .field select:focus, .question select:focus, .row select:focus {
+  border-color: var(--accent-primary);
+}
+
 .choices {
   margin-top: 13px;
 }

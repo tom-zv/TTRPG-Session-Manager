@@ -19,7 +19,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
+import { GmLiveEncounter } from "../../LiveEncounter/GmLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 beforeEach(() => localStorage.clear());
@@ -70,7 +70,7 @@ async function open(start: RosterState | DnD5eEncounterState = reserveFight()) {
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(shown) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
-  renderWithProviders(<KeyboardShortcutsProvider><LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm /></KeyboardShortcutsProvider>,
+  renderWithProviders(<KeyboardShortcutsProvider><GmLiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm /></KeyboardShortcutsProvider>,
     { route: "/encounter-manager/1/7", campaigns: [testCampaign({ id: 1 })], user: testUser({ id: 1, isGm: true }) });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /Add combatants/ }));

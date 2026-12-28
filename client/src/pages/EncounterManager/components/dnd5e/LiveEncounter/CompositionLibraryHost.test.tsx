@@ -9,7 +9,7 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { LiveEncounter } from "./LiveEncounterView.js";
+import { GmLiveEncounter } from "./GmLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -19,7 +19,7 @@ const scout = { templateId: 100, role: "creature", name: "Scout", hp: 10, ac: 14
 const row = { id: 5, revision: 1, name: "Patrol", kind: "squad", campaignId: 1, changed: false,
   members: [{ key: "a", templateId: 100, templateName: "Scout", role: "creature" }] };
 const socket = () => fakeSocket("/encounter");
-const view = (isGm = true) => <LiveEncounter system="dnd5e" campaignId={1} encounterId={12} isGm={isGm} />;
+const view = (isGm = true) => <GmLiveEncounter system="dnd5e" campaignId={1} encounterId={12} isGm={isGm} />;
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
 /** Settings live under the Encounter menu. */
 const openSettings = async (user: ReturnType<typeof userEvent.setup>) => {

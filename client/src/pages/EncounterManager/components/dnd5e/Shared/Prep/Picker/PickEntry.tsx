@@ -6,7 +6,7 @@ import { Glyph } from "src/pages/Compendium/components/entities/art/Glyph.js";
 import { iconName } from "src/pages/Compendium/components/entities/art/Glyph.js";
 import { IconPicker } from "src/pages/Compendium/components/entities/art/IconPicker.js";
 import { shownScore } from "../../turnText.js";
-import { parseScore } from "../ScoreInput.js";
+import { parseScore } from "../../parseScore.js";
 import { rating, sourceText } from "./browse.js";
 import {
   canRollHp, canRollScore, fixedHp, HP_LIMIT, isPc, methodOf, sharesTurn, totalAt, turnsIn, type CopyLabels, type Entry, type Method,

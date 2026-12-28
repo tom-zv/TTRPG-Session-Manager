@@ -14,6 +14,7 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { GmLiveEncounter } from "./GmLiveEncounter.js";
 import { LiveEncounter } from "./LiveEncounterView.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -68,9 +69,10 @@ function board(snapshot = fight(), isGm = true, width = 1440, userId = isGm ? 1 
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
   socket().autoAck("encounter:request", () => ({ success: true }));
+  const Board = isGm ? GmLiveEncounter : LiveEncounter;
   const { queryClient, unmount } = renderWithProviders(
     <SignedIn><KeyboardShortcutsProvider>
-      <LiveEncounter system="dnd5e" campaignId={1} encounterId={snapshot.id} isGm={isGm}
+      <Board system="dnd5e" campaignId={1} encounterId={snapshot.id} isGm={isGm}
         playerBoard={isGm ? undefined : { details: encounter }} />
     </KeyboardShortcutsProvider></SignedIn>,
     { route: isGm ? `/encounter-manager/1/${snapshot.id}` : "/encounter-manager/1", campaigns: [campaign],

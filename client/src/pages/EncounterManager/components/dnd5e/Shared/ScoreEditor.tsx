@@ -12,7 +12,7 @@ import { Popover } from "src/components/Popover/Popover.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { memberLabel } from "./Effects/useEffectPicker.js";
 import { boardFacts, secondTurnCommands } from "./Menus/sharedTurns.js";
-import { parseScore } from "./Prep/ScoreInput.js";
+import { parseScore } from "./parseScore.js";
 import { DraftDoubt, useBoardDraft } from "./useBoardDraft.js";
 import { countOf, scoresOf, shownScore, startText, turnLabel } from "./turnText.js";
 import styles from "./ScoreEditor.module.css";

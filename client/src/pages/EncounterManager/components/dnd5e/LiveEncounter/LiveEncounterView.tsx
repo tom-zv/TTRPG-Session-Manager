@@ -9,9 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FiActivity, FiBookOpen, FiList, FiLock } from "react-icons/fi";
 import { FiCrosshair, FiMaximize } from "react-icons/fi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
-import { PrepWorkspace } from "../Shared/Prep/PrepWorkspace.js";
 import { usePartyAdditions } from "../Shared/Prep/usePartyAdditions.js";
-import { PrepRename } from "../Shared/Prep/PrepRename.js";
 import { Reserves } from "./Console/Reserves.js";
 import { InspectorReferences } from "./InspectorReferences.js";
 import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
@@ -56,23 +54,27 @@ import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import { BoardLabel, FinalRosterLabel, GmEndedStrip, PlayerEndedStrip } from "./EndedBoard.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
-import { Builder } from "../Shared/Prep/Builder.js";
 import { useLocate } from "./useLocate.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
-import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
+import type { PrepTools } from "./GmLiveEncounter.js";
 import { QuickSheetPanel, type SheetPlace } from "./QuickSheet/QuickSheetPanel.js";
 import { SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 import { BoardHoldNotice, BoardHoldProvider } from "../Shared/BoardHold.js";
 
-export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
+type BoardProps = LiveEncounterProps & {
+  /** A GM's setup, library and picker, from `GmLiveEncounter`. This file is in every player's download, so it must not import them. */
+  prepTools?: PrepTools;
+};
+
+export const LiveEncounter: React.FC<BoardProps> = (props) => {
   const controller = useLiveEncounterController(props);
   return <BoardHoldProvider hold={controller.connectionLost || controller.unavailable || controller.encounterEnded ? undefined : controller.hold} heading={controller.headingRef}>
     <EncounterBoard {...props} controller={controller} />
   </BoardHoldProvider>;
 };
 
-function EncounterBoard({ controller, ...props }: LiveEncounterProps & { controller: LiveEncounterController }) {
+function EncounterBoard({ controller, ...props }: BoardProps & { controller: LiveEncounterController }) {
   // The join has no run ID. Check its version against Activity before revealing the final roster.
   if (props.playerBoard?.history && props.playerBoard.runId !== undefined) {
     const { run, encounter, phase, isBootstrapping, runFailed, unavailable, encounterEnded } = controller;
@@ -85,7 +87,7 @@ function EncounterBoard({ controller, ...props }: LiveEncounterProps & { control
       return <p role="status">Checking past fight… {controller.reconnect && <button type="button" onClick={controller.reconnect}>Reconnect</button>}</p>;
     }
   }
-  const wide = <WideBoard controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
+  const wide = <WideBoard controller={controller} prepTools={props.prepTools} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
   return controller.isPlayerBoard ? <PlayerActivityProvider controller={controller}>
     {typeof window.matchMedia === "function" ? <PlayerBoard controller={controller} /> : wide}
   </PlayerActivityProvider> : wide;
@@ -142,13 +144,14 @@ function partyFailure(said: string | null) {
 
 type DesktopProps = {
   controller: LiveEncounterController;
+  prepTools?: PrepTools;
   effectBoard: Board;
   /** The name the GM's visit was validated with. A deletion can come before there is a board to name. */
   visitName?: string;
   onLibraryArrival?: () => void;
 };
 
-const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival }: DesktopProps) => {
+const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLibraryArrival }: DesktopProps) => {
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
@@ -204,7 +207,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
   const { targets } = effectBoard;
 
   // Setup has its own roster heading, so the header gives up the controls that move there.
-  const prepShown = !!(gmBoard && phase === "setup" && encounter && actions && currentUser) && !hasDataError &&
+  const prepShown = !!(prepTools && gmBoard && phase === "setup" && encounter && actions && currentUser) && !hasDataError &&
     !(addingParty && encounter?.entities.length === 0) && !(isBootstrapping && !connectionLost) &&
     !controller.unavailable && !encounterEnded && !isHistory;
 
@@ -434,7 +437,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                     : "Loading Encounter...")}
               </h1>
             </div>
-            {prepShown && <PrepRename key={encounterId} campaignId={campaignId} encounterId={encounterId} name={name ?? ""}
+            {prepTools && prepShown && <prepTools.Rename key={encounterId} campaignId={campaignId} encounterId={encounterId} name={name ?? ""}
               disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })}
               onUnanswered={() => setRenamed(undefined)} />}
             {prepShown && <span className={styles.prepChip}><FiLock aria-hidden="true" /> Preparation · GM only</span>}
@@ -466,8 +469,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
               </button>
             )}
 
-            {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
-              <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
+            {prepTools && gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
+              <prepTools.Library key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
                 slot={prepShown ? librarySlot : undefined}
                 prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping || !!controller.hold}
@@ -586,8 +589,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
               <div className={layoutStyles.encounterLoading}>
                 <p>Connecting to encounter...</p>
               </div>
-            ) : gmBoard && phase === "setup" && encounter && actions && currentUser ? (
-              <PrepWorkspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
+            ) : prepTools && gmBoard && phase === "setup" && encounter && actions && currentUser ? (
+              <prepTools.Workspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
                 userId={currentUser.id} campaignId={campaignId} editable={canMutate && !isBootstrapping} addingParty={addingParty}
                 additions={additions} unanswered={lastSendUnconfirmed} onStart={sent => { ownStart.current = sent; }}
                 changeSchedule={controller.changeSchedule}
@@ -772,8 +775,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
             onClose={() => setStatsEncounterId(null)}
           />
         )}
-        {phase !== "ended" && !encounterEnded && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
-          <Builder key={pickerId} prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+        {prepTools && phase !== "ended" && !encounterEnded && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
+          <prepTools.Picker key={pickerId} prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
             library={libraryLink} parked={pickerParked} close={closePicker} park={parkPicker} locate={locate}
             settlingParty={addingParty || !!retryPartySync} disabled={!canMutate || isBootstrapping || !encounter}
             add={(version, picks) => actions.prep.add(version, picks)} />

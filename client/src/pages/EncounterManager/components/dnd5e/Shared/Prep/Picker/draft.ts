@@ -3,7 +3,7 @@ import type { PrepPick } from "shared/domain/encounters/dnd5e/combat/rosterReque
 import type { Affiliation, SlotId, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { defaultGroupName } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
-import { parseScore } from "../ScoreInput.js";
+import { parseScore } from "../../parseScore.js";
 
 export const COPY_LIMIT = 100;
 export const HP_LIMIT = 2_147_483_647;

@@ -6,7 +6,7 @@ import { currentSlot, slotEntered, slotRank, turnSlots, turnStatus } from "share
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SharingBoard } from "../../Shared/Menus/sharedTurns.js";
 import type { Doubt } from "../../Shared/useBoardDraft.js";
-import { parseScore } from "../../Shared/Prep/ScoreInput.js";
+import { parseScore } from "../../Shared/parseScore.js";
 import { countOf, secondTurnReturn, shownScore, turnLabel } from "../../Shared/turnText.js";
 
 export type Method = "enter" | "roll" | "blank";

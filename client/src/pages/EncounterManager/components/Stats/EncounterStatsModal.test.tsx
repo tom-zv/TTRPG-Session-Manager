@@ -18,6 +18,7 @@ import { server } from "src/test/msw/server.js";
 import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
+import { GmLiveEncounter } from "../dnd5e/LiveEncounter/GmLiveEncounter.js";
 import { LiveEncounter } from "../dnd5e/LiveEncounter/LiveEncounterView.js";
 import { CampaignStatsView } from "./CampaignStatsView.js";
 
@@ -116,8 +117,9 @@ const entry = () => entries()[0]!;
 
 function Board() {
   const { currentUser } = useAuth();
+  const Encounter = currentUser?.isGm ? GmLiveEncounter : LiveEncounter;
   return currentUser && (
-    <LiveEncounter
+    <Encounter
       system="dnd5e"
       campaignId={campaign.id}
       encounterId={encounter.id}

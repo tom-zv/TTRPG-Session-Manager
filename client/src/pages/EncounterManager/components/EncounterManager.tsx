@@ -22,7 +22,7 @@ import { PREP_KEYS } from "../api/dnd5e/encounters/prepApi.js";
 import { useDnD5eEncounterDetails, useDnD5eEncounterState } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { usePendingCreation } from "../api/dnd5e/encounters/query/usePendingCreation.js";
 import { type PlayerSelectionState, useEncounterListState } from "../api/dnd5e/encounters/query/useEncounterListState.js";
-import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
+import { GmLiveEncounter } from "./dnd5e/LiveEncounter/GmLiveEncounter.js";
 import { EncounterApiError } from "../api/encounterApi.js";
 
 type OpenView = { campaignId: number; encounterId: number | null; showStats?: boolean };
@@ -275,7 +275,7 @@ const OpenEncounter: React.FC<{
   return (
     <>
       <RefreshOnCopyChange campaignId={campaign.id} encounterId={encounterId} />
-      <LiveEncounter
+      <GmLiveEncounter
         system={system}
         selection={selection}
         gmDetails={metadata.latest ?? details.data}
