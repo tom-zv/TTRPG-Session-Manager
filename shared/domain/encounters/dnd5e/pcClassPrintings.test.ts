@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
-import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcWithOptionMarks } from "./pcAcquire/marks.js";
 import { classPrintings, FIGHTER_MARK } from "./pcClassPrintings.js";
 import { FIGHTER_USE_MARK } from "./pcFighterResources.js";
@@ -26,7 +26,7 @@ test("the class mark and a feature's use mark stay on their own origins when acq
   });
   const fighter = option({});
   const feature = option({ name: "Relentless", kind: "subclassFeature", metadata: { fighterUse: "relentless" } });
-  const origins = [fighter, feature].map(held => pcWithOptionMarks({ name: held.name, catalogId: 1 }, held));
+  const origins = [fighter, feature].map(held => pcWithOptionMarks<PcOrigin>({ name: held.name, catalogId: 1 }, held));
   expect(origins.map(origin => origin.applied)).toEqual([[FIGHTER_MARK + "XPHB"], [FIGHTER_USE_MARK + "relentless"]]);
   // Update reads the marks again from the option: neither prefix takes the other's.
   expect(pcWithOptionMarks(origins[0], fighter)).toBe(origins[0]);
