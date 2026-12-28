@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { stepOf, stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import { firstOpenRound, lastRoundOf, passedReminders, scheduleClock, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { BOARDS, halves, newTally, play, reachFailures } from "./propertyHarness.testSupport.js";
+import { BOARDS, runBatches, newTally, play, reachFailures } from "./propertyHarness.testSupport.js";
 import { recordOlderWithdrawals } from "../../../../tests/support/olderWithdrawals.js";
 
 // Old combat holds returns to reserve that a new request may no longer make.
@@ -24,7 +24,7 @@ vi.mock("./history/commitReversal.js", async () => ({
 describe.each(BOARDS)("With $board", ({ extra, secondTurn }) => {
   const tally = newTally();
   let rounds = 0;
-  test.each(halves(150))("Replaying each operation the server returned on the client reducer gives the server's board, from run $path", async half => {
+  test.each(runBatches(150))("Replaying each operation the server returned on the client reducer gives the server's board, from run $path", async batch => {
     await fc.assert(fc.asyncProperty(stepsArbitrary(16), extra, async (steps, extraTurn) => {
       const { start, accepted } = await play(steps, { corrections: true, tally, extraTurn });
       const client = structuredClone(start);
@@ -45,7 +45,7 @@ describe.each(BOARDS)("With $board", ({ extra, secondTurn }) => {
         });
         expect(wrong, `v${operation.version}`).toEqual([]);
       }
-    }), { seed: 20261219, ...half });
+    }), { seed: 20261219, ...batch });
   });
   test("Those runs reached every kind of move", () => {
     expect(reachFailures(tally)).toEqual([]);
@@ -59,14 +59,14 @@ describe.each(BOARDS)("With $board", ({ extra, secondTurn }) => {
 describe("With reminders written, moved and stopped", () => {
   const tally = newTally();
   const kinds = ["nextTurn", "nextTurn", "nextTurn", "reminder", "reminder", "undo", "undo", "redo", "redo", "rewind", "bury", "park"] as const;
-  test.each(halves(250))("No correction leaves a reminder behind, from run $path", async half => {
+  test.each(runBatches(250))("No correction leaves a reminder behind, from run $path", async batch => {
     await fc.assert(fc.asyncProperty(fc.array(stepOf(kinds), { minLength: 12, maxLength: 30, size: "max" }), async steps => {
       const { accepted } = await play(steps, { corrections: true, tally, started: true });
       for (const { operation, after } of accepted) {
         expect(passedReminders(scheduleOf(after), { round: 0, reached: null }, scheduleClock(after)),
           `after ${operation.appliedEvents.map(event => event.type).join("+")} v${operation.version}`).toEqual([]);
       }
-    }), { seed: 20261222, ...half });
+    }), { seed: 20261222, ...batch });
   });
   test("Those runs undid and redid actions, and were refused both over a reminder", () => {
     expect(tally.corrections).toMatchObject({ undo: expect.any(Number), redo: expect.any(Number) });

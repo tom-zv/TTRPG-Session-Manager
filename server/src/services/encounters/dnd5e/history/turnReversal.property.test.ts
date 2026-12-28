@@ -8,7 +8,7 @@ import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { combatProfile } from "../../../../../tests/fixtures/encounters.js";
-import { BOARDS, gm, halves, newTally, play, RUN_ID, withoutWatermarks } from "../propertyHarness.testSupport.js";
+import { BOARDS, gm, runBatches, newTally, play, RUN_ID, withoutWatermarks } from "../propertyHarness.testSupport.js";
 import type { ActionRecord, ActionReversal } from "./actionRecord.js";
 import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdrawals.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -54,7 +54,7 @@ const profiles = new Map(Array.from({ length: 40 }, (_, i) => [100 + i, combatPr
 
 const met = new Set<string>();
 describe.each(BOARDS)("With $board", ({ extra }) => {
-  test.each(halves(80))("Undo of an advance leaves the board it was made on and Redo the board it made, field by field, from run $path", async half => {
+  test.each(runBatches(80))("Undo of an advance leaves the board it was made on and Redo the board it made, field by field, from run $path", async batch => {
     await fc.assert(fc.asyncProperty(fc.array(stepOf(KINDS), { minLength: 4, maxLength: 16 }), extra, async (steps, extraTurn) => {
       const { start, accepted, actions } = await play(steps, { extraTurn, tally: newTally() });
       const board = (index: number) => normalize(structuredClone(index < 0 ? start : accepted[index].after));
@@ -88,7 +88,7 @@ describe.each(BOARDS)("With $board", ({ extra }) => {
         correct("redo");
         expect({ ...context.state, version: 0, turnGeneration: 0 }).toEqual({ ...after, version: 0, turnGeneration: 0 });
       }
-    }), { seed: 20261223, ...half });
+    }), { seed: 20261223, ...batch });
   });
 });
 

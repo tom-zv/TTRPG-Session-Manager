@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { halves, play } from "../propertyHarness.testSupport.js";
+import { runBatches, play } from "../propertyHarness.testSupport.js";
 import { boardAt } from "./boardAt.js";
 import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdrawals.js";
 
@@ -29,8 +29,8 @@ function identities(members: ReturnType<typeof rosterState>["entityStates"], gro
 
 let reversals = 0;
 let regrouped = 0;
-test.each(halves(120))(
-  "The board of any earlier operation reads back as it was, through later changes, Undo, Redo and rewinds, from run $path", async half => {
+test.each(runBatches(120))(
+  "The board of any earlier operation reads back as it was, through later changes, Undo, Redo and rewinds, from run $path", async batch => {
   await fc.assert(fc.asyncProperty(stepsArbitrary(16), async steps => {
     const { start, accepted, records } = await play(steps, { corrections: true });
     const live = (state: DnD5eEncounterState) => {
@@ -47,7 +47,7 @@ test.each(halves(120))(
       if (JSON.stringify(live(after)) !== JSON.stringify(live(last))) regrouped++;
       before = after;
     }
-  }), { seed: 20261221, ...half });
+  }), { seed: 20261221, ...batch });
 });
 test("Those runs took actions back and moved combatants between groups", () => {
   // Otherwise the current board would have been the answer every time.

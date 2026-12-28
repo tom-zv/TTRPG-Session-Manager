@@ -36,9 +36,15 @@ export const BOARDS = [
   { board: "a second turn", secondTurn: true, extra: fc.integer({ min: -2, max: 22 }) },
 ];
 
-/** One seeded sequence of runs in two cases. In one case the runs are 2 s of work alone, which a busy
- * machine stretches past the 5 s limit. A single number as `path` starts at that run of the sequence. */
-export const halves = (runs: number) => [0, runs / 2].map(first => ({ path: `${first}`, numRuns: runs / 2 }));
+/** One seeded sequence per board. Even half can exceed five seconds under load.
+ * A numeric fast-check path starts at that run, so adjacent batches share a boundary. */
+export function runBatches(runs: number) {
+  const boundary = (index: number) => Math.floor(index * runs / 4);
+  return [0, 1, 2, 3].map(index => ({
+    path: String(boundary(index)),
+    numRuns: boundary(index + 1) - boundary(index),
+  }));
+}
 
 /** Allocation counters only grow, so undo is expected to leave them ahead of the start. */
 export function withoutWatermarks(state: DnD5eEncounterState) {

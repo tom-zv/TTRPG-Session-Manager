@@ -5,7 +5,7 @@ import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js"
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { combatProfile } from "../../../../../tests/fixtures/encounters.js";
-import { BOARDS, gm, halves, newTally, play, reachFailures, RUN_ID, withoutWatermarks } from "../propertyHarness.testSupport.js";
+import { BOARDS, gm, runBatches, newTally, play, reachFailures, RUN_ID, withoutWatermarks } from "../propertyHarness.testSupport.js";
 import { STEP_KINDS } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -22,7 +22,7 @@ const FORWARD = STEP_KINDS.filter(kind => kind !== "undo" && kind !== "redo" && 
 
 describe.each(BOARDS)("With $board", ({ extra }) => {
   const tally = newTally();
-  test.each(halves(120))("Undoing every accepted action, newest first, returns the starting board, from run $path", async half => {
+  test.each(runBatches(120))("Undoing every accepted action, newest first, returns the starting board, from run $path", async batch => {
     await fc.assert(fc.asyncProperty(stepsArbitrary(14), extra, async (steps, extraTurn) => {
       const { start, accepted, actions } = await play(steps, { tally, extraTurn });
       const history: ActionRecord[] = actions;
@@ -56,7 +56,7 @@ describe.each(BOARDS)("With $board", ({ extra }) => {
         });
       }
       expect(withoutWatermarks(context.state)).toEqual(withoutWatermarks(start));
-    }), { seed: 20261219, ...half });
+    }), { seed: 20261219, ...batch });
   });
   test("Those runs reached every kind of move", () => {
     expect(reachFailures(tally, FORWARD).filter(failure => !failure.startsWith("correction"))).toEqual([]);

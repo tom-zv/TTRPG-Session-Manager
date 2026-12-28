@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, test, vi } from "vitest";
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { BOARDS, halves, newTally, play, reachFailures } from "./propertyHarness.testSupport.js";
+import { BOARDS, runBatches, newTally, play, reachFailures } from "./propertyHarness.testSupport.js";
 import { recordOlderWithdrawals } from "../../../../tests/support/olderWithdrawals.js";
 
 // Old combat holds returns to reserve that a new request may no longer make.
@@ -20,7 +20,7 @@ vi.mock("./history/commitReversal.js", async () => ({
 // The occurrence ID is new exactly when a turn begins, and only a correction can bring one back.
 describe.each(BOARDS)("With $board", ({ extra, secondTurn }) => {
   const tally = newTally();
-  test.each(halves(150))("A board serialized to JSON, reloaded and normalized equals the board that was saved, from run $path", async half => {
+  test.each(runBatches(150))("A board serialized to JSON, reloaded and normalized equals the board that was saved, from run $path", async batch => {
     await fc.assert(fc.asyncProperty(stepsArbitrary(16), extra, async (steps, extraTurn) => {
       const { start, accepted } = await play(steps, { corrections: true, tally, extraTurn });
       let previous = start;
@@ -42,7 +42,7 @@ describe.each(BOARDS)("With $board", ({ extra, secondTurn }) => {
         const reloaded = normalize(JSON.parse(JSON.stringify(after)));
         expect(reloaded, `reload at v${operation.version}`).toEqual(after);
       }
-    }), { seed: 20261219, ...half });
+    }), { seed: 20261219, ...batch });
   });
   test("Those runs reached every kind of move", () => {
     expect(reachFailures(tally)).toEqual([]);
