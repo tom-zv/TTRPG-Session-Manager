@@ -413,6 +413,66 @@ describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
     return within(screen.getByRole("dialog", { name: "Edit vitals" }));
   };
 
+  test.each(["18", "012", ""])("a late Set keeps the newer current HP draft '%s'", async next => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderFrame({}, { run: () => pending.promise });
+    const vitals = await openVitals(user);
+    const current = vitals.getByLabelText("Current HP");
+    const set = vitals.getByRole("button", { name: "Set current HP" });
+    // The sheet returns 12, making an explicit re-entry of the same text observable.
+    await user.clear(current);
+    await user.type(current, "012");
+    await user.click(set);
+    await user.click(current);
+    await user.keyboard("{Control>}a{/Control}");
+    if (next) await user.paste(next);
+    else await user.keyboard("{Backspace}");
+    await user.keyboard("{Enter}");
+    expect(set).toBeDisabled();
+    await act(async () => pending.resolve(applyLocally(nerisVoss, recorder.runs[0])));
+    expect(screen.getByLabelText(/^Hit points 12 \/ 40/)).toBeVisible();
+    expect(current).toHaveValue(next);
+    expect(set).toHaveProperty("disabled", next === "");
+    expect(recorder.runs).toEqual([{ kind: "setHp", hp: 12, expected: { build: 3, play: 12 } }]);
+  });
+
+  test("a failed temporary HP change keeps the next entry through refresh", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderFrame({}, { run: () => pending.promise });
+    const vitals = await openVitals(user);
+    const temp = vitals.getByLabelText("Temporary HP");
+    const set = vitals.getByRole("button", { name: "Set temporary HP" });
+    await user.clear(temp);
+    await user.type(temp, "7");
+    await user.click(set);
+    await user.clear(temp);
+    await user.type(temp, "3");
+    await act(async () => pending.resolve({ kind: "failed", message: "Network error.", retryable: true }));
+    expect(set).toBeDisabled();
+    await user.click(vitals.getByRole("button", { name: "Retry" }));
+    expect(set).toBeEnabled();
+    expect(temp).toHaveValue("3");
+    expect(recorder.runs).toEqual([{ kind: "setTempHp", hp: 7, expected: { play: 12 } }]);
+  });
+
+  test("stepping exhaustion while Set is pending leaves the next level ready", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderFrame({ layout: "compact" }, { run: () => pending.promise });
+    await user.click(screen.getByRole("button", { name: "Edit conditions" }));
+    const editor = within(screen.getByRole("dialog", { name: "Edit conditions" }));
+    const increase = editor.getByRole("button", { name: "Increase Exhaustion" });
+    await user.click(increase);
+    await user.click(editor.getByRole("button", { name: "Set exhaustion" }));
+    await user.click(increase);
+    await act(async () => pending.resolve(applyLocally(nerisVoss, recorder.runs[0])));
+    expect(screen.getByText("Exhaustion 1")).toBeVisible();
+    expect(editor.getByLabelText("Exhaustion")).toHaveValue("2");
+    expect(recorder.runs).toEqual([{ kind: "setExhaustion", level: 1, expected: { play: 12 } }]);
+  });
+
   test("untouched fields follow the canonical sheet; an explicit edit is kept", async () => {
     const user = userEvent.setup();
     const elsewhere = reprojectSheet(nerisVoss, {

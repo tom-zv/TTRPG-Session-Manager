@@ -8,6 +8,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
 import { useCommand } from "../useCommand.js";
+import { useDraftSubmission } from "../useDraftSubmission.js";
 import styles from "./GearTab.module.css";
 
 const COINS: PcCoin[] = ["cp", "sp", "ep", "gp", "pp"];
@@ -31,6 +32,7 @@ function parseCoinAmount(text: string): number | { error: string } {
 function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
+  const submission = useDraftSubmission();
   const inputId = useId();
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,6 +46,7 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
   }, []);
 
   const send = async (kind: "addCoin" | "spendCoin") => {
+    if (command.blocked) return;
     const value = parseCoinAmount(amount);
     if (typeof value !== "number") {
       setError(value.error);
@@ -56,8 +59,9 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
     setError(undefined);
     const summary = (next: typeof sheet) => `${COIN_NAMES[coin]}: ${next.play.coins[coin]} ${label}.`;
     const request = (from: PcSheet): PcSheetCommand => ({ kind, coin, amount: value, expected: { play: from.revisions.play } });
+    const isCurrent = submission.begin();
     const outcome = await command.submit(request(sheet), { describe: summary, current: summary, rebuild: request });
-    if (outcome?.kind === "ok") setAmount("");
+    if (outcome?.kind === "ok" && isCurrent()) setAmount("");
   };
 
   return (
@@ -86,6 +90,8 @@ function CoinForm({ coin, onClose }: { coin: PcCoin; onClose: () => void }) {
         value={amount}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
+        // Replacing a selection with the same number fires input but can skip React's change.
+        onInput={submission.changed}
         onChange={event => setAmount(event.target.value)}
       />
       <div className={styles.formActions}>

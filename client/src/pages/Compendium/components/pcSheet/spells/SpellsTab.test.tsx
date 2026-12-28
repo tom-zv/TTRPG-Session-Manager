@@ -16,7 +16,7 @@ import { testCampaign, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { CATALOG_SPELLS, catalogSpell, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, NERIS_IDS, readOnlyContext, nerisVoss, reprojectSheet, SPELL_HEAVY_IDS, spellHeavyNeris } from "../testSupport/fixtures.js";
-import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { deferred, renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import { castUnavailable } from "../play/CastPopover.js";
 import { SpellsTab } from "./SpellsTab.js";
@@ -665,6 +665,125 @@ describe("Editing the spell list", () => {
     });
     const sleep = (sheet: PcSheet["build"]) => sheet.spellSources.flatMap(source => source.spells).find(spell => spell.id === SPELL_HEAVY_IDS.sleep);
     expect(sleep(recorder.saves[0].build)).toEqual({ ...sleep(spellHeavyNeris.build), ritual: true });
+  });
+
+  function pendingSave(answer: NonNullable<RenderSheetOptions["saveBuild"]> = (change, current) => saveLocally(current, change)) {
+    const pending = deferred<void>();
+    const { recorder } = renderSpells(nerisVoss, {
+      saveBuild: async (change, current) => {
+        await pending.promise;
+        return answer(change, current);
+      },
+    });
+    return { pending, recorder };
+  }
+
+  test("removing a just-submitted spell survives the server linking it to its book", async () => {
+    const user = userEvent.setup();
+    const { pending, recorder } = pendingSave((change, current) => {
+      const build = wizardSpells(change.build, spells => spells.map(spell => spell.name === "Fog Cloud" ? { ...spell, spellId: 22 } : spell));
+      return saveLocally(current, { ...change, build });
+    });
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    const editor = within(block("Edit spell list"));
+    await user.click(editor.getByRole("button", { name: "Add custom spell to Wizard" }));
+    await user.type(editor.getByLabelText("Spell name"), "Fog Cloud");
+    await user.type(editor.getByLabelText("Book"), "PHB");
+    await user.click(editor.getByRole("button", { name: "Add custom spell" }));
+    const save = editor.getByRole("button", { name: "Save spell list" });
+    await user.click(save);
+    await user.click(editor.getByRole("button", { name: "Remove Fog Cloud" }));
+    await act(async () => pending.resolve());
+    expect(editor.queryByRole("button", { name: "Remove Fog Cloud" })).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    expect(recorder.saves).toHaveLength(1);
+  });
+
+  test("editing while Save is pending leaves a rejection visible in this opening", async () => {
+    const user = userEvent.setup();
+    const { pending, recorder } = pendingSave(() => ({ kind: "invalid", issues: [{ path: "build", message: "Spell unavailable." }] }));
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    const editor = within(block("Edit spell list"));
+    await user.click(editor.getByRole("button", { name: "Remove Fire Bolt" }));
+    await user.click(editor.getByRole("button", { name: "Save spell list" }));
+    const filter = editor.getByLabelText("Filter spells in editor");
+    await user.type(filter, "Shield");
+    await act(async () => pending.resolve());
+    expect(filter).toHaveFocus();
+    expect(editor.getByText("Spell unavailable.")).toBeInTheDocument();
+    expect(recorder.saves).toHaveLength(1);
+  });
+
+  test("a late failure locks a reopened spell list without showing the previous editor's error", async () => {
+    const user = userEvent.setup();
+    const { pending, recorder } = pendingSave(() => ({ kind: "failed", message: "Lost connection", retryable: true }));
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    await user.click(screen.getByRole("button", { name: "Remove Fire Bolt" }));
+    await user.click(screen.getByRole("button", { name: "Save spell list" }));
+    await user.click(screen.getByRole("button", { name: "Close editor" }));
+    await user.keyboard("{Enter}");
+    const editor = within(block("Edit spell list"));
+    await user.click(editor.getByRole("button", { name: "Remove Hex" }));
+    await act(async () => pending.resolve());
+    expect(editor.queryByText("Lost connection")).not.toBeInTheDocument();
+    expect(editor.queryByText("Hex")).not.toBeInTheDocument();
+    expect(editor.getByRole("button", { name: "Save spell list" })).toBeDisabled();
+    expect(recorder.saves).toHaveLength(1);
+  });
+
+  test("undoing a submitted spell change before its reply keeps that undo for the next explicit save", async () => {
+    const user = userEvent.setup();
+    const { pending, recorder } = pendingSave();
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    const editor = within(block("Edit spell list"));
+    const toggle = async () => {
+      await user.click(editor.getByRole("button", { name: "Edit Shield" }));
+      await user.click(editor.getByRole("checkbox", { name: "Ritual" }));
+      await user.click(editor.getByRole("button", { name: "Apply" }));
+    };
+    const save = editor.getByRole("button", { name: "Save spell list" });
+    await toggle();
+    await user.click(save);
+    await toggle();
+    await act(async () => pending.resolve());
+    expect(recorder.saves).toHaveLength(1);
+    await user.click(save);
+    const shield = (build: PcBuild) => build.spellSources.flatMap(source => source.spells).find(spell => spell.id === NERIS_IDS.shield);
+    expect(shield(recorder.saves[0].build)?.ritual).toBe(true);
+    expect(shield(recorder.saves[1].build)).toEqual(shield(nerisVoss.build));
+  });
+
+  test.each(["reopened", "still open"])("an earlier removal rebases without closing the %s editor or losing a new spell", async opening => {
+    const user = userEvent.setup();
+    const { pending, recorder } = pendingSave();
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    await user.click(screen.getByRole("button", { name: "Remove Fire Bolt" }));
+    await user.click(screen.getByRole("button", { name: "Save spell list" }));
+    if (opening === "reopened") {
+      await user.click(screen.getByRole("button", { name: "Close editor" }));
+      await user.keyboard("{Enter}");
+    }
+    expect(screen.queryByRole("button", { name: "Remove Fire Bolt" }) !== null).toBe(opening === "reopened");
+    const editor = block("Edit spell list");
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell to Warlock" }));
+    const name = within(editor).getByRole("textbox", { name: "Spell name" });
+    await user.type(name, "Ink Lash");
+    const save = within(editor).getByRole("button", { name: "Save spell list" });
+    expect(save).toBeDisabled();
+
+    await act(async () => pending.resolve());
+    expect(editor).toBeInTheDocument();
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue("Ink Lash");
+    expect(within(editor).queryByText("Fire Bolt")).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    expect(recorder.saves).toHaveLength(1);
+    expect(recorder.saves[0].build.attacks.map(attack => attack.name)).not.toContain("Fire Bolt");
+    await user.click(within(editor).getByRole("button", { name: "Add custom spell" }));
+    await user.click(save);
+    expect(recorder.saves[1].expectedRevision).toBe(nerisVoss.revisions.build + 1);
+    expect(within(block("Warlock")).getByRole("button", { name: "Ink Lash" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit spells" })).toHaveFocus();
   });
 
   test("removing a spell in the same save drops the attack that casts it, and keeps the others", async () => {

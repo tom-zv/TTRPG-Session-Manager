@@ -9,6 +9,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { MasteryOfDeath } from "../monk/MasteryOfDeath.js";
 import { useCommand } from "../useCommand.js";
+import { useDraftSubmission } from "../useDraftSubmission.js";
 import styles from "../PcSheetFrame.module.css";
 
 const wholeNumber = (text: string, max: number) => {
@@ -113,9 +114,14 @@ function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }:
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const id = useId();
+  const submission = useDraftSubmission();
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? String(fieldValue[kind](sheet));
   const value = wholeNumber(text, max);
+  const edit = (next: string) => {
+    submission.changed();
+    setDraft(next);
+  };
   useEffect(() => {
     if (focusOnOpen) document.getElementById(id)?.focus();
   }, [focusOnOpen, id]);
@@ -133,15 +139,20 @@ function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }:
   return (
     <>
       <label htmlFor={id} className={styles.stepperLabel}>{label}</label>
-      <NumberStepper
-        id={id}
-        aria-label={label}
-        className={styles.stepper}
-        min={0}
-        max={max}
-        value={text}
-        onChange={setDraft}
-      />
+      {/* React skips onChange when a selection is replaced with identical text. */}
+      <span onInput={event => {
+        if (event.target instanceof HTMLInputElement && event.target.value === text) edit(text);
+      }}>
+        <NumberStepper
+          id={id}
+          aria-label={label}
+          className={styles.stepper}
+          min={0}
+          max={max}
+          value={text}
+          onChange={edit}
+        />
+      </span>
       <Button
         size="sm"
         variant="secondary"
@@ -150,8 +161,9 @@ function NumberCommandField({ label, setLabel, max, kind, focusOnOpen = false }:
         disabled={!canRun(context, kind) || command.locked || value === undefined}
         onClick={async () => {
           if (value === undefined) return;
+          const isCurrent = submission.begin();
           const outcome = await command.submit(request(value), { describe: fieldSummary[kind], current: fieldSummary[kind] });
-          if (outcome?.kind === "ok") setDraft(null);
+          if (outcome?.kind === "ok" && isCurrent()) setDraft(null);
         }}
       >
         Set

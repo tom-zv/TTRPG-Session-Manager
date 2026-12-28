@@ -13,6 +13,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { artificerRestChanges } from "../artificer/rest.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
+import { useDraftSubmission } from "../useDraftSubmission.js";
 import { DruidRest, shortRestChoices, type DruidRestChoices } from "../druid/DruidRest.js";
 import { druidRestChanges } from "../druid/restChanges.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
@@ -338,45 +339,49 @@ type RestDialogProps = {
 };
 
 /** Preview, then confirm one rest command (design §4 Rest). */
-export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
+export function RestDialog(props: RestDialogProps) {
+  // Each opening owns its draft and inline command notes. The write gate lives in the sheet.
+  return props.kind && <OpenRestDialog {...props} key={props.kind} kind={props.kind} />;
+}
+
+function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { kind: PcRestKind }) {
   const { sheet } = usePcSheetAdapter();
   const command = useCommand();
   const listId = useId();
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const submission = useDraftSubmission();
+  const [draft, updateDraft] = useState<Draft>(EMPTY);
+  const setDraft = (next: Draft) => {
+    submission.changed();
+    updateDraft(next);
+  };
   const [preparing, prepare] = useState(false);
   const wizard = sheet.build.classes.find(entry => isWizard(entry) && (kind === "long"
     || wizardFeature(sheet.build, entry, "memorize") || wizardFeature(sheet.build, entry, "awakened")));
 
-  const close = () => {
-    setDraft(EMPTY);
-    prepare(false);
-    command.dismiss();
-    onClose();
-  };
-
-  if (!kind) return null;
-  if (preparing && wizard) return <WizardDialog classId={wizard.id} initial="prepare" anchor={returnFocusRef} onClose={close} />;
+  if (preparing && wizard) return <WizardDialog classId={wizard.id} initial="prepare" anchor={returnFocusRef} onClose={onClose} />;
   const rest = restSelection(kind, draft, sheet);
   const preview = previewRest(sheet, rest);
   const title = kind === "short" ? "Short rest" : "Long rest";
 
   return (
-    <Dialog isOpen onClose={close} title={title} returnFocusRef={returnFocusRef}>
+    <Dialog isOpen onClose={onClose} title={title} returnFocusRef={returnFocusRef}>
       <form
         className={styles.form}
+        onChangeCapture={submission.changed}
         onSubmit={async event => {
           event.preventDefault();
-          if (!preview.ok) return;
+          if (!preview.ok || command.locked) return;
+          const isCurrent = submission.begin();
           const outcome = await command.submit(
             { kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
             {
               describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}.`,
-              current: next => `Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}. The preview now shows the current sheet.`,
+              current: next => isCurrent() ? `Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}. The preview now shows the current sheet.` : undefined,
             },
           );
-          if (outcome?.kind === "ok") {
+          if (outcome?.kind === "ok" && isCurrent()) {
             if (wizard && draft.prepare) prepare(true);
-            else close();
+            else onClose();
           }
         }}
       >
@@ -442,7 +447,7 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
           <Button variant="primary" type="submit" disabled={!preview.ok || command.locked} loading={command.pending}>
             Finish {title.toLowerCase()}
           </Button>
-          <Button onClick={close}>Cancel</Button>
+          <Button onClick={onClose}>{command.pending ? "Close preview" : "Cancel"}</Button>
         </div>
       </form>
     </Dialog>

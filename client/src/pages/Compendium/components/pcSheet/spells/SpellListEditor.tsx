@@ -6,6 +6,7 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
+import { useDraftSubmission } from "../useDraftSubmission.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -158,6 +159,26 @@ export type SpellListConflict = { id: string; label: string; mine: string; their
 
 const changeOf = (base: unknown, side: unknown) => (side === undefined ? "removed it" : base === undefined ? "added it" : "changed it");
 const sourceMeta = (source: PcSpellSource) => ({ ...source, spells: undefined });
+
+/** A build save can link a spell by name and book, or drop stale magic on a rename.
+ * Carry just those server changes into both sides of the draft before the three-way merge. */
+function savedSpellLinks(sent: PcSpellSource[], saved: PcSpellSource[]) {
+  const byId = new Map(saved.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
+  const links = new Map<PcSpellId, PcSpell>();
+  for (const source of sent) {
+    for (const spell of source.spells) {
+      const next = byId.get(spell.id);
+      if (!next || (spell.spellId === next.spellId && spell.magic === next.magic)) continue;
+      if (sameJson({ ...spell, spellId: next.spellId, magic: next.magic }, next)) links.set(spell.id, next);
+    }
+  }
+  const update = (spell: PcSpell) => {
+    const linked = links.get(spell.id);
+    return linked ? { ...spell, spellId: linked.spellId, magic: linked.magic } : spell;
+  };
+  const updateSources = (list: PcSpellSource[]) => list.map(source => ({ ...source, spells: source.spells.map(update) }));
+  return { update, updateSources };
+}
 
 /**
  * A three-way merge of the spell lists: `base` is the list the draft was made from, `mine` the draft
@@ -412,6 +433,8 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
+  const submission = useDraftSubmission();
+  const [saving, setSaving] = useState(false);
   const ids = { customName: useId(), customAbility: useId(), customClass: useId(), schools: useId() };
   const saveRef = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(() => ({ revision: sheet.revisions.build, sources: sheet.build.spellSources }));
@@ -436,7 +459,9 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
 
   // The sheet moved on: carry the draft's edits over to the latest list once every overlap is decided.
   const stale = sheet.revisions.build !== base.revision;
-  const rebase = stale ? rebaseSpellSources(base.sources, sources, sheet.build.spellSources, resolutions) : null;
+  // A watch can arrive before this opening's reply. Wait to learn which base to merge
+  // against: the submitted list on success, or the original list on rejection.
+  const rebase = stale && !saving ? rebaseSpellSources(base.sources, sources, sheet.build.spellSources, resolutions) : null;
   if (rebase && rebase.conflicts.length === 0) {
     setBase({ revision: sheet.revisions.build, sources: sheet.build.spellSources });
     setSources(rebase.merged);
@@ -477,7 +502,13 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
     saveRef.current?.focus();
   });
 
+  const changeSources = (next: PcSpellSource[]) => {
+    submission.changed();
+    setSources(next);
+  };
+
   const openAddPanel = (target: string, mode: AddMode, source?: PcSpellSource) => {
+    submission.changed();
     if (addPanel?.target === target && addPanel.mode === mode) {
       setAddPanel(null);
       setAdding(emptyDraft());
@@ -521,13 +552,13 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         id: newLocalId("source") as PcSpellSourceId, origin: { name: customName.trim() },
         ...(customClassId ? { classId: customClassId } : { ability: customAbility }), spells: [spell],
       };
-      setSources([...sources, source]);
+      changeSources([...sources, source]);
       setAddPanel({ target: source.id, mode: addPanel.mode });
       setCustomName("");
       setAdding(draftForSource(source));
     } else {
       const targetSource = sources.find(source => source.id === addPanel.target);
-      setSources(sources.map(source => (source.id === addPanel.target ? { ...source, spells: [...source.spells, spell] } : source)));
+      changeSources(sources.map(source => (source.id === addPanel.target ? { ...source, spells: [...source.spells, spell] } : source)));
       setAdding(draftForSource(targetSource));
     }
     setError(undefined);
@@ -540,7 +571,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
       setError(spell.error);
       return;
     }
-    setSources(sources.map(source => (source.id === editing.sourceId
+    changeSources(sources.map(source => (source.id === editing.sourceId
       ? { ...source, spells: source.spells.map(entry => (entry.id === editing.spellId ? spell : entry)) }
       : source)));
     setEditing(null);
@@ -548,10 +579,12 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   };
 
   const remove = (sourceId: PcSpellSourceId, spellId: PcSpellId) =>
-    setSources(sources.map(source => (source.id === sourceId ? { ...source, spells: source.spells.filter(spell => spell.id !== spellId) } : source)));
+    changeSources(sources.map(source => (source.id === sourceId ? { ...source, spells: source.spells.filter(spell => spell.id !== spellId) } : source)));
 
   const submit = async () => {
-    if (stale || inlineConflict) return;
+    if (save.command.locked || stale || inlineConflict) return;
+    const isCurrent = submission.begin();
+    setSaving(true);
     const kept = new Set(sources.flatMap(source => source.spells.map(spell => `${source.id}:${spell.id}`)));
     const outcome = await save.save(build => ({
       ...build,
@@ -559,7 +592,18 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
       // An attack that casts a removed spell goes with it.
       attacks: build.attacks.filter(attack => attack.roll.kind !== "spell" || kept.has(`${attack.roll.sourceId}:${attack.roll.spellId}`)),
     }), { describe: () => "Spell list saved." });
-    if (outcome?.kind === "ok") onClose();
+    setSaving(false);
+    if (outcome?.kind !== "ok") return;
+    if (isCurrent()) {
+      onClose();
+      return;
+    }
+    // An undo made during the save is a change relative to what we sent, even when
+    // it matches the original list. A closed editor's local state is gone already.
+    const { update, updateSources } = savedSpellLinks(sources, outcome.sheet.build.spellSources);
+    setBase({ revision: base.revision, sources: updateSources(sources) });
+    setSources(updateSources);
+    setEditing(edit => edit && { ...edit, original: update(edit.original) });
   };
 
   const renderAddPanel = (name: string, mode: AddMode, headerExtra?: ReactNode) => (
@@ -577,6 +621,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                 className={styles.segment}
                 aria-pressed={mode === "catalog"}
                 onClick={() => {
+                  submission.changed();
                   const targetSource = sources.find(source => source.id === addPanel.target);
                   setAddPanel({ ...addPanel, mode: "catalog" });
                   setAdding(draftForSource(targetSource));
@@ -591,6 +636,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
               className={styles.segment}
               aria-pressed={mode === "custom"}
               onClick={() => {
+                submission.changed();
                 const targetSource = sources.find(source => source.id === addPanel.target);
                 setAddPanel({ ...addPanel, mode: "custom" });
                 setAdding(draftForSource(targetSource));
@@ -609,15 +655,18 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
             focusOnMount={addPanel?.target !== CUSTOM_SOURCE}
             list={classListOf(addPanel?.target === CUSTOM_SOURCE
               ? customClassId || undefined : sources.find(source => source.id === addPanel?.target)?.classId)}
-            onChoose={spell => setAdding({
-              ...adding,
-              name: spell.name,
-              source: spell.source,
-              level: String(spell.level),
-              ritual: spell.ritual,
-              castingTime: spell.castingTime,
-              catalogSpellId: spell.id,
-            })}
+            onChoose={spell => {
+              submission.changed();
+              setAdding({
+                ...adding,
+                name: spell.name,
+                source: spell.source,
+                level: String(spell.level),
+                ritual: spell.ritual,
+                castingTime: spell.castingTime,
+                catalogSpellId: spell.id,
+              });
+            }}
           />
           {adding.catalogSpellId !== undefined && (
             <p className={styles.picked}>
@@ -649,7 +698,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <section className={styles.editor} aria-label="Edit spell list">
+    <section className={styles.editor} aria-label="Edit spell list" onChangeCapture={submission.changed}>
       <div className={styles.editorTopBar}>
         <input
           type="search"
@@ -781,7 +830,10 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                                       icon={<MdEdit aria-hidden="true" />}
                                       aria-label={`Edit ${spell.name}`}
                                       title={`Edit ${spell.name}`}
-                                      onClick={() => setEditing({ sourceId: source.id, spellId: spell.id, draft: draftFromSpell(spell), original: spell, sourceMeta: sourceMeta(source) })}
+                                      onClick={() => {
+                                        submission.changed();
+                                        setEditing({ sourceId: source.id, spellId: spell.id, draft: draftFromSpell(spell), original: spell, sourceMeta: sourceMeta(source) });
+                                      }}
                                     />
                                     <Button
                                       size="sm"

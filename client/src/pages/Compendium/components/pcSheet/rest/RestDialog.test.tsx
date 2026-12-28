@@ -1,12 +1,14 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { knight, step } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import type { PcCommandOutcome } from "../adapter.js";
+import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -201,6 +203,98 @@ test("a long rest shows created slots ending and the level's normal count", asyn
   // The class has no level 3 slots, so nothing is left to count.
   expect(lines).toContain("Created slots end Level 3 spell slots (1)");
   expect(lines.filter(line => line.startsWith("Level 3"))).toEqual([]);
+});
+
+describe("While a rest is being recorded", () => {
+  function pendingRest(sheet = frailNeris) {
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, {
+      sheet, run: () => pending.promise,
+    });
+    return { recorder, settle: (answer = applyLocally(sheet, recorder.runs[0])) => act(async () => pending.resolve(answer)) };
+  }
+
+  test("Escape and a keyboard reopen keep the new Long rest focused while the Short rest updates its preview once", async () => {
+    const user = userEvent.setup();
+    const { recorder, settle } = pendingRest();
+    const short = screen.getByRole("button", { name: "Short rest" });
+    await user.click(short);
+    await user.type(screen.getByLabelText("Result for Wizard d6"), "1{Enter}");
+    await user.click(screen.getByRole("button", { name: "Finish short rest" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(short).toHaveFocus());
+    await user.tab();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Long rest" });
+    const dawn = within(dialog).getByLabelText(/lasts past dawn/);
+    await user.click(dawn);
+    const finish = within(dialog).getByRole("button", { name: "Finish long rest" });
+    expect(finish).toBeDisabled();
+    expect(changeLines(dialog)).toContain("Hit points 36 → 40 / 40");
+
+    await settle();
+    expect(dialog).toBeInTheDocument();
+    expect(dawn).toHaveFocus();
+    expect(dawn).not.toBeChecked();
+    expect(finish).toBeEnabled();
+    expect(changeLines(dialog)).toContain("Hit points 37 → 40 / 40");
+    expect(await screen.findByText(/Short rest complete.*37 of 40/)).toBeInTheDocument();
+    expect(recorder.runs).toHaveLength(1);
+  });
+
+  test("a further choice in the submitted dialog survives success without opening the spellbook", async () => {
+    const user = userEvent.setup();
+    const sheet = structuredClone(frailNeris);
+    sheet.build.classes[0].origin.applied = [WIZARD_MARK + "wizard"];
+    const { recorder, settle } = pendingRest(sheet);
+    await user.click(screen.getByRole("button", { name: "Long rest" }));
+    const dialog = screen.getByRole("dialog", { name: "Long rest" });
+    await user.click(within(dialog).getByLabelText(/Open spellbook/));
+    await user.click(within(dialog).getByRole("button", { name: "Finish long rest" }));
+    const dawn = within(dialog).getByLabelText(/lasts past dawn/);
+    await user.click(dawn);
+    await settle();
+    expect(dawn).toHaveFocus();
+    expect(dawn).not.toBeChecked();
+    expect(changeLines(dialog)).not.toContain("Hit points 36 → 40 / 40");
+    expect(recorder.runs).toMatchObject([{ rest: { kind: "long", dawn: true } }]);
+  });
+
+  async function reopenLongRest() {
+    const user = userEvent.setup();
+    const { recorder, settle } = pendingRest();
+    const open = screen.getByRole("button", { name: "Long rest" });
+    await user.click(open);
+    await user.click(screen.getByRole("button", { name: "Finish long rest" }));
+    await user.click(screen.getByRole("button", { name: "Close preview" }));
+    await user.click(open);
+    const dialog = screen.getByRole("dialog", { name: "Long rest" });
+    const dawn = within(dialog).getByLabelText(/lasts past dawn/);
+    await user.click(dawn);
+    return { user, recorder, settle, dialog, dawn, finish: within(dialog).getByRole("button", { name: "Finish long rest" }) };
+  }
+
+  test("a late conflict updates the new preview without pinning the old rejection to it", async () => {
+    const { recorder, settle, dialog, dawn, finish } = await reopenLongRest();
+    await settle({ kind: "conflict", sheet: reprojectSheet(frailNeris, { currentHp: 30 }), reason: "Hit points changed" });
+    expect(dialog).not.toHaveTextContent("Hit points changed");
+    expect(dawn).toHaveFocus();
+    expect(finish).toBeEnabled();
+    expect(changeLines(dialog)).toContain("Hit points 30 → 40 / 40");
+    expect(recorder.runs).toHaveLength(1);
+  });
+
+  test("a late failure still requires a sheet refresh without attaching the error to the new rest", async () => {
+    const { user, recorder, settle, dialog, dawn, finish } = await reopenLongRest();
+    await settle({ kind: "failed", message: "Lost connection", retryable: true });
+    expect(dialog).not.toHaveTextContent("Lost connection");
+    expect(dawn).toHaveFocus();
+    expect(finish).toBeDisabled();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Refresh sheet" }));
+    expect(recorder.refreshes).toBe(1);
+    expect(recorder.runs).toHaveLength(1);
+  });
 });
 
 describe("Rest conflicts (06-R2)", () => {

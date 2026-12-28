@@ -13,9 +13,9 @@ import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
-import { PcSheetAdapterContext, type PcSheetAdapter } from "../adapter.js";
+import { PcSheetAdapterContext, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
-import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { GearTab, type GearTabProps } from "./GearTab.js";
 import type { GearInventoryEdit } from "./useInventoryWriter.js";
 
@@ -134,6 +134,56 @@ describe("Purse", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     await user.click(screen.getByRole("button", { name: "Spend GP" }));
     expect(recorder.runs).toHaveLength(0);
+  });
+
+  test.each(["3", "7"])("a late spend keeps the next entry of %s SP until Enter adds it once", async next => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    const { recorder } = renderSheet(<GearTab layout="wide" />, {
+      sheet: gearHeavyNeris,
+      run: async (command, current) => {
+        await pending.promise;
+        return applyLocally(current, command);
+      },
+    });
+    await openCoin(user, /Silver: 8 SP/, "7");
+    await user.click(screen.getByRole("button", { name: "Spend SP" }));
+    const input = screen.getByLabelText("SP amount");
+    await user.click(input);
+    await user.keyboard(`{Control>}a{/Control}${next}{Enter}`);
+    await act(async () => pending.resolve());
+    expect(input).toHaveValue(Number(next));
+    expect(within(purse()).getByRole("button", { name: /Silver: 1 SP/ })).toBeVisible();
+    expect(recorder.runs).toHaveLength(1);
+
+    await user.keyboard("{Enter}");
+    expect(input).toHaveValue(null);
+    expect(recorder.runs).toEqual([
+      { kind: "spendCoin", coin: "sp", amount: 7, expected: { play: gearHeavyNeris.revisions.play } },
+      { kind: "addCoin", coin: "sp", amount: Number(next), expected: { play: gearHeavyNeris.revisions.play + 1 } },
+    ]);
+  });
+
+  test("a failed add keeps the new amount and Retry only refreshes the sheet", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderSheet(<GearTab layout="wide" />, { sheet: gearHeavyNeris, run: () => pending.promise });
+    await openCoin(user, /Silver: 8 SP/, "7");
+    await user.keyboard("{Enter}");
+    const input = screen.getByLabelText("SP amount");
+    await user.clear(input);
+    await user.type(input, "1.5");
+    await act(async () => pending.resolve({ kind: "failed", message: "Network error.", retryable: true }));
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Add SP" })).toBeDisabled();
+    const reads = recorder.refreshes;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(recorder.refreshes).toBe(reads + 1);
+    expect(input).toHaveValue(1.5);
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(input).toBeInvalid();
+    expect(recorder.runs).toEqual([{ kind: "addCoin", coin: "sp", amount: 7, expected: { play: gearHeavyNeris.revisions.play } }]);
   });
 
   test("a valid add and spend each send one command for that denomination with the play revision", async () => {
