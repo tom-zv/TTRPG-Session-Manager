@@ -60,7 +60,7 @@ describe("a call has the same result after Rewind or consecutive Undo, Redo and 
     }, 5);
     expect(result.sequences).toBe(count + 1);
     expect(result.compared).toBeGreaterThan(result.sequences);
-    if (second !== "end call") expect(result.repairs).toBeGreaterThan(0);
+    expect(result.repairs > 0).toBe(second !== "end call");
     expect(result.redone).toBe(result.compared);
     expect(result.swappedUndo).toBeGreaterThan(0);
     expect(result.swappedRedo).toBeGreaterThan(0);
