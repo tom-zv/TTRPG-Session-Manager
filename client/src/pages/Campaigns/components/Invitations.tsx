@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent } from "react";
 import { FiCopy, FiUserPlus } from "react-icons/fi";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useCreateInvitation, useInvitations, useRevokeInvitation } from "src/api/query/useCampaignQueries.js";
@@ -16,17 +16,32 @@ export const Invitations = ({ campaign }: { campaign: CampaignDTO }) => {
   const create = useCreateInvitation(campaign.id);
   const revoke = useRevokeInvitation(campaign.id);
   const inviteRef = useRef<HTMLButtonElement>(null);
-  const made = create.data;
+  const { data: created, reset: forgetCode } = create;
+  // The list gets a new invitation before its code arrives here, so one missing from it no longer works.
+  const spent = created !== undefined && open !== undefined && !open.some(({ id }) => id === created.invitation.id);
+  const made = spent ? undefined : created;
+  useEffect(() => { if (spent) forgetCode(); }, [spent, forgetCode]);
 
-  // When the link goes, focus returns to the button, which is disabled until then.
+  // What has focus in here, also while the window does not or once the control is disabled or gone.
+  const focused = useRef<HTMLElement | null>(null);
+  const noteBlur = ({ target }: FocusEvent<HTMLElement>) => {
+    if (document.activeElement !== target && !target.matches(":disabled")) focused.current = null;
+  };
+  // When the link goes and takes focus with it, focus returns to the button, which is disabled until then.
   const wasShown = useRef(false);
   useEffect(() => {
-    if (wasShown.current && !made) inviteRef.current?.focus();
+    const gone = focused.current?.isConnected === false;
+    if (wasShown.current && !made && gone && document.activeElement === document.body) inviteRef.current?.focus();
+    // A control that went earlier, such as another invitation's Revoke, has no say when the link goes later.
+    if (gone) focused.current = null;
     wasShown.current = made !== undefined;
-  }, [made]);
+  });
 
   return (
-    <div className={styles.invitations} role="group" aria-label={`Invitations to ${campaign.name}`}>
+    <div
+      className={styles.invitations} role="group" aria-label={`Invitations to ${campaign.name}`}
+      onFocus={({ target }) => { focused.current = target; }} onBlur={noteBlur}
+    >
       <div>
         <Button
           ref={inviteRef} size="sm" icon={<FiUserPlus aria-hidden="true" />}
@@ -36,7 +51,7 @@ export const Invitations = ({ campaign }: { campaign: CampaignDTO }) => {
         </Button>
       </div>
       <FormErrorAlert error={(create.error ?? revoke.error ?? error)?.message} />
-      {made && <NewLink address={made.appUrl ?? window.location.origin} code={made.code} onDone={create.reset} />}
+      {made && <NewLink address={made.appUrl ?? window.location.origin} code={made.code} onDone={forgetCode} />}
       {open && open.length > 0 && (
         <ul className={styles.open} aria-label="Open invitations">
           {open.map(({ id, createdAt, expiresAt }) => (
@@ -45,7 +60,7 @@ export const Invitations = ({ campaign }: { campaign: CampaignDTO }) => {
               <Button
                 size="sm" variant="danger-ghost" aria-label={`Revoke the invitation made ${when(createdAt)}`}
                 disabled={revoke.isPending}
-                onClick={() => revoke.mutate(id, { onSuccess: () => { if (made?.invitation.id === id) create.reset(); } })}
+                onClick={() => revoke.mutate(id)}
               >
                 Revoke
               </Button>

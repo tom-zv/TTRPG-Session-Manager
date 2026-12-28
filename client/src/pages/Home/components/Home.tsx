@@ -9,6 +9,7 @@ import { isFreshRead, useCampaignMembers, useCurrentEncounter } from "src/api/qu
 import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { useCampaignStats } from "src/pages/EncounterManager/api/dnd5e/stats/hooks/useCampaignStats.js";
 import { Badge, type BadgeTone } from "src/components/Badge/Badge.js";
+import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
@@ -41,7 +42,7 @@ const QUICK_LINKS = [
  */
 export const Home: React.FC = () => {
   const { pathname } = useLocation();
-  const { selected, campaigns, isLoading } = useCampaignSelection();
+  const { selected, campaigns, isLoading, loadFailure } = useCampaignSelection();
   if (pathname !== "/") return null;
 
   return (
@@ -49,6 +50,12 @@ export const Home: React.FC = () => {
       {selected ? (
         // Per campaign, so choosing another one and coming back reads again.
         <CampaignOverview key={selected.id} campaign={selected} />
+      ) : loadFailure ? (
+        <PageHeader
+          title="Welcome back"
+          subtitle={<span role="alert">Could not load campaigns. {loadFailure.message}</span>}
+          actions={<Button loading={loadFailure.isRetrying} onClick={loadFailure.retry}>Try again</Button>}
+        />
       ) : (
         <>
           <PageHeader title="Welcome back" subtitle="Pick a campaign to see its encounters and party here." />

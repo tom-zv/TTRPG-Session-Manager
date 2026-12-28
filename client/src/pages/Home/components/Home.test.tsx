@@ -1,11 +1,14 @@
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
+import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
+import { writeLastCampaign } from "src/app/campaignSelection.js";
 import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -64,6 +67,60 @@ const renderHome = () =>
   );
 
 describe("GM home", () => {
+  test("a failed campaign read offers one keyboard retry and restores the stored campaign and overview", async () => {
+    const user = userEvent.setup();
+    writeLastCampaign(gm.id, ashes.id);
+    const retry = Promise.withResolvers<void>();
+    let reads = 0;
+    server.use(http.get("/api/campaigns", async () => {
+      reads += 1;
+      if (reads === 1) return apiError(500, "Database away");
+      await retry.promise;
+      return json({ campaigns: [brine, ashes] });
+    }));
+    renderHome();
+
+    const expectNoPrompt = () => {
+      expect(screen.queryByRole("heading", { name: /No campaign/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Pick a campaign/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Choose|Create/ })).not.toBeInTheDocument();
+    };
+    expect(await screen.findByRole("alert")).toHaveTextContent(/campaigns/i);
+    expectNoPrompt();
+    const sections = within(screen.getByRole("list", { name: "Sections" }));
+    expect(sections.getAllByRole("link").map(link => link.getAttribute("href")))
+      .toEqual(["/sound-manager", "/encounter-manager", "/compendium"]);
+    const button = screen.getByRole("button", { name: "Try again" });
+    await user.tab();
+    expect(button).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveAttribute("aria-busy", "true");
+    await user.dblClick(button);
+    expectNoPrompt();
+    expect(screen.queryByRole("region", { name: "Shown to players" })).not.toBeInTheDocument();
+
+    retry.resolve();
+    expect(await screen.findByRole("heading", { name: ashes.name })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Resume" })).toHaveAttribute("href", "/encounter-manager/11/101");
+    expect(await screen.findByText("rowan")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  test("a failed campaign refresh keeps the selected campaign and its overview", async () => {
+    const { queryClient } = renderHome();
+    await screen.findByRole("link", { name: "Resume" });
+    server.use(http.get("/api/campaigns", () => apiError(500, "Database away")));
+    await act(async () => {
+      await expect(queryClient.refetchQueries({ queryKey: CAMPAIGN_KEYS.list(gm.id) }, { throwOnError: true }))
+        .rejects.toThrow("Database away");
+    });
+    expect(screen.getByRole("heading", { name: ashes.name })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Resume" })).toHaveAttribute("href", "/encounter-manager/11/101");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   test("with no campaign selected, it offers to choose one instead of campaign details", async () => {
     campaigns = [ashes, brine];
     renderHome();

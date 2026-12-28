@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
-import type { CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignInvitationDTO, CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import {
   addCampaignMember,
@@ -112,10 +112,9 @@ export function useJoinableCampaigns(enabled = true) {
  * the joined campaign can be selected straight away.
  */
 export function useJoinCampaign() {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (campaignId: number) => joinCampaign(campaignId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.all }),
+    onSuccess: useInvalidateCampaigns(),
   });
 }
 
@@ -193,10 +192,23 @@ export function useEncounterHistory(campaignId: number) {
   });
 }
 
-/** Every campaign change can alter lists, names and member counts. */
-function useInvalidateCampaigns() {
+/** Refresh this account's lists, plus the affected campaign when access changed. */
+function useInvalidateCampaigns(campaignId?: number, change: "access" | "roster" = "access") {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.all });
+  const userId = useAuth().currentUser?.id;
+  return async () => {
+    if (userId === undefined) return;
+    await readAgain(queryClient, {
+      queryKey: [...CAMPAIGN_KEYS.all, userId],
+      predicate: ({ queryKey }) => {
+        const [, , kind, id] = queryKey;
+        if (kind === "list" || kind === "joinable") return true;
+        if (campaignId === undefined || id !== campaignId) return false;
+        // Party controllers also show whether each player belongs to the roster.
+        return change === "access" || kind === "members" || kind === "party";
+      },
+    });
+  };
 }
 
 export function useCreateCampaign() {
@@ -211,7 +223,7 @@ export function useUpdateCampaign(campaignId: number) {
 
 export function useArchiveCampaign(campaignId: number) {
   const queryClient = useQueryClient();
-  const invalidate = useInvalidateCampaigns();
+  const invalidate = useInvalidateCampaigns(campaignId);
   return useMutation({
     mutationFn: () => archiveCampaign(campaignId),
     // Archiving finalizes the selected board, which writes the HP its PCs carried to their characters.
@@ -221,17 +233,17 @@ export function useArchiveCampaign(campaignId: number) {
 }
 
 export function useRestoreCampaign(campaignId: number) {
-  const invalidate = useInvalidateCampaigns();
+  const invalidate = useInvalidateCampaigns(campaignId);
   return useMutation({ mutationFn: () => restoreCampaign(campaignId), onSuccess: invalidate });
 }
 
 export function useAddCampaignMember(campaignId: number) {
-  const invalidate = useInvalidateCampaigns();
+  const invalidate = useInvalidateCampaigns(campaignId, "roster");
   return useMutation({ mutationFn: (userId: number) => addCampaignMember(campaignId, userId), onSuccess: invalidate });
 }
 
 export function useRemoveCampaignMember(campaignId: number) {
-  const invalidate = useInvalidateCampaigns();
+  const invalidate = useInvalidateCampaigns(campaignId, "roster");
   return useMutation({ mutationFn: (userId: number) => removeCampaignMember(campaignId, userId), onSuccess: invalidate });
 }
 
@@ -246,24 +258,39 @@ export function useInvitations(campaignId: number) {
   });
 }
 
-function useReadInvitationsAgain(campaignId: number) {
+/**
+ * Settles a change to the open invitations: puts it in the list, then reads the list again. Reads from before the change
+ * are cancelled, so from here on an invitation missing from the list was used, revoked or has expired.
+ */
+function useSettleInvitations(campaignId: number) {
   const queryClient = useQueryClient();
-  const userId = useAuth().currentUser?.id ?? 0;
-  // After a failure too: its answer may be lost, or the invitation was used meanwhile.
-  return () => readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.invitations(userId, campaignId), exact: true });
+  const queryKey = CAMPAIGN_KEYS.invitations(useAuth().currentUser?.id ?? 0, campaignId);
+  return async (change: (open: CampaignInvitationDTO[]) => CampaignInvitationDTO[]) => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    // A list that was never read stays unknown.
+    queryClient.setQueryData<CampaignInvitationDTO[]>(queryKey, open => open && change(open));
+    // Not awaited: a slow or paused read must not hold back a new code.
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+  };
 }
 
 /** `data` holds the code: `reset` forgets it. */
 export function useCreateInvitation(campaignId: number) {
+  const settle = useSettleInvitations(campaignId);
   return useMutation({
-    mutationFn: () => createInvitation(campaignId), onSettled: useReadInvitationsAgain(campaignId), gcTime: 0,
+    mutationFn: () => createInvitation(campaignId),
+    // After a failure too: its answer may be lost.
+    onSettled: made => settle(open => (made ? [made.invitation, ...open.filter(({ id }) => id !== made.invitation.id)] : open)),
+    gcTime: 0,
   });
 }
 
 export function useRevokeInvitation(campaignId: number) {
+  const settle = useSettleInvitations(campaignId);
   return useMutation({
     mutationFn: (invitationId: number) => revokeInvitation(campaignId, invitationId),
-    onSettled: useReadInvitationsAgain(campaignId),
+    // After a failure too: the invitation may have been used meanwhile.
+    onSettled: (_, error, revokedId) => settle(open => (error ? open : open.filter(({ id }) => id !== revokedId))),
   });
 }
 

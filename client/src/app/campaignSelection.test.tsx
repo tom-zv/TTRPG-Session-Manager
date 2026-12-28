@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignDTO, CampaignMemberDTO, CreateCampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { User } from "src/api/types.js";
@@ -123,9 +123,48 @@ const stored = (user: User) => localStorage.getItem(`ttrpg.lastCampaign.${user.i
 const renderShell = (route: string, user: User) =>
   renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route, user, sessionToken: tokens[user.id] });
 
+function refusePreferenceWrites(user: User) {
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === `ttrpg.lastCampaign.${user.id}`) throw new DOMException("Full", "QuotaExceededError");
+    set.call(this, key, value);
+  });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
 describe("campaign selection", () => {
+  test("an unreadable preference still opens the player's only membership", async () => {
+    const get = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === `ttrpg.lastCampaign.${player.id}`) throw new DOMException("Denied", "SecurityError");
+      return get.call(this, key);
+    });
+    renderShell("/encounter-manager", player);
+
+    expect(await (await encounterPage()).findByRole("heading", { name: "Brine" })).toBeInTheDocument();
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
+  });
+
+  test("a linked campaign and a manual switch survive refused preference writes", async () => {
+    const user = userEvent.setup();
+    campaignsByUser[player.id] = [ashes, brine];
+    refusePreferenceWrites(player);
+    renderShell(`/encounter-manager/${ashes.id}`, player);
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
+    await go("/compendium");
+    await chooseInSwitcher(user, "Brine");
+    await go("/encounter-manager");
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
+    expect(stored(player)).toBeNull();
+  });
+
   test("the last campaign chosen in this browser opens prep, and the list is that campaign's", async () => {
-    localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(brine.id));
+    const page = renderShell(`/encounter-manager/${brine.id}`, gm);
+    expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
+    page.unmount();
+    summaryRequests = [];
     renderShell("/encounter-manager", gm);
 
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
@@ -231,6 +270,85 @@ describe("campaign selection", () => {
     await user.click(switcher());
     expect(await screen.findByRole("menuitemradio", { name: /^Ashes\b/ })).toBeInTheDocument();
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
+  });
+
+  test("creating during the first campaign read puts the new card and selection in the shell", async () => {
+    const user = userEvent.setup();
+    const older = Promise.withResolvers<void>();
+    campaignsByUser[gm.id] = [];
+    server.use(
+      http.get("/api/campaigns", async () => {
+        await older.promise;
+        return json({ campaigns: [] });
+      }, { once: true }),
+      http.post("/api/campaigns", async ({ request }) => {
+        const input = await request.json() as CreateCampaignDTO;
+        if (input.name !== ashes.name) return apiError(400, "Expected a campaign name");
+        campaignsByUser[gm.id] = [ashes];
+        return json({ campaign: ashes }, 201);
+      }),
+    );
+    renderShell("/campaigns", gm);
+    await user.click(await screen.findByRole("button", { name: "New campaign" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), ashes.name);
+    await user.click(screen.getByRole("button", { name: "Create campaign" }));
+    await waitFor(() => expect(campaignsByUser[gm.id]).toEqual([ashes]));
+    await act(async () => { older.resolve(); });
+
+    expect(await screen.findByRole("heading", { name: "Ashes" })).toBeInTheDocument();
+    expect(switcher()).toHaveAccessibleName("Campaign Ashes");
+  });
+
+  test("adding a player during the first roster read keeps them on the card", async () => {
+    const user = userEvent.setup();
+    const older = Promise.withResolvers<void>();
+    const members: CampaignMemberDTO[] = [];
+    server.use(
+      http.get("/api/users", () => json({ users: [player] })),
+      http.get("/api/campaigns/11/members", async () => {
+        await older.promise;
+        return json({ members: [] });
+      }, { once: true }),
+      http.get("/api/campaigns/11/members", () => json({ members })),
+      http.put("/api/campaigns/11/members/2", () => {
+        members.push({ userId: player.id, username: player.username, addedAt: "2026-11-01T00:00:00.000Z" });
+        return json({ members });
+      }),
+    );
+    renderShell("/campaigns", gm);
+    const picker = await screen.findByRole("combobox", { name: "Add player to Ashes" });
+    await user.selectOptions(picker, await within(picker).findByRole("option", { name: player.username }));
+    await waitFor(() => expect(members).toHaveLength(1));
+    await act(async () => { older.resolve(); });
+
+    expect(await screen.findByRole("button", { name: "Remove table-player from Ashes" })).toBeInTheDocument();
+  });
+
+  test("a failed refresh after saving closes only the saved form and keeps the last list", async () => {
+    const user = userEvent.setup();
+    renderShell("/campaigns", gm);
+    await user.click(await screen.findByRole("button", { name: "Edit Brine" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
+    await user.click(screen.getByRole("button", { name: "Edit Ashes" }));
+    const form = within(screen.getByRole("form", { name: "Edit Ashes" }));
+    await user.type(form.getByRole("textbox", { name: "Name" }), " and Embers");
+
+    let saves = 0;
+    let failed = false;
+    server.use(
+      http.patch("/api/campaigns/11", () => {
+        saves += 1;
+        return json({ campaign: { ...ashes, name: "Ashes and Embers" } });
+      }),
+      http.get("/api/campaigns", () => { failed = true; return apiError(500, "Database away"); }),
+    );
+    await user.click(form.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("heading", { name: "Ashes" })).toBeInTheDocument();
+    expect(failed).toBe(true);
+    expect(saves).toBe(1);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Brine draft");
+    expect(switcher()).toBeEnabled();
   });
 
   test("a later read of the campaigns that fails keeps the menu and what the GM is typing", async () => {
@@ -552,8 +670,9 @@ describe("campaign-scoped prep", () => {
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
   });
 
-  test("another account in the same tab starts from its own campaign and list", async () => {
+  test.each([true, false])("another account starts from its own campaign and list when saving the first choice succeeds = %s", async saved => {
     const user = userEvent.setup();
+    if (!saved) refusePreferenceWrites(gm);
     localStorage.setItem(`ttrpg.lastCampaign.${otherGm.id}`, String(brine.id));
     renderShell(`/encounter-manager/${ashes.id}`, gm);
     expect(await (await encounterPage()).findByText("Ambush at the ford")).toBeInTheDocument();
@@ -589,6 +708,6 @@ describe("campaign-scoped prep", () => {
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
-    expect(stored(gm)).toBe(String(ashes.id));
+    expect(stored(gm)).toBe(saved ? String(ashes.id) : null);
   });
 });

@@ -2,11 +2,12 @@ import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AuthProvider, useAuth } from "src/app/contexts/AuthContext.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
+import { go, RouterProbe } from "src/test/routerProbe.js";
 import AuthPage from "./AuthPage.js";
 
 const newbie = testUser({ id: 5, username: "newbie", isGm: false });
@@ -15,17 +16,22 @@ const Home = () => <p>Home of {useAuth().currentUser?.username}</p>;
 const LINK = "/login#invitation=the-code";
 const Address = () => { const { pathname, hash } = useLocation(); return <p>Address {pathname + hash}</p>; };
 
-const open = (route: string) => renderWithProviders(<AuthProvider><Address /><Routes>
+const open = (route: string) => renderWithProviders(<AuthProvider><RouterProbe /><Address /><Routes>
   <Route path="/login" element={<AuthPage />} />
   <Route path="/" element={<Home />} />
 </Routes></AuthProvider>, { route });
 const address = () => screen.getByText(/^Address/).textContent;
 
+afterEach(() => vi.restoreAllMocks());
 beforeEach(() => sessionStorage.clear());
 
 async function register() {
-  const user = userEvent.setup();
   open(LINK);
+  await submitRegistration();
+}
+
+async function submitRegistration() {
+  const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Username"), "newbie");
   await user.type(screen.getByLabelText("Email"), "newbie@example.test");
   await user.type(screen.getByLabelText("Password"), "secret");
@@ -125,4 +131,66 @@ test("a refused invitation goes, with the server's reason, and leaves the way to
   expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Email")).toBeNull();
   expect(sessionStorage).toHaveLength(0);
+});
+
+test("with tab storage blocked the link leaves history and the open form keeps its code through corrections", async () => {
+  const user = userEvent.setup();
+  const bodies: unknown[] = [];
+  server.use(http.post("/api/auth/register", async ({ request }) => {
+    bodies.push(await request.json());
+    return apiError(403, "Invitation expired");
+  }));
+  vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    throw new DOMException("Denied", "SecurityError");
+  });
+  open("/login");
+  await go(LINK);
+  expect(address()).toBe("Address /login");
+  await user.type(screen.getByLabelText("Username"), "newbie");
+  await user.type(screen.getByLabelText("Email"), "newbie@example.test");
+  await user.type(screen.getByLabelText("Password"), "secret");
+  await user.type(screen.getByLabelText("Confirm Password"), "secre");
+  await user.click(screen.getByRole("button", { name: "Register" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(/do not match/);
+  expect(bodies).toEqual([]);
+  await user.type(screen.getByLabelText("Confirm Password"), "t");
+  await user.click(screen.getByRole("button", { name: "Register" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Invitation expired");
+  expect(bodies).toEqual([expect.objectContaining({ invitation: "the-code" })]);
+  expect(localStorage).toHaveLength(0);
+  expect(screen.queryByText(/the-code/)).toBeNull();
+  await go(-1);
+  expect(screen.queryByLabelText("Email")).toBeNull();
+});
+
+test("a second invitation starts fresh and a failed save cannot bring back the first on reload", async () => {
+  const first = Promise.withResolvers<Response>();
+  const bodies: unknown[] = [];
+  server.use(http.post("/api/auth/register", async ({ request }) => {
+    bodies.push(await request.json());
+    return bodies.length === 1 ? first.promise : apiError(400, "Name taken");
+  }));
+  const page = open(LINK);
+  await submitRegistration();
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (this === sessionStorage) throw new DOMException(value, "QuotaExceededError");
+    set.call(this, key, value);
+  });
+  await go("/login#invitation=second-code");
+  first.resolve(apiError(403, "First invitation expired"));
+  expect(address()).toBe("Address /login");
+  expect(screen.getByLabelText("Username")).toHaveValue("");
+  expect(screen.getByLabelText("Email")).toBeEnabled();
+  await submitRegistration();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Name taken");
+  expect(bodies).toEqual([
+    expect.objectContaining({ invitation: "the-code" }),
+    expect.objectContaining({ invitation: "second-code" }),
+  ]);
+  expect(screen.queryByText(/second-code/)).toBeNull();
+  page.unmount();
+  open("/login");
+  expect(screen.queryByLabelText("Email")).toBeNull();
 });

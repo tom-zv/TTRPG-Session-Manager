@@ -17,7 +17,7 @@ The server queues actions separately for each encounter and processes them in or
 
 ## Running locally
 
-Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x series).
+Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x series). For database backups, make sure the server can run `mysqldump` from its `PATH`.
 
 1. Install dependencies from the repository root.
 
@@ -25,9 +25,9 @@ Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x serie
    npm run install:all
    ```
 
-2. Copy `server/.env.example` to `server/.env` and enter your MySQL connection details. Before creating the database, set `DEV_GM_USERNAME` to an unused username and choose a `DEV_GM_PASSWORD`. Registration creates player accounts, and the setup script skips existing usernames. Optionally set `NOTES_VAULT_DIR` to the absolute path of your Obsidian vault.
+2. Copy [`server/.env.example`](server/.env.example) to `server/.env` and fill in the MySQL connection settings. Set both `DEV_GM_USERNAME` and `DEV_GM_PASSWORD` before the next step. Choose an unused username. Setup skips existing accounts, so it cannot promote a player or change a password.
 
-3. Create the `core`, `dnd5e`, and `audio` schemas and audio directories.
+3. Create the `core`, `dnd5e` and `audio` schemas, the audio directories and the first GM account.
 
    ```bash
    npm run db:create
@@ -41,7 +41,36 @@ Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x serie
 
 Open `http://localhost:5173` and sign in with the GM credentials from step 2. Vite proxies API, media and Socket.IO requests to Express on port 3000.
 
-For a production build, run `npm run build:all` and then `npm start` to serve both the API and the built client from Express.
+For production, run `npm run build:all` and then `npm start` from the repository root. Express serves both the API and the built client at `http://localhost:3000` with the example settings.
+
+## Invite your first player
+
+1. As GM, choose **Create a campaign** on Home. On the Campaigns page, choose **New campaign**, enter a name and select **Create campaign**.
+2. Invitations use your browser’s address by default. If you use `localhost`, set `APP_PUBLIC_URL` in `server/.env` to an address the player can already reach (for example, `https://game.example.org`) and restart the server. A `localhost` link only works on your computer.
+3. Under **Players**, choose **Invite a player**. Select **Copy** before **Done** and send the link privately. Registration requires a single-use link. It appears only once and expires after seven days. If the address was wrong, revoke the link and make a new one.
+4. The player opens the link while signed out, enters a username, email and password, and selects **Register**. Registration adds them to the campaign and signs them in. If prompted, they can log in with the new account.
+
+Players land in **Compendium** and can open **Encounter** for the selected campaign. Campaign management, Sound Manager and Notes are GM-only.
+
+Players who already have an account can sign in and join any active campaign under **Join a campaign** in the campaign menu. A GM can also select them under **Add player**.
+
+## Optional Notes and AI chat
+
+Set `NOTES_VAULT_DIR` to the absolute path of the Obsidian vault on the server. The [environment template](server/.env.example) describes the settings for moving and renaming notes and the supported chat programs.
+
+For owner-only chat in Notes, install a supported program and sign in under the account that runs the server. In a terminal on the server, run `npm run ai:lock -- setup` from the repository root (append `--user <username>` if there are several GMs). Set a separate AI password and pair an authenticator app. Open the app on `localhost` or through Tailscale Serve, switch AI on and unlock it.
+
+## What to back up
+
+**Database.** Once Express starts listening, the server checks for an automatic snapshot in `server/db/backups/auto/`. If the newest snapshot is over 24 hours old or missing, it tries to save `core`, `dnd5e` and `audio` together in one SQL file. After a successful dump it keeps the newest 14 snapshots. Only nonempty files with valid automatic backup names count. The check runs only at startup. A failed dump logs an error and leaves the server running.
+
+`npm run db:status` reports the latest automatic snapshot’s age without verifying the SQL or testing a restore. For a manual backup, `npm run db:backup` writes a separate SQL file per schema in `server/db/backups/`.
+
+**Files outside MySQL** need separate protection.
+
+- **Media.** The audio database holds the library records. Back up the actual tracks and images separately, by default in `server/public/audio/` and `server/public/images/`.
+- **Notes.** Set `NOTES_BACKUP_DIR` to the absolute path of an existing folder outside both the vault and the server’s public directory, ideally on another disk. Leave it blank to disable vault backups. In Notes, open **Vault backups** and choose **Back up now**. Saving a note in the app can also start a background backup if there’s none for that day. Vault backups skip dotfiles, hidden folders such as `.obsidian` and symbolic links.
+- **Drafts.** Unsaved note drafts stay in the browser’s local storage. Neither backup includes them. Save changes to the vault before switching devices or clearing browser data.
 
 ## Checks and testing
 
@@ -51,4 +80,4 @@ Unit tests run under Vitest via `npm test` across shared domain rules, server lo
 
 With Docker Compose and `flock` installed, run `npm run test:int` to test HTTP and Socket.IO against disposable MySQL databases. Test files run in parallel, each worker on its own MySQL container, and the containers are removed when the run ends.
 
-The GitHub Actions workflow in `.github/workflows/ci.yml` runs lint, type checks, and unit tests on pull requests, and adds the integration suite on pushes to `main`, manual runs, and a weekly schedule.
+The [GitHub Actions workflow](.github/workflows/ci.yml) runs lint, type checks, and unit tests on pull requests, and adds the integration suite on pushes to `main`, manual runs, and a weekly schedule.

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
 import LoginForm from './components/LoginForm.js';
@@ -17,10 +17,18 @@ function useInvitation(isAuthenticated: boolean) {
   const navigate = useNavigate();
   const [stored, setStored] = useState(storedInvitation);
   const opened = invitationIn(hash);
+  const invitation = opened ?? stored;
+  const current = useRef(invitation);
+
+  useEffect(() => {
+    current.current = invitation;
+    return () => { current.current = null; };
+  }, [invitation]);
 
   useEffect(() => {
     if (isAuthenticated) {
       forgetInvitation();
+      setStored(null);
     } else if (opened) {
       storeInvitation(opened);
       setStored(opened);
@@ -30,8 +38,14 @@ function useInvitation(isAuthenticated: boolean) {
   }, [isAuthenticated, opened, navigate]);
 
   return {
-    invitation: opened ?? stored,
-    forget: () => { forgetInvitation(); setStored(null); },
+    invitation,
+    forget: () => {
+      // A reply to a previous link must not dismiss the new form or erase its code.
+      if (current.current !== invitation) return false;
+      forgetInvitation();
+      setStored(null);
+      return true;
+    },
   };
 }
 
@@ -44,11 +58,13 @@ const AuthPage: React.FC = () => {
 
   // Another link opened in this tab starts at its form again.
   const [shownFor, setShownFor] = useState(invitation);
-  if (invitation !== null && invitation !== shownFor) {
+  if (invitation !== shownFor) {
     setShownFor(invitation);
-    setHasAccount(false);
-    setRegistered(false);
-    setRefusal(null);
+    if (invitation !== null) {
+      setHasAccount(false);
+      setRegistered(false);
+      setRefusal(null);
+    }
   }
 
   // If user is already authenticated, redirect to home
@@ -69,9 +85,10 @@ const AuthPage: React.FC = () => {
           <section aria-label="Register">
             <p className={styles.intro}>Your GM invited you. Make your account to join the campaign.</p>
             <RegisterForm
+              key={invitation}
               invitation={invitation}
-              onRefused={message => { forget(); setRefusal(message); }}
-              onNotSignedIn={() => { forget(); setRegistered(true); }}
+              onRefused={message => { if (forget()) setRefusal(message); }}
+              onNotSignedIn={() => { if (forget()) setRegistered(true); }}
             />
           </section>
         ) : (

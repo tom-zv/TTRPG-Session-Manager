@@ -2,10 +2,11 @@ import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse, type JsonBodyType } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CampaignInvitationDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { PcPartyLevelGrant, PcPartyLevelRow } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import { WAITING_READ_MS } from "src/api/query/useCampaignQueries.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
@@ -157,6 +158,165 @@ describe("inviting a player", () => {
     await waitFor(() => expect(openOnes()).toHaveLength(1));
     await user.click(openOnes()[0]);
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Invitation link" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Invite a player" })).toHaveFocus();
+  });
+
+  describe("while the new link is shown", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      let made = 1;
+      server.use(
+        http.post("/api/campaigns/:id/invitations", () => {
+          made += 1;
+          invitations = [invitation(made), ...invitations];
+          return json({ invitation: invitation(made), code: `code-${made}`, appUrl: "https://table.example.test" }, 201);
+        }),
+        http.delete("/api/campaigns/:id/invitations/:invitationId", ({ params }) => {
+          invitations = invitations.filter(each => each.id !== Number(params.invitationId));
+          return new Response(null, { status: 204 });
+        }),
+      );
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      onlineManager.setOnline(true);
+    });
+
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(WAITING_READ_MS); });
+    const invite = () => screen.getByRole("button", { name: "Invite a player" });
+    const link = () => screen.queryByRole("textbox", { name: "Invitation link" });
+    const showsCode = (code: string) =>
+      waitFor(() => expect(link()).toHaveValue(`https://table.example.test/login#invitation=${code}`));
+    const use = (id: number) => { invitations = invitations.filter(each => each.id !== id); };
+    const renderPage = async () => {
+      renderWithProviders(<Campaigns />, { route: "/campaigns", user: gm, campaigns: [ashes] });
+      await screen.findByRole("button", { name: "Invite a player" });
+      return userEvent.setup();
+    };
+
+    test("a used invitation takes its link away, and the GM can invite the next player at once", async () => {
+      const user = await renderPage();
+      await user.click(invite());
+      await showsCode("code-2");
+      expect(screen.getByRole("button", { name: "Copy" })).toHaveFocus();
+      // Another GM's invitation shows that the poll was answered.
+      invitations = [...invitations, invitation(1)];
+      await poll();
+      await waitFor(() => expect(openOnes()).toHaveLength(2));
+      expect(link()).toBeInTheDocument();
+
+      use(2);
+      await poll();
+      await waitFor(() => expect(link()).toBeNull());
+      expect(openOnes()).toHaveLength(1);
+      expect(invite()).toHaveFocus();
+
+      await user.click(invite());
+      await showsCode("code-3");
+    });
+
+    test("a link used before the list was read again goes once that read answers", async () => {
+      const user = await renderPage();
+      const next = Promise.withResolvers<void>();
+      server.use(http.get("/api/campaigns/:id/invitations", async () => {
+        await next.promise;
+        return json({ invitations });
+      }));
+      await user.click(invite());
+      await showsCode("code-2");
+
+      use(2);
+      await act(async () => { next.resolve(); });
+      await waitFor(() => expect(link()).toBeNull());
+      expect(invite()).toBeEnabled();
+    });
+
+    test("a read from before the invitation, a failed one and a paused one leave the link", async () => {
+      const early = Promise.withResolvers<void>();
+      server.use(
+        http.get("/api/campaigns/:id/invitations", async () => {
+          await early.promise;
+          return json({ invitations: [] });
+        }, { once: true }),
+        http.get("/api/campaigns/:id/invitations", () => apiError(500, "The list is away")),
+      );
+      const user = await renderPage();
+      await user.click(invite());
+      await showsCode("code-2");
+      await act(async () => { early.resolve(); });
+      expect(await screen.findByText("The list is away")).toBeInTheDocument();
+      expect(link()).toBeInTheDocument();
+
+      server.use(http.get("/api/campaigns/:id/invitations", () => json({ invitations })));
+      await poll();
+      await waitFor(() => expect(openOnes()).toHaveLength(1));
+
+      use(2);
+      act(() => onlineManager.setOnline(false));
+      await poll();
+      expect(link()).toBeInTheDocument();
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(link()).toBeNull());
+    });
+
+    test("the link going leaves focus where the GM moved it", async () => {
+      const user = await renderPage();
+      await user.click(invite());
+      await showsCode("code-2");
+      const elsewhere = screen.getByRole("button", { name: "Reset bram-player’s password" });
+      act(() => elsewhere.focus());
+      use(2);
+      await poll();
+      await waitFor(() => expect(link()).toBeNull());
+      expect(elsewhere).toHaveFocus();
+
+      await user.click(invite());
+      await showsCode("code-3");
+      await user.click(document.body);
+      use(3);
+      await poll();
+      await waitFor(() => expect(link()).toBeNull());
+      expect(document.body).toHaveFocus();
+    });
+
+    test("revoking an older invitation does not bring focus back when the link goes later", async () => {
+      invitations = [invitation(1)];
+      const user = await renderPage();
+      await user.click(invite());
+      await showsCode("code-2");
+      await waitFor(() => expect(openOnes()).toHaveLength(2));
+      await user.click(openOnes()[1]);
+      await waitFor(() => expect(openOnes()).toHaveLength(1));
+      expect(link()).toBeInTheDocument();
+
+      use(2);
+      await poll();
+      await waitFor(() => expect(link()).toBeNull());
+      expect(document.body).toHaveFocus();
+    });
+
+    test("a late answer to revoking the last link leaves the next one", async () => {
+      const user = await renderPage();
+      const gate = Promise.withResolvers<void>();
+      server.use(http.delete("/api/campaigns/:id/invitations/:invitationId", async ({ params }) => {
+        use(Number(params.invitationId));
+        await gate.promise;
+        return new Response(null, { status: 204 });
+      }));
+      await user.click(invite());
+      await showsCode("code-2");
+      await waitFor(() => expect(openOnes()).toHaveLength(1));
+      await user.click(openOnes()[0]);
+      await poll();
+      await waitFor(() => expect(link()).toBeNull());
+      await user.click(invite());
+      await showsCode("code-3");
+
+      await act(async () => { gate.resolve(); });
+      // Revoke works again once the answer has been handled.
+      await waitFor(() => expect(openOnes()[0]).toBeEnabled());
+      await showsCode("code-3");
+    });
   });
 
   test("an archived campaign offers none", async () => {

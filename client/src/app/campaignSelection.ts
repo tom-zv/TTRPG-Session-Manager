@@ -58,10 +58,18 @@ export function resolveCampaignSelection(
 const storageKey = (userId: number) => `ttrpg.lastCampaign.${userId}`;
 
 export function readLastCampaign(userId: number): number | null {
-  const id = positiveId(localStorage.getItem(storageKey(userId)) ?? "");
-  return id === 0 ? null : id;
+  try {
+    const id = positiveId(localStorage.getItem(storageKey(userId)) ?? "");
+    return id === 0 ? null : id;
+  } catch {
+    return null;
+  }
 }
 
 export function writeLastCampaign(userId: number, campaignId: number): void {
-  localStorage.setItem(storageKey(userId), String(campaignId));
+  try {
+    localStorage.setItem(storageKey(userId), String(campaignId));
+  } catch {
+    // The selection provider still holds this account's choice until the page reloads.
+  }
 }

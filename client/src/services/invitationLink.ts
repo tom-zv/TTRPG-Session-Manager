@@ -16,7 +16,20 @@ export const invitationIn = (hash: string): string | null =>
 export const isOnlyThisComputer = (address: string): boolean =>
   /^(localhost|.+\.localhost|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/.test(new URL(address).hostname);
 
-// Kept for this tab, so a reload of the open form does not lose it.
-export const storedInvitation = (): string | null => sessionStorage.getItem(STORAGE_KEY);
-export const storeInvitation = (code: string): void => sessionStorage.setItem(STORAGE_KEY, code);
-export const forgetInvitation = (): void => sessionStorage.removeItem(STORAGE_KEY);
+// When the browser blocks tab storage too, the open form still has the invitation.
+export function storedInvitation(): string | null {
+  try { return sessionStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+
+export function storeInvitation(code: string): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, code);
+  } catch {
+    // A failed replacement may leave the previous link available on reload.
+    forgetInvitation();
+  }
+}
+
+export function forgetInvitation(): void {
+  try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* Storage is blocked. */ }
+}
