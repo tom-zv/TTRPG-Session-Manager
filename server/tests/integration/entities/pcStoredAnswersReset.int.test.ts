@@ -650,7 +650,7 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
       expect(await stored()).toEqual(before);
     };
     const replace = (option: PcCatalogOptionDetail, choices: PcCatalogCreateInput['choices']) =>
-      asToken(http.put(`/api/dnd5e/pc-options/${option.id}`), gm.token).send({ kind: option.kind, name: option.name, description: `${option.name}.`, choices }).expect(200);
+      asToken(http.put(`/api/dnd5e/pc-options/${option.id}`), gm.token).send({ expectedRevision: option.revision, kind: option.kind, name: option.name, description: `${option.name}.`, choices }).expect(200);
     const hide = (option: PcCatalogOptionDetail) => asToken(http.put(`/api/dnd5e/pc-options/${option.id}/visibility`), gm.token).send({ hidden: true }).expect(200);
     const refresh = async (originRef: string) => {
       const { revisions } = await read();

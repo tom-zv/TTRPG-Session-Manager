@@ -29,7 +29,7 @@ export type InlineCreation = {
   /** Adds the created feature at a level, last in it, to the draft as it is now. */
   link: (option: PcCatalogOptionSummary, level: number) => void;
   /** Saves this option, keeping the editor open; resolves with why it did not save, or null. */
-  save: () => Promise<string | null>;
+  save: (explicit: boolean) => Promise<string | null>;
 };
 
 type Created = { name: string; level: number; saving: boolean; error?: string };
@@ -154,10 +154,10 @@ export function ClassTable({ featureKind, entryLevel, parentName, inline, unsave
   const resourceFormula = draft.resources?.some(resource => resource.capacity.kind === "formula" && resource.capacity.ability);
   const formula = resourceFormula || draft.spellcasting?.countFormula !== undefined;
 
-  const saveAgain = async (entry: Created) => {
+  const saveAgain = async (entry: Created, explicit: boolean) => {
     if (!inline) return;
     setCreated({ ...entry, saving: true, error: undefined });
-    const error = await inline.save();
+    const error = await inline.save(explicit);
     // Saved: the editor starts again from the stored option, so this table is gone.
     setCreated(error === null ? undefined : { ...entry, saving: false, error });
   };
@@ -167,7 +167,7 @@ export function ClassTable({ featureKind, entryLevel, parentName, inline, unsave
     if (!result.ok) return result.message;
     inline.link(result.option, feature.level);
     setCreating(false);
-    await saveAgain({ name: result.option.name, level: feature.level, saving: true });
+    await saveAgain({ name: result.option.name, level: feature.level, saving: true }, false);
     return undefined;
   };
 
@@ -259,7 +259,7 @@ export function ClassTable({ featureKind, entryLevel, parentName, inline, unsave
                 <p>
                   “{created.name}” was created and is in the table at level {created.level}, but {draft.name || "this option"} was not saved: {created.error}
                 </p>
-                <Button size="sm" onClick={() => void saveAgain(created)}>Retry save</Button>
+                <Button size="sm" onClick={() => void saveAgain(created, true)}>Retry save</Button>
               </>
             )}
         </div>

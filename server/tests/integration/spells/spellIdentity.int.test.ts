@@ -1,6 +1,6 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
-import type { PcCatalogOptionDetail, PcCatalogPage } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogOptionDetail, PcCatalogPage, PcCatalogRevisionConflict } from 'shared/DTO/pcCatalog/types.js';
 import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { Item } from 'shared/domain/dnd5e/item.js';
@@ -276,6 +276,35 @@ describe('renaming a spell', () => {
     expect(await readOption(labelOnly.id)).toMatchObject({ revision: labelOnly.revision, choices: labelOnly.choices });
     const [[deletedAfter]] = await dnd5ePool.query<RowDataPacket[]>('SELECT content, revision FROM dnd5e.pc_catalog_options WHERE id = ?', [deleted.id]);
     expect(deletedAfter).toEqual(deletedBefore);
+  });
+
+  test('an old option draft cannot undo a spell repair until the GM saves against that particular revision', async () => {
+    const { http, gm, create, rename, createOption } = await setup();
+    const spell = await create();
+    const option = await createOption('Ember Adept', undefined, {
+      kind: 'feat', description: 'Channel {@spell Ember Lance|homebrew}.',
+      choices: [{ key: 'start', label: 'Starting spell', kind: 'spell', count: 1,
+        startsAs: { name: spell.name, source: spell.source }, filter: { names: [spell.name] } }],
+    });
+    const url = `/api/dnd5e/pc-options/${option.id}`;
+    const readSaved = async () => (await asToken(http.get(url), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    const save = (expectedRevision: number) => asToken(http.put(url), gm.token)
+      .send({ ...option.authoring, name: 'My Adept', expectedRevision });
+    const warn = async (expected: number, name: string) => {
+      const repaired = await readSaved();
+      const warning = (await save(expected).expect(409)).body as PcCatalogRevisionConflict;
+      expect(warning).toMatchObject({ code: 'stale-option', revision: repaired.revision, authoring: repaired.authoring });
+      expect(warning.authoring.choices).toMatchObject([{ startsAs: { name }, filter: { names: [name] } }]);
+      expect(await readSaved()).toEqual(repaired);
+      return warning.revision;
+    };
+
+    const first = await rename(spell, { name: 'Cinder Spear' });
+    const warned = await warn(option.revision!, 'Cinder Spear');
+    await rename(first.spell, { name: 'Flame Dart' });
+    const latest = await warn(warned, 'Flame Dart');
+    await save(latest).expect(200);
+    expect(await readSaved()).toMatchObject({ name: 'My Adept', revision: latest + 1, choices: option.choices, sections: option.sections });
   });
 
   test('filter.names follows only a unique spell name within the filter’s sources', async () => {

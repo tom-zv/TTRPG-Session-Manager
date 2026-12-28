@@ -11,14 +11,14 @@ import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { useEditorLibrary } from "../../../api/query/useLibrary.js";
 import { NARROW_BROWSER_QUERY } from "../../browser/BrowserLayout.js";
-import type { PcCatalogAdapter } from "../../pcSheet/catalogAdapter.js";
+import type { PcCatalogAdapter, PcCatalogWriteOutcome } from "../../pcSheet/catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "../../pcSheet/features/buildChanges.js";
 import { isGlobalRow, PROGRESSION_KINDS } from "../../pcSheet/features/OptionAuthoringForm.js";
 import { AddToList } from "../../sheetEditor/AddToList.js";
 import { placeIssues } from "../../sheetEditor/issues.js";
 import { LiveSelect, LiveSpecField, LiveTokenList } from "../../sheetEditor/live/LiveField.js";
 import { PlacementFields } from "../../sheetEditor/PlacementFields.js";
-import { SheetEditContext } from "../../sheetEditor/SheetEditContext.js";
+import { hasOpenInput, SheetEditContext } from "../../sheetEditor/SheetEditContext.js";
 import { SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
 import { createSheetDraftReducer, type SheetDraftAction } from "../../sheetEditor/sheetDraft.js";
 import { useOpenEditor } from "../../sheetEditor/useOpenEditor.js";
@@ -34,6 +34,7 @@ import { linkName, OptionLinksContext, type OptionEditApi, type OptionLinks } fr
 import {
   currentOptionSlot, dropOptionSlot, startOptionSlot, updateOptionSlot, type OptionDraftSlot, type OptionDraftState, type OptionSaveProgress,
 } from "./optionDraftStore.js";
+import { optionConflictMessage } from "./optionConflict.js";
 import { RulesFields } from "./RulesFields.js";
 import { SpellListTab } from "./SpellListTab.js";
 import { TextRows } from "./TextRows.js";
@@ -211,7 +212,7 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
    * table's inline creation); a rename still ends the edit, so its notice shows. Resolves with why
    * nothing was saved, or null.
    */
-  const save = async ({ stay = false } = {}): Promise<string | null> => {
+  const save = async ({ stay = false, explicit = true } = {}): Promise<string | null> => {
     if (saving) return "The option is being saved.";
     if (!settle()) return "Finish the open field first.";
     if (settleLive(latest, result => result.ok ? commit(result.patch as Partial<OptionDraft>, result.modes as Partial<OptionModes> | undefined) : result.message) > 0) {
@@ -227,9 +228,22 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
       jump(problems[0].path);
       return `Fix ${problems.length === 1 ? "the issue" : `${problems.length} issues`} listed above first.`;
     }
-    setProgress({ pending: true, error: null });
     const input = draftToInput(current.draft);
-    const outcome = target === "new" ? await catalog.create({ ...input, placement }) : await catalog.update(target, input);
+    let outcome: PcCatalogWriteOutcome;
+    if (target === "new") {
+      setProgress({ pending: true, error: null });
+      outcome = await catalog.create({ ...input, placement });
+    } else {
+      // A refresh can update live while this draft is parked. Only the original or warned revision counts.
+      const expectedRevision = (explicit ? progress.warnedRevision : undefined) ?? record?.revision;
+      if (expectedRevision === undefined) {
+        const error = "Not saved. Reopen the option to load its revision.";
+        setProgress({ pending: false, error });
+        return error;
+      }
+      setProgress({ pending: true, error: null });
+      outcome = await catalog.update(target, { ...input, expectedRevision });
+    }
     if (outcome.kind === "ok") {
       if (stay && mounted.current && outcome.detail && !outcome.detail.renamed?.total && restart(outcome.detail)) return null;
       // After the GM moved to another option, the save only clears the kept draft.
@@ -243,6 +257,11 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
       if (mounted.current && outcome.issues.length > 0) jump(outcome.issues[0].path);
       return outcome.issues.map(issue => issue.message).join(" ") || "The server refused it.";
     }
+    if (outcome.kind === "failed" && outcome.conflict && record?.authoring) {
+      const error = optionConflictMessage(record.authoring, outcome.conflict);
+      setProgress({ pending: false, error, warnedRevision: outcome.conflict.revision });
+      return error;
+    }
     const error = outcome.kind === "failed" ? outcome.message
       // The host answers this way too when the section closed while the write was under way.
       : mounted.current ? "This option is no longer available."
@@ -254,7 +273,7 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
   // An unchanged draft follows the stored option when it changes elsewhere (a rename repaired its
   // text). Revisions only rise, so a read older than the draft's own option never replaces it.
   const liveRevision = live?.revision;
-  const untouched = !state.dirty && state.history.past.length === 0 && state.history.future.length === 0 && !saving;
+  const untouched = !state.dirty && !hasOpenInput(buffer) && state.history.past.length === 0 && state.history.future.length === 0 && !saving;
   useEffect(() => {
     if (untouched && live && liveRevision !== undefined && liveRevision > (record?.revision ?? Infinity)) restart(live);
   }, [untouched, live, record, liveRevision, restart]);
@@ -280,7 +299,7 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
       linkApi.remember(option);
       dispatch({ type: "commit", patch: { references: addFeature(latest().draft.references, option.id, level) } });
     },
-    save: () => save({ stay: true }),
+    save: explicit => save({ stay: true, explicit }),
   };
   const viewIds = {
     option: { tab: useId(), panel: useId() },

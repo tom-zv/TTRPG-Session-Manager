@@ -22,14 +22,14 @@ test('renaming a class repairs the {@option} tag in a feat and reports it', asyn
     description: 'For a {@option Runeguard|HB|class|guard}, {@option runeguard||class}, {@option Runeguard|HB|background} or {@option Runeguard|HB}.',
   });
 
-  const saved = (await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200)).body as PcCatalogWriteResult;
+  const saved = (await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, expectedRevision: guard.revision, name: 'Glyphguard' }).expect(200)).body as PcCatalogWriteResult;
   expect(saved).toMatchObject({ name: 'Glyphguard', renamed: { options: 1, total: 1 } });
   const after = (await send('get', `/pc-options/${feat.id}`).expect(200)).body as PcCatalogOptionDetail;
   // The last tag also fits the background, so it named neither.
   expect(after.sections[0].text)
     .toBe('For a {@option Glyphguard|HB|class|guard}, {@option Glyphguard||class}, {@option Runeguard|HB|background} or {@option Runeguard|HB}.');
   expect(after.revision).toBe(feat.revision! + 1);
-  expect((await send('put', `/pc-options/${guard.id}`, saved.authoring).expect(200)).body).not.toHaveProperty('renamed');
+  expect((await send('put', `/pc-options/${guard.id}`, { ...saved.authoring, expectedRevision: saved.revision }).expect(200)).body).not.toHaveProperty('renamed');
 });
 
 test('usage lists the characters, linking options and texts, but not the features of the option', async () => {
@@ -122,7 +122,7 @@ test('renaming an option repairs its imported mentions in all four families, and
     classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body as { spell: { id: number } };
 
-  expect((await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200)).body)
+  expect((await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, expectedRevision: guard.revision, name: 'Glyphguard' }).expect(200)).body)
     .toMatchObject({ renamed: { options: 1, items: 1, entities: 1, spells: 1, total: 4 } });
   const paths = [`/pc-options/${feat.id}`, `/items/${item.id}`, `/entities/${entity.templateId}`, `/spells/${spell.id}`];
   for (const path of paths) {
@@ -162,7 +162,7 @@ test('a board sees each repaired creature once alongside a directly renamed crea
   const notices: unknown[] = [];
   socket.on('encounter:templateUpdated', payload => notices.push(payload));
 
-  const option = await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200);
+  const option = await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, expectedRevision: guard.revision, name: 'Glyphguard' }).expect(200);
   expect(option.body).toMatchObject({ renamed: { entities: 1, total: 1 } });
   expect(option.body).not.toHaveProperty('entityIds');
   await sync();
@@ -207,7 +207,7 @@ test('an unchanged GM edit keeps pending prose searchable and hidden mentions pr
   expect(before.authoring?.sections).toMatchObject([
     { requiresOptionIds: [beacon] }, { requiresPendingKeys: ['feat:envoy|xphb'] },
   ]);
-  await send('put', path, before.authoring).expect(200);
+  await send('put', path, { ...before.authoring, expectedRevision: before.revision }).expect(200);
   const saved = await detail(gm.token);
   expect(saved.authoring).toEqual(before.authoring);
   expect(saved.page).toBe(17);
@@ -239,7 +239,7 @@ test('search reads the words of linked text, not its tags, also after a rename',
   expect(await search('read an old scroll aloud near the stone guard or runeguard now')).toEqual([guarded.id]);
   for (const syntax of ['XPHB', 'XDMG', '@spell', '|HB']) expect(await search(syntax)).toEqual([]);
 
-  await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200);
+  await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, expectedRevision: guard.revision, name: 'Glyphguard' }).expect(200);
   expect(await search('beside a glyphguard, then')).toEqual([shown.id]);
   expect(await search('stone guard or glyphguard now')).toEqual([guarded.id]);
   expect(await search('|HB')).toEqual([]);

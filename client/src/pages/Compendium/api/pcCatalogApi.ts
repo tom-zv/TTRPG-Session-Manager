@@ -1,17 +1,17 @@
 import type { PcEligibilityPage, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput,
-  PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
+  PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogReplaceInput, PcCatalogRevisionConflict, PcCatalogPage, PcCatalogQuery,
   PcCatalogVisibilityInput, PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import type { OptionRef, OptionResolveResult, RecordUsage } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
-import { send } from "src/api/request.js";
+import { readFailure, send } from "src/api/request.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
 
 export class PcCatalogHttpError extends Error {
-  constructor(message: string, readonly status: number, readonly issues?: WriteIssue[]) {
+  constructor(message: string, readonly status: number, readonly issues?: WriteIssue[], readonly conflict?: PcCatalogRevisionConflict) {
     super(message);
     this.name = "PcCatalogHttpError";
   }
@@ -47,6 +47,13 @@ async function request<T>(path: string, query: PcCatalogQuery, options: {
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
   if ([401, 403, 404].includes(response.status) && (options.method ?? "GET") === "GET") return null;
+  if (response.status === 409 && options.method === "PUT") {
+    const { message, body } = await readFailure(response, "Failed to access PC options");
+    const { code, revision, authoring } = body;
+    const conflict = code === "stale-option" && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0 && authoring
+      ? { code, revision, authoring: authoring as PcCatalogOptionAuthoring } satisfies PcCatalogRevisionConflict : undefined;
+    throw new PcCatalogHttpError(message, response.status, undefined, conflict);
+  }
   if (!response.ok) {
     const error = await writeFailure(response, "Failed to access PC options");
     throw new PcCatalogHttpError(
@@ -73,7 +80,7 @@ export const PcCatalogApi = {
     request<PcCatalogOptionDetail>(`/${id}`, campaignId === null ? {} : { campaignId }, { signal }),
   create: (campaignId: number | null, input: PcCatalogCreateInput) =>
     write<PcCatalogOptionDetail>("", campaignId, "POST", input),
-  update: (campaignId: number | null, id: number, input: PcCatalogOptionInput) =>
+  update: (campaignId: number | null, id: number, input: PcCatalogReplaceInput) =>
     write<PcCatalogWriteResult>(`/${id}`, campaignId, "PUT", input),
   /** One visible option or null per reference, in order (at most OPTION_RESOLVE_LIMIT per call). */
   async resolve(campaignId: number | null, refs: OptionRef[], signal?: AbortSignal): Promise<OptionResolveResult> {

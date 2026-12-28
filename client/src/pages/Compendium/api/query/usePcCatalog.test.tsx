@@ -5,6 +5,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, testUser } from "src/test/render.js";
+import { useCompendiumPcCatalog } from "../../components/pcSheet/host/compendiumBindings.js";
 import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
@@ -26,6 +27,30 @@ const child: PcCatalogOptionDetail = {
 };
 
 describe("PC catalog scoped data", () => {
+  test("only a stale option response supplies a revision to overwrite and refreshes the stored detail", async () => {
+    const authoring = { kind: "class" as const, name: "Ward", source: "HB", sections: [{ text: "Shield." }], metadata: {}, choices: [], references: [] };
+    const input = { ...authoring, name: "My Ward", expectedRevision: 1 };
+    const conflict = { code: "stale-option", revision: 2, authoring };
+    const attempts: unknown[] = [];
+    server.use(
+      http.get("/api/dnd5e/pc-options/1", () => json({ ...parent, revision: attempts.length ? 2 : 1 })),
+      http.put("/api/dnd5e/pc-options/1", async ({ request }) => {
+        attempts.push(await request.json());
+        return json(attempts.length === 1 ? { message: "Changed", ...conflict } : { message: "Other conflict", revision: 3 }, 409);
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({ catalog: useCompendiumPcCatalog(scope), read: usePcCatalogDetail(gm, 1) }));
+    await waitFor(() => expect(result.current.read.data?.revision).toBe(1));
+    await act(async () => {
+      expect(await result.current.catalog.update(1, input)).toMatchObject({ kind: "failed", conflict });
+    });
+    expect(attempts).toEqual([input]);
+    await waitFor(() => expect(result.current.read.data?.revision).toBe(2));
+    await act(async () => {
+      expect(await result.current.catalog.update(1, { ...input, expectedRevision: 2 })).toEqual({ kind: "failed", message: "Other conflict" });
+    });
+  });
+
   test("hiding a parent refreshes displayed descendants and list totals in the campaign", async () => {
     let hidden = false;
     let releaseRefetch = () => {};

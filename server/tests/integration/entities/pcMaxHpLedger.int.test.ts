@@ -809,7 +809,7 @@ describe('the server moves the maximum with every Constitution increase taken or
       acquire: [{ ...plan(kin, { selections, options: new Map([[lineage.id, lineage]]) }), selections }, plan(lineage)] });
     expect(shown(taken)).toEqual([31, 14]);
 
-    await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
+    await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ expectedRevision: lineage.revision, kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
     const feature = taken.build.features.find(entry => entry.source.catalogId === lineage.id)!;
     const refresh = (current: PcSheet) =>
       made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: current.revisions.build } });
@@ -928,7 +928,7 @@ describe('the server moves the maximum with every Constitution increase taken or
       optionId: steeled.id, featureId: id, selections: [{ ...pick('con', 2), distribution: [2] }], keys: [`${steeled.id}:abilityIncrease:choice.ability.con`],
     }] });
     expect(shown(raised)).toEqual([44, 17]);
-    await asToken(made.http.put(`/api/dnd5e/pc-options/${steeled.id}`), made.gm.token).send({ ...text, choices: [] }).expect(200);
+    await asToken(made.http.put(`/api/dnd5e/pc-options/${steeled.id}`), made.gm.token).send({ ...text, expectedRevision: steeled.revision, choices: [] }).expect(200);
     const current = await made.read();
     const now = (await asToken(made.http.get(`/api/dnd5e/pc-options/${steeled.id}?campaignId=${made.campaign.id}`), made.owner.token).expect(200)).body as PcCatalogOptionDetail;
     expect(now.choices).toEqual([]);
@@ -1260,7 +1260,7 @@ describe('the server moves the maximum with every Constitution increase taken or
         const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
           acquire: [{ ...plan(kin, { selections, options: new Map([[lineage.id, lineage]]) }), selections }, plan(lineage)] });
         expect(shown(taken)).toEqual([44, 14]);
-        await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
+        await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ expectedRevision: lineage.revision, kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
         const feature = taken.build.features.find(entry => entry.source.catalogId === lineage.id)!;
         return { raise: async current => (await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`,
           expected: { build: current.revisions.build } }).expect(200)).body as PcSheet };

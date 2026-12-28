@@ -1893,7 +1893,7 @@ describe('spell payments through the locked sheet', () => {
     // Withdrawing the spell that spent the use must not refill the surviving sibling.
     const spellSuggestions = subclass.metadata.spellSuggestions!.filter(spell => spell.name === 'Clairvoyance');
     await asToken(http.put(`/api/dnd5e/pc-options/${subclass.id}`), gm.token).send({
-      ...subclass.authoring, metadata: { ...subclass.metadata, spellSuggestions },
+      ...subclass.authoring, expectedRevision: subclass.revision, metadata: { ...subclass.metadata, spellSuggestions },
     }).expect(200);
     expect((await read()).build).toEqual(spent.build);
     const result = await send({ kind: 'refreshOrigin', originRef: `subclass:${classId}`, expected: { build: spent.revisions.build } }).expect(200);

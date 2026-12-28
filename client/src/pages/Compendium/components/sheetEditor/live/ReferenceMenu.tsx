@@ -2,7 +2,6 @@ import React, { useId, useLayoutEffect, useRef, useState, type RefObject } from 
 import { formatReferenceTag } from "shared/domain/dnd5e/richText.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { formatItemLink } from "../../items/itemFormat.js";
-import { useItemMatches } from "../../items/useItemMatches.js";
 import { formatOptionMeta } from "../../pcSheet/features/optionKindConfig.js";
 import { useSpellMatches } from "../useSpellMatches.js";
 import {
@@ -13,7 +12,7 @@ import {
   type ReferenceType,
   type TextEdit,
 } from "./referenceTrigger.js";
-import { useConditionMatches, useCreatureMatches, useOptionMatches } from "./useRecordMatches.js";
+import { useConditionMatches, useCreatureMatches, useItemTagMatches, useOptionMatches } from "./useRecordMatches.js";
 import styles from "./LiveFields.module.css";
 
 /** Rows shown at once; typing narrows them. */
@@ -62,7 +61,7 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
   const spellQuery = searching?.type === "spell" ? searching.query.trim() : "";
   const itemQuery = searching?.type === "item" ? searching.query.trim() : "";
   const spells = useSpellMatches(spellQuery, MAX_ROWS, { enabled: searching?.type === "spell" });
-  const items = useItemMatches(viewer, itemQuery, { limit: MAX_ROWS });
+  const items = useItemTagMatches(viewer, itemQuery, MAX_ROWS);
   const optionQuery = searching?.type === "option" ? searching.query.trim() : "";
   const options = useOptionMatches(viewer, optionQuery, MAX_ROWS);
   const creatureQuery = searching?.type === "creature" ? searching.query.trim() : "";
@@ -85,19 +84,14 @@ export function useReferenceMenu({ text, onEdit, areaRef, viewer }: ReferenceMen
     }
   } else if (searching?.type === "item") {
     if (!itemQuery) rows.push({ kind: "status", label: "Type an item name" });
-    else if (items.results.isError) rows.push({ kind: "status", label: "The item search failed." });
-    else if (items.pending) rows.push({ kind: "status", label: "Searching…" });
-    else if (items.items.length === 0) rows.push({ kind: "status", label: "No items match." });
-    else {
-      for (const item of items.items) {
-        rows.push({
-          kind: "tag",
-          tag: referenceTag("item", item.name, item.source),
-          label: `${item.name} (${item.source})`,
-          // A specific names its base printing, so two printings never look alike.
-          meta: item.family && item.base ? formatItemLink(item.base) : undefined,
-        });
-      }
+    else if (items.status !== "ready") rows.push({ kind: "status", label: items.status === "failed" ? "The item search failed." : "Searching…" });
+    else if (items.matches.length === 0) rows.push({ kind: "status", label: "No items match." });
+    for (const { record: item, shared } of itemQuery ? items.matches : []) {
+      const label = `${item.name} (${item.source})`;
+      rows.push(shared
+        ? { kind: "status", label: `${label}: ${SHARED_NAME}` }
+        // A specific names its base printing.
+        : { kind: "tag", label, meta: item.family && item.base ? formatItemLink(item.base) : undefined, tag: referenceTag("item", item.name, item.source) });
     }
   } else if (searching?.type === "option") {
     if (!optionQuery) rows.push({ kind: "status", label: "Type the name of a class, feat, species or feature" });

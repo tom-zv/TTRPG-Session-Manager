@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { validatePcEligibility } from "shared/DTO/pcCatalog/eligibility.js";
 import { PC_CATALOG_KINDS, PC_CATALOG_ORIGINS } from "shared/DTO/pcCatalog/types.js";
 import {
-  PC_CATALOG_LIMITS, validatePcCatalogCampaigns, validatePcCatalogCreate, validatePcCatalogDuplicate, validatePcCatalogOption,
+  PC_CATALOG_LIMITS, validatePcCatalogCampaigns, validatePcCatalogCreate, validatePcCatalogDuplicate, validatePcCatalogReplace,
   validateOptionResolve, validatePcCatalogVisibility,
 } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
@@ -116,7 +116,7 @@ async function createOption(req: Request, res: Response, next: NextFunction) {
 async function replaceOption(req: Request, res: Response, next: NextFunction) {
   try {
     const scope = await viewer(req);
-    res.json(await pcCatalogService.replaceOption(scope, idOf(req), checked(validatePcCatalogOption(req.body))));
+    res.json(await pcCatalogService.replaceOption(scope, idOf(req), checked(validatePcCatalogReplace(req.body))));
   } catch (error) { next(error); }
 }
 

@@ -1,13 +1,18 @@
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import type { ItemSummary } from "shared/domain/dnd5e/item.js";
 import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
 import type { ItemViewer } from "../../../api/query/itemKeys.js";
 import { builtInTerms, termsOfKind } from "../../../api/query/libraryVocabulary.js";
+import { itemBatches, itemBatchQuery, itemRefKey } from "../../../api/query/useItemQueries.js";
 import { useVocabulary } from "../../../api/query/useLibrary.js";
 import { usePcCatalogList } from "../../../api/query/usePcCatalog.js";
 import { useDebouncedValue } from "../../../../../hooks/useDebouncedValue.js";
+import { ReferenceVisit } from "../../../hooks/ReferenceVisit.js";
 import { useCreatureList } from "../../../hooks/useCreatureResolver.js";
+import { useItemMatches } from "../../items/useItemMatches.js";
 
 /** Wait this long after typing before searching the server, like the Items browser. */
 const SEARCH_DELAY_MS = 250;
@@ -46,6 +51,36 @@ export function useOptionMatches(viewer: ItemViewer | undefined, text: string, l
   );
   if (typed !== query || list.isPending) return { matches: [], status: "searching" };
   return { matches, status: list.isError ? "failed" : "ready" };
+}
+
+/**
+ * Items in the viewer's scope by name or alias, one entry per name and source. The search reads one
+ * page, so whether a tag names one item is asked of the lookup that will read the tag: a record is
+ * `shared` unless its tag resolves to that record.
+ */
+export function useItemTagMatches(viewer: ItemViewer | undefined, text: string, limit: number): RecordMatches<ItemSummary> {
+  const visit = useContext(ReferenceVisit);
+  const search = useItemMatches(viewer, text);
+  const byTag = new Map<string, ItemSummary>();
+  for (const item of search.pending ? [] : search.items) {
+    if (fitsReferenceTag(item.name + item.source) && !byTag.has(itemRefKey(item))) byTag.set(itemRefKey(item), item);
+  }
+  const records = [...byTag.values()].slice(0, limit);
+  const batch = itemBatches(records).at(0) ?? { keys: [], refs: [] };
+  const lookup = useQuery({
+    ...itemBatchQuery(viewer ?? { userId: 0, isGm: false, campaignId: null }, visit, batch),
+    enabled: viewer !== undefined && batch.keys.length > 0,
+  });
+
+  if (search.results.isError || lookup.isError) return { matches: [], status: "failed" };
+  if (search.pending || (batch.keys.length > 0 && !lookup.data)) return { matches: [], status: "searching" };
+  return {
+    matches: records.map(record => ({
+      record,
+      shared: lookup.data?.results[batch.keys.indexOf(itemRefKey(record))]?.item?.id !== record.id,
+    })),
+    status: "ready",
+  };
 }
 
 /** Creatures in the viewer's scope by name; player characters are not link targets. */

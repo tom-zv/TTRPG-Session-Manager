@@ -377,17 +377,21 @@ describe("GM authoring and visibility", () => {
     expect(within(options()).queryByRole("button", { name: /Sealed Rite/ })).not.toBeInTheDocument();
   });
 
+  const openEditor = async (user: ReturnType<typeof userEvent.setup>, action: string) => {
+    await user.click(screen.getByRole("button", { name: action }));
+    await screen.findByRole("textbox", { name: "Name" });
+  };
   const name = () => screen.getByRole("textbox", { name: "Name" });
   const save = () => screen.getByRole("button", { name: "Save" });
   const stored = (id: number, fields: Partial<PcCatalogOptionAuthoring> & Pick<PcCatalogOptionAuthoring, "kind" | "name">, campaignId: number | null = 1): PcCatalogOptionDetail => {
     const authoring = { source: "homebrew", metadata: {}, sections: [{ text: `${fields.name} text.` }], choices: [], references: [], ...fields };
-    return { id, kind: fields.kind, name: fields.name, source: "homebrew", origin: "homebrew", placement: { campaignId, hidden: false }, metadata: {}, choices: [], references: [], sections: authoring.sections, authoring };
+    return { id, revision: 1, kind: fields.kind, name: fields.name, source: "homebrew", origin: "homebrew", placement: { campaignId, hidden: false }, metadata: {}, choices: [], references: [], sections: authoring.sections, authoring };
   };
 
   test("a new option starts hidden in this campaign; a stored one has no placement fields", async () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ catalog: { gm: true } });
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     expect(screen.getByRole("group", { name: "New option" })).toBeInTheDocument();
     await user.type(name(), "Lantern Bearer");
     await user.type(screen.getByRole("textbox", { name: "Section 1 text" }), "You carry the light.");
@@ -399,7 +403,7 @@ describe("GM authoring and visibility", () => {
     expect(await screen.findByRole("article", { name: "Lantern Bearer" })).toBeInTheDocument();
 
     await user.click(optionRow(/Cinder Ward/));
-    await user.click(screen.getByRole("button", { name: "Edit Cinder Ward" }));
+    await openEditor(user, "Edit Cinder Ward");
     expect(screen.queryByRole("group", { name: "New option" })).not.toBeInTheDocument();
   });
 
@@ -408,19 +412,19 @@ describe("GM authoring and visibility", () => {
     const authoring = runeWarden();
     const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), { ...stored(90, authoring), origin: "imported" }] } });
     await user.click(optionRow(/Rune Warden/));
-    await user.click(screen.getByRole("button", { name: "Edit Rune Warden" }));
+    await openEditor(user, "Edit Rune Warden");
     expect(save()).toBeDisabled();
     await user.type(name(), "!");
     await user.click(save());
     expect(catalog.calls.creates).toEqual([]);
-    expect(catalog.calls.updates).toEqual([{ id: 90, input: { ...authoring, name: "Rune Warden!" } }]);
+    expect(catalog.calls.updates).toEqual([{ id: 90, input: { ...authoring, expectedRevision: 1, name: "Rune Warden!" } }]);
   });
 
   test("canceling a changed option asks before dropping the edit", async () => {
     const user = userEvent.setup();
     renderLibrary({ catalog: { gm: true } });
     await user.click(optionRow(/Cinder Ward/));
-    await user.click(screen.getByRole("button", { name: "Edit Cinder Ward" }));
+    await openEditor(user, "Edit Cinder Ward");
     await user.type(name(), "!");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Keep editing" }));
@@ -434,7 +438,7 @@ describe("GM authoring and visibility", () => {
     const user = userEvent.setup();
     const { unmount } = renderLibrary({ catalog: { gm: true } });
     await user.click(optionRow(/Cinder Ward/));
-    await user.click(screen.getByRole("button", { name: "Edit Cinder Ward" }));
+    await openEditor(user, "Edit Cinder Ward");
     await user.type(name(), "!");
     await user.click(optionRow(/^Fighter/));
     expect(screen.getByRole("article", { name: "Fighter" })).toBeInTheDocument();
@@ -572,7 +576,7 @@ describe("GM authoring and visibility", () => {
   test("a GM sets a parent and features by level from scoped option search", async () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), stored(81, { kind: "classFeature", name: "Arcane Recovery" }, null)] } });
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     await setKind(user, "Subclass");
     await user.type(name(), "Inkwright");
     await user.type(screen.getByRole("textbox", { name: "Section 1 text" }), "Ink becomes spellwork.");
@@ -582,7 +586,7 @@ describe("GM authoring and visibility", () => {
     await user.click(save());
     expect(catalog.calls.creates[0]).toMatchObject({ kind: "subclass", name: "Inkwright", parentId: CATALOG_IDS.wizard });
 
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     await setKind(user, "Class");
     await user.type(name(), "Scrivener");
     await user.type(screen.getByRole("textbox", { name: "Section 1 text" }), "A caster of written spells.");
@@ -602,7 +606,7 @@ describe("GM authoring and visibility", () => {
       ({ ...stored(id, { kind: "classFeature", name: "Ability Score Improvement" }, null), source: "XPHB", edition: "2024", level, parent: { id: parent.id, kind: parent.kind, name: parent.name, source: parent.source, origin: parent.origin } });
     const [fighter, wizard] = catalogOptions();
     renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), asi(81, fighter, 4), asi(82, wizard, 8)] } });
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     await setKind(user, "Class");
     const levels = within(screen.getByRole("group", { name: "Features by level" }));
     await user.type(levels.getByRole("combobox", { name: "Find feature" }), "ability");
@@ -613,7 +617,7 @@ describe("GM authoring and visibility", () => {
   test("a global option links only to options in every campaign", async () => {
     const user = userEvent.setup();
     const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), stored(95, { kind: "class", name: "Hearthguard" }), stored(96, { kind: "class", name: "Wanderer" }, null)] } });
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     await setKind(user, "Subclass");
     await user.type(name(), "Roadwarden");
     await user.type(screen.getByRole("textbox", { name: "Section 1 text" }), "Guards the roads.");
@@ -641,7 +645,7 @@ describe("GM authoring and visibility", () => {
     const user = userEvent.setup();
     const campaignClasses = Array.from({ length: 101 }, (_, index) => stored(1000 + index, { kind: "class", name: `Camp ${String(index).padStart(3, "0")}` }));
     const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), ...campaignClasses] } });
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     await setKind(user, "Subclass");
     await user.click(screen.getByRole("radio", { name: /every campaign/i }));
     const parent = within(screen.getByRole("group", { name: "Belongs to" }));
@@ -657,11 +661,11 @@ describe("GM authoring and visibility", () => {
     const orphan = stored(93, { kind: "subclass", name: "Orphan Path", parentId: 1234 });
     const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), orphan] } });
     await user.click(optionRow(/Orphan Path/));
-    await user.click(screen.getByRole("button", { name: "Edit Orphan Path" }));
+    await openEditor(user, "Edit Orphan Path");
     expect(screen.getByRole("group", { name: "Belongs to" })).toHaveTextContent("Option 1234 (stored link, not shown in this view)");
     await user.type(name(), "!");
     await user.click(save());
-    expect(catalog.calls.updates).toEqual([{ id: 93, input: { ...orphan.authoring, name: "Orphan Path!" } }]);
+    expect(catalog.calls.updates).toEqual([{ id: 93, input: { ...orphan.authoring, expectedRevision: 1, name: "Orphan Path!" } }]);
   });
 
   test("an edit refuses to start without the authoring copy", async () => {
@@ -685,7 +689,7 @@ describe("GM authoring and visibility", () => {
     expect(screen.queryByRole("button", { name: "Add to character" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Unassigned only" })).not.toBeInTheDocument();
     // Without a campaign, a new option is in every campaign: there is nothing to choose.
-    await user.click(screen.getByRole("button", { name: "New option" }));
+    await openEditor(user, "New option");
     expect(within(screen.getByRole("group", { name: "New option" })).queryByRole("radio", { name: /only/i })).not.toBeInTheDocument();
   });
 });

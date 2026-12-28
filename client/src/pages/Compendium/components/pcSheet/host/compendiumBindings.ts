@@ -155,6 +155,7 @@ async function catalogWrite(
     return scope.isCurrent() && scope.isCampaignCurrent?.() !== false ? { kind: "ok", detail } : { kind: "unavailable" };
   } catch (error) {
     if (error instanceof PcCatalogHttpError) {
+      if (error.conflict) return { kind: "failed", message: error.message, conflict: error.conflict };
       if (error.status === 400) return { kind: "invalid", issues: error.issues ?? [{ path: "", message: error.message }] };
       if ([401, 403, 404].includes(error.status)) return { kind: "unavailable" };
     }

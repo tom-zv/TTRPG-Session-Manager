@@ -223,7 +223,7 @@ test('a spell an item casts follows that spell, and not an item, option or creat
   const creature = await createEntity('Ember');
   const renames: Array<[string, object]> = [
     [`/items/${item.id}`, itemInput('Ash')],
-    [`/pc-options/${option.id}`, { ...option.authoring, name: 'Ash' }],
+    [`/pc-options/${option.id}`, { ...option.authoring, expectedRevision: option.revision, name: 'Ash' }],
     [`/entities/${creature.templateId}`, { data: { name: 'Ash' } }],
   ];
   for (const [path, body] of renames) expect((await send('put', path, body).expect(200)).body).toMatchObject({ renamed: { total: 0 } });

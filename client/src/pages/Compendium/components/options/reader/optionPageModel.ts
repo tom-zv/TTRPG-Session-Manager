@@ -2,10 +2,11 @@ import {
   isTextSuggestion, type PcAbilityMinimums, type PcCatalogChoice, type PcCatalogEquipmentSuggestion, type PcCatalogLinkedOption, type PcCatalogOptionDetail,
   type PcCatalogProficiency, type PcCatalogResource, type PcCatalogSection,
 } from "shared/DTO/pcCatalog/types.js";
-import { fitsReferenceTag, importedAsWords, parseInlineTags, parseRichTextBlocks, stripInlineTags } from "shared/domain/dnd5e/richText.js";
+import { fitsReferenceTag, parseInlineTags, parseRichTextBlocks, stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcBranchChoices, pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { classTable } from "../editor/classTableModel.js";
 import { ABILITY_WORDS, choiceLabel, choiceSummary } from "./optionFacts.js";
+import { printedQuestions, textLists } from "./printedChoices.js";
 
 // What an option's Compendium page prints, and where. Pure: every name comes from the detail as this
 // viewer reads it, so an option hidden from them is simply not here.
@@ -41,45 +42,6 @@ function askedChoices(detail: PcCatalogOptionDetail): AskedChoice[] {
     return { choice, level: choice.level, line: { key: choice.key, label: choiceLabel(choice), ...(bare ? {} : { text: choiceSummary(choice) }) } };
   });
   return [...groups, ...(unavailable ? [{ line: { key: "unavailable-feat", label: unavailable } }] : []), ...choices];
-}
-
-const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** The words that carry a list: a sentence, or a table's column with its heading before the cells. */
-type Carrier = (words: string) => boolean;
-
-/** Whether the printed text already lists all of these: in one sentence ("A, B or C") or in one column of a table. */
-function textLists(text: string, labels: readonly string[], carries: Carrier = () => true): boolean {
-  const all = new Set(labels.map(label => label.toLowerCase()));
-  const complete = (found: readonly string[]) => new Set(found.map(entry => entry.trim().toLowerCase()).filter(entry => all.has(entry))).size === all.size;
-  const word = `(?:${[...all].sort((a, b) => b.length - a.length).map(escaped).join("|")})`;
-  const run = new RegExp(`\\b${word}(?:(?:\\s*[,;]\\s*(?:(?:or|and)\\s+)?|\\s+(?:or|and)\\s+)${word})*(?![\\w'’])`, "gi");
-  return parseRichTextBlocks(text).some(block => {
-    if (block.type === "table") return block.header.some((heading, column) => carries(heading) && complete(block.rows.map(row => row[column] ?? "")));
-    const lines = block.type === "list" ? block.items : [block];
-    return lines.flatMap(line => line.text.split(/(?<=[.!?])\s+/)).some(sentence => carries(sentence)
-      && (sentence.match(run) ?? []).some(match => complete(match.match(new RegExp(word, "gi")) ?? [])));
-  });
-}
-
-const says = (words: string, count: number) => new RegExp(`\\b(?:${count}|${COUNT_WORDS[count] ?? count})\\b`, "i").test(words);
-const SEVERAL = new RegExp(`\\b(?:${COUNT_WORDS.slice(2).join("|")}|(?:choose|choice of|any) \\d+)\\b`, "i");
-
-/**
- * Whether the text says what a finite choice asks: how many, and of what. Abilities are also listed for other
- * reasons ("Advantage on Intelligence, Wisdom, and Charisma saving throws"), so their sentence must speak of what
- * the choice gives. In doubt the choice stays: a repeated list costs less than a missing question.
- */
-function answeredByText(choice: PcCatalogChoice, texts: readonly string[]): boolean {
-  if (!(choice.kind === "ability" || choice.kind === "skill" || choice.kind === "proficiency") || choice.values.length < 2) return false;
-  if (choice.count > 1 && !texts.some(text => says(text, choice.count))) return false;
-  const subject = choice.kind !== "ability" ? undefined
-    : choice.amount !== undefined ? /\bincreas/i : choice.context === "spellcasting" ? /\bspellcasting ability\b|\bDC\b.*\bmodifier\b/i : undefined;
-  const carries: Carrier = words => (subject === undefined || subject.test(words))
-    // One of a list the text says to take several from is another question.
-    && (choice.count > 1 || says(words, 1) || !SEVERAL.test(words));
-  return texts.some(text => textLists(text, choice.values.map(value => value.label), carries));
 }
 
 // A class's traits
@@ -377,8 +339,7 @@ export function optionPage(detail: PcCatalogOptionDetail, own?: PcCatalogOptionD
       .map(reference => ({ ...reference, level: reference.level ?? reference.option.level ?? ownReference.level })) : []),
   ].flatMap(({ option, level }) => level === undefined ? [] : [{ option, level }]);
 
-  const texts = detail.sections.map(({ title, text }) => importedAsWords(stripInlineTags(title ? `${title}. ${text}` : text)))
-    .concat(detail.sections.map(section => stripInlineTags(section.text)));
+  const answeredByText = printedQuestions(detail.sections);
   const open = asked.filter(({ choice, level }) => !(choice && elsewhere.has(choice)) && !(byLevel && level !== undefined));
   const lineages = detail.kind === "species" || detail.kind === "lineage"
     ? detail.references.filter(reference => reference.relation === "variant").map(reference => reference.option) : [];
@@ -409,9 +370,9 @@ export function optionPage(detail: PcCatalogOptionDetail, own?: PcCatalogOptionD
       if (!choice) return [line];
       // The lineages have their own list below.
       if (choice.kind === "lineage" && choice.count === 1 && choice.options.length > 0 && choice.options.every(option => lineages.some(({ id }) => id === option.id))) return [];
-      if (answeredByText(choice, texts)) return [];
+      if (answeredByText(choice)) return [];
       // A background's scores stand in their row; what they rise by does not.
-      if (choice.kind === "weightedAbility" && texts.some(text => textLists(text, choice.values.map(value => value.label)))) {
+      if (choice.kind === "weightedAbility" && textLists(detail.sections, choice.values.map(value => value.label))) {
         return [{ ...line, text: choice.distributions.map(entry => entry.map(weight => `+${weight}`).join("/")).join(" or ") }];
       }
       return [line];

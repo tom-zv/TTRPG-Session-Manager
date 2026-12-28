@@ -213,7 +213,7 @@ export async function lockActiveCampaign(connection: PoolConnection, id: number)
 export async function lockOption(connection: PoolConnection, scope: PcCatalogVisibility, id: number): Promise<PcCatalogWriteRow | undefined> {
   const visibility = pcCatalogOptionVisibility("o", { ...scope, includeHidden: true });
   const [rows] = await connection.execute<PcCatalogWriteRow[]>(
-    `SELECT o.id, o.kind, o.availability, o.is_hidden, o.locally_edited, o.official
+    `SELECT o.id, o.kind, o.revision, o.availability, o.is_hidden, o.locally_edited, o.official
      FROM dnd5e.pc_catalog_options o WHERE o.id = ? AND ${visibility.sql} FOR UPDATE`,
     [id, ...visibility.params],
   );

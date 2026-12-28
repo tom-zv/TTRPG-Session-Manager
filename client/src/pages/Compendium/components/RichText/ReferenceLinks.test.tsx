@@ -438,4 +438,19 @@ describe("The { menu", () => {
     await user.keyboard("{Enter}");
     expect((field as HTMLTextAreaElement).value).not.toContain("{@option");
   });
+
+  test("creatures a tag cannot tell apart are listed but cannot be picked, and Tab picks the one it can", async () => {
+    const user = userEvent.setup();
+    const owlbears = [owlbear, { ...owlbear, templateId: 10 }, { ...owlbear, templateId: 11, source: "XMM" }];
+    server.use(http.get("/api/dnd5e/entities/summary", () => json({ entities: owlbears })));
+    render(<SourceField />, gm);
+    const field = await screen.findByLabelText("Text");
+    await user.click(field);
+    await user.keyboard("{{creature owl");
+    await user.click(await screen.findByRole("option", { name: "Owlbear (MM): several share this name" }));
+    expect(field).toHaveValue("{creature owl");
+    await user.keyboard("{Tab}");
+    expect(field).toHaveValue("{@creature Owlbear|XMM}");
+    expect(field).toHaveFocus();
+  });
 });

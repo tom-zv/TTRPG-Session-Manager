@@ -65,9 +65,9 @@ async function setup() {
   };
   const create = async (input: PcCatalogCreateInput, campaignId?: number) =>
     (await createRequest(gm, input, campaignId).expect(201)).body as PcCatalogOptionDetail;
-  const replace = (account: Account, id: number, input: object, campaignId?: number) => {
+  const replace = (account: Account, { id, revision }: PcCatalogOptionDetail, input: object, campaignId?: number) => {
     const req = http.put(`${mount}/${id}`);
-    return asToken(campaignId === undefined ? req : req.query({ campaignId }), account.token).send(input);
+    return asToken(campaignId === undefined ? req : req.query({ campaignId }), account.token).send({ ...input, expectedRevision: revision });
   };
   const visibility = (account: Account, id: number, hidden: boolean, campaignId?: number) => {
     const req = http.put(`${mount}/${id}/visibility`);
@@ -119,6 +119,18 @@ describe("PC option discovery and administration", () => {
     expect(await list(member, { campaignId: home.id, q: "' OR 1=1" })).toMatchObject({ rows: [], total: 0 });
   });
 
+  test("only replacement requires the revision, as a positive unsigned integer", async () => {
+    const { http, gm, create, createRequest, detail } = await setup();
+    const option = await create(basic);
+    for (const expectedRevision of [undefined, null, "1", 0, -1, 1.5, 4_294_967_296]) {
+      const response = await asToken(http.put(`${mount}/${option.id}`), gm.token)
+        .send({ ...basic, name: "Changed", expectedRevision }).expect(400);
+      expect(response.body.details).toMatchObject([{ path: "expectedRevision" }]);
+    }
+    await createRequest(gm, { ...basic, expectedRevision: 1 }).expect(400);
+    expect(await detail(gm, option.id)).toEqual(option);
+  });
+
   test("a GM publishes scoped or global homebrew and invalid replacements leave its fields and links intact", async () => {
     await importCatalog();
     const { gm, member, outsider, home, away, create, createRequest, detail, detailRequest, replace, list, visibility } = await setup();
@@ -142,34 +154,34 @@ describe("PC option discovery and administration", () => {
         { kind: "manual", key: "signal", label: "Signal", text: "Describe your signal." },
       ],
     } satisfies PcCatalogCreateInput;
-    const edited = (await replace(gm, local.id, update, home.id).expect(200)).body as PcCatalogOptionDetail;
+    const edited = (await replace(gm, local, update, home.id).expect(200)).body as PcCatalogOptionDetail;
     expect(edited).toMatchObject({ id: local.id, parent: { id: fighter.id }, level: 2, choices: update.choices,
       references: [{ relation: "parent", option: { id: fighter.id } }], sections: [{ text: update.description }] });
     expect(await detail(member, local.id, home.id)).toMatchObject({ choices: update.choices });
 
     const foreign = await create({ kind: "class", name: "Another Class", description: "A distant tradition." }, away.id);
-    await replace(gm, local.id, { ...update, parentId: foreign.id, name: "Changed" }, home.id).expect(400);
-    await replace(gm, local.id, { ...update, parentId: global.id }, home.id).expect(400);
-    await replace(gm, local.id, { ...update, choices: [{ ...update.choices[0], count: 2 }] }, home.id).expect(400);
-    await replace(gm, local.id, { ...update, choices: [{ kind: "catalog", key: "copy", label: "Copy", count: 1,
+    await replace(gm, edited, { ...update, parentId: foreign.id, name: "Changed" }, home.id).expect(400);
+    await replace(gm, edited, { ...update, parentId: global.id }, home.id).expect(400);
+    await replace(gm, edited, { ...update, choices: [{ ...update.choices[0], count: 2 }] }, home.id).expect(400);
+    await replace(gm, edited, { ...update, choices: [{ kind: "catalog", key: "copy", label: "Copy", count: 1,
       options: [{ id: global.id, name: "Forged target" }] }] }, home.id).expect(400);
-    await replace(gm, local.id, { ...update, placement: "global" }, home.id).expect(400);
-    await replace(gm, local.id, { ...update, importRevision: "forged" }, home.id).expect(400);
+    await replace(gm, edited, { ...update, placement: "global" }, home.id).expect(400);
+    await replace(gm, edited, { ...update, importRevision: "forged" }, home.id).expect(400);
     await createRequest(gm, { ...globalOption, upstream: { raw: "private" } }).expect(400);
     await createRequest(gm, { ...globalOption, placement: "campaign" }).expect(400);
     await createRequest(gm, { ...globalOption, references: [{ relation: "mention", optionId: local.id }] }, home.id).expect(400);
     expect(await detail(gm, local.id, home.id)).toEqual(edited);
 
     const variant = await create({ ...basic, name: "Variant Dial", parentId: global.id });
-    await replace(gm, global.id, { ...basic, parentId: variant.id }).expect(400);
-    await replace(gm, global.id, {
+    await replace(gm, global, { ...basic, parentId: variant.id }).expect(400);
+    await replace(gm, global, {
       ...basic, name: global.name, references: [{ relation: "variant", optionId: variant.id }],
     }).expect(200);
-    await replace(gm, variant.id, { ...basic, name: variant.name }).expect(400);
+    await replace(gm, variant, { ...basic, name: variant.name }).expect(400);
     expect(await detail(gm, variant.id)).toMatchObject({ parent: { id: global.id } });
 
     await visibility(gm, local.id, true, home.id).expect(200);
-    await replace(gm, local.id, { ...update, name: "Steady Aim" }, home.id).expect(200);
+    await replace(gm, edited, { ...update, name: "Steady Aim" }, home.id).expect(200);
     expect(await detail(gm, local.id, home.id)).toMatchObject({ name: "Steady Aim", placement: { campaignId: home.id, hidden: true } });
     await detailRequest(member, local.id, home.id).expect(404);
     expect(await findAssignablePcOption({ campaignId: home.id, optionId: local.id })).toBeNull();
@@ -297,7 +309,7 @@ describe("PC option discovery and administration", () => {
         { relation: "mention", optionId: beta.id },
       ],
     });
-    const replaced = (await replace(gm, guarded.id, authored.authoring!, home.id).expect(200)).body as PcCatalogOptionDetail;
+    const replaced = (await replace(gm, authored, authored.authoring!, home.id).expect(200)).body as PcCatalogOptionDetail;
     expect(replaced).toEqual(authored);
 
     const find = async (q: string) => (await list(member, { campaignId: home.id, q })).rows.map(row => row.id);
@@ -338,7 +350,7 @@ describe("PC option discovery and administration", () => {
     expect(inaccessible.body).toHaveProperty("message");
     await detailRequest(outsider, option.id, home.id).expect(404);
     await createRequest(member, basic, home.id).expect(403);
-    await replace(member, option.id, basic, home.id).expect(403);
+    await replace(member, option, basic, home.id).expect(403);
     await visibility(member, option.id, true, home.id).expect(403);
     for (const query of [
       { limit: 0 }, { limit: 101 }, { offset: -1 }, { offset: "1.5" }, { kind: "item" },
@@ -363,7 +375,7 @@ describe("PC option discovery and administration", () => {
     await dnd5ePool.query(`CREATE TRIGGER dnd5e.pc_catalog_api_relation_failure BEFORE INSERT ON dnd5e.pc_catalog_relations
       FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture relationship failure'`);
     try {
-      await replace(gm, current.id, { ...basic, name: "Changed", parentId: other.id }).expect(500);
+      await replace(gm, current, { ...basic, name: "Changed", parentId: other.id }).expect(500);
       expect(await detail(gm, current.id)).toEqual(current);
     } finally {
       await dnd5ePool.query("DROP TRIGGER dnd5e.pc_catalog_api_relation_failure");
@@ -391,7 +403,7 @@ describe("PC option lifecycle", () => {
     const { gm, rows, detail, replace } = await imported();
     for (const { id } of rows) {
       const before = await detail(gm, id);
-      expect((await replace(gm, id, before.authoring!).expect(200)).body).toEqual(before);
+      expect((await replace(gm, before, before.authoring!).expect(200)).body).toEqual(before);
     }
   });
 
@@ -404,7 +416,7 @@ describe("PC option lifecycle", () => {
     expect(priorLinks.some(link => link.target_id === null)).toBe(true);
     expect((await official(gm, fighter).expect(200)).body).toEqual(before.authoring);
 
-    const edited = (await replace(gm, fighter, { ...before.authoring!, name: "Weapon Master" }).expect(200)).body as PcCatalogOptionDetail;
+    const edited = (await replace(gm, before, { ...before.authoring!, name: "Weapon Master" }).expect(200)).body as PcCatalogOptionDetail;
     expect(edited).toEqual({
       ...before, name: "Weapon Master", origin: "edited", revision: before.revision! + 1,
       authoring: { ...before.authoring, name: "Weapon Master" }, renamed: expect.objectContaining({ total: 0 }),
@@ -435,7 +447,7 @@ describe("PC option lifecycle", () => {
     const fighter = idOf("class", "Fighter");
     const before = await detail(gm, fighter);
     const priorLinks = await links(fighter);
-    await replace(gm, fighter, { kind: "class", name: "Rebuilt", description: "Nothing left." }).expect(200);
+    await replace(gm, before, { kind: "class", name: "Rebuilt", description: "Nothing left." }).expect(200);
     expect((await links(fighter)).every(link => link.target_id === null)).toBe(true);
     expect((await reset(gm, fighter).expect(200)).body).toEqual({
       ...before, revision: before.revision! + 2, renamed: expect.objectContaining({ total: 0 }),
@@ -463,7 +475,7 @@ describe("PC option lifecycle", () => {
       const { id } = await create(input);
       const before = await detail(gm, id);
       const edited = { ...before.authoring!, name: input.name + " revised" };
-      await replace(gm, id, edited).expect(200);
+      await replace(gm, before, edited).expect(200);
       const saved = await detail(gm, id);
       const rules = { choices: input.choices ?? [], metadata: input.metadata ?? {} };
       expect(saved).toMatchObject({ ...rules, authoring: edited, revision: before.revision! + 1 });
@@ -481,7 +493,7 @@ describe("PC option lifecycle", () => {
         { choices: [{ ...book, destination: undefined }] },
         { choices: [{ ...mastery, mastery: undefined }] },
       ] : [];
-      for (const patch of invalid) await replace(gm, id, { ...edited, ...patch }).expect(400);
+      for (const patch of invalid) await replace(gm, saved, { ...edited, ...patch }).expect(400);
       expect(await detail(gm, id)).toEqual(saved);
     }
   });
@@ -501,14 +513,15 @@ describe("PC option lifecycle", () => {
     await importCatalog({ rules });
     const { gm, list, detail, official, replace, reset, duplicate } = await setup();
     const fighter = (await list(gm, { kind: "class", q: "Fighter" })).rows[0].id;
-    const { metadata, authoring } = await detail(gm, fighter);
+    const original = await detail(gm, fighter);
+    const { metadata, authoring } = original;
     expect(metadata).toMatchObject(rules);
     expect((await official(gm, fighter).expect(200)).body.metadata).toEqual(metadata);
-    expect((await replace(gm, fighter, { ...authoring!, name: "Runeguard" }).expect(200)).body).toMatchObject({ origin: "edited", metadata });
+    expect((await replace(gm, original, { ...authoring!, name: "Runeguard" }).expect(200)).body).toMatchObject({ origin: "edited", metadata });
     const copy = (await duplicate(gm, fighter).expect(201)).body as PcCatalogOptionDetail;
     expect(copy.metadata).toEqual(metadata);
     expect(copy.authoring!.metadata).toEqual(metadata);
-    await replace(gm, fighter, { ...authoring!, metadata: {} }).expect(200);
+    await replace(gm, await detail(gm, fighter), { ...authoring!, metadata: {} }).expect(200);
     expect((await reset(gm, fighter).expect(200)).body).toMatchObject({ origin: "imported", metadata });
   });
 
@@ -538,14 +551,14 @@ describe("PC option lifecycle", () => {
     for (const payload of payloads) expect(JSON.stringify(payload)).not.toContain("prerequisiteRules");
 
     // An unchanged save writes nothing.
-    await replace(gm, blast, before.authoring!).expect(200);
+    await replace(gm, before, before.authoring!).expect(200);
     expect(await stored(blast)).toMatchObject({ revision: before.revision, locally_edited: 0, content: expect.objectContaining({ prerequisiteRules: importedRules }) });
 
     // An unrelated edit keeps the rules, their guard moved to where its target now sits.
     const authoring = before.authoring!;
     const moved = { ...authoring, name: "Agonizing Strike", sections: [{ text: "House rule." }],
       references: [{ relation: "mention", optionId: alert }, ...authoring.references] };
-    await replace(gm, blast, moved).expect(200);
+    await replace(gm, before, moved).expect(200);
     const shifted = await guardOf(blast, "class:warlock|xphb");
     expect(shifted).not.toBe(importedRules[0].requires[0]);
     expect(await stored(blast)).toMatchObject({ locally_edited: 1, content: expect.objectContaining({ prerequisiteRules: rule(shifted) }) });
@@ -560,7 +573,7 @@ describe("PC option lifecycle", () => {
     for (const input of altered) {
       await reset(gm, blast).expect(200);
       expect((await stored(blast)).content.prerequisiteRules).toEqual(importedRules);
-      await replace(gm, blast, input).expect(200);
+      await replace(gm, await detail(gm, blast), input).expect(200);
       expect((await stored(blast)).content).not.toHaveProperty("prerequisiteRules");
     }
 
@@ -589,7 +602,7 @@ describe("PC option lifecycle", () => {
     expect(stored.choices).toContainEqual(expect.objectContaining({
       label: "Pick a surge", optionIds: [hidden], pendingKeys: ["classFeature:action surge|fighter|xphb|19|xphb"],
     }));
-    await replace(gm, id, stored).expect(200);
+    await replace(gm, before, stored).expect(200);
     expect(await detail(gm, id)).toEqual(before);
     const edit = {
       ...stored, metadata: { ...stored.metadata, groups: [{ id: "path", label: "Path", alternatives: [
@@ -601,11 +614,11 @@ describe("PC option lifecycle", () => {
           values: [{ category: "tool", value: "tool:pen", label: "Pen", rank: "proficient" }] },
       ],
     };
-    await replace(gm, id, edit).expect(200);
+    await replace(gm, before, edit).expect(200);
     // The ordinary token editor can replace a sole value with a plain label. Its old key
     // must not silently acquire a different meaning for a character's saved answer.
     const stripped = edit.choices.map(choice => choice.key === "craft" ? { ...choice, values: [{ value: "ink", label: "Ink" }] } : choice);
-    await replace(gm, id, { ...edit, choices: stripped }).expect(400);
+    await replace(gm, await detail(gm, id), { ...edit, choices: stripped }).expect(400);
     expect((await detail(gm, id)).authoring).toEqual(edit);
     const copy = (await duplicate(gm, id, { name: "House guard" }).expect(201)).body as PcCatalogOptionDetail;
     expect(copy.placement?.hidden).toBe(true);
@@ -639,18 +652,18 @@ describe("PC option lifecycle", () => {
       { metadata: { groups: [group, group] } },
       { metadata: { spellcasting: { progression: "full", preparation: "prepared", bookByLevel: Array<number>(21).fill(2) } } },
     ]) {
-      await replace(gm, id, { kind: "class", name: "Changed", description: "New text.", ...invalid }).expect(400);
+      await replace(gm, before, { kind: "class", name: "Changed", description: "New text.", ...invalid }).expect(400);
       expect(await detail(gm, id)).toEqual(before);
       expect(await links(id)).toEqual(priorLinks);
     }
   });
 
   test("creating, editing and duplicating an option registers an unknown source as homebrew", async () => {
-    const { http, gm, create, replace, duplicate } = await setup();
+    const { http, gm, create, detail, replace, duplicate } = await setup();
     const option = await create({ ...globalOption, source: "TIDEVALE" });
-    await replace(gm, option.id, { ...basic, source: "ASHVALE" }).expect(200);
+    await replace(gm, option, { ...basic, source: "ASHVALE" }).expect(200);
     await duplicate(gm, option.id, { source: "FROSTVALE" }).expect(201);
-    await replace(gm, option.id, { ...basic, source: "REFUSED", parentId: missingId }).expect(400);
+    await replace(gm, await detail(gm, option.id), { ...basic, source: "REFUSED", parentId: missingId }).expect(400);
     const { sources } = (await asToken(http.get("/api/dnd5e/sources"), gm.token).expect(200)).body as { sources: Dnd5eSource[] };
     for (const code of ["TIDEVALE", "ASHVALE", "FROSTVALE"]) {
       expect(sources).toContainEqual(expect.objectContaining({ code, name: code, kind: "homebrew" }));
@@ -667,11 +680,11 @@ describe("PC option lifecycle", () => {
     expect(pendingKey).toBeTypeOf("string");
     const resolvedKey = priorLinks.find(link => link.target_id !== null)!.target_key as string;
     for (const key of ["feat:alert|xphb", resolvedKey]) {
-      const refused = await replace(gm, fighter, { ...before.authoring!, sections: [{ text: "Forged.", requiresPendingKeys: [key] }] }).expect(400);
+      const refused = await replace(gm, before, { ...before.authoring!, sections: [{ text: "Forged.", requiresPendingKeys: [key] }] }).expect(400);
       expect(refused.body.details).toEqual([expect.objectContaining({ path: "sections.0.requiresPendingKeys" })]);
     }
     const choices = [{ kind: "catalog", key: "forged", label: "Forged", count: 1, optionIds: [], pendingKeys: ["feat:alert|xphb"] }];
-    const refused = await replace(gm, fighter, { ...before.authoring!, choices }).expect(400);
+    const refused = await replace(gm, before, { ...before.authoring!, choices }).expect(400);
     expect(refused.body.details).toEqual([expect.objectContaining({ path: "choices.0.pendingKeys" })]);
     expect(await detail(gm, fighter)).toEqual(before);
     expect(await links(fighter)).toEqual(priorLinks);
@@ -679,7 +692,7 @@ describe("PC option lifecycle", () => {
     const guarded = { ...globalOption, sections: [{ text: "Forged.", requiresPendingKeys: [pendingKey] }] };
     await createRequest(gm, guarded).expect(400);
     const homebrew = await create(globalOption);
-    await replace(gm, homebrew.id, { ...basic, sections: guarded.sections }).expect(400);
+    await replace(gm, homebrew, { ...basic, sections: guarded.sections }).expect(400);
     expect(await detail(gm, homebrew.id)).toEqual(homebrew);
   });
 
@@ -699,7 +712,8 @@ describe("PC option lifecycle", () => {
     expect(await snapshot()).toEqual(first.map(row => ({ ...row, updated_at: new Date(2020, 0, 1) })));
     expect(await links(idOf("class", "Fighter"))).toEqual(firstLinks);
 
-    await replace(gm, surge, { ...(await detail(gm, surge)).authoring!, sections: [{ text: "House rule." }] }).expect(200);
+    const original = await detail(gm, surge);
+    await replace(gm, original, { ...original.authoring!, sections: [{ text: "House rule." }] }).expect(200);
     await remove(gm, alert).expect(204);
     await remove(gm, champion, { cascade: 1 }).expect(204);
     await importCatalog({ surge: "Official errata.", revision: "next-revision" });
@@ -731,7 +745,7 @@ describe("PC option lifecycle", () => {
     const elf = idOf("species", "Elf");
     const elves = (await duplicate(gm, elf, { name: "Star Elf", source: "IRONVALE" }).expect(201)).body as PcCatalogOptionDetail;
     expect(elves).toMatchObject({ name: "Star Elf", source: "IRONVALE", choices: (await detail(gm, elf)).choices, metadata: (await detail(gm, elf)).metadata });
-    expect((await replace(gm, elves.id, elves.authoring!).expect(200)).body).toEqual(elves);
+    expect((await replace(gm, elves, elves.authoring!).expect(200)).body).toEqual(elves);
     await official(gm, elves.id).expect(409);
     await reset(gm, elves.id).expect(409);
 
@@ -789,11 +803,11 @@ describe("PC option lifecycle", () => {
     await setCampaigns(gm, moved.id, [away.id]).expect(200);
     const { authoring } = await detail(gm, owner.id);
     expect(authoring).toEqual(owner.authoring);
-    await replace(gm, owner.id, { ...authoring!, name: "Renamed" }).expect(200);
+    await replace(gm, owner, { ...authoring!, name: "Renamed" }).expect(200);
     expect((await detail(gm, owner.id)).authoring).toEqual({ ...authoring, name: "Renamed" });
     for (const { id } of [secret, moved]) {
       await createRequest(gm, { ...globalOption, sections: [{ text: "New.", requiresOptionIds: [id] }] }, home.id).expect(400);
-      await replace(gm, owner.id, { ...authoring!, parentId: id }).expect(400);
+      await replace(gm, await detail(gm, owner.id), { ...authoring!, parentId: id }).expect(400);
     }
   });
 
@@ -839,7 +853,7 @@ describe("PC option lifecycle", () => {
   test("a forced import does not change the kind of an option that others still link to", async () => {
     const { gm, member, home, idOf, detail, replace, create, remove } = await imported();
     const alert = idOf("feat", "Alert");
-    await replace(gm, alert, { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
+    await replace(gm, await detail(gm, alert), { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
     const subclass = await create({ kind: "subclass", name: "Watcher", description: "Keep watch.", parentId: alert, placement: "global" });
     await importCatalog({ force: true, failures: [{ key: "feat:alert|xphb", message: expect.stringContaining("cannot change kind") }] });
     expect(await detail(member, subclass.id, home.id)).toMatchObject({ parent: { id: alert, kind: "class", origin: "edited" } });
@@ -848,11 +862,12 @@ describe("PC option lifecycle", () => {
     await remove(gm, subclass.id).expect(204);
     await importCatalog({ force: true });
     expect(await detail(gm, alert)).toMatchObject({ kind: "feat", name: "Alert", origin: "imported" });
-    await replace(gm, alert, { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
+    await replace(gm, await detail(gm, alert), { kind: "class", name: "Sentinel", description: "Now a class." }).expect(200);
 
     // Agonizing Blast comes after Alert, and its own reset drops the link that blocked Alert.
     const blast = idOf("optionalFeature", "Agonizing Blast");
-    await replace(gm, blast, { ...(await detail(gm, blast)).authoring!, references: [{ relation: "mention", optionId: alert }] }).expect(200);
+    const original = await detail(gm, blast);
+    await replace(gm, original, { ...original.authoring!, references: [{ relation: "mention", optionId: alert }] }).expect(200);
     await importCatalog({ force: true });
     expect(await detail(gm, alert)).toMatchObject({ kind: "feat", origin: "imported" });
     expect(await detail(gm, blast)).toMatchObject({ origin: "imported" });
@@ -862,9 +877,9 @@ describe("PC option lifecycle", () => {
     const { gm, idOf, detail, replace } = await imported();
     const initiate = idOf("feat", "Magic Initiate");
     const cleric = idOf("feat", "Magic Initiate – Cleric");
-    await replace(gm, initiate, { kind: "feat", name: "Magic Initiate", description: "No variants." }).expect(200);
-    await replace(gm, cleric, { kind: "feat", name: "Cleric Initiate", description: "On its own." }).expect(200);
-    await replace(gm, initiate, { kind: "feat", name: "Magic Initiate", description: "Now below it.", parentId: cleric }).expect(200);
+    await replace(gm, await detail(gm, initiate), { kind: "feat", name: "Magic Initiate", description: "No variants." }).expect(200);
+    await replace(gm, await detail(gm, cleric), { kind: "feat", name: "Cleric Initiate", description: "On its own." }).expect(200);
+    await replace(gm, await detail(gm, initiate), { kind: "feat", name: "Magic Initiate", description: "Now below it.", parentId: cleric }).expect(200);
     const before = await detail(gm, cleric);
     await importCatalog({ force: true, only: "feat:magic initiate; cleric|xphb", failures: [
       { key: "feat:magic initiate; cleric|xphb", message: expect.stringContaining("cycle") },
@@ -878,7 +893,7 @@ describe("PC option lifecycle", () => {
     const { gm, member, home, idOf, detail, replace, reset } = await imported();
     const fighter = idOf("class", "Fighter");
     const champion = idOf("subclass", "Champion");
-    await replace(gm, champion, { kind: "subclass", name: "Detached", description: "On its own." }).expect(200);
+    await replace(gm, await detail(gm, champion), { kind: "subclass", name: "Detached", description: "On its own." }).expect(200);
     const other = await dnd5ePool.getConnection();
     try {
       await other.beginTransaction();
@@ -915,7 +930,7 @@ describe("PC option lifecycle", () => {
     const pendingKeys = before.authoring!.choices.flatMap(choice => "optionIds" in choice ? choice.pendingKeys ?? [] : []);
     expect(pendingKeys).toHaveLength(1);
     const choices = [{ kind: "lineage", key: "x", label: "X", count: 1, optionIds: [], pendingKeys }];
-    await replace(gm, fighter, { ...before.authoring!, choices }).expect(400);
+    await replace(gm, before, { ...before.authoring!, choices }).expect(400);
     expect(await detail(gm, fighter)).toEqual(before);
   });
 

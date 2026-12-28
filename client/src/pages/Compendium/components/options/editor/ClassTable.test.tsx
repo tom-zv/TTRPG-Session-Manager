@@ -166,6 +166,20 @@ describe("Class table", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retry save" })).not.toBeInTheDocument());
   });
 
+  test("creating a feature cannot confirm an overwrite, but Retry save can", async () => {
+    const conflict = { code: "stale-option" as const, revision: 3, authoring: { ...runeWarden(), name: "Other Warden" } };
+    const { catalog, user } = open(`/compendium?option=${WARDEN}&edit=1`, (kind, call) =>
+      kind === "update" && call <= 2 ? { kind: "failed", message: "Changed", conflict } : undefined);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/overwrite revision 3/i);
+    await createInline(user, "Rune Lore", 2);
+    await user.click(await screen.findByRole("button", { name: "Retry save" }));
+    expect(catalog.calls.updates.map(({ input }) => input.expectedRevision)).toEqual([1, 1, 3]);
+    expect(catalog.calls.creates).toHaveLength(1);
+    await waitFor(() => expect(levelFeatures(2)).toEqual(["Rune Lore"]));
+  });
+
   test("moving and reordering features changes only their levels and order, and other links stay", async () => {
     const { catalog, user } = open(`/compendium?option=${WARDEN}&edit=1`);
     await screen.findByRole("group", { name: "Features by level" });

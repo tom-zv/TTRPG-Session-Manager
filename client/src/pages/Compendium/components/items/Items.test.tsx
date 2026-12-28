@@ -71,6 +71,13 @@ type Catalog = {
   writes: Array<{ method: string; id?: number; body?: unknown }>;
 };
 
+/** A promise for `Catalog.holds`, settled by `release`. */
+const hold = () => {
+  let release = () => {};
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+};
+
 const signedIn = () => Number(localStorage.getItem("test-user-id"));
 const viewerIsGm = () => signedIn() === gm.id;
 
@@ -2096,11 +2103,6 @@ describe("Item references in text", () => {
   };
   const spellCard = async () =>
     within(await screen.findByLabelText("Spell details")).findByRole("article", { name: "Arcane Lock" });
-  const hold = () => {
-    let release = () => {};
-    const promise = new Promise<void>(resolve => { release = resolve; });
-    return { promise, release };
-  };
 
   test("a spell's description and higher-level text link the items they name, and the link opens Items", async () => {
     const user = userEvent.setup();
@@ -2228,10 +2230,10 @@ describe("The { reference menu in an item description", () => {
     expect(description.selectionStart).toBe(description.value.length);
     expect(menu()).not.toBeInTheDocument();
 
-    // Tab locks the type and picks too; a specific's row names its base printing.
+    // Tab locks the type and picks too. The two "+1 Longsword" printings share one tag, so neither is offered.
     await user.keyboard(" from {{i{Tab}long");
     await screen.findByRole("option", { name: "Longsword (XPHB)" });
-    expect(options()).toEqual(["+1 Longsword (DMG)Longsword (PHB)", "+1 Longsword (DMG)Longsword (XPHB)", "Longsword (PHB)", "Longsword (XPHB)"]);
+    expect(options()).toEqual(["+1 Longsword (DMG): several share this name", "Longsword (PHB)", "Longsword (XPHB)"]);
     await user.keyboard("{ArrowUp}{Tab}");
     expect(description).toHaveValue("Casts {@spell Fireball|XPHB} from {@item Longsword|XPHB}");
     expect(description).toHaveFocus();
@@ -2365,6 +2367,89 @@ describe("The { reference menu in an item description", () => {
     expect(await screen.findByRole("option", { name: "No items match." })).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{Enter}");
     expect(description).toHaveValue("{@spell Moonbeam Glow} {i moonbeam");
+  });
+
+  test("an item whose name and book another item shares cannot be picked by Enter, Tab or a click", async () => {
+    const user = userEvent.setup();
+    serveCatalog(CATALOG);
+    const { description } = await openDescription();
+
+    await typeInto(user, description, "{{i +1 long");
+    const row = await screen.findByRole("option", { name: "+1 Longsword (DMG): several share this name" });
+    expect(options()).toHaveLength(1);
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(description).not.toHaveAttribute("aria-activedescendant");
+    await user.keyboard("{Enter}{Tab}");
+    fireEvent.click(row);
+    expect(description).toHaveValue("{i +1 long");
+    expect(description).toHaveFocus();
+    expect(description.selectionStart).toBe(description.value.length);
+  });
+
+  test("an item is not offered when the one sharing its name and book lies past the results read, and its other printing links to itself after Save", async () => {
+    const user = userEvent.setup();
+    const fillers = Array.from({ length: 18 }, (_, index) => item(200 + index, `Zeal Blade ${index + 1}`));
+    const twins = [item(300, "Zeal Blade"), item(301, "Zeal Blade", { source: "XPHB" })];
+    const catalog = serveCatalog([...CATALOG, ...twins, ...fillers]);
+    const twin = item(302, "Zeal Blade");
+    // Only the name lookup knows the twin, as when the search has more matches than the menu reads.
+    server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+      const { refs } = (await request.json()) as { refs: ItemRef[] };
+      const known = [...catalog.stored.values()].map(stored => stored.item).concat(twin);
+      return json({ results: refs.map(ref => {
+        const named = known.filter(entry => entry.name === ref.name && (!ref.source || entry.source === ref.source));
+        return { ref, item: named.length === 1 ? named[0] : null };
+      }) });
+    }));
+    const { description } = await openDescription();
+
+    await typeInto(user, description, "{{i zeal blade");
+    await screen.findByRole("option", { name: "Zeal Blade (PHB): several share this name" });
+    // The first row that can be picked is highlighted, below the one that cannot.
+    const other = screen.getByRole("option", { name: "Zeal Blade (XPHB)" });
+    expect(description).toHaveAttribute("aria-activedescendant", other.id);
+    await user.keyboard("{Enter}");
+    expect(description).toHaveValue("{@item Zeal Blade|XPHB}");
+
+    act(() => description.blur());
+    await user.click(saveButton());
+    await waitFor(() => expect(catalog.writes).toHaveLength(1));
+    await user.click(await within(await card("Secret Blade")).findByRole("button", { name: "Zeal Blade" }));
+    await screen.findByRole("dialog", { name: "Zeal Blade" });
+    await waitFor(() => expect(catalog.detailRequests).toContain(301));
+    expect(catalog.detailRequests).not.toContain(300);
+  });
+
+  test("an item whose name a tag cannot hold is left out", async () => {
+    const user = userEvent.setup();
+    serveCatalog([...CATALOG, item(300, "Rope | Knotted"), item(301, "Rope {Silk}"), item(302, "Rope")]);
+    const { description } = await openDescription();
+
+    await typeInto(user, description, "{{i rope");
+    await screen.findByRole("option", { name: "Rope (PHB)" });
+    expect(options()).toEqual(["Rope (PHB)"]);
+  });
+
+  test("items wait for the check that their tags name them, and a failed check offers none", async () => {
+    const user = userEvent.setup();
+    const catalog = serveCatalog(CATALOG);
+    const resolve = hold();
+    catalog.holds.resolve = resolve.promise;
+    const { description } = await openDescription();
+
+    await typeInto(user, description, "{{i bag");
+    await waitFor(() => expect(catalog.resolveRequests).toEqual([[{ name: "Bag of Holding", source: "DMG" }]]));
+    expect(options()).toEqual(["Searching…"]);
+    await user.keyboard("{Enter}");
+    expect(description).toHaveValue("{i bag");
+    resolve.release();
+    await screen.findByRole("option", { name: "Bag of Holding (DMG)" });
+
+    server.use(http.post("/api/dnd5e/items/resolve", () => apiError(500, "Unavailable")));
+    await user.keyboard("{Backspace}{Backspace}{Backspace}secret");
+    await screen.findByRole("option", { name: "The item search failed." });
+    await user.keyboard("{Enter}");
+    expect(description).toHaveValue("{i secret");
   });
 
   test("on a coarse pointer, { opens the menu with focus kept in the text, and Space chooses the highlighted type", async () => {

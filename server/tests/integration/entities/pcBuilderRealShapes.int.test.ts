@@ -654,8 +654,8 @@ describe('05-R4/R5/R6: Way of the Four Elements grants Elemental Attunement once
     const { http, gm, campaign, player, byId, monk, tradition } = world;
     const mist = await world.discipline('Mist Stance');
     const path = `/api/dnd5e/pc-options/${tradition.id}`;
-    const original = (await byId(tradition.id, gm.token)).authoring!;
-    await asToken(http.put(path), gm.token).send({ ...original, sections: [{ text: 'Choose freely.' }] }).expect(200);
+    const original = await byId(tradition.id, gm.token);
+    await asToken(http.put(path), gm.token).send({ ...original.authoring, expectedRevision: original.revision, sections: [{ text: 'Choose freely.' }] }).expect(200);
     await world.hide(monk.id);
     await world.importTradition(true, 'new-grant');
 
@@ -872,9 +872,9 @@ describe('05-R4/R5/R6: Way of the Four Elements grants Elemental Attunement once
     expect(held.choices.map(choice => choice.selections.map(selection => selection.label))).toEqual([['Elemental Attunement']]);
 
     // The GM gives the feat Elemental Attunement outright.
-    const authoring = (await world.byId(student.id, world.gm.token)).authoring!;
+    const { authoring, revision } = await world.byId(student.id, world.gm.token);
     await asToken(world.http.put(`/api/dnd5e/pc-options/${student.id}`), world.gm.token)
-      .send({ ...authoring, references: [...authoring.references, { relation: 'grant', optionId: attunement.id }] }).expect(200);
+      .send({ ...authoring, expectedRevision: revision, references: [...authoring!.references, { relation: 'grant', optionId: attunement.id }] }).expect(200);
     const refreshed = (await world.command({ kind: 'refreshOrigin', originRef: `feature:${held.id}`, expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
     expect(refreshed.refreshIssues?.map(issue => issue.message)).toEqual(['Elemental Disciplines no longer fits and was removed: Elemental Attunement.']);
     sheet = await world.read();
@@ -1441,7 +1441,7 @@ describe('level 20 score capstones through the real import, build save, reload a
     };
     /** The GM edits the capstone's rules after the character took it. */
     const edit = async (metadata: PcCatalogOptionDetail['metadata']) => {
-      await asToken(http.put(`/api/dnd5e/pc-options/${feature.id}`), gm.token).send({ kind: 'classFeature', name: feature.name, level: 20, description: 'Edited.', metadata }).expect(200);
+      await asToken(http.put(`/api/dnd5e/pc-options/${feature.id}`), gm.token).send({ expectedRevision: feature.revision, kind: 'classFeature', name: feature.name, level: 20, description: 'Edited.', metadata }).expect(200);
       const edited = await detail(feature.id);
       expect(edited.metadata).toEqual(metadata);
       catalog.set(feature.id, edited);

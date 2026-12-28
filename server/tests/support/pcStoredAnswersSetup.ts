@@ -159,7 +159,11 @@ export async function packages(filter: SourceFilter) {
   const show = (kind: string, name: string) => asToken(http.put(`${options}/${idOf(kind, name)}/visibility`), gm.token).send({ hidden: false }).expect(200);
   const command = (body: object) => asToken(http.post(url('/commands')), player.token).send(body);
   /** A GM's edit of a homebrew option, as the editor sends it whole. */
-  const replace = (id: number, input: object) => asToken(http.put(`${options}/${id}`), gm.token).send(input).expect(200);
+  const replace = async (id: number, input: object) => {
+    const path = `${options}/${id}`;
+    const { revision } = (await asToken(http.get(path), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    return asToken(http.put(path), gm.token).send({ ...input, expectedRevision: revision }).expect(200);
+  };
   /** Hides or shows one option by ID, when two share a name (PHB and XPHB Lucky). */
   const setHidden = (optionId: number, hidden: boolean) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
   const gmRead = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;

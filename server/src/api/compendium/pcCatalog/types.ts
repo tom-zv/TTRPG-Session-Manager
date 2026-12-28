@@ -33,6 +33,7 @@ export interface PcCatalogListRow extends RowDataPacket, Omit<PcCatalogIdentityR
 }
 
 export interface PcCatalogWriteRow extends RowDataPacket {
+  revision: number;
   id: number;
   kind: PcCatalogKind;
   availability: "all" | "listed";

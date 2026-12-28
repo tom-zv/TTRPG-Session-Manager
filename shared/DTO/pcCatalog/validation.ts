@@ -22,7 +22,7 @@ import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.
 import { pcSharedDailyListKey, pcSpellAllowanceKey } from "./spellGrants.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata, type PcCatalogTableColumn,
-  type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
+  type PcCatalogOptionInput, type PcCatalogReplaceInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
   type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
   type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput, PC_ROLL_BONUS_VALUES, type PcRollBonus, type PcCatalogPoolRule,
 } from "./types.js";
@@ -332,6 +332,7 @@ const optionFields = {
   choices: optional(list(choice)), parentId: optional(optionId), references: optional(list(reference)),
 };
 const optionShape = object<PcCatalogOptionInput>(optionFields);
+const replaceShape = object<PcCatalogReplaceInput>({ ...optionFields, expectedRevision: integer(1, 4_294_967_295) });
 const createShape = object<PcCatalogCreateInput>({ ...optionFields, placement: optional((value, path) => {
   if (typeof value !== "object") return oneOf("global", "campaign")(value, path);
   const placement = validatePlacement(value);
@@ -671,6 +672,8 @@ export function validatePcCatalogCreate(value: unknown): WriteValidation<PcCatal
   return placement.ok ? { ok: true, value: { ...result.value, placement: placement.value } } : { ok: false, issues: [issue("placement", placement.error)] };
 }
 export const validatePcCatalogOption = (value: unknown): WriteValidation<PcCatalogOptionInput> => validateOption(value, optionShape, true);
+
+export const validatePcCatalogReplace = (value: unknown): WriteValidation<PcCatalogReplaceInput> => validateOption(value, replaceShape, true);
 
 export function validatePcCatalogDuplicate(value: unknown): WriteValidation<PcCatalogDuplicateInput> {
   const error = duplicateShape(value, "");

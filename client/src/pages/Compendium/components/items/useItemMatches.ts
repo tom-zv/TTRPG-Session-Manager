@@ -16,7 +16,7 @@ const SEARCH_DELAY_MS = 250;
 export function useItemMatches(
   viewer: ItemViewer | undefined,
   text: string,
-  options: { excludeSpecifics?: boolean; excludeId?: number; limit?: number } = {},
+  options: { excludeSpecifics?: boolean; excludeId?: number } = {},
 ) {
   const typed = text.trim().slice(0, ITEM_LIST_LIMITS.query);
   const query = useDebouncedValue(typed, SEARCH_DELAY_MS);
@@ -25,12 +25,12 @@ export function useItemMatches(
     specifics: options.excludeSpecifics ? false : undefined,
   });
   const pages = searched ? results.data?.pages ?? [] : [];
-  const all: ItemSummary[] = pages.flatMap(page => page.items).filter(item => item.id !== options.excludeId);
+  const items: ItemSummary[] = pages.flatMap(page => page.items).filter(item => item.id !== options.excludeId);
   const pending = Boolean(viewer) && typed !== "" && (typed !== query || results.isPlaceholderData || results.isPending);
   return {
     query: searched,
     results,
-    items: options.limit === undefined ? all : all.slice(0, options.limit),
+    items,
     total: pages[0]?.total ?? 0,
     shown: pages.reduce((count, page) => count + page.items.length, 0),
     pending,

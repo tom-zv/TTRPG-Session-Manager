@@ -10,8 +10,8 @@ import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { createContext, useContext } from "react";
 import type {
-  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
-  PcCatalogPage, PcCatalogQuery, PcCatalogWriteResult,
+  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogReplaceInput,
+  PcCatalogPage, PcCatalogQuery, PcCatalogRevisionConflict, PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import { assignablePcCatalogDetail } from "shared/DTO/pcCatalog/assignable.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
@@ -32,7 +32,7 @@ export type PcCatalogWriteOutcome =
   | { kind: "ok"; detail?: PcCatalogWriteResult }
   | { kind: "invalid"; issues: WriteIssue[] }
   | { kind: "unavailable" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; conflict?: PcCatalogRevisionConflict };
 
 export function classSpellList(build: PcBuild, entry: PcClass | undefined) {
   if (!entry) return undefined;
@@ -147,8 +147,8 @@ export type PcCatalogAdapter = {
   useArtificer?: (sheet: PcSheet, craft?: string) => PcCatalogLoad<ArtificerOptions>;
   /** GM: `POST /pc-options`. New rows start visible. */
   create: (input: PcCatalogCreateInput) => Promise<PcCatalogWriteOutcome>;
-  /** GM, homebrew only: `PUT /pc-options/:id`, a whole replacement (start from `detail.authoring`). */
-  update: (id: number, input: PcCatalogOptionInput) => Promise<PcCatalogWriteOutcome>;
+  /** GM: replace the whole option from the draft’s authoring copy and revision. */
+  update: (id: number, input: PcCatalogReplaceInput) => Promise<PcCatalogWriteOutcome>;
   /** GM: hide or show any row. Hosts refresh every catalog read for the campaign afterwards. */
   setVisibility: (id: number, hidden: boolean) => Promise<PcCatalogWriteOutcome>;
   /** GM, standalone Compendium library: reset, duplicate, delete and campaigns. Absent where the host offers none. */

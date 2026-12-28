@@ -40,8 +40,10 @@ export async function setup() {
     (await asToken(http.post(from ? `${options}?campaignId=${from}` : options), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
   const detail = async (optionId: number, token = gm.token) =>
     (await asToken(http.get(`${options}/${optionId}?campaignId=${campaign.id}`), token).expect(200)).body as PcCatalogOptionDetail;
-  const edit = async (optionId: number, change: Partial<PcCatalogCreateInput>) =>
-    asToken(http.put(`${options}/${optionId}`), gm.token).send({ ...(await detail(optionId)).authoring, ...change }).expect(200);
+  const edit = async (optionId: number, change: Partial<PcCatalogCreateInput>) => {
+    const { authoring, revision } = await detail(optionId);
+    return asToken(http.put(`${options}/${optionId}`), gm.token).send({ ...authoring, ...change, expectedRevision: revision }).expect(200);
+  };
   const hide = (optionId: number, hidden = true) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
   const remove = (optionId: number) => asToken(http.delete(`${options}/${optionId}?cascade=1`), gm.token);
   const onList = (id: number, optionId: number) => asToken(http.put(`/api/dnd5e/spells/${id}/lists`), gm.token).send({ optionIds: [optionId] }).expect(200);

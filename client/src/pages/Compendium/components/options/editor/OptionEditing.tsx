@@ -1,13 +1,32 @@
-import { useLayoutEffect, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { useItemViewer } from "../../../hooks/useItemViewer.js";
 import type { PcCatalogAdapter } from "../../pcSheet/catalogAdapter.js";
 import { UnsavedBar } from "../../sheetEditor/DraftSlot.js";
-import { OptionEditor } from "./OptionEditor.js";
 import { dropOptionSlot, isWorthKeepingOption, optionSlotName, startOptionSlot, useOptionSlot, type OptionEditTarget } from "./optionDraftStore.js";
 import styles from "./OptionEditor.module.css";
+
+function EditorUnavailable({ onCancel }: { onCancel: () => void }) {
+  return (
+    <div role="alert">
+      <p>The option editor could not load.</p>
+      <Button size="sm" onClick={() => window.location.reload()}>Reload</Button> <Button size="sm" onClick={onCancel}>Back</Button>
+    </div>
+  );
+}
+
+// Only the GM's edit pane needs the authoring tools. Keep the list and draft slot
+// outside the boundary so a failed download still lets the GM return to reading.
+const OptionEditor = lazy(async () => {
+  // Catch the whole load, including the stylesheet Vite preloads before the module.
+  try {
+    return { default: (await import("./OptionEditor.js")).OptionEditor };
+  } catch {
+    return { default: EditorUnavailable };
+  }
+});
 
 /**
  * The draft as this campaign and account see it: `shown` while its option is the one in edit mode,
@@ -64,15 +83,17 @@ export function OptionEditorPane({ catalog, target, actions, onEnd }: {
 
   if (shown && viewer) {
     return (
-      <OptionEditor
-        key={shown.serial}
-        slot={shown}
-        catalog={catalog}
-        viewer={viewer}
-        actions={dirty => record && actions(record, dirty)}
-        onCancel={() => { dropOptionSlot(); onEnd(); }}
-        onSaved={saved => { dropOptionSlot(); onEnd(saved ?? record ?? undefined); }}
-      />
+      <Suspense fallback={<p className={styles.hint} role="status">Loading option editor…</p>}>
+        <OptionEditor
+          key={shown.serial}
+          slot={shown}
+          catalog={catalog}
+          viewer={viewer}
+          actions={dirty => record && actions(record, dirty)}
+          onCancel={() => { dropOptionSlot(); onEnd(); }}
+          onSaved={saved => { dropOptionSlot(); onEnd(saved ?? record ?? undefined); }}
+        />
+      </Suspense>
     );
   }
   if (kept) {

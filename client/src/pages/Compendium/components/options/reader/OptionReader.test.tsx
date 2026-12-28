@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -262,6 +262,95 @@ test.each([
   renderPage([option(50, "feat", "Plain Gift", { sections: [{ text }], choices: [choice] })]);
   await screen.findByRole("article", { name: "Plain Gift" });
   expect(screen.queryByRole("region", { name: "Choices" })).not.toBeInTheDocument();
+});
+
+const trained = (key: string, count: number, ...labels: string[]): PcCatalogChoice => /tools|set/i.test(labels[0])
+  ? { kind: "proficiency", key, label: `Training ${key}`, count, values: skills(...labels).map(value => ({ ...value, category: "tool" })) }
+  : { kind: "skill", key, label: `Training ${key}`, count, values: skills(...labels) };
+const lore = ["Arcana", "History", "Nature"];
+const gear = ["Mason's Tools", "Potter's Tools", "Smith's Tools"];
+const gearTable = (words: string) => `${words}\n\n| Tool | Gear |\n| Mason's Tools | Block |\n| Potter's Tools | Jug |\n| Smith's Tools | Nail |`;
+/** The questions the page asks, or none when it has no such part. */
+const asked = () => {
+  const part = screen.queryByRole("region", { name: "Choices" });
+  return part ? within(part).getAllByRole("listitem").map(item => item.textContent) : [];
+};
+
+test("a choice stays when its list is printed with another count, whatever another sentence counts", async () => {
+  renderPage([option(50, "feat", "Scholar", {
+    sections: [
+      { title: "Studies", text: "You gain proficiency in one of the following skills: Arcana, History, or Nature." },
+      { title: "Charm", text: "You gain proficiency in two of the following skills: Deception, Performance, or Persuasion." },
+      { title: "Uses", text: "You can use this feature two times." },
+    ],
+    choices: [trained("edited", 2, ...lore), trained("printed", 2, "Deception", "Performance", "Persuasion")],
+  })]);
+  await screen.findByRole("article", { name: "Scholar" });
+  expect(asked()).toEqual(["Training edited: Choose 2 of Arcana, History, Nature"]);
+});
+
+test.each([
+  ["two, where the nearer count is another's", 2, lore, "You learn two languages and gain proficiency in one of the following skills: Arcana, History, or Nature."],
+  ["two, where only languages are counted", 2, lore, "You learn two languages and gain proficiency in Arcana, History, or Nature."],
+  ["one, where the nearer count is two", 1, lore, "You learn one language and gain proficiency in two of these skills: Arcana, History, or Nature."],
+  ["one, where the count follows the list", 1, lore, "Of Arcana, History, or Nature, choose two."],
+  ["one, where the next sentence counts", 1, lore, "Your options are Arcana, History, or Nature. Choose two."],
+  ["one, where both are given", 1, ["Arcana", "History"], "You gain proficiency in Arcana and History."],
+  ["one, where the words before a list count two", 1, lore, "Choose two of the following:\n\n- Arcana, History, or Nature\n- Any language"],
+  ["one, where a list's own item has a level", 1, lore, "Choose two of the following:\n\n- At level 3, Arcana, History, or Nature"],
+  ["one, where a list's own item has a level and its lead-in only counts", 1, lore, "You gain proficiency in two of the following skills:\n\n- At level 3, Arcana, History, or Nature"],
+  ["two, where two is how many there are", 2, ["Arcana", "History"], "Choose one of two skills: Arcana or History."],
+  ["three, where three is how many there are", 3, lore, "Choose two of the following three skills: Arcana, History, or Nature."],
+  ["two, where the text goes on to other skills", 2, lore, "You gain proficiency in Arcana, History, or Nature, and in two skills of your choice."],
+  ["one of a table to take 2 from", 1, gear, gearTable("You gain proficiency with 2 tools of your choice.")],
+  ["one, where the text takes one or more", 1, lore, "Choose one or more of the following: Arcana, History, or Nature."],
+  ["three, where a value's own name has the number", 3, ["Dice Set", "Dragonchess Set", "Three-Dragon Ante Set"], "You gain proficiency with a dice set, dragonchess set, or Three-Dragon Ante Set."],
+  ["two, at a level of that number", 2, lore, "At level 2, you gain proficiency in Arcana, History, or Nature."],
+  ["two of a table to take three from", 2, gear, gearTable("Choose three tools. You can use them two times.")],
+  ["one of a table to take three from", 1, gear, gearTable("Choose three tools from the table.")],
+  ["one of a table that asks nothing", 1, gear, gearTable("You craft faster with the right tools.")],
+])("a choice of %s, stays", async (_, count, labels, text) => {
+  renderPage([option(50, "feat", "Edited Gift", { sections: [{ text }], choices: [trained("edited", count, ...labels)] })]);
+  await screen.findByRole("article", { name: "Edited Gift" });
+  expect(asked()).toEqual([`Training edited: Choose ${count} of ${labels.join(", ")}`]);
+});
+
+test.each([
+  ["a digit", 2, lore, [{ text: "Choose 2 of these skills: Arcana, History, or Nature." }]],
+  ["a number word after another's count", 2, lore, [{ text: "You learn one language and gain proficiency in two skills of your choice: Arcana, History, or Nature." }]],
+  ["the words after the list", 2, lore, [{ text: "Of Arcana, History, or Nature, choose two." }]],
+  ["words that also say how many there are", 1, ["Arcana", "History"], [{ text: "Choose one of two skills: Arcana or History." }]],
+  ["the words before a list whose item has a level", 2, lore, [{ text: "You gain proficiency in two of the following skills:\n\n- At level 3, Arcana, History, or Nature" }]],
+  ["a digit before a table", 2, gear, [{ text: gearTable("You gain proficiency with 2 tools of your choice.") }]],
+  ["the words before a list", 2, lore, [{ text: "Choose two of the following:\n\n- Arcana, History, or Nature" }]],
+  ["the sentence before a bare list", 2, lore, [{ text: "Choose two skills. Arcana, History, or Nature." }]],
+  ["a table's column heading", 2, gear, [{ text: gearTable("Tools.").replace("| Tool |", "| Choose two tools |") }]],
+  ["a sentence naming the table", 2, gear, [
+    { title: "Training", text: "You gain proficiency with two different Artisan's Tools of your choice from the Fast Crafting table." },
+    { title: "Fast Crafting", text: gearTable("You can craft one piece of gear from the Fast Crafting table. It lasts a day.") },
+  ]],
+])("a choice is not repeated when its count is in %s", async (_, count, labels, sections) => {
+  renderPage([option(50, "feat", "Faithful Gift", { sections, choices: [trained("printed", count, ...labels)] })]);
+  await screen.findByRole("article", { name: "Faithful Gift" });
+  expect(asked()).toEqual([]);
+});
+
+test("a printed sentence answers one of two questions over the same names", async () => {
+  const text = "You gain proficiency in one of the following skills: Arcana, History, or Nature.";
+  renderPage([option(50, "feat", "Twice Taught", { sections: [{ text }], choices: [trained("more", 2, ...lore), trained("first", 1, ...lore), trained("again", 1, ...lore)] })]);
+  await screen.findByRole("article", { name: "Twice Taught" });
+  expect(asked()).toEqual(["Training more: Choose 2 of Arcana, History, Nature", "Training again: Choose 1 of Arcana, History, Nature"]);
+});
+
+test.each(["first", "last"])("a sentence about a replacement answers only the replacement, asked %s", async place => {
+  const text = "If you already have proficiency in Persuasion, choose one of the following skills instead: Arcana, History, or Nature.";
+  const replacement: PcCatalogChoice = {
+    kind: "proficiency", key: "instead", label: "Replacement", count: 1, substituteFor: "persuasion", values: skills(...lore).map(value => ({ ...value, category: "skill" })),
+  };
+  const choices = [replacement, trained("plain", 1, ...lore)];
+  renderPage([option(50, "feat", "Courtier", { sections: [{ text }], choices: place === "first" ? choices : choices.toReversed() })]);
+  await screen.findByRole("article", { name: "Courtier" });
+  expect(asked()).toEqual(["Training plain: Choose 1 of Arcana, History, Nature"]);
 });
 
 test.each(["classFeature", "lineage", "optionalFeature"] as const)("a %s names its owner as a link, its level and what has no other place", async kind => {

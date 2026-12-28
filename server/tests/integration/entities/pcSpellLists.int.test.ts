@@ -56,7 +56,7 @@ async function setup() {
   const option = async (input: PcCatalogCreateInput) => detail(((await asToken(http.post(options), gm.token)
     .send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail).id);
   const replaceChoices = (owner: PcCatalogOptionDetail, choices: PcCatalogCreateInput['choices']) =>
-    asToken(http.put(`${options}/${owner.id}`), gm.token).send({ ...owner.authoring, choices }).expect(200);
+    asToken(http.put(`${options}/${owner.id}`), gm.token).send({ ...owner.authoring, expectedRevision: owner.revision, choices }).expect(200);
   const caster = (name: string, metadata: PcCatalogMetadata = {}) => option({
     name, kind: 'class', description: 'Caster.', metadata: { spellcasting: casting, ...metadata },
   });
@@ -574,7 +574,7 @@ test('Warding offers ordinary class picks alongside its known grants and keeps h
 });
 
 test('a hidden, unrelated, stale or mismatched lineage cannot qualify new picks or change a refused save', async () => {
-  const { marked, cleric, dwarf, elf, warding, hill, answer, armor, knock, list, save, refuse, hide, query, replaceChoices, option } = await wardingFixture();
+  const { marked, cleric, dwarf, elf, warding, hill, answer, armor, knock, list, save, refuse, hide, query, replaceChoices, option, detail } = await wardingFixture();
   const initial = await save(level(marked, cleric, 1));
   expect(initial.build.spellSources.find(row => row.classId)?.spells).toEqual([]);
   const second = level(initial, cleric, 2);
@@ -605,7 +605,7 @@ test('a hidden, unrelated, stale or mismatched lineage cannot qualify new picks 
   await replaceChoices(dwarf, []);
   expect(await list(entry, build)).toEqual([]);
   await refuse(pick({ ...second, acquire: undefined }, armor));
-  await replaceChoices(dwarf, offersMark);
+  await replaceChoices(await detail(dwarf.id), offersMark);
   const accepted = await save(pick({ ...second, acquire: undefined }, armor));
   expect(accepted.build.spellSources.find(row => row.classId === entry.id)?.spells).toMatchObject([{ spellId: armor }]);
   const feat = await option({ kind: 'feat', name: 'Mark of Warding', source: 'EFA', description: 'Magic.',

@@ -2,7 +2,7 @@
 // 04's DTOs; nothing here reaches the network. Step 09 uses it; 10 and 11 may reuse it in harnesses.
 import { useSyncExternalStore } from "react";
 import type {
-  PcCatalogChoice, PcCatalogCreateInput, PcCatalogLinkedOption, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogPage,
+  PcCatalogChoice, PcCatalogCreateInput, PcCatalogLinkedOption, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReplaceInput, PcCatalogPage,
   PcCatalogQuery,
 } from "shared/DTO/pcCatalog/types.js";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
@@ -140,7 +140,7 @@ export type FakeCatalogCalls = {
   spellSearches: PcSpellSearch[];
   spellDetails: number[];
   creates: PcCatalogCreateInput[];
-  updates: { id: number; input: PcCatalogOptionInput }[];
+  updates: { id: number; input: PcCatalogReplaceInput }[];
   visibility: { id: number; hidden: boolean }[];
 };
 

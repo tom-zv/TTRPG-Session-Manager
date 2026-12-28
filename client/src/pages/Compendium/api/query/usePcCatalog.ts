@@ -1,10 +1,10 @@
 import type { PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
-  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionInput, PcCatalogQuery, PcCatalogVisibilityInput,
+  PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogReplaceInput, PcCatalogQuery, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import type { CompendiumCampaigns } from "shared/domain/compendiumScope.js";
-import { PcCatalogApi } from "../pcCatalogApi.js";
+import { PcCatalogApi, PcCatalogHttpError } from "../pcCatalogApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
 import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
@@ -120,8 +120,14 @@ export function useCreatePcCatalogOption() {
 export function useUpdatePcCatalogOption() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogOptionInput }) =>
+    mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogReplaceInput }) =>
       PcCatalogApi.update(scope.viewer.campaignId, id, input),
+    onError: (error, { scope, id }) => {
+      // Discarding a stale draft should reveal the stored option, even after a change in another tab.
+      if (error instanceof PcCatalogHttpError && error.conflict) {
+        void queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.detail(scope.viewer, id) });
+      }
+    },
     onSuccess: async ({ renamed }) => {
       await refreshCatalog(queryClient);
       await refreshAfterRename(queryClient, renamed);

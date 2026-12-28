@@ -42,7 +42,7 @@ function Host() {
 
 const stored = (authoring: PcCatalogOptionAuthoring): PcCatalogOptionDetail => {
   const { kind, name, source, sections } = authoring;
-  return { id: WARDEN, kind, name, source, origin: "edited", metadata: {}, choices: [], references: [], sections, authoring };
+  return { id: WARDEN, revision: 1, kind, name, source, origin: "edited", metadata: {}, choices: [], references: [], sections, authoring };
 };
 
 async function open(
@@ -378,7 +378,7 @@ describe("Option editor", () => {
     expect(first).toHaveValue("20d20");
     await retype(user, first, "");
     await save(user);
-    expect(catalog.calls.updates[0]?.input).toEqual({ ...authoring, metadata: {} });
+    expect(catalog.calls.updates[0]?.input).toEqual({ ...authoring, expectedRevision: 1, metadata: {} });
   });
 
   test("a pasted table with 21 values is refused with a message and changes nothing", async () => {
@@ -395,16 +395,63 @@ describe("Option editor", () => {
 
   test("11-R7: an unchanged draft follows a newer stored option, and a changed one keeps the GM's edits", async () => {
     const authoring = runeWarden();
-    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, { options: [...catalogOptions(), { ...stored(authoring), revision: 1 }] });
-    // A spell rename elsewhere repaired the option's text, so its revision rose.
-    const repaired = (name: string, revision: number) => catalog.update(rows => rows.map(row => row.id === WARDEN
-      ? { ...row, revision, authoring: { ...authoring, sections: [{ text: `A warden of {@spell ${name}|XPHB}.` }, ...authoring.sections.slice(1)] } } : row));
-    repaired("Aegis", 2);
+    const repaired = (name: string) => ({
+      ...authoring, sections: [{ text: `A warden of {@spell ${name}|XPHB}.` }, ...authoring.sections.slice(1)],
+    });
+    let revision = 1;
+    let live = authoring;
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {
+      options: [...catalogOptions(), { ...stored(authoring), revision }],
+      answer: () => catalog.calls.updates.at(-1)?.input.expectedRevision === revision ? undefined : {
+        kind: "failed", message: "Changed", conflict: { code: "stale-option", revision, authoring: live },
+      },
+    });
+    const repair = (name: string) => {
+      live = repaired(name);
+      revision += 1;
+      catalog.update(rows => rows.map(row => row.id === WARDEN ? { ...row, revision, authoring: live } : row));
+    };
+    repair("Aegis");
     await waitFor(() => expect(field("Section 1 text")).toHaveValue("A warden of {@spell Aegis|XPHB}."));
     await retype(user, field("Name"), "Glyph Warden");
-    repaired("Bulwark", 3);
+    repair("Bulwark");
+    await save(user);
+    const sent = () => catalog.calls.updates.map(({ input }) => input.expectedRevision);
+    expect(sent()).toEqual([2]);
+    const warning = await screen.findByRole("alert");
+    expect(warning).toHaveTextContent("Aegis");
+    expect(warning).toHaveTextContent("Bulwark");
+    expect(warning).toHaveTextContent(/save again.*overwrite revision 3/i);
     expect(field("Section 1 text")).toHaveValue("A warden of {@spell Aegis|XPHB}.");
     expect(field("Name")).toHaveValue("Glyph Warden");
+
+    // A further refresh cannot silently authorize an overwrite of a revision the GM hasn't seen.
+    repair("Bastion");
+    await save(user);
+    expect(sent()).toEqual([2, 3]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bastion");
+    expect(field("Name")).toHaveValue("Glyph Warden");
+    await save(user);
+    expect(sent()).toEqual([2, 3, 4]);
+    expect(catalog.calls.updates[2].input).toMatchObject({ name: "Glyph Warden", sections: repaired("Aegis").sections });
+    expect(await screen.findByRole("article", { name: "Glyph Warden" })).toBeVisible();
+  });
+
+  test("a repaired starting spell is named even before this tab has refreshed", async () => {
+    const option = (name: string): PcCatalogOptionAuthoring => ({
+      ...maneuver([]), metadata: {}, choices: [{ kind: "spell", key: "start", label: "Starting spell", count: 1,
+        startsAs: { name, source: "HB" }, filter: { names: [name] } }],
+    });
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {
+      answer: () => ({ kind: "failed", message: "Changed", conflict: { code: "stale-option", revision: 7, authoring: option("Glow") } }),
+    }, option("Spark"));
+    await retype(user, field("Name"), "My feat");
+    await save(user);
+    const warning = await screen.findByRole("alert");
+    expect(warning).toHaveTextContent("Spark");
+    expect(warning).toHaveTextContent("Glow");
+    expect(catalog.calls.updates).toHaveLength(1);
+    expect(field("Name")).toHaveValue("My feat");
   });
 
   test("equipment that names no item opens as its text and saves back without a source", async () => {

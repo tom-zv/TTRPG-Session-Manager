@@ -3,12 +3,12 @@ import { isDeepStrictEqual } from "node:util";
 import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogChoiceInput, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput, PcCatalogKind,
-  PcCatalogOptionAuthoring, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
+  PcCatalogOptionAuthoring, PcCatalogOptionInput, PcCatalogReplaceInput, PcCatalogRevisionConflict, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import type { OptionRef, OptionResolveResult, RecordUsage, RenameResult } from "shared/domain/dnd5e/references.js";
-import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
+import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
@@ -285,11 +285,16 @@ async function requireWriteOption(connection: PoolConnection, scope: PcCatalogVi
  * Edits any option in place. A change marks an imported one as edited, so imports keep it; an
  * unchanged body writes nothing. A new name, source or kind also repairs the references to it.
  */
-async function replaceOption(scope: PcCatalogVisibility, id: number, input: PcCatalogOptionInput) {
+async function replaceOption(scope: PcCatalogVisibility, id: number, { expectedRevision, ...input }: PcCatalogReplaceInput) {
   const name = { name: input.name, source: input.source ?? "homebrew", kind: input.kind };
   return writeNames(scope, id, () => name, async (connection, repair) => {
-    const { availability } = await requireWriteOption(connection, scope, id);
+    const { availability, revision } = await requireWriteOption(connection, scope, id);
     const stored = await lockStoredPcCatalogOption(connection, id);
+    if (expectedRevision !== revision) {
+      throw new ConflictError("This option changed since you opened it.", {
+        code: "stale-option", revision, authoring: pcCatalogAuthoring(stored),
+      } satisfies PcCatalogRevisionConflict);
+    }
     assertIncomingLinks(await model.lockIncomingLinks(connection, id), stored, input);
     const campaignIds = availability === "all" ? null : [...(await model.lockOptionCampaigns(connection, id)).keys()];
     const option = carryPcPrerequisiteRules(stored, await buildOption(connection, input, campaignIds, { id, stored }));

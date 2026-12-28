@@ -597,7 +597,7 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
   choices: PcCatalogChoice[];
   references: PcCatalogReference[];
   /**
-   * GM-only authoring copy. Send it unchanged as the `PUT /:id` body to keep every
+   * GM-only authoring copy. Send it with `expectedRevision` on `PUT /:id` to keep every
    * guard, prerequisite branch, link and choice target. Player responses never include it.
    */
   authoring?: PcCatalogOptionAuthoring;
@@ -698,6 +698,18 @@ export interface PcCatalogOptionInput {
  */
 export type PcCatalogOptionAuthoring = Omit<PcCatalogOptionInput, "description" | "prerequisiteText">
   & Required<Pick<PcCatalogOptionInput, "sections" | "source" | "metadata" | "choices" | "references">>;
+
+/** Whole replacement, based on the revision the GM edited or explicitly chose to overwrite. */
+export interface PcCatalogReplaceInput extends PcCatalogOptionInput {
+  expectedRevision: number;
+}
+
+/** 409 on replacement. Both fields come from the same locked option. */
+export interface PcCatalogRevisionConflict {
+  code: "stale-option";
+  revision: number;
+  authoring: PcCatalogOptionAuthoring;
+}
 
 export interface PcCatalogCreateInput extends PcCatalogOptionInput {
   /**

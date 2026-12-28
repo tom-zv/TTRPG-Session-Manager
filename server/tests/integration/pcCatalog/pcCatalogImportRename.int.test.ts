@@ -55,7 +55,8 @@ async function imported() {
     text: async (id: number) => (await detail(id)).sections[0]?.text,
     edit: async (key: string, patch: object) => {
       const { id } = await row(key);
-      return (await send("put", `/pc-options/${id}`, { ...(await detail(id)).authoring, ...patch }).expect(200)).body as PcCatalogWriteResult;
+      const { revision, authoring } = await detail(id);
+      return (await send("put", `/pc-options/${id}`, { ...authoring, ...patch, expectedRevision: revision }).expect(200)).body as PcCatalogWriteResult;
     },
     /** The ID each reference opens for a player. */
     opens: async (...refs: OptionRef[]) => ((await send("post", `/pc-options/resolve?campaignId=${campaign.id}`, { refs }, player.token).expect(200))
@@ -129,7 +130,7 @@ test("a forced import repairs the kind in a reference, or changes nothing while 
   const { id } = await row(ALERT);
   // Archery links to Alert as well, which would hold its kind.
   await edit(ARCHERY, { references: [], sections: [], description: "Shoot well." });
-  await send("put", `/pc-options/${id}`, { kind: "optionalFeature", name: "Vigil", source: "XPHB", description: "Watch." }).expect(200);
+  await send("put", `/pc-options/${id}`, { expectedRevision: (await row(ALERT)).revision, kind: "optionalFeature", name: "Vigil", source: "XPHB", description: "Watch." }).expect(200);
   const renamed = "Take {@option Vigil|XPHB|optionalFeature}.";
   expect(await text(feat.id)).toBe(renamed);
   const holder = await createOption("Holder", { references: [{ relation: "mention", optionId: id }] });
@@ -291,7 +292,7 @@ test("an option that waits for a name still releases the link that holds the oth
   await runImport({ scout: true });
   await edit(ALERT, { name: "Vigil" });
   const scout = await row(SCOUT);
-  await send("put", `/pc-options/${scout.id}`, { kind: "optionalFeature", name: "Alert", source: "XPHB", description: "Look." }).expect(200);
+  await send("put", `/pc-options/${scout.id}`, { expectedRevision: scout.revision, kind: "optionalFeature", name: "Alert", source: "XPHB", description: "Look." }).expect(200);
   await edit(ALERT, { references: [{ relation: "mention", optionId: scout.id }] });
   expect(await runImport({ scout: true, force: true, continueOnError: false })).toMatchObject({ updated: 2, failed: [] });
   expect([await row(ALERT), await row(SCOUT)].map(({ name, kind }) => [name, kind])).toEqual([["Alert", "feat"], ["Scout", "feat"]]);
@@ -311,7 +312,7 @@ test("a save between two rows of the import is repaired like any other text", as
     await holder.execute("SELECT id FROM dnd5e.pc_catalog_options WHERE id = ? FOR UPDATE", [scout.id]);
     pending = runImport({ scout: true, force: true });
     await vi.waitFor(async () => expect((await row(ARCHERY)).name).toBe("Archery"), { timeout: 5000, interval: 20 });
-    await send("put", `/pc-options/${archery.id}`, { kind: "feat", name: "Archery", source: "XPHB", description: "Now take {@option Vigil|XPHB|feat}." }).expect(200);
+    await send("put", `/pc-options/${archery.id}`, { expectedRevision: (await row(ARCHERY)).revision, kind: "feat", name: "Archery", source: "XPHB", description: "Now take {@option Vigil|XPHB|feat}." }).expect(200);
     await holder.commit();
   } finally {
     await holder.rollback();

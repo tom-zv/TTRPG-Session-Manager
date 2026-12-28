@@ -10,7 +10,14 @@ import type { LinkedOption } from "./OptionEditContext.js";
 
 export type OptionDraftState = SheetDraftState<OptionDraft, OptionModes>;
 export type OptionEditTarget = number | "new";
-export type OptionSaveProgress = { pending: boolean; error: string | null; /** A server refusal, shown while the draft is the one it refused. */ rejected?: { issues: WriteIssue[]; state: OptionDraftState } };
+export type OptionSaveProgress = {
+  pending: boolean;
+  error: string | null;
+  /** Only an explicit save can replace the revision named by the warning. */
+  warnedRevision?: number;
+  /** A server refusal, shown while the draft is the one it refused. */
+  rejected?: { issues: WriteIssue[]; state: OptionDraftState };
+};
 
 /**
  * The one option draft kept in this tab. Other browsers keep theirs in component state, but the
