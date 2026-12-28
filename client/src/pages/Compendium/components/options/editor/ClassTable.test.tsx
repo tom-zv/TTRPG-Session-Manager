@@ -1,7 +1,7 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogReferenceInput } from "shared/DTO/pcCatalog/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
@@ -14,9 +14,6 @@ import { OptionLibrary } from "../../pcSheet/features/OptionLibrary.js";
 import { catalogOptions, createFakeCatalog } from "../../pcSheet/testSupport/catalogFixtures.js";
 import { runeWarden } from "./model/optionDraft.fixtures.js";
 import { dropOptionSlot } from "./optionDraftStore.js";
-
-// Load the editor before the first table query so its wait only covers rendering the draft.
-import "./OptionEditor.js";
 
 const WARDEN = 90;
 
@@ -58,7 +55,7 @@ const feature = (id: number, name: string, parentId: number, kind: "classFeature
   ({ id, kind, name, source: "TST", origin: "homebrew", sections: [{ text: `${name}.` }], metadata: {}, choices: [], references: [], placement: { campaignId: 1, hidden: false }, level: 1, parent: { id: parentId, kind: "class", name: "", source: "TST", origin: "homebrew" } });
 
 /** Rune Warden with its two progression features named; every save answers with the saved option, unless `answer` says otherwise. */
-function open(route: string, answer?: (kind: "create" | "update", call: number) => PcCatalogWriteOutcome | undefined, extra: PcCatalogOptionDetail[] = []) {
+async function open(route: string, answer?: (kind: "create" | "update", call: number) => PcCatalogWriteOutcome | undefined, extra: PcCatalogOptionDetail[] = []) {
   const features = [feature(81, "Warding Rune", WARDEN), feature(82, "Warden's Path", WARDEN)];
   const known = [...catalogOptions(), ...features, ...extra];
   const warden = stored(WARDEN, runeWarden(), known);
@@ -92,6 +89,10 @@ function open(route: string, answer?: (kind: "create" | "update", call: number) 
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><Host /></PcCatalogAdapterContext.Provider>,
     { user: testUser(), campaigns: [testCampaign()], route },
   );
+  // The viewer must resolve before the editor starts its lazy import. Flush that import and the React update together.
+  await waitFor(() => expect(screen.queryByText("Loading option…")).toBeNull());
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await screen.findByRole("group", { name: "Features by level" });
   return { catalog, user, createdIds };
 }
 
@@ -117,8 +118,7 @@ async function createInline(user: UserEvent, name: string, level: number) {
 
 describe("Class table", () => {
   test("rows show the stored features by level, the subclass level and the computed columns", async () => {
-    open(`/compendium?option=${WARDEN}&edit=1`);
-    await screen.findByRole("group", { name: "Features by level" });
+    await open(`/compendium?option=${WARDEN}&edit=1`);
     expect(levelFeatures(1)).toEqual(["Warding Rune"]);
     expect(levelFeatures(3)).toEqual(["Warden's Path"]);
     expect(table().getByRole("rowheader", { name: /^3\s*Subclass$/ })).toBeInTheDocument();
@@ -129,16 +129,14 @@ describe("Class table", () => {
   });
 
   test("the computed columns follow the rules in the draft", async () => {
-    const { user } = open(`/compendium?option=${WARDEN}&edit=1`);
-    await screen.findByRole("group", { name: "Features by level" });
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     await user.selectOptions(screen.getByRole("combobox", { name: "Spellcasting progression" }), "half caster");
     // A half caster reaches level 5 slots at class level 17.
     expect(await table().findByRole("columnheader", { name: "5th" })).toBeInTheDocument();
   });
 
   test("a new feature is created, then the class is saved with it in its level, and the editor stays open", async () => {
-    const { catalog, user, createdIds } = open(`/compendium?option=${WARDEN}&edit=1`);
-    await screen.findByRole("group", { name: "Features by level" });
+    const { catalog, user, createdIds } = await open(`/compendium?option=${WARDEN}&edit=1`);
     await createInline(user, "Rune Lore", 3);
     await waitFor(() => expect(catalog.calls.updates).toHaveLength(1));
     expect(catalog.calls.creates).toEqual([expect.objectContaining({
@@ -153,9 +151,8 @@ describe("Class table", () => {
   });
 
   test("a failed class save keeps the created feature in the table and Retry saves it", async () => {
-    const { catalog, user, createdIds } = open(`/compendium?option=${WARDEN}&edit=1`, (kind, call) =>
+    const { catalog, user, createdIds } = await open(`/compendium?option=${WARDEN}&edit=1`, (kind, call) =>
       kind === "update" && call === 1 ? { kind: "failed", message: "The server is unreachable." } : undefined);
-    await screen.findByRole("group", { name: "Features by level" });
     await createInline(user, "Rune Lore", 2);
     const alert = await screen.findByText(/was not saved/);
     expect(alert).toHaveTextContent("“Rune Lore” was created and is in the table at level 2, but Rune Warden was not saved: The server is unreachable.");
@@ -171,7 +168,7 @@ describe("Class table", () => {
 
   test("creating a feature cannot confirm an overwrite, but Retry save can", async () => {
     const conflict = { code: "stale-option" as const, revision: 3, authoring: { ...runeWarden(), name: "Other Warden" } };
-    const { catalog, user } = open(`/compendium?option=${WARDEN}&edit=1`, (kind, call) =>
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, (kind, call) =>
       kind === "update" && call <= 2 ? { kind: "failed", message: "Changed", conflict } : undefined);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "!");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -184,8 +181,7 @@ describe("Class table", () => {
   });
 
   test("moving and reordering features changes only their levels and order, and other links stay", async () => {
-    const { catalog, user } = open(`/compendium?option=${WARDEN}&edit=1`);
-    await screen.findByRole("group", { name: "Features by level" });
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     const level = table().getByRole("textbox", { name: "Warding Rune level" });
     await user.clear(level);
     await user.type(level, "3{Enter}");
@@ -201,8 +197,7 @@ describe("Class table", () => {
   });
 
   test("dragging a feature onto another level's row moves it there", async () => {
-    const { catalog, user } = open(`/compendium?option=${WARDEN}&edit=1`);
-    await screen.findByRole("group", { name: "Features by level" });
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     const data = new Map<string, string>();
     const dataTransfer = { setData: (type: string, value: string) => data.set(type, value), getData: (type: string) => data.get(type) ?? "", setDragImage: () => {}, dropEffect: "move", effectAllowed: "all" };
     const dragged = within(table().getByRole("list", { name: "Level 1 features" })).getByRole("listitem");
@@ -225,8 +220,7 @@ describe("Class table", () => {
       kind: "subclass", name: "Stonebound", source: "TST", sections: [{ text: "Stone." }], metadata: {}, choices: [], parentId: 95,
       references: [{ relation: "progression", optionId: 99, level: 6 }],
     }, [runeguard, feature(99, "Stone Skin", 96, "subclassFeature")]);
-    open("/compendium?option=96&edit=1", undefined, [runeguard, stonebound, feature(99, "Stone Skin", 96, "subclassFeature")]);
-    await screen.findByRole("group", { name: "Features by level" });
+    await open("/compendium?option=96&edit=1", undefined, [runeguard, stonebound, feature(99, "Stone Skin", 96, "subclassFeature")]);
     expect(await table().findByText("Runeguard chooses its subclass at level 3.")).toBeInTheDocument();
     expect(table().getByRole("rowheader", { name: /^3\s*Subclass level$/ })).toBeInTheDocument();
     expect(table().getAllByRole("list")).toHaveLength(1);
