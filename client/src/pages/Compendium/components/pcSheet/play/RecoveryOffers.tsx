@@ -21,13 +21,13 @@ export function RecoveryOffers() {
 
   return (
     <>
-      {offers.map(({ allowanceId, allowanceLabel, poolLabel, restores, healing }) => {
+      {offers.map(({ poolId, allowanceId, allowanceLabel, poolLabel, restores, healing }) => {
         const allowance = sheet.calculated.pools.find(pool => pool.id === allowanceId);
         if (!allowance) return null;
         const die = healing?.die;
         return (
           <section key={allowanceId} className={styles.offer} aria-label={allowanceLabel}>
-            <strong>{allowanceLabel} · {allowance.current}/{allowance.capacity} remaining</strong>
+            <strong>{allowanceLabel}{poolId !== allowanceId && ` · ${allowance.current}/${allowance.capacity} remaining`}</strong>
             {restores > 0 && <span>Regain {restores} {poolLabel} from combat start.</span>}
             {healing && (
               <span>

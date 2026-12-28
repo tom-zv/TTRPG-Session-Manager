@@ -567,6 +567,7 @@ export type PcPurse = Record<PcCoin, number>;
 
 export interface PcRecoveryOffer {
   poolId: PcPoolId;
+  /** The pool itself identifies a once-per-Start offer without a separate payment. */
   allowanceId: PcPoolId;
   /** For a combat offer this is fixed at Start, before any further spending. */
   restores: number;

@@ -53,6 +53,17 @@ const LABELS: Readonly<Record<string, string>> = {
   "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce": "Regain Psionic Die",
 };
 
+// Later subclass features improve the original counter. Keep its key, capacity and rest rules on Update.
+const emptyAt = (fromLevel: number): PcCatalogResource["recovery"][number] =>
+  ({ on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel });
+const FIGHTER_INITIATIVE = new Map([
+  ["subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge", emptyAt(10)],
+  ["subclassFeature:unleash incarnation|fighter|phb|echo knight|egw|3|egw", emptyAt(18)],
+  ["subclassFeature:arcane shot|fighter|phb|arcane archer|xge|3|xge", emptyAt(15)],
+  ["subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au",
+    { on: "initiative", kind: "optional", allowance: "ever-ready-shot", fromLevel: 10 } as const],
+]);
+
 const SENTENCE_END = /(?<=[.!?]["')\]]?)\s+(?=["'(]?(?:[A-Z]|\{@))/;
 
 // Spell tags stay, so that a free cast (which spell payments own) can be told from a use of the trait.
@@ -288,5 +299,7 @@ export function readPrintedUses(record: PrintedUseRecord, declined: (label: stri
 export function printedUses(record: PrintedUseRecord, metadata: PcCatalogMetadata): void {
   const reviewed = metadata.resources ?? [];
   const added = readPrintedUses(record).map(use => use.resource).filter(resource => !reviewed.some(entry => entry.key === resource.key));
+  const initiative = FIGHTER_INITIATIVE.get(record.key);
+  if (initiative && added.length === 1) added[0].recovery.push(initiative);
   if (added.length) metadata.resources = [...reviewed, ...added];
 }

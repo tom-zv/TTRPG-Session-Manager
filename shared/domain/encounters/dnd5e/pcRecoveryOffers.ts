@@ -27,6 +27,12 @@ function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
     if (!owner) continue;
     for (const rule of pcActiveRecovery(pool, build.classes)) {
       if (rule.kind !== "optional" || rule.on !== on) continue;
+      // AU Ever-Ready Shot is limited by the Start offer itself. Its own pool ID identifies
+      // the answer, so accepting never needs a second counter or a rest to enable it again.
+      if (on === "initiative" && rule.allowance === "ever-ready-shot" && pool.resourceKey === "arcane-shot") {
+        matches.set(pool.id, matches.has(pool.id) ? undefined : { pool, allowance: pool, rule, level: owner.level });
+        continue;
+      }
       const providers = build.pools.filter(entry => entry.resourceKey === rule.allowance && entry.scaling?.classId === owner.id);
       const [allowance] = providers;
       if (providers.length !== 1 || allowance.id === pool.id) continue;
@@ -39,7 +45,8 @@ function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
   return matches;
 }
 
-function amount({ rule, level }: Recovery, used: number) {
+function amount({ rule, level, pool, allowance }: Recovery, used: number) {
+  if (pool === allowance) return Math.min(used, 1);
   return rule.levelFactor === undefined ? used : Math.min(used, Math.floor(level * rule.levelFactor));
 }
 
@@ -79,7 +86,7 @@ export function recoveryOffers(
   for (const recovery of recoveries(build, "initiative").values()) {
     if (!recovery) continue;
     const { allowance, pool, rule } = recovery;
-    if (poolCapacity(allowance, context) !== 1 || pcPoolSpent(play.spent, allowance.id)) continue;
+    if (pool !== allowance && (poolCapacity(allowance, context) !== 1 || pcPoolSpent(play.spent, allowance.id))) continue;
     const restores = poolUnlimited(pool, context) ? 0
       : amount(recovery, pcPoolUsed(play.spent, { ...pool, capacity: poolCapacity(pool, context) }));
     const metabolism = rule.healsLevelPlusDie && (vitals.currentHp < vitals.maxHp
@@ -110,6 +117,7 @@ export function recoveryOfferViews(build: PcBuild, play: PcPlayState, pools: PcP
   return retainedOffers(build, play).flatMap(({ offer, recovery }) => {
     const { poolId, allowanceId, restores } = offer;
     const { pool, allowance, rule, level } = recovery;
+    if (pool === allowance) return [{ ...offer, poolLabel: pool.label, allowanceLabel: "Ever-Ready Shot" }];
     const use = pools.find(entry => entry.id === allowanceId);
     if (use?.capacity !== 1 || !use.current) return [];
     const feature = build.features.find(entry => entry.classId === allowance.scaling?.classId

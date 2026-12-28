@@ -847,7 +847,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const pool = sheet.calculated.pools.find(entry => entry.id === offer.poolId)!;
       const spent = { ...play.spent };
       setPoolSpent(spent, pool, Math.max(0, pool.spent - offer.restores));
-      setSpentCount(spent, allowanceId, 1);
+      if (allowanceId !== pool.id) setSpentCount(spent, allowanceId, 1);
       if (command.mysticSlot && !recoverMysticSlot(sheet, spent, command.mysticSlot, pool.id)) {
         return conflict("resource", "Mystic Focus cannot recover that spell slot now.", "play");
       }

@@ -169,6 +169,41 @@ test("legacy authority reads and recovers the earliest current running copy and 
   expect((await f.read()).vitals.currentHp).toBe(10);
 });
 
+test("Ever-Ready Shot offers one spent shot on each Start, never on a late arrival", async () => {
+  const f = await fixture();
+  const { build } = await f.read();
+  const classId = "fighter" as PcClassId;
+  const id = "shots" as PcManualPoolId;
+  const source = { name: "Arcane Shot" };
+  await withTransaction(dnd5ePool, db => storePcBuild(db, f.entityId, {
+    ...build, startingClassId: classId, levels: Array.from({ length: 10 }, (_, i) => ({ level: i + 1, classId, spells: [] })),
+    classes: [{ id: classId, origin: { name: "Fighter" }, level: 10, hitDie: 10 }],
+    pools: [{ id, label: source.name, source, capacity: 0, resourceKey: "arcane-shot",
+      scaling: { kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1, classId },
+      recovery: [{ on: "initiative", kind: "optional", allowance: "ever-ready-shot", fromLevel: 10 }] }],
+  }, 1));
+  await f.command({ kind: "spendPool", poolId: id, amount: 2, expected: (await f.read()).revisions }).expect(200);
+  const board = await f.board("Valley");
+  await board.apply(addEntity(f.entityId), start);
+  const first = await f.read();
+  expect(first.calculated.offers).toMatchObject([{ poolId: id, restores: 1 }]);
+  const answer = (sheet: PcSheet, accept: boolean) =>
+    f.command({ kind: "answerRecovery", allowanceId: id, accept, expected: sheet.revisions });
+  await answer(first, false).expect(200);
+  expect((await f.read()).play).toMatchObject({ spent: { shots: 2 }, offers: [] });
+  await board.apply(removeEntity(0));
+  await board.apply(addEntity(f.entityId));
+  expect((await f.read()).play).toMatchObject({ spent: { shots: 2 }, offers: [] });
+  for (const left of [1, 0]) {
+    await board.apply(await reviewed(board.id, "resetEncounter"));
+    await board.apply(start);
+    const offered = await f.read();
+    await answer(offered, true).expect(200);
+    await answer(offered, true).expect(409);
+    expect((await f.read()).play.spent).toEqual(left ? { shots: left } : {});
+  }
+});
+
 async function stagedMonk() {
   const f = await fixture();
   const initial = await f.read();
