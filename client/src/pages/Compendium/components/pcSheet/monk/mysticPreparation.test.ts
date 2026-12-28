@@ -38,6 +38,9 @@ test("the first Mystic Arts picks and later additions still save without a secon
   next.classes[0].level = 4;
   const more = classSpellAsk(next.classes[0], next, after, mods, [])!;
   expect(more).toMatchObject({ spells: 1, cantrips: 0 });
+  expect(more.reusable).toBeUndefined();
+  expect(classSpellAsk(next.classes[0], next, after, mods, source.spells.slice(2).map(row => row.id)))
+    .toMatchObject({ spells: 1, cantrips: 0 });
   const added = { cantrips: [], spells: [pick(6, "Chromatic Orb", 1)] };
   expect(spellsToPrepare(more, added)).toEqual([]);
   expect(withClassSpells(next, more, added).spellSources[0].spells.at(-1)).toMatchObject({ name: "Chromatic Orb", availability: "preparable" });

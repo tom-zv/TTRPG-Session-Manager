@@ -11,6 +11,7 @@ import type {
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights, pcWithSpellPoolNames } from "./pcSpellGrants.js";
+import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
@@ -35,6 +36,15 @@ import {
   PC_INITIATIVE_TARGETS, PC_PASSIVE_PERCEPTION_TARGETS, pcHeldBonus, pcNumberBonus, pcSaveTargets, pcSkillTargets,
   type PcHeldBonus, type PcNumberBonus,
 } from "./pcRollBonuses.js";
+import { activeWizardForm, wizardFormSheet } from "./pcWizard/shape.js";
+import { wizardBonuses } from "./pcWizard/bonuses.js";
+import { withWardPools } from "./pcWizard/pools.js";
+import { reconcileMagePowers } from "./pcWarcraft/mageDamage.js";
+import { reconcileMageCast } from "./pcWarcraft/mage.js";
+import { pcReconcileRecall } from "./pcSpellRecall.js";
+import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.js";
+import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
+import { reconcileWizards, wizardSpellViews } from "./pcWizard/state.js";
 import { pcWornRows } from "./pcTypedArmor.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { monkVitals, reconcileMonk, retireMonkEffects } from "./pcMonk/state.js";
@@ -195,7 +205,7 @@ export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcBuild["class
 
 function buildPools(
   build: PcBuild, manualCapacity: (pool: PcPoolDefinition) => number = pool => pool.capacity,
-  createdSlots: ReadonlyMap<number, number> = new Map(),
+  createdSlots: ReadonlyMap<number, number> = new Map(), items: readonly PcInventoryRow[] = [],
 ): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
   const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools
     .map(pool => ({ ...pool, recovery: pcActiveRecovery(pool, build.classes), capacity: manualCapacity(pool), kind: "manual" }));
@@ -231,7 +241,7 @@ function buildPools(
     if (hasArcaneRecovery(entry)) {
       pools.push({
         id: `arcane-recovery:${entry.id}`, label: "Arcane Recovery", kind: "arcaneRecovery",
-        capacity: 1, classId: entry.id, source: entry.origin, recovery: [...long],
+        capacity: arcaneRecoveryUses(entry, items), classId: entry.id, source: entry.origin, recovery: [...long],
       });
     }
   }
@@ -442,11 +452,12 @@ export function calculatePcSheet(
     ? undefined : build.passivePerceptionOverride ?? entity.passivePerception;
 
   const unarmored = 10 + modifiers.dex;
+  const wearer = pcArmorWearer(build, items, effects);
   const options = build.armor.options.map(option => ({
     ...option,
     total: option.base + (option.ability
       ? Math.min(modifiers[option.ability], option.maximumAbilityBonus ?? Infinity) : 0)
-      + (option.shieldBonus ?? 0) + (option.adjustment ?? 0),
+      + (wearer.untrainedOwnShield ? 0 : option.shieldBonus ?? 0) + (option.adjustment ?? 0),
   }));
   const selectedArmor = options.find(option => option.id === build.armor.selectedId);
   const formulas = pcArmorFormulas(build, items, modifiers, effects, selectedArmor || build.armor.manual != null ? undefined : itemModifiers);
@@ -456,13 +467,14 @@ export function calculatePcSheet(
   // so adding item effects to it would add them again on every save.
   const manual = build.armor.manual ?? (selectedId || build.armor.manual === null ? undefined : entity.ac);
   if (manual !== undefined) overruleItemArmorClass(itemModifiers);
-  const wearer = pcArmorWearer(build, items, effects);
   const ownShield = selectedArmor?.shieldBonus ?? 0;
+  const untrainedShield = ownShield > 0 && wearer.untrainedOwnShield || items.some(row => row.equipped && wearer.untrainedShields?.has(row.rowId));
   // Everything that asks what is worn reads these rows: a printed armor typed as the selected option counts like its item.
   const wornRows = pcWornRows(build, items);
+  const untrainedArmor = pcUntrainedArmor(build, wornRows);
   // An ineligible formula already reports the fallback, including the same item and catalog bonuses.
   const armorClass = manual ?? selectedFormula?.total ?? (selectedArmor
-    ? itemArmorClass(itemModifiers, wornRows, { base: selectedArmor.total - ownShield, shield: ownShield }, modifiers.dex, wearer)
+    ? itemArmorClass(itemModifiers, wornRows, { base: selectedArmor.total - (wearer.untrainedOwnShield ? 0 : ownShield), shield: ownShield }, modifiers.dex, wearer)
     : pcFallbackArmorClass(itemModifiers, items, modifiers.dex, wearer)) + pcArmorBonus(build, wornRows, effects);
   const worn = pcWornArmor(wornRows);
   const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
@@ -477,8 +489,12 @@ export function calculatePcSheet(
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = pcSpellItemBonuses(itemModifiers);
   const attackBonus = effects.attackBonus ?? 0;
-  const spells = monkSpellDcs(build, items, spellViews(withToolCantrips(build, play, items), play, modifiers, proficiency, itemModifiers, attackBonus,
-    pcSpellUsePayments(build, effects.spellUses ?? [], level)));
+  const spellBuild = wizardVolumeBuild(withToolCantrips(build, play, items), items);
+  const spellPlay = wizardVolumePlay(spellBuild, play, items);
+  const views = spellViews(spellBuild, spellPlay, modifiers, proficiency, itemModifiers, attackBonus,
+    pcSpellUsePayments(build, effects.spellUses ?? [], level));
+  const prepared = volumePreparations(build, spellPlay, pcPreparationViews(spellBuild, views), items);
+  const spells = monkSpellDcs(build, items, wizardSpellViews(build, spellPlay, prepared));
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
@@ -486,9 +502,10 @@ export function calculatePcSheet(
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const casting = entry && classCasting(entry);
     const place = entry && pcSpellPlaces(build, entry);
+    const limit = preparationLimit(source, entry, modifiers);
     return {
       sourceId: source.id, maxLevel: sourceSpellLevel(entry),
-      limit: preparationLimit(source, entry, modifiers),
+      limit: limit === undefined || source.featureId ? limit : limit + extraPrepared(entry, spellPlay, spells),
       count: spells.filter(spell => spell.sourceId === source.id && (place ? place(spell) === "spell" : spell.level > 0)
         && spell.prepared && spell.availability !== "alwaysPrepared" && !whilePrepared(spell)).length,
       cantripLimit: casting?.cantripLimit,
@@ -497,7 +514,7 @@ export function calculatePcSheet(
   });
   const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
   const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context),
-    withDrainedSlot(build, play, druidSlots(build, play, pcCreatedSlots(build, play))));
+    withDrainedSlot(build, play, druidSlots(build, play, pcCreatedSlots(build, play))), items);
   artificerRecovery(build, play, attuned, pools);
   const slotted = pcWithFeatSpellSlots(pcWithSpellPoolNames(pools, build), build, effects.featSpellSlots ?? [], level);
   const poolViews = [...slotted, ...itemSpellPools(itemSpells)].map(pool => {
@@ -508,6 +525,7 @@ export function calculatePcSheet(
   const limit = pcAttunementLimit(build);
   return {
     level, proficiency, derivedProficiency, abilities, skills, saves,
+    ...(untrainedArmor && { untrainedArmor }),
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived + passiveBonus, override: passiveOverride },
     initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
@@ -515,7 +533,7 @@ export function calculatePcSheet(
       effects.initiative.has("plusFive") ? 5 : 0, bonusesFor(PC_INITIATIVE_TARGETS)),
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
-    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
+    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
     attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
@@ -531,7 +549,7 @@ export function calculatePcSheet(
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
-    pools: availableBrewPools(build, play, poolViews),
+    pools: withWardPools(build, play, availableBrewPools(build, play, poolViews), modifiers.int),
     offers: recoveryOfferViews(build, play, poolViews),
     optionalRecoveries: shortRestRecoveries(build, poolViews),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
@@ -823,13 +841,14 @@ export function hasPcConditionExpired(condition: PcCondition, asOf?: number): bo
 }
 
 /**
- * What a command plans against. Druid forms and live grants replace the body first, then the Artificer's passing workshop
+ * What a command plans against. A Wizard or Druid form replaces the body first, then the Artificer's passing workshop
  * effects apply to that result, each once. Stat-block and HP writes keep using `calculatePcSheet`.
  */
 function currentBody(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetContext["authority"],
 ) {
-  const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculatePcSheet, authority);
+  const wizard = activeWizardForm(build, play) && wizardFormSheet(calculatePcSheet, entity, build, play, items);
+  const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculatePcSheet, authority, wizard);
   return { calculated: withWorkshopEffects(build, play, worn, calculated), worn };
 }
 
@@ -849,21 +868,22 @@ export function calculatePcPlaySheet(
   const status = monkVitals(shown);
   const active = retireMonkEffects(play, status);
   const { calculated, worn } = currentBody(entity, build, active, items, shown.context.authority);
-  return monkView(calculated, build, active, worn, status);
+  const wizard = wizardBonuses(calculated, build, active, worn, shown.vitals, shown.context.authority);
+  return monkView(wizard, build, active, worn, status);
 }
 
 /** Read projection. Missing documents remain virtual at revision zero. */
 export function projectPcSheet(input: PcSheetInput): PcSheet {
   const { entity, context } = input;
   const build = input.build ?? initialPcBuild(entity);
-  const play = input.play ?? initialPcPlayState();
+  const items = [...(input.inventory ?? [])];
+  const play = wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
     maxHp: entity.hp, currentHp: Math.min(entity.hp, Math.max(0, input.currentHp ?? entity.hp)),
     tempHp: play.tempHp, conditions: play.conditions.filter(condition => !hasPcConditionExpired(condition, input.asOf)),
     exhaustion: play.exhaustion,
   };
-  const items = [...(input.inventory ?? [])];
   return {
     entity, build, play, revisions, context, vitals,
     inventory: { items, revision: revisions.inventory },
@@ -1021,8 +1041,14 @@ export const pcRestingPools = (build: Pick<PcBuild, "species" | "features" | "cl
   });
 
 /** Retain spent counts for reusable IDs. A retired catalog spell allowance goes with its last grant, unless a lineage only set it aside. */
-export function reconcilePcPlayState(build: PcBuild, stored: PcPlayState): PcPlayState {
-  const play = prepareMysticSpells(build, reconcileMonk(build, reconcileDruidPlay(build, withoutLostCreatedSlots(build, stored))));
+export function reconcilePcPlayState(saved: PcBuild, stored: PcPlayState, items: readonly PcInventoryRow[] = []): PcPlayState {
+  const build = wizardVolumeBuild(saved, items);
+  const active = wizardVolumePlay(build, stored, items);
+  const retained = reconcileDruidPlay(build, withoutLostCreatedSlots(build, active));
+  const mystic = prepareMysticSpells(build, reconcileMonk(build, retained));
+  const prepared = pcClassPreparations(build, reconcileWizards(build, mystic));
+  const mage = reconcileMageCast(build, pcReconcileRecall(build, prepared));
+  const play = reconcileMagePowers(build, mage);
   const validPrepared = new Set(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);

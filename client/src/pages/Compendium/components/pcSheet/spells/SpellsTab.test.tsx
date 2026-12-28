@@ -1,6 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
+import { actionEntries } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { SPELL_RECALL_MARK } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { predictSheet } from "../predictSheet.js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -177,6 +180,28 @@ describe("Spellcasting sources", () => {
 });
 
 describe("Spells from items", () => {
+  test("an untrained wearer sees the cause for paid, at-will, ritual, free and item spells while preparation stays accessible", () => {
+    const build = structuredClone(nerisVoss.build);
+    for (const { origin } of build.classes) Object.assign(origin, { book: "XPHB", catalogRevision: 1 });
+    build.training.armor = ["Light"];
+    const sheet = reprojectSheet(nerisVoss, { build, play: {
+      ...nerisVoss.play, preparedSpellIds: nerisVoss.play.preparedSpellIds.filter(id => id !== NERIS_IDS.detectMagic),
+    }, inventory: [
+      { rowId: "r-suit", name: "Plate Armor", equipped: true, quantity: 1, rules: { category: "heavy armor" } },
+      { rowId: "r-ring", name: "Ring of Embers", equipped: true, quantity: 1,
+        rules: { effects: [{ kind: "spell", name: "Burning Hands", cost: { kind: "perRest", uses: 2, rest: "dawn" } }] } },
+    ] });
+    renderSpells(sheet);
+    expect(screen.getByText(/lack training with heavy armor/)).toBeVisible();
+    for (const name of ["Fire Bolt", "Shield", "Hex", "Find Familiar", "Detect Magic as ritual", "Burning Hands from Ring of Embers"]) {
+      const cast = screen.getByRole("button", { name: "Cast " + name });
+      expect(cast).toBeDisabled();
+      expect(cast).toHaveAccessibleDescription(/armor/);
+    }
+    expect(screen.getByRole("checkbox", { name: /Prepare Shield/ })).toBeEnabled();
+    expect(screen.queryByText("No slots")).toBeNull();
+  });
+
   test("a carried item's spells are listed under its name with their cost, and Cast pays it", async () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(nerisVoss, {
@@ -193,8 +218,8 @@ describe("Spells from items", () => {
     expect(ring).toHaveTextContent("2 times per day (at dawn) · 2 / 2 left");
     await user.click(within(ring).getByRole("button", { name: "Cast Burning Hands from Ring of Embers" }));
     await waitFor(() => expect(recorder.runs).toEqual([{
-      kind: "spendPool", poolId: sheet.calculated.itemSpells[0].spells[0].poolId, amount: 1,
-      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+      kind: "castItem", rowId: "r-ring", name: "Burning Hands",
+      payment: { kind: "perRest", poolId: sheet.calculated.itemSpells[0].spells[0].poolId }, expected: sheet.revisions,
     }]));
   });
 });
@@ -254,6 +279,34 @@ describe("Focus and deep links", () => {
 });
 
 describe("Casting", () => {
+  test.each([4, 2])("the slot picker explains Recall and the sheet keeps the server roll of %i visible", async roll => {
+    const user = userEvent.setup();
+    const fixture = pcCastingFixture("rote");
+    fixture.build.classes[0].level = 19;
+    const grant = fixture.build.features[0];
+    fixture.build.features.push({
+      ...grant, name: "Boon of Spell Recall", category: "feat", id: "boon" as typeof grant.id,
+      source: { name: "Boon of Spell Recall", applied: [SPELL_RECALL_MARK] },
+    });
+    const sheet = reprojectSheet(fixture, {});
+    const rollDie = vi.fn((_sides: number) => roll);
+    const { recorder } = renderSpells(sheet, { run: (command, current) => {
+      const result = applyPcSheetCommand(current, command, { rollDie });
+      if (!result.ok) throw new Error("Cast refused");
+      return { kind: "ok", sheet: reprojectSheet(current, { play: result.change.play, revisions: result.revisions }) };
+    } });
+    await user.click(screen.getByRole("button", { name: "Cast Shield" }));
+    const dialog = screen.getByRole("dialog", { name: "Cast Shield" });
+    expect(dialog).toHaveTextContent("Other costs still apply");
+    expect(rollDie).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: /Level 4 slot/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Last Spell Recall/)).toHaveTextContent(
+      `d4 rolled ${roll} · level 4 slot ${roll === 4 ? "kept" : "spent"} · Shield`);
+    expect(rollDie.mock.calls).toEqual([[4]]);
+    expect(recorder.runs).toHaveLength(1);
+  });
+
   test("Misty Step offers only the level 2 slot with one left: no level 1, level 3 or Pact", async () => {
     const user = userEvent.setup();
     renderSpells();
@@ -877,6 +930,34 @@ describe("Casting from a protected grant", () => {
     };
     expect(unavailable({ [poolId]: 1 })).toBe("Spent · long rest");
     expect(unavailable({ ["pact:caster" as PcPoolId]: 2 })).toBe("No slot left");
+  });
+
+  test("one ready copy offers the class's free and slot casts while another source keeps its own spell", async () => {
+    const user = userEvent.setup();
+    const fixture = pcCastingFixture("rote");
+    const [source] = fixture.build.spellSources;
+    const free = { ...source.spells[0], spellId: 41 };
+    const plain: PcSpell = { id: "always" as PcSpellId, name: "Shield", level: 1, spellId: 41, availability: "alwaysPrepared" };
+    const book: PcSpell = { ...plain, id: "book" as PcSpellId, availability: "preparable", inSpellbook: true };
+    const separate = { ...book, id: "other-book" as PcSpellId };
+    const sheet = reprojectSheet(fixture, {
+      build: { ...fixture.build, spellSources: [
+        { ...source, spells: [book, plain, free] },
+        { id: "other" as PcSpellSourceId, origin: { name: "Independent" }, spells: [separate], ability: "cha" },
+      ] },
+      play: { ...fixture.play, preparedSpellIds: [book.id, separate.id] },
+    });
+    const entries = actionEntries(sheet, []).flatMap(row => row.kind === "spell" ? [row.spell.id] : []);
+    expect(entries).toEqual([free.id, separate.id]);
+    expect(sheet.calculated.spellPreparation.map(row => row.count)).toEqual([0, 1]);
+    renderSpells(sheet);
+    const own = within(block(source.origin.name));
+    expect(own.getAllByText("Shield")).toHaveLength(1);
+    expect(within(block("Independent")).getByText("Shield")).toBeVisible();
+    await user.click(own.getByRole("button", { name: "Cast Shield" }));
+    const payments = castChoices(screen.getByRole("dialog")).map(button => button.textContent);
+    expect(payments.some(label => /at will/i.test(label))).toBe(true);
+    expect(payments.some(label => /slot/i.test(label))).toBe(true);
   });
 
   test("a mastered 2014 spell says it needs preparing, and is cast at will once its book entry is prepared", async () => {

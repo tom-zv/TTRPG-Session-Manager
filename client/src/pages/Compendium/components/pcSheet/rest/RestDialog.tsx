@@ -3,6 +3,10 @@ import { FiX } from "react-icons/fi";
 import type { PcMonkRest, PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { arcaneGrimoire, arcaneRecoveryBudget } from "shared/domain/encounters/dnd5e/pcWizard/items.js";
+import { wizardFeature, isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { canReceiveCharm } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
+import { WizardDialog } from "../wizard/WizardTools.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -28,6 +32,9 @@ type Draft = {
   optional: PcPoolId[];
   recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
   arcane: Partial<Record<PcPoolId, number>>;
+  holdingBook?: boolean;
+  prepare?: boolean;
+  sanctuary?: boolean;
   /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
   dawn: boolean;
 };
@@ -41,6 +48,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
   if (kind === "long") return { kind: "long", completed: true, ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
+    ...(draft.sanctuary && canReceiveCharm(sheet.build, sheet.play) && { cenarionSanctuary: true }),
     ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
     .filter(choice => !choice.unavailable && draft.optional.includes(choice.allowanceId))
@@ -57,7 +65,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     ...(optional.length ? { optional } : {}),
     ...(draft.rolls.length ? { hitDice: draft.rolls } : {}),
     ...(recoveries.length ? { recoveries } : {}),
-    ...(tracker?.classId && slots.length ? { arcaneRecovery: { classId: tracker.classId, slots } } : {}),
+    ...(tracker?.classId && slots.length ? { arcaneRecovery: { classId: tracker.classId, slots, ...(draft.holdingBook === false && { holdingBook: false }) } } : {}),
   };
 }
 
@@ -244,9 +252,20 @@ function ArcaneRecoveryChoice({ draft, setDraft }: { draft: Draft; setDraft: (dr
   const tracker = sheet.calculated.pools.find(pool => pool.kind === "arcaneRecovery" && pool.current > 0);
   const expended = sheet.calculated.pools.filter(pool => pool.kind === "slot" && (pool.slotLevel ?? 9) <= 5 && pool.spent > 0);
   if (!tracker || expended.length === 0) return null;
+  const entry = sheet.build.classes.find(row => row.id === tracker.classId);
+  const spent = expended.reduce((sum, pool) => sum + (pool.slotLevel ?? 0) * (draft.arcane[pool.id] ?? 0), 0);
+  const budget = entry && arcaneRecoveryBudget(sheet, entry.level);
   return (
     <fieldset className={styles.fieldset}>
-      <legend>Arcane Recovery (once per long rest)</legend>
+      <legend>Arcane Recovery {tracker.capacity === 1 ? "(once per long rest)" : `(${tracker.current} of ${tracker.capacity} left · Grimoire Infinitus)`}</legend>
+      {entry && <>
+        <p className={styles.muted} aria-live="polite">{spent} of {budget} slot levels · study your spellbook{arcaneGrimoire(sheet) && " · includes +1 from Arcane Grimoire"}</p>
+        {wizardFeature(sheet.build, entry, "bladesong") && <p className={styles.muted}>Using Arcane Recovery also restores one expended Bladesong.</p>}
+        {wizardFeature(sheet.build, entry, "gravePower") && sheet.play.exhaustion > 0 && <label className={styles.checkRow}>
+          <input type="checkbox" checked={draft.holdingBook !== false} onChange={event => setDraft({ ...draft, holdingBook: event.target.checked })} />
+          Holding my spellbook · remove one level of Exhaustion with Arcane Recovery
+        </label>}
+      </>}
       {expended.map(pool => {
         const inputId = `${pool.id}-arcane`;
         return (
@@ -308,14 +327,19 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
   const command = useCommand();
   const listId = useId();
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [preparing, prepare] = useState(false);
+  const wizard = sheet.build.classes.find(entry => isWizard(entry) && (kind === "long"
+    || wizardFeature(sheet.build, entry, "memorize") || wizardFeature(sheet.build, entry, "awakened")));
 
   const close = () => {
     setDraft(EMPTY);
+    prepare(false);
     command.dismiss();
     onClose();
   };
 
   if (!kind) return null;
+  if (preparing && wizard) return <WizardDialog classId={wizard.id} initial="prepare" anchor={returnFocusRef} onClose={close} />;
   const rest = restSelection(kind, draft, sheet);
   const preview = previewRest(sheet, rest);
   const title = kind === "short" ? "Short rest" : "Long rest";
@@ -334,7 +358,10 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
               current: next => `Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}. The preview now shows the current sheet.`,
             },
           );
-          if (outcome?.kind === "ok") close();
+          if (outcome?.kind === "ok") {
+            if (wizard && draft.prepare) prepare(true);
+            else close();
+          }
         }}
       >
         {kind === "short" && <HitDiceSection draft={draft} setDraft={setDraft} preview={preview} />}
@@ -345,6 +372,10 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
             The rest lasts past dawn
           </label>
         )}
+        {kind === "long" && canReceiveCharm(sheet.build, sheet.play) && <label className={styles.checkRow}>
+          <input type="checkbox" checked={!!draft.sanctuary} onChange={event => setDraft({ ...draft, sanctuary: event.target.checked })} />
+          Rest in a Cenarion Circle sanctuary · gain a Charm of Restoration with 3 charges
+        </label>}
         {kind === "short" && sheet.calculated.optionalRecoveries.map(({ allowanceId, allowanceLabel, restores, poolLabel, unavailable }) => (
           <label key={allowanceId} className={styles.checkRow}>
             <input
@@ -372,6 +403,10 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
             onChange={mysticSlot => setDraft({ ...draft, mysticSlot })}
           />
         )}
+        {wizard && <label className={styles.checkRow}>
+          <input type="checkbox" checked={!!draft.prepare} onChange={event => setDraft({ ...draft, prepare: event.target.checked })} />
+          {kind === "short" && wizardFeature(sheet.build, wizard, "memorize") ? "Swap one spell after this rest" : "Open spellbook after this rest"}
+        </label>}
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>
           {preview.ok ? (

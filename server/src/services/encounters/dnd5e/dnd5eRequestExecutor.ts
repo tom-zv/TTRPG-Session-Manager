@@ -28,6 +28,7 @@ import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
+import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
@@ -327,7 +328,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
-        const sheetUse = events.find(event => event.type === "useDruid" || event.type === "useArtificer");
+        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useDruid" || event.type === "useArtificer");
         if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
             throw new Error("Review the current board and submit this sheet action separately.");
         }
@@ -378,7 +379,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "useReaction") instanceIds.add(event.values.targetId);
-            if (event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
+            if (event.type === "useWizard" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -424,7 +425,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const before = this.pcAuthority.commandRow(member);
             const paid = sheetUse.type === "useDruid"
                 ? await payForDruid(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
+                : sheetUse.type === "useWizard"
+                ? await payForWizard(this.transaction as PoolConnection, viewer, member, sheetUse.values, before,
+                    normalizeEffects(rosterState(this.state)).nextId)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
+            if ("effect" in paid && paid.effect) this.effect = this.resolveEffect(paid.effect);
             for (const event of paid.events) this.authorizeEvent(event, user);
             if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
@@ -594,9 +599,25 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
-        // One shallow copy from before the event, for every class pass below.
-        const before = this.pcAuthority && { ...rosterState(this.state) };
+        // Snapshot the roster once. Vitals can change in place during a hit.
+        const tracked = this.pcAuthority && requested.type !== "history" && requested.type !== "reviewDamage" ? rosterState(this.state) : undefined;
+        const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
+        if (before) this.pcAuthority?.updateWizards(this.state, applied, before, (targetId, { effect, clearHp }) => {
+            const generated: DnD5eEncounterEvent[] = [];
+            if (effect) {
+                const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.resolveEffect(effect) };
+                this.applyEvent(replay);
+                generated.push(replay);
+            }
+            if (clearHp) {
+                const clear: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId, tempHp: 0 } };
+                this.applyEvent(clear);
+                generated.push(clear);
+            }
+            applied.push(...generated);
+            return generated;
+        });
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         // Each reviewed hit already came through this method. Its settlement only records
         // the outcomes. Running this pass on the outer request would add a second save.
@@ -681,7 +702,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        if (requested.type === "useDruid" || requested.type === "useArtificer") {
+        if (requested.type === "useWizard" || requested.type === "useDruid" || requested.type === "useArtificer") {
             if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
             return this.sheetEvents.flatMap(event => this.applyRequested(event));
         }

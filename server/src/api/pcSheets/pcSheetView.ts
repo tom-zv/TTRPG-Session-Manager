@@ -19,6 +19,9 @@ import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from
 import { isPcUnsentMark, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf, pcTurnedDownOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { isPcMissingLine, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import { wizardBeastChoices } from "./wizardBeastModel.js";
+import { withWizardPages } from "./wizardVolumes.js";
+import { clearManualWizardConcentration, wizardSpellViews } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
@@ -347,6 +350,13 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
   };
 }
 
+/** Old bound rows can still hold the off-board flag, even between a missing
+ * instance and release of the stale binding. Keep the original row for history. */
+export function playForSheet(row: PcSheetRow, context: PcSheetContext) {
+  return row.play && (row.binding || context.authority.kind !== "persistent")
+    ? clearManualWizardConcentration(row.play) : row.play;
+}
+
 /** The one scoped projection for reads, successful writes and conflicts. */
 export async function project(
   connection: PoolConnection, viewer: PcSheetViewer,
@@ -376,13 +386,19 @@ export async function project(
   const sheet = projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
     build: row.build && redactBuild(row.build, scope),
-    play: row.play,
+    play: playForSheet(row, context),
     currentHp,
-    inventory: items,
+    inventory: await withWizardPages(connection, context.campaignId, items),
     revisions: { build: row.buildRevision, play: row.playRevision, inventory: inventory.revision },
     context,
     asOf: Date.now(),
   });
+  const cast = sheet.play.mageCast;
+  if (cast?.printing !== undefined) {
+    const local = sheet.calculated.spells.find(spell => spell.sourceId === cast.sourceId && spell.id === cast.spellId);
+    if (!local) sheet.play = { ...sheet.play, mageCast: undefined };
+    else if (local.spellId === undefined) sheet.play = { ...sheet.play, mageCast: { ...cast, printing: undefined } };
+  }
   const cauldron = sheet.play.cauldron;
   if (cauldron && !cauldron.remaining && !cauldronStock(sheet)) {
     sheet.play = { ...sheet.play, cauldron: undefined };
@@ -425,6 +441,7 @@ export async function project(
       // Bound awards are always prepared (or learned cantrips) while eligible, but those that follow the spell's own preparation.
       return granted ? { ...spell, eligible: true, prepared: true, rights: granted } : spell;
     }), row.build);
+    sheet.calculated.spells = wizardSpellViews(row.build, sheet.play, sheet.calculated.spells);
   }
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
@@ -432,10 +449,12 @@ export async function project(
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
   const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
+  const wizardBeasts = row.build && await wizardBeastChoices(connection, context.campaignId, row.build, sheet.play);
   const shown: PcSheet = {
     ...(druidCalls && { druidCalls }),
     ...(druidBeasts ? { druidBeasts } : {}),
     ...sheet,
+    ...(wizardBeasts && { wizardBeasts }),
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
     ...(states ? { catalogStates: states } : {}),
     ...(leftOut ? { leftOutClassFeatures: leftOut } : {}),

@@ -3,6 +3,7 @@ import type { PcSpell } from "shared/DTO/pcSheets/types.js";
 import { druidCalls, druidCastingConcentration } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { druidStrikeKind } from "shared/domain/encounters/dnd5e/pcDruid/warcraft.js";
 import type { PcCastChoice } from "../play/CastPopover.js";
+import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./Druid.module.css";
 
@@ -11,12 +12,13 @@ export function DruidCallChoice({ call, choice, choose, spell, options, longCast
   spell: PcSpell; options: readonly PcCastChoice[]; longCast?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
+  const catalog = useCatalogCasting();
   if (sheet.druidCalls?.includes(spell.id) && druidStrikeKind(spell)) {
     return <small>After casting, open Spell rolls on Play.</small>;
   }
   const held = sheet.play.druid?.call;
   if (!call && !held) return null;
-  const ends = options.filter(option => call || druidCastingConcentration(spell, option, longCast));
+  const ends = options.filter(option => call || druidCastingConcentration(spell, option, { longCast, catalog }));
   if (!call && !ends.length) return null;
   const forms = call && druidCalls[call].choices;
   const label = call === "regrowth" ? "Choose target" : call === "tranquility" ? "Choose who gains Resistance"

@@ -6,7 +6,18 @@ import type {
   PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId,
   PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
-import { classCasting, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
+
+/** Level choices count known spells or filled preparation places. A spell kept after a swap
+ * still has its own row on the class source, but uses no preparation while it is unprepared. */
+export function pcOccupiedSpellPlaces(
+  casting: PcClassCasting, rows: readonly PcSpell[], place: ReturnType<typeof pcSpellPlaces>, prepared: ReadonlySet<PcSpellId>,
+  covered: ReadonlySet<PcSpellId>,
+): number {
+  return rows.filter(spell => place(spell) === "spell" && (casting.knowsSpells
+    ? spell.availability !== "alwaysPrepared" && spell.withSlot !== false
+    : spell.availability === "preparable" && !spell.binding && spell.level <= casting.maxSpellLevel && prepared.has(spell.id) && !covered.has(spell.id))).length;
+}
 
 export type PcGrantSpell = Extract<PcBuildPatch, { kind: "spell" }>["spell"];
 type Grant = Pick<PcCatalogSuggestion, "spellGrant" | "level" | "mode">;

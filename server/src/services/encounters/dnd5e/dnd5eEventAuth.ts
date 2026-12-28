@@ -223,6 +223,7 @@ const DND5E_EVENT_AUTH_RULES = {
   useReaction: marksReaction,
   useDruid: marksReaction,
   useArtificer: marksReaction,
+  useWizard: marksReaction,
   // Never requested: the validator turns it away. A player's Undo checks what they did against the board before it.
   namedReaction: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;

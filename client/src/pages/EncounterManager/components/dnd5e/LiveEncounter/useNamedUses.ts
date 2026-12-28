@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
@@ -28,15 +29,16 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
   // Until the whole board has come back, nothing about the use is known, and nothing says otherwise.
   const read = !own ? undefined : syncs > own.since && !held ? "done" as const : readFailed ? "failed" as const : "reading" as const;
 
-  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | PcDruidCommand | PcArtificerCommand, version: number): Promise<UseAnswer> => {
+  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | WizardLiveCommand | PcDruidCommand | PcArtificerCommand, version: number): Promise<UseAnswer> => {
     if (!actions || sending.current) return { kind: "refused", message: "Another use is still being sent. Nothing was sent." };
     sending.current = true;
     setBusy(true);
     setLost(undefined);
     try {
-      if (!("action" in request)) await actions.combat.useReaction(targetId, request, version);
+      if (!("kind" in request)) await actions.combat.useReaction(targetId, request, version);
       else if (request.kind === "artificer") await actions.combat.useArtificer(targetId, request, version);
-      else await actions.combat.useDruid(targetId, request, version);
+      else if (request.kind === "druid") await actions.combat.useDruid(targetId, request, version);
+      else await actions.combat.useWizard(targetId, request, version);
       return { kind: "applied" };
     } catch (error) {
       if (!lastSendUnconfirmed()) return { kind: "refused", message: error instanceof Error ? error.message : "The use was refused." };

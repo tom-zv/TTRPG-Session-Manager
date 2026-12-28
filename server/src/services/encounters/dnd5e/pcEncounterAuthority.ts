@@ -3,6 +3,11 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
+import { bindWizard, carryWizardSaves, wizardBoardEffects, type WizardConsequence } from "./wizardBoard.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -10,6 +15,7 @@ import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
+import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { monkReactionChange, restoreMonkReaction, type MonkBoardChange } from "./history/monkHistory.js";
@@ -26,9 +32,9 @@ import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { artificerBoardEffects, artificerFieldChange, releaseArtificerField, restoreArtificerFields, type ArtificerFieldChange } from "./history/artificerField.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { restoreWizardState, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
 import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects, druidBoundary, replacesTempHp } from "./druidBoard.js";
 import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
@@ -76,6 +82,11 @@ function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCond
 function combatProjection(instance: DnD5eEntityState) {
   const { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating } = instance;
   return { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating };
+}
+
+function boardArmor(row: PcSheetRow) {
+  const wizard = row.play?.wizards?.flatMap(state => state.singing || state.form ? [[state.classId, state.singing, state.form?.at]] : []);
+  return [druidBoardArmor(row), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
 }
 
 function druidTurn(snapshot: DnD5eEncounterState, instanceId: number) {
@@ -185,6 +196,14 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
   const { reset, round } = options;
   if (bindSymbiosis(pc.row, !!binding, reset)) pc.playChanged = true;
   if (bindGuardian(pc.row, !!binding, reset)) pc.playChanged = true;
+  if (pc.row.play?.wizards?.length) {
+    const play = bindWizard(pc.row.play, !!binding, reset);
+    if (play.tempHp !== pc.row.play.tempHp) pc.row.carryRevision = advance(pc.row.carryRevision);
+    if (play !== pc.row.play) {
+      pc.row.play = play;
+      pc.playChanged = true;
+    }
+  }
   if (pc.row.play?.druid) {
     const next = enterDruidRound(pc.row.play, round);
     if (next !== pc.row.play) {
@@ -258,6 +277,7 @@ export interface RestorePoolExtras {
   redo: boolean;
   artificer?: { reactions?: ArtificerReaction[]; fields?: ArtificerFieldChange[] };
   druid?: DruidChange["after"];
+  wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardState>[1] };
   /** The Monk state to leave. Null removes it. */
   monk?: PcPlayState["monk"] | null;
 }
@@ -269,6 +289,7 @@ export class PcEncounterAuthority {
   private readonly written = new Set<number>();
   readonly artificerFields: ArtificerFieldChange[] = [];
   readonly druidChanges: DruidChange[] = [];
+  private readonly wizardEvents = new WeakMap<DnD5eEncounterEvent, { change: WizardChange; cause: DnD5eEncounterEvent }>();
   private readonly removedGrants = new WeakMap<DnD5eEncounterEvent, { change: DruidChange; cause: DnD5eEncounterEvent }>();
   private journalLength = 0;
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
@@ -291,12 +312,14 @@ export class PcEncounterAuthority {
    * from its one before/after pair. A named reaction already owns its pools and Monk decision. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
-    use: { kind: "druid"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
+    use: { kind: "druid" | "wizard"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
   ) {
     const pc = this.pcs.get(entityId);
     if (!pc || !this.isBound(entityId, instanceId)) throw new Error("Missing bound character");
     const change = druidChange(entityId, instanceId, before, after, use.kind === "druid" ? use.pools : [], use.kind);
     if (change) this.druidChanges.push(change);
+    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" ? use.pools : [], use.kind);
+    if (wizard) this.wizardChanges.push(wizard);
     const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
       before.buildRevision, use.kind === "field");
     if (field) this.artificerFields.push(field);
@@ -306,6 +329,36 @@ export class PcEncounterAuthority {
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;
     this.written.add(entityId);
+  }
+
+  readonly wizardChanges: WizardChange[] = [];
+
+  /** Follow each public event on the bound copy alone. Multiple hits in a single operation share a play revision. */
+  updateWizards(
+    state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: RosterState,
+    apply: (id: number, consequence: WizardConsequence) => DnD5eEncounterEvent[],
+  ) {
+    if (state.phase !== "running" || this.selection !== state.id || applied.some(event => event.type === "restoreCombat")) return;
+    for (const member of state.entityStates) {
+      const { templateId, instanceId } = member;
+      const pc = this.pcs.get(templateId);
+      if (this.written.has(templateId) || !this.isBound(templateId, instanceId) || !pc?.row.play || !pc.row.build) continue;
+      if (!pc.row.play.wizards?.length && !applied.some(event => event.type === "damage" && event.values.targetId === instanceId)) continue;
+      const board = rosterState(state);
+      const next = wizardBoardEffects(pc.row.build, pc.row.play, member, applied, before, board, board.effects?.nextId ?? normalizeEffects(board).nextId);
+      if (next.play === pc.row.play) continue;
+      const change = wizardChange(templateId, instanceId, pc.row, next.play);
+      if (change) this.wizardChanges.push(change);
+      pc.row.play = next.play;
+      if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
+      pc.playChanged = true;
+      const cause = applied.find(event => event.type === "effectChange" &&
+        [...event.values.affectedIds, ...event.values.references].includes(instanceId))
+        ?? applied.find(event => event.type === "nextTurn") ?? applied[0];
+      for (const event of apply(instanceId, next.change)) {
+        if (cause && change) this.wizardEvents.set(event, { change, cause });
+      }
+    }
   }
 
   updateArtificers(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[]) {
@@ -367,6 +420,13 @@ export class PcEncounterAuthority {
         return;
       }
       const index = this.journalLength++;
+      const generated = this.wizardEvents.get(event);
+      if (generated) {
+        const trigger = events.indexOf(generated.cause);
+        if (trigger >= 0 && trigger < position) {
+          (generated.change.generated ??= []).push({ index, cause: index - position + trigger, type: generated.cause.type });
+        }
+      }
       const pair = this.removedGrants.get(event);
       if (!pair) return;
       const trigger = events.indexOf(pair.cause);
@@ -416,10 +476,12 @@ export class PcEncounterAuthority {
     if (!pc) throw new Error("Missing locked character");
     const { row } = pc;
     const current = row.play ?? initialPcPlayState();
-    const { redo = false, artificer, druid, monk } = extras ?? {};
+    const { redo = false, artificer, druid, monk, wizard } = extras ?? {};
     // Each class restores its own private fields, in one fixed order, before the counts and the single write below.
     let play = restoreArtificerReactions(current, row.buildRevision, artificer?.reactions ?? [], redo);
     play = restoreArtificerFields(play, artificer?.fields ?? [], redo);
+    play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
+    play = restoreWizardState(play, wizard?.state);
     play = restoreDruidState(play, druid);
     if (!stands.size && play === current && !druid && monk === undefined) return;
     const spent = { ...play.spent };
@@ -572,7 +634,16 @@ export class PcEncounterAuthority {
         kind: state.id === this.boardId ? "release" : "replacement",
         entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId,
       });
-      if (transfer) carry(pc, instance, this.now);
+      if (transfer) {
+        carry(pc, instance, this.now);
+        if (pc.row.play && state.effects?.pending.length) {
+          const play = carryWizardSaves(pc.row.play, state.effects, instance.instanceId);
+          if (play !== pc.row.play) {
+            pc.row.play = play;
+            pc.playChanged = true;
+          }
+        }
+      }
       setBinding(pc, null, { reset: !transfer });
       pc.live = null;
     }
@@ -586,6 +657,7 @@ export class PcEncounterAuthority {
       this.transitions.length = 0;
       this.artificerFields.length = 0;
       this.druidChanges.length = 0;
+      this.wizardChanges.length = 0;
       if (this.selection === state.id && state.phase !== "setup") this.selection = null;
     }
   }
@@ -794,7 +866,7 @@ export class PcEncounterAuthority {
         await storePcBinding(db, entityId, row.binding, row.playRevision, { initialized: true });
       }
       if (row.playRevision !== original.playRevision || this.written.has(entityId)) {
-        const armor = !sameJson(druidBoardArmor(original), druidBoardArmor(row)) && (row.binding ?? original.binding);
+        const armor = !sameJson(boardArmor(original), boardArmor(row)) && (row.binding ?? original.binding);
         sheetChanges.push({ entityId, reason: "sheet", ...(armor && { armor }) });
         continue;
       }

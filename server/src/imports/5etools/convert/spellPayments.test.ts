@@ -129,6 +129,8 @@ const FREE_CASTS: Record<string, string[]> = {
   "subclass:stars|druid|wow|wow": MAP,
   "subclass:cartographer|artificer|efa|efa": [free("faerie fire", 3, true, "int long each")],
   "subclass:illusionist|wizard|xphb|xphb": [free("summon beast", 6, true), free("summon fey", 6, true)],
+  "subclass:necromancer|wizard|xphb|au": [free("animate dead", 6, true)],
+  "subclass:transmuter|wizard|xphb|au": [free("alter self", 3, true), free("polymorph", 10, true)],
   "subclass:fey wanderer|ranger|xphb|xphb": [free("summon fey", 11, false)],
   "subclass:draconic|sorcerer|xphb|xphb": [free("summon dragon", 18, false)],
   "subclass:draconic|evoker|wow|wow": Array<string>(3).fill(free("summon dragon", 18, false)),

@@ -17,6 +17,9 @@ import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.j
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
+import { wizardConsequence, type wizardStands } from "./wizardHistory.js";
+import { planWizardChanges } from "./wizardReplay.js";
+import { reconcileWizardForms, wizardLinkDependency } from "./wizardReconciliation.js";
 import { onlyPrivateSince } from "./privateWork.js";
 import { type druidStands, removedGuardianGrant } from "./druidHistory.js";
 import { FieldReplay } from "./fieldReplay.js";
@@ -32,6 +35,7 @@ export interface ReversalContext extends ActionRun {
   state: RestoredState;
   /** Complete run in ascending order, including reversal rows. */
   history: readonly ActionRecord[];
+  wizards?: Awaited<ReturnType<typeof wizardStands>>;
   viewer: { userId: number; isGm: boolean; isCurrentMember: boolean };
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
   /** Current binding facts from the sheet, never inferred from the action log. */
@@ -95,7 +99,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   let board = before;
   // The GM's reminders ride on the turn that passed them. They are no part of what the player did.
   const appliedEvents = action.appliedEvents.filter((event, index) =>
-    event.type !== "remindersDue" && !removedGuardianGrant(action, index));
+    event.type !== "remindersDue" && !removedGuardianGrant(action, index) && !wizardConsequence(action, index));
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
     const row = entity(id);
@@ -155,7 +159,15 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (![...change.affectedIds, ...change.references].includes(preceding.values.targetId)) return false;
       } else if (change.kind === "turn") {
         if (preceding?.type !== "nextTurn") return false;
-      } else if ((change.kind !== "manual" && change.kind !== "resolution") || appliedEvents.length !== 1) return false;
+      } else {
+        if (change.kind !== "manual" && change.kind !== "resolution") return false;
+        const paired = action.wizard?.some(row => row.use === "wizard" && change.affectedIds.includes(row.instanceId)
+          && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
+          && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setReactionUsed")
+            && other.values.targetId === row.instanceId))
+          && row.decisions.some(d => d.before.form || d.after.form));
+        if (appliedEvents.length !== 1 && !paired) return false;
+      }
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.
       for (const app of change.resolved.applications) {
@@ -226,7 +238,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (barrier) return refuse("boundary", barrier);
   const handoff = targets.find(action => !bindingUnchanged(action, context.bindings));
   if (handoff) return refuse("handoff", handoff);
-  const blocker = firstBlocker(history, targets, redo, guardianLinkDependency);
+  const blocker = firstBlocker(history, targets, redo, (earlier, later, forward) =>
+    guardianLinkDependency(earlier, later, forward) || wizardLinkDependency(earlier, later, forward));
   if (blocker) return refuse("dependency", blocker);
   const replay = new FieldReplay(kind, previous);
   const ordered = redo ? targets : [...targets].reverse();
@@ -240,12 +253,15 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof forms === "string") return refuse(forms);
   const martial = planMonkChanges(context, ordered, replay);
   if (typeof martial === "string") return refuse(martial);
+  const magic = planWizardChanges(context.wizards, ordered, replay);
+  if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");
   const { pools, kept } = payments();
   const keptArtificer = workshop();
   const fieldPlan = armor();
   if (typeof fieldPlan === "string") return refuse(fieldPlan);
   const druids = forms();
+  const { wizards, casts } = magic();
 
   const walk = originalSteps(targets, index, redo);
   if (!walk) return refuse("mismatch");
@@ -258,6 +274,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   let restored = restoreCombat(state, restore);
   if (!restored) return refuse("mismatch");
   const changes = reconcileForms(ordered, restore, restored, context.druids, druids, walk.crossed);
+  reconcileWizardForms(ordered, restore, restored, context.wizards, wizards, changes);
   const { repairs, boardReview } = appendRepairs(restore, restored, changes);
   if (repairs.length) {
     restored = restoreCombat(state, restore);
@@ -276,7 +293,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
-    druids, monks, statistics, targets, restored, repairs, suspendedRepairs };
+    druids, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

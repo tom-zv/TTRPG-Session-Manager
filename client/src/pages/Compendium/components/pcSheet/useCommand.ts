@@ -1,5 +1,6 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PcConflictReason, PcRevisions, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { pcRecallText } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PcSheetAdapterContext, usePcSheetAdapter, type PcCommandOutcome } from "./adapter.js";
 import { covers, predictSheet, type Prediction } from "./predictSheet.js";
@@ -278,6 +279,7 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
       }
       request = rebuilt;
     }
+    const beforePlay = adapterRef.current.sheet.revisions.play;
     let outcome: PcCommandOutcome;
     try {
       outcome = stale ?? (typeof request === "function" ? await request() : await send(request));
@@ -289,7 +291,10 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
     turn.release(outcome.kind === "failed");
     if (outcome.kind === "ok") {
       const summary = options.describe?.(outcome.sheet);
-      if (summary) status.announce(summary);
+      const { play: { spellRecall }, revisions } = outcome.sheet;
+      if (spellRecall && spellRecall.revision === revisions.play && revisions.play !== beforePlay) {
+        status.announce([summary, pcRecallText(spellRecall)].filter(Boolean).join(" "));
+      } else if (summary) status.announce(summary);
     } else if (outcome.kind === "conflict") {
       status.announce(conflictMessage(outcome.reason, options.current?.(outcome.sheet), outcome.code));
     } else if (outcome.kind === "unavailable") {

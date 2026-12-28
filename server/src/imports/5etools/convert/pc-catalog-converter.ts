@@ -33,6 +33,8 @@ import {
 } from "./resourceGrants.js";
 import { ROLL_BONUSES } from "./rollBonuses.js";
 import { featureValueGrants } from "./featureValues.js";
+import { warcraftRules } from "./warcraftRules.js";
+import { wizardRules } from "./wizardRules.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { armorModels, optionalReplacements, subclassReplacements, worldSkipped, type PairLookup } from "./classPairs.js";
 import { printedUses } from "./printedUses.js";
@@ -1775,8 +1777,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         }
         const rules = payments.filter(item => (item.mode ?? "innate") === mode && item.level === atLevel);
         for (const { value, path, daily, payment } of spellEntries(entry, unsupported, rules)) {
-          let benefit = payment ?? (mode === "prepared" && atLevel === "3"
-            ? payments.find(item => item.mergePrepared === value) : undefined);
+          let benefit = payment ?? (mode === "prepared"
+            ? payments.find(item => item.mergePrepared?.at === atLevel && item.mergePrepared.spell === value) : undefined);
           if (benefit?.only && !benefit.only.some(spell => spell === value)) benefit = undefined;
           if (typeof value === "string" && (payment?.atWill?.includes(value)
             || (!payment && !daily && mode === "innate" && castsAtWill(raw.entries, value)))) benefit = AT_WILL;
@@ -2849,6 +2851,8 @@ function normalizeRow(
   featureBenefits(context);
   resourceGrants(row.key, metadata, raw.entries, context.unsupported);
   featureValueGrants(row.key, metadata);
+  wizardRules(row.key, metadata);
+  warcraftRules(row.key, metadata);
   printedUses({ key: row.key, kind: row.kind, name: row.name, entries: raw.entries }, metadata);
   const diceSource = FEATURE_DICE_COLUMNS[row.key];
   const diceConflict = awards.diceConflicts.get(row.key);
@@ -2903,7 +2907,9 @@ function normalizeRow(
     const is = (uid: string) => row.key === `subclassFeature:${uid.toLowerCase()}`;
     for (const uid of is(answer) ? followers : followers.some(is) ? [answer] : []) context.reference("mention", "subclassFeature", uid);
   }
-  const prerequisites = normalizePrerequisites(raw.prerequisite, context);
+  // XPHB p. 211 specifically requires Spellcasting. The data's spellcasting2020 also accepts Pact Magic.
+  if (row.key === "feat:boon of spell recall|xphb") metadata.spellRecall = true;
+  const prerequisites = normalizePrerequisites(metadata.spellRecall ? [{ level: 19, spellcastingFeature: true }] : raw.prerequisite, context);
   row.content.prerequisites = prerequisites.sections;
   // Only voluntary picks are judged. A row without prerequisites states that it has none.
   if (row.kind === "feat" || row.kind === "optionalFeature") row.content.prerequisiteRules = prerequisites.rules;

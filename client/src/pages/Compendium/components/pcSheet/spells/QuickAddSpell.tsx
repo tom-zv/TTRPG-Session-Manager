@@ -7,6 +7,7 @@ import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
+import { bySpellName, spellPrintingName } from "../spellPrintings.js";
 import { CommandNote } from "../CommandNote.js";
 import { newLocalId, useBuildSave } from "../features/buildChanges.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
@@ -90,7 +91,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   const searchLevels = useMemo(() => (levelFilter === "" ? undefined : [Number(levelFilter)]), [levelFilter]);
   const search = catalog?.useSpellSearch(
     {
-      q: q.trim(), ...(searchLevels ? { levels: searchLevels } : {}), limit: schoolFilter ? 50 : 25,
+      q: q.trim(), ...(searchLevels ? { levels: searchLevels } : {}), limit: 2_000,
       ...(allSpells ? {} : list),
     },
     { enabled: !!catalog && open },
@@ -101,8 +102,9 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   const searchData = search?.data;
   const results = useMemo(() => {
     const items = searchStatus === "ready" ? searchData ?? [] : [];
-    return schoolFilter ? items.filter(spell => spell.school === schoolFilter) : items;
+    return items.filter(spell => !schoolFilter || spell.school === schoolFilter).sort(bySpellName).slice(0, schoolFilter ? 50 : 25);
   }, [searchData, searchStatus, schoolFilter]);
+  const displayName = spellPrintingName(searchData ?? []);
   const existingNames = useMemo(
     () => new Set(source.spells.map(spell => spell.name.trim().toLowerCase())),
     [source.spells],
@@ -296,7 +298,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => pick(spell)}
                 >
-                  <span className={styles.optionName}>{spell.name}</span>
+                  <span className={styles.optionName}>{displayName(spell)}</span>
                   <span className={styles.optionMeta}>
                     {isPicking ? "Adding…" : (
                       <>

@@ -3,6 +3,8 @@ import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import type { PcWeaponRule } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import type { PcMonkRule } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
+import type { WarcraftRule } from "shared/DTO/pcSheets/warcraft.js";
+import type { WizardRule } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
@@ -449,6 +451,9 @@ export interface PcCatalogTableColumn {
 }
 
 export interface PcCatalogMetadata {
+  wizardRule?: WizardRule;
+  warcraftRule?: WarcraftRule;
+  spellRecall?: true;
   hitDie?: PcCatalogDice;
   /** Full dice at each class level, starting with level one. */
   featureDice?: PcCatalogDice[];

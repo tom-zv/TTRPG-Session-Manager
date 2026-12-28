@@ -3,6 +3,7 @@ import type {
   PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetAuthority, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
+import { activeWizardForm } from "../pcWizard/shape.js";
 import { pcAcceptedTraits } from "../pcAcquire/traits.js";
 import { itemArmorClass } from "../pcItemEffects.js";
 import { pcArmorBonus, pcArmorWearer } from "../pcVitals.js";
@@ -195,19 +196,20 @@ function druidBody(build: PcBuild, play: PcPlayState, items: readonly PcInventor
 
 /** Commands and their controls use the same rows as attacks, armor and other effects. */
 export function activeGear({ build, play, inventory, context }: PcSheet) {
+  if (activeWizardForm(build, play)) return [];
   return play.druid ? druidBody(build, play, inventory.items, context.authority).worn : inventory.items;
 }
 
 /** The stat block and HP credit always work from the normal body. */
 export function calculateDruidSheet(
   entity: DnD5eEntityDetails, build: PcBuild, stored: PcPlayState, items: readonly PcInventoryRow[], calculate: Calculate,
-  authority: PcSheetAuthority,
+  authority: PcSheetAuthority, otherBody?: PcCalculatedSheet,
 ) {
-  const { play, worn, druid, state, form, fluid, guardian, hide } = druidBody(build, stored, items, authority);
-  const normal = calculate(entity, build, play, items);
+  const { play, worn, druid, state, form, fluid, guardian, hide } = druidBody(build, stored, otherBody ? [] : items, authority);
+  const normal = otherBody ?? calculate(entity, build, play, items);
   if (!druid) return { calculated: withInnervate(normal, play), worn };
-  const sheet = form ? wildShape(entity, build, play, worn, calculate, druid, form)
-    : worn.length !== items.length ? calculate(entity, build, play, worn) : normal;
+  const sheet = otherBody ?? (form ? wildShape(entity, build, play, worn, calculate, druid, form)
+    : worn.length !== items.length ? calculate(entity, build, play, worn) : normal);
   sheet.hp = normal.hp;
   sheet.attunement = normal.attunement;
   if (hide) sheet.pools.push(guardianPool(hide, play));

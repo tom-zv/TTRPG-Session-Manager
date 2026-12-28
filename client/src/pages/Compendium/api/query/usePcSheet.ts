@@ -64,6 +64,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
       inventory: inventorySource.revisions.inventory,
     },
     druidBeasts: buildSource.druidBeasts,
+    wizardBeasts: buildSource.wizardBeasts,
     calculated: calculatePcSheetPreview({ ...buildSource, context, vitals, play, inventory }),
   };
   // Only the answer to `refreshOrigin` carries what it dropped; the cached sheet never does.
@@ -84,11 +85,20 @@ function reconcileInventory(client: QueryClient, scope: SheetScope, sheet: PcShe
   const cached = client.getQueryData<DnD5eInventory | null>(INVENTORY_KEYS.projection(scope.viewer, scope.entityId));
   const identified = (row: DnD5eInventoryEntry): row is PcInventoryRow => typeof row.rowId === "string";
   if (!cached || cached.revision <= sheet.revisions.inventory || !cached.items.every(identified)) return sheet;
+  // Gear replies have no spell projections. Retain only pages still carried in the same visible, attuned copy.
+  const books = new Map(sheet.inventory.items.filter(row => row.wizardPages).map(row => [row.rowId, row]));
+  const items = cached.items.map(row => {
+    const book = books.get(row.rowId);
+    return !row.wizardPages && row.quantity > 0 && row.itemId && row.copy?.attuned && row.rules?.wizardBook
+      && book?.itemId === row.itemId && book.rules?.wizardBook === row.rules.wizardBook
+      ? { ...row, wizardPages: book.wizardPages } : row;
+  });
+  const inventory = { items, revision: cached.revision };
   return {
     ...sheet,
-    inventory: { items: cached.items, revision: cached.revision },
+    inventory,
     revisions: { ...sheet.revisions, inventory: cached.revision },
-    calculated: calculatePcSheetPreview({ ...sheet, inventory: { items: cached.items, revision: cached.revision } }),
+    calculated: calculatePcSheetPreview({ ...sheet, inventory }),
   };
 }
 

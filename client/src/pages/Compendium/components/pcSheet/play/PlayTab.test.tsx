@@ -33,6 +33,24 @@ const region = (name: string | RegExp) => screen.getByRole("region", { name });
 const castChoices = (popup: HTMLElement) => within(within(popup).getByRole("group")).getAllByRole("button");
 
 describe("Play on a wide sheet", () => {
+  test("untrained armor marks the affected checks, saves, initiative and attacks without changing the totals", () => {
+    const build = structuredClone(nerisVoss.build);
+    for (const { origin } of build.classes) Object.assign(origin, { book: "XPHB", catalogRevision: 1 });
+    build.training.armor = ["Light"];
+    const sheet = reprojectSheet(nerisVoss, { build, inventory: [
+      { rowId: "r-suit", name: "Plate Armor", equipped: true, quantity: 1, rules: { category: "heavy armor" } },
+    ] });
+    renderSheet(<PlayTab layout="wide" />, { sheet });
+    expect(screen.getByText(/lack training with heavy armor/)).toBeVisible();
+    const skills = within(region("Skills"));
+    expect(skills.getByRole("button", { name: /Acrobatics, Disadvantage/ })).toBeVisible();
+    expect(skills.getByRole("button", { name: /Athletics, Disadvantage/ })).toBeVisible();
+    expect(skills.queryByRole("button", { name: /Arcana, Disadvantage/ })).toBeNull();
+    expect(screen.getByText("Initiative").nextElementSibling).toHaveTextContent("Disadvantage");
+    expect(screen.getAllByTitle("Disadvantage from untrained armor").filter(row => row.closest("td"))).toHaveLength(4);
+    expect(screen.getAllByText(/Disadvantage · armor/).length).toBeGreaterThan(0);
+  });
+
   test("shows all 18 skills with Arcana +10 marked Expertise", () => {
     renderSheet(<PlayTab layout="wide" />, { sheet: nerisVoss });
     const skillsRegion = region("Skills");

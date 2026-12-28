@@ -1,17 +1,22 @@
 import { useId } from "react";
 import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { pcArmorCastingIssue } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
+import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
+import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
+import { deflectionIssue, lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
+import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import { Button } from "src/components/Button/Button.js";
-import { effectRequirement, fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
+import { fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
 import { chargeCapacity } from "./gearGroups.js";
 import styles from "./GearTab.module.css";
 
-// The spells a carried item lets the character cast, with what each cast costs. Casting pays the
-// item's price: charges from the row (`spendCharge`), or one of the spell's uses per rest (`spendPool`).
-// The spell itself is played from the table; the sheet only counts what it cost.
+// Use the exact price printed for this row. A direct effect, such as the
+// Driftglobe’s light, shares the payment controls but triggers no casting benefits.
 
 const signed = (value: number) => (value < 0 ? `−${Math.abs(value)}` : `+${value}`);
 
@@ -31,13 +36,10 @@ function remaining(sheet: PcSheet, rowId: string, spell: PcItemSpell): { current
 }
 
 function castCommand(sheet: PcSheet, rowId: string, spell: PcItemSpell): PcSheetCommand | undefined {
-  if (spell.cost.kind === "charges") {
-    return { kind: "spendCharge", rowId, amount: spell.cost.amount, expected: { inventory: sheet.inventory.revision } };
-  }
-  if (spell.cost.kind === "perRest" && spell.poolId) {
-    return { kind: "spendPool", poolId: spell.poolId, amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } };
-  }
-  return undefined;
+  const { name, level, cost, poolId } = spell;
+  const payment = cost.kind === "perRest" ? poolId && { kind: "perRest" as const, poolId } : cost;
+  if (!payment) return undefined;
+  return { kind: "castItem", rowId, name, ...(level && { level }), payment, expected: sheet.revisions };
 }
 
 const spellLabel = (spell: PcItemSpell) => (spell.level ? `${spell.name} (level ${spell.level})` : spell.name);
@@ -45,7 +47,13 @@ const spellLabel = (spell: PcItemSpell) => (spell.level ? `${spell.name} (level 
 /** An item spell, and what its item still needs before it can be cast: being equipped or attuned. */
 type ItemSpellEntry = { spell: PcItemSpell; needs?: "equipped" | "attuned" };
 /** One item's spells. `rolls` only while some of them count, from the calculated sheet. */
-export type ItemSpellGroup = { rowId: string; item: string; rolls?: { attack: number; dc: number }; spells: ItemSpellEntry[] };
+export type ItemSpellGroup = {
+  rowId: string;
+  item: string;
+  directMagic?: NonNullable<PcInventoryRow["rules"]>["directMagic"];
+  rolls?: { attack: number; dc: number };
+  spells: ItemSpellEntry[];
+};
 
 const NEEDS_TEXT = { equipped: "Needs equipping", attuned: "Needs attunement" } as const;
 
@@ -59,7 +67,7 @@ export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] 
     const source = sheet.calculated.itemSpells.find(entry => entry.rowId === row.rowId);
     const waiting = (row.rules?.effects ?? []).flatMap((effect): ItemSpellEntry[] => {
       if (effect.kind !== "spell") return [];
-      const needs = effectRequirement(effect, row.rules?.requiresAttunement);
+      const needs = pcItemRequirement(row, effect);
       if (needs === "carried" || (needs === "equipped" ? row.equipped : row.copy?.attuned)) return [];
       const { name, spellId, source: book, level, saveDc, attackBonus, cost } = effect;
       return [{ needs, spell: {
@@ -69,7 +77,8 @@ export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] 
     });
     const spells = [...(source?.spells.map(spell => ({ spell })) ?? []), ...waiting];
     return spells.length > 0
-      ? [{ rowId: row.rowId, item: row.name, ...(source ? { rolls: { attack: source.attack, dc: source.dc } } : {}), spells }]
+      ? [{ rowId: row.rowId, item: row.name, spells, directMagic: row.rules?.directMagic,
+        ...(source && !row.rules?.directMagic ? { rolls: { attack: source.attack, dc: source.dc } } : {}) }]
       : [];
   });
 }
@@ -95,13 +104,24 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const left = needs ? undefined : remaining(sheet, group.rowId, spell);
   const cost = spell.cost;
   const price = cost.kind === "charges" ? cost.amount : 1;
-  const kind = cost.kind === "charges" ? "spendCharge" : "spendPool";
-  const castable = cost.kind !== "atWill" && canRun(context, kind);
+  const catalog = useCatalogCasting();
+  const direct = group.directMagic;
+  const verb = direct ? "Use" : "Cast";
+  const castable = canRun(context, "castItem") && !(direct && cost.kind === "atWill");
+  const level = itemSpellLevel(spell, catalog);
+  const restricted = !direct && deflectionIssue(sheet, level);
+  const warning = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
+    && concentrationWarning(sheet);
+  const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
   const unit = cost.kind === "charges" ? "charges" : "uses";
   const reason = monkInMist(sheet) ? "End Gaseous Form before using items" : needs ? NEEDS_TEXT[needs]
+    : blocked ? "Untrained armor prevents casting"
+    : restricted ? "Arcane Deflection · cantrips only"
+    : !direct && lostWizardSpell(sheet, spell) ? "One with the Word · spell temporarily lost"
     : castable && left !== undefined && left.current < price ? (cost.kind === "charges" ? "Not enough charges left" : "No uses left")
       : undefined;
   const describe = (next: PcSheet) => {
+    if (cost.kind === "atWill") return "At will.";
     const now = remaining(next, group.rowId, spell);
     return now ? `${spell.name} from ${group.item}: ${now.current} of ${now.capacity} ${unit} left.` : `${group.item} is no longer available.`;
   };
@@ -112,22 +132,22 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
         {[...fixedSpellRolls(spell), formatSpellCost(cost)].join(" · ")}
         {left && cost.kind === "perRest" && ` · ${left.current} / ${left.capacity} left`}
       </span>
-      {reason && <span id={reasonId} className={styles.itemSpellReason}>{reason}</span>}
+      {(reason || warning) && <span id={reasonId} className={styles.itemSpellReason}>{reason ?? warning}</span>}
       {castable && (
         <Button
           size="sm"
           variant="ghost"
           className={styles.castButton}
-          disabled={needs !== undefined || command.blocked || left === undefined || left.current < price}
-          aria-label={`Cast ${spell.name} from ${group.item}`}
-          aria-describedby={reason ? reasonId : undefined}
+          disabled={!!reason || command.blocked || (cost.kind !== "atWill" && left === undefined)}
+          aria-label={`${verb} ${spell.name} from ${group.item}`}
+          aria-describedby={reason || warning ? reasonId : undefined}
           onClick={() => {
             const build = (from: PcSheet) => castCommand(from, group.rowId, spell);
             const first = build(sheet);
-            if (first) void command.submit(first, { rebuild: build, describe: next => `Cast ${spell.name}. ${describe(next)}`, current: describe });
+            if (first) void command.submit(first, { rebuild: build, describe: next => `${direct ? "Used" : "Cast"} ${spell.name}. ${describe(next)}`, current: describe });
           }}
         >
-          Cast
+          {verb}
         </Button>
       )}
       <CommandNote command={command} />
@@ -140,10 +160,13 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
  */
 export function ItemSpellList({ group, showItem = false }: { group: ItemSpellGroup; showItem?: boolean }) {
   const rolls = characterRolls(group);
+  const label = group.directMagic ? "Effects" : "Spells";
   return (
-    <section className={styles.itemSpells} aria-label={`Spells from ${group.item}`}>
+    <section className={styles.itemSpells} aria-label={`${label} from ${group.item}`}>
       <p className={styles.itemSpellsHeading}>
-        {showItem ? <strong>{group.item}</strong> : "Spells"}
+        {showItem ? <strong>{group.item}</strong> : label}
+        {group.directMagic === "driftglobe" && <span className={styles.muted}> · Command within 60 ft.</span>}
+        {group.directMagic === "etherealArmor" && <span className={styles.muted}> · Command word while worn</span>}
         {rolls && <span className={styles.muted}> · {rolls}</span>}
       </p>
       <ul className={styles.itemSpellRows}>

@@ -1,9 +1,15 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
+import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
+import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
+import { castNeedsConcentration, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { DruidCallChoice } from "../druid/DruidCallChoice.js";
 import { monkCastWarning, monkConcentrationWarning, monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
@@ -39,6 +45,9 @@ export function castPoolId(spell: PcSpellView) {
 }
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
+  if (sheet.calculated.untrainedArmor) return "Untrained armor";
+  if (deflectionIssue(sheet, spell.level)) return "Arcane Deflection · cantrips only";
+  if (activeWizardForm(sheet.build, sheet.play) && !canCastTransmuted(spell)) return "Unavailable in Beast form";
   const atlas = castPoolId(spell);
   if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
   const blocked = druidSpellBlock(sheet, spell);
@@ -61,7 +70,8 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
 }
 
 /** Offer each payment the shared planner accepts for this projected spell. */
-export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId): PcCastChoice[] {
+export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId, rules?: PcCastRules): PcCastChoice[] {
+  if (sheet.calculated.untrainedArmor) return [];
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
   const pools = sheet.calculated.pools;
@@ -80,7 +90,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   return candidates.flatMap(({ payment, label }) => {
-    const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected });
+    const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected }, rules);
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;
     const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"
@@ -112,6 +122,8 @@ type CastPopoverProps = {
   spellId: PcSpellId;
   /** The Play row it was pressed on. Without one, the spell's own. */
   entryKey?: string;
+  /** Paid through the bound encounter when answering a confirmed critical hit. */
+  clearcasting?: Extract<PcSheetCommand, { kind: "cast" }>["clearcasting"];
   onClose: () => void;
 };
 
@@ -120,7 +132,7 @@ type CastPopoverProps = {
  * The spell's name opens its full rules. The granting source's attack and DC stay the same whichever
  * pool pays (design §4).
  */
-export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: CastPopoverProps) {
+export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting, onClose }: CastPopoverProps) {
   const { sheet, context, inGrave, owner, reactions, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
   // A reaction of a running fight is paid, marked and recorded by the board. Any other cast stays the sheet's.
@@ -128,7 +140,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     const own = entrySpell(from, entry);
     return own?.sourceId === sourceId && own.id === spellId && (entryKey === undefined || entry.key === entryKey);
   });
-  const desk = reaction && reactions?.use ? reactions : undefined;
+  const desk = !clearcasting && reaction && reactions?.use ? reactions : undefined;
   const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
@@ -173,14 +185,16 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const artificer = useArtificerCast(sheet, spell);
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet));
+  const wizardHeld = heldWizardConcentration(sheet);
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld);
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
-  const options = pcCastChoices(sheet, sourceId, spellId);
+  const options = pcCastChoices(sheet, sourceId, spellId, { catalog }).filter(row => !clearcasting || row.payment.kind !== "ritual");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
-  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, details?.castingTime, details?.range].filter(Boolean).join(" · ");
+  const castingFacts = details ?? catalog?.(spell);
+  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
     source?.origin.name,
     spell.dc !== undefined ? `Save DC ${spell.dc}` : undefined,
@@ -210,12 +224,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     return [poolOf(choice), grant].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - amount } : []);
   };
 
-  const cast = async (choice: PcCastChoice) => {
+  const cast = async (choice: PcCastChoice, wizard?: WizardCasting) => {
     if (blocked || timing || (cauldron && !cauldron.potionId)) return;
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const outcome = await command.submit(
-      { kind: "cast", sourceId, spellId, payment, ...artificer && { artificer: artificer.input },
+      { kind: "cast", sourceId, spellId, payment, ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
+        ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } },
       {
@@ -243,10 +258,15 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
         <header className={styles.header}>
           <div className={styles.title}>
             <strong><SpellActionName spell={spell} preferSide>{spell.name}</SpellActionName></strong>
-            {details?.concentration && <MicroBadge tone="info">Concentration</MicroBadge>}
+            {castingFacts?.concentration && <MicroBadge tone="info">Concentration</MicroBadge>}
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
+          {clearcasting && <p className={styles.willSpend}>Clearcasting · spends your Reaction.</p>}
+          <WizardSpellNotes sheet={sheet} spell={spell} choices={options} />
+          {pcSpellRecall(sheet.build) === "active" && options.some(choice =>
+            choice.payment.kind === "slot" && (poolOf(choice)?.slotLevel ?? 5) <= 4) &&
+            <p>Spell Recall · Keep a level 1–4 slot if the d4 matches the slot level. Other costs still apply.</p>}
           {owner && <p>Charges {owner}.</p>}
           {details?.materialCost && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
@@ -261,6 +281,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
           : options.length > 0 ? (
           <>
           {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? "Reaction already spent. Choose a payment to review an exception." : `Also spends ${desk.name}’s reaction.`}</p>}
+          {!desk && <WizardCastOptions sheet={sheet} spell={spell} choices={options} locked={command.locked || timing} cast={cast} />}
           <div ref={listRef} role="group" aria-labelledby={useLabelId} className={styles.choices}>
             <span id={useLabelId} className={styles.useLabel}>{options.some(option => "poolId" in option.payment) ? "Use" : "Cast"}</span>
             {options.map(option => (
@@ -273,13 +294,14 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, { catalog })].filter(Boolean).join(" · ")}</span>{" "}
+                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, { catalog }),
+                  wizardHeld && castNeedsConcentration(spell, option, { catalog }) && "Ends " + wizardHeld].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{spell.binding || monkInMist(sheet) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell."}</p>}
+        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FiChevronRight } from "react-icons/fi";
 import type {
@@ -183,6 +183,11 @@ type BuildFields = Pick<PcBuild, "advancement" | "progressionNotes" | "skills" |
   basics: Record<Basic, string>;
   training: Record<Training, string[]>;
 };
+
+/** Overrides edit the permanent body. A temporary Beast's AC or training cannot become a draft value. */
+function baseBody(sheet: PcSheet): PcSheet {
+  return { ...sheet, calculated: calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items) };
+}
 
 function readBuildFields(sheet: PcSheet): BuildFields {
   const { build, calculated } = sheet;
@@ -519,7 +524,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     onMarksChange?: (marks: Partial<Record<DetailsSectionKey, boolean>>) => void;
   };
 }) {
-  const { sheet, context, saveBuild, refresh } = usePcSheetAdapter();
+  const { sheet: active, context, saveBuild, refresh } = usePcSheetAdapter();
+  const sheet = useMemo(() => baseBody(active), [active]);
   const notesId = useId();
   const advancementId = useId();
   const fieldsId = useId();
@@ -704,7 +710,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
           setMessage({ text: "Build saved." });
           break;
         case "conflict": {
-          const current = outcome.sheet;
+          const current = baseBody(outcome.sheet);
           const merged = mergeConflict(baseline, effectiveFields, current);
           setDraft({ base: current, fields: merged.fields });
           setPendingTraining(EMPTY_PENDING_TRAINING);

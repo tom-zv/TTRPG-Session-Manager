@@ -2,6 +2,7 @@ import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligib
 import type { PcCatalogChoice, PcCatalogEdition, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcSpellcastingLevel } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcTakenCheck } from "shared/domain/encounters/dnd5e/pcRepeats.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -53,11 +54,12 @@ async function linkedClasses(executor: SqlExecutor, { campaignId, classes }: PcE
   return classes.map(({ id, level, catalogId, subclassId }) => {
     const parent = catalogId === undefined ? undefined : links.get(catalogId);
     const child = subclassId == null ? undefined : links.get(subclassId);
-    return {
-      id, level, identity: identity(parent, "class"),
-      subclass: subclassId === undefined ? undefined
-        : child && parent && child.parent_id !== null && pcTakesSubclass(parent.id, parent.lender_ids ?? [], child.parent_id) ? identity(child, "subclass") : null,
-    };
+    const base = identity(parent, "class");
+    const subclass = subclassId === undefined ? undefined
+      : child && parent && child.parent_id !== null && pcTakesSubclass(parent.id, parent.lender_ids ?? [], child.parent_id) ? identity(child, "subclass") : null;
+    const spellcastingLevel = base ? pcSpellcastingLevel(parent?.spellcasting)
+      ?? (subclass === null ? undefined : pcSpellcastingLevel(child?.spellcasting)) : undefined;
+    return { id, level, identity: base, subclass, spellcastingLevel };
   });
 }
 

@@ -154,9 +154,9 @@ export function afterDruidCommand(
     play.tempHp === 0 || died, died);
   if (incapacitated && play.druid?.shape?.guardianTemp) {
     change.play = { ...updated, tempHp: 0 };
-  } else if (command.kind === "damage" && command.amount > 0 && !incapacitated) {
+  } else if ((change.damageTaken || command.kind === "damage" && command.amount > 0) && !incapacitated) {
     // A ward can absorb part or all of the original hit before any of it reaches the caster.
-    const taken = (sheet.vitals.currentHp - vitals.currentHp) + (sheet.vitals.tempHp - vitals.tempHp);
+    const taken = change.damageTaken ?? ((sheet.vitals.currentHp - vitals.currentHp) + (sheet.vitals.tempHp - vitals.tempHp));
     const checked = druidDamage(updated, taken);
     if (checked !== play) change.play = checked;
   } else if (updated !== play) change.play = updated;

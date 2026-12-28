@@ -9,6 +9,8 @@ import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pc
 import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { PC_WEAPON_RULES } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import { PC_MONK_RULES } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
+import { WARCRAFT_RULES } from "shared/DTO/pcSheets/warcraft.js";
+import { WIZARD_RULES } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { isPcRollTarget } from "shared/domain/encounters/dnd5e/pcRollBonuses.js";
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -165,6 +167,9 @@ const rollBonus: Check = (value, path) => {
 };
 
 const metadata = object<PcCatalogMetadata>({
+  wizardRule: optional(oneOf(...WIZARD_RULES)),
+  warcraftRule: optional(oneOf(...WARCRAFT_RULES)),
+  spellRecall: optional(oneOf(true)),
   hitDie: optional(dice),
   featureDice: optional(byLevel(dice)),
   featureValues: optional(list(featureValue, 1, PC_FEATURE_VALUES_MAX)),

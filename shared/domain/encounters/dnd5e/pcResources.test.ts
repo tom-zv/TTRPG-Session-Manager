@@ -662,6 +662,31 @@ describe("15-R1: an item spell's uses after its effect is linked to the spell", 
   });
 });
 
+test("dawn recharges stowed Etherealness by copy, including a pre-link spend but no other effect's name key", () => {
+  const named = { kind: "spell", name: "Etherealness", cost: { kind: "perRest", uses: 1, rest: "dawn" } } as const;
+  const linked = { ...named, spellId: 31 };
+  const plate = { name: "Half Plate Armor of Etherealness", quantity: 1, equipped: false, copy: { attuned: true } } as const;
+  const inventory: PcInventoryRow[] = [
+    { ...plate, rowId: "named", rules: { directMagic: "etherealArmor", effects: [named] } },
+    { ...plate, rowId: "linked", rules: { directMagic: "etherealArmor", effects: [linked, { ...named, name: "Shield" }] } },
+    { ...plate, rowId: "shared", rules: { directMagic: "etherealArmor", effects: [
+      linked, { ...named, cost: { ...named.cost, rest: "long" } },
+    ] } },
+    { ...plate, rowId: "other", rules: { effects: [linked] } },
+  ];
+  const untouched = { "item:linked:shield": 1, "item:shared:etherealness": 1, "item:other:#31": 1 };
+  const spent = { ...untouched, "item:named:etherealness": 1, "item:linked:etherealness": 1, "item:shared:#31": 1 };
+  const sheet = projection(["rest"], { inventory, play: { ...initialPcPlayState(), spent } });
+  const after = (dawn: boolean) => commit(sheet, applyPcSheetCommand(sheet, {
+    kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "long", completed: true, dawn },
+  }));
+  expect(sheet.calculated.itemSpells).toEqual([]);
+  expect(after(false).play.spent).toEqual(spent);
+  const rested = after(true);
+  expect(rested.play.spent).toEqual(untouched);
+  expect(rested.calculated.itemSpells).toEqual([]);
+});
+
 test("splitting a copy out of an equipped stack leaves only the copy equipped", () => {
   const sheet = projection(["attune"], { inventory: [{ rowId: "rings", name: "Ring", quantity: 3, equipped: true }] });
   const attuned = commit(sheet, applyPcSheetCommand(

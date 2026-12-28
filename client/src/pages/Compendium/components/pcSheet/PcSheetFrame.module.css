@@ -60,6 +60,9 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+
+  /* The end-aligned Build menu needs room to its left even on a wrapped line. */
+  justify-content: flex-end;
   gap: var(--spacing-xs);
   margin-left: auto;
 }

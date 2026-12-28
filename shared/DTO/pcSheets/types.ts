@@ -2,6 +2,8 @@ import type { PcCauldron, PcCauldronAction } from "./bubblingCauldron.js";
 import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
 import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState } from "./artificer.js";
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
+import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./warcraft.js";
+import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
@@ -147,6 +149,8 @@ export interface PcItemModifier {
   featureId?: PcFeatureId;
 }
 
+export type PcItemCastPayment = { kind: "charges"; amount: number } | { kind: "perRest"; poolId: PcItemPoolId } | { kind: "atWill" };
+
 export interface PcItemSpell {
   name: string;
   spellId?: number;
@@ -156,7 +160,7 @@ export interface PcItemSpell {
   /** The item's own numbers for this spell. They stand in for the source's `dc` and `attack`. */
   saveDc?: number;
   attackBonus?: number;
-  /** Charges are the row's (`spendCharge`); uses per rest are `poolId`'s (`spendPool`). */
+  /** Casting spends the row's charges or the linked per-rest pool. */
   cost: ItemSpellCost;
   poolId?: PcItemPoolId;
 }
@@ -292,6 +296,8 @@ export type PcSpellBinding =
   | Extract<PcSpellTerms, { kind: "ritual" | "chain" }>;
 
 export interface PcSpell extends SpellEntry {
+  /** Imported casting data for school and spellbook effects. Set by the server. */
+  magic?: PcSpellFacts;
   binding?: PcSpellBinding;
   id: PcSpellId;
   level: number;
@@ -574,6 +580,15 @@ export interface PcOptionalRecovery extends PcRecoveryOffer {
   unavailable?: string;
 }
 
+/** The last committed Boon of Spell Recall roll. Only local spell IDs are kept. */
+export interface PcSpellRecall {
+  revision: number;
+  slotLevel: number;
+  roll: number;
+  retained: boolean;
+  spell?: PcSpellId;
+}
+
 export interface PcPlayState {
   cauldron?: PcCauldron;
   startingGear?: PcStartingReceipts;
@@ -589,6 +604,13 @@ export interface PcPlayState {
   conditions: PcCondition[];
   exhaustion: number;
   preparedSpellIds: PcSpellId[];
+  /** Earlier ordinary picks displaced by a class's always-prepared grants, retained for Undo. */
+  releasedPreparations?: { classId: PcClassId; id: PcSpellId; level: number; index: number }[];
+  wizards?: WizardState[];
+  warcraftRenown?: WarcraftRenown;
+  mageCast?: MageCast;
+  mage?: MagePowers;
+  spellRecall?: PcSpellRecall;
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
   /**
@@ -637,6 +659,8 @@ export interface PcSpellView extends PcSpell {
   druidGrant?: "circle" | "companion" | "dreams";
   starMapStowed?: true;
   potentSpellcasting?: number;
+  /** Also accessible in a currently attuned physical spellbook, even if the original was lost. */
+  inVolume?: true;
   /** Closed set for a bound spell. Missing pool means the corresponding debit is unavailable. */
   rights?: { withSlot: boolean; ritual: boolean; atWill: boolean; poolId?: PcPoolId };
   sourceId: PcSpellSourceId;
@@ -653,6 +677,8 @@ export interface PcSpellView extends PcSpell {
 export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] };
 
 export interface PcCalculatedSheet {
+  /** Effective armor worn without training. A Shield alone only loses its AC bonus. */
+  untrainedArmor?: { categories: ("light" | "medium" | "heavy")[]; reason: string };
   druidForm?: { name: string; senses: string[] };
   /** Applies only to the Focus save DC of this Monk. */
   monkDcBonus?: number;
@@ -669,6 +695,7 @@ export interface PcCalculatedSheet {
   hp: { bonus: number; owed: number };
   size: DnD5eEntityDetails["size"];
   ac: {
+    untrainedShield?: true;
     total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[];
     formulas: PcCalculatedArmorFormula[];
   };
@@ -715,6 +742,8 @@ export interface PcCalculatedSheet {
 
 export interface PcInventoryRow extends DnD5eInventoryEntry {
   rowId: PcInventoryRowId;
+  /** Current, player-visible printings granted by an attuned spellbook. Never part of a gear write. */
+  wizardPages?: Omit<PcSpell, "id" | "availability">[];
   /** Charge capacity of the visible linked item (or custom item), before this copy has its own charge state. */
   chargeCapacity?: number;
   /** Explicit attunement eligibility of a visible linked item (requires_attunement or optional attunement). */
@@ -791,6 +820,7 @@ export interface PcFeatureCatalogEntry {
 }
 
 export interface PcSheet {
+  wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
   /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
   druidCalls?: PcSpellId[];
@@ -898,6 +928,8 @@ export interface PcAcquireRequest {
 
 export interface PcBuildSave {
   expectedRevision: number;
+  /** Fill open places on this newly advanced class, in selection order, under the same lock as the level. */
+  levelPreparation?: { classId: PcClassId; spellIds: number[]; expectedPlay: number };
   /** One cantrip and one leveled spell can be exchanged at a new Mystic Arts Monk level. */
   mysticReplacements?: { from: PcSpellId; spellId: number }[];
   /**
@@ -949,13 +981,13 @@ interface PcRestSelection extends PcMonkRest {
   optional?: PcPoolId[];
   hitDice?: { poolId: PcPoolId; roll: number }[];
   recoveries?: { poolId: PcPoolId; amount: number; conditionMet?: true }[];
-  arcaneRecovery?: { classId: PcClassId; slots: { poolId: PcPoolId; amount: number }[] };
+  arcaneRecovery?: { classId: PcClassId; holdingBook?: boolean; slots: { poolId: PcPoolId; amount: number }[] };
 }
 
 export type PcRest =
   | ({ kind: "short"; completed: true } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
+  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 
@@ -978,6 +1010,9 @@ export type PcSheetCommand =
   | (PcExpected<"build" | "play" | "inventory"> & { kind: "startingGear"; choices: PcStartingChoices })
   | (PcExpected<"build" | "play" | "inventory"> & { kind: "artificer"; action: ArtificerAction })
   | (PcExpected<"build" | "play"> & (
+    | { kind: "warcraft"; action: WarcraftAction }
+    | { kind: "wizard"; classId: PcClassId; action: WizardAction }
+    | { kind: "wizardBook"; classId: PcClassId; action: WizardBookAction }
     | { kind: "setHp"; hp: number }
     | { kind: "damage"; amount: number }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
@@ -985,10 +1020,16 @@ export type PcSheetCommand =
     | { kind: "druid"; action: PcDruidAction }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast; druidChoice?: number }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))
+  | (PcExpected<"build" | "play" | "inventory"> & {
+    kind: "wizardVolume"; classId: PcClassId; rowId: PcInventoryRowId; action: WizardVolumeAction;
+  })
+  | (PcExpected<"build" | "play" | "inventory"> & {
+    kind: "castItem"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment;
+  })
   | PcSettleMaxHpCommand
   | (PcExpected<"build" | "play" | "inventory"> & PcMonkCommand)
   | (PcExpected<"play"> & (

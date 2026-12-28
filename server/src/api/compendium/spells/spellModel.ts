@@ -325,6 +325,24 @@ export async function fetchAllSpells(db: Queryable, viewer: SpellViewer, filter:
   }, tags: tagsById.get(row.id as number) ?? [] }));
 }
 
+/** Player-visible official printings for prewritten spellbook pages. Two reads for any number of books. */
+export async function readImportedSpellPages(db: Queryable, campaignId: number | null, keys: string[]): Promise<Map<string, SpellWithTags>> {
+  if (!keys.length) return new Map();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.*, ${SCOPE_COLUMNS} ${fromSpells}
+     WHERE s.import_key IN (?) AND s.locally_edited = 0 AND ${visibleTo({ campaignId, isGm: false })}`,
+    [campaignId, keys],
+  );
+  if (!rows.length) return new Map();
+  const pages = new Map<number, SpellWithTags>(rows.map(row => [row.id as number, { spell: mapSpellRow(row), tags: [] }]));
+  const [tags] = await db.query<RowDataPacket[]>(
+    "SELECT spell_id, tag_type, tag FROM dnd5e.spell_tags WHERE spell_id IN (?) ORDER BY tag",
+    [[...pages.keys()]],
+  );
+  for (const row of tags) pages.get(row.spell_id as number)?.tags.push({ tag_type: row.tag_type as SpellTagDB["tag_type"], tag: row.tag as string });
+  return new Map([...pages.values()].map(page => [page.spell.import_key!, page]));
+}
+
 /** The spell as the viewer sees it in the read's campaign, or null when it is not available there. */
 export async function fetchSpellById(db: Queryable, id: number, viewer: SpellViewer): Promise<SpellWithTags | null> {
   const [rows] = await db.query<RowDataPacket[]>(
@@ -353,6 +371,17 @@ export async function readVisibleSpellIds(db: Queryable, ids: number[], viewer: 
     [viewer.campaignId, ids]
   );
   return new Set(rows.map(row => row.id as number));
+}
+
+/** Compare only catalog printings that a player in this campaign can see. Edited and custom spells keep their identity. */
+export async function readVisibleSpellPrintings(db: Queryable, ids: number[], campaignId: number | null): Promise<Map<number, string>> {
+  if (!ids.length) return new Map();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id, s.name ${fromSpells} WHERE s.id IN (?) AND s.import_key IS NOT NULL AND s.locally_edited = 0
+      AND ${visibleTo({ campaignId, isGm: false })}`,
+    [campaignId, ids],
+  );
+  return new Map(rows.map(row => [row.id as number, (row.name as string).trim().toLowerCase()]));
 }
 
 /** What a write needs to know about a spell, also a deleted one. lockSpell reads the same under a lock. */

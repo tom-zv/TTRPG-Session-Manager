@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { catalogSpellRef, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { catalogSpellRef, type PcCastingLookup, type PcCastingRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { usePrefetchSpell } from "../../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../../hooks/useSpellResolver.js";
 import { RichText } from "../../RichText/RichText.js";
@@ -10,7 +10,7 @@ import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 /** A catalog preview for a sheet spell, or undefined to use the sheet's own text. */
-type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; casting: ReturnType<PcCastingLookup> } | undefined;
+type PcSpellCatalogPreview = (spell: PcCastingRef) => { preview: ReactNode; prefetch?: () => void; casting: ReturnType<PcCastingLookup> } | undefined;
 
 const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
 const SpellCatalogLoading = createContext(false);

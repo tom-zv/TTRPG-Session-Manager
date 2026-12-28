@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
+import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { requiresWizardBoard } from "shared/domain/encounters/dnd5e/pcWizard/live.js";
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
-import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
+import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { liveDruid } from "./druidSheet.js";
 import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
 import type { PcCommandOutcome, PcReactionDesk, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
@@ -26,12 +32,12 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "artificer", "druid", "monk",
-  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
+  "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft",
+  "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["artificer", "monk", "spendPool", "cast", "spendCharge", "answerRecovery", "convertSlot", "druid"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
@@ -40,11 +46,12 @@ export function boardQuickVitals(entity: DnD5eEntity, sheet: PcSheet, encounterI
   const { authority } = sheet.context;
   const bound = authority.kind === "live" && authority.encounterId === encounterId
     && authority.instanceId === entity.instanceId && sheet.entity.templateId === entity.templateId;
+  const armor = bound ? pcBoardArmor(liveDruid(sheet, encounterId, entity)) : undefined;
   return {
     currentHp: entity.currentHp,
     maxHp: entity.maxHp,
     tempHp: entity.tempHp,
-    ac: (bound ? druidArmor(sheet) : undefined) ?? entity.ac,
+    ac: armor ?? entity.ac,
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
@@ -263,6 +270,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined);
+  const { resolve } = useSpellResolver({
+    enabled: !!data && !!activeWizardForm(data.build, data.play) && data.calculated.spells.some(row => !row.details),
+  });
   const { run: runSheet, refresh, latest } = sheet;
 
   /**
@@ -298,7 +308,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   let adapter: PcSheetAdapter | undefined;
   if (data) {
     const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind))
-      && (kind !== "druid" || bound);
+      && (!(kind === "druid" || kind === "wizard" || kind === "wizardVolume" || kind === "warcraft") || bound);
     // Fixed when this adapter was built, as the board version the user saw is.
     const pressedOn = connection;
     const stale = () => paused || pauseRef.current.paused || pauseRef.current.generation !== generation;
@@ -329,10 +339,16 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       };
       reactions = { ...desk, ...(bound && !reaction.barred && { use }) };
     }
+    const board = !entity && bound && authority.kind === "live" && (data.build.classes.some(isWizard) || data.play.mageCast) && reaction?.wizardVitals;
+    const liveSheet = board && authority.kind === "live" ? {
+      ...data, vitals: { ...data.vitals, tempHp: board.tempHp },
+      context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionUsed: reaction.spent } } },
+    } : data;
+    if (liveSheet !== data) liveSheet.calculated = calculatePcSheetPreview(liveSheet);
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
-      sheet: data,
-      context: { ...data.context, capabilities: { editBuild: false, liveActions: false, commands } },
+      sheet: liveSheet,
+      context: { ...liveSheet.context, capabilities: { editBuild: false, liveActions: false, commands } },
       role: isGm ? "gm" : "owner",
       inGrave: inGrave || undefined,
       owner,
@@ -340,6 +356,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
+      wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
         if (!allowed(command.kind)) {
           return { kind: "failed", message: "Use the full sheet for this change.", retryable: false };
@@ -347,6 +364,11 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         const refusal = await held(command.kind);
         if (refusal) return refusal;
         let send;
+        if (requiresWizardBoard(liveSheet, command, { catalog: spell => resolve(catalogSpellRef(spell)) })) {
+          const dispatch = reaction?.sendWizard;
+          if (!bound || !dispatch) return PAUSED;
+          send = () => dispatch(command);
+        }
         if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
           const dispatch = reaction?.sendArtificer;
           if (!bound || !dispatch) return PAUSED;
@@ -360,10 +382,10 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         if (send) {
           if (reaction?.locked || reaction?.barred) return PAUSED;
           const answer = await send();
-          await refresh();
+          const read = await refresh().then(() => true, () => false);
           const sheet = latest() ?? data;
           if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
-          if (answer.kind === "unanswered") return { kind: "failed", message: "No answer came. Check Activity before trying again.", retryable: false };
+          if (!read || answer.kind === "unanswered") return { kind: "failed", message: "Check Activity and the current sheet before trying again.", retryable: false };
           return { kind: "ok", sheet };
         }
         // Read again after the sheet's own refreshes, right before the request leaves.

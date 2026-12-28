@@ -293,6 +293,25 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-wizard.json')))("Poten
   const both = ['stone-benefit', 'stone-second-benefit'];
   const alone = ['stone-benefit'];
 
+  test("Potent Stone spends one choice per benefit, including two advanced benefits, and releases both below Wizard 10", async () => {
+    const { choose, state, feature, owner, read, undo, options } = await stone();
+    const offered = (sheet: PcSheet) => pcAcquireChoices(feature, {
+      build: sheet.build, entity: sheet.entity, classId: ID, featureId: owner, characterLevel: sheet.calculated.level,
+    }).flatMap(choice => choice.kind === 'proficiency' ? [choice.values.map(row => row.value)] : []);
+    const [first, second] = offered(await read());
+    expect(first).toEqual(expect.arrayContaining(['mighty-build', 'tremorsense', 'speed']));
+    expect(second).not.toContain('mighty-build-tremorsense');
+    const pair = await choose([answer('stone-benefit', 'tremorsense'), answer('stone-second-benefit', 'mighty-build')]);
+    expect(state(pair)).toEqual([30, true, both]);
+    expect(rank(pair, 'con')).toBe('proficient');
+    expect(offered(pair)[1]).not.toContain('tremorsense');
+    const below = await undo(10, [...options.values()]);
+    expect(state(below)).toEqual([30, false, []]);
+    expect(rank(below, 'con')).not.toBe('proficient');
+    expect(offered(below)).toHaveLength(1);
+    for (const value of ['tremorsense', 'mighty-build', 'constitution']) expect(offered(below)[0]).not.toContain(value);
+  });
+
   test.each([['speed', 40, false], ['tremorsense', 30, true]] as const)('%s goes while the stone is not carried, and is asked again', async (second, walk, senses) => {
     const { choose, carry, state, asked, read, save, gm, undo, options } = await stone();
     expect(state(await carry(second))).toEqual([walk, senses, both]);

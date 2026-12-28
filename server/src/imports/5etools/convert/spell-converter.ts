@@ -2,6 +2,7 @@ import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.j
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
+import { supplementSpellLists } from "./supplementSpellLists.js";
 import { replaceReferenceTags, type Replacements } from "./replacements.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions, type TextLinks } from "./text-renderer.js";
 
@@ -69,13 +70,13 @@ export function buildSpellClassLookup(input: unknown): SpellClassLookup {
   return (name, source) => {
     const bySource = isRecord(input) ? input[source.toLowerCase()] : undefined;
     const entry = isRecord(bySource) ? bySource[name.toLowerCase()] : undefined;
-    const classes = isRecord(entry) ? entry.class : undefined;
-    if (!isRecord(classes)) return [];
+    if (!isRecord(entry)) return [];
 
-    const names = Object.entries(classes)
+    const names = recordEntries(entry.class)
       .filter(([classSource, byName]) => CLASS_SOURCES.has(classSource) && isRecord(byName))
       .flatMap(([, byName]) => Object.keys(byName as Record<string, unknown>));
-    return unique(names).sort();
+    const supplements = supplementSpellLists(entry.classVariant, name, source);
+    return unique([...names, ...supplements.map(list => list.className)]).sort();
   };
 }
 
@@ -86,7 +87,7 @@ const recordEntries = (value: unknown) => Object.entries(isRecord(value) ? value
 
 /**
  * Reads the same lookup file. Every source counts here: a list is linked only where the class is
- * imported. Optional class additions (classVariant) are left out, as in the class tags.
+ * imported. Only reviewed supplement lists contribute additional memberships.
  */
 export function buildSpellListLookup(input: unknown): SpellListLookup {
   return (name, source) => {
@@ -96,6 +97,7 @@ export function buildSpellListLookup(input: unknown): SpellListLookup {
     return unique([
       ...recordEntries(entry.class).flatMap(([classSource, classes]) =>
         recordEntries(classes).map(([className]) => optionKey("class", className, classSource))),
+      ...supplementSpellLists(entry.classVariant, name, source).map(list => optionKey("class", list.className, list.classSource)),
       ...recordEntries(entry.subclass).flatMap(([classSource, classes]) =>
         recordEntries(classes).flatMap(([className, subclassSources]) =>
           recordEntries(subclassSources).flatMap(([subclassSource, subclasses]) =>

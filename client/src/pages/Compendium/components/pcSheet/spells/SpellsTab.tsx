@@ -2,6 +2,8 @@ import { FiSearch } from "react-icons/fi";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { pcRitualAvailable } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcCastingRows } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,6 +16,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
@@ -27,6 +30,11 @@ import { InnervateSummary, ReceivedInnervate } from "../druid/Innervate.js";
 import { itemSpellGroups, ItemSpellList } from "../gear/ItemSpells.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
+import { wizardClass } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { wizardState } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
+import { MageTools } from "../warcraft/Mage.js";
+import { SpellRecall } from "../play/SpellRecall.js";
+import { WizardDialog, WizardTools } from "../wizard/WizardTools.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
 import rows from "../ui/playerRows.module.css";
@@ -90,7 +98,20 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
+  const [exchange, setExchange] = useState(false);
   if (!spell.canPrepare || !canRun(context, "setPrepared")) return null;
+  const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
+  const wizard = source && !source.featureId && wizardClass(sheet.build, source.classId);
+  if (wizard && (spell.prepared || full)) {
+    const enabled = !!wizardState(sheet.play, wizard).prepare && canRun(context, "wizard");
+    const title = enabled ? "Exchange " + spell.name + " in your spellbook" : "Exchange prepared spells after a rest";
+    return <>
+      <Button iconOnly size="sm" variant="ghost" className={styles.prepDot} data-prepared={spell.prepared || undefined}
+        disabled={!enabled || command.locked} title={title} aria-label={title} aria-haspopup="dialog"
+        icon={<span className={styles.prepCircle} aria-hidden="true" />} onClick={() => setExchange(true)} />
+      {enabled && exchange && <WizardDialog classId={wizard.id} initial="prepare" exchange={spell.id} onClose={() => setExchange(false)} />}
+    </>;
+  }
   const blocked = !spell.prepared && full;
   const toggle = (from: PcSheet): PcSheetCommand => ({
     kind: "setPrepared", sourceId: spell.sourceId, spellId: spell.id, prepared: !spell.prepared,
@@ -181,7 +202,9 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
   const { inGrave } = usePcSheetAdapter();
   const catalogTime = useCatalogCastingTime();
   // Asked apart from `choices`, which is also empty while the reader may not cast (reconnecting).
-  const spent = (gm || player && !inGrave) && spell.level > 0 && spell.eligible && !unprepared && !spell.binding
+  const ritual = (unprepared || spell.binding?.kind === "ritual") && pcRitualAvailable(spell, sheet.build.spellSources.find(row => row.id === spell.sourceId));
+  const armor = spell.eligible && !inGrave && (!unprepared || ritual) ? sheet.calculated.untrainedArmor : undefined;
+  const spent = !armor && (gm || player && !inGrave) && spell.level > 0 && spell.eligible && !unprepared && !spell.binding
     && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
   // The player's row keeps its Cast in place, disabled, while commands are paused.
   const paused = player && !inGrave && !canCast && !spent && !spell.binding && !unprepared && spell.eligible
@@ -223,7 +246,11 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             </span>
           )}
           <span className={styles.castSlot}>
-            {spell.starMapStowed ? <span className={styles.freeLabel}>Hold your Star Map first</span> : barred ? null : blocked || player && (spent || paused) ? (
+            {spell.starMapStowed ? <span className={styles.freeLabel}>Hold your Star Map first</span> : barred ? null : armor ? (
+              <button type="button" className={styles.castAction} disabled title={armor.reason}
+                aria-label={ritual ? `Cast ${spell.name} as ritual` : `Cast ${spell.name}`} aria-description={armor.reason}
+                data-ritual={ritual || undefined}>{ritual ? "Ritual" : "Cast"}</button>
+            ) : blocked || player && (spent || paused) ? (
               <button type="button" className={styles.castAction} disabled aria-description={blocked} aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
             ) : spent ? (
               <>
@@ -413,6 +440,7 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
           <h3 id={headingId} className={headed ? "visually-hidden" : styles.sourceName}>{source.origin.name}</h3>
           <QuickAddSpell source={source} onOpenEditor={onOpenEditor} />
         </div>
+        <WizardTools source={source} />
         {!gm && !player ? <dl className={styles.casting}>
           {ability && <div><dt>Ability</dt><dd>{ability.toUpperCase()}</dd></div>}
           {dc !== undefined && <div><dt>Save DC</dt><dd>{dc}</dd></div>}
@@ -524,6 +552,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const player = useContext(PlayerReaderContext);
   const casting = sheet.build.spellSources.filter(source => !pcIsSaveDcSource(sheet.build, source));
   const sole = (gm || player) && slots.length > 0 && casting.length === 1 ? casting[0] : undefined;
+  const castingRows = pcCastingRows(sheet.calculated.spells);
   const soleSample = sole && sheet.calculated.spells.find(spell => spell.sourceId === sole.id);
   const needle = q.trim().toLowerCase();
   // On the player's sheet the slot heading opens search and sort, so the first spells show without scrolling.
@@ -581,6 +610,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
 
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
+      <ArmorTrainingNotice />
       {gm && slots.length > 0 && (
         <section className={styles.slots}>
           <div className={styles.slotHeading}>
@@ -612,6 +642,8 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           </ul>
         </section>
       )}
+      <SpellRecall sheet={sheet} />
+      <MageTools />
       {!editing && <InnervateSummary />}
       {!editing && finding && (
         <div className={styles.toolbar}>
@@ -675,7 +707,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
             <SourceBlock
               key={source.id}
               source={source}
-              spells={sheet.calculated.spells.filter(spell => spell.sourceId === source.id && matchesSearch(spell, needle))}
+              spells={castingRows.filter(spell => spell.sourceId === source.id && matchesSearch(spell, needle))}
               layout={layout}
               view={view}
               sort={sort}

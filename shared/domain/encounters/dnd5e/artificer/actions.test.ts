@@ -3,6 +3,7 @@ import type { ArtificerAction, ArtificerItem, ArtificerState } from "shared/DTO/
 import type { PcBuild, PcClassId, PcCondition, PcFeature, PcInventoryRow, PcManualPoolId, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand, type PcCommandOptions, type PcCommandResult } from "../pcResources.js";
+import { wizardBuild, wizardPlay } from "../pcWizard/fixtures.testSupport.js";
 import { druidFixture, use as druidAction } from "../pcDruid/fixture.testSupport.js";
 import { pcSpellMark, pcSpellPlaces, pcSpellPool } from "../pcSpellGrants.js";
 import { pcReconcileSpellGrants } from "../pcAcquire/grants.js";
@@ -856,6 +857,12 @@ test("repairing a cannon with Mending needs the Artificer cantrip and focus, and
   expect(attempt(sheet, { ...action, index: 0 }).ok).toBe(false);
   expect(attempt(sheet, { ...action, cast: { focus: "wrong" } }).ok).toBe(false);
   expect(allies(sheet)[1].hp).toBe(16);
+  const wizard = wizardBuild("graviturgy", "density");
+  const heavy = { ...sheet, play: { ...sheet.play, wizards: wizardPlay({ density: "heavy" }).wizards },
+    build: { ...sheet.build, classes: [...sheet.build.classes, ...wizard.classes], features: [...sheet.build.features, ...wizard.features] } };
+  expect(attempt(heavy, { ...action, cast: { focus: "wrong" } }).ok).toBe(false);
+  expect(heavy.play.wizards?.[0].density).toBe("heavy");
+  expect(saved(heavy, attempt(heavy, action)).play.wizards?.[0]?.density).toBeUndefined();
   const result = attempt(sheet, action);
   expect(result).toMatchObject({ ok: true, change: { castsSpell: true, play: { artificer: { cast: { spellId: mending, sourceId, focus } } } } });
   const fixed = saved(sheet, result);

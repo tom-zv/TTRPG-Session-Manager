@@ -18,6 +18,8 @@ export type PickRow = {
   detail?: () => ReactNode;
   /** The option can be picked more than once in this choice, each copy a pick of its own. */
   repeatable?: boolean;
+  /** An ineligible alternative stays readable and an earlier choice can still be removed. */
+  unavailable?: boolean;
 };
 
 type PickListProps = {
@@ -127,7 +129,7 @@ export function PickList({ label, named = false, noun, count, picks, onChange, r
               const name = names?.get(row.pick.key) ?? row.name;
               const anotherId = anotherIdOf(row.pick);
               const copyId = (pick: Pick) => `${detailId}-${pick.key}-remove`;
-              const blocked = disabled || (!chosen && full && count > 1);
+              const blocked = disabled || (!chosen && (row.unavailable || (full && count > 1)));
               const text = (
                 <span className={styles.rowText}>
                   <span id={nameId} className={styles.rowName}>{name}</span>

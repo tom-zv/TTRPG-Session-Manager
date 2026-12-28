@@ -1,3 +1,4 @@
+import { wizardBookFromKey } from "shared/domain/encounters/dnd5e/pcWizard/volumeCatalog.js";
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
@@ -95,8 +96,13 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
   const { effects, strength, damage, weaponCategory, range, properties, mastery } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
+  const key = row.locally_edited ? "" : String(row.import_key);
+  const wizardBook = wizardBookFromKey(key);
+  const directMagic = /^named:driftglobe\|x?dmg$/.test(key) ? "driftglobe"
+    : /^(?:specific:plate armor of etherealness \(\*\)\|xdmg>(?:half )?plate armor\|xphb|named:plate armor of etherealness\|dmg)$/.test(key) ? "etherealArmor" : undefined;
+  const armorTraining = /^(?:specific:elven chain\|xdmg>chain (?:mail|shirt)\|xphb|named:elven chain\|dmg)$/.test(key);
   // What a plain item is says whether an infusion can go on it.
-  if (!effects?.length && !damage && !gear && !castingItem && !feralGuardian) {
+  if (!effects?.length && !damage && !gear && !armorTraining && !wizardBook && !castingItem && !feralGuardian && !directMagic) {
     return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
   }
   return {
@@ -105,6 +111,9 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     ...(gear ? { monkGear: gear, name: row.name as string } : {}),
     ...(row.category ? { category: row.category as ItemCategory } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),
+    ...(wizardBook ? { wizardBook } : {}),
+    ...(armorTraining ? { armorTraining: true } : {}),
+    ...(directMagic && { directMagic }),
     ...(effects?.length ? { effects } : {}),
     ...(strength ? { strength } : {}),
     ...(damage ? {

@@ -66,7 +66,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   const userId = currentUser?.id;
   const copies = !refused && encounterState?.phase === "running" ? encounterState.entityStates
     .filter(row => profiles.get(row.templateId)?.role === "pc" && isVisibleTo({ isGm, userId }, row))
-    .map(row => `${row.templateId}/${row.instanceId}`).join(",") : "";
+    .map(row => `${row.templateId}/${row.instanceId}${row.isConcentrating ? "/c" : ""}`).join(",") : "";
   const rosterArmor = useRosterArmor(encounterId, campaignId, copies);
   const wantsRecords = !isGm && userId !== undefined && !!encounterState && profiles.size === entityIds.length &&
     needsRecordedRoles(encounterState, profiles);

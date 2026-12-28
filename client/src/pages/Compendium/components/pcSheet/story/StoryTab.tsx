@@ -5,6 +5,7 @@ import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
+import { WarcraftCampaign } from "../warcraft/Renown.js";
 import { PcSheetStatusContext, useCommand } from "../useCommand.js";
 import styles from "./StoryTab.module.css";
 
@@ -324,6 +325,7 @@ export function StoryTab() {
           <StoryText {...IDENTITY[0]} canEdit={canEdit} />
         </div>
         <StoryText {...IDENTITY[1]} canEdit={canEdit} />
+        <WarcraftCampaign />
       </SheetSection>
       {!canEdit && !anyText && <p className={styles.empty}>No story written yet.</p>}
       {shows(TRAITS) && (

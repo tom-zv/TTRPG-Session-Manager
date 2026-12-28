@@ -10,6 +10,7 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { wizardBoardCommand } from "shared/domain/encounters/dnd5e/pcWizard/live.js";
 import { validatePcSheetCommand, validPcConditions, validReactionUse } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { isPrepCommand } from "./prepExpansion.js";
@@ -348,6 +349,10 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
     case "useReaction": return validReactionUse(values);
+    case "useWizard": {
+      const checked = validatePcSheetCommand(values.command);
+      return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId) && checked.ok && wizardBoardCommand(checked.value);
+    }
     case "useArtificer": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)

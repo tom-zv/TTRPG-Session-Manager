@@ -8,6 +8,7 @@ import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncoun
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { wizardStands } from "./wizardHistory.js";
 import { restoreArtificerCharges } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { inventoryViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
@@ -89,6 +90,7 @@ export async function prepareReversal(
   }
   const plan = planReversal({
     ...run, state, history, bindings, druids: await druidStands(transaction, selected, true),
+    wizards: await wizardStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
     boardMonks: await monkBoardStands(transaction, selected, true),
     artificerBoardFields: await artificerFieldStands(transaction, campaignId, selected, true),
@@ -111,7 +113,8 @@ export async function prepareReversal(
   const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys()])) {
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys(),
+    ...plan.wizards.keys(), ...plan.casts.keys()])) {
     const reactions = sequence.flatMap(({ operationId, sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer && !keptArtificer.has(operationId) ? [sheetUse.artificer] : []);
     const charges = reactions.flatMap(use => use.owner?.charge ? [use.owner.charge] : []);
@@ -124,10 +127,13 @@ export async function prepareReversal(
     const druid = plan.druids.get(entityId);
     // Null removes the Monk state, so only an absent entry means no change.
     const monk = plan.monks.get(entityId);
-    if (!stands && !reactions.length && !fields.length && !druid && monk === undefined) continue;
+    const casts = plan.casts.get(entityId);
+    const state = plan.wizards.get(entityId);
+    if (!casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined) continue;
     pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
       ...((reactions.length || fields.length) && { artificer: { reactions, fields } }),
+      ...((casts || state) && { wizard: { casts, state } }),
       ...(druid && { druid }),
       ...(monk !== undefined && { monk }),
     });

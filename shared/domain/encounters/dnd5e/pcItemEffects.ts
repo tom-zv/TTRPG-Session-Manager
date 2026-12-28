@@ -1,4 +1,4 @@
-import type { ItemEffect, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
+import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
   PcItemSpellSource, PcPoolView, PcRecoveryRule,
@@ -44,11 +44,21 @@ const isWielder = ({ classes, alignment }: ItemWielder, build: PcItemWielder | u
   && build.classes.some(entry => entry.level > 0
     && classes.some(name => name.toLowerCase() === entry.origin.name.trim().toLowerCase()));
 
+/** An object within reach can illuminate without being equipped. The plate
+ * needs both attunement and wear, including when it grants Etherealness. */
+export function pcItemRequirement(row: PcInventoryRow, effect: ItemEffect): ItemEffectRequirement {
+  if (effect.kind === "spell") {
+    if (row.rules?.directMagic === "driftglobe") return "carried";
+    if (row.rules?.directMagic === "etherealArmor") return row.copy?.attuned ? "equipped" : "attuned";
+  }
+  return effect.requires ?? (row.rules?.requiresAttunement ? "attuned" : "equipped");
+}
+
 function applies(row: PcInventoryRow, effect: ItemEffect, build: PcItemWielder | undefined): boolean {
   if (effect.wielder && !isWielder(effect.wielder, build)) return false;
   // Attunement alone does not put armor on.
   if (effect.kind === "armorClass" && !row.equipped && isWornForArmorClass(row)) return false;
-  switch (effect.requires ?? (row.rules?.requiresAttunement ? "attuned" : "equipped")) {
+  switch (pcItemRequirement(row, effect)) {
     case "carried": return true;
     case "equipped": return row.equipped === true;
     case "attuned": return row.copy?.attuned === true;
@@ -117,6 +127,8 @@ export function itemAbilityScore(modifiers: readonly PcItemModifier[], ability: 
 export interface PcArmorWearer {
   /** Rows of shields that give this character no Armor Class. They still count as held. */
   untrainedShields?: ReadonlySet<string>;
+  /** A selected armor option can include a shield without a corresponding inventory row. */
+  untrainedOwnShield?: true;
   /** The most Dexterity medium armor adds, when more than the usual 2. */
   mediumDexterity?: number;
 }
@@ -130,7 +142,7 @@ const MEDIUM_DEXTERITY = 2;
  */
 export function itemArmorClass(
   modifiers: readonly PcItemModifier[], rows: readonly PcInventoryRow[], own: { base: number; shield: number }, dexterity: number,
-  { untrainedShields, mediumDexterity = 0 }: PcArmorWearer = {},
+  { untrainedShields, untrainedOwnShield, mediumDexterity = 0 }: PcArmorWearer = {},
 ): number {
   const equipment = pcWornArmor(rows);
   const barred = ({ effect: { when } }: ModifierOf<"armorClass">) => when !== undefined
@@ -159,7 +171,7 @@ export function itemArmorClass(
   }
 
   const shieldRows = new Set(rows.filter(row => row.rules?.category === "shield" && !armorRows.has(row.rowId)).map(row => row.rowId));
-  let shield = own.shield;
+  let shield = untrainedOwnShield ? 0 : own.shield;
   let held: string | undefined;
   for (const rowId of shieldRows) {
     if (untrainedShields?.has(rowId) || bonusOf(rowId) <= shield) continue;
@@ -440,6 +452,20 @@ export function itemSpellPools(spells: PcItemProjection["spells"]): Omit<PcPoolV
     delete own.legacyId;
     return own;
   });
+}
+
+/** DMG PDF 186 and XDMG p286. The command requires wear and attunement, but
+ * dawn restores the armor itself. Resolve name aliases before filtering by
+ * recovery so an independently owned name key stays with its own effect. */
+export function inactiveEtherealnessPools(rows: readonly PcInventoryRow[]) {
+  const spells: PcItemProjection["spells"] = [];
+  for (const row of rows) {
+    if (row.rules?.directMagic !== "etherealArmor" || row.equipped && row.copy?.attuned) continue;
+    for (const effect of row.rules.effects ?? []) {
+      if (effect.kind === "spell" && effect.name.trim().toLowerCase() === "etherealness") spells.push({ row, effect });
+    }
+  }
+  return itemSpellPools(spells).filter(pool => pool.recovery.some(rule => rule.on === "dawn"));
 }
 
 /**

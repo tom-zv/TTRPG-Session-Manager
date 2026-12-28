@@ -5,6 +5,8 @@ import type {
 } from "../../../DTO/pcSheets/types.js";
 import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
 import { withFlashTiming } from "./artificer/rules.js";
+import { pcRecallText } from "./pcSpellRecall.js";
+import { pcCastingRows } from "./pcClassPreparations.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
 /** What can sit on a character's Play tab, under which key, with which timing. Used by Play and by the server's reaction summary. */
@@ -44,7 +46,9 @@ export const catalogSpellRef = ({ name, source, spellId }: Pick<PcSpellView, "na
 export const untimedSpells = (sheet: PcSheet): PcSpellView[] =>
   sheet.calculated.spells.filter(spell => castable(spell) && !spell.details?.castingTime);
 
-export type PcCastingLookup = (spell: PcSpellView) => Pick<SpellSummary, "castingTime" | "concentration"> | undefined;
+export type PcCastingRef = Pick<PcSpellView, "name" | "source" | "spellId" | "note">;
+export type PcCastingLookup = (spell: PcCastingRef) =>
+  (Pick<SpellSummary, "castingTime" | "concentration"> & Partial<Pick<SpellSummary, "id" | "level">>) | undefined;
 
 /** Use the same visible index for action timing and for concentration when casting. */
 export function catalogCasting(spells: readonly SpellSummary[]): PcCastingLookup {
@@ -97,7 +101,7 @@ export function actionEntries(
       ...entry(attack.id, attack.name, true), kind: "attack", timing: attack.timing, attack,
       feature: features.find(feature => drawnBy(attack, feature)),
     })),
-    ...spells
+    ...pcCastingRows(spells)
       .filter(spell => castable(spell) && !attacks.some(({ roll }) =>
         roll.kind === "spell" && roll.sourceId === spell.sourceId && roll.spellId === spell.id))
       .map((spell): ActionEntry => {
@@ -164,12 +168,12 @@ export const reactionCostText = (cost: ReactionCost) => cost.kind === "freeUse" 
   : cost.kind === "slot" ? `${cost.amount} ${cost.label}` : `${cost.label} × ${cost.amount}`;
 
 /** "1 level 1 slot · Reaction used": what a use took, beside its name. */
-export const reactionUseCost = ({ costs, override }: ReactionUse) =>
-  [...costs.map(reactionCostText), override ? "Reaction stayed used" : "Reaction used"].join(" · ");
+export const reactionUseCost = ({ costs, override, spellRecall }: ReactionUse) =>
+  [...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), override ? "Reaction stayed used" : "Reaction used"].join(" · ");
 
 /** "Cast Shield · 1 level 1 slot · Override": a named use for everyone who sees who made it. */
-export const reactionUseText = ({ name, spell, costs, override }: ReactionUse) =>
-  [`${spell ? "Cast" : "Used"} ${name}`, ...costs.map(reactionCostText), ...(override ? ["Override"] : [])].join(" · ");
+export const reactionUseText = ({ name, spell, costs, override, spellRecall }: ReactionUse) =>
+  [`${spell ? "Cast" : "Used"} ${name}`, ...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Override"] : [])].join(" · ");
 
 export const isNamedReaction = (entry: ActionEntry) => entry.timing === "reaction";
 

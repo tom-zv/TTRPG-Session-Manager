@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { renderWithProviders, type ProviderOptions } from "src/test/render.js";
 import { PcSheetAdapterContext, type PcBuildChange, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
@@ -28,7 +29,13 @@ export function applyLocally(sheet: PcSheet, command: PcSheetCommand): PcCommand
 
 export function saveLocally(sheet: PcSheet, change: PcBuildChange): PcCommandOutcome {
   if (change.expectedRevision !== sheet.revisions.build) return { kind: "conflict", sheet, reason: "The character has changed." };
-  return { kind: "ok", sheet: reprojectSheet(sheet, { build: change.build, revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 } }) };
+  const revisions = { ...sheet.revisions, build: sheet.revisions.build + 1 };
+  const next = reprojectSheet(sheet, { build: change.build, revisions });
+  if (!change.levelPreparation) return { kind: "ok", sheet: next };
+  if (change.levelPreparation.expectedPlay !== sheet.revisions.play) return { kind: "conflict", sheet, reason: "Review your spell choices." };
+  const planned = planLevelPreparation(sheet.build, next, change.levelPreparation);
+  if ("issue" in planned) return { kind: "invalid", issues: [{ path: "levelPreparation", message: planned.issue }] };
+  return { kind: "ok", sheet: reprojectSheet(next, { play: planned.play, revisions: { ...revisions, play: revisions.play + 1 } }) };
 }
 
 export type RenderSheetOptions = {

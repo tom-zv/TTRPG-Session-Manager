@@ -18,6 +18,7 @@ import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { wizardStands } from "src/services/encounters/dnd5e/history/wizardHistory.js";
 import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -88,6 +89,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: access.current },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
+    wizards: state.phase === "running" ? await wizardStands(db, history) : undefined,
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
     boardMonks: state.phase === "running" ? await monkBoardStands(db, history) : undefined,
     artificerBoardFields: state.phase === "running" ? await artificerFieldStands(db, campaignId, history) : undefined,
@@ -301,6 +303,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
     const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
       sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
+    for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
     const masteries = targets.flatMap(masteryPayments);
     for (const { entityId, instanceId } of masteries) owners.set(entityId, instanceId);

@@ -1064,6 +1064,21 @@ describe("Item effects on gear rows", () => {
     expect(saves[0].items.find(entry => entry.rowId === "r-shield")).toMatchObject({ equipped: true });
   });
 
+  test("the equip preview explains missing training before the player puts armor or a shield on", () => {
+    const build = structuredClone(gearHeavyNeris.build);
+    for (const { origin } of build.classes) Object.assign(origin, { book: "XPHB", catalogRevision: 1 });
+    build.training.armor = ["Light"];
+    renderGear(reprojectSheet(gearHeavyNeris, { build, inventory: [
+      { rowId: "r-shield", name: "Shield", quantity: 1, rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } },
+      { rowId: "r-mail", name: "Mail", quantity: 1, rules: { category: "heavy armor" } },
+      { rowId: "r-chain", name: "Elven Chain", quantity: 1, rules: { category: "heavy armor", armorTraining: true } },
+    ] }));
+    expect(row("Shield")).toHaveTextContent("No AC bonus without Shield training");
+    expect(row("Shield")).not.toHaveTextContent("+2");
+    expect(row("Mail")).toHaveTextContent("No spellcasting, Disadvantage");
+    expect(row("Elven Chain")).not.toHaveTextContent("No spellcasting");
+  });
+
   test("Monk gear can be worn even without a generic item effect, and shows what else it needs", async () => {
     const user = userEvent.setup();
     const saves: DnD5eInventoryReplacement[] = [];
@@ -1131,13 +1146,15 @@ describe("Item effects on gear rows", () => {
 
     await user.click(within(wandRow).getByRole("button", { name: "Cast Fireball from Wand of Fire" }));
     await waitFor(() => expect(recorder.runs).toHaveLength(1));
-    expect(recorder.runs[0]).toEqual({ kind: "spendCharge", rowId: "r-wand", amount: 3, expected: { inventory: sheet.inventory.revision } });
+    expect(recorder.runs[0]).toEqual({
+      kind: "castItem", rowId: "r-wand", name: "Fireball", payment: { kind: "charges", amount: 3 }, expected: sheet.revisions,
+    });
     await waitFor(() => expect(within(row("Wand of Fire")).getByRole("status", { name: "Wand of Fire charges remaining" })).toHaveTextContent("4 / 7"));
 
     const pool = sheet.calculated.itemSpells[0].spells[1].poolId;
     await user.click(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" }));
     await waitFor(() => expect(recorder.runs).toHaveLength(2));
-    expect(recorder.runs[1]).toMatchObject({ kind: "spendPool", poolId: pool, amount: 1 });
+    expect(recorder.runs[1]).toMatchObject({ kind: "castItem", name: "Burning Hands", payment: { kind: "perRest", poolId: pool } });
     expect(await within(row("Wand of Fire")).findByText(/once per long rest · 0 \/ 1 left/)).toBeVisible();
     expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeDisabled();
   });
@@ -1197,13 +1214,35 @@ describe("Item effects on gear rows", () => {
     expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeEnabled();
   });
 
-  test("an item's own save DC and attack bonus stand on their spells, and the character's numbers cover only the rest", () => {
+  test("the Driftglobe emits light without a spell attack, spellcasting or any charge for its ordinary light", async () => {
+    const user = userEvent.setup();
+    const globe: PcInventoryRow = {
+      rowId: "globe", name: "Driftglobe", itemId: 49, quantity: 1,
+      item: { name: "Driftglobe", source: "XDMG", category: "wondrous item", rarity: "uncommon" },
+      rules: { directMagic: "driftglobe", effects: [
+        { kind: "spell", name: "Light", cost: { kind: "atWill" } },
+        { kind: "spell", name: "Daylight", cost: { kind: "perRest", uses: 1, rest: "dawn" } },
+      ] },
+    };
+    const { recorder } = renderGear(effectsSheet([globe]));
+    const effects = within(row("Driftglobe")).getByRole("region", { name: "Effects from Driftglobe" });
+    expect(effects).toHaveTextContent("Command within 60 ft.");
+    expect(effects).not.toHaveTextContent(/attack|save DC|Cast/);
+    expect(within(effects).getAllByRole("button")).toHaveLength(1);
+    await user.click(within(effects).getByRole("button", { name: "Use Daylight from Driftglobe" }));
+    await waitFor(() => expect(recorder.runs).toHaveLength(1));
+    expect(recorder.runs[0]).toMatchObject({ rowId: "globe", payment: { kind: "perRest" } });
+    await waitFor(() => expect(within(row("Driftglobe")).getByRole("button", { name: "Use Daylight from Driftglobe" })).toBeDisabled());
+  });
+
+  test("item spell rows keep their own rolls and only ready items allow at-will casting", async () => {
+    const user = userEvent.setup();
     const own = effectsSheet([wand]).calculated.itemSpells[0];
     const attack = `attack +${own.attack}`;
     const atWill = { cost: { kind: "atWill" }, requires: "carried" } as const;
     const holding = (rowId: string, name: string, effects: NonNullable<PcInventoryRow["rules"]>["effects"]): PcInventoryRow =>
       ({ rowId, name, quantity: 1, itemId: 47, item: { name, source: "IRONVALE", category: "staff", rarity: "rare" }, rules: { category: "staff", effects } });
-    renderGear(effectsSheet([
+    const { recorder } = renderGear(effectsSheet([
       wand,
       holding("r-mixed", "Mixed Staff", [
         { kind: "spell", name: "Hold Person", saveDc: 12, ...atWill }, { kind: "spell", name: "Ray of Frost", ...atWill },
@@ -1222,6 +1261,12 @@ describe("Item effects on gear rows", () => {
     expect(spells("Fixed Staff")).not.toHaveTextContent(`DC ${own.dc}`);
     expect(spells("Fixed Staff")).not.toHaveTextContent(attack);
     expect(line("Waiting Staff", "Banishment")).toHaveTextContent("save DC 20");
+    expect(within(spells("Waiting Staff")).getByRole("button", { name: "Cast Banishment from Waiting Staff" })).toBeDisabled();
+    await user.click(within(spells("Mixed Staff")).getByRole("button", { name: "Cast Ray of Frost from Mixed Staff" }));
+    await waitFor(() => expect(recorder.runs).toHaveLength(1));
+    expect(recorder.runs[0]).toMatchObject({
+      kind: "castItem", name: "Ray of Frost", rowId: "r-mixed", payment: { kind: "atWill" },
+    });
   });
 
   test("an item in a category the GM registered groups under that term's label", async () => {

@@ -7,6 +7,7 @@ import {
   type ItemEffect,
   type ItemRarity,
 } from "../../dnd5e/item.js";
+import type { WizardBook } from "./pcWizard/volumeCatalog.js";
 import type { ArtificerCopy } from "shared/DTO/pcSheets/artificer.js";
 import { isArtificerCopy } from "./artificer/rules.js";
 import { isFeaturedNpc, type EntitySettings } from "./settings.js";
@@ -107,6 +108,12 @@ export type DnD5eInventoryItemRules = {
   /** The catalog's name, for an item with neither effects nor a weapon's attack. */
   name?: string;
   requiresAttunement?: true;
+  /** Printed spellbook abilities, resolved from a visible catalog record. */
+  wizardBook?: WizardBook;
+  /** Elven Chain treats the wearer as trained with this particular piece. */
+  armorTraining?: true;
+  /** The user activates these spell effects without casting them (XDMG pp254, 286). */
+  directMagic?: "driftglobe" | "etherealArmor";
   effects?: ItemEffect[];
   /** The Strength score armor asks for, or it slows its wearer. */
   strength?: number;

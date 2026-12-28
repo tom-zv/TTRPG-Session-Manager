@@ -235,16 +235,18 @@ describe("the Level stop takes a level as the dialog did", () => {
   });
 
   test.each([
-    ["Monk", "XPHB", "WoW", "effect.monk=monk"],
-    ["Druid", "XPHB", "WoW", "effect.druid=XPHB"],
-    ["Druid", "WoW", "XPHB", "effect.druid=WoW"],
-  ])("a %s from %s continues the same class without hiding an unrelated custom class", async (name, held, other, mark) => {
+    ["Monk", "XPHB", "WoW", "effect.monk=monk", "Monk"],
+    ["Druid", "XPHB", "WoW", "effect.druid=XPHB", "Druid"],
+    ["Druid", "WoW", "XPHB", "effect.druid=WoW", "Druid"],
+    ["Wizard", "XPHB", "WoW", "effect.wizard=wizard", "Mage"],
+    ["Mage", "WoW", "XPHB", "effect.wizard=mage", "Wizard"],
+  ])("a %s from %s continues the same class without hiding an unrelated custom class", async (name, held, other, mark, alternative) => {
     const base = ready();
     const classes = base.build.classes.map(row => ({
       ...row, origin: { ...row.origin, name, book: held, applied: [mark] },
     }));
     const version = (id: number, source: string, origin: "imported" | "homebrew" = "imported"): PcCatalogOptionDetail =>
-      ({ ...runeguard, id, source, origin, name, edition: "2024" });
+      ({ ...runeguard, id, source, origin, name: alternative, edition: "2024" });
     const user = userEvent.setup();
     renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, classes } }) }, [
       ...runeguardCatalog(), version(801, other), version(802, "Optional", "homebrew"),
@@ -252,7 +254,7 @@ describe("the Level stop takes a level as the dialog did", () => {
     const stop = await openStop(user);
     await user.click(stop.getByRole("button", { name: "Change class…" }));
     const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
-    const options = await picker.findAllByRole("option", { name: new RegExp(`^${name}\\b`) });
+    const options = await picker.findAllByRole("option", { name: new RegExp(`^${alternative}\\b`) });
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("Optional");
   });

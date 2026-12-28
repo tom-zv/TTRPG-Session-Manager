@@ -56,6 +56,8 @@ export interface PcPrerequisiteClass {
   level: number;
   identity: Identity | null;
   subclass?: Identity | null;
+  /** First level with Spellcasting. Null is a known absence, undefined an unverified link. */
+  spellcastingLevel?: number | null;
 }
 
 type Range = { min: number; max: number };
@@ -107,6 +109,16 @@ const minimumResult = ({ min, max }: Range, minimum: number): PcPrerequisiteResu
   min >= minimum ? "met" : max < minimum ? "unmet" : "unknown";
 
 function evaluateClause(clause: PcPrerequisiteClause, context: PcPrerequisiteContext): PcPrerequisiteResult {
+  if (clause.kind === "guidance" && clause.field === "spellcastingFeature" && clause.value === true) {
+    let result: PcPrerequisiteResult = "unmet";
+    for (const entry of context.classes) {
+      if (entry.max === 0 || entry.spellcastingLevel === null) continue;
+      const has = entry.spellcastingLevel === undefined ? "unknown" : minimumResult(entry, entry.spellcastingLevel);
+      if (has === "met") return has;
+      if (has === "unknown") result = has;
+    }
+    return result;
+  }
   if (clause.kind !== "level") return "unknown";
   const { minimum, class: required, subclass } = clause;
   if (!required) return minimumResult(context.total, minimum);

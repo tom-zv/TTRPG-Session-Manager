@@ -4,6 +4,13 @@ import type { PcCalculatedSheet, PcFeatureId, PcPoolView, PcRecoveryRule, PcShee
 import { acquiredFeatures, actionEntries, isNamedReaction } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { shownInView } from "shared/domain/users/playViews.js";
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { SpellRecall } from "./SpellRecall.js";
+import { ArmorTrainingNotice } from "../ArmorTraining.js";
+import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { MageTools } from "../warcraft/Mage.js";
+import { Renown } from "../warcraft/Renown.js";
+import { wildguard } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
+import { WizardTools } from "../wizard/WizardTools.js";
 import { Button } from "src/components/Button/Button.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
@@ -269,16 +276,18 @@ type FactRow = { label: string; values: string[]; tone?: "warning" };
 function defenseRows(sheet: PcSheet): FactRow[] {
   const { entity, calculated } = sheet;
   const { defenses } = calculated;
+  const senses = calculated.druidForm?.senses ?? (activeWizardForm(sheet.build, sheet.play)?.beast ?? entity).senses;
   // The speeds the character moves at now (items, Unarmored Movement, a speed equal to the walk); Details edits the base.
   const speeds = Object.entries(calculated.speeds).filter(([mode, value]) => mode !== "walk" && value !== undefined && value > 0)
     .map(([mode, value]) => `${mode} ${value} ft`);
   return [
-    { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(calculated.druidForm?.senses ?? entity.senses ?? [])] },
+    { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(senses ?? [])] },
     { label: "Resistances", values: defenseItems(defenses.resist) },
     { label: "Vulnerabilities", values: defenseItems(defenses.vulnerable), tone: "warning" },
     { label: "Immunities", values: defenseItems(defenses.immune) },
     { label: "Condition immunities", values: defenseItems(defenses.conditionImmune) },
     { label: "Other speeds", values: speeds },
+    ...(wildguard(sheet.build, sheet.play) ? [{ label: "Wildguard", values: ["Advantage on saves against spells"] }] : []),
   ];
 }
 
@@ -400,6 +409,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       aside={<span className={styles.headingTools}>{shownLimited.toggle}{jump}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
     >
       {body(<>
+        <SpellRecall sheet={sheet} /><WizardTools /><MageTools /><Renown />
         <CauldronButton />
         <ArtificerButton onTabChange={onTabChange} quick={variant === "quick"} />
         <LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />
@@ -439,6 +449,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       <div className={styles.gmHost}>
         <div className={styles.gmPlay}>
           <StickySaves open={scoresOpen} onToggle={() => setScoresOpen(!scoresOpen)} detailsId={detailsId} />
+          <ArmorTrainingNotice />
           <RecoveryOffers />
           <div className={styles.gmColumns}>
             <div ref={actionsRef} className={styles.gmActions}>
@@ -472,6 +483,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
     return (
       <div className={styles.compact}>
         {variant === "quick" && <StickySaves open={scoresOpen} onToggle={() => setScoresOpen(!scoresOpen)} detailsId={detailsId} />}
+        <ArmorTrainingNotice />
         <RecoveryOffers />
         {variant === "full" && <PlayVitals />}
         {actionsModule()}
@@ -519,6 +531,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   // Who the character is: the same column at both widths.
   const character = (
     <div className={`${styles.column} ${styles.characterColumn}`}>
+      <ArmorTrainingNotice />
       <RecoveryOffers />
       <PlayVitals />
       {abilities}

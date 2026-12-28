@@ -94,6 +94,21 @@ describe("Short rest", () => {
     expect(recorder.runs).toEqual([]);
   });
 
+  test("the attuned Grimoire boosts the Wizard 4 budget to three slot levels regardless of Warlock levels", async () => {
+    const user = userEvent.setup();
+    renderRest(reprojectSheet(nerisVoss, { inventory: [{
+      name: "+3 Arcane Grimoire", itemId: 314, rowId: "book", quantity: 1,
+      rules: { wizardBook: "arcaneGrimoire", requiresAttunement: true }, copy: { attuned: true },
+    }] }));
+    await user.click(screen.getByRole("button", { name: "Short rest" }));
+    const arcane = screen.getByRole("group", { name: "Arcane Recovery (once per long rest)" });
+    expect(arcane).toHaveTextContent("includes +1 from Arcane Grimoire");
+    await user.type(within(arcane).getByLabelText(/Level 1 spell slots/), "1");
+    await user.type(within(arcane).getByLabelText(/Level 2 spell slots/), "1");
+    expect(arcane).toHaveTextContent("3 of 3 slot levels");
+    expect(changeLines(screen.getByRole("dialog", { name: "Short rest" }))).toContain("Level 2 spell slots 1 → 2 / 3");
+  });
+
   test("Roll dN adds a rolled result, and Arcane Recovery sends the chosen slots with the rest", async () => {
     const user = userEvent.setup();
     const { recorder } = renderRest(nerisVoss, sides => sides - 1);

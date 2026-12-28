@@ -61,7 +61,9 @@ import {
 } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
-import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcCoveredPreparations, pcPreparationGrant } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
+import { mysticPreparations } from "shared/domain/encounters/dnd5e/pcMonk/mysticSpells.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcOccupiedSpellPlaces, pcSpellMark, pcSpellMarks, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { kenseiIssue } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
@@ -70,6 +72,7 @@ import {
 import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
 import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { repeatedPrinting } from "./spellPrintings.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
 import { pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
@@ -219,13 +222,21 @@ function weightedPart(definition: PcCatalogChoice, answer: PcFeatureChoice): [Pc
 }
 
 /** A compendium spell as a character acquires it, with its text. */
-export function acquiredSpell({ spell }: SpellWithTags): Omit<PcSpell, "id" | "availability"> {
+export function acquiredSpell({ spell, tags }: SpellWithTags): Omit<PcSpell, "id" | "availability"> {
   const components = [spell.comp_v ? "V" : "", spell.comp_s ? "S" : "", spell.comp_m ? (spell.material ? `M (${spell.material})` : "M") : ""];
   const cost = [spell.material_cost_cp ? `worth ${spell.material_cost_cp / 100} GP` : "", spell.material_consumed ? "consumed" : ""];
   const clip = (parts: string[]) => parts.filter(Boolean).join(", ").slice(0, PC_LIMITS.label);
   const materialCost = clip(cost);
   return {
     name: spell.name, source: spell.source, spellId: spell.id, level: spell.level, ...(spell.ritual ? { ritual: true } : {}),
+    ...(spell.import_key && !spell.locally_edited ? { magic: {
+      school: spell.school, castingUnit: spell.casting_unit,
+      ...(spell.range_feet !== null ? { rangeFeet: spell.range_feet } : {}),
+      damage: tags.filter(tag => tag.tag_type === "damage").map(tag => tag.tag),
+      ...(tags.some(tag => tag.tag_type === "attack") && { attack: true as const }),
+      ...(tags.some(tag => tag.tag_type === "save") && { save: true as const }),
+      ...(tags.some(tag => tag.tag_type === "condition" && tag.tag.toLowerCase() === "charmed") && { charm: true as const }),
+    } } : {}),
     details: {
       castingTime: spell.casting_time, range: spell.range_text, duration: spell.duration, components: clip(components),
       ...(spell.concentration ? { concentration: true } : {}), ...(materialCost ? { materialCost } : {}),
@@ -772,14 +783,16 @@ export class BuildResolver {
 
   /** The ordinary draft already carries its level picks on the class source. Only a replay
    * of this award's own local copy may name a spell already there. */
-  private checkBookPicks(
+  private async checkBookPicks(
     option: PcCatalogOptionDetail, entry: PcClass, build: PcBuild, answers: PcFeatureChoice[], added: PcAcquireLine[], path: string,
   ) {
     const sources = pcClassSpellSources(build, entry);
     const [source] = sources;
     const held = this.stored && pcClassSpellSources(this.stored, entry)[0];
     const marks = pcSpellMarks(entry.subclass);
-    const taken = new Set([...held?.spells ?? [], ...source?.spells ?? []].map(spell => spell.spellId));
+    const pages = [...held?.spells ?? [], ...source?.spells ?? []];
+    const taken = new Set(pages.map(spell => spell.spellId));
+    const additions = new Map<number, string>();
     for (const [index, answer] of answers.entries()) {
       if (!isPcBookChoice(pcChoiceDefinition(option, answer.key))) continue;
       for (const [at, pick] of answer.selections.entries()) {
@@ -793,8 +806,12 @@ export class BuildResolver {
           throw buildIssue(field, "Confirm the spellbook addition with its answer.");
         }
         taken.add(pick.spellId);
+        if (pick.spellId !== undefined) additions.set(pick.spellId, field);
       }
     }
+    const same = await repeatedPrinting(this.connection, this.viewer.campaignId,
+      pages.filter(row => !row.binding && row.availability === "preparable").flatMap(row => row.spellId ?? []), [...additions.keys()]);
+    if (same !== undefined) throw buildIssue(additions.get(same)!, "Another printing of this spell is already in the book.");
   }
 
   /**
@@ -915,6 +932,16 @@ export class BuildResolver {
           if (pcSiblingNamedSpells(await this.said(owner), definition).has(found.spell.name.toLowerCase())) {
             throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
           }
+          if (definition.branch?.groupId === "granted-cantrip" && entry && build
+            && !stored?.selections.some(pick => pick.spellId === found.spell.id)) {
+            // The Illusionist's extra cantrip must be different even when both editions are on the list.
+            const known = pcClassSpellSources(build, entry).flatMap(source => source.spells
+              .filter(spell => !spell.level).flatMap(spell => spell.spellId ?? []));
+            if (known.includes(found.spell.id)
+              || await repeatedPrinting(this.connection, this.viewer.campaignId, known, [found.spell.id]) !== undefined) {
+              throw issue(`selections.${s}.spellId`, "Choose a different cantrip for this class.");
+            }
+          }
           if (build && (definition.filter.known || definition.filter.inSpellbook)) {
             const book = definition.filter.inSpellbook && caster?.id;
             this.knownPicks.push({ owner: owner.id, key: choice.key, spellId: found.spell.id, ...(book ? { book } : {}), path: `${at}.selections.${s}.spellId` });
@@ -922,6 +949,12 @@ export class BuildResolver {
           selections.push({ key: "", label: found.spell.name, paragraphs: textParagraphs(found.spell.description), spellId: found.spell.id });
         }
         if (new Set(selections.map(selection => selection.spellId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
+        const retained = new Set(stored?.selections.map(pick => pick.spellId));
+        const keptIds = selections.filter(pick => retained.has(pick.spellId)).flatMap(pick => pick.spellId ?? []);
+        const addedIds = selections.filter(pick => !retained.has(pick.spellId)).flatMap(pick => pick.spellId ?? []);
+        if (await repeatedPrinting(this.connection, this.viewer.campaignId, keptIds, addedIds) !== undefined) {
+          throw issue("selections", "Choose only one printing of each spell.");
+        }
         return { key: choice.key, selections: withPickKeys(selections) };
       }
       case "manual": {
@@ -1200,6 +1233,28 @@ export class BuildResolver {
     return { choices, issues, dropped };
   }
 
+  /** The original ordinary row can be held from a previous preparation or written by hand. A new
+   * list preparation must still fit the current catalog. A book is its own source for preparation. */
+  async checkLevelPreparations(build: PcBuild, classId: PcClassId, spellIds: number[]) {
+    const entry = build.classes.find(candidate => candidate.id === classId);
+    const listId = entry && pcCastingListIds({ classes: [entry] })[0];
+    if (!entry || !listId) throw buildIssue("levelPreparation", "Choose spells for the class gaining this level.");
+    if (classCasting(entry).book) return;
+    const record = build.levels?.at(-1);
+    const viewer = { isGm: false, campaignId: this.viewer.campaignId };
+    for (const [index, spellId] of spellIds.entries()) {
+      if (record?.spells.includes(spellId)) continue; // levelSpells already checks new acquisitions.
+      const path = `levelPreparation.spellIds.${index}`;
+      const spell = await this.spell(spellId);
+      if (!spell || !spell.spell.level || spell.spell.level > classCasting(entry).maxSpellLevel) {
+        throw buildIssue(path, "Choose a visible spell of a level this class can prepare.");
+      }
+      if (!(await fetchListOptionIds(this.connection, viewer, { spellId })).includes(listId)) {
+        this.expandedPicks.push({ classId, level: entry.level, picks: [{ spellId, path }] });
+      }
+    }
+  }
+
   /** Check only new picks. Losing an expansion leaves earlier class spells on their original source. */
   async refuseLostExpandedPicks(build: PcBuild): Promise<void> {
     const viewer = { isGm: false, campaignId: this.viewer.campaignId };
@@ -1221,9 +1276,11 @@ export class BuildResolver {
   }
 
   /** Resolve new class picks at the class level reached by that record, independently of feature copies. */
-  async levelSpells(input: PcBuild, entity: PcAcquireEntity): Promise<PcBuild> {
-    let build = input;
+  async levelSpells(input: PcBuild, entity: PcAcquireEntity, prepared: readonly PcSpellId[]): Promise<PcBuild> {
+    // The locked play state supplies existing preparations. Reserve new picks across records in this save too.
     const previous = this.stored;
+    const occupied = new Set(previous ? mysticPreparations(previous, prepared) : prepared);
+    let build = input;
     const known = new Set(previous?.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
     const viewer = { isGm: false, campaignId: this.viewer.campaignId };
     let fromBook: Set<PcSpellId> | undefined;
@@ -1239,6 +1296,8 @@ export class BuildResolver {
       const heldSpells = [...held?.spells ?? []];
       const place = pcSpellPlaces(input, entry);
       // What a known caster's class choices put on the source in this save: it takes its places at the award's level.
+      const grantLevels = new Map([entry.origin, entry.subclass, ...input.features.filter(row => row.classId === entry.id).map(row => row.source)]
+        .flatMap(origin => pcSpellMarks(origin).map(mark => [mark.id, mark.level] as const)));
       const awards = classCasting(entry).knowsSpells ? pcSpellMarks(entry.origin).filter(mark => mark.choice) : [];
       for (const [index, record] of records.entries()) {
         const path = `build.levels.${record.level - 1}.spells`;
@@ -1267,9 +1326,18 @@ export class BuildResolver {
           && awards.some(mark => mark.id === spell.id && mark.level <= level))];
         let cantrips = (casting.cantripLimit ?? 0) - taken.filter(spell => place(spell) === "cantrip").length;
         const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, scoreModifier(score)])) as Record<PcAbility, number>;
+        // A subclass can start granting an earlier preparation at this very stop. Count only
+        // the awards reached on this record, never a later stop in a multi-level save.
+        const grants = casting.book || casting.knowsSpells ? [] : source.spells.filter(spell =>
+          pcPreparationGrant(spell) && (grantLevels.get(spell.id) ?? 0) <= level);
+        const covered = pcCoveredPreparations([...taken.filter(spell => !pcPreparationGrant(spell)), ...grants]);
         let ordinary = casting.book?.additions ?? (casting.preparedLimit(modifiers) ?? 0)
-          - taken.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
+          - pcOccupiedSpellPlaces(casting, taken, place, occupied, covered);
         const pickRows = fromBook ??= await this.bookPickRows([input, ...previous ? [previous] : []]);
+        const occupiedIds = taken.filter(spell => !pickRows.has(spell.id) && !spell.binding && spell.availability !== "alwaysPrepared"
+          && (spell.level === 0 || casting.book || casting.knowsSpells || occupied.has(spell.id))).flatMap(spell => spell.spellId ?? []);
+        occupiedIds.push(...grants.flatMap(spell => spell.spellId ?? []));
+        const ordinaryIds: number[] = [];
         const copies = (spells: PcSpell[], spellId: number) => spells.filter(spell => spell.spellId === spellId && !pickRows.has(spell.id));
         for (const [at, spellId] of record.spells.entries()) {
           const invalid = () => buildIssue(`${path}.${at}`, "This spell is not available for this class level.");
@@ -1304,10 +1372,14 @@ export class BuildResolver {
             spell.withSlot = false;
             spell.freeUsePoolId = pool.id;
           }
+          if (!special) ordinaryIds.push(spellId);
           marks.push(pcSpellMark(spell.id, special ? "fixed" : "level", level, "classLevel"));
           added.set(spell.id, spell);
           heldSpells.push(spell);
+          if (spell.availability === "preparable") occupied.add(spell.id);
         }
+        const same = await repeatedPrinting(this.connection, this.viewer.campaignId, occupiedIds, ordinaryIds);
+        if (same !== undefined) throw buildIssue(path, "Choose only one printing of each class spell.");
         if (picks.length) this.expandedPicks.push({ classId: entry.id, level, picks });
       }
       if (!source || !marks.length) continue;
@@ -1395,7 +1467,12 @@ export class BuildResolver {
           const match = lookup && resolveSpell(lookup, spell)?.id;
           if (match !== undefined && await fetchSpellById(this.connection, match, viewer)) spellId = match;
         }
-        spells.push(spellId === undefined || spellId === spell.spellId ? spell : { ...spell, spellId });
+        const linked = { ...spell, ...(spellId === undefined ? {} : { spellId }) };
+        // A build edit cannot assign a school or turn a bonus action into a Mastery pick.
+        const old = held.get(spell.id);
+        delete linked.magic;
+        if (old?.magic && old.spellId === spellId && old.level === spell.level && isSame(spell)) linked.magic = old.magic;
+        spells.push(linked);
       }
       linkedSources.push({ ...source, spells });
     }
@@ -1621,7 +1698,7 @@ export class BuildResolver {
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
     if (entry && selections && option.choices.some(isPcBookChoice)) {
       if (featureId) throw issue("featureId", "Choose the subclass on its class.");
-      this.checkBookPicks(option, entry, build, selections, added, path);
+      await this.checkBookPicks(option, entry, build, selections, added, path);
     }
     if (added.some(line => line.kind === "spell" || line.kind === "spellSource")) {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);

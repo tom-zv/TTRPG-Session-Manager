@@ -1,11 +1,17 @@
 import { readDruidBeasts, readDruidCalls } from "./pcDruidModel.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
-import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
+import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolveStartingGear } from "./startingGearService.js";
 import { resolveCauldron } from "./cauldron.js";
 import { reconcileArtificerBuild, resolveArtificerAction } from "./artificerService.js";
+import { writesStone, resolveStone } from "./wizardStone.js";
+import { repeatedPreparation } from "./spellPrintings.js";
+import { trainsWithFaction } from "shared/domain/encounters/dnd5e/pcWarcraft/actions.js";
+import { readWizardBeast } from "./wizardBeastModel.js";
+import { withWizardPages } from "./wizardVolumes.js";
+import { readWizardPick } from "./wizardBook.js";
 import { notifyPcSheetChanged } from "./pcSheetChanges.js";
 import { monkStyleSources } from "./pcMonkSpells.js";
 import type { PoolConnection } from "mysql2/promise";
@@ -21,9 +27,10 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, pcWithDerivedFirstArmor, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { catalogCasting, namedReactions, untimedSpells, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { monkConcentration } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
-import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
+import { fetchAllSpells, fetchSpellById } from "src/api/compendium/spells/spellModel.js";
+import { itemCastSpell, walkerSpell } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { mageFeats } from "shared/domain/encounters/dnd5e/pcWarcraft/identity.js";
 import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -33,8 +40,9 @@ import { clampScore, pcReleaseAbilityAnswers, type PcScoreDecrease } from "share
 import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcConstitutionGain, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
-import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcSettledMaximum, pcWithRebasedCovered } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -53,10 +61,10 @@ import {
   canRead, contextFor, inventoryViewer, lockSheet, notFound, viewerFor,
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
-import { conflict, project, rejected } from "./pcSheetView.js";
+import { conflict, playForSheet, project, rejected } from "./pcSheetView.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { BuildResolver } from "./pcBuildResolver.js";
+import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
 import { acquireDruidLand, landAtRest } from "./pcDruidLand.js";
 
@@ -101,6 +109,21 @@ async function readCastingCatalog(connection: PoolConnection, { isGm, campaignId
   return catalogCasting((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
 }
 
+/** Summary rows omit attack tags. Look up just the paid spell, and do not
+ * copy a GM-only spell into a follow-up that the player can read. */
+async function mageItemCast(
+  db: PoolConnection, sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "castItem" }>, catalog?: PcCastingLookup,
+) {
+  if (!Object.values(mageFeats(sheet.build)).some(Boolean)) return;
+  const itemSpell = itemCastSpell(sheet, command);
+  const id = itemSpell && catalog?.(itemSpell)?.id;
+  if (!id) return;
+  const row = await fetchSpellById(db, id, { campaignId: sheet.context.campaignId, isGm: false });
+  if (!row) return;
+  const { name, source, level, magic } = acquiredSpell(row);
+  if (magic) return { name, source, level: command.level ?? level, magic };
+}
+
 /** The named reactions of each character among `entityIds` whose sheet this viewer may read. The others are left out whole. */
 export async function readNamedReactions(
   connection: PoolConnection, entityIds: readonly number[], viewer: PcSheetViewer,
@@ -130,6 +153,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const locked = await lockSheet(connection, entityId, viewer, true);
     if (save.expectedRevision !== locked.row.buildRevision) {
       throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "build");
+    }
+    if (save.levelPreparation && save.levelPreparation.expectedPlay !== locked.row.playRevision) {
+      throw await conflict(connection, locked, viewer, "stale", "The sheet changed. Review your spell choices and confirm again.", "play");
     }
     if (locked.row.buildRevision >= PC_LIMITS.revision) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
@@ -229,7 +255,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
-    state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
+    state = { ...state, build: await resolver.levelSpells(state.build, state.entity, locked.row.play?.preparedSpellIds ?? []) };
     state = { ...state, build: await resolver.mysticChanges(state.build, save.mysticReplacements) };
     // A species or background linked here shows its printed text; a lineage taken or gone moves which copy that is.
     // Compared with the stored build: a background taken anew keeps the entry it has.
@@ -243,8 +269,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
     state = { ...state, build: await resolver.turnedDownMarks(previous, state) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
-      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
+      { levelPreparation: save.levelPreparation, unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
       async final => {
+        if (save.levelPreparation) await resolver.checkLevelPreparations(final, save.levelPreparation.classId, save.levelPreparation.spellIds);
         resolver.refuseLostKnownPicks(final);
         await resolver.refuseLostExpandedPicks(final);
       });
@@ -282,6 +309,9 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
  * when the write takes and gives up no increase. `scoresCount`: a maximum sent holds what the scores sent change.
  */
 interface ConfirmedChange {
+  /** Coupled state of a checked class action. Reconcile and persist it with the same Build. */
+  effect?: { play?: PcSheet["play"]; currentHp?: number };
+  levelPreparation?: PcBuildSave["levelPreparation"];
   unprepared?: readonly PcSpellId[];
   maximum?: PcBuildSave["confirmedMaximum"];
   typedMaximum?: boolean;
@@ -363,10 +393,10 @@ async function storeBuild(
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
   const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
-  const workshop = await reconcileArtificerBuild(connection, locked, pcWithoutLostArmorFormula(held, resolved));
+  const workshop = await reconcileArtificerBuild(connection, locked, pcWithoutLostArmorFormula(held, resolved), confirmed.effect?.play);
   const settledArmor = workshop.build;
   locked = { ...locked, inventory: workshop.inventory };
-  const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
+  const carried = await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer)));
   const armored = locked.row.build || requested.ac !== undefined ? settledArmor : pcWithDerivedFirstArmor(settledArmor, currentDomain, carried);
   const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, armored), { ...currentDomain, ...requested }, locked.row.build);
   const typed = confirmed.typedMaximum === true;
@@ -390,7 +420,7 @@ async function storeBuild(
   }
 
   const lockedPlay = workshop.original;
-  const reconciled = reconcilePcPlayState(build, workshop.play);
+  const reconciled = reconcilePcPlayState(build, workshop.play, carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;
@@ -402,10 +432,23 @@ async function storeBuild(
   if (shown && (shown.length !== unprepared.length || unprepared.some(id => !shown.includes(id)))) {
     throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "play");
   }
-  const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
+  let play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
+  if (confirmed.levelPreparation) {
+    const candidate = projectPcSheet({
+      build, play, entity, context: locked.context, inventory: carried, currentHp: locked.currentHp,
+      revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
+    });
+    const planned = planLevelPreparation(stored, candidate, confirmed.levelPreparation);
+    if ("issue" in planned || await repeatedPreparation(connection, candidate, planned.play)) {
+      const message = "issue" in planned ? planned.issue : "Choose only one printing of each prepared spell.";
+      throw new ValidationError("Check your spell choices.", [{ path: "levelPreparation.spellIds", message }]);
+    }
+    play = planned.play;
+  }
   const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated, entity.abilityScores) });
-  const currentHp = savedCurrentHp(locked, patch.hp, raised);
+  const currentHp = confirmed.effect?.currentHp === undefined ? savedCurrentHp(locked, patch.hp, raised)
+    : Math.min(entity.hp, confirmed.effect.currentHp);
   const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain), printedDetails: currentDomain.printedDetails ?? null }) as Record<string, unknown>;
   // Both writers skip an undefined field (a name the save left out), so it changes nothing; any defined one counts.
   const entityUnchanged = Object.entries(data).every(([key, value]) => value === undefined || isDeepStrictEqual(value, currentDb[key]));
@@ -431,8 +474,8 @@ async function storeBuild(
 
   const row: PcSheetRow = { ...locked.row, build, buildRevision: locked.row.buildRevision + 1 };
   await storePcBuild(connection, entityId, build, row.buildRevision);
-  if (play !== lockedPlay || maxHpChanged) {
-    const carried = maxHpChanged || play.tempHp !== lockedPlay.tempHp;
+  if (play !== lockedPlay || maxHpChanged || currentHp !== locked.currentHp) {
+    const carried = maxHpChanged || currentHp !== locked.currentHp || carriedChanged(lockedPlay, play);
     if (row.playRevision >= PC_LIMITS.revision || (carried && row.carryRevision >= PC_LIMITS.revision)) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
     }
@@ -655,11 +698,14 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; druidLive?: true; artificerLive?: true },
+  live?: { row: PcSheetRow; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"] },
 ) {
+  const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
+  const stoneWrite = typeof command !== "function" && writesStone(command);
+  const training = typeof command !== "function" && command.kind === "warcraft" && trainsWithFaction(command.action);
   const editsBuild = typeof command !== "function" && command.kind === "artificer" && (command.action.type === "swapCantrip" || command.action.type === "prepare");
   // A change of land also writes the subclass grants and possibly a defense to the stat block.
-  const locked = await lockSheet(connection, entityId, viewer, editsBuild || (typeof command !== "function" && !!landAtRest(command)));
+  const locked = await lockSheet(connection, entityId, viewer, bookWrite || stoneWrite || training || editsBuild || (typeof command !== "function" && !!landAtRest(command)));
   // The encounter may have just recovered a binding and its clocks. Keep the usual lock
   // and scope checks, but plan against that same row. Its owner persists Play once.
   if (live) locked.row = live.row;
@@ -667,8 +713,8 @@ export async function commandOnLockedSheet(
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
   const input = projectPcSheet({
-    entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
-    inventory: await attachItemRules(connection, items, inventoryViewer(viewer)),
+    entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: playForSheet(locked.row, locked.context), currentHp: locked.currentHp,
+    inventory: await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, items, inventoryViewer(viewer))),
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
     context: locked.context, asOf,
   });
@@ -685,6 +731,9 @@ export async function commandOnLockedSheet(
     return rules ? [[row.rowId, rules] as const] : [];
   }));
   const splitRowId = newInventoryRowId();
+  const wizardPick = bookWrite && chosen.kind === "wizardBook" ? await readWizardPick(connection, input, chosen) : undefined;
+  const wizardBeast = chosen.kind === "cast" && chosen.wizard?.shape
+    ? await readWizardBeast(connection, locked.context.campaignId, input.build, input.play, chosen.wizard.shape.beastId) : undefined;
   const startingGear = chosen.kind === "startingGear" ? await resolveStartingGear(connection, input, chosen.choices) : undefined;
   const artificer = chosen.kind === "artificer" ? await resolveArtificerAction(connection, input, chosen.action) : undefined;
   const cauldron = await resolveCauldron(connection, input, chosen);
@@ -692,23 +741,41 @@ export async function commandOnLockedSheet(
     wornGuardian(input.inventory.items, input.play.druid)?.rules?.feralGuardian) : undefined;
   if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
   const style = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle");
-  if (style || (chosen.kind === "cast" && input.play.monk?.effects.some(monkConcentration)
+  if (style || chosen.kind === "castItem" || chosen.kind === "wizard" && ["useScroll", "useScrivener"].includes(chosen.action.kind)
+    || chosen.kind === "wizardVolume" && chosen.action.kind === "tome"
+    || walkerSpell(chosen)
+    || (chosen.kind === "cast"
     && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details))) {
     catalog ??= await readCastingCatalog(connection, viewer);
   }
   const monkCasting = style ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), catalog } : { catalog };
+  const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
-    druidLive: live?.druidLive, artificerLive: live?.artificerLive,
+    wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, artificerLive: live?.artificerLive,
     druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
-    rollDie: sides => randomInt(1, sides + 1), monkCasting,
+    rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
     ...(typeof command === "function" ? { reaction: true } : {}),
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
   const { change } = outcome;
+  if (change.play && await repeatedPreparation(connection, input, change.play)) {
+    throw await conflict(connection, locked, viewer, "eligibility", "Prepare only one printing of a spell on this class list.", "play");
+  }
+  if ((stoneWrite && change.stone) || (training && change.build)) {
+    const update = change.stone ? await resolveStone(new BuildResolver(connection, viewer), input, change.stone)
+      : { build: change.build!, entity: {} };
+    if (!update) throw await conflict(connection, locked, viewer, "eligibility", "The stone’s choices are unavailable.", "build");
+    const { changed } = await storeBuild(connection, entityId, viewer, locked, update.build, update.entity, { effect: change });
+    const saved = await lockSheet(connection, entityId, viewer, true);
+    const inventory = await projectInventory(connection, saved.inventory.items, saved.inventory.revision, inventoryViewer(viewer));
+    return { locked, input, entity: saved.entity, row: saved.row, currentHp: saved.currentHp, inventory, changed };
+  }
   // Rest exchanges keep the class list and its level records together. They have no stat-block fields or grant payments.
   // A rest may also move the Dedicated Weapon mark. It changes no permanent stat block values.
-  if ((editsBuild || chosen.kind === "rest") && change.build) {
+  if ((editsBuild || bookWrite || chosen.kind === "rest") && change.build) {
+    const issues = validatePcBuild(change.build);
+    if (bookWrite && issues.length) throw new ValidationError("Invalid spellbook.", issues.map(({ field, message }) => ({ path: field, message })));
     row = { ...row, build: change.build, buildRevision: outcome.revisions.build };
     await storePcBuild(connection, entityId, change.build, row.buildRevision);
   }
@@ -757,8 +824,8 @@ export async function commandOnLockedSheet(
       await storePcCurrentHp(connection, entityId, currentHp);
     }
   }
-  const changed = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
+  const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
+  return { locked, input, entity, row, currentHp, inventory, changed, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
@@ -780,7 +847,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     const shown = inventory ?? await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     const sheet = await project(connection, viewer, entity, row, currentHp, shown, locked.context);
     const { authority } = sheet.context;
-    const armor = authority.kind === "live" && druidArmor(input) !== druidArmor(sheet)
+    const armor = authority.kind === "live" && pcBoardArmor(input) !== pcBoardArmor(sheet)
       ? { encounterId: authority.encounterId, instanceId: authority.instanceId } : undefined;
     return { sheet, changed, armor };
   }, "READ COMMITTED");

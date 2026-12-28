@@ -114,6 +114,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   druid?: import("./druidHistory.js").DruidChange[];
   /** Automatic duration and condition changes on bound sheets. Never sent on the board. */
   monk?: import("./monkHistory.js").MonkBoardChange[];
+  /** Private reversible PC facts. Never included in an encounter operation. */
+  wizard?: import("./wizardHistory.js").WizardChange[];
 }
 
 export interface ActionRecord extends NewAction {

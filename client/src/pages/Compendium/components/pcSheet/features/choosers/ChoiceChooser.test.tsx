@@ -212,6 +212,28 @@ describe("the spell chooser", () => {
   const cantrips = [spellSummary(300, "Guidance", 0, ["Cleric"], { school: "divination", concentration: true })];
   const initiate: PcCatalogChoice = { kind: "spell", key: "spell", label: "Choose spells", count: 2, filter: { classes: ["Cleric"] } };
 
+  test("same-name printings stay distinct through filters, preview, selection and removal without relabelling saved choices", async () => {
+    const user = userEvent.setup();
+    const first = spellSummary(304, "Guidance", 0, ["Cleric"], { source: "PHB", origin: "imported", school: "divination", concentration: false });
+    const second = { ...first, id: 305, source: "XPHB", concentration: true };
+    const { saved } = renderChooser(initiate, { catalog: { spells: [first, second, { ...first, id: 306, source: "TCE", name: "Legacy" }] } });
+    const current = "Guidance (2024 PHB)";
+    const legacy = "Guidance (2014 PHB)";
+    expect((await screen.findAllByRole("checkbox")).map(row => row.getAttribute("aria-label"))).toEqual([current, legacy, "Legacy"]);
+    await user.click(screen.getByRole("button", { name: legacy }));
+    await user.click(screen.getByRole("button", { name: "Choose " + legacy }));
+    expect(screen.getByRole("button", { name: "Remove " + legacy })).toHaveTextContent(legacy);
+    await user.click(within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name: "Concentration" }));
+    expect(screen.getByRole("checkbox", { name: current })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: current })).toHaveAccessibleDescription(/Other printing selected/);
+    expect(saved().choices[0].selections).toMatchObject([{ label: "Guidance", spellId: 304 }]);
+    await user.click(screen.getByRole("button", { name: "Remove " + legacy }));
+    expect(screen.queryByRole("checkbox", { name: legacy })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: current }));
+    expect(screen.getByRole("checkbox", { name: current })).toBeChecked();
+    expect(saved().choices[0].selections).toMatchObject([{ label: "Guidance", spellId: 305 }]);
+  });
+
   test("every match is listed without typing, grouped by level, with its facts", async () => {
     renderChooser(initiate, { catalog: { spells: [...level1, ...cantrips] } });
     expect(await screen.findAllByRole("checkbox")).toHaveLength(19);
@@ -624,6 +646,15 @@ describe("Cold Caster's \"a different cantrip\" package (Q72)", () => {
   };
   const spells = [spellSummary(501, "Ray of Frost", 0, ["Sorcerer", "Wizard"]), spellSummary(502, "Fire Bolt", 0, ["Sorcerer", "Wizard"]),
     spellSummary(503, "Mage Hand", 0, ["Wizard"])];
+
+  test("an Illusionist choosing an extra cantrip can't take another printing of a known one", async () => {
+    const substitute = { ...different, branch: { groupId: "granted-cantrip", alternativeId: "spells-other-cantrip" } };
+    const both = ["XPHB", "PHB"].map((source, i) => spellSummary(510 + i, "Mage Hand", 0, ["Wizard"], { source, origin: "imported" }));
+    renderChooser(substitute, { heldSpells: [510], catalog: { spells: [spells[1], ...both] } });
+    expect(await screen.findByRole("checkbox", { name: "Fire Bolt" })).toBeEnabled();
+    expect(screen.queryByRole("checkbox", { name: "Mage Hand (2024 PHB)" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Mage Hand (2014 PHB)" })).toBeDisabled();
+  });
 
   test("the alternative leaves out Ray of Frost and offers the other Wizard cantrips", async () => {
     renderChooser(different, { owner: coldCaster, catalog: { spells } });

@@ -114,9 +114,9 @@ export async function resolveArtificerAction(connection: PoolConnection, sheet: 
 }
 
 /** Validate new open-category plans on the resolved Build, even on an edit without an acquisition. */
-export async function reconcileArtificerBuild(connection: PoolConnection, locked: LockedSheet, build: PcBuild) {
+export async function reconcileArtificerBuild(connection: PoolConnection, locked: LockedSheet, build: PcBuild, pending?: PcSheet["play"]) {
   const original = locked.row.play ?? initialPcPlayState();
-  const update = reconcileWorkshop(locked.row.build, build, original, locked.inventory.items);
+  const update = reconcileWorkshop(locked.row.build, build, pending ?? original, locked.inventory.items);
   const invalid = (message: string) => new ValidationError("Invalid character build.", [{ path: "build.features", message }]);
   if (update.issue) throw invalid(update.issue);
   const added = update.added.filter(plan => plan.alternative.endsWith("-item"));

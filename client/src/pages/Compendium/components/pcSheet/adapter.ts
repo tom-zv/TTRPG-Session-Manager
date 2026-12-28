@@ -56,6 +56,8 @@ export type PcSheetAdapter = {
   artificerBoard?: boolean;
   /** The bound copy can combine Druid spending with HP and reaction changes on this board. */
   druidBoard?: boolean;
+  /** Whether the bound copy can submit a joint spell and encounter change. */
+  wizardBoard?: boolean;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */

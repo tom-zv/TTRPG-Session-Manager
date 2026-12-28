@@ -181,6 +181,14 @@ export function pcAskedAnswers(option: PcCatalogOptionDetail, answers: PcFeature
   const selected = pcSelectedBranches(option, answers);
   const above = classLevel !== undefined && PC_CLASS_OPTION_KINDS.includes(option.kind) ? classLevel : Infinity;
   const off = new Set((option.metadata.groups ?? []).filter(group => turnedOff(group, selected) || (group.level ?? 0) > above).map(group => group.id));
+  // Potent Stone also opens new answers to the original level 3 question. Undo releases
+  // their acquired senses and training alongside the separate level 10 question.
+  if (option.metadata.wizardRule === "stone") {
+    for (const group of option.metadata.groups ?? []) {
+      const held = group.alternatives.find(row => row.id === selected.get(group.id));
+      if (held?.level !== undefined && held.level > above) off.add(group.id);
+    }
+  }
   const gone = new Set([...[...off].map(id => `${PC_BRANCH_CHOICE}${id}`), ...option.choices.flatMap(({ key, kind, branch }) => {
     if (!branch) return [];
     // The text that completed an alternative says nothing once the answer is another one.

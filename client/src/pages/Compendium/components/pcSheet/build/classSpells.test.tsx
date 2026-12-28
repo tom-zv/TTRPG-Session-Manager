@@ -3,19 +3,19 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
-import type { PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
 import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
-import { applyLocally, renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { BuildChip } from "./BuildChip.js";
 import { LooseEnds } from "./LooseEnds.js";
 import { BuildView } from "./BuildView.js";
-import type { PcSheetAdapter } from "../adapter.js";
-import { prepareClassSpells, unpreparedText, withClassSpells } from "./classSpells.js";
+import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
+import { classSpellAsk, ClassSpellsPanel, NO_CLASS_SPELLS, withClassSpells } from "./classSpells.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 
 beforeEach(() => {
@@ -113,9 +113,12 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(cantrips.queryByRole("checkbox", { name: "Minor Illusion" })).not.toBeInTheDocument();
   });
 
-  test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared after it", async () => {
+  test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared in the same save", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild(classless(), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    const { recorder } = renderBuild(classless(), {
+      saveBuild: (change, current) => saveLocally(current, { ...change, build: { ...change.build,
+        classes: change.build.classes.map(row => ({ ...row, rules: { spellcasting: songCasting } })) } }),
+    });
     await user.click(screen.getByRole("button", { name: /^Start at Origin\b/ }));
     await screen.findByRole("form", { name: "Origin" });
     await user.click(screen.getByRole("button", { name: "Level 1" }));
@@ -156,10 +159,8 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     ]);
     // The class is acquired in the same save; its acquire finds this source instead of making one.
     expect(save.acquire).toEqual([expect.objectContaining({ optionId: SONG, classId: taken.id })]);
-    const healingWord = sources[0].spells[2];
-    await waitFor(() => expect(recorder.runs).toEqual([
-      expect.objectContaining({ kind: "setPrepared", sourceId: sources[0].id, spellId: healingWord.id, prepared: true }),
-    ]));
+    expect(save.levelPreparation).toMatchObject({ classId: taken.id, spellIds: [711] });
+    expect(recorder.runs).toEqual([]);
   });
 
   test("at a later level the spells join the class's source, are prepared, and the loose ends no longer ask for them", async () => {
@@ -183,10 +184,66 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(source.id).toBe(sourceId);
     const thunderwave = source.spells.find(entry => entry.spellId === 714);
     expect(thunderwave).toMatchObject({ level: 1, availability: "preparable" });
-    await waitFor(() => expect(recorder.runs).toEqual([expect.objectContaining({ kind: "setPrepared", sourceId, spellId: thunderwave?.id, prepared: true })]));
+    expect(recorder.saves[0].levelPreparation).toMatchObject({ classId: songId, spellIds: [714] });
+    expect(recorder.runs).toEqual([]);
     // One left to pick: said by the loose ends now that the stop is confirmed.
     expect(await screen.findByText(/1 prepared to pick/)).toBeVisible();
     expect(screen.queryByText(/could not be prepared/)).not.toBeInTheDocument();
+  });
+
+  test("a newly granted spell releases an ordinary pick and both its printings stay out of the replacements", () => {
+    const base = songweaverOne();
+    const before = structuredClone(base.build);
+    const [source] = before.spellSources;
+    const old = source.spells.find(row => row.name === "Healing Word")!;
+    old.magic = { school: "abjuration", castingUnit: "bonus action", damage: [] };
+    const entry = { ...before.classes[0], level: 2 };
+    const award: PcSpell = { id: "pending" as PcSpellId, name: "healing word", level: 1, availability: "alwaysPrepared" };
+    const preview = { ...before, classes: [entry], spellSources: [{ ...source, spells: [...source.spells, award] }] };
+    const ask = classSpellAsk(entry, preview, before, { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 3 }, base.play.preparedSpellIds)!;
+    expect(ask.spells).toBe(3);
+    const printings = ["PHB", "XPHB"].map((book, i) => spellSummary(801 + i, "Healing Word", 1, ["Songweaver"], { origin: "imported", source: book }));
+    const catalog = createFakeCatalog({ options: [songweaver], spells: [...SPELLS, ...printings], spellLists: { [SONG]: [711, 712, 713, 714, 801, 802] } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <ClassSpellsPanel ask={ask} picks={NO_CLASS_SPELLS} onPicks={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: base });
+    expect(screen.queryByRole("checkbox", { name: /Healing Word/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Thunderwave" })).toBeEnabled();
+  });
+
+  test("after a swap, fill the open places with one retained spell and one new spell from this list only", async () => {
+    const user = userEvent.setup();
+    const base = songweaverOne();
+    const build = structuredClone(base.build);
+    const [source] = build.spellSources;
+    // Five ordinary rows including two not prepared plus an automatic grant would hide the entire task.
+    const grant = spell(831, "Gift", 1, "alwaysPrepared");
+    const old = { ...spell(712, "Charm Person", 1, "preparable"), id: "previous-charm" as PcSpellId };
+    source.spells = source.spells.filter(row => row.spellId !== 712);
+    source.spells.push(old, spell(801, "Other", 1, "preparable"), spell(802, "Earlier", 1, "preparable"), grant);
+    const other = { ...spell(714, "Thunderwave", 1, "preparable"), id: "other-thunder" as PcSpellId };
+    build.spellSources.push({ origin: { name: "Other class" }, id: "other" as PcSpellSourceId, spells: [other] });
+    const preparedSpellIds = [source.spells[2].id, source.spells[3].id, "spell-801" as PcSpellId, other.id];
+    const { recorder } = renderBuild(reprojectSheet(base, { build, play: { ...base.play, preparedSpellIds } }));
+    const stop = await openLevelStop(user, 2);
+    await user.click(stop.getByRole("button", { name: "Spells" }));
+    const list = within(stop.getByRole("group", { name: /^Level 1.*spells$/ }));
+    expect(list.getByText(/spells · 0 of 2 chosen/)).toBeVisible();
+    expect(list.queryByRole("checkbox", { name: "Sleep" })).toBeNull();
+    await user.click(list.getByRole("checkbox", { name: "Charm Person" }));
+    await user.click(list.getByRole("checkbox", { name: "Thunderwave" }));
+    expect(stop.getByRole("button", { name: "Spells" })).toHaveAccessibleDescription(/Done.*2 of 2/);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const saved = recorder.saves[0].build;
+    expect(saved.levels?.at(-1)?.spells).toEqual([714]);
+    expect(saved.spellSources[0].spells.filter(row => row.spellId === 712)).toEqual([old]);
+    expect(saved.spellSources[1]).toEqual(build.spellSources[1]);
+    const fresh = saved.spellSources[0].spells.find(row => row.spellId === 714)!;
+    expect(recorder.saves[0].levelPreparation).toMatchObject({ classId: songId, spellIds: [712, 714] });
+    expect(recorder.runs).toEqual([]);
+    const result = saveLocally(reprojectSheet(base, { build, play: { ...base.play, preparedSpellIds } }), recorder.saves[0]);
+    expect(result).toMatchObject({ kind: "ok", sheet: { play: { preparedSpellIds: [...preparedSpellIds, old.id, fresh.id] } } });
   });
 
   // C9-1: what the class may replace, from its catalog record, beside the spells the level asks for.
@@ -217,15 +274,24 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(await screen.findByText(/2 prepared to pick/)).toBeVisible();
   });
 
-  test("a refused prepare leaves the spell preparable and says so in one line under the loose ends", async () => {
+  test("a refused preparation leaves the level open with the selection ready to correct and retry", async () => {
     const user = userEvent.setup();
-    const { recorder } = renderBuild(songweaverOne(), { run: () => ({ kind: "invalid", issues: [{ path: "spellId", message: "The limit is reached." }] }) });
+    let refused = true;
+    const { recorder } = renderBuild(songweaverOne(), { saveBuild: (change, sheet) => refused
+      ? { kind: "invalid", issues: [{ path: "levelPreparation.spellIds", message: "The limit is reached." }] }
+      : saveLocally(sheet, change) });
     const stop = await openLevelStop(user, 2);
     await user.click(stop.getByRole("button", { name: "Spells" }));
     await user.click(within(stop.getByRole("group", { name: /^Level 1.*spells$/ })).getByRole("checkbox", { name: "Thunderwave" }));
     await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(await screen.findByText(/could not be prepared: The limit is reached\. They are ready to prepare on the Spells tab\./)).toBeVisible();
+    expect(await screen.findByText(/The limit is reached/)).toBeVisible();
+    expect(stop.getByRole("checkbox", { name: "Thunderwave" })).toBeChecked();
+    refused = false;
+    await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].levelPreparation).toEqual(recorder.saves[0].levelPreparation);
+    expect(recorder.runs).toEqual([]);
     expect(recorder.saves[0].build.spellSources[0].spells.find(entry => entry.spellId === 714)?.availability).toBe("preparable");
   });
 
@@ -330,17 +396,6 @@ describe("the 2014 Eldritch Knight's schools (PHB p74)", () => {
   });
 });
 
-describe("unpreparedText (L1)", () => {
-  test("names the new spells still unprepared, and says nothing once the player prepared them", () => {
-    const base = songweaverOne();
-    const left = { classId: songId, spellIds: [711, 712], reason: "The limit is reached." };
-    const unprepared = reprojectSheet(base, { play: { ...base.play, preparedSpellIds: ["spell-711"] as PcSpellId[] } });
-    expect(unpreparedText(unprepared, left)).toBe("Charm Person could not be prepared: The limit is reached. They are ready to prepare on the Spells tab.");
-    expect(unpreparedText(base, left)).toBeUndefined();
-    expect(unpreparedText(unprepared, { classId: songId, spellIds: [712] })).toBe("Charm Person was not prepared here. They are ready to prepare on the Spells tab.");
-  });
-});
-
 // 2014 Spell Mastery puts a second row of the spell on the class's source, before or after the book's own entry.
 describe.each([["first", true], ["last", false]])("a granted row of the same spell, stored %s", (_, first) => {
   const mastered = () => {
@@ -350,20 +405,14 @@ describe.each([["first", true], ["last", false]])("a granted row of the same spe
     const spells = first ? [row, ...source.spells] : [...source.spells, row];
     return reprojectSheet(base, { build: { ...base.build, spellSources: [{ ...source, spells }] }, play: { ...base.play, preparedSpellIds: [] } });
   };
-  const left = { classId: songId, spellIds: [711] };
-
-  test("the line names the spell once, and goes when the book entry is prepared", () => {
-    const sheet = mastered();
-    expect(unpreparedText(sheet, left)).toBe("Healing Word was not prepared here. They are ready to prepare on the Spells tab.");
-    expect(unpreparedText({ ...sheet, play: { ...sheet.play, preparedSpellIds: ["spell-711" as PcSpellId] } }, left)).toBeUndefined();
-  });
-
-  test("preparing after the level prepares the book entry", async () => {
-    const sheet = mastered();
-    const sent: unknown[] = [];
-    const adapter = { run: (command: PcSheetCommand) => { sent.push(command); return Promise.resolve({ kind: "ok", sheet }); } } as unknown as PcSheetAdapter;
-    expect(await prepareClassSpells(adapter, sheet, songId, [711])).toBeUndefined();
-    expect(sent).toMatchObject([{ kind: "setPrepared", spellId: "spell-711" }]);
+  test("a grant bound to preparation cannot displace the ordinary row", () => {
+    const before = mastered();
+    const advanced = reprojectSheet(before, { build: { ...before.build,
+      classes: before.build.classes.map(row => ({ ...row, level: 2 })),
+      levels: [...before.build.levels!, { level: 2, classId: songId, spells: [] }],
+    } });
+    expect(planLevelPreparation(before.build, advanced, { classId: songId, spellIds: [711], expectedPlay: before.revisions.play }))
+      .toMatchObject({ play: { preparedSpellIds: ["spell-711"] } });
   });
 });
 
@@ -405,6 +454,7 @@ function renderCaster(sheet: PcSheet, option: PcCatalogOptionDetail, spells = wi
   const view = <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>;
   return { ids, ...renderSheet(view, {
     sheet,
+    ...options,
     saveBuild: (change, current) => {
       // The class snapshot normally comes back from the server's acquire.
       // It also marks each awarded local copy on its class (`pcReconcileSpellGrants`), which the reminder counts.
@@ -415,9 +465,9 @@ function renderCaster(sheet: PcSheet, option: PcCatalogOptionDetail, spells = wi
         const applied = [...new Set([...entry.origin.applied ?? [], ...awards])];
         return { ...entry, origin: { ...entry.origin, ...(applied.length ? { applied } : {}) }, rules: { spellcasting: option.metadata.spellcasting } };
       });
-      return saveLocally(current, { ...change, build: { ...change.build, classes } });
+      const resolved = { ...change, build: { ...change.build, classes } };
+      return options.saveBuild?.(resolved, current) ?? saveLocally(current, resolved);
     },
-    ...options,
   }) };
 }
 
@@ -445,8 +495,8 @@ test("Wizard learns 3 cantrips and 6 book spells, prepares only 4, then adds 2 i
   const feat = { id: sourceId, origin: { name: "Magic Initiate" }, spells: [spell(904, "Detect Magic", 1, "alwaysPrepared")] };
   let saved = reprojectSheet(empty, { build: { ...empty.build, spellSources: [feat] } });
   const first = renderCaster(saved, wizard, wizardSpells, {
-    run: (command, current) => {
-      const result = applyLocally(current, command);
+    saveBuild: (change, current) => {
+      const result = saveLocally(current, change);
       if (result.kind === "ok") saved = result.sheet;
       return result;
     },
@@ -476,7 +526,8 @@ test("Wizard learns 3 cantrips and 6 book spells, prepares only 4, then adds 2 i
   await choose(user, "Prepare from spellbook", ["Grease"]);
   expect(two.getByRole("button", { name: "Spells" })).toHaveAccessibleDescription(/^Done/);
   await user.click(two.getByRole("button", { name: "Confirm Level 2" }));
-  await waitFor(() => expect(second.recorder.runs).toMatchObject([{ kind: "setPrepared", spellId: source.spells[7].id }]));
+  await waitFor(() => expect(second.recorder.saves[0]?.levelPreparation).toMatchObject({ spellIds: [907] }));
+  expect(second.recorder.runs).toEqual([]);
   const levelled = second.recorder.saves[0].build;
   expect(levelled.levels?.[1].spells).toEqual([909, 910]);
   expect(levelled.spellSources).toHaveLength(2);
@@ -505,29 +556,31 @@ test("a book pick lost from the visible class list blocks Confirm, and clearing 
   expect(recorder.runs).toEqual([]);
 });
 
-test("PHB Wizard uses Intelligence for preparation, keeps the whole book on refusal and prepares the next selection", async () => {
+test("PHB Wizard uses Intelligence for preparation and keeps the whole draft on a stale play revision", async () => {
   const user = userEvent.setup();
   const base = classless();
   const sheet = reprojectSheet(base, { entity: { ...base.entity, abilityScores: { ...base.entity.abilityScores, int: 14 } } });
   const spellcasting = { ...wizardCasting, countByLevel: undefined, countFormula: { ability: "int" as const, levelFactor: 1 } };
   const phb = { ...wizard, source: "PHB", metadata: { ...wizard.metadata, spellcasting } };
   const { recorder } = renderCaster(sheet, phb, wizardSpells, {
-    run: (command, current) => {
-      if (command.kind === "setPrepared" && current.build.spellSources[0].spells.find(row => row.name === "Shield")?.id === command.spellId) {
-        return { kind: "invalid", issues: [{ path: "spellId", message: "Refused by the sheet." }] };
-      }
-      return applyLocally(current, command);
-    },
+    saveBuild: (change, current) => change.levelPreparation?.expectedPlay === sheet.revisions.play
+      ? { kind: "conflict", sheet: reprojectSheet(current, { revisions: { ...current.revisions, play: current.revisions.play + 1 } }),
+        reason: "Review your spell choices." }
+      : saveLocally(current, change),
   });
   const stop = await startWizard(user);
   await choose(user, "Add to spellbook", book.slice(0, 4));
   expect(stop.getByRole("group", { name: "Prepare from spellbook" })).toHaveTextContent("0 of 3");
   await choose(user, "Prepare from spellbook", ["Alarm", "Shield", "Sleep"]);
   await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
-  expect(await screen.findByText(/^Shield could not be prepared: Refused by the sheet/)).toBeVisible();
-  expect(screen.getByText(/2 spellbook entries/)).toBeVisible();
+  expect(await screen.findByText(/Review your spell choices/)).toBeVisible();
+  expect(stop.getByRole("group", { name: "Prepare from spellbook" })).toHaveTextContent("3 of 3");
+  await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(2));
   expect(recorder.saves[0].build.spellSources[0].spells.map(row => row.name)).toEqual(book.slice(0, 4));
-  expect(recorder.runs.map(command => command.kind === "setPrepared" && command.expected.play)).toEqual([sheet.revisions.play, sheet.revisions.play + 1, sheet.revisions.play + 1]);
+  expect(recorder.saves.map(row => row.levelPreparation?.expectedPlay)).toEqual([sheet.revisions.play, sheet.revisions.play + 1]);
+  expect(recorder.saves[1].levelPreparation?.spellIds).toEqual([903, 905, 906]);
+  expect(recorder.runs).toEqual([]);
 });
 
 test("WoW Warlock 11 offers one sixth-level spell on its own list independently of pact spells", async () => {
@@ -626,6 +679,26 @@ describe("loose ends count only the class's own awards (11-R1, 11-R2)", () => {
       play: { ...base.play, preparedSpellIds: spells.slice(0, 5).map(row => row.id) },
     });
   }
+
+  test("the draft releases prepared book spells that Spell Breaker grants by name on this stop", () => {
+    const base = wizardTwo([909, 910]);
+    const before = base.build;
+    const entry = { ...before.classes[0], level: 10, origin: { ...origin, applied: ["effect.wizard=wizard"] },
+      rules: { spellcasting: { ...wizardCasting, countByLevel: Array<number>(10).fill(15), bookByLevel: Array<number>(10).fill(2) } } };
+    const source = before.spellSources[0];
+    const spells = Array.from({ length: 15 }, (_, i): PcSpell => ({
+      ...book(i + 900, i === 0 ? "Counterspell" : i === 1 ? "Dispel Magic" : "Spell " + i),
+      level: 3, magic: { school: "abjuration", castingUnit: "action", damage: [] },
+    }));
+    const grants = ["counterspell", "dispel magic"].map((name, i): PcSpell => ({
+      id: ("preview-" + i) as PcSpellId, name, level: 1, availability: "alwaysPrepared",
+    }));
+    const saved = { ...before, classes: [{ ...entry, level: 9 }], spellSources: [{ ...source, spells }] };
+    const preview = { ...before, classes: [entry], spellSources: [{ ...source, spells: [...spells, ...grants] }] };
+    const ask = classSpellAsk(entry, preview, saved, { str: 0, dex: 0, con: 2, int: 5, wis: 0, cha: 0 }, spells.slice(0, 14).map(row => row.id));
+    expect(ask?.book?.prepare).toBe(3);
+    expect(ask?.book?.available.map(row => row.label)).toEqual(["Spell 14"]);
+  });
 
   test("a copied spell does not stand in for a missing award: one new award of two leaves one book entry", async () => {
     renderReminder(wizardTwo([909]));

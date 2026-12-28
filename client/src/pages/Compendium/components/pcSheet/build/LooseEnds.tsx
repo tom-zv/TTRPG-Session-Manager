@@ -8,7 +8,7 @@ import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { equipmentPreview, StartingGear } from "../gear/StartingGear.js";
-import { ClassSpellsAskedContext, unpreparedText, useUnprepared } from "./classSpells.js";
+import { ClassSpellsAskedContext } from "./classSpells.js";
 import styles from "./BuildShell.module.css";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
@@ -169,8 +169,6 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
   const asked = useContext(ClassSpellsAskedContext);
   const taking = useContext(StartingClassContext);
   const { build } = sheet;
-  // Said while any of the new spells is still unprepared, also under a later stop for the same class (L1).
-  const unprepared = unpreparedText(sheet, useUnprepared(sheet.entity.templateId));
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
   const origins = startingParts.flatMap(part => {
     if (!showGear || sheet.play.startingGear?.[part]) return [];
@@ -186,16 +184,15 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
     const lines = equipmentPreview({ part, origin, option }) ?? equipmentLines(option.metadata.equipmentSuggestions);
     return [{ name: origin.name, lines }];
   });
-  if (!spells && !unprepared && gear.length === 0) return null;
-  const many = Boolean(spells || unprepared) && gear.length > 0;
+  if (!spells && gear.length === 0) return null;
+  const many = Boolean(spells) && gear.length > 0;
   return (
     <section className={styles.looseEnds} aria-label="Loose ends">
       <h4 className={styles.subheading}>{many ? "Next, in their own tabs" : "Next, in its own tab"}</h4>
-      {(spells || unprepared) && (
+      {spells && (
         <div className={styles.looseEnd}>
           <span className={styles.looseEndText}>
-            <strong>Spells</strong>{spells && ` · ${spells}`}
-            {unprepared && <span className={styles.looseEndGear}>{unprepared}</span>}
+            <strong>Spells</strong>{` · ${spells}`}
           </span>
           {onOpenTab && <Button size="sm" variant="ghost" onClick={() => onOpenTab("spells")}>Open Spells</Button>}
         </div>

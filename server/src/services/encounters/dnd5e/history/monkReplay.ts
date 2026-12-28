@@ -25,6 +25,7 @@ function steps(context: ReversalContext, action: ActionRecord, redo: boolean): S
     // Mastery carries its own pools. A class command or named reaction can also end a
     // Monk effect. A later automatic damage check from the same hit is independent.
     const deliberate = !!pools || sheetUse?.entityId === entityId || artificerFieldUsers(action).includes(entityId)
+      || !!action.wizard?.some(row => row.entityId === entityId && (row.use || row.pools.length))
       || !!action.druid?.some(row => row.entityId === entityId && (row.use || row.pools.length));
     rows.push({ operationId, entityId, monk, stand: context.boardMonks?.get(entityId), deliberate });
   }

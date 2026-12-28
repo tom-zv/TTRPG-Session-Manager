@@ -3,7 +3,9 @@ import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import type { PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { pcUntrainedArmor } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
+import { pcArmorWearer } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import type { PcSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
 
@@ -56,7 +58,7 @@ const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
 
 /** Worn or wielded makes a difference: a visible weapon, armor or shield, or an item with effects. Always true while equipped, so it can be taken off. */
 export const isEquippable = (row: PcInventoryRow): boolean =>
-  Boolean(row.equipped || row.rules?.weapon || row.rules?.monkGear || row.rules?.effects?.length || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
+  Boolean(row.equipped || row.rules?.wizardBook || row.rules?.weapon || row.rules?.monkGear || row.rules?.effects?.length || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
 
 type GearContribution = { text: string; overruled?: true };
 export type GearContributions = {
@@ -70,7 +72,7 @@ export type GearContributions = {
  * What a carried row does on the sheet, in words, from the calculated sheet's item modifiers. Only rows
  * whose item the players can see have rules, so a hidden item contributes nothing and says nothing.
  */
-export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalculatedSheet, "itemModifiers">): GearContributions {
+export function gearContributions(row: PcInventoryRow, { build, calculated }: Pick<PcSheet, "build" | "calculated">): GearContributions {
   const describe = (effect: ItemEffect) => {
     const scope = (effect.kind === "spellAttack" || effect.kind === "spellDc") && castingItemScope(row.rules?.castingItem);
     return scope ? `${describeEffect(effect)} · ${scope} spells` : describeEffect(effect);
@@ -81,6 +83,7 @@ export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalcul
       ...(modifier.overruled ? { overruled: true as const } : {}) }));
   const worn = Boolean(row.rules?.effects?.some(isArmorBase))
     || WORN_CATEGORY.test(row.rules?.category ?? "");
+  const shieldBlocked = !row.equipped && row.rules?.category === "shield" && pcArmorWearer(build, [row]).untrainedShields?.has(row.rowId);
   const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
     if (effect.kind === "spell") return [];
     const needs = effectRequirement(effect, row.rules?.requiresAttunement);
@@ -88,11 +91,17 @@ export function gearContributions(row: PcInventoryRow, calculated: Pick<PcCalcul
       return [{ needs: "equipped", text: describe(effect) }];
     }
     // Attunement alone does not put armor on.
-    if (effect.kind === "armorClass" && worn && !row.equipped) return [{ needs: "equipped", text: describeEffect(effect) }];
+    if (effect.kind === "armorClass" && worn && !row.equipped) {
+      return shieldBlocked ? [] : [{ needs: "equipped", text: describeEffect(effect) }];
+    }
     if (needs === "equipped" && !row.equipped) return [{ needs, text: describeEffect(effect) }];
     if (needs === "attuned" && !row.copy?.attuned) return [{ needs, text: describe(effect) }];
     return [];
   });
+  if (shieldBlocked) waiting.push({ needs: "equipped", text: "No AC bonus without Shield training" });
+  if (!row.equipped && worn && pcUntrainedArmor(build, [{ ...row, equipped: true }])) {
+    waiting.push({ needs: "equipped", text: "No spellcasting, Disadvantage on Strength and Dexterity D20 Tests" });
+  }
   return { active, waiting };
 }
 

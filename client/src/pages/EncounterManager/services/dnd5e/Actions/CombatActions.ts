@@ -1,3 +1,4 @@
+import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
@@ -16,6 +17,9 @@ export class DnD5eCombatActions {
     this.sendEvent({ type: "setReactionUsed", values: { targetId, used } });
 
   /** Pays for a named reaction, marks it and records it, or does none of it. `openingVersion` is the board the user saw. Rejects with the reason. */
+  useWizard = (targetId: number, command: WizardLiveCommand, openingVersion: number): Promise<void> =>
+    this.sendFrom({ type: "useWizard", values: { targetId, command } }, openingVersion);
+
   useReaction = (targetId: number, request: ReactionRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useReaction", values: { targetId, ...request } }, openingVersion);
 

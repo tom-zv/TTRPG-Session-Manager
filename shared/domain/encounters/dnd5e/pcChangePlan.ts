@@ -28,6 +28,8 @@ import { detachRemovedClasses, relinkFeaturePreferences, withoutFeature } from "
 import { pcCopyOwner, pcFeatHeir, type PcFeatHeir, pcFeatTarget, pcHandedOver, pcMayHaveUnseenHeir, pcWithFeatHeirs } from "./pcAcquire/sharedFeats.js";
 import { pcOtherGrants, sameBackground, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory, pcPickLabelIdentity } from "./pcTraining.js";
+import { pcClassPreparations } from "./pcClassPreparations.js";
+import { volumePage, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
@@ -119,7 +121,7 @@ interface Draft {
 
 /** The preparations a plan takes back while their spells stay in its build: a lowered limit's newest excess (Q69). */
 export const pcPlanUnprepared = (plan: Pick<PcChangePlan, "build" | "drops">): string[] => plan.drops.preparedSpellIds
-  .filter(id => plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
+  .filter(id => volumePage(id) || plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
 
 /**
  * `plan` with its Q69 trim worked out again on the build and entity its save stores once the save's acquisitions are
@@ -129,11 +131,13 @@ export const pcPlanUnprepared = (plan: Pick<PcChangePlan, "build" | "drops">): s
  */
 export function pcAcquiredTrim<P extends PcChangePlan>(input: ChangeInput, plan: P, acquired: { build: PcBuild; entity: PcAcquireEntity }): P {
   const items = input.inventory?.items ?? [];
-  const spells = acquired.build.spellSources.flatMap(source => source.spells);
+  const books = wizardVolumeBuild(acquired.build, items);
+  const spells = books.spellSources.flatMap(source => source.spells);
   const kept = new Set(spells.map(spell => spell.id));
-  const after = calculatePcSheet({ ...input.entity, ...plan.entity, ...acquired.entity }, acquired.build, input.play, items);
+  const play = pcClassPreparations(books, wizardVolumePlay(books, input.play, items));
+  const after = calculatePcSheet({ ...input.entity, ...plan.entity, ...acquired.entity }, acquired.build, play, items);
   const unprepared = pcExcessPreparations({ build: input.build, calculated: () => calculatePcSheet(input.entity, input.build, input.play, items) },
-    { build: acquired.build, calculated: after }, input.play.preparedSpellIds.filter(id => kept.has(id)));
+    { build: acquired.build, calculated: after }, play.preparedSpellIds.filter(id => kept.has(id)));
   const shown = new Set(pcPlanUnprepared(plan));
   if (shown.size === unprepared.length && unprepared.every(id => shown.has(id))) return plan;
   const trimRow = (row: PcChangeRemoval) => row.what === "spell" && row.id !== undefined && shown.has(row.id);
@@ -1809,18 +1813,21 @@ function settle(draft: Draft): ChangePlan {
   const workshop = previewWorkshop(before, build, input.play, items);
   build = workshop.build;
   const sheetBefore = calculatePcSheet(input.entity, before, input.play, items);
-  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play, items.filter(item => !workshop.lost.includes(item)));
+  const remainingItems = items.filter(item => !workshop.lost.includes(item));
+  const books = wizardVolumeBuild(build, remainingItems);
+  const play = pcClassPreparations(books, wizardVolumePlay(books, input.play, remainingItems));
+  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, play, remainingItems);
   const [poolsBefore, poolsAfter] = [new Set(sheetBefore.pools.map(pool => pool.id)), new Set(sheetAfter.pools.map(pool => pool.id))];
   const spellsBefore = ids(spellsOf(before));
   // A class that loses levels gives back its newest preparations above the lowered limit (Q69); the save does the same.
   const unprepared = pcExcessPreparations({ build: before, calculated: () => sheetBefore }, { build, calculated: sheetAfter },
-    input.play.preparedSpellIds.filter(id => spellIds.has(id)));
+    play.preparedSpellIds.filter(id => spellIds.has(id) || volumePage(id)));
   const removes: PcChangeRemoval[] = [
     ...before.features.filter(entry => !featureIds.has(entry.id)).map(entry => ({ what: "feature" as const, id: entry.id, label: entry.name })),
     ...before.pools.filter(entry => !poolIds.has(entry.id)).map(entry => ({ what: "pool" as const, id: entry.id, label: entry.label })),
     ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
     ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
-    ...spellsOf(build).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
+    ...spellsOf(books).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
     ...workshop.losses.map(label => ({ what: "feature" as const, label })),
     ...draft.increases, ...supersededRows(before, build, draft.options), ...movement.removes, ...draft.lastRemoves,
   ];

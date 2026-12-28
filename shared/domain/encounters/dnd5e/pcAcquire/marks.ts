@@ -1,6 +1,9 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
 import { ARTIFICER_MARK, artificerMark } from "../artificer/rules.js";
 import { PC_NO_SHIELD_MARK } from "../pcVitals.js";
+import { SPELL_RECALL_MARK } from "../pcSpellRecall.js";
+import { WARCRAFT_MARK, warcraftMarks } from "../pcWarcraft/identity.js";
+import { WIZARD_MARK, wizardMarks } from "../pcWizard/features.js";
 import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
 import { PC_SPELL_USE_MARK, pcSpellUseMark } from "../pcFeatSpellSlot.js";
@@ -304,7 +307,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK];
+  const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(PC_MONK_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
@@ -334,6 +337,9 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...(featureValues ?? []).map(pcFeatureValueMark),
     ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
     ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
+    ...wizardMarks(option),
+    ...warcraftMarks(option),
+    ...option.kind === "feat" && option.origin === "imported" && option.metadata.spellRecall ? [SPELL_RECALL_MARK] : [],
     ...option.origin === "imported" && option.metadata.monkRule ? [PC_MONK_MARK + option.metadata.monkRule] : [],
   ];
   // The same marks in another order are no change: a refresh must not rewrite an origin that gains nothing.

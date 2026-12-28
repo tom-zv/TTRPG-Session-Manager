@@ -1,7 +1,7 @@
 import type { PcMonkEffect, PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import type { PcPlayState, PcSheet, PcSheetCommand, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { PcCastOutcome } from "../pcResources.js";
-import type { PcCastingLookup } from "../pcPlayEntries.js";
+import { castNeedsConcentration, replacesConcentration, type PcCastRules, type PcCastTiming } from "../pcCastingTime.js";
 import { pcMonk, type PcMonk } from "./grants.js";
 import { disciplineRounds, monkConcentration, monkIncapacitated, monkState, monkVitals } from "./state.js";
 
@@ -65,35 +65,13 @@ export function monkInMist(sheet: PcSheet) {
 
 /** A correction is still possible. Using a carried item, including one of its spells, is not. */
 export function mistPreventsItem(sheet: PcSheet, command: PcSheetCommand) {
-  return (command.kind === "consumeItem" || command.kind === "spendCharge"
+  return (command.kind === "consumeItem" || command.kind === "spendCharge" || command.kind === "castItem"
     || (command.kind === "spendPool" && sheet.calculated.pools.some(row => row.id === command.poolId && row.kind === "item")))
     && monkInMist(sheet);
 }
 
-export interface MonkCastRules {
-  catalog?: PcCastingLookup;
-  longCast?: boolean;
-  fastRitual?: boolean;
-}
-
-/** XPHB pp236, 246, 295, 363. Judge the actual payment and rank, including an hour cast
- * hidden behind a shorter first choice. The Chain grant uses a Magic action. */
-export function monkCastConcentration(
-  spell: PcSpellView, { payment, castLevel }: Pick<PcCastOutcome, "payment" | "castLevel">,
-  { catalog, longCast, fastRitual }: MonkCastRules = {},
-) {
-  if (longCast || (payment.kind === "ritual" && !fastRitual)) return true;
-  if (payment.kind === "atWill" && spell.binding?.kind === "chain") return false;
-  const details = spell.details ?? catalog?.(spell);
-  const first = details?.castingTime.split(/\s+or\s+/i, 1)[0];
-  if (first && /^\s*(?:[1-9]\d*\s+)?(?:minutes?|hours?)\b/i.test(first)) return true;
-  if (!details?.concentration) return false;
-  if (payment.kind === "slot" && spell.spellId && spell.level === 3 && (spell.source === "XPHB" || spell.source === "PHB")) {
-    if (spell.name === "Bestow Curse" && castLevel >= 5) return false;
-    if (spell.name === "Major Image" && castLevel >= (spell.source === "XPHB" ? 4 : 6)) return false;
-  }
-  return true;
-}
+export type MonkCastRules = PcCastRules;
+export const monkCastConcentration = castNeedsConcentration;
 
 function grantedSpell(sheet: PcSheet, monk: PcMonk, spell: PcSpellView): PcMonkEffect | undefined {
   const { binding } = spell;
@@ -139,7 +117,7 @@ export function monkCastWarning(
 /** An ordinary spell row and a class command both come here after the payment is checked.
  * A refused spell commits neither the payment nor a new effect. */
 export function afterMonkCast(
-  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, rules?: MonkCastRules,
+  sheet: PcSheet, cast: PcCastOutcome, play: PcPlayState, rules?: MonkCastRules, timing?: PcCastTiming,
 ): PcPlayState | string {
   if (!play.monk?.effects.length && cast.payment.kind !== "resource") return play;
   const monk = pcMonk(sheet.build);
@@ -154,7 +132,7 @@ export function afterMonkCast(
     if (monkIncapacitated(vitals)) return "Unavailable while Incapacitated.";
     beginMonkSpell(state, effect, sheet);
   } else {
-    const breaks = monkCastConcentration(spell, cast, rules);
+    const breaks = timing ? replacesConcentration(timing) : monkCastConcentration(spell, cast, rules);
     state.effects = state.effects.filter(row => row.key !== "oldCloak" && !(breaks && monkConcentration(row)));
     if (state.effects.length === (play.monk?.effects.length ?? 0)) return play;
   }

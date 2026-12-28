@@ -58,6 +58,7 @@ import { RowItemSpells } from "./ItemSpells.js";
 import { StartingGear } from "./StartingGear.js";
 import { Purse } from "./Purse.js";
 import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
+import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import styles from "./GearTab.module.css";
 
 export type GearTabProps = {
@@ -486,7 +487,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const command = useCommand();
-  const { active, waiting } = gearContributions(row, sheet.calculated);
+  const { active, waiting } = gearContributions(row, sheet);
   addMonkGearContribution(row, sheet, { active, waiting });
   const suggested = sheet.calculated.suggestedAttacks.find(attack => attack.rowId === row.rowId);
   const added = suggested !== undefined && sheet.build.attacks.some(attack => attack.id === suggested.id);
@@ -1013,6 +1014,7 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
 
   return (
     <div ref={gearRef} className={styles.gear} data-layout={layout}>
+      <ArmorTrainingNotice />
       {!gm && !player && holdings}
       {!gm && !player && inventoryEdit && <StartingGear />}
       <LiveFieldCue />

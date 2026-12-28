@@ -295,10 +295,11 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   } },
   "subclassFeature:transmuter's stone|wizard|xphb|transmuter|au|3|au": {
     "Choose your stone's benefit (can change when you cast a Transmutation spell with a spell slot)": {
-      ...auBenefits("save:con"), "Constitution saving throws only": ["save:con"], "Not carried": [],
+      ...auBenefits("save:con"), "Mighty Build": ["save:con"], "Tremorsense 30 ft.": ["tremorsense 30", "save:con"],
+      "Constitution saving throws only": ["save:con"], "Not carried": [],
     },
     "Potent Stone: choose a second benefit": {
-      ...auBenefits(), "Mighty Build": [], "Tremorsense 30 ft.": ["tremorsense 30"], "Mighty Build and Tremorsense 30 ft.": ["tremorsense 30"], "No second benefit": [],
+      ...auBenefits(), "Mighty Build": [], "Tremorsense 30 ft.": ["tremorsense 30"], "No second benefit": [],
     },
   },
   // TCE p144 and p146: the sidekicks' role, school and martial role.

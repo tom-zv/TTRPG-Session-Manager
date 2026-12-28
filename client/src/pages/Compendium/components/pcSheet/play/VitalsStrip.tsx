@@ -3,6 +3,7 @@ import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { pendingBenefits } from "../build/VitalsPreview.js";
 import { useBuildSave } from "../features/buildChanges.js";
+import { ArmorRoll } from "../ArmorTraining.js";
 import { ArmorFormulas } from "./ArmorFormulas.js";
 import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -275,7 +276,7 @@ export function PlayVitals() {
         <dl className={styles.statBar}>
           <div className={styles.statCell}>
             <dt>Initiative</dt>
-            <dd className={styles.statValue}>{formatModifier(calculated.initiative.total)}</dd>
+            <dd className={styles.statValue}>{formatModifier(calculated.initiative.total)}<ArmorRoll ability={calculated.initiative.ability} /></dd>
           </div>
           <div className={styles.statCell}>
             <dt>Speed</dt>

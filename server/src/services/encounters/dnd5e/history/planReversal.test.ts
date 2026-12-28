@@ -14,6 +14,12 @@ import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encount
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import { expireVolumeTriggers } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
+import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { classId as arcane, wizardBuild, wizardPlay, wizardSheet } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
+import { wizardBoardEffects } from "../wizardBoard.js";
+import { restoreWizardState, wizardChange, wizardStand } from "./wizardHistory.js";
+import { reactionCast, reverseReactionCasts } from "src/api/pcSheets/pcReactionCast.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -137,6 +143,113 @@ function paidTable() {
   }
   return { ...t, stand, change, pay, reverse };
 }
+
+test.each(["undo", "rewind"] as const)("%s and Redo keep Arcane Deflection's timer with the exact use", kind => {
+  for (const choice of [undefined, "armor", "save"] as const) for (const redo of [false, true]) {
+    const { context, record, preview, commit } = table();
+    const build = wizardBuild("war", "deflection");
+    let play = wizardPlay({ deflection: "armor", deflectionTurn: true, deflectionAt: 1 });
+    function advance() {
+      const before = rosterState(structuredClone(context.state));
+      const action = record(next);
+      action.pcAuthority = [binding];
+      const after = rosterState(context.state);
+      const result = wizardBoardEffects(build, play, after.entityStates[0], [next], before, after, after.effects!.nextId);
+      const journal = wizardChange(100, 0, { buildRevision: 1, play }, result.play);
+      if (journal) action.wizard = JSON.parse(JSON.stringify([journal]));
+      play = result.play;
+      return action;
+    }
+    const action = advance();
+    expect(play.wizards?.[0]?.deflection).toBeUndefined();
+    if (choice) {
+      const sheet = wizardSheet(build, play);
+      sheet.revisions.play = 7;
+      const result = applyPcSheetCommand(sheet, { kind: "wizard", classId: arcane, expected: sheet.revisions,
+        action: { kind: "deflect", against: choice } });
+      if (!result.ok || !result.change.play) throw new Error(JSON.stringify(result));
+      play = result.change.play;
+    }
+    function correct(direction: ActionReversal["kind"]) {
+      context.wizards = new Map([[100, wizardStand({ buildRevision: 1, play })]]);
+      const review = preview(direction, action);
+      const plan = planReversal(context, review);
+      if (!plan.ok) throw new Error(plan.reason);
+      expect(JSON.stringify(review)).not.toContain("deflection");
+      commit(review);
+      play = restoreWizardState(play, plan.wizards.get(100));
+    }
+    correct(kind);
+    expect(play.wizards?.[0]?.deflection).toBe(choice ?? "armor");
+    expect(play.wizards?.[0]?.deflectionTurn).toBe(choice ? undefined : true);
+    if (redo) correct("redo");
+    else advance();
+    expect(play.wizards?.[0]?.deflection).toBe(choice);
+    expect(play.wizards?.[0]?.deflectionAt).toBe(choice ? 8 : undefined);
+    expect(play.wizards?.[0]?.deflectionTurn).toBeUndefined();
+    advance();
+    expect(play.wizards?.[0]?.deflectionTurn).toBe(choice ? true : undefined);
+    advance();
+    expect(play.wizards?.[0]?.deflection).toBeUndefined();
+    expect(play.wizards?.[0]?.deflectionAt).toBeUndefined();
+  }
+});
+
+test.each(["cast", "pool", "build"] as const)("keep just the paired Wizard payment when the %s moves", moved => {
+  const { context, pay, change, preview } = paidTable();
+  const before = wizardPlay({ prepare: "short" });
+  const next = wizardPlay({ cast: { spell: "shield" as PcSpellId, rank: 1 } },
+    { spellRecall: { roll: 2, slotLevel: 1, retained: false, revision: 3 } });
+  const original = pay(100, "slot:1");
+  original.sheetUse!.cast = reactionCast(before, next, 1);
+  const stand = { play: next, buildRevision: 1 };
+  context.wizards = new Map([[100, wizardStand(stand)]]);
+  const undo = planReversal(context, preview("undo", original));
+  if (!undo.ok) throw new Error(undo.reason);
+  expect(reverseReactionCasts(next, 1, undo.casts.get(100)!, false)).toMatchObject(before);
+  if (moved === "pool") change(100, "slot:1", 0);
+  if (moved === "build") stand.buildRevision++;
+  if (moved === "cast") stand.play = wizardPlay({ prepare: "long" }, { spellRecall: next.spellRecall });
+  context.wizards.set(100, wizardStand(stand));
+  expect(previewReversal(context, "undo", original.operationId)).toMatchObject({ ok: false, reason: "resource" });
+  pay(100, "slot:2");
+  const rewind = planReversal(context, preview("rewind", original));
+  if (!rewind.ok) throw new Error(rewind.reason);
+  expect(rewind.casts.size).toBe(0);
+  expect(rewind.preview.kept).toEqual([{ entityId: 100, poolId: "slot:1" }]);
+  expect([...rewind.pools.get(100)!.keys()]).toEqual(["slot:2"]);
+  expect(JSON.stringify(rewind.preview)).not.toMatch(/prepare|recall|shield|wizard\//i);
+});
+
+test("an independent paid reaction can restore its own Wizard field when another cast is kept", () => {
+  const { context, pay, change, preview } = paidTable();
+  const first = pay(100, "slot:1");
+  const before = wizardPlay({ prepare: "short", awaken: true });
+  const middle = wizardPlay({ awaken: true });
+  const after = wizardPlay({});
+  first.sheetUse!.cast = reactionCast(before, middle, 1);
+  pay(100, "slot:2").sheetUse!.cast = reactionCast(middle, after, 1);
+  change(100, "slot:1", 0);
+  context.wizards = new Map([[100, wizardStand({ play: after, buildRevision: 1 })]]);
+  const result = planReversal(context, preview("rewind", first));
+  if (!result.ok) throw new Error(result.reason);
+  expect(reverseReactionCasts(after, 1, result.casts.get(100)!, false)).toEqual(middle);
+  expect([...result.pools.get(100)!.keys()]).toEqual(["slot:2"]);
+});
+
+test("a retained Wizard roll with no pool still needs access and a current choice", () => {
+  const { record, context, preview } = paidTable();
+  const before = wizardPlay({});
+  const next = wizardPlay({}, { spellRecall: { roll: 1, slotLevel: 1, retained: true, revision: 3 } });
+  const action = record({ type: "namedReaction", values: { targetId: 0 } });
+  action.wizard = [wizardChange(100, 0, { play: before, buildRevision: 1 }, next, [], "wizard")!];
+  context.wizards = new Map([[100, wizardStand({ play: next, buildRevision: 1 })]]);
+  expect(previewReversal(context, "undo", action.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+  context.mayReadCast = () => true;
+  const review = preview("undo", action);
+  context.wizards.set(100, wizardStand({ play: before, buildRevision: 1 }));
+  expect(planReversal(context, review)).toMatchObject({ ok: false, reason: "resource" });
+});
 
 test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just the linked form, price and Field across Rewind and Redo", moved => {
   const { context, change, pay, preview, commit } = paidTable();
@@ -562,6 +675,38 @@ test("Only the original player with live membership and control can correct thei
   context.viewer = player;
   profilesByTemplateId.set(100, combatProfile(100));
   expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+test("a hit on a different player's Wizard expires Verses privately, with authority checked again at commit", () => {
+  const { context, record, preview, commit, profilesByTemplateId } = table();
+  profilesByTemplateId.set(101, combatProfile(101, { role: "pc", controllerUserIds: [8] }));
+  context.viewer = player;
+  context.mayReadCast = () => false;
+  const privateOffer = wizardPlay({ volumes: [{ rowId: "verses", spells: [], offeredHp: 13 }] });
+  const expired = expireVolumeTriggers(privateOffer);
+  const attach = (action: ActionRecord) => {
+    action.wizard = [wizardChange(101, 1, { play: privateOffer, buildRevision: 2 }, expired)!];
+    context.wizards = new Map([[101, wizardStand({ play: expired, buildRevision: 2 })]]);
+  };
+  const hit = record(damage(1, 2));
+  attach(hit);
+  const undo = preview("undo", hit);
+  expect(JSON.stringify(undo)).not.toMatch(/offeredHp|verses|timed|keptFields/i);
+  const result = planReversal(context, undo);
+  if (!result.ok) throw new Error(result.reason);
+  expect(reverseReactionCasts(expired, 2, result.casts.get(101)!, false)).toEqual(privateOffer);
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [] }));
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [7] }));
+  context.state.entityStates[1].hidden = true;
+  expect(planReversal(context, undo).ok).toBe(false);
+  context.state.entityStates[1].hidden = false;
+  commit(undo);
+  context.wizards!.set(101, wizardStand({ play: privateOffer, buildRevision: 2 }));
+  commit(preview("redo", hit));
+  const forged = record(damage(1, 1), { type: "setTempHp", values: { targetId: 1, tempHp: 0 } });
+  attach(forged);
+  expect(previewReversal(context, "undo", forged.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
 });
 
 test("A second player with a combatant in play cannot undo or redo the first player's command", () => {

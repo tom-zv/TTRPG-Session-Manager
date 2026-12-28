@@ -1,0 +1,15 @@
+.warning {
+  flex: none;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-inline-start: 3px solid var(--warning);
+  background: rgba(var(--warning-rgb), 0.1);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.roll {
+  color: var(--warning);
+  font-weight: 700;
+}

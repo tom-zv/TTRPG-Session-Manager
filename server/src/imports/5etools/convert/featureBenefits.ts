@@ -308,18 +308,20 @@ const AU_BENEFITS: SavedAlternative[] = [
   ...[...ELEMENTS.slice(0, 4), "poison", "thunder"].map(type => ({ id: type, label: `${capitalized(type)} resistance`, resistance: type })),
 ];
 const TREMORSENSE: Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId" | "branch"> = { sense: "tremorsense", mode: "absolute", distance: 30 };
+const POTENT_BENEFITS: SavedAlternative[] = [
+  { id: "mighty-build", label: "Mighty Build", level: 10 },
+  { id: "tremorsense", label: "Tremorsense 30 ft.", sense: TREMORSENSE, level: 10 },
+];
 const AU_STONE: SavedQuestion[] = [
   { id: "stone-benefit", label: "Choose your stone's benefit (can change when you cast a Transmutation spell with a spell slot)", alternatives: [
-    ...AU_BENEFITS.map(benefit => ({ ...benefit, save: "con" as const })),
-    { id: "constitution", label: "Constitution saving throws only", save: "con" },
+    ...[...AU_BENEFITS, ...POTENT_BENEFITS].map(benefit => ({ ...benefit, save: "con" as const })),
+    { id: "constitution", label: "Constitution saving throws only", level: 10, save: "con" },
     NOT_CARRIED,
   ] },
   // Potent Stone at 10: a second benefit with two new options. Only Resistance twice, of two types (`except`).
   { id: "stone-second-benefit", label: "Potent Stone: choose a second benefit", level: 10, except: "stone-benefit", unless: { groupId: "stone-benefit", alternativeId: "not-carried" }, alternatives: [
     ...AU_BENEFITS,
-    "Mighty Build",
-    { label: "Tremorsense 30 ft.", id: "tremorsense", sense: TREMORSENSE },
-    { id: "mighty-build-tremorsense", label: "Mighty Build and Tremorsense 30 ft.", sense: TREMORSENSE },
+    ...POTENT_BENEFITS,
     { id: "none", label: "No second benefit" },
   ] },
 ];

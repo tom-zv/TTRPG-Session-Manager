@@ -4,6 +4,7 @@ import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { artificerFieldUsers } from "./artificerFieldReplay.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
+import { wizardPayments } from "./wizardHistory.js";
 import { masteryPayments } from "./monkHistory.js";
 import type { ReversalContext } from "./planReversal.js";
 
@@ -14,6 +15,7 @@ export function sheetPayments(action: ActionRecord) {
     ...(action.sheetUse ? [action.sheetUse] : []),
     ...action.druid?.filter(row => row.use === "druid" || row.pools.length) ?? [],
     ...masteryPayments(action),
+    ...wizardPayments(action),
   ];
 }
 

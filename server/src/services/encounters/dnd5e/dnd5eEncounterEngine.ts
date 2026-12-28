@@ -112,13 +112,15 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 action.monk = authority.monkChanges;
                 for (const change of action.monk) participants.add(change.instanceId);
             }
+            const wizard = authority?.wizardChanges;
+            for (const change of wizard ?? []) participants.add(change.instanceId);
             const pcAuthority = authority?.historyFacts(run, outgoing, participants) ?? [];
             for (const fact of pcAuthority) {
                 const key = `pc:${fact.entityId}:${fact.bindingGeneration}`;
                 action.readKeys.push(key);
                 if (fact.kind !== "bound") action.writeKeys.push(key);
             }
-            await store.append({ ...action, ...run, pcAuthority }, transaction);
+            await store.append({ ...action, ...run, pcAuthority, ...(wizard?.length && { wizard }) }, transaction);
         };
     }
 

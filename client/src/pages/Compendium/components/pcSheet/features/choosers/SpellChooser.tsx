@@ -4,6 +4,7 @@ import { formatSpellComponents } from "shared/domain/dnd5e/spell.js";
 import { capitalize } from "src/utils/text.js";
 import { SpellCard } from "../../../spells/SpellCard.js";
 import { usePcCatalogAdapter, type PcSpellSearch } from "../../catalogAdapter.js";
+import { bySpellName, spellPrintingName } from "../../spellPrintings.js";
 import { linkedOptions, type Pick } from "./draft.js";
 import { TAKEN_WORDS } from "./fits.js";
 import { ToggleChips } from "./ChipChooser.js";
@@ -53,6 +54,8 @@ type SpellChooserProps = {
   onChange: (picks: Pick[]) => void;
   /** Spells the character already holds, by ID: not offered again. */
   exclude?: readonly number[];
+  /** Spells already occupying this same allowance, including earlier levels. */
+  occupied?: readonly number[];
   /** Spells another take of this option is on, by ID: marked, and still selectable (D2). */
   taken?: ReadonlySet<number | string>;
   /** Shown when nothing is offered. */
@@ -66,7 +69,7 @@ type SpellChooserProps = {
  * pressing school, Ritual and Concentration; the name filter comes last. A pick the character already
  * holds stays listed, and is sent back as stored.
  */
-export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], taken, none = "No spells match.", disabled = false }: SpellChooserProps) {
+export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], occupied = [], taken, none = "No spells match.", disabled = false }: SpellChooserProps) {
   const catalog = usePcCatalogAdapter();
   const [schools, setSchools] = useState<ReadonlySet<string>>(new Set());
   const [flags, setFlags] = useState<ReadonlySet<string>>(new Set());
@@ -74,25 +77,36 @@ export function SpellChooser({ label, named, count, query, fits, picks, onChange
   if (!catalog || !result) return <p className={styles.muted}>Spell lookup is not available here.</p>;
 
   const held = new Set(exclude);
+  // Either printing may be chosen. On a multi-pick list only one can occupy a place. At one, pressing
+  // the other printing replaces the selection. A saved pair remains visible and removable.
+  const reserved = new Set([...occupied, ...count > 1 ? picks.flatMap(pick => pick.spellId ?? []) : []]);
+  const already = new Set((result.data ?? []).filter(row => row.origin === "imported" && reserved.has(row.id))
+    .map(row => row.name.trim().toLowerCase()));
   const found = (result.data ?? []).filter(spell => !held.has(spell.id) && (fits?.(spell) ?? true));
+  const displayName = spellPrintingName(result.data ?? []);
+  const names = new Map<string, string>();
   const levels = new Set(found.map(spell => spell.level));
   const bySchool = levels.size <= 1;
   const present = [...new Set(found.map(spell => spell.school))].sort();
   const narrowed = found.filter(spell =>
     (schools.size === 0 || schools.has(spell.school))
     && (!flags.has("ritual") || spell.ritual)
-    && (!flags.has("concentration") || spell.concentration));
-  const summaries = new Map(narrowed.map(spell => [spell.id, spell]));
+    && (!flags.has("concentration") || spell.concentration)).sort(bySpellName);
+  const summaries = new Map(found.map(spell => [spell.id, spell]));
   const candidates: Pick[] = narrowed.map(spell => ({ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }));
   const rows: PickRow[] = linkedOptions(candidates, picks).map(pick => {
     const summary = pick.spellId === undefined ? undefined : summaries.get(pick.spellId);
     if (!summary) return { pick, name: pick.label, group: "Chosen", groupOrder: -1 };
+    names.set(pick.key, displayName(summary));
+    const unavailable = summary.origin === "imported" && already.has(summary.name.trim().toLowerCase())
+      && !picks.some(selected => selected.spellId === summary.id);
     return {
       pick,
       name: summary.name,
       group: bySchool ? capitalize(summary.school) : levelName(summary.level),
       groupOrder: bySchool ? summary.school : summary.level,
-      facts: <>{taken && (taken.has(summary.id) || taken.has(summary.name.toLowerCase())) && <span>{TAKEN_WORDS}</span>}{facts(summary)}</>,
+      unavailable,
+      facts: <>{unavailable && <span>Other printing selected</span>}{taken && (taken.has(summary.id) || taken.has(summary.name.toLowerCase())) && <span>{TAKEN_WORDS}</span>}{facts(summary)}</>,
       detail: () => <SpellDetail summary={summary} />,
     };
   });
@@ -117,6 +131,7 @@ export function SpellChooser({ label, named, count, query, fits, picks, onChange
         picks={picks}
         onChange={onChange}
         rows={rows}
+        names={names}
         toolbar={toolbar || undefined}
         empty={result.status === "loading" ? "Reading the spells…" : result.status === "error" ? "" : none}
         disabled={disabled}

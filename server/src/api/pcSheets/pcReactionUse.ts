@@ -16,6 +16,7 @@ import type { PcSheetViewer } from "./pcSheetAccess.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
 import { commandOnLockedSheet, readScopedSheet } from "./pcSheetService.js";
 import { artificerReaction, type ArtificerReaction, type FieldGear } from "./artificerReaction.js";
+import { reactionCast, type ReactionCast } from "./pcReactionCast.js";
 import { readPcSheetRow } from "./pcSheetModel.js";
 
 /** A pool's stored count and the play revision that count is from. Null while no change was ever stamped. */
@@ -37,6 +38,7 @@ export interface PaidReaction {
   pools: PoolFact[];
   artificer?: ArtificerReaction;
   monk?: MonkReactionChange;
+  cast?: ReactionCast;
 }
 
 const refuse = (message: string) => new ConflictError(message);
@@ -95,6 +97,7 @@ export function reactionPayment(
     if (was === is) continue;
     const at = spentAt[pool.id] ?? (pool.legacyId === undefined ? undefined : spentAt[pool.legacyId]) ?? null;
     pools.push({ poolId: pool.id, label: pool.label, before: { spent: was, at }, after: { spent: is, at: row.playRevision } });
+    // A slotted abjuration can restore the ward. Undo needs that fact, but the recharge isn't a cost.
     if (is > was) costs.push(costOf(pool, is - was, payment));
   }
   return {
@@ -126,9 +129,14 @@ export async function payForReaction(
   }, { row: before });
   const { costs, pools, monk } = reactionPayment({ locked, input, row }, payment);
   const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
+  const spell = entrySpell(input, entry!) !== undefined;
+  const cast = row.play && row.playRevision !== input.revisions.play
+    ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
+  const result = cast?.recall?.after;
+  const spellRecall = result && { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained };
   return {
-    use: { name: entry!.label, spell: entrySpell(input, entry!) !== undefined, costs, ...(override && { override }) },
-    pools, changed, after: row, ...artificer && { artificer },
+    use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
+    pools, changed, after: row, ...(cast && { cast }), ...artificer && { artificer },
     ...(monk && { monk }),
   };
 }

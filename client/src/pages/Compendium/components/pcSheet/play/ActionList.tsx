@@ -11,6 +11,7 @@ import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
+import { pcArmorDisadvantage } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
@@ -196,12 +197,15 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
   const written = roll.kind === "manual" && !/\d/.test(roll.text) ? roll.text : undefined;
   const gm = useContext(GmReaderContext);
   const player = useContext(PlayerReaderContext);
-  const spent = (gm || player) && !!castable && !spell.binding && !inGrave && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
+  const armor = spell && sheet.calculated.untrainedArmor;
+  const spent = !armor && (gm || player) && !!castable && !spell.binding && !inGrave && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
   const spentId = useId();
   const { pactWeapon, dedicatedWeapon } = sheet.calculated;
   const meta = [
     pactWeapon?.attackId === attack.id ? pactWeapon.attacks ? attacksText(pactWeapon.attacks) : pactWeaponName(!!pactWeapon.hexOffered) : undefined,
     dedicatedWeapon?.attackId === attack.id ? "Dedicated weapon" : undefined,
+    armor ? "Untrained armor prevents casting" : undefined,
+    roll.kind === "attack" && pcArmorDisadvantage(sheet.calculated, roll.ability) ? "Disadvantage · armor" : undefined,
     written,
     attack.range,
     spell && spell.level > 0 ? `Level ${spell.level} spell` : undefined,
@@ -232,13 +236,13 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
           </div>
         )}
         {feature && !spell?.binding && <FeaturePools feature={feature} rowKey={rowKey} />}
-        {castable && (spent ? <NoSlots id={spentId} level={spell.level} />
+        {castable && !armor && (spent ? <NoSlots id={spentId} level={spell.level} />
           : player ? <SlotNote spell={spell} /> : <SpellSlotState spell={spell} name={attack.name} />)}
         {castable && !inGrave && (
           <Button
             size="sm"
-            disabled={!!blocked || spent || !canRun(context, "cast")}
-            aria-description={blocked}
+            disabled={!!armor || !!blocked || spent || !canRun(context, "cast")}
+            aria-description={armor?.reason ?? blocked}
             className={spent && !player ? "visually-hidden" : undefined}
             aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${attack.name}`}
@@ -268,11 +272,12 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
     spell.level > 0 ? short ? `L${spell.level}` : `Level ${spell.level}` : "Cantrip",
     short ? spell.details?.range?.replace(/(\d)[ -](?:feet|foot)\b/i, "$1 ft.") : spell.details?.range,
     spell.details?.concentration ? "Concentration" : undefined,
+    !spell.level && sheet.calculated.untrainedArmor ? "Untrained armor prevents casting" : undefined,
   ].filter(Boolean).join(" · ");
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
   const payable = spell.level > 0 && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0;
   // Only a slot cost reads "No slots"; a bound grant says what it lacks.
-  const spent = short && !payable && !spell.binding;
+  const spent = short && !sheet.calculated.untrainedArmor && !payable && !spell.binding;
   const spentId = useId();
   return (
     <li className={styles.actionRow}>

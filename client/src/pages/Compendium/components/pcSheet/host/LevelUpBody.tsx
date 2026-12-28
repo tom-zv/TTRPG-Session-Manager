@@ -17,7 +17,7 @@ import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValid
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { Button } from "src/components/Button/Button.js";
-import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
+import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
@@ -39,7 +39,7 @@ import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import { mysticExchanges, type MysticDraft } from "../monk/MysticExchanges.js";
 import {
-  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
+  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellSelections, classSpellsAnswer, NO_CLASS_SPELLS, spellsToPrepare,
   useClassSpellData, useSchoolMark, useSpellChanges, withClassSpells, type ClassSpellPicks,
 } from "../build/classSpells.js";
 import {
@@ -265,7 +265,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const heldOwners = (catalog?.useDetails ?? noDetails)(spellEntry && classCasting(spellEntry).book ? pcSpellPickOwnerIds(previous) : []).options;
   const fromBook = new Set([preview.build, previous].flatMap(build => [...pcBookPickRows(build, id => pickOwners.get(id) ?? heldOwners.get(id))]));
   const spellAsk = catalog && spellEntry
-    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass, fromBook) : undefined;
+    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass, fromBook, sheet) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
@@ -371,8 +371,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const kept_ = liveNotes(previous).filter(note => !replaced.has(note.decision) && !taken.has(note.decision));
     const notes = [...kept_, ...added];
     const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...earlierLevels, record] } : {}) };
+    const preparing = spellsToPrepare(spellAsk, spellsTaken);
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
+      ...(spellAsk && preparing.length > 0 ? {
+        levelPreparation: { classId: spellAsk.classId, spellIds: preparing, expectedPlay: sheet.revisions.play },
+      } : {}),
       ...(exchanges?.requests.length ? { mysticReplacements: exchanges.requests } : {}),
       // The class spells go into the class's source in this save; a class acquired here finds that source.
       build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
@@ -388,19 +392,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       describe: after => `${sheet.entity.name} is now level ${pcTotalLevel(after.build)}.`,
     });
     if (outcome?.kind === "ok") {
-      const preparing = spellsToPrepare(spellAsk, spellsTaken);
       onDone();
-      // A class that prepares gets its new spells prepared once the level is saved; a refusal leaves them
-      // preparable, and the loose ends say so in one line (the stop may be gone by then).
-      if (spellAsk && preparing.length > 0) {
-        const entityId = sheet.entity.templateId;
-        const left = { classId: spellAsk.classId, spellIds: preparing };
-        if (!canRun(context, "setPrepared")) setUnprepared(entityId, left);
-        else {
-          void prepareClassSpells(adapter, outcome.sheet, spellAsk.classId, preparing).then(failure =>
-            setUnprepared(entityId, failure === undefined ? undefined : { ...left, reason: failure }));
-        }
-      }
     } else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
       setRefused(refusedLines(preview, outcome.issues));
       refresh();
@@ -922,7 +914,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The summary under the rows: what the save adds, each once, read-only.
   const summaryExtra = [
     { group: "Features", lines: [...(levelFeat ? [levelFeat.name] : []), ...Object.values(state.outside ?? {}).map(entry => entry.name), ...(manualClass ? state.given ?? [] : [])] },
-    { group: "Spells", lines: [...classSpellAdditions(spellsTaken).map(pick => pick.label), ...packageSpellsTaken(preview)] },
+    { group: "Spells", lines: [...classSpellSelections(spellsTaken).map(pick => pick.label), ...packageSpellsTaken(preview)] },
     ...(exchanges?.labels.length ? [{ group: "Mystic Arts", lines: exchanges.labels }] : []),
   ];
   // Closed, the summary still says what the level gives, in words (owner's eye).

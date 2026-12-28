@@ -238,6 +238,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
             onChange={setPicks}
             // Ordinary picks of this stop are left out too: the same spell never answers both (`StopSpellPicksContext`).
             exclude={[...offer.book, ...stopPicks.ordinary]}
+            occupied={[...offer.book, ...stopPicks.ordinary]}
             disabled={disabled}
           />
         );
@@ -265,6 +266,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
           picks={draft.picks}
           onChange={setPicks}
           exclude={known || book ? undefined : heldSpells}
+          occupied={definition.branch?.groupId === "granted-cantrip" ? heldSpells : undefined}
           taken={taken}
           none={book ? "No spell in the spellbook fits yet." : undefined}
           disabled={disabled}

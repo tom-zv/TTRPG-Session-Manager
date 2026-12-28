@@ -35,11 +35,16 @@ export function mysticList(build: PcBuild) {
 }
 
 /** A Mystic Arts level pick is prepared until exchanged. Long rests only recover slots. */
-export function prepareMysticSpells(build: PcBuild, play: PcPlayState): PcPlayState {
+export function mysticPreparations(build: PcBuild, prepared: readonly PcSpellId[]): readonly PcSpellId[] {
   const list = mysticList(build);
-  if (!list) return play;
-  const kept = play.preparedSpellIds.filter(id => !list.inactive.has(id));
+  if (!list) return prepared;
+  const kept = prepared.filter(id => !list.inactive.has(id));
   const added = list.active.filter(spell => spell.level > 0 && spell.availability === "preparable" && !kept.includes(spell.id));
-  if (!added.length && kept.length === play.preparedSpellIds.length) return play;
-  return { ...play, preparedSpellIds: [...kept, ...added.map(spell => spell.id)] };
+  if (!added.length && kept.length === prepared.length) return prepared;
+  return [...kept, ...added.map(spell => spell.id)];
+}
+
+export function prepareMysticSpells(build: PcBuild, play: PcPlayState): PcPlayState {
+  const prepared = mysticPreparations(build, play.preparedSpellIds);
+  return prepared === play.preparedSpellIds ? play : { ...play, preparedSpellIds: [...prepared] };
 }

@@ -1,5 +1,5 @@
 import type { ArtificerCast } from "./artificer.js";
-import type { PcCastingPayment, PcPoolId, PcRevisions } from "./types.js";
+import type { PcCastingPayment, PcPoolId, PcRevisions, PcSpellRecall } from "./types.js";
 import type { PcMonkCommand } from "./monk.js";
 
 /** What pays for a named reaction: a cast's payment, or the counter linked to a feature. */
@@ -26,6 +26,8 @@ export interface ReactionUse {
   name: string;
   spell: boolean;
   costs: ReactionCost[];
+  /** Public die result only. Local spell IDs and payment revisions stay on the sheet. */
+  spellRecall?: Pick<PcSpellRecall, "roll" | "slotLevel" | "retained">;
   /** The reaction was spent already. */
   override?: true;
 }

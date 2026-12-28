@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -187,6 +188,37 @@ function liveGuardian() {
 }
 
 describe("encounter quick sheet", () => {
+  test("the bound Wizard sees the live grant and ends Shape-Shifter through one versioned board request", async () => {
+    const user = userEvent.setup();
+    served = structuredClone(liveNeris);
+    served.context.capabilities.commands.push("wizard");
+    const entry = served.build.classes[0];
+    entry.level = 10;
+    entry.origin.applied = [WIZARD_MARK + "wizard"];
+    entry.subclass = { name: "Transmuter", applied: [WIZARD_MARK + "transmuter"] };
+    served.build.features.push({
+      id: "shape" as PcFeatureId, name: "Shape-Shifter", source: { name: "Shape-Shifter", applied: [WIZARD_MARK + "shapeShifter"] },
+      classId: entry.id, choices: [], category: "subclass", paragraphs: [], poolIds: [],
+    });
+    served.play.wizards = [{ classId: entry.id, form: { temporary: true, at: 8, beast: {
+      name: "Wolf", size: "Medium", source: "XMM", cr: 0.25, ac: 12, hp: 11, speeds: { walk: 40 },
+      abilityScores: { str: 14, dex: 15, con: 12, int: 3, wis: 12, cha: 6 },
+    } } }];
+    joinState.entityStates[0].tempHp = 6;
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(mySheet());
+    await user.click(await screen.findByRole("button", { name: "Transmuter · Wolf" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Wizard · Level 10/ }));
+    await user.click(dialog.getByRole("button", { name: "End concentration · lose 6 Temporary HP" }));
+    await waitFor(() => expect(socket().emitsOf("encounter:request")[0]?.[0]).toMatchObject({
+      baseVersion: 4, requestedEvents: [{ type: "useWizard", values: { targetId: 0,
+        command: { kind: "wizard", classId: entry.id, action: { kind: "endShape" } } } }],
+    }));
+    expect(commands).toEqual([]);
+    expect(socket().emitsOf("encounter:request")).toHaveLength(1);
+  });
+
   test("the closed sheet's roster AC follows a sheet-only change, expiry and a reconnect", async () => {
     const character = { ...neris, ac: 17 };
     let ac: number | undefined;

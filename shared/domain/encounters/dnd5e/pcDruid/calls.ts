@@ -1,3 +1,4 @@
+import { castNeedsConcentration, replacesConcentration, type PcCastRules, type PcCastTiming } from "../pcCastingTime.js";
 import type { PcDruidCall, PcDruidCallKind } from "shared/DTO/pcSheets/druid.js";
 import type { PcPlayState, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { PcCastOutcome } from "../pcResources.js";
@@ -45,27 +46,15 @@ export function calledHp({ kind, choice, rank }: Pick<PcDruidCall, "kind" | "cho
   }
 }
 
-/** Concentration can be required during casting even for an instantaneous spell (PHB pp. 236, 363, 373). */
 export function druidCastingConcentration(
-  spell: PcSpell, { payment, castLevel }: Pick<PcCastOutcome, "payment" | "castLevel">, longCast = false,
+  spell: PcSpell, cast: Pick<PcCastOutcome, "payment" | "castLevel">, rules: boolean | PcCastRules = {},
 ) {
-  if (longCast || payment.kind === "ritual") return true;
-  // Pact of the Chain's free Magic action replaces the usual one-hour casting time.
-  if (payment.kind === "atWill" && spell.binding?.kind === "chain") return false;
-  // Take the first time unless the player chose the longer alternative, e.g. Plant Growth.
-  const first = spell.details?.castingTime.split(/\s+or\s+/i, 1)[0];
-  if (first && /^\s*(?:[1-9]\d*\s+)?(?:minutes?|hours?)\b/i.test(first)) return true;
-  if (!spell.details?.concentration) return false;
-  if (payment.kind === "slot" && spell.spellId && (spell.source === "XPHB" || spell.source === "PHB")) {
-    if (spell.name === "Bestow Curse" && spell.level === 3 && castLevel >= 5) return false;
-    if (spell.name === "Major Image" && spell.level === 3 && castLevel >= (spell.source === "XPHB" ? 4 : 6)) return false;
-  }
-  return true;
+  return castNeedsConcentration(spell, cast, typeof rules === "boolean" ? { longCast: rules } : rules);
 }
 
 /** Run after the ordinary cast has established the source, rights, payment and effective level. */
 export function afterDruidCast(
-  sheet: PcSheet, cast: PcCastOutcome, choice: number | undefined, change: { play?: PcPlayState }, longCast = false,
+  sheet: PcSheet, cast: PcCastOutcome, choice: number | undefined, change: { play?: PcPlayState }, timing: PcCastTiming | boolean = false,
 ) {
   const druid = pcDruid(sheet.build);
   const spell = sheet.calculated.spells.find(row => row.sourceId === cast.sourceId && row.id === cast.spellId);
@@ -77,7 +66,8 @@ export function afterDruidCast(
   }
   if (!druid || !spell) return;
   const strike = printed ? druidStrikeKind(spell) : undefined;
-  const ends = kind || sheet.play.druid?.call && druidCastingConcentration(spell, cast, longCast);
+  const ends = kind || sheet.play.druid?.call && (typeof timing === "boolean"
+    ? druidCastingConcentration(spell, cast, timing) : replacesConcentration(timing));
   if (!strike && !ends) return;
   const play = change.play ?? sheet.play;
   const state = { ...druidState(druid, play) };

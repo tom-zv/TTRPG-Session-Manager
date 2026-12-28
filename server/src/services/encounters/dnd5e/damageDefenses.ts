@@ -8,7 +8,7 @@ import { damageDefenses, resolvedDamageDefenses, type RecipientDefenses } from "
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
 import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { druidArmor } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
+import { hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
@@ -48,9 +48,11 @@ export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterStat
   if (board.phase !== "running") return result;
   const visible = board.entityStates.filter(row => isVisibleTo(viewer, row));
   const sheets = await readPcCombatSheets(db, [...new Set(visible.map(row => row.templateId))]);
+  const concentrating = new Set(visible.filter(row => row.isConcentrating).map(row => row.templateId));
   for (const [id, row] of sheets) {
     const state = row.play?.druid;
-    if (!state?.shape && !state?.tree && !state?.dropped?.length) sheets.delete(id);
+    if (!state?.shape && !state?.tree && !state?.dropped?.length
+      && !hasWizardArmor(row.build, row.play, concentrating.has(id))) sheets.delete(id);
   }
   if (!sheets.size) return result;
   const active = await activeCopies(db, board, sheets);
@@ -64,7 +66,7 @@ export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterStat
     const entity = rules.get(templateId);
     if (entity?.role !== "pc") continue;
     const { build, play } = sheets.get(templateId)!;
-    const ac = druidArmor(combatSheet(viewer.campaignId, board, member, {
+    const ac = pcBoardArmor(combatSheet(viewer.campaignId, board, member, {
       entity: dnd5eEntityDbToDomain(entity), inventory: gear.get(templateId) ?? [], build, play,
     }));
     if (ac !== undefined) result.armor.push({ instanceId, ac });

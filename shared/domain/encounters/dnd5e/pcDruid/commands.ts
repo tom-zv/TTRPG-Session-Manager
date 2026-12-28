@@ -1,3 +1,4 @@
+import { activeWizardForm } from "../pcWizard/shape.js";
 import type { PcDruidAction, PcDruidBeast, PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcCommandIssue, PcPoolId, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import type { PcCommandOptions, PcCommandResult } from "../pcResources.js";
@@ -41,6 +42,9 @@ export function planDruid(sheet: PcSheet, action: PcDruidAction, options: PcComm
   }
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const guardian = sheet.play.druid?.shape?.form === "guardian";
+  if (["shape", "guardian", "fluidForm"].includes(action.kind) && activeWizardForm(sheet.build, play)) {
+    return refuse("End Shape-Shifter before taking another Beast form.");
+  }
   const druid = pcFormUser(sheet.build, !!hide || guardian);
   const passing = action.kind === "newTurn" || action.kind === "passTime";
   const usingForm = action.kind === "beastUse" && action.actor === "form" && !!play.druid?.shape;

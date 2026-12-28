@@ -1,15 +1,19 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
-import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { createContext, useContext } from "react";
+import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { PcSpellListOwner } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcOccupiedSpellPlaces, pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
+import { exchangeOnly, volumePage, wizardVolumeBuild } from "shared/domain/encounters/dnd5e/pcWizard/volumes.js";
+import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { pcCoveredPreparations, pcPreparationGrant } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { mysticPreparations } from "shared/domain/encounters/dnd5e/pcMonk/mysticSpells.js";
 import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { pcCastingOptionId, pcClassSpellSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "../spells/SpellsTab.module.css";
+import { bySpellName, spellPrintingName } from "../spellPrintings.js";
 import { PickList } from "../features/choosers/PickList.js";
-import type { PcSheetAdapter } from "../adapter.js";
 import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { newLocalId } from "../features/buildChanges.js";
 import type { Pick } from "../features/choosers/draft.js";
@@ -17,11 +21,10 @@ import { SpellChooser } from "../features/choosers/SpellChooser.js";
 import { StopSpellPicksContext } from "../features/choosers/ChoiceChooser.js";
 
 // Class spells at a Level stop (pass 4, O11): what the level lets the character pick from its class's
-// list, the picks written into the class's spell source in the stop's one build save, and the picks
-// of a class that prepares prepared afterwards with the Spells tab's own command.
+// list. New spells and preparations are saved together. Selecting an old row never acquires it again.
 
 /** A spell picked at the stop, with what the build needs of it beyond the pick. */
-export type ClassSpellPick = Pick & { spell?: { level: number; source: string; ritual?: boolean } };
+export type ClassSpellPick = Pick & { spell?: { level: number; source: string; ritual?: boolean; reuse?: true } };
 export type ClassSpellPicks = {
   cantrips: ClassSpellPick[];
   spells: ClassSpellPick[];
@@ -40,7 +43,7 @@ export type ClassSpellAsk = {
   /** How many of each may be picked now. */
   cantrips: number;
   spells: number;
-  book?: { prepare: number; available: Pick[]; allowLowerLevels: boolean };
+  book?: { prepare: number; available: Pick[]; printings?: Map<number, string>; preparedPages?: Set<string>; allowLowerLevels: boolean };
   fixed?: { spellLevel: number; count: number }[];
   /** The highest spell level the class can cast after the level. */
   maxLevel: number;
@@ -51,6 +54,10 @@ export type ClassSpellAsk = {
   /** IDs excluded from the ordinary chooser (N9). Book and fixed grants are source-specific. */
   held: number[];
   classHeld?: number[];
+  /** Ordinary, currently unprepared rows on this class's own list. Reuse their saved IDs. */
+  reusable?: ReadonlySet<number>;
+  /** A fixed class grant can still be waiting for its ID while the player chooses. */
+  always?: ReadonlySet<string>;
 };
 
 /** The source holding a class's own spells, the first of those the acquire finds. */
@@ -105,7 +112,7 @@ export function useSpellChanges(entry: PcClass | undefined): string | undefined 
  */
 export function classSpellAsk(
   entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[],
-  option?: { choices: PcCatalogChoice[] }, fromBook: ReadonlySet<PcSpellId> = new Set(),
+  option?: { choices: PcCatalogChoice[] }, fromBook: ReadonlySet<PcSpellId> = new Set(), sheet?: PcSheet,
 ): ClassSpellAsk | undefined {
   const list = classSpellList(preview, entry);
   if (!list) return undefined;
@@ -116,37 +123,70 @@ export function classSpellAsk(
   const place = pcSpellPlaces(preview, entry);
   const cantrips = Math.max(0, (casting.cantripLimit ?? 0) - granted.filter(spell => place(spell) === "cantrip").length);
   const limit = casting.maxSpellLevel >= 1 ? casting.preparedLimit(modifiers) ?? 0 : 0;
-  const preparable = held.filter(spell => spell.availability === "preparable" && spell.level <= casting.maxSpellLevel);
+  // The school can add book pages on this very stop. A new always-prepared copy releases a place, even
+  // when it is a grant for a spell already on the player's ordinary list.
+  const wizard = isWizard(entry);
+  const pages = wizard && sheet ? classSpellSource(wizardVolumeBuild(preview, sheet.inventory.items), entry)?.spells ?? granted : granted;
+  const extra = pcCoveredPreparations(pages, true);
+  const state = wizard && sheet?.play.wizards?.find(row => row.classId === entry.id);
+  const preparable = (wizard ? pages : held).filter(spell =>
+    spell.availability === "preparable" && spell.level <= casting.maxSpellLevel && !extra.has(spell.id)
+    && !(state && state.grimoire?.spells.includes(spell.id)));
   const book = casting.book && {
     prepare: Math.max(0, limit - preparable.filter(spell => prepared.includes(spell.id)).length),
-    available: preparable.flatMap(spell => !spell.inSpellbook || spell.spellId === undefined || prepared.includes(spell.id) ? []
-      : [{ key: spell.id, spellId: spell.spellId, label: spell.name }]),
+    preparedPages: new Set(pages.filter(row => volumePage(row.id)
+      && (prepared.includes(row.id) || (state && state.grimoire?.spells.includes(row.id)))).map(row => row.name.trim().toLowerCase())),
+    available: preparable.flatMap(spell => !spell.inSpellbook || spell.spellId === undefined || prepared.includes(spell.id)
+      || exchangeOnly(spell) || (state && (state.missing?.includes(spell.id) || state.lost?.some(group => group.spells.includes(spell.id)))) ? []
+      : [{ key: wizard && !volumePage(spell.id) && !held.some(row => row.id === spell.id) ? "school-" + spell.spellId : spell.id, spellId: spell.spellId, label: spell.name }]),
+    printings: new Map(preparable.flatMap(row => row.spellId !== undefined && row.source ? [[row.spellId, row.source] as const] : [])),
     allowLowerLevels: casting.book.allowLowerLevels,
   };
+  const monk = pcMonk(preview);
+  const mysticArts = monk?.entry.id === entry.id && monk.has("casting");
+  const occupied = mysticArts ? mysticPreparations(preview, prepared) : prepared;
   // Copied entries never spend this level's additions. Earlier awards stay on their own records.
   const spells = casting.book ? casting.book.additions
     : Math.max(0, limit - pcOpenSpellAwards(entry, option)
-      - granted.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length);
+      - pcOccupiedSpellPlaces(casting, granted, place, new Set(occupied), extra));
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
   const ids = (rows: PcSpell[]) => rows.flatMap(spell => spell.spellId === undefined || fromBook.has(spell.id) ? [] : [spell.spellId]);
-  const monk = pcMonk(preview);
   return {
     classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
-    ...(monk?.entry.id === entry.id && monk.has("casting") ? { mysticArts: true } : {}),
-    held: [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
+    ...(mysticArts ? { mysticArts: true } : {}),
+    held: wizard ? ids([...held, ...granted]) : [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
     classHeld: ids([...held, ...granted]),
+    ...(!mysticArts && !casting.knowsSpells && !casting.book && {
+      always: new Set(granted.filter(spell => pcPreparationGrant(spell) && (spell.magic || spell.spellId === undefined))
+        .map(spell => spell.name.trim().toLowerCase())),
+      reusable: new Set(ids(granted.filter(spell => spell.level > 0 && spell.level <= casting.maxSpellLevel
+        && spell.availability === "preparable" && !spell.binding && !extra.has(spell.id) && !prepared.includes(spell.id)))),
+    }),
   };
 }
 
-/** Preparation can reference an older book entry and is never a new acquisition for Undo. */
-export function classSpellAdditions(picks: ClassSpellPicks) {
+/** For list preparers an open place can be filled from the class's existing unprepared rows.
+ * The same catalog spell on an independent source is a separate choice. */
+function unavailableSpells(ask: ClassSpellAsk): number[] {
+  if (ask.book || ask.mysticArts) return ask.classHeld ?? [];
+  const { reusable } = ask;
+  if (!reusable) return ask.held;
+  return (ask.classHeld ?? []).filter(id => !reusable.has(id));
+}
+
+export function classSpellSelections(picks: ClassSpellPicks) {
   return [...picks.cantrips, ...picks.spells, ...Object.values(picks.fixed ?? {}).flat()];
 }
 
+/** Neither an earlier book entry nor a reused list spell is a new acquisition for Undo. */
+export function classSpellAdditions(picks: ClassSpellPicks) {
+  return classSpellSelections(picks).filter(pick => !pick.spell?.reuse);
+}
+
 export function classSpellsAnswer(ask: ClassSpellAsk, picks: ClassSpellPicks): { text: string; done: boolean } {
-  const chosen = classSpellAdditions(picks);
+  const chosen = classSpellSelections(picks);
   const total = ask.cantrips + ask.spells + (ask.fixed ?? []).reduce((sum, row) => sum + row.count, 0);
   const prepared = picks.prepare ?? [];
   const done = chosen.length === total && chosen.every(pick => pick.spell) && prepared.length === (ask.book?.prepare ?? 0);
@@ -197,75 +237,10 @@ export function withClassSpells(build: PcBuild, ask: ClassSpellAsk, picks: Class
   };
 }
 
-/** The picks a class that prepares has to prepare after the save: its levelled spells. */
+/** Catalog IDs the server resolves to ordinary class rows after it applies this level's grants. */
 export function spellsToPrepare(ask: ClassSpellAsk | undefined, picks: ClassSpellPicks): number[] {
   if (!ask || ask.mysticArts || (ask.knows && !ask.book)) return [];
   return (ask.book ? picks.prepare ?? [] : picks.spells).flatMap(pick => pick.spellId ?? []);
-}
-
-/**
- * Prepares the class's new spells on the saved sheet, one `setPrepared` each (the Spells tab's command), each
- * sent against the sheet the one before left. A refused spell is skipped and the rest are still prepared; a
- * conflict or a failure stops. Returns why one was not prepared, or nothing when every one is.
- */
-export async function prepareClassSpells(adapter: PcSheetAdapter, saved: PcSheet, classId: PcClassId, spellIds: readonly number[]): Promise<string | undefined> {
-  let sheet = saved;
-  let refused: string | undefined;
-  for (const spellId of spellIds) {
-    // A granted row beside the book entry (Spell Mastery) is never the one prepared.
-    const own = (spell: PcSpell) => spell.spellId === spellId && !spell.binding;
-    const source = sheet.build.spellSources.find(entry => entry.classId === classId && !entry.featureId && entry.spells.some(own));
-    const spell = source?.spells.find(own);
-    if (!source || !spell) return "The new spells were not found on the saved sheet.";
-    if (sheet.play.preparedSpellIds.includes(spell.id)) continue;
-    const command: PcSheetCommand = {
-      kind: "setPrepared", sourceId: source.id, spellId: spell.id, prepared: true,
-      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
-    };
-    const outcome = await adapter.run(command);
-    if (outcome.kind === "ok") sheet = outcome.sheet;
-    else if (outcome.kind === "invalid") refused ??= outcome.issues.map(issue => issue.message).join(" ");
-    else return outcome.kind === "conflict" ? outcome.reason : outcome.kind === "failed" ? outcome.message : "The sheet is not available.";
-  }
-  return refused;
-}
-
-/** The new spells of a class that were left unprepared after a Level stop, and why (none: not run here). */
-export type Unprepared = { classId: PcClassId; spellIds: readonly number[]; reason?: string };
-
-// The last Level stop's unprepared spells, by character: the loose ends say it in one quiet line while any
-// of them is still unprepared, since the stop that confirmed may be gone by then.
-const unprepared = new Map<number, Unprepared>();
-const listeners = new Set<() => void>();
-const changed = () => listeners.forEach(listener => listener());
-
-export function setUnprepared(entityId: number, value: Unprepared | undefined) {
-  if (value === undefined ? !unprepared.delete(entityId) : unprepared.get(entityId) === value) return;
-  if (value !== undefined) unprepared.set(entityId, value);
-  changed();
-}
-
-export function useUnprepared(entityId: number): Unprepared | undefined {
-  return useSyncExternalStore(
-    listener => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => unprepared.get(entityId),
-  );
-}
-
-/** The line for what is still unprepared on `sheet`, or nothing once the player prepared them (or they are gone). */
-export function unpreparedText(sheet: { build: PcBuild; play: PcSheet["play"] }, left: Unprepared | undefined): string | undefined {
-  if (!left) return undefined;
-  const names = sheet.build.spellSources.filter(source => source.classId === left.classId && !source.featureId).flatMap(source => source.spells
-    .filter(spell => !spell.binding && spell.spellId !== undefined && left.spellIds.includes(spell.spellId) && !sheet.play.preparedSpellIds.includes(spell.id))
-    .map(spell => spell.name));
-  if (names.length === 0) return undefined;
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  const later = "They are ready to prepare on the Spells tab.";
-  return left.reason !== undefined ? `${list} could not be prepared: ${left.reason} ${later}`
-    : `${list} ${names.length === 1 ? "was" : "were"} not prepared here. ${later}`;
 }
 
 /** The class whose spells a stop's Spells row asks for, so the loose ends do not ask for them again under it. */
@@ -273,6 +248,14 @@ export const ClassSpellsAskedContext = createContext<PcClassId | undefined>(unde
 
 const levelsUpTo = (max: number) => Array.from({ length: Math.max(0, max) }, (_, index) => index + 1);
 const spellLevels = (ask: ClassSpellAsk) => ask.book && !ask.book.allowLowerLevels ? [ask.maxLevel] : levelsUpTo(ask.maxLevel);
+
+/** A page supplied by equipment can also be learned permanently at this level.
+ * Offer the new permanent record once, unless its temporary copy is already prepared. */
+function bookPreparations(book: ClassSpellAsk["book"], additions: ClassSpellPick[]): ClassSpellPick[] {
+  const name = (pick: Pick) => pick.label.trim().toLowerCase();
+  const pages = book?.available.filter(row => !volumePage(row.key) || !additions.some(pick => name(pick) === name(row))) ?? [];
+  return [...pages, ...additions.filter(row => !book?.preparedPages?.has(name(row)))];
+}
 
 /** Re-read even a previously resolved pick against the current visible list, including after a class change. */
 export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSpellPicks) {
@@ -286,9 +269,10 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
   const missing: string[] = [];
   if (!ask) return { picks: NO_CLASS_SPELLS, reading, missing };
 
-  function resolve(result: typeof list, selected: Pick[], levels: number[], exclude: number[] = []): ClassSpellPick[] {
+  function resolve(result: typeof list, selected: Pick[], levels: number[], exclude: number[] = [], always?: ReadonlySet<string>): ClassSpellPick[] {
     return selected.map(({ key, label, spellId }) => {
-      const row = result?.data?.find(entry => entry.id === spellId && levels.includes(entry.level) && !exclude.includes(entry.id));
+      const row = result?.data?.find(entry => entry.id === spellId && levels.includes(entry.level) && !exclude.includes(entry.id)
+        && !(entry.origin === "imported" && always?.has(entry.name.trim().toLowerCase())));
       if (!row) {
         if (!reading) missing.push(label);
         return { key, label, spellId };
@@ -296,12 +280,15 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
       return { key, label: row.name, spellId, spell: { level: row.level, source: row.source, ritual: row.ritual } };
     });
   }
-  const spells = resolve(list, picks.spells.slice(0, ask.spells), spellLevels(ask), ask.book ? ask.classHeld : ask.held);
+  const spells = resolve(list, picks.spells.slice(0, ask.spells), spellLevels(ask), unavailableSpells(ask), ask.always).map(pick =>
+    pick.spell && pick.spellId !== undefined && ask.reusable?.has(pick.spellId)
+      ? { ...pick, spell: { ...pick.spell, reuse: true as const } }
+      : pick);
   const fixed: Record<number, ClassSpellPick[]> = {};
   for (const { spellLevel, count } of ask.fixed ?? []) {
     fixed[spellLevel] = resolve(plain, (picks.fixed?.[spellLevel] ?? []).slice(0, count), [spellLevel], ask.classHeld);
   }
-  const available = [...(ask.book?.available ?? []), ...spells];
+  const available = bookPreparations(ask.book, spells);
   const prepare = picks.prepare?.filter(pick => available.some(row => row.key === pick.key)).slice(0, ask.book?.prepare ?? 0);
   return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
 }
@@ -317,29 +304,34 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark, changes 
   changes?: string;
 }) {
   const { listOptionId, listOwners, book } = ask;
-  const available = [...(book?.available ?? []), ...picks.spells];
+  const available = bookPreparations(book, picks.spells).map((pick: ClassSpellPick) => ({
+    pick, name: pick.label, source: pick.spell?.source ?? (pick.spellId !== undefined ? book?.printings?.get(pick.spellId) : undefined),
+    group: "Spellbook", groupOrder: 0,
+  })).sort(bySpellName);
+  const displayName = spellPrintingName(available);
   // A school's free book picks of this stop are not offered as ordinary ones (design §6).
   const { free } = useContext(StopSpellPicksContext);
-  const classHeld = [...ask.classHeld ?? [], ...free];
+  const excluded = [...unavailableSpells(ask), ...free];
   return (
     <>
       <p className={styles.schoolMark} role="status">{mark}</p>
       {changes && <p className={styles.changes}>{changes}</p>}
       {ask.cantrips > 0 && (
         <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }}
-          picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} disabled={disabled} />
+          picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} occupied={ask.classHeld} disabled={disabled} />
       )}
       {ask.spells > 0 && (
         <SpellChooser
           label={book ? "Add to spellbook" : ask.maxLevel > 1 ? `Level 1–${ask.maxLevel} spells` : "Level 1 spells"}
           named count={ask.spells} query={{ listOptionId, listOwners, levels: spellLevels(ask) }}
-          picks={picks.spells} exclude={book ? classHeld : [...ask.held, ...free]} disabled={disabled}
+          fits={row => row.origin !== "imported" || !ask.always?.has(row.name.trim().toLowerCase())}
+          picks={picks.spells} exclude={excluded} occupied={[...(ask.book || ask.knows ? ask.classHeld ?? [] : unavailableSpells(ask)), ...free]} disabled={disabled}
           onChange={spells => onPicks({ ...picks, spells })}
         />
       )}
       {book && book.prepare > 0 && (
         <PickList label="Prepare from spellbook" noun="spells" named count={book.prepare}
-          rows={available.map(pick => ({ pick, name: pick.label, group: "Spellbook", groupOrder: 0 }))}
+          rows={available} names={new Map(available.map(row => [row.pick.key, displayName(row)]))}
           picks={picks.prepare ?? []} onChange={prepare => onPicks({ ...picks, prepare })}
           empty="Choose spells for your book first." disabled={disabled} />
       )}

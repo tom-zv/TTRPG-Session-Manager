@@ -2,6 +2,9 @@ import { Fragment } from "react";
 import { FiChevronDown, FiChevronUp } from "react-icons/fi";
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { infinitusSaves } from "shared/domain/encounters/dnd5e/pcWizard/volumes.js";
+import { pcArmorDisadvantage } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
+import { ArmorRoll } from "../ArmorTraining.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./PlayTab.module.css";
@@ -64,7 +67,7 @@ export function AbilitiesAndSaves() {
       </thead>
       <tbody>
         <tr>
-          {ABILITY_ORDER.map(ability => <td key={ability} className={styles.abilityMod}>{formatModifier(abilities[ability].modifier)}</td>)}
+          {ABILITY_ORDER.map(ability => <td key={ability} className={styles.abilityMod}>{formatModifier(abilities[ability].modifier)}<ArmorRoll ability={ability} /></td>)}
         </tr>
         <tr>
           {ABILITY_ORDER.map(ability => (
@@ -73,6 +76,9 @@ export function AbilitiesAndSaves() {
         </tr>
       </tbody>
       <tbody>
+        {infinitusSaves(sheet.build, sheet.inventory.items) && <tr>
+          <td colSpan={ABILITY_ORDER.length} className={styles.muted}>Grimoire Infinitus · Advantage against spells and magical effects</td>
+        </tr>}
         <tr>
           <th scope="rowgroup" colSpan={ABILITY_ORDER.length} className={styles.savesHeading}><span>Saving throws</span></th>
         </tr>
@@ -81,7 +87,7 @@ export function AbilitiesAndSaves() {
             const save = saves[ability];
             return (
               <td key={ability} className={styles.abilitySave} data-proficient={save.rank !== "none" || undefined}>
-                {save.rank !== "none" && <RankMark rank={save.rank} />} {formatModifier(save.total)}
+                {save.rank !== "none" && <RankMark rank={save.rank} />} {formatModifier(save.total)}<ArmorRoll ability={save.ability} />
               </td>
             );
           })}
@@ -92,6 +98,7 @@ export function AbilitiesAndSaves() {
 }
 
 function ModifierExplanation({ title, value }: { title: string; value: PcCalculatedModifier }) {
+  const { sheet } = usePcSheetAdapter();
   const rank = RANK_MARKS[value.rank];
   return (
     <article className={styles.featurePreview}>
@@ -129,6 +136,7 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
           </>
         )}
       </dl>
+      {pcArmorDisadvantage(sheet.calculated, value.ability) && <p>Disadvantage from untrained armor.</p>}
       {value.conditional.map((bonus, index) => (
         <p key={index} className={styles.muted}>
           {formatModifier(bonus.amount)} {bonus.condition} ({bonus.source})
@@ -146,16 +154,17 @@ function SkillRow({ skill, showAbility }: { skill: PcSkill; showAbility: boolean
   const { sheet } = usePcSheetAdapter();
   const value = sheet.calculated.skills[skill];
   const name = skillName(skill);
+  const disadvantage = pcArmorDisadvantage(sheet.calculated, value.ability);
   const trained = isTrained(value.rank);
   return (
     <li className={styles.skillRow} data-trained={trained || undefined} data-rank={value.rank} data-grouped={!showAbility || undefined}>
       <SheetPreview
-        label={`${name} ${formatModifier(value.total)}`}
+        label={`${name} ${formatModifier(value.total)}${disadvantage ? ", Disadvantage from untrained armor" : ""}`}
         closeLabel={`Close ${name}`}
         preview={<ModifierExplanation title={name} value={value} />}
       >
         <RankMark rank={value.rank} />
-        <span className={styles.skillName}>{name}</span>
+        <span className={styles.skillName}>{name}<ArmorRoll ability={value.ability} /></span>
         {showAbility
           ? <span className={styles.skillAbility}>{value.ability.toUpperCase()}</span>
           : <span className="visually-hidden">{ABILITY_NAMES[value.ability]}</span>}
@@ -239,7 +248,7 @@ export function ProficientSkillSummary() {
       <span className={styles.muted}>Proficient: </span>
       {trained.length === 0
         ? "none"
-        : trained.map(skill => `${skillName(skill)} ${formatModifier(sheet.calculated.skills[skill].total)}`).join(", ")}
+        : trained.map(skill => `${skillName(skill)} ${formatModifier(sheet.calculated.skills[skill].total)}${pcArmorDisadvantage(sheet.calculated, sheet.calculated.skills[skill].ability) ? " (Disadvantage)" : ""}`).join(", ")}
     </p>
   );
 }
@@ -259,7 +268,7 @@ export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onTo
           {ABILITY_ORDER.map(ability => (
             <li key={ability} className={styles.stickySave} data-proficient={saves[ability].rank !== "none" || undefined}>
               <abbr title={`${ABILITY_NAMES[ability]} save`}>{ability.toUpperCase()}</abbr>
-              <span>{formatModifier(saves[ability].total)}</span>
+              <span>{formatModifier(saves[ability].total)}<ArmorRoll ability={saves[ability].ability} /></span>
             </li>
           ))}
         </ul>

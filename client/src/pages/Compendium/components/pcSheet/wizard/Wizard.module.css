@@ -1,0 +1,197 @@
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  width: min(36rem, calc(100vw - 4rem));
+  max-height: calc(100dvh - 9rem);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.dialog p,
+.stack p,
+.group p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.dialog select,
+.dialog input:not([type="checkbox"], [type="radio"]),
+.cast select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.dialog :where(button) {
+  white-space: normal;
+  min-height: var(--control-h);
+}
+
+.body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+
+.body,
+.group,
+.stack,
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.body > * {
+  flex-shrink: 0;
+}
+
+.group {
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.group legend {
+  padding-inline: var(--spacing-xs);
+  font-weight: var(--fw-semibold);
+  max-width: 100%;
+}
+
+.field {
+  gap: var(--spacing-xs);
+}
+
+.row > .field,
+.list > li > .field {
+  flex: 1 1 9rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.row:has(.field) {
+  align-items: end;
+}
+
+.numeric,
+.check {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--control-h);
+}
+
+.numeric {
+  justify-content: space-between;
+}
+
+.row > .numeric,
+.list > li > .numeric {
+  flex: 1 1 10rem;
+}
+
+.numeric input[type="number"] {
+  max-width: 6rem;
+}
+
+.check {
+  cursor: pointer;
+}
+
+.check input {
+  flex-shrink: 0;
+}
+
+.check:has(:disabled) {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.list {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(45dvh, 21rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  justify-content: space-between;
+  padding-inline: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.list .check {
+  flex: 1;
+}
+
+.list li:has(:checked) {
+  background: var(--selected-bg);
+}
+
+.meta,
+.footer {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cast {
+  margin-inline: var(--spacing-xs);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.cast summary,
+.disclosure summary {
+  cursor: pointer;
+  min-height: var(--control-h);
+  padding-block: var(--spacing-sm);
+  font-weight: var(--fw-semibold);
+}
+
+@media (pointer: coarse) {
+  .dialog :where(button),
+  .dialog :is(input, select):not([type="radio"], [type="checkbox"]),
+  .check,
+  .cast summary,
+  .disclosure summary {
+    min-height: var(--control-h-lg);
+  }
+}
+
+@media (height <= 32rem) {
+  .dialog {
+    max-height: none;
+  }
+}

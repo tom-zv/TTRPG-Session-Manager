@@ -1,3 +1,4 @@
+import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { RecordedIdentity } from "../publicIdentity.js";
 import type { ApplicationIntent, ApplicationReplay, SaveResolution } from "../combat/applicationEvents.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
@@ -68,6 +69,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'useDruid', { command: Extract<PcSheetCommand, { kind: "druid" }> }>
   /** Request only. Expand the private choice into ordinary board events under the sheet lock. */
   | TargetedEventBase<'useArtificer', { command: Extract<PcSheetCommand, { kind: "artificer" }> }>
+  /** The board replays the public consequences only. Spell choices stay on the bound sheet. */
+  | TargetedEventBase<'useWizard', { command: WizardLiveCommand }>
   // Replay only. Marks the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
   | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
@@ -120,11 +123,11 @@ export type DnD5eEncounterEvent =
     correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
-export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useDruid' | 'useArtificer' }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useWizard' | 'useDruid' | 'useArtificer' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useWizard' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
-  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useDruid' && e.type !== 'useArtificer';
+  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useWizard' && e.type !== 'useDruid' && e.type !== 'useArtificer';
 }
 
 export type GlobalHandlerMap = {

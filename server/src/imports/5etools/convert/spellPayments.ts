@@ -29,7 +29,8 @@ export interface SpellPaymentRule extends SpellPayment {
   quantity?: string;
   spells: (string | { choose: string; count?: number })[];
   mode?: "prepared" | "known";
-  mergePrepared?: string;
+  /** When a separate prepared list grants the same spell, attach both payments to one copy at this level. */
+  mergePrepared?: { spell: string; at: string };
   /** The record gives none of these as a lasting grant. */
   omit?: true;
 }
@@ -45,6 +46,9 @@ const elements: SpellPaymentRule = {
   terms: { kind: "resource", resourceKey: "rages", amount: 1 }, withSlot: false,
 };
 const onceLong = { ...once, recovery: "long" } as const;
+const wizardPrepared = (level: string, spell: string): SpellPaymentRule => ({
+  level, bucket: "daily", quantity: "1", spells: [spell], mergePrepared: { spell, at: level }, terms: onceLong, withSlot: true,
+});
 const anyMental = { choose: ["int", "wis", "cha"] };
 /** EFA pp. 39-42: each prepared spell of a Mark once per Long Rest, or with slots. */
 const markSpells = (level: string, ...spells: string[]): SpellPaymentRule => ({
@@ -158,6 +162,8 @@ const rules = new Map<string, SpellPaymentRule[]>([
   }]],
   // XPHB p. 175: each of the two once without a slot.
   ["subclass:illusionist|wizard|xphb|xphb", [freeCast("6", "summon beast|xphb", "summon fey|xphb")]],
+  ["subclass:necromancer|wizard|xphb|au", [wizardPrepared("6", "animate dead|xphb")]],
+  ["subclass:transmuter|wizard|xphb|au", [wizardPrepared("3", "alter self|xphb"), wizardPrepared("10", "polymorph|xphb")]],
   // FRHoF p. 17: the once per Long Rest changes a casting, which the feature's own counter holds.
   ["subclass:moon|bard|xphb|frhof", [noCast("6", "prepared", "1e", "moonbeam|xphb")]],
   ["subclass:open hand|monk|phb|phb", tranquility],
@@ -275,7 +281,7 @@ const rules = new Map<string, SpellPaymentRule[]>([
     level: "15", bucket: "daily", quantity: "1", spells: ["tasha's bubbling cauldron|xphb"], withSlot: false, terms: onceLong,
   }]],
   ["subclass:archfey|warlock|xphb|xphb", [{
-    level: "_", bucket: "daily", quantity: "cha", spells: ["misty step|xphb"], mergePrepared: "misty step|xphb", withSlot: true,
+    level: "_", bucket: "daily", quantity: "cha", spells: ["misty step|xphb"], mergePrepared: { spell: "misty step|xphb", at: "3" }, withSlot: true,
     terms: { ...once, recovery: "long", capacity: { kind: "ability", ability: "cha" } },
   }]],
   ["lineage:gnome; forest gnome lineage|gnome|xphb|xphb", [{
@@ -529,7 +535,8 @@ export function reviewedPayments(key: string, group: Record<string, unknown>): S
     const expected = rule.quantity ? { [rule.quantity]: rule.spells } : rule.spells;
     if (!isDeepStrictEqual(listed, expected)) return false;
     if (!rule.mergePrepared) return true;
-    const prepared = isRecord(group.prepared) && group.prepared[3];
-    return Array.isArray(prepared) && prepared.filter(spell => spell === rule.mergePrepared).length === 1;
+    const merge = rule.mergePrepared;
+    const prepared = isRecord(group.prepared) && group.prepared[merge.at];
+    return Array.isArray(prepared) && prepared.filter(spell => spell === merge.spell).length === 1;
   }) ?? [];
 }

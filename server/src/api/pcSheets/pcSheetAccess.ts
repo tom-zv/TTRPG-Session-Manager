@@ -39,6 +39,8 @@ export function setPcAuthorityReader(next: PcAuthorityReader): () => void {
 }
 
 const COMMANDS = Object.keys({
+  warcraft: true,
+  wizard: true, wizardBook: true, wizardVolume: true,
   cauldron: true,
   startingGear: true,
   artificer: true,
@@ -46,7 +48,7 @@ const COMMANDS = Object.keys({
   setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true, answerRecovery: true, convertSlot: true,
   druid: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
-  spendCoin: true, consumeItem: true, spendCharge: true, setCharges: true,
+  spendCoin: true, consumeItem: true, castItem: true, spendCharge: true, setCharges: true,
   endAttunement: true, attune: true, refreshOrigin: true, grantLevel: true, settleMaxHp: true,
 } satisfies Record<PcSheetCommandKind, true>) as PcSheetCommandKind[];
 

@@ -134,6 +134,17 @@ function casterLevels(rules: PcCatalogSpellcastingRules, level: number): Pick<Pc
   return { contribution, ownCasterLevel: partial && contribution > 0 ? roundUp(level * weight) : contribution };
 }
 
+/** Compare at the award's class level, independently of pooled multiclass slots.
+ * Pact Magic and a feature that only adds cantrips do not grant Spellcasting. */
+export function pcSpellcastingLevel(rules?: PcCatalogSpellcastingRules | null): number | null {
+  if (!rules || rules.progression === "none" || rules.progression === "pact") return null;
+  if (rules.progression === "custom") {
+    const first = rules.slotsByLevel?.findIndex(row => row.some(count => count > 0)) ?? -1;
+    return first < 0 ? null : first + 1;
+  }
+  return rules.progression === "third" ? 3 : rules.progression === "half" && !rules.roundUp ? 2 : 1;
+}
+
 function rulesCasting(rules: PcCatalogSpellcastingRules, entry: PcClass): PcClassCasting {
   const { level } = entry;
   const { contribution, ownCasterLevel } = casterLevels(rules, level);
