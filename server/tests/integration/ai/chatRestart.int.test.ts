@@ -6,6 +6,8 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiChatSnapshot } from "shared/domain/ai/chat.js";
+import { closeRuntimes } from "src/ai/providers.js";
+import aiChatModel from "src/api/ai/chats/aiChatModel.js";
 import { vaultIdentity } from "src/api/notes/vaultStore.js";
 import { corePool } from "src/db.js";
 import { isOver, lastAnswer, newChat, openAiBrowser, readChat, send, setUpAiDesk, textOf, waitForChat, type AiDesk } from "../../support/aiChat.js";
@@ -101,6 +103,40 @@ describe.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server'
     expect((await desk.scripted.log("prompt")).at(-1)?.texts).toEqual(["say: Go on"]);
   });
 });
+
+test.each(["SIGKILL", "SIGTERM"] as const)("a server ended (%s) before the first words of a replacement leaves the lost session behind and one notice", async signal => {
+  const { browser, child: other, post } = await startOther();
+  const chat = await newChat(browser);
+  await send(browser, chat, "say: The guild is broke").expect(204);
+  await waitForChat(browser, chat, isOver);
+  await closeRuntimes();
+  await desk.scripted.forget();
+  const original = (await desk.scripted.log("new"))[0]!.sessionId;
+  const storedSession = async () => (await aiChatModel.findChat(corePool, chat))!.provider_session_id;
+  await vi.waitFor(async () => expect(await storedSession()).toBe(original));
+
+  // The other server reads the chat for the first time here.
+  expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text: "hang" })).status).toBe(204);
+  await vi.waitFor(async () => expect(await desk.scripted.log("prompt")).toHaveLength(2), 8000);
+  other.kill(signal);
+  await once(other, "exit");
+  expect.soft(await storedSession()).toBeNull();
+
+  // More chats than are kept in memory, so that this server reads what the other one left.
+  for (let count = 0; count < 21; count += 1) await newChat(browser);
+  const found = await readChat(browser, chat);
+  expect(found.messages.map(({ role }) => role)).toEqual(["user", "answer", "switch", "user", "answer"]);
+  expect(lastAnswer(found)).toMatchObject({ state: "interrupted", parts: [] });
+
+  await send(browser, chat, "say: Back").expect(204);
+  const recovered = await waitForChat(browser, chat, isOver);
+  expect(textOf(lastAnswer(recovered))).toBe("Back");
+  expect.soft(recovered.messages.map(({ role }) => role)).toEqual(["user", "answer", "switch", "user", "answer", "user", "answer"]);
+  expect.soft((await desk.scripted.log("resume")).map(({ params }) => params.sessionId)).toEqual([original]);
+  const retry = (await desk.scripted.log("prompt"))[2]!;
+  expect(retry.texts).toEqual([expect.stringContaining("Assistant:\nThe guild is broke\n\nUser:\nhang"), "say: Back"]);
+  await vi.waitFor(async () => expect(await storedSession()).toBe(retry.sessionId));
+}, 15_000);
 
 test("a server killed after an edit has the note in its list with the old text, and Undo works", async () => {
   await fs.writeFile(path.join(desk.vault, "Gone.md"), "# Gone\n");
