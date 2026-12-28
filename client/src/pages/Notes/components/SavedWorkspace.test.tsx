@@ -93,6 +93,7 @@ const settle = () => act(() => new Promise(resolve => { setTimeout(resolve, 30);
 
 test("After a reload the panes, tabs, reading place and each tab's Back are there again.", async () => {
   const first = open(noteUrl(session));
+  await isOpen();
   await screen.findByText(`Text of ${session}`);
   fireEvent.click(inTree("Npc"));
   await screen.findByText(`Text of ${npc}`);

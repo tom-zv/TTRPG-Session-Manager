@@ -108,6 +108,7 @@ async function renderDragWorkspace(width = 1280) {
     }),
   );
   const view = renderNotes(noteUrl(overview));
+  await screen.findByRole("region", { name: "Vault notes" });
   await screen.findByText("Text of Overview.md");
   return view;
 }
