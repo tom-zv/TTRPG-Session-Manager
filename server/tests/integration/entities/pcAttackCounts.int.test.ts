@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RowDataPacket } from 'mysql2/promise';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -192,48 +192,56 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
       expect(count(updated)[0]).toBe(attacks);
     });
 
-  test('Paladin 5 / Warlock 12: 2 attacks, 3 with the marked weapon, through reload, another mark, unequipping, a dropped invocation and Undo', async () => {
-    const made = await world('XPHB', 'Paladin', 'Warlock');
-    const { level, change, read, undo, hide, options, owner, gm } = made;
-    const paladin = await level('Paladin', 5);
-    const pact = await level('Warlock', 4, ['Pact of the Blade'], paladin);
-    expect(count(pact)).toEqual([2, undefined, undefined]);
-    const thirsting = await level('Warlock', 11, ['Pact of the Blade', 'Thirsting Blade'], pact);
-    expect(count(thirsting)).toEqual([2, 2, undefined]);
-    expect(count(await level('Warlock', 12, BLADES, thirsting))).toEqual([2, 3, undefined]);
+  describe('Paladin 5 / Warlock 12', () => {
+    let made: Awaited<ReturnType<typeof world>>;
+    let paladin: PcSheet;
 
-    // Two carried weapons, each attack added from Gear: a copy under the item's own ID.
-    const { sheet, ids: [sword, axe] } = await made.arm('Longsword', 'Battleaxe');
-    const marked = await change(sheet, build => ({ ...build, pactWeaponId: sword }));
-    expect([count(marked), count(await read(gm.token))]).toEqual([[2, 3, sword], [2, 3, sword]]);
-    const { before, after } = await made.unchanged();
-    expect(after.build).toEqual(before.build);
-    const switched = await change(after, build => ({ ...build, pactWeaponId: axe }));
-    expect(count(switched)).toEqual([2, 3, axe]);
+    beforeEach(async () => {
+      made = await world('XPHB', 'Paladin', 'Warlock');
+      paladin = await made.level('Paladin', 5);
+    });
 
-    const equip = async ({ inventory }: PcSheet, equipped: boolean) => {
-      await made.replaceInventory(inventory.items.map(({ rowId, name, quantity, itemId }) => ({ rowId, name, quantity, itemId, equipped })));
-      return read();
-    };
-    const away = await equip(switched, false);
-    expect([count(away), away.build.pactWeaponId]).toEqual([[2, 3, undefined], axe]);
-    expect(count(await equip(away, true))).toEqual([2, 3, axe]);
+    test('2 attacks, 3 with the marked weapon, through reload, another mark, unequipping, a dropped invocation and Undo', async () => {
+      const { level, change, read, undo, hide, options, owner, gm } = made;
+      const pact = await level('Warlock', 4, ['Pact of the Blade'], paladin);
+      expect(count(pact)).toEqual([2, undefined, undefined]);
+      const thirsting = await level('Warlock', 11, ['Pact of the Blade', 'Thirsting Blade'], pact);
+      expect(count(thirsting)).toEqual([2, 2, undefined]);
+      expect(count(await level('Warlock', 12, BLADES, thirsting))).toEqual([2, 3, undefined]);
 
-    // The player still reads the numbers of invocations the GM has hidden, and no link to them.
-    const blades = [...options.values()].filter(option => BLADES.includes(option.name));
-    for (const { id } of blades) await hide(id);
-    const seen = await read(owner.token);
-    expect(count(seen)).toEqual([2, 3, axe]);
-    expect(seen.build.features.filter(feature => BLADES.includes(feature.name)).map(feature => feature.source.catalogId)).toEqual([undefined, undefined, undefined]);
-    for (const { id } of blades) await hide(id, false);
+      // Two carried weapons, each attack added from Gear: a copy under the item's own ID.
+      const { sheet, ids: [sword, axe] } = await made.arm('Longsword', 'Battleaxe');
+      const marked = await change(sheet, build => ({ ...build, pactWeaponId: sword }));
+      expect([count(marked), count(await read(gm.token))]).toEqual([[2, 3, sword], [2, 3, sword]]);
+      const after = await change(marked, build => build);
+      expect(after.build).toEqual(marked.build);
+      const switched = await change(after, build => ({ ...build, pactWeaponId: axe }));
+      expect(count(switched)).toEqual([2, 3, axe]);
 
-    const eleven = await undo(17, [...options.values()]);
-    expect([count(eleven), eleven.build.pactWeaponId]).toEqual([[2, 2, axe], axe]);
-    const dropped = await change(eleven, build => ({ ...build, features: build.features.filter(feature => feature.name !== 'Thirsting Blade') }));
-    // Pact of the Blade still names the marked weapon, with no number of its own.
-    expect([count(dropped), dropped.build.pactWeaponId]).toEqual([[2, undefined, axe], axe]);
-    const removed = await change(dropped, build => ({ ...build, attacks: [] }));
-    expect(removed.build.pactWeaponId).toBe(axe);
+      const equip = async ({ inventory }: PcSheet, equipped: boolean) => {
+        await made.replaceInventory(inventory.items.map(({ rowId, name, quantity, itemId }) => ({ rowId, name, quantity, itemId, equipped })));
+        return read();
+      };
+      const away = await equip(switched, false);
+      expect([count(away), away.build.pactWeaponId]).toEqual([[2, 3, undefined], axe]);
+      expect(count(await equip(away, true))).toEqual([2, 3, axe]);
+
+      // The player still reads the numbers of invocations the GM has hidden, and no link to them.
+      const blades = [...options.values()].filter(option => BLADES.includes(option.name));
+      for (const { id } of blades) await hide(id);
+      const seen = await read(owner.token);
+      expect(count(seen)).toEqual([2, 3, axe]);
+      expect(seen.build.features.filter(feature => BLADES.includes(feature.name)).map(feature => feature.source.catalogId)).toEqual([undefined, undefined, undefined]);
+      for (const { id } of blades) await hide(id, false);
+
+      const eleven = await undo(17, [...options.values()]);
+      expect([count(eleven), eleven.build.pactWeaponId]).toEqual([[2, 2, axe], axe]);
+      const dropped = await change(eleven, build => ({ ...build, features: build.features.filter(feature => feature.name !== 'Thirsting Blade') }));
+      // Pact of the Blade still names the marked weapon, with no number of its own.
+      expect([count(dropped), dropped.build.pactWeaponId]).toEqual([[2, undefined, axe], axe]);
+      const removed = await change(dropped, build => ({ ...build, attacks: [] }));
+      expect(removed.build.pactWeaponId).toBe(axe);
+    });
   });
 
   test.each(['XPHB', 'PHB'] as const)('%s Warlock 10 with Thirsting Blade: nothing in general, 2 with the pact weapon', async book => {

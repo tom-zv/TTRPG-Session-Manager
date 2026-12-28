@@ -4,7 +4,7 @@ import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/nor
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { SqlExecutor } from "src/db.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -97,7 +97,10 @@ test("A reviewed hit shares its request with no other command, and nothing in th
 
 test("A stale heal delta can still reach all 500 distinct recipients.", async () => {
   const entities = Array.from({ length: 500 }, (_, id) => encounterEntity(id, { currentHp: 7 }));
-  const engine = new RecordingEncounterEngine(encounterState(entities, { phase: "setup", version: 2 }));
+  const board = normalizeDnD5eEncounterState(encounterState(entities, { phase: "setup", version: 2 }));
+  // The limit counts recipients, not turns. Share one turn to avoid reordering 500 slots after every heal in setup.
+  replayRosterChange(board, { type: "group", name: "Horde", memberIds: entities.map(row => row.instanceId), rollerId: 0 });
+  const engine = new RecordingEncounterEngine(board);
   const events = entities.map(({ instanceId: targetId }): DnD5eEncounterEvent =>
     ({ type: "heal", values: { targetId, amount: 1 } }));
   await engine.dispatch(encounterRequest(events, { baseVersion: 1 }), gm);
