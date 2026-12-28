@@ -20,12 +20,14 @@ import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 // the importer's cache (CATALOG_CACHE, or server/.cache/5etools) and is skipped without it.
 const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL('../../../.cache/5etools', import.meta.url)),
   '01b77a4f43acd1de2822250d1046f1a4d83334ec', 'data', 'class');
-type ClassFile = Record<string, { name: string; source: string; shortName?: string; subclassShortName?: string }[]>;
-/** The class files as one, with only the named subclasses. */
-const classFile = (names: string[], subclasses: string[] = []): ClassFile => {
+type ClassFile = Record<string, { name: string; source: string; classSource?: string; shortName?: string; subclassShortName?: string }[]>;
+/** The class files as one, with only the named subclasses and one printing: the 2014 one only for a case that levels it.
+ * The importer writes each option in its own transaction, so the unused printing was about half of a case's time. */
+const classFile = (names: string[], subclasses: string[] = [], legacy = false): ClassFile => {
   const files = names.map(name => JSON.parse(readFileSync(join(data, `class-${name}.json`), 'utf8')) as ClassFile);
   const all = (field: string) => files.flatMap(file => file[field] ?? []);
-  return { class: all('class'), classFeature: all('classFeature'), subclass: all('subclass').filter(entry => subclasses.includes(entry.shortName!)),
+  const printed = (field: string) => all(field).filter(entry => ((entry.classSource ?? entry.source) === 'PHB') === legacy);
+  return { class: printed('class'), classFeature: printed('classFeature'), subclass: all('subclass').filter(entry => subclasses.includes(entry.shortName!)),
     subclassFeature: all('subclassFeature').filter(entry => subclasses.includes(entry.subclassShortName!)) };
 };
 
@@ -42,18 +44,26 @@ type Level = { id: PcClassId; key: string; subclass?: string; level: number };
 type Convert = Extract<PcSheetCommand, { kind: 'convertSlot' }>;
 type WithoutExpected<T> = T extends unknown ? Omit<T, 'expected'> : never;
 
-async function world(names: string[], subclasses: string[] = [], earlier?: Parameters<typeof pinnedWorld>[1]) {
-  const records = { classFile: classFile(names, subclasses), ...(subclasses.includes('Four Elements') ? {
+async function world(names: string[], subclasses: string[] = [], earlier?: Parameters<typeof pinnedWorld>[1], legacy = false) {
+  const records = { classFile: classFile(names, subclasses, legacy), ...(subclasses.includes('Four Elements') ? {
     optionalFeatures: (JSON.parse(readFileSync(join(data, '../optionalfeatures.json'), 'utf8')) as { optionalfeature: { featureType?: string[] }[] })
       .optionalfeature.filter(row => row.featureType?.includes('ED')),
   } : {}) };
   const made = await pinnedWorld(records, earlier);
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
-  const catalog = async () => {
+  const readCatalog = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, import_key FROM dnd5e.pc_catalog_options');
     const details = await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)));
     return { options: new Map(details.map(detail => [detail.id, detail])), byKey: new Map(rows.map((row, index) => [row.import_key as string, details[index]])) };
   };
+  // Every option is its own request, so it is read again only after a write that can change one.
+  let held: ReturnType<typeof readCatalog> | undefined;
+  const catalog = () => held ??= readCatalog();
+  const changing = <Args extends unknown[], Result>(write: (...args: Args) => Result) => (...args: Args) => {
+    held = undefined;
+    return write(...args);
+  };
+  const writes = { load: changing(made.load), hide: changing(made.hide), onList: changing(made.onList), createSpell: changing(made.createSpell) };
   /** Levels the character to these classes as the client's preview sends it. No choice is answered and no spell taken. */
   const levels = async (...wanted: Level[]) => {
     const { options, byKey } = await catalog();
@@ -122,7 +132,7 @@ async function world(names: string[], subclasses: string[] = [], earlier?: Param
     await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET play = ?, play_revision = ? WHERE entity_id = ?', [JSON.stringify(play), play_revision + 1, made.id]);
   };
   const sorcerer = (level: number, key = SORCERER): Level => ({ id: 's' as PcClassId, key, level });
-  return { ...made, records, catalog, levels, pointsId, count, now, run, refused, toSlot, toPoints, spend, rest, undoTo, storedPlay, storePlay, sorcerer };
+  return { ...made, ...writes, records, catalog, levels, pointsId, count, now, run, refused, toSlot, toPoints, spend, rest, undoTo, storedPlay, storePlay, sorcerer };
 }
 
 describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
@@ -148,7 +158,7 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
   });
 
   test('a 2014 Sorcerer 7 makes the level 5 slot it has no slots of, gone after a Long Rest', async () => {
-    const { levels, sorcerer, run, toSlot, count, pointsId, rest, spend } = await world(['sorcerer']);
+    const { levels, sorcerer, run, toSlot, count, pointsId, rest, spend } = await world(['sorcerer'], [], undefined, true);
     const start = await levels(sorcerer(7, SORCERER_2014));
     expect([count(start, 'slot:4'), count(start, 'slot:5')]).toEqual(['1/1', undefined]);
     let sheet = await run(await toSlot(5));
@@ -261,7 +271,7 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
   });
 
   test.each([[SORCERER, 'classFeature:font of magic|sorcerer|xphb|2|xphb'], [SORCERER_2014, 'classFeature:flexible casting|sorcerer|phb|2|phb']])('%s held from before the import converts after Update', async (key, feature) => {
-    const made = await world(['sorcerer'], [], { [feature]: { metadata: {} } });
+    const made = await world(['sorcerer'], [], { [feature]: { metadata: {} } }, key === SORCERER_2014);
     const { levels, sorcerer, refused, toSlot, load, records, command, now, read, run, count } = made;
     const held = await levels(sorcerer(5, key));
     expect(await refused(await toSlot(1))).toBe('eligibility');
@@ -289,7 +299,7 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     [SORCERER, 'classFeature:font of magic|sorcerer|xphb|2|xphb', false], [SORCERER_2014, 'classFeature:flexible casting|sorcerer|phb|2|phb', false],
     [SORCERER, 'classFeature:font of magic|sorcerer|xphb|2|xphb', true],
   ])('%s: Update links %s added by hand to the one class that holds it (two hold it: %s)', async (key, feature, second) => {
-    const { levels, sorcerer, records, load, catalog, read, save, command, run, refused, toSlot, count } = await world(['sorcerer'], [], { [feature]: { metadata: {} } });
+    const { levels, sorcerer, records, load, catalog, read, save, command, run, refused, toSlot, count } = await world(['sorcerer'], [], { [feature]: { metadata: {} } }, key === SORCERER_2014);
     const five = await levels(sorcerer(5, key), ...(second ? [{ ...sorcerer(5, key), id: 'second' as PcClassId }] : []));
     const option = (await catalog()).byKey.get(feature)!;
     const { revisions } = (await save({ expectedRevision: five.revisions.build, build: { ...five.build, features: five.build.features.filter(entry => entry.source.catalogId !== option.id) } }).expect(200)).body as PcSheet;
