@@ -383,7 +383,7 @@ export const deleteAudioFiles = async (
  * Scan the file system to synchronize audio library
  * @route POST /api/audio/files/scan
  * 
- * @returns {Object} 200 - { filesAdded, filesDeleted, filesMoved, foldersAdded, foldersDeleted, skipped }
+ * @returns {Object} 200 - { filesAdded, filesDeleted, deletedFileIds, filesMoved, foldersAdded, foldersDeleted, skipped }
  * @throws {Error} 500 - Server error during scan
  */
 export const scan = async (

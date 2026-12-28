@@ -5,6 +5,7 @@ import AudioApi, { ScanResult } from "src/pages/SoundManager/api/AudioApi.js";
 import { useOptionalFolderTree } from "../context/FolderTreeContext.js";
 import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import { refreshCollectionQueries } from "src/pages/SoundManager/api/collections/refreshCollections.js";
+import { ambienceModule } from "../../../services/AudioService/playback.js";
 import { Spinner } from "src/components/Spinner/Spinner.js";
 import { VscSync } from "react-icons/vsc";
 import styles from "../FolderTree.module.css";
@@ -41,6 +42,7 @@ const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
     setIsScanning(true);
     try {
       const result = await AudioApi.scanAudioLibrary();
+      ambienceModule.stopDeletedFiles(result.deletedFileIds);
       tree?.showNotice(describeScan(result));
 
       // A scan can remove files, and with them collection memberships, or move them to new paths.

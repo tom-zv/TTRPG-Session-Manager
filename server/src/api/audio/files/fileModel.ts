@@ -140,23 +140,6 @@ export async function moveAudioFile(
   return result.affectedRows;
 }
 
-export async function deleteAudioFiles(
-  fileIds: number[],
-  connection?: PoolConnection
-): Promise<{ deletedCount: number }> {
-  if (fileIds.length === 0) {
-    return { deletedCount: 0 };
-  }
-
-  const db = connection ?? audioPool;
-  const placeholders = fileIds.map(() => "?").join(", ");
-  const [result] = await db.execute<ResultSetHeader>(
-    `DELETE FROM files WHERE id IN (${placeholders})`,
-    fileIds
-  );
-  return { deletedCount: result.affectedRows };
-}
-
 export async function getFilesByIds(fileIds: number[]): Promise<AudioFileDB[]> {
   const [rows] = await audioPool.query<(AudioFileDB & RowDataPacket)[]>(
     "SELECT * FROM files WHERE id IN (?)", [fileIds]
@@ -181,24 +164,40 @@ export async function countMemberships(fileIds: number[]): Promise<number> {
   return rows[0].total;
 }
 
-/** Cascading a membership leaves a gap, which is closed in every collection that held a file. */
+/** Take the same file order as batch membership adds, including when a scan also moves files. */
+export async function lockLibraryFiles(fileIds: number[], connection: PoolConnection): Promise<number[]> {
+  if (!fileIds.length) return [];
+  const [files] = await connection.query<(RowDataPacket & { id: number })[]>(
+    "SELECT id FROM files WHERE id IN (?) ORDER BY id FOR UPDATE", [fileIds]
+  );
+  return files.map(({ id }) => id);
+}
+
+/**
+ * Adds hold shared file locks before locking the collection. Wait for them before discovering
+ * memberships, then lock the affected collections before the cascade touches their ordering.
+ * READ COMMITTED lets the subquery see adds committed during the wait.
+ */
 export async function deleteLibraryFiles(fileIds: number[], connection: PoolConnection) {
-  if (!fileIds.length) return { deletedCount: 0 };
+  const deletedFileIds = await lockLibraryFiles(fileIds, connection);
+  if (!deletedFileIds.length) return { deletedCount: 0, deletedFileIds };
   const [collections] = await connection.query<(RowDataPacket & { id: number })[]>(
     `SELECT id FROM collections WHERE id IN (
        SELECT collection_id FROM collection_files WHERE file_id IN (?)
      ) ORDER BY id FOR UPDATE`,
-    [fileIds]
+    [deletedFileIds]
   );
-  const result = await deleteAudioFiles(fileIds, connection);
+  const [result] = await connection.query<ResultSetHeader>("DELETE FROM files WHERE id IN (?)", [deletedFileIds]);
+  if (result.affectedRows !== deletedFileIds.length) throw new Error("Could not delete all locked audio files");
   await closePositionGaps(connection, collections.map(({ id }) => id));
-  return result;
+  return { deletedCount: result.affectedRows, deletedFileIds };
 }
 
 export default {
   getFilesByIds,
   getFilesInFolders,
   countMemberships,
+  lockLibraryFiles,
   deleteLibraryFiles,
   getAllAudioFiles,
   getAudioFile,
@@ -206,5 +205,4 @@ export default {
   updateAudioFile,
   isRelPathTaken,
   moveAudioFile,
-  deleteAudioFiles,
 };

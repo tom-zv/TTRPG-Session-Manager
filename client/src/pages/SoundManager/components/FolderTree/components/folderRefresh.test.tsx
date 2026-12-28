@@ -1,4 +1,4 @@
-import { audioCollection } from "src/test/audio.js";
+import { audioCollection, audioFile, controlSources, howlOf, resolveAndLoad } from "src/test/audio.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { downloadEventBus } from "src/services/EventBus/DownloadEventBus.js";
 import { SoundPicker } from "../../SoundPicker/SoundPicker.js";
@@ -12,15 +12,20 @@ import { resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import type { AudioFileDTO } from "shared/DTO/audio/files.js";
+import type { AudioFileDTO, ScanResult } from "shared/DTO/audio/files.js";
 import type { AudioFile } from "../../../types/AudioItem.js";
 import type { AudioFileUI, Folder } from "../types.js";
-import { useCollectionQuery } from "../../../api/collections/useCollectionQueries.js";
+import { collectionKeys, useCollectionQuery } from "../../../api/collections/useCollectionQueries.js";
 import AudioItemEditDialog from "../../AudioItemEditDialog/AudioItemEditDialog.js";
 import { FolderTreeProvider, useFolderTree } from "../context/FolderTreeContext.js";
 import FolderTree from "./FolderTree.js";
+import { resetFakeHowls } from "src/test/fakes/howler.js";
+import { ambienceModule } from "../../../services/AudioService/playback.js";
+import { resolveAudioSource } from "../../../services/AudioService/utils/pathResolvers.js";
 import FileScanButton from "./FileScanButton.js";
 
+vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
+vi.mock("../../../services/AudioService/utils/pathResolvers.js", () => ({ resolveAudioSource: vi.fn() }));
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 beforeEach(() => {
@@ -30,6 +35,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  ambienceModule.reset();
+  resetFakeHowls();
   resetFakeSockets();
 });
 
@@ -395,7 +402,71 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
   });
 });
 
+function scanResult(deletedFileIds: number[], filesMoved = 0): ScanResult {
+  return {
+    filesAdded: 0, filesDeleted: deletedFileIds.length, deletedFileIds, filesMoved,
+    foldersAdded: 0, foldersDeleted: 0, skipped: [],
+  };
+}
+
 describe("A5 · library scan refreshes collections alongside the folder tree", () => {
+  test("Scan cancels only deleted loops and pending starts, even if refreshing the library fails", async () => {
+    const user = userEvent.setup();
+    const sources = controlSources(vi.mocked(resolveAudioSource));
+    const [gone, pending, moved, stays] = [31, 32, 33, 34].map(id =>
+      audioFile(id, { active: true, audioType: "ambience", folderId: 2 }));
+    const layers = [gone, pending, moved, stays];
+    sources.hold(pending);
+    const mix = ambienceModule.applyMix(audioCollection(2, "ambience", layers), layers);
+    await resolveAndLoad();
+    expect(sources.isWaiting(pending)).toBe(true);
+    const continuing = [howlOf(moved), howlOf(stays)];
+    const movedPath = "audio/ambience/sound-33.mp3";
+    const detail = collectionKeys.collection("ambience", 2);
+    let committed = false;
+    server.use(
+      http.get("/api/audio/files", () => committed ? apiError(500, "Read failed") : json(layers)),
+      http.get("/api/audio/folders", () => json(foldersFixture)),
+      http.get("/api/audio/collections/ambience/2", () => {
+        const files = committed ? [{ ...moved, path: movedPath }, stays] : layers;
+        const items = files.map((file, position) => stormDto({ ...file, type: "audio", position }));
+        return json({ id: 2, name: "Weather", itemCount: items.length, items });
+      }),
+      http.post("/api/audio/files/scan", () => apiError(409, "Scan refused"), { once: true }),
+      http.post("/api/audio/files/scan", () => {
+        committed = true;
+        return json(scanResult([gone.id, pending.id], 1));
+      }),
+    );
+    const { queryClient } = renderWithProviders(<><FolderTree /><AmbienceObserver /></>);
+    await screen.findByText(gone.name);
+    const scan = await screen.findByRole("button", { name: /Scan library/ });
+    const cached = queryClient.getQueryState(soundLibraryKeys.files());
+    await user.click(scan);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Scan refused");
+    expect(queryClient.getQueryState(soundLibraryKeys.files())).toEqual(cached);
+    expect(ambienceModule.mixFileIds).toEqual(layers.map(file => file.id));
+    expect(ambienceModule.playingFileIds).toEqual([gone.id, moved.id, stays.id]);
+
+    await user.click(scan);
+    expect(await screen.findByRole("status")).toHaveTextContent(/1 file moved, 2 files removed/);
+    await waitFor(() => expect(queryClient.getQueryState(soundLibraryKeys.files())?.status).toBe("error"));
+    await waitFor(() => expect(queryClient.getQueryData(detail)).toMatchObject({
+      items: [{ id: moved.id, path: movedPath }, { id: stays.id }],
+    }));
+    sources.release(pending);
+    await resolveAndLoad();
+    await mix;
+    expect(ambienceModule.currentCollectionId).toBe(2);
+    expect(ambienceModule.playingFileIds).toEqual([moved.id, stays.id]);
+    expect(howlOf(pending)).toBeUndefined();
+    expect(howlOf(gone)?.volume()).toBe(0);
+    for (const [index, file] of [moved, stays].entries()) {
+      expect(howlOf(file)).toBe(continuing[index]);
+      expect(howlOf(file)?.playing()).toBe(true);
+    }
+  });
+
   test("a successful scan removes a vanished file from the expanded folder tree, playlist, and macro", async () => {
     const user = userEvent.setup();
     let filePresent = true;
@@ -426,7 +497,7 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
       ),
       http.post("/api/audio/files/scan", () => {
         filePresent = false;
-        return json({});
+        return json(scanResult([initialFileUI.id]));
       })
     );
 
@@ -496,7 +567,7 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
       ),
       http.post("/api/audio/files/scan", () => {
         filePresent = false;
-        return json({});
+        return json(scanResult([initialFileUI.id]));
       })
     );
 
@@ -660,7 +731,7 @@ test("An empty folder becomes a picker destination on upload, then a live search
     }),
     http.post("/api/audio/files/scan", () => {
       files[0] = { ...initialFileUI, name: "Wind" };
-      return json({});
+      return json(scanResult([]));
     }),
   );
   renderWithProviders(<><FolderTree /><MountedPicker /></>, { user: testUser() });

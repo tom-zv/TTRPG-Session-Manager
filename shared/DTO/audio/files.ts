@@ -68,6 +68,8 @@ export interface DownloadJobsResponseDTO {
 export interface ScanResult {
   filesAdded: number;
   filesDeleted: number;
+  /** Only file rows removed by this scan, excluding moves. */
+  deletedFileIds: number[];
   /** Rows whose file was found at a new path; they keep their id and memberships. */
   filesMoved: number;
   foldersAdded: number;

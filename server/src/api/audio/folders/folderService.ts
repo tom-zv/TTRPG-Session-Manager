@@ -188,7 +188,7 @@ async function deleteFoldersLocked(folderIds: number[], contents: boolean): Prom
     await fileModel.deleteLibraryFiles(files.map(({ id }) => id), connection);
     // The parent FK cascades, so MySQL's affectedRows may omit descendants.
     await folderModel.deleteFolders([...allIds], connection);
-  });
+  }, "READ COMMITTED");
 
   const errors: string[] = [];
   for (const directory of directories) {

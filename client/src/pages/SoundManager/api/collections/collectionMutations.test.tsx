@@ -941,3 +941,58 @@ describe("04-R3 · rollback never recreates teardown-cleared keys or overwrites 
     await waitFor(() => expect(getCount).toBe(2));
   });
 });
+
+describe("useAddToCollection on a stale cached soundboard", () => {
+  test("sends the add request from a stale cached board and replaces the stale copy with the refetched server order", async () => {
+    let getCount = 0;
+    let sentBody: unknown;
+    const serverAfterAdd = [
+      fileDto(104, { name: "Thunder", position: 0 }),
+      fileDto(101, { name: "Door", position: 1 }),
+      fileDto(102, { name: "Bell", position: 2 }),
+      fileDto(103, { name: "Growl", position: 3 }),
+    ];
+
+    server.use(
+      http.get("/api/audio/collections/sfx/10", () => {
+        getCount += 1;
+        // First read seeds a stale tab that has not seen files 102 and 103 added elsewhere.
+        const items = getCount === 1
+          ? [fileDto(101, { name: "Door", position: 0 })]
+          : serverAfterAdd;
+        return json(collectionDto(10, items, { name: "Board" }));
+      }),
+      http.post("/api/audio/collections/sfx/10/files/batch", async ({ request }) => {
+        sentBody = await request.json();
+        return json({ message: "Added 1 files to sfx collection" }, 201);
+      })
+    );
+
+    const { result } = renderHookWithProviders(() => ({
+      board: useCollectionQuery("sfx", 10),
+      addFiles: useAddToCollection("sfx"),
+    }));
+
+    await waitFor(() => expect(result.current.board.data?.items?.map((i) => i.id)).toEqual([101]));
+
+    await act(async () => {
+      await result.current.addFiles.mutateAsync({
+        collectionId: 10,
+        items: [audioFileItem(102, { name: "Bell" }), audioFileItem(104, { name: "Thunder" })],
+        position: 0,
+      });
+    });
+
+    expect(sentBody).toEqual({ fileIds: [102, 104], startPosition: 0 });
+    await waitFor(() =>
+      expect(
+        result.current.board.data?.items?.map((item) => ({ id: item.id, position: item.position }))
+      ).toEqual([
+        { id: 104, position: 0 },
+        { id: 101, position: 1 },
+        { id: 102, position: 2 },
+        { id: 103, position: 3 },
+      ])
+    );
+  });
+});

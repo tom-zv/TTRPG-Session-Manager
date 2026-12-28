@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { describe, expect, test, vi } from "vitest";
+import folderModel from "../../../src/api/audio/folders/folderModel.js";
 import fileModel from "../../../src/api/audio/files/fileModel.js";
 import { FOLDERS } from "../../../src/api/audio/folders/constants.js";
 import folderService from "../../../src/api/audio/folders/folderService.js";
@@ -24,7 +25,7 @@ async function libraryRows() {
   const rows: Record<string, RowDataPacket[]> = {};
   for (const [table, order] of [
     ["folders", "id"], ["files", "id"], ["collections", "id"], ["collection_files", "collection_id, position"],
-    ["sfx_macros", "id"], ["sfx_macro_files", "macro_id, file_id"],
+    ["collection_sfx_macros", "collection_id, position"], ["sfx_macros", "id"], ["sfx_macro_files", "macro_id, file_id"],
   ]) {
     [rows[table]] = await audioPool.query<RowDataPacket[]>(`SELECT * FROM ${table} ORDER BY ${order}`);
   }
@@ -44,7 +45,7 @@ describe("scanning keeps the identity of moved files", () => {
     // The target folder `Camp` gets its row in the same scan that pairs the file.
     await moveAudio("music/Battle/a.wav", "music/Camp/a.wav");
     expect(await scan()).toEqual({
-      filesAdded: 0, filesDeleted: 0, filesMoved: 1, foldersAdded: 1, foldersDeleted: 0, skipped: [],
+      filesAdded: 0, filesDeleted: 0, deletedFileIds: [], filesMoved: 1, foldersAdded: 1, foldersDeleted: 0, skipped: [],
     });
 
     expect(await fileRows()).toEqual([
@@ -52,6 +53,44 @@ describe("scanning keeps the identity of moved files", () => {
       { ...a, rel_path: "audio/music/Camp/a.wav", folder_id: await folderId("Camp") },
     ]);
     expect(await members()).toEqual([{ id: a.id, position: 0 }, { id: b.id, position: 1 }]);
+  });
+
+  test("a scan closes a shared gap in a playlist and mixed board only when the entire scan commits", async () => {
+    const { agent, token, scan, createPlaylist } = await session();
+    await writeAudio("music/Old/gone.wav");
+    await writeAudio("music/Old/moved.wav");
+    await writeAudio("music/stays.wav");
+    await scan();
+    const [gone, moved, stays] = await fileRows();
+    const playlist = await createPlaylist([stays.id, gone.id, moved.id]);
+    await audioPool.execute("INSERT INTO collections (id, name, type) VALUES (42, 'Deck', 'sfx')");
+    await audioPool.execute("INSERT INTO sfx_macros (id, name) VALUES (1, 'Roll')");
+    await audioPool.execute("INSERT INTO collection_sfx_macros VALUES (42, 1, 2)");
+    await audioPool.execute(
+      "INSERT INTO collection_files (collection_id, file_id, position) VALUES (42, ?, 0), (42, ?, 1), (42, ?, 3)",
+      [moved.id, gone.id, stays.id],
+    );
+    const before = await libraryRows();
+    await moveAudio("music/Old/moved.wav", "music/New/moved.wav");
+    await fs.rm(libraryPath("music/Old"), { recursive: true });
+    await writeAudio("music/new.wav");
+
+    // Fail after the file cascade and position writes, before the old folder can be removed.
+    vi.spyOn(folderModel, "deleteFolders").mockRejectedValueOnce(new Error("folder write failed"));
+    await asToken(agent.post("/api/audio/files/scan"), token).expect(500);
+    expect(await libraryRows()).toEqual(before);
+
+    const result = await scan();
+    expect(await playlist()).toEqual([{ id: stays.id, position: 0 }, { id: moved.id, position: 1 }]);
+    const board = await asToken(agent.get("/api/audio/collections/sfx/42?includeFiles=true"), token).expect(200);
+    expect(board.body.items).toMatchObject([
+      { type: "audio", id: moved.id, position: 0, path: "audio/music/New/moved.wav" },
+      { type: "macro", id: 1, position: 1 },
+      { type: "audio", id: stays.id, position: 2 },
+    ]);
+    expect(result).toMatchObject({
+      filesAdded: 1, filesMoved: 1, filesDeleted: 1, deletedFileIds: [gone.id], foldersDeleted: 1,
+    });
   });
 
   test("ambiguous candidates and unknown durations are not paired", async () => {
@@ -175,7 +214,7 @@ describe("a missing built-in folder", () => {
 
     await fs.rename(aside, libraryPath(missing));
     expect(await scan()).toEqual({
-      filesAdded: 1, filesDeleted: 1, filesMoved: 0, foldersAdded: 1, foldersDeleted: 0, skipped: [],
+      filesAdded: 1, filesDeleted: 1, deletedFileIds: [gone.id], filesMoved: 0, foldersAdded: 1, foldersDeleted: 0, skipped: [],
     });
     await asToken(agent.post("/api/audio/files/upload"), token)
       .attach("files", wav(1), { filename: "later.wav", contentType: "audio/wav" })

@@ -124,33 +124,42 @@ async function addFileToCollection(
   collectionId: number,
   fileId: number,
   position: number | null = null
-): Promise<void> {
-  const affectedRows = await collectionModel.addFileToCollection(
-    type, collectionId, fileId, position
-  );
-
-  if (affectedRows === 0) {
-    throw new Error(`Failed to add file to ${type} collection`);
-  }
+): Promise<number> {
+  return addFilesToCollection(type, collectionId, [fileId], position);
 }
 
+/**
+ * Adds distinct files that are not yet members as one block, locking the files before the
+ * collection (the same order as file deletion) and closing gaps in the same transaction.
+ */
 async function addFilesToCollection(
   type: string,
   collectionId: number,
   fileIds: number[],
   startPosition: number | null = null
-): Promise<void> {
-  if (!fileIds || fileIds.length === 0) {
+): Promise<number> {
+  const distinct = [...new Set(fileIds)];
+  if (distinct.length === 0) {
     throw new ValidationError('No files specified');
   }
 
-  const affectedRows = await collectionModel.addFilesToCollection(
-    type, collectionId, fileIds, startPosition
-  );
-
-  if (affectedRows === 0) {
-    throw new Error(`Failed to add files to ${type} collection`);
-  }
+  return withTransaction(audioPool, async connection => {
+    const found = await macroModel.lockFiles(connection, distinct);
+    if (!await collectionModel.lockCollection(connection, type, collectionId)) {
+      throw new NotFoundError(`${type} collection not found`);
+    }
+    const missing = distinct.filter(id => !found.has(id));
+    if (missing.length > 0) {
+      throw new NotFoundError(`Audio files not found: ${missing.join(', ')}`);
+    }
+    const added = await collectionModel.addFilesToCollection(
+      connection, collectionId, distinct, startPosition
+    );
+    if (added > 0) {
+      await closePositionGaps(connection, [collectionId]);
+    }
+    return added;
+  });
 }
 
 /**

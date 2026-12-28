@@ -5,7 +5,8 @@ import folderModel from "../../../src/api/audio/folders/folderModel.js";
 import libraryLockModel from "../../../src/api/audio/libraryLockModel.js";
 import { downloadDirectUrl } from "../../../src/services/fileDownload/downloadFunctions.js";
 import { FOLDERS } from "../../../src/api/audio/folders/constants.js";
-import { audioPool } from "../../../src/db.js";
+import type { RowDataPacket } from "mysql2";
+import { audioPool, withTransaction } from "../../../src/db.js";
 import { fileRows, folderId, libraryPath, session, useTempLibrary, wav, writeAudio } from "../../support/audioLibrary.js";
 import { asToken } from "../../support/http.js";
 
@@ -125,6 +126,70 @@ test("file deletion commits before unlinking and closes gaps across files and ma
   expect((await audioPool.query("SELECT file_id, position FROM collection_files"))[0])
     .toEqual([{ file_id: c.id, position: 1 }]);
   expect((await audioPool.query("SELECT position FROM collection_sfx_macros"))[0]).toEqual([{ position: 0 }]);
+});
+
+function waitForLock(table: string, count = 1) {
+  return vi.waitFor(async () => {
+    const [waits] = await audioPool.execute<RowDataPacket[]>(
+      `SELECT DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+       JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+       WHERE l.OBJECT_SCHEMA = 'audio' AND l.OBJECT_NAME = ?`, [table],
+    );
+    expect(waits).toHaveLength(count);
+  });
+}
+
+test("deletion closes a board gap even when another tab adds the file at the front while deletion waits", async () => {
+  const { agent, token, scan } = await session();
+  await writeAudio("sfx/first.wav");
+  await writeAudio("sfx/keep.wav");
+  await scan();
+  const [first, keep] = await fileRows();
+  await audioPool.execute("INSERT INTO collections (id, name, type) VALUES (1, 'Deck', 'sfx')");
+  // With only one collection MySQL may scan and lock the whole parent table, masking the race.
+  await audioPool.query("INSERT INTO collections (name, type) VALUES ?", [
+    Array.from({ length: 20 }, (_, i) => [`Other ${i}`, "sfx"]),
+  ]);
+  const pads = "/api/audio/collections/sfx/1/files";
+  await asToken(agent.post(pads), token).send({ fileId: keep.id }).expect(201);
+
+  // Hold the old pad so the add has the file locked but cannot yet shift the board.
+  const requests = await withTransaction(audioPool, async blocker => {
+    await blocker.execute("SELECT * FROM collection_files WHERE collection_id = 1 AND file_id = ? FOR UPDATE", [keep.id]);
+    const add = asToken(agent.post(pads), token).send({ fileId: first.id, position: 0 }).then(res => res.status);
+    await waitForLock("collection_files");
+    const remove = asToken(agent.delete(files), token).send({ fileIds: [first.id] }).then(res => res.status);
+    await waitForLock("files");
+    return [add, remove];
+  });
+  expect(await Promise.all(requests)).toEqual([201, 200]);
+  expect((await audioPool.query("SELECT file_id, position FROM collection_files"))[0])
+    .toEqual([{ file_id: keep.id, position: 0 }]);
+  expect(await fs.readdir(libraryPath("sfx"))).toEqual(["keep.wav"]);
+});
+
+test("an add waiting for a batch deletion leaves the board free for the deletion to finish", async () => {
+  const { agent, token, scan } = await session();
+  await writeAudio("sfx/a.wav");
+  await writeAudio("sfx/b.wav");
+  await scan();
+  const [first, second] = (await fileRows()).sort((a, b) => a.id - b.id);
+  await audioPool.execute("INSERT INTO collections (id, name, type) VALUES (1, 'Deck', 'sfx')");
+  const pads = "/api/audio/collections/sfx/1/files";
+  await asToken(agent.post(pads), token).send({ fileId: second.id }).expect(201);
+
+  const requests = await withTransaction(audioPool, async blocker => {
+    await blocker.execute("SELECT id FROM files WHERE id = ? FOR UPDATE", [second.id]);
+    const remove = asToken(agent.delete(files), token).send({ fileIds: [second.id, first.id] }).then(res => res.status);
+    await waitForLock("files");
+    // Deletion holds the first file and needs the board next. Taking the board before the
+    // shared file lock here would create a cycle as soon as the second file is free.
+    const add = asToken(agent.post(pads), token).send({ fileId: first.id }).then(res => res.status);
+    await waitForLock("files", 2);
+    return [remove, add];
+  });
+  expect(await Promise.all(requests)).toEqual([200, 404]);
+  expect(await fileRows()).toEqual([]);
 });
 
 const folders = "/api/audio/folders";

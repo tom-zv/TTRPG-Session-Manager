@@ -104,6 +104,10 @@ async function scanLibrary(): Promise<ScanResult> {
     const movedRows = new Set(moves.map(({ file }) => file));
     const movedTargets = new Set(moves.map(({ target }) => target));
 
+    // A batch add can span both a move and a deletion. Lock the entire set in id order
+    // before the first move, or it could wait on a lower id while holding a higher one.
+    if (moves.length) await fileModel.lockLibraryFiles(missingFiles.map(file => file.id), connection);
+
     let filesAdded = 0;
     const fileInsertArray = newFiles.filter((file) => !movedTargets.has(file));
     if (fileInsertArray.length > 0) {
@@ -123,13 +127,13 @@ async function scanLibrary(): Promise<ScanResult> {
       .filter((folder) => !folder.found)
       .map((folder) => folder.id);
 
-    const { deletedCount: filesDeleted } = await fileModel.deleteAudioFiles(filesToDelete, connection);
+    const { deletedCount: filesDeleted, deletedFileIds } = await fileModel.deleteLibraryFiles(filesToDelete, connection);
     const { deletedCount: foldersDeleted } = await folderModel.deleteFolders(foldersToDelete, connection);
 
     return {
-      filesAdded, filesDeleted, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
+      filesAdded, filesDeleted, deletedFileIds, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
     };
-  });
+  }, "READ COMMITTED");
 }
 
 /** Names the folders by library path; the host path stays out of the answer. */

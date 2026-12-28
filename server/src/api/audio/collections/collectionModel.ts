@@ -1,4 +1,4 @@
-import { audioPool, isDuplicateEntryError, type SqlExecutor } from "src/db.js";
+import { audioPool, type SqlExecutor } from "src/db.js";
 import { ExecuteValues, RowDataPacket, ResultSetHeader } from "mysql2";
 import type {
   CollectionDB,
@@ -193,165 +193,59 @@ export async function getCollectionItems(
   return { files, macros: [...macros.values()] };
 }
 
-export async function addFileToCollection(
-  type: string,
-  collectionId: number,
-  fileId: number,
-  position: number | null
+/**
+ * Opens `count` slots starting at `min(position ?? end, end)`, where `end` is one past the
+ * highest position across files and macros of the collection, and returns the starting position.
+ */
+async function openPositionSlots(
+  db: SqlExecutor, collectionId: number, count: number, position: number | null
 ): Promise<number> {
-  if (!['playlist', 'sfx', 'ambience'].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
-  
-  const connection = await audioPool.getConnection();
-  try {
-    await connection.beginTransaction();
-    
-    // If position is not provided, find the highest current Position and add 1
-    if (position === null) {
-      if (type === 'sfx') {
-        // For SFX collections, we need to check both collection file & macro tables for the max position
-        const [filePositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        
-        const [macroPositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        
-        const fileMaxPos = filePositions[0]?.maxPosition || 0;
-        const macroMaxPos = macroPositions[0]?.maxPosition || 0;
-        position = Math.max(fileMaxPos, macroMaxPos) + 1;
-      } else {
-        const [currentPositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        
-        position = (currentPositions[0]?.maxPosition ?? -1) + 1;
-      }
-    } else {
-      // If inserting at a specific position, move all existing items up
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + 1 WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [collectionId, position]
+  const [[{ end }]] = await db.execute<(RowDataPacket & { end: number })[]>(
+    `SELECT COALESCE(MAX(position) + 1, 0) AS end FROM (
+       SELECT position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?
+       UNION ALL
+       SELECT position FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?
+     ) members`,
+    [collectionId, collectionId]
+  );
+  const start = Math.min(position ?? end, end);
+  if (start < end) {
+    for (const table of [COLLECTION_FILES_TABLE, COLLECTION_SFX_MACROS_TABLE]) {
+      await db.execute(
+        `UPDATE ${table} SET position = position + ? WHERE collection_id = ? AND position >= ?`,
+        [count, collectionId, start]
       );
-      
-      // For SFX collections, also update positions in the macros table
-      if (type === 'sfx') {
-        await connection.execute(
-          `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position + 1 WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-          [collectionId, position]
-        );
-      }
     }
-    
-    
-    // Insert new entry
-    const [result] = await connection.execute(
-      `INSERT INTO ${COLLECTION_FILES_TABLE} (collection_id, file_id, position) VALUES (?, ?, ?)`,
-      [collectionId, fileId, position]
-    );
-    
-    await connection.commit();
-    return (result as ResultSetHeader).affectedRows || 0;
-  } catch (error: unknown) {
-    await connection.rollback();
-    if (isDuplicateEntryError(error)) {
-      return -1; // Special code to indicate duplicate entry
-    }
-    throw error;
-  } finally {
-    connection.release();
   }
+  return start;
 }
 
+/**
+ * Inserts those of the distinct `fileIds` not yet in the collection as one block at `position`,
+ * or at the end when null or beyond the end. Existing members keep their positions, volume and
+ * active state. Returns the number of files inserted; writes nothing when none are new.
+ */
 export async function addFilesToCollection(
-  type: string,
-  collectionId: number,
-  fileIds: number[],
-  startPosition: number | null = null
+  db: SqlExecutor, collectionId: number, fileIds: number[], position: number | null
 ): Promise<number> {
-  if (!fileIds.length) return 0;
-  
-  if (!['playlist', 'sfx', 'ambience'].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
-  
-  const connection = await audioPool.getConnection();
-  
-  try {
-    await connection.beginTransaction();
-    
-    let insertPosition = startPosition;
-    
-    // If position is not provided, find the highest current position and add 1
-    if (insertPosition === null) {
-      if (type === 'sfx') {
-        // For SFX collections, check max positions across both tables
-        const [filePositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        
-        const [macroPositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        
-        const fileMaxPos = filePositions[0]?.maxPosition || 0;
-        const macroMaxPos = macroPositions[0]?.maxPosition || 0;
-        insertPosition = Math.max(fileMaxPos, macroMaxPos) + 1;
-      } else {
-        const [currentPositions] = await connection.execute<RowDataPacket[]>(
-          `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
-          [collectionId]
-        );
-        insertPosition = (currentPositions[0]?.maxPosition ?? -1) + 1;
-      }
-    } else {
-      // If inserting at a specific position, move all existing items up by the number of files we're adding
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + ? WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-        [fileIds.length, collectionId, insertPosition]
-      );
-      
-      // For SFX collections, also update positions in the macros table
-      if (type === 'sfx') {
-        await connection.execute(
-          `UPDATE ${COLLECTION_SFX_MACROS_TABLE} SET position = position + ? WHERE collection_id = ? AND position >= ? ORDER BY position DESC`,
-          [fileIds.length, collectionId, insertPosition]
-        );
-      }
-    }
-    
-    // Prepare batch insert values
-    const values = fileIds.map((fileId, index) => [
-      collectionId, 
-      fileId, 
-      insertPosition! + index
-    ]);
-    
-    // Use multi-row insert for better performance
-    const placeholders = values.map(() => '(?, ?, ?)').join(', ');
-    const flatValues = values.flat();
-    
-    const [result] = await connection.execute(
-      `INSERT INTO ${COLLECTION_FILES_TABLE} (collection_id, file_id, position) VALUES ${placeholders} 
-       ON DUPLICATE KEY UPDATE position = VALUES(position)`,
-      flatValues
-    );
-    
-    await connection.commit();
-    return (result as ResultSetHeader).affectedRows || 0;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  if (fileIds.length === 0) return 0;
+
+  const [existingRows] = await db.execute<(RowDataPacket & { file_id: number })[]>(
+    `SELECT file_id FROM ${COLLECTION_FILES_TABLE}
+     WHERE collection_id = ? AND file_id IN (${fileIds.map(() => '?').join(', ')})`,
+    [collectionId, ...fileIds]
+  );
+  const existing = new Set(existingRows.map(row => row.file_id));
+  const toInsert = fileIds.filter(id => !existing.has(id));
+  if (toInsert.length === 0) return 0;
+
+  const start = await openPositionSlots(db, collectionId, toInsert.length, position);
+  await db.execute(
+    `INSERT INTO ${COLLECTION_FILES_TABLE} (collection_id, file_id, position)
+     VALUES ${toInsert.map(() => '(?, ?, ?)').join(', ')}`,
+    toInsert.flatMap((fileId, index) => [collectionId, fileId, start + index])
+  );
+  return toInsert.length;
 }
 
 export async function isFileInCollection(collectionId: number, fileId: number): Promise<boolean> {
@@ -480,23 +374,7 @@ export async function isMacroInCollection(db: SqlExecutor, collectionId: number,
 export async function placeMacros(
   db: SqlExecutor, collectionId: number, macroIds: number[], position: number | null
 ): Promise<void> {
-  const [[{ end }]] = await db.execute<(RowDataPacket & { end: number })[]>(
-    `SELECT COALESCE(MAX(position) + 1, 0) AS end FROM (
-       SELECT position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?
-       UNION ALL
-       SELECT position FROM ${COLLECTION_SFX_MACROS_TABLE} WHERE collection_id = ?
-     ) members`,
-    [collectionId, collectionId]
-  );
-  const start = Math.min(position ?? end, end);
-  if (start < end) {
-    for (const table of [COLLECTION_FILES_TABLE, COLLECTION_SFX_MACROS_TABLE]) {
-      await db.execute(
-        `UPDATE ${table} SET position = position + ? WHERE collection_id = ? AND position >= ?`,
-        [macroIds.length, collectionId, start]
-      );
-    }
-  }
+  const start = await openPositionSlots(db, collectionId, macroIds.length, position);
   await db.execute(
     `INSERT INTO ${COLLECTION_SFX_MACROS_TABLE} (collection_id, macro_id, position)
      VALUES ${macroIds.map(() => '(?, ?, ?)').join(', ')}
@@ -524,7 +402,6 @@ export default {
   updateCollection,
   deleteCollection,
   getCollectionItems,
-  addFileToCollection,
   addFilesToCollection,
   isFileInCollection,
   updateCollectionFile,  

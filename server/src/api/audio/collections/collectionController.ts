@@ -1,6 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
 import collectionService from './collectionService.js';
-import fileService from '../files/fileService.js';
 import { collectionToDTO, collectionWithItemsToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
 import { parseId } from 'src/api/requestParams.js';
@@ -223,37 +222,27 @@ const deleteCollection = async (
  * @param {number} req.body.fileId - Audio file ID to add
  * @param {number} [req.body.position] - Position in the collection
  * @returns {Object} 201 - Success message
- * @throws {ValidationError} 400 - Invalid parameters or audio file not found
+ * @throws {ValidationError} 400 - Invalid parameters
+ * @throws {NotFoundError} 404 - Collection or audio file not found
  */
 const addFileToCollection = async (
-  req: Request, 
-  res: Response, 
+  req: Request,
+  res: Response,
   next: NextFunction
 ) => {
   try {
     const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const { fileId, position } = req.body;
-    
-    // Validate collection type
     if (!collectionTypes.includes(type)) {
       throw new ValidationError('Invalid collection type');
     }
-    
-    if (isNaN(collectionId) || !fileId) {
-      throw new ValidationError(`Invalid ${type} collection ID or audio file ID`);
+
+    const collectionId = parseId(req.params.id, `${type} collection ID`);
+    const { fileId, position } = req.body ?? {};
+    if (!isId(fileId)) {
+      throw new ValidationError('Invalid audio file ID');
     }
-    
-    // Check if collection exists
-    await collectionService.getCollectionById(type, collectionId);
-    
-    // Check if audio file exists
-    const audioFile = await fileService.getAudioFile(fileId);
-    if (!audioFile) {
-      throw new ValidationError('Audio file not found');
-    }
-    
-    await collectionService.addFileToCollection(type, collectionId, fileId, position);
+
+    await collectionService.addFileToCollection(type, collectionId, fileId, insertPosition(position));
     res.status(201).json({ message: `Audio file added to ${type} collection` });
   } catch (error) {
     next(error);
@@ -271,35 +260,30 @@ const addFileToCollection = async (
  * @throws {ValidationError} 400 - Invalid parameters
  */
 const addFilesToCollection = async (
-  req: Request, 
-  res: Response, 
+  req: Request,
+  res: Response,
   next: NextFunction
 ) => {
   try {
     const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const { fileIds, startPosition } = req.body;
-    
-    // Validate collection type
     if (!collectionTypes.includes(type)) {
       throw new ValidationError('Invalid collection type');
     }
-    
-    if (isNaN(collectionId) || !Array.isArray(fileIds) || fileIds.length === 0) {
-      throw new ValidationError(`Invalid ${type} collection ID or audio file IDs`);
+
+    const collectionId = parseId(req.params.id, `${type} collection ID`);
+    const { fileIds, startPosition } = req.body ?? {};
+    if (!Array.isArray(fileIds) || fileIds.length === 0 || !fileIds.every(isId)) {
+      throw new ValidationError('Invalid audio file IDs');
     }
-    
-    // Check if collection exists
-    await collectionService.getCollectionById(type, collectionId);
-    
-    await collectionService.addFilesToCollection(
-      type, 
-      collectionId, 
-      fileIds, 
-      startPosition !== undefined ? startPosition : null
+
+    const added = await collectionService.addFilesToCollection(
+      type,
+      collectionId,
+      fileIds,
+      insertPosition(startPosition)
     );
-    
-    res.status(201).json({ message: `Added ${fileIds.length} files to ${type} collection` });
+
+    res.status(201).json({ message: `Added ${added} files to ${type} collection` });
   } catch (error) {
     next(error);
   }

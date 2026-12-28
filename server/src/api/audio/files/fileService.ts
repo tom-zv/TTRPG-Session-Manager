@@ -299,8 +299,8 @@ async function deleteAudioFilesLocked(fileIds: number[]): Promise<LibraryDeleteR
   const files = await fileModel.getFilesByIds(fileIds);
   if (files.length !== fileIds.length) throw new NotFoundError("Audio file not found");
   await checkFileDirectories(files);
-  const { deletedCount } = await withTransaction(audioPool, (connection) =>
-    fileModel.deleteLibraryFiles(fileIds, connection)
+  const { deletedCount } = await withTransaction(
+    audioPool, (connection) => fileModel.deleteLibraryFiles(fileIds, connection), "READ COMMITTED"
   );
   const errors: string[] = [];
   for (const file of files) {
