@@ -637,14 +637,15 @@ test("a row's expression reaches two targets once and invalid edits cannot send"
   expect(screen.queryByLabelText("Remove Lookout 8 from targets")).toBeNull();
   await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 7");
   const input = amount();
-  await user.click(input);
   for (const invalid of ["1+", "1-2", "1/0", "1/2", "2147483648", "2147483647+1-1"]) {
+    await user.clear(input);
     fireEvent.change(input, { target: { value: invalid } });
     expect(input).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(button("Apply")).toBeDisabled();
     expect(requests()).toHaveLength(0);
   }
+  await user.clear(input);
   fireEvent.change(input, { target: { value: "(14+9)/2" } });
   expect(within(screen.getByRole("form", { name: "Action targets" })).getByText("= 11")).toBeVisible();
   await ready();
