@@ -2,14 +2,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { asToken } from '../../support/http.js';
 import { ID } from '../../support/pcAcquireSetup.js';
+import { type Answers, classWorld as world } from '../../support/pcClassPreview.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 // A benefit a feature lets the player choose, as one saved answer with its own effect (C6c-4, pinned 01b77a4f): a
@@ -17,73 +17,9 @@ import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pin
 
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js', () => ({ ChoiceChooser: () => null }));
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js', () => ({ PendingOptionTag: () => null }));
-const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
 
-type Preview = {
-  loading: boolean; invalid: boolean; requests: PcAcquireRequest[];
-  nodes: { id: string; option: PcCatalogOptionDetail; removes: string[] }[];
-};
-type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
-type Item = { option: PcCatalogOptionDetail; featureId?: string };
-
-const records = () => ({ classFile: pinnedClasses(['warlock', 'XPHB', 'Fiend|XPHB'], ['wizard', 'XPHB', 'Transmuter|AU'],
-  ['sorcerer', 'PHB', 'Lunar|DSotDQ'], ['mystic', 'UATheMysticClass']) });
-
-async function world(earlier?: Parameters<typeof pinnedWorld>[1], taken: () => ReturnType<typeof records> = records) {
-  const made = await pinnedWorld(taken(), earlier);
-  /** What the last preview said its save removes. */
-  const removed: string[] = [];
-  const options = new Map<number, PcCatalogOptionDetail>();
-  const readAll = async () => {
-    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
-    for (const { id } of rows as { id: number }[]) options.set(id, await made.detail(id));
-  };
-  await readAll();
-  const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
-  const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
-  /** The save of what the client's preview sends for these options, each answered as given. */
-  const take = async (items: Item[], answers: Answers = [], build?: (held: PcBuild) => PcBuild, token?: string) => {
-    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
-      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => Preview };
-    const sheet = await made.read();
-    const next = build ? build(sheet.build) : sheet.build;
-    const base = { build: next, entity: sheet.entity, previous: sheet.build };
-    const given = new Map(answers.map(([option, list]) => [option.id, list]));
-    const asked = items.map(({ option, featureId }) => ({ optionId: option.id, classId: ID, editing: true, ...(featureId ? { featureId } : {}) }));
-    const choices: Record<string, object> = {};
-    const preview = () => previewAcquire(base, asked, { ticks: {}, choices }, { options, failed: new Set() });
-    for (let step = 0; step < 8; step += 1) {
-      for (const node of preview().nodes) {
-        choices[node.id] = Object.fromEntries((given.get(node.option.id) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
-      }
-    }
-    const final = preview();
-    expect([final.loading, final.invalid]).toEqual([false, false]);
-    removed.splice(0, removed.length, ...new Set(final.nodes.flatMap(node => node.removes)));
-    // The test world holds no spells: the subclasses' spell lines are left out.
-    const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) }));
-    const response = await made.save({ expectedRevision: sheet.revisions.build, build: next, acquire }, token);
-    if (response.status !== 200) throw new Error(JSON.stringify(response.body));
-    return made.read();
-  };
-  /** Takes a class at a level, with a subclass from its level. */
-  const level = async (klass: PcCatalogOptionDetail, to: number, subclass?: PcCatalogOptionDetail, answers: Answers = []) => {
-    const sheet = await made.read();
-    const request = made.levelTo(sheet, klass, to);
-    const classes = request.build.classes.map(entry => subclass && !entry.subclass
-      ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
-    return take([{ option: klass }, ...(subclass ? [{ option: subclass }] : [])], answers, () => ({ ...request.build, classes }));
-  };
-  const open = (sheet: PcSheet, option: PcCatalogOptionDetail, featureId?: string) =>
-    pcAcquireChoices(option, { build: sheet.build, entity: sheet.entity, classId: ID, featureId: featureId as never, characterLevel: sheet.build.classes[0]?.level ?? 1 })
-      .map(choice => choice.key);
-  const named = async (kind: 'class' | 'subclass' | 'classFeature' | 'subclassFeature', name: string, source: string) => {
-    const found = [...options.values()].find(option => option.kind === kind && option.name === name && option.source === source);
-    if (!found) throw new Error(`No ${kind} ${name} (${source}).`);
-    return found;
-  };
-  return { ...made, removed, options, readAll, held, featureOf, take, level, open, named };
-}
+const FIEND = () => pinnedClasses(['warlock', 'XPHB', 'Fiend|XPHB']);
+const TRANSMUTER = () => pinnedClasses(['wizard', 'XPHB', 'Transmuter|AU']);
 
 const answer = (group: string, id: string, label = id) => picks(`branch.${group}`, [id, label]);
 const resistances = (sheet: PcSheet) => (sheet.entity.resistances ?? []).map(entry => entry.damageType).sort();
@@ -91,7 +27,7 @@ const rank = (sheet: PcSheet, ability: 'str' | 'con' | 'wis') => sheet.calculate
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a chosen benefit', () => {
   test('a Fiend resists the chosen type, changes it, and keeps a resistance its species also gives', async () => {
-    const { named, level, take, featureOf, save, read, gm, create, unchanged, undo, options } = await world();
+    const { named, level, take, featureOf, save, read, gm, create, unchanged, undo, options } = await world(FIEND);
     const [warlock, fiend] = [await named('class', 'Warlock', 'XPHB'), await named('subclass', 'Fiend Patron', 'XPHB')];
     const feature = await named('subclassFeature', 'Fiendish Resilience', 'XPHB');
     const kin = await create({ kind: 'species', name: 'Ember Kin', description: 'Warm.', metadata: { defenses: [{ category: 'resistances', value: 'fire' }] } });
@@ -113,7 +49,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
   });
 
   test("a Transmuter's Stone gives its save, speed and Darkvision once, keeps typed values and drops all when not carried", async () => {
-    const { named, level, take, featureOf, save, saved, asks, read, gm, create, unchanged } = await world();
+    const { named, level, take, featureOf, save, saved, asks, read, gm, create, unchanged } = await world(TRANSMUTER);
     const [wizard, school] = [await named('class', 'Wizard', 'XPHB'), await named('subclass', 'Transmuter', 'AU')];
     const feature = await named('subclassFeature', "Transmuter's Stone", 'AU');
     const before = await read();
@@ -141,7 +77,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
   });
 
   test('Strength of Mind moves the Wisdom save to the chosen ability and gives it back', async () => {
-    const { named, level, take, featureOf, unchanged } = await world();
+    const { named, level, take, featureOf, unchanged } = await world(() => pinnedClasses(['mystic', 'UATheMysticClass']));
     const [mystic, feature] = [await named('class', 'Mystic', 'UATheMysticClass'), await named('classFeature', 'Strength of Mind', 'UATheMysticClass')];
     let sheet = await level(mystic, 4);
     const owner = featureOf(sheet, 'Strength of Mind').id;
@@ -161,7 +97,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
   });
 
   test("Lunar Empowerment resists only while Lunar Embodiment's answer is the Crescent Moon", async () => {
-    const { named, level, take, featureOf } = await world();
+    const { named, level, take, featureOf } = await world(() => pinnedClasses(['sorcerer', 'PHB', 'Lunar|DSotDQ']));
     const [sorcerer, lunar] = [await named('class', 'Sorcerer', 'PHB'), await named('subclass', 'Lunar Sorcery', 'DSotDQ')];
     const embodiment = await named('subclassFeature', 'Lunar Embodiment', 'DSotDQ');
     let sheet = await level(sorcerer, 14, lunar);
@@ -180,7 +116,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
     ['Druid', 'Land', 'XPHB', ['druid', 'XPHB', 'Land|XPHB'], 10, ['arid-land', 'fire'], ['polar-land', 'cold']],
     ['Warlock', 'Genie', 'PHB', ['warlock', 'PHB', 'Genie|TCE'], 6, ['efreeti', 'fire'], ['marid', 'cold']],
   ] as const)("a %s's %s subclass resists by the chosen package, beside another source, through reload and Undo", async (name, patron, book, taken, at, first, second) => {
-    const { named, level, take, save, read, gm, unchanged, undo, options } = await world(undefined, () => ({ classFile: pinnedClasses([...taken]) }));
+    const { named, level, take, save, read, gm, unchanged, undo, options } = await world(() => pinnedClasses([...taken]));
     const klass = await named('class', name, book);
     const subclass = [...options.values()].find(option => option.kind === 'subclass' && option.name.includes(patron))!;
     const chosen = ([id]: readonly [string, string]) => [[subclass, [answer('spell-package', `spells-named-${id}`)]]] as Answers;
@@ -204,7 +140,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
     ['Druid', 'Land', 'XPHB', ['druid', 'XPHB', 'Land|XPHB'], 10, 'arid-land'],
     ['Warlock', 'Genie', 'PHB', ['warlock', 'PHB', 'Genie|TCE'], 6, 'efreeti'],
   ] as const)("a %s's %s resistance goes with Undo and returns with the level, and leaves nothing behind for another owner", async (name, patron, book, taken, at, kind) => {
-    const { named, level, read, save, saved, asks, create, hide, owner, undo, options } = await world(undefined, () => ({ classFile: pinnedClasses([...taken]) }));
+    const { named, level, read, save, saved, asks, create, hide, owner, undo, options } = await world(() => pinnedClasses([...taken]));
     const klass = await named('class', name, book);
     const subclass = [...options.values()].find(option => option.kind === 'subclass' && option.name.includes(patron))!;
     await level(klass, at - 1, subclass, [[subclass, [answer('spell-package', `spells-named-${kind}`)]]]);
@@ -236,16 +172,15 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
 
   test('a Fiend saved before the import is asked after Update and loses nothing', async () => {
     const key = 'subclassFeature:fiendish resilience|warlock|xphb|fiend|xphb|10|xphb';
-    const made = await world({ [key]: { choices: [], metadata: {} } });
-    const { named, level, take, featureOf, open, read, command, load, readAll, held, save, gm } = made;
+    const made = await world(FIEND, { [key]: { choices: [], metadata: {} } });
+    const { named, level, take, featureOf, open, read, command, reimport, held, save, gm } = made;
     const [warlock, fiend] = [await named('class', 'Warlock', 'XPHB'), await named('subclass', 'Fiend Patron', 'XPHB')];
     const before = await read();
     await save({ expectedRevision: before.revisions.build, build: before.build, entity: { resistances: [{ damageType: 'fire' }] } }, gm.token).expect(200);
     let sheet = await level(warlock, 10, fiend);
     const names = held(sheet);
     const owner = featureOf(sheet, 'Fiendish Resilience').id;
-    await load(records());
-    await readAll();
+    await reimport();
     await command({ kind: 'refreshOrigin', originRef: `feature:${owner}`, expected: { build: (await read()).revisions.build } }).expect(200);
     sheet = await read();
     const feature = await named('subclassFeature', 'Fiendish Resilience', 'XPHB');
@@ -255,7 +190,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
   });
 
   test('a Wizard 9 who is also a level 1 Fighter has no second stone benefit, which waits for Wizard 10', async () => {
-    const { named, level, take, featureOf, open, read, save, gm } = await world();
+    const { named, level, take, featureOf, open, read, save, gm } = await world(TRANSMUTER);
     const [wizard, school] = [await named('class', 'Wizard', 'XPHB'), await named('subclass', 'Transmuter', 'AU')];
     const feature = await named('subclassFeature', "Transmuter's Stone", 'AU');
     let sheet = await level(wizard, 9, school);
@@ -276,7 +211,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-warlock.json')))('a ch
 // AU p19-20, Potent Stone: the second benefit, held only while the stone is carried and the Wizard is 10.
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-wizard.json')))("Potent Stone's second benefit", () => {
   async function stone() {
-    const made = await world();
+    const made = await world(TRANSMUTER);
     const { named, level, take, featureOf, open, read } = made;
     const [wizard, school] = [await named('class', 'Wizard', 'XPHB'), await named('subclass', 'Transmuter', 'AU')];
     const feature = await named('subclassFeature', "Transmuter's Stone", 'AU');

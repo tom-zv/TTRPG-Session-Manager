@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { globSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { NO_DATABASE_PORT, testDatabaseEnv, WORKER_PORTS } from './env.js';
+import { NO_DATABASE_PORT, parallelSuites, testDatabaseEnv, WORKER_PORTS } from './env.js';
 import { startTestServers, type TestServers } from './testServers.js';
 import { selectedFiles, workerCount } from './workerCount.js';
 
@@ -33,7 +33,7 @@ async function exitCode(command: string, commandArgs: string[], env = process.en
 const abort = new AbortController();
 const starting = startTestServers(({ owners, startingUi, availableMiB }) => {
   const files = selectedFiles(globSync('server/tests/integration/**/*.int.test.ts', { cwd: root }), args).length;
-  const count = workerCount({ availableMiB, cpus: availableParallelism(), othersRunning: owners.length, startingUi, files });
+  const count = workerCount({ availableMiB, cpus: availableParallelism(), othersRunning: owners.length, startingUi, files, parallelSuites });
   console.log(`Integration tests: ${files} file(s) on ${count} worker(s), each with its own MySQL server`);
   return count;
 }, abort.signal);

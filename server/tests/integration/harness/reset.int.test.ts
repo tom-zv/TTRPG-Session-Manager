@@ -1,5 +1,5 @@
 import mysql, { type RowDataPacket } from 'mysql2/promise';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
 import { dbConfig } from 'src/config/server-config.js';
 import { corePool, dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -25,7 +25,7 @@ async function contents(): Promise<Record<string, unknown>> {
 }
 
 let rebuilt: Record<string, unknown>;
-beforeEach(async () => {
+beforeAll(async () => {
   await rebuildSchema();
   rebuilt = await contents();
 });
@@ -52,6 +52,10 @@ const changes: Record<string, () => Promise<unknown>> = {
   },
   'an official source a test registered': () =>
     dnd5ePool.query("INSERT INTO dnd5e.sources (code, name, kind) VALUES ('NEWBOOK', 'New book', 'official')"),
+  'an added source and an edited official source together': async () => {
+    await dnd5ePool.query("INSERT INTO dnd5e.sources (code, name, kind) VALUES ('NEWBOOK', 'New book', 'official')");
+    await dnd5ePool.query("UPDATE dnd5e.sources SET name = 'Edited' WHERE code = 'PHB'");
+  },
   'an edited seed row': () => dnd5ePool.query("UPDATE dnd5e.sources SET name = 'Edited' WHERE code = 'homebrew'"),
   'a deleted seed row': () => corePool.query("DELETE FROM core.systems WHERE name = 'dnd5e'"),
 };

@@ -1,5 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
-import { fireEvent } from "@testing-library/react";
+import { forceParsing } from "@codemirror/language";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { composeNoteText, editorOf, noteSelection, noteText, selectNoteText, typeNoteText } from "src/test/noteText.js";
@@ -321,7 +322,7 @@ describe("Insert round command", () => {
 });
 
 describe("Caret-move locality in a 1 MiB note (09-R2 / 09-R7)", () => {
-  test("caret moves do not read the whole note as a string", () => {
+  test("caret moves do not read the whole note as a string", async () => {
     const chunk = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Session notes line.\n";
     const repeats = Math.ceil((1024 * 1024) / chunk.length);
     const bigNote =
@@ -333,11 +334,13 @@ describe("Caret-move locality in a 1 MiB note (09-R2 / 09-R7)", () => {
     const { field, surface } = open(bigNote);
     const tablePos = bigNote.indexOf("Mira");
 
-    // Warm the tree up to the table once.
+    // CodeMirror parses in time slices. Warm the whole range before measuring caret moves.
+    const view = editorOf(field);
+    await waitFor(() => expect(forceParsing(view, tablePos + 200)).toBe(true));
     selectNoteText(field, tablePos);
     expect(tableStateOf(surface)?.inTable).toBe(true);
 
-    const docToString = vi.spyOn(editorOf(field).state.doc, "toString");
+    const docToString = vi.spyOn(view.state.doc, "toString");
     const offsets = [
       tablePos,
       tablePos + 7,

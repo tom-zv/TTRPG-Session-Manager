@@ -1,17 +1,16 @@
-import { fork, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AiChatSnapshot } from "shared/domain/ai/chat.js";
 import { vaultIdentity } from "src/api/notes/vaultStore.js";
 import { corePool } from "src/db.js";
 import { isOver, lastAnswer, newChat, openAiBrowser, readChat, send, setUpAiDesk, textOf, waitForChat, type AiDesk } from "../../support/aiChat.js";
+import { forkAiServer } from "../../support/aiServer.js";
 import { isAlive } from "../../support/scriptedAgent.js";
 
-const childFile = fileURLToPath(new URL("../../fixtures/aiServerChild.ts", import.meta.url));
 let desk: AiDesk;
 let child: ChildProcess | null = null;
 beforeEach(async () => { desk = await setUpAiDesk(); });
@@ -22,9 +21,12 @@ afterEach(async () => {
 
 /** Starts another server. Later this process is the next server: it would keep what it made in memory. */
 async function startOther(extraEnv: Record<string, string> = {}) {
-  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: { ...process.env, ...extraEnv } });
-  const [port] = await once(child, "message") as [number];
-  const browser = await openAiBrowser();
+  child = forkAiServer(extraEnv);
+  // Sign in through this server while the other one starts.
+  const [[port], browser] = await Promise.all([
+    once(child, "message") as Promise<[number]>,
+    openAiBrowser(),
+  ]);
   const headers = { ...browser.headers, Authorization: `Bearer ${browser.gm.token}`, "Content-Type": "application/json" };
   const get = (route: string) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { headers });
   const post = (route: string, body: object) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { method: "POST", headers, body: JSON.stringify(body) });

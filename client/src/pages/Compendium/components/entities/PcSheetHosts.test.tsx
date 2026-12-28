@@ -309,7 +309,7 @@ describe("leaving a build editor with unsaved changes", () => {
   const press = (element: HTMLElement) => act(() => void fireEvent.mouseDown(element));
   const sectionTab = (name: string) => within(screen.getByRole("tablist", { name: "Compendium sections" })).getByRole("tab", { name });
 
-  /** Opens Neris Voss's build from her sheet's actions and, unless `clean`, types an unsaved note. */
+  /** Opens Neris Voss's build from her sheet's actions and, unless `clean`, leaves an unsaved note. */
   async function openBuild(user: ReturnType<typeof userEvent.setup>, { clean = false } = {}) {
     await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
     await user.click(screen.getByRole("menuitem", { name: "Build" }));
@@ -319,7 +319,7 @@ describe("leaving a build editor with unsaved changes", () => {
     if (clean) return;
     // The split pane cancels the press that would focus it; focus it directly.
     act(() => box.focus());
-    await user.type(box, "Training soon.", { skipClick: true });
+    await user.paste("Training soon.");
   }
 
   /** The GM on Neris Voss's sheet, reached by a link from the bare section so Back has somewhere to go. */

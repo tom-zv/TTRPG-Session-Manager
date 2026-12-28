@@ -1,9 +1,8 @@
-import { fork, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiProvidersDTO } from "shared/DTO/ai/chats.js";
@@ -17,11 +16,11 @@ import {
   closeAiSockets, isOver, lastAnswer, newChat, openAiBrowser, readChat, send, setUpAiDesk, textOf, waitForChat,
   type AiBrowser, type AiDesk,
 } from "../../support/aiChat.js";
+import { forkAiServer } from "../../support/aiServer.js";
 import { createPlayer, factoryPassword } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { isAlive, type ScriptedAgent } from "../../support/scriptedAgent.js";
 
-const childFile = fileURLToPath(new URL("../../fixtures/aiServerChild.ts", import.meta.url));
 const SMALL: AiModelChoice = { modelId: "small", options: { effort: "high" } };
 
 let desk: AiDesk;
@@ -229,7 +228,7 @@ describe("a message after a switch that fails", () => {
 
 test("a server killed in the first answer of the other agent loses nothing", async () => {
   await desk.antigravity.behave({ start: "hang" });
-  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: process.env });
+  child = forkAiServer();
   const [port] = await once(child, "message") as [number];
   const headers = { ...browser.headers, Authorization: `Bearer ${browser.gm.token}`, "Content-Type": "application/json" };
   const post = (route: string, body: object) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { method: "POST", headers, body: JSON.stringify(body) });
@@ -253,7 +252,7 @@ test("a server killed in the first answer of the other agent loses nothing", asy
 });
 
 test("a waiting switch outlives the server, another browser shows it, and it is taken back there", async () => {
-  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: process.env });
+  child = forkAiServer();
   const [port] = await once(child, "message") as [number];
   const headers = { ...browser.headers, Authorization: `Bearer ${browser.gm.token}`, "Content-Type": "application/json" };
   const post = (route: string, body: object) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { method: "POST", headers, body: JSON.stringify(body) });
@@ -271,7 +270,7 @@ test("a waiting switch outlives the server, another browser shows it, and it is 
 });
 
 test("a server that ends with both answering leaves neither program", async () => {
-  child = fork(childFile, { cwd: path.resolve(childFile, "../../.."), execArgv: ["--import", "tsx"], env: process.env });
+  child = forkAiServer();
   const [port] = await once(child, "message") as [number];
   const headers = { ...browser.headers, Authorization: `Bearer ${browser.gm.token}`, "Content-Type": "application/json" };
   const post = (route: string, body: object) => fetch(`http://127.0.0.1:${port}/api/ai/${route}`, { method: "POST", headers, body: JSON.stringify(body) });

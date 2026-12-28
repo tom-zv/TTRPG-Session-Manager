@@ -33,6 +33,8 @@ export async function assertTestDatabase(config: DatabaseConfig = dbConfig): Pro
 /** What the create scripts leave behind, recorded by the build so a reset can compare with it. */
 interface BuiltState {
   tables: string[];
+  /** Imports register additional sources, including official books. */
+  sourceCodes: string[];
   /** The tables the scripts put rows in. Every other table is built empty. */
   seeds: Record<string, { checksum: number; autoIncrement: number }>;
 }
@@ -68,8 +70,10 @@ async function readBuiltState(connection: Connection): Promise<BuiltState> {
   const filled = [...await readFilledTables(connection, tables)];
   const checksums = await readChecksums(connection, filled);
   const autoIncrements = await readAutoIncrements(connection);
+  const [sources] = await connection.query<(RowDataPacket & { code: string })[]>('SELECT code FROM dnd5e.sources');
   return {
     tables,
+    sourceCodes: sources.map(source => source.code),
     seeds: Object.fromEntries(filled.map(table => [
       table, { checksum: checksums.get(table)!, autoIncrement: autoIncrements.get(table) ?? 0 },
     ])),
@@ -81,7 +85,8 @@ async function readRecordedState(connection: Connection): Promise<BuiltState | u
   const [rows] = await connection.query<(RowDataPacket & { built_state?: BuiltState })[]>(
     `SELECT * FROM ${TEST_SCHEMA_STATE} WHERE id = 1`,
   );
-  return rows[0]?.built_state;
+  const built = rows[0]?.built_state;
+  return built?.sourceCodes ? built : undefined;
 }
 
 /**
@@ -129,23 +134,23 @@ export async function rebuildSchema(): Promise<void> {
 /** Rows that tests add to a seeded table. Any other difference there takes a full rebuild. */
 const addedSeedRows: Record<string, string> = {
   'core.systems': "name <> 'dnd5e'",
-  'dnd5e.sources': "kind = 'homebrew' AND code <> 'homebrew'",
   'dnd5e.vocabulary_terms': 'built_in = 0',
   'audio.folders': 'id NOT IN (1, 2, 3, 4, 5)',
 };
 
 /** The tables whose rows or next ID differ from the build. Everything else is left alone. */
-async function readChangedTables(connection: Connection, built: BuiltState): Promise<string[]> {
+async function readChanges(connection: Connection, built: BuiltState) {
   const filled = await readFilledTables(connection, built.tables);
   const autoIncrements = await readAutoIncrements(connection);
   const checksums = await readChecksums(connection, Object.keys(built.seeds));
-  return built.tables.filter(table => {
+  const changed = built.tables.filter(table => {
     const seed = built.seeds[table];
     const next = autoIncrements.get(table) ?? 0;
     return seed
       ? checksums.get(table) !== seed.checksum || next !== seed.autoIncrement
       : filled.has(table) || next > 1;
   });
+  return { changed, autoIncrements };
 }
 
 /** Puts back what the create scripts built, IDs included, by touching only the tables that differ. */
@@ -159,18 +164,22 @@ export async function resetData(): Promise<void> {
     if (built) {
       // Cross-schema foreign keys require a single connection with checks disabled.
       await connection.query('SET FOREIGN_KEY_CHECKS = 0');
-      const changed = await readChangedTables(connection, built);
+      const { changed, autoIncrements } = await readChanges(connection, built);
       for (const table of changed) {
         const seed = built.seeds[table];
         if (!seed) {
-          await connection.query(`TRUNCATE TABLE ${table}`);
+          // DELETE avoids rebuilding the table when there is no counter to reset.
+          if (autoIncrements.get(table) === 0) await connection.query(`DELETE FROM ${table}`);
+          else await connection.query(`TRUNCATE TABLE ${table}`);
+        } else if (table === 'dnd5e.sources') {
+          await connection.query('DELETE FROM dnd5e.sources WHERE code NOT IN (?)', [built.sourceCodes]);
         } else if (addedSeedRows[table]) {
           await connection.query(`DELETE FROM ${table} WHERE ${addedSeedRows[table]}`);
           if (seed.autoIncrement > 0) await connection.query(`ALTER TABLE ${table} AUTO_INCREMENT = ${seed.autoIncrement}`);
         }
       }
       // Seeds that a test edited or removed are still different here.
-      restored = !changed.some(table => table in built.seeds) || (await readChangedTables(connection, built)).length === 0;
+      restored = !changed.some(table => table in built.seeds) || (await readChanges(connection, built)).changed.length === 0;
     }
   } finally {
     await connection.end();

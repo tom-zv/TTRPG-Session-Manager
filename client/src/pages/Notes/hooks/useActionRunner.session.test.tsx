@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AudioFileDTO } from "shared/DTO/audio/files.js";
 import { GmSessionTeardown, withAudioSession } from "src/app/GmSessionTeardown.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignScope } from "src/app/contexts/CampaignSelectionContext.js";
 import { ambienceModule, playlistModule, sfxModule } from "src/pages/SoundManager/services/AudioService/playback.js";
 import { liveHowls, loadAll } from "src/test/audio.js";
 import { FakeHowl, resetFakeHowls } from "src/test/fakes/howler.js";
@@ -45,9 +46,11 @@ interface RecordedRequest {
 
 const SessionControls = () => {
   const { currentUser, sessionToken, login, logout } = useAuth();
+  const { campaignId } = useCampaignScope();
   return (
     <div>
       <p>Account: {currentUser ? `${currentUser.username}:${sessionToken}` : "signed-out"}</p>
+      <p>Campaign: {campaignId}</p>
       <button type="button" onClick={() => void logout()}>Sign out</button>
       <button type="button" onClick={() => void login({ username: "player", password: "pw" })}>Sign in player</button>
       <button type="button" onClick={() => void login({ username: "gm", password: "pw" })}>Sign in GM</button>
@@ -179,6 +182,8 @@ test.each([
     await sfxStarted.promise;
 
     await switchSession(user);
+    // The account label can change while its first campaign read is still waiting to start.
+    await screen.findByText(`Campaign: ${ASHES}`);
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     const afterSwitch = requests.length;
 

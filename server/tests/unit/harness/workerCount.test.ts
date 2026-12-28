@@ -19,6 +19,12 @@ describe('how many integration workers a run gets', () => {
     expect(workerCount({ ...idle, othersRunning: 50 })).toBe(1);
   });
 
+  test('sharing leaves headroom and still respects a tighter memory budget', () => {
+    const sharing = { ...idle, parallelSuites: true };
+    expect(workerCount(sharing)).toBeLessThan(workerCount(idle));
+    expect(workerCount({ ...sharing, availableMiB: 4_000 })).toBe(workerCount({ ...idle, availableMiB: 4_000 }));
+  });
+
   test('a focused run starts no server without a file to run on it', () => {
     expect(workerCount({ ...idle, files: 1 })).toBe(1);
   });

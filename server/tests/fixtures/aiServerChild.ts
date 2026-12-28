@@ -1,7 +1,9 @@
-/** Forked by chatRestart.int.test.ts, which ends it in the middle of an AI answer. A whole server on a port it tells its parent. */
-import { agentTimings } from "../../src/ai/providers.js";
-import { createServer } from "../../src/app.js";
-import { endCleanlyOnSignals } from "../../src/shutdown.js";
+// Every integration run builds the server first. Use that build in each fresh process.
+// Keep the types tied to the source so a clean checkout can type-check before the build.
+const compiled = new URL("../../dist/server/src/", import.meta.url);
+const { agentTimings }: typeof import("../../src/ai/providers.js") = await import(new URL("ai/providers.js", compiled).href);
+const { createServer }: typeof import("../../src/app.js") = await import(new URL("app.js", compiled).href);
+const { endCleanlyOnSignals }: typeof import("../../src/shutdown.js") = await import(new URL("shutdown.js", compiled).href);
 
 if (process.env.AI_TEST_STOP_MS) agentTimings.stopMs = Number(process.env.AI_TEST_STOP_MS);
 endCleanlyOnSignals();

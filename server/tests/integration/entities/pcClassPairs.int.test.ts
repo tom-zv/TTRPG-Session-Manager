@@ -1,17 +1,16 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcBuild, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcSelectedBranches } from 'shared/domain/encounters/dnd5e/pcAcquire/branches.js';
 import { pcDisplacedFeatures } from 'shared/domain/encounters/dnd5e/pcAcquire/replacements.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { dnd5ePool } from 'src/db.js';
 import { asToken } from '../../support/http.js';
 import { ID } from '../../support/pcAcquireSetup.js';
-import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
+import { classWorld as world, type Preview } from '../../support/pcClassPreview.js';
+import { picks, pinnedClasses, pinnedData } from '../../support/pinnedPcCatalog.js';
 
 // A printed class feature or its optional replacement, and an armor model, as one saved answer each (pinned 01b77a4f).
 
@@ -19,97 +18,12 @@ vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js', () => ({ PendingOptionTag: () => null }));
 const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
 
-type Preview = {
-  loading: boolean; invalid: boolean; requests: PcAcquireRequest[];
-  nodes: { id: string; option: PcCatalogOptionDetail; removes: string[] }[];
-};
-
-type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
-type Item = { option: PcCatalogOptionDetail; featureId?: string; editChoices?: boolean };
-
 /** The classes a case takes, and no others: every option is imported and read for each case. */
 const CLERIC = () => pinnedClasses(['cleric', 'PHB', 'Life|PHB']);
 const RANGER = () => pinnedClasses(['ranger', 'PHB', 'Beast Master|PHB']);
 const ARTIFICER = (book: 'EFA' | 'TCE') => () => pinnedClasses(['artificer', book, `Armorer|${book}`]);
 // The WoW Hunter is printed as a copy of the 2024 Ranger, subclasses included.
 const HUNTER = () => pinnedClasses(['ranger', 'XPHB', 'Beast Master|XPHB', 'Hunter|XPHB'], ['hunter', 'WoW', 'Beast Master|WoW', 'Hunter|WoW']);
-
-async function world(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1]) {
-  const classFile = classes();
-  const made = await pinnedWorld({ classFile }, earlier);
-  /** What the last preview said its save removes. */
-  const removed: string[] = [];
-  const options = new Map<number, PcCatalogOptionDetail>();
-  const readAll = async () => {
-    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
-    for (const option of await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)))) options.set(option.id, option);
-  };
-  await readAll();
-  /** Imports the classes as they are now, over what `earlier` gave. */
-  const reimport = async () => {
-    await made.load({ classFile });
-    await readAll();
-  };
-  const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
-  const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
-  /** The save of what the client's preview sends for these options, each answered as given. */
-  const take = async (items: Item[], answers: Answers = [], build?: (held: PcBuild) => PcBuild, token?: string) => {
-    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
-      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => Preview };
-    const sheet = await made.read();
-    const next = build ? build(sheet.build) : sheet.build;
-    const base = { build: next, entity: sheet.entity, previous: sheet.build };
-    const given = new Map(answers.map(([option, list]) => [option.id, list]));
-    const asked = items.map(({ option, featureId }) => ({ optionId: option.id, classId: ID, editing: true, ...(featureId ? { featureId } : {}) }));
-    const choices: Record<string, object> = {};
-    const preview = () => previewAcquire(base, asked, { ticks: {}, choices }, { options, failed: new Set() });
-    for (let step = 0; step < 8; step += 1) {
-      for (const node of preview().nodes) {
-        choices[node.id] = Object.fromEntries((given.get(node.option.id) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
-      }
-    }
-    const final = preview();
-    expect([final.loading, final.invalid]).toEqual([false, false]);
-    removed.splice(0, removed.length, ...new Set(final.nodes.flatMap(node => node.removes)));
-    // The test world holds no spells: the subclasses' spell lines are left out.
-    const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) }));
-    // Edit choices writes the owner's changed answer on the build as well as sending the acquisition requests.
-    const editing = items.find(item => item.editChoices);
-    const submitted = editing ? { ...next, features: next.features.map(feature => feature.id === editing.featureId
-      ? { ...feature, choices: given.get(editing.option.id)! } : feature) } : next;
-    const response = await made.save({ expectedRevision: sheet.revisions.build, build: submitted, acquire }, token);
-    if (response.status !== 200) throw new Error(JSON.stringify(response.body));
-    return made.read();
-  };
-  /** Takes a class at a level, with a subclass from its level. */
-  const level = async (klass: PcCatalogOptionDetail, to: number, subclass?: PcCatalogOptionDetail, answers: Answers = []) => {
-    const sheet = await made.read();
-    const request = made.levelTo(sheet, klass, to);
-    const classes = request.build.classes.map(entry => subclass && !entry.subclass
-      ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
-    return take([{ option: klass }, ...(subclass ? [{ option: subclass }] : [])], answers, () => ({ ...request.build, classes }));
-  };
-  const open = (sheet: PcSheet, option: PcCatalogOptionDetail, featureId?: string) =>
-    pcAcquireChoices(option, { build: sheet.build, entity: sheet.entity, classId: ID, featureId: featureId as never, characterLevel: sheet.build.classes[0]?.level ?? 1 })
-      .map(choice => choice.key);
-  const named = async (kind: 'class' | 'subclass' | 'classFeature' | 'subclassFeature', name: string, source: string) => {
-    const found = [...options.values()].find(option => option.kind === kind && option.name === name && option.source === source);
-    if (!found) throw new Error(`No ${kind} ${name} (${source}).`);
-    return found;
-  };
-  const pool = (sheet: PcSheet, label: string) => sheet.build.pools.find(entry => entry.label === label);
-  const spend = async (sheet: PcSheet, label: string) => {
-    const { id } = pool(sheet, label)!;
-    const response = await made.command({ kind: 'spendPool', poolId: id, amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
-    expect(response.body.details ?? response.body.error).toBeUndefined();
-    return id;
-  };
-  const spent = (sheet: PcSheet, label: string) => {
-    const entry = pool(sheet, label);
-    return entry ? sheet.play.spent[entry.id] ?? 0 : undefined;
-  };
-  return { ...made, removed, options, reimport, held, featureOf, take, level, open, named, pool, spend, spent };
-}
 
 const group = (id: string, choice: string, label: string) => picks(`branch.${id}`, [choice, label]);
 const printed = (id: string, label: string) => group(id, 'printed', label);

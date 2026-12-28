@@ -514,6 +514,8 @@ describe("Another account or vault", () => {
   );
 
   const switchVault = async (notes: string[], id = "vault-b") => {
+    // The first change scan can still be refreshing the old tree after the panes appear.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
     vault.id = id;
     vault.notes = notes;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));

@@ -6,8 +6,6 @@ const MIB_PER_UI = 1792;
 const MIB_STILL_GROWING = 600;
 /** Left free for whatever else the machine is doing. */
 const MIB_RESERVED = 2048;
-/** More gain nothing: by then the longest test file alone decides how long the run takes. */
-const MAX_WORKERS = 6;
 /** A worker and its server together keep about one and a half CPUs busy. */
 const CPUS_PER_WORKER = 1.5;
 
@@ -18,6 +16,7 @@ interface Capacity {
   othersRunning: number;
   startingUi?: number;
   files: number;
+  parallelSuites?: boolean;
 }
 
 /** Allow for servers that have started but whose clients are still loading. */
@@ -30,10 +29,12 @@ export function hasRoomForUi(availableMiB: number, othersRunning: number, starti
 }
 
 /** How many workers to run: at least one, and never more than there are files. */
-export function workerCount({ availableMiB, cpus, othersRunning, startingUi, files }: Capacity): number {
+export function workerCount({ availableMiB, cpus, othersRunning, startingUi, files, parallelSuites }: Capacity): number {
+  // With seven unit workers on a 16-CPU machine, five databases left room for server restarts.
+  const limit = parallelSuites ? 5 : 6;
   const byMemory = Math.floor(spareMiB(availableMiB, othersRunning, startingUi) / MIB_PER_WORKER);
   const byCpu = Math.floor(cpus / CPUS_PER_WORKER) - othersRunning;
-  return Math.max(1, Math.min(MAX_WORKERS, byMemory, byCpu, files));
+  return Math.max(1, Math.min(limit, byMemory, byCpu, files));
 }
 
 /** Files a run's positional arguments select, by Vitest's own rule: the path contains a filter. */

@@ -27,6 +27,9 @@ export const testDatabaseEnv = {
  */
 export const NO_DATABASE_PORT = '1';
 
+/** Leave CPU time for the other suite when two checks share the machine. */
+export const parallelSuites = process.env.TEST_PARALLEL_SUITES === '1';
+
 /** Set by runIntegration.ts: the port of each worker's own server, comma-separated. */
 export const WORKER_PORTS = 'TEST_DB_WORKER_PORTS';
 
