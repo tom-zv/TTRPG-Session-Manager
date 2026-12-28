@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { usePrefetchSpell, useSpell } from "../../api/query/useSpellQueries.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
-import { ReferencePreview, useClosePreview } from "../RichText/ReferencePreview.js";
+import { ReferencePreview, RetryButton, useClosePreview } from "../RichText/ReferencePreview.js";
 import type { SpellTokenRenderer } from "../RichText/RichText.js";
 import { SpellCard } from "./SpellCard.js";
 import styles from "../RichText/ReferencePreview.module.css";
@@ -60,8 +60,10 @@ type SpellPreviewProps = {
 
 /** The catalog spell card a SpellLink opens; the PC sheet reuses it for spell actions. */
 export const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => {
-  const { data: spell, error, refetch, isFetching } = useSpell(summary.id);
+  const { data: spell, error, refetch, isFetching, isPending, errorUpdateCount } = useSpell(summary.id);
   const onNavigate = useClosePreview();
+  // Retrying a first read clears the error until the next answer.
+  const failed = error !== null || (isPending && errorUpdateCount > 0);
 
   return (
     <SpellCard
@@ -72,7 +74,7 @@ export const SpellPreview: React.FC<SpellPreviewProps> = ({ summary, note }) => 
       renderSpell={plainSpellText}
       footer={
         <div className={styles.footer}>
-          {error && <button type="button" className="btn btn-secondary btn-sm" disabled={isFetching} onClick={() => void refetch()}>Retry spell</button>}
+          <RetryButton shown={failed} busy={isFetching} onRetry={() => void refetch()}>Retry spell</RetryButton>
           {note && <p className={styles.note}>Cast as: {note}</p>}
           <Link to={`/compendium?spell=${summary.id}`} className={styles.compendiumLink} onClick={onNavigate}>
             Open in Compendium

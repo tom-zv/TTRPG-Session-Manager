@@ -1,13 +1,28 @@
 # Convert a D&D 5e spell for the Compendium
 
-Paste the **Web chat prompt** and one spell block into a web chat. Save the contents of the returned JSON code block as `spell.json`. From the repository root, compare the dry-run output with the source, then insert it.
+**Players in every campaign can see the spell immediately on insert.** For private entries or entries intended for just one campaign, use the in-app Compendium editor.
+
+Paste the **Web chat prompt** and one spell block into a web chat. Save just the returned JSON object as `spell.json` in the repository root, without the code fences. Run the commands below from that directory. To pipe one object through stdin, replace `spell.json` with `-` or omit the filename.
+
+## Validate offline
+
+This prints normalized JSON without connecting to MySQL or saving anything.
 
 ```bash
 npm --prefix server run -s import:compendium-spell -- --dry-run spell.json
+```
+
+Compare the result with the source. If validation reports field errors, ask the chat for a corrected full object and validate it again. An existing spell with the same name and source causes a conflict.
+
+## Insert into the configured database
+
+Run this only when you want to share the spell with players in every campaign.
+
+```bash
 npm --prefix server run -s import:compendium-spell -- spell.json
 ```
 
-Paste any validation errors back into the same chat and ask for the corrected full object. The insert returns `insertId` and `name`. Open `/compendium?spell=<insertId>` to see the spell. An existing spell with the same name and source produces a conflict.
+The command returns `insertId` and `name` as JSON. Replace `<insertId>` in `/compendium?spell=<insertId>` with the returned ID to open the saved spell.
 
 ## Web chat prompt
 

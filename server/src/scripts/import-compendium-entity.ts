@@ -7,15 +7,23 @@ import {
 import { dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { runCompendiumImport } from "./compendium-import.js";
 
-const usage = `Usage
-  npm --prefix server run -s import:compendium-entity -- [--dry-run] [file|-]
-  npm --prefix server run -s import:compendium-entity -- --example
+const usage = `Players in every campaign can see the entity immediately on insert.
+For private entries or entries intended for just one campaign, use the in-app Compendium editor.
 
-Create one D&D 5e Compendium entity in the database configured by server/.env
-and the DB_* environment variables. Each successful write creates a new homebrew entry.
-Pass a JSON file relative to the calling directory, or pipe JSON to stdin.
---dry-run prints validated, normalized JSON and does not connect to MySQL.
-An insert prints JSON with insertId and name. Errors go to stderr with a nonzero exit code.
+Supply one D&D 5e JSON object. File paths are relative to the calling directory.
+For piped stdin, pass - or omit the file.
+
+Offline validation and example (no database connection)
+  npm --prefix server run -s import:compendium-entity -- --example
+  npm --prefix server run -s import:compendium-entity -- --dry-run [file|-]
+--example prints a sample object. --dry-run prints normalized JSON without saving.
+The dry run uses only built-in vocabulary. An insert checks stored terms, including GM additions.
+
+Insert one homebrew entity using server/.env and DB_* environment variables
+  npm --prefix server run -s import:compendium-entity -- [file|-]
+A successful insert prints JSON with insertId and name. Open /compendium?entity=<insertId>.
+Errors go to stderr with a nonzero exit code.
+See import-compendium-entity.prompt.md beside this script for conversion instructions.
 
 Converting a Homebrewery or other stat block
   1. Use --example as the shape for a single JSON object.

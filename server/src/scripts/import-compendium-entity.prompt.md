@@ -1,13 +1,28 @@
 # Convert a D&D 5e stat block for the Compendium
 
-Copy everything under **Web chat prompt** into a web chat. Paste one stat block after the prompt. Copy the contents of the chat's JSON code block into `monster.json`. From the repository root, validate the file and compare the result with the source, then insert it.
+**Players in every campaign can see the entity immediately on insert.** For private entries or entries intended for just one campaign, use the in-app Compendium editor.
+
+Paste the **Web chat prompt** and one stat block into a web chat. Save just the returned JSON object as `monster.json` in the repository root, without the code fences. Run the commands below from that directory. To pipe one object through stdin, replace `monster.json` with `-` or omit the filename.
+
+## Validate offline
+
+This prints normalized JSON without connecting to MySQL or saving anything.
 
 ```bash
 npm --prefix server run -s import:compendium-entity -- --dry-run monster.json
+```
+
+Compare the result with the source. If validation reports field errors, ask the chat for a corrected full object and validate it again. The dry run uses only built-in vocabulary. An insert checks stored terms, including GM additions.
+
+## Insert into the configured database
+
+Run this only when you want to share the entity with players in every campaign.
+
+```bash
 npm --prefix server run -s import:compendium-entity -- monster.json
 ```
 
-If validation reports field errors, paste them into the same chat and ask for a corrected full JSON object. The insert creates one homebrew entry in the configured database and returns its `insertId`. Open `/compendium?entity=<insertId>` to see the saved sheet.
+The command returns `insertId` and `name` as JSON. Replace `<insertId>` in `/compendium?entity=<insertId>` with the returned ID to open the saved entity.
 
 ## Web chat prompt
 

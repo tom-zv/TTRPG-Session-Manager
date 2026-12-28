@@ -3,14 +3,22 @@ import { runCompendiumImport } from "./compendium-import.js";
 
 await runCompendiumImport<ItemInput>({
   kind: "item",
-  usage: `Usage
-  npm --prefix server run -s import:compendium-item -- [--dry-run] [file|-]
-  npm --prefix server run -s import:compendium-item -- --example
+  usage: `Players in every campaign can see the item immediately on insert.
+For private entries or entries intended for just one campaign, use the in-app Compendium editor.
 
-Create one concrete D&D 5e Compendium item using the configured server database.
-Pass a JSON file relative to the calling directory, or pipe JSON to stdin.
---dry-run validates without connecting to MySQL. An insert prints JSON with insertId and name.
-Use import-compendium-item.prompt.md beside this script to convert an item block in a web chat.`,
+Supply one D&D 5e JSON object. File paths are relative to the calling directory.
+For piped stdin, pass - or omit the file.
+
+Offline validation and example (no database connection)
+  npm --prefix server run -s import:compendium-item -- --example
+  npm --prefix server run -s import:compendium-item -- --dry-run [file|-]
+--example prints a sample object. --dry-run prints normalized JSON without saving.
+If you supply a baseItemId, the insert checks it against the catalog.
+
+Insert one concrete item into the configured server database
+  npm --prefix server run -s import:compendium-item -- [file|-]
+A successful insert prints JSON with insertId and name. Open /compendium?item=<insertId>.
+See import-compendium-item.prompt.md beside this script for conversion instructions.`,
   example: {
     name: "Lantern of the Last Watch",
     source: HOMEBREW_ITEM_SOURCE,

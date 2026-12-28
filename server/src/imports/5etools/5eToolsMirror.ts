@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,15 +31,25 @@ export interface FiveEToolsMirrorOptions {
   log?: (message: string) => void;
 }
 
-export class FiveEToolsMirror {
-  private downloaded = 0;
+interface JsonSource {
+  path: string;
+  text: string;
+  json: unknown;
+}
 
+function copySource(source: JsonSource): JsonSource {
+  return { ...source, json: structuredClone(source.json) };
+}
+
+export class FiveEToolsMirror {
   private constructor(
     /** Commit SHA the files come from; undefined for a local data folder. */
     readonly revision: string | undefined,
     /** Folder holding the data files. */
     readonly root: string,
     private readonly options: FiveEToolsMirrorOptions,
+    private readonly state = { downloaded: 0, pending: new Map<string, Promise<JsonSource>>() },
+    private readonly source?: JsonSource,
   ) {}
 
   static async open(options: FiveEToolsMirrorOptions = {}): Promise<FiveEToolsMirror> {
@@ -62,12 +73,33 @@ export class FiveEToolsMirror {
 
   /** Files fetched in this run (the rest came from the cache). */
   get downloads(): number {
-    return this.downloaded;
+    return this.state.downloaded;
   }
 
   /** Reads data/<file>, fetching it first when it is not cached. */
   async readJson(file: string): Promise<unknown> {
+    return (await this.readJsonWithText(file)).json;
+  }
+
+  /** Reuse one input for related lookups without changing later reads on the original mirror. */
+  withSource(source: JsonSource): FiveEToolsMirror {
+    return new FiveEToolsMirror(this.revision, this.root, this.options, this.state, source);
+  }
+
+  /** The parsed value and the exact UTF-8 text it came from, for input provenance. */
+  async readJsonWithText(file: string): Promise<JsonSource> {
     const filePath = this.pathOf(file);
+    if (this.source?.path === filePath) return copySource(this.source);
+    // Share the lookup and validation, but give concurrent callers independent values.
+    const { pending } = this.state;
+    const existing = pending.get(filePath);
+    if (existing) return copySource(await existing);
+    const read = this.readSource(file, filePath).finally(() => pending.delete(filePath));
+    pending.set(filePath, read);
+    return read;
+  }
+
+  private async readSource(file: string, filePath: string): Promise<JsonSource> {
     let text: string;
     try {
       text = await fs.readFile(filePath, "utf8");
@@ -75,10 +107,10 @@ export class FiveEToolsMirror {
       if (!this.revision || this.options.offline || !isMissing(error)) {
         throw new Error(`${file} is not available at ${filePath}${this.options.offline ? " (offline)" : ""}.`, { cause: error });
       }
-      text = await this.download(file, filePath);
+      return this.download(file, filePath);
     }
     try {
-      return JSON.parse(text) as unknown;
+      return { path: filePath, text, json: JSON.parse(text) as unknown };
     } catch (error) {
       throw new Error(`${filePath} is not valid JSON.`, { cause: error });
     }
@@ -104,13 +136,13 @@ export class FiveEToolsMirror {
     return filePath;
   }
 
-  private async download(file: string, filePath: string): Promise<string> {
+  private async download(file: string, filePath: string): Promise<JsonSource> {
     const url = `https://raw.githubusercontent.com/${this.options.repo ?? DEFAULT_5ETOOLS_REPO}/${this.revision}/data/${file}`;
     const text = await fetchText(url, {});
-    JSON.parse(text); // never cache a truncated or HTML error body
+    const json = JSON.parse(text) as unknown; // never cache a truncated or HTML error body
     await writeAtomic(filePath, text);
-    this.downloaded += 1;
-    return text;
+    this.state.downloaded += 1;
+    return { path: filePath, text, json };
   }
 }
 
@@ -152,9 +184,14 @@ async function fetchText(url: string, headers: Record<string, string>): Promise<
 
 async function writeAtomic(filePath: string, text: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const temp = `${filePath}.${process.pid}.tmp`;
-  await fs.writeFile(temp, text);
-  await fs.rename(temp, filePath);
+  const temp = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temp, text);
+    await fs.rename(temp, filePath);
+  } catch (error) {
+    await fs.rm(temp, { force: true });
+    throw error;
+  }
 }
 
 const isMissing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";

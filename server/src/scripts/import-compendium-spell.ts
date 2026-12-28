@@ -5,15 +5,22 @@ import { runCompendiumImport } from "./compendium-import.js";
 
 await runCompendiumImport<SpellInput>({
   kind: "spell",
-  usage: `Usage
-  npm --prefix server run -s import:compendium-spell -- [--dry-run] [file|-]
-  npm --prefix server run -s import:compendium-spell -- --example
+  usage: `Players in every campaign can see the spell immediately on insert.
+For private entries or entries intended for just one campaign, use the in-app Compendium editor.
 
-Create one D&D 5e Compendium spell using the configured server database.
-Pass a JSON file relative to the calling directory, or pipe JSON to stdin.
---dry-run validates without connecting to MySQL. An insert prints JSON with insertId and name.
-Use import-compendium-spell.prompt.md beside this script to convert a spell block in a web chat.
-The same name and source as an existing spell produces a conflict.`,
+Supply one D&D 5e JSON object. File paths are relative to the calling directory.
+For piped stdin, pass - or omit the file.
+
+Offline validation and example (no database connection)
+  npm --prefix server run -s import:compendium-spell -- --example
+  npm --prefix server run -s import:compendium-spell -- --dry-run [file|-]
+--example prints a sample object. --dry-run prints normalized JSON without saving.
+An existing spell with the same name and source causes a conflict.
+
+Insert one spell into the configured server database
+  npm --prefix server run -s import:compendium-spell -- [file|-]
+A successful insert prints JSON with insertId and name. Open /compendium?spell=<insertId>.
+See import-compendium-spell.prompt.md beside this script for conversion instructions.`,
   example: {
     name: "Lantern Ward",
     source: HOMEBREW_SPELL_SOURCE,

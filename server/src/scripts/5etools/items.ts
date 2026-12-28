@@ -111,25 +111,25 @@ async function loadInputs(
     if (!files.every(Boolean)) throw new Error("--file, --base and --variants go together.");
     const inputs = await Promise.all(files.map(async file => {
       const filePath = path.resolve(process.cwd(), file as string);
-      return toInput(filePath, await fs.readFile(filePath, "utf8"));
+      const text = await fs.readFile(filePath, "utf8");
+      return toInput(filePath, text, JSON.parse(text) as unknown);
     }));
     return { inputs: inputs as [Input, Input, Input], commit: options.revision };
   }
   if (options.revision) throw new Error("--revision is for --file inputs; use --ref to pick the upstream commit.");
   const mirror = await context.mirror();
-  const inputs = await Promise.all(MIRROR_FILES.map(async file => {
-    await mirror.readJson(file); // fetches into the mirror when missing
-    const filePath = mirror.pathOf(file);
-    return toInput(filePath, await fs.readFile(filePath, "utf8"));
-  }));
+  const sources = await Promise.all(MIRROR_FILES.map(file => mirror.readJsonWithText(file)));
+  const inputs = sources.map(source => toInput(source.path, source.text, source.json));
+  // Rule links also use items-base.json. Keep them on the same version as the plan.
+  const linkMirror = mirror.withSource(sources[1]);
   return {
     inputs: inputs as [Input, Input, Input], commit: mirror.revision,
-    spells: await readAllSpells(mirror), links: await readTextLinks(mirror, context.filter),
+    spells: await readAllSpells(mirror), links: await readTextLinks(linkMirror, context.filter),
   };
 }
 
-function toInput(filePath: string, text: string): Input {
-  return { path: filePath, sha256: createHash("sha256").update(text).digest("hex"), json: JSON.parse(text) as unknown };
+function toInput(filePath: string, text: string, json: unknown): Input {
+  return { path: filePath, sha256: createHash("sha256").update(text).digest("hex"), json };
 }
 
 function printPlan(plan: ItemImportPlan, verbose: boolean): void {
