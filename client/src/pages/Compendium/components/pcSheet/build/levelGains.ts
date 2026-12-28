@@ -1,5 +1,6 @@
 import type { PcCalculatedSheet, PcClassId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { poolClasses } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 
@@ -38,13 +39,29 @@ function classNumbers(classId: PcClassId, calculated: PcCalculatedSheet, build: 
 }
 
 /**
- * The changes from `classLevel - 1` to `classLevel` of the class, as "Action Surge 1 → 2". Ability scores, items and the
- * proficiency bonus stay as they are on both sides, so a number that moves only with the character level is not the
- * class's gain.
+ * The build as it was once `characterLevel` was taken: each class without the levels recorded after it, so a class taken
+ * later does not share the slot table yet. A level with no record counts as taken before.
  */
-export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number): string[] {
+function buildAt(build: PcSheet["build"], characterLevel: number): PcSheet["build"] {
+  const total = pcTotalLevel(build);
+  const later = (build.levels ?? []).filter(record => record.level > characterLevel && record.level <= total);
+  return {
+    ...build,
+    classes: build.classes.map(entry => ({ ...entry, level: entry.level - later.filter(record => record.classId === entry.id).length }))
+      .filter(entry => entry.level > 0),
+    ...(build.levels ? { levels: build.levels.filter(record => record.level <= characterLevel) } : {}),
+  };
+}
+
+/**
+ * The changes `characterLevel` made by taking the class from `classLevel - 1` to `classLevel`, as "Action Surge 1 → 2".
+ * Ability scores, items and the proficiency bonus stay as they are on both sides, so a number that moves only with the
+ * character level is not the class's gain.
+ */
+export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number, characterLevel: number): string[] {
   if (classLevel < 2) return [];
-  const at = (level: number) => ({ ...sheet.build, classes: sheet.build.classes.map(entry => entry.id === classId ? { ...entry, level } : entry) });
+  const then = buildAt(sheet.build, characterLevel);
+  const at = (level: number) => ({ ...then, classes: then.classes.map(entry => entry.id === classId ? { ...entry, level } : entry) });
   const calculate = (build: PcSheet["build"]) => calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
   const afterBuild = at(classLevel);
   const after = calculate(afterBuild);

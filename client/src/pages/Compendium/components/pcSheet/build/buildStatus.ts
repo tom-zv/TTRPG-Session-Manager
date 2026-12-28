@@ -65,6 +65,8 @@ export type AnsweredChoice = {
   key: string; stop: StopKey; label: string; source: string; values: string[];
   /** The held option that asked it, or the origin feature that holds it. */
   optionId?: number; featureId?: PcFeature["id"]; choice?: PcCatalogChoice;
+  /** The class that holds what asked it; none for a species', a background's or an origin feat's. */
+  classId?: PcClassId;
   /** The answer between a printed feature and its replacement. */
   pair?: boolean;
 };
@@ -610,6 +612,7 @@ export function openDecisions(
         answered.push({
           key: `${stop}:answered:${option.id}:${choice.key}`, stop, label: choice.label, source: option.name,
           values: unoffered ? [isPrinted ? "The printed feature" : "Its replacement"] : originChoiceValues(option, choice, build), optionId: option.id, choice, ...(pair ? { pair } : {}),
+          ...(item.classId !== undefined ? { classId: item.classId } : {}),
         });
       }
     }
@@ -621,7 +624,8 @@ export function openDecisions(
         // An ability its spell source never took is asked again below, not answered (P7-origin-R1).
         if (asked && !pcFeatureChoiceAnswered(build, option, feature, asked)) continue;
         answered.push({ key: `origin:answered:${feature.id}:${choice.key}`, stop: "origin", label: asked?.label ?? choice.key, source: feature.name,
-          values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}) });
+          values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}),
+          ...(feature.classId !== undefined ? { classId: feature.classId } : {}) });
       }
     }
     // A feature's manual choice, its spellcasting ability and a spell picked from those known or listed make no plan line;

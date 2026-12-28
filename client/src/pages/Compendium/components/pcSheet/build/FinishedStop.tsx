@@ -443,7 +443,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
       workspace = (<>
-        <HeldPicks choice={choice} />
+        <HeldPicks choice={choice} classId={nodeClassId(preview.build, node)} />
         <ChoiceChooser
           definition={choice}
           draft={draft ?? { picks: [] }}
@@ -711,7 +711,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // A level the plan records nothing for may still have raised a counter, a die or a number the sheet applies by itself:
   // the row says what. Only a class linked to the Compendium knows its levels; a typed one is asked.
   const gains = useMemo(() => hole && entry?.origin.catalogId !== undefined && classLevel !== undefined
-    ? levelGains(sheet, entry.id, classLevel) : [], [hole, entry, classLevel, sheet]);
+    ? levelGains(sheet, entry.id, classLevel, stop.level) : [], [hole, entry, classLevel, sheet, stop.level]);
   const raised = gains.length > 0 ? [...gains, proficiencyGain(sheet.build, stop.level) ?? []].flat() : [];
   // A level with nothing recorded is a decision of its own: what it gave is added from its row.
   const bare = hole && raised.length === 0;

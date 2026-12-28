@@ -56,15 +56,17 @@ function PickRows({ picks, locked, go }: { picks: readonly AnsweredChoice[]; loc
 }
 
 /** Over the chooser of a decision that says a known pick can be replaced: the picks of that kind held from earlier stops. */
-export function HeldPicks({ choice }: { choice: PcCatalogChoice }) {
+export function HeldPicks({ choice, classId }: { choice: PcCatalogChoice; classId?: PcClassId }) {
   const view = useContext(BuildPicksContext);
   const stop = useContext(StopPicksContext);
   const { sheet } = usePcSheetAdapter();
   const heading = useId();
   if (!view || !stop) return null;
-  const lines = replaceLines(choice, sheet.build, stop.classId);
-  const picks = earlier(view.answered, stop.level)
-    .filter(answer => replaceLines(answer.choice, sheet.build, stop.classId).some(line => lines.includes(line)));
+  // Two classes can print one line ("of your class"): a class's picks are replaced under that class's decisions only.
+  const owner = classId ?? stop.classId;
+  const lines = replaceLines(choice, sheet.build, owner);
+  const picks = earlier(view.answered, stop.level).filter(answer => (answer.classId === undefined || answer.classId === owner)
+    && replaceLines(answer.choice, sheet.build, owner).some(line => lines.includes(line)));
   if (picks.length === 0) return null;
   return (
     <section className={styles.held} aria-labelledby={heading}>
@@ -74,7 +76,10 @@ export function HeldPicks({ choice }: { choice: PcCatalogChoice }) {
   );
 }
 
-/** The class the line names: "When you gain a Fighter level, …". */
+/**
+ * A line that holds at a level: "When you gain a Fighter level, …" names a class, "When you gain a level, …" none. A named
+ * one means the class that holds the pick, whatever its name: a Warrior's borrowed Rune Knight still says Fighter.
+ */
 const AT_LEVEL = /^When you gain (?:a|an) (?:(.+?) )?level\b/;
 
 /**
@@ -88,12 +93,11 @@ export function ClassPicks() {
   const { sheet } = usePcSheetAdapter();
   const heading = useId();
   if (!view || !stop) return null;
-  const name = sheet.build.classes.find(entry => entry.id === stop.classId)?.origin.name;
   const byLine = new Map<string, AnsweredChoice[]>();
   for (const answer of earlier(view.answered, stop.level)) {
     for (const line of replaceLines(answer.choice, sheet.build, stop.classId)) {
       const match = AT_LEVEL.exec(line);
-      if (!match || !name || promised.includes(line) || (match[1] !== undefined && match[1] !== name)) continue;
+      if (!match || promised.includes(line) || (match[1] !== undefined && answer.classId !== stop.classId)) continue;
       byLine.set(line, [...byLine.get(line) ?? [], answer]);
     }
   }

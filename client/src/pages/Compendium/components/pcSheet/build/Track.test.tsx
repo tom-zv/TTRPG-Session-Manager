@@ -1819,6 +1819,45 @@ describe("a level that only raises numbers", () => {
   });
 });
 
+describe("a level's numbers before a second class was taken", () => {
+  const casters = ["Bard", "Wizard"].map((name, index): PcCatalogOptionDetail =>
+    ({ ...runeguardD10, id: 971 + index, name, choices: [], references: [] }));
+  /** Each pair is a class and how many levels it took, in the order they were taken. */
+  const caster = (...taken: ["Bard" | "Wizard", number][]) => {
+    const base = tracked();
+    const idOf = (name: string) => `class-${name.toLowerCase()}` as PcClassId;
+    const records = taken.flatMap(([name, count]) => Array.from({ length: count }, () => idOf(name)))
+      .map((id, index): PcLevelRecord => ({ level: index + 1, classId: id, spells: [], hp: { method: "average", value: 5 } }));
+    return reprojectSheet(base, { build: {
+      ...base.build, features: [], spellSources: [], pools: [], levels: records,
+      startingClassId: idOf(taken[0][0]),
+      classes: taken.map(([name, count]) => ({
+        id: idOf(name), level: count, hitDie: 8, spellcasting: "full" as const,
+        origin: { name, book: "IRONVALE", catalogId: name === "Bard" ? 971 : 972, catalogRevision: 1, choices: [] },
+      })),
+    } });
+  };
+  const given = async (sheet: PcSheet, level: number) => {
+    const user = userEvent.setup();
+    renderTrack(sheet, createFakeCatalog({ options: casters }).adapter, casters);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: new RegExp(`^Level ${level}(?!\\d)`) }));
+    return row(await screen.findByRole("form", { name: `Finished Level ${level}` }), "What this level gave");
+  };
+
+  test.each([
+    ["alone", caster(["Bard", 11])],
+    ["with Wizard 2 taken after it", caster(["Bard", 11], ["Wizard", 2])],
+  ])("Bard 11 %s reads its first sixth-level slot", async (_, sheet) => {
+    expect(await given(sheet, 11)).toHaveAccessibleDescription("Automatic Level 6 spell slots 0 → 1");
+  });
+
+  test("Bard 11 taken after Wizard 2 shares their table as it stood then", async () => {
+    expect(await given(caster(["Wizard", 2], ["Bard", 11]), 13))
+      .toHaveAccessibleDescription("Automatic Level 7 spell slots 0 → 1 · Proficiency bonus +4 → +5");
+  });
+});
+
 describe("a pick the level lets the player replace", () => {
   const RUNE_LINE = "When you learn new runes, you can also replace one you know.";
   const STYLE_LINE = "When you gain a Runeguard level, you can replace this style with another.";
@@ -1901,5 +1940,72 @@ describe("a pick the level lets the player replace", () => {
     const back = await screen.findByRole("form", { name: "Level 4" });
     await user.click(row(back, "Hit points"));
     expect(within(back).getByRole("radio", { name: /^Average/ })).toBeChecked();
+  });
+  describe("on a Warrior who borrows the runes, whose line says Fighter", () => {
+    const BORROWED = "When you gain a Fighter level, you can replace one rune with a different one.";
+    const rune = (key: string, label: string) => choice(key, label, 3, runes, BORROWED);
+    const warrior: PcCatalogOptionDetail = { ...runeguardD10, name: "Warrior", choices: [SKILLS] };
+    const knight: PcCatalogOptionDetail = { ...stonebound, choices: [rune("rune-3", "Rune carved")] };
+    const borrowing = () => [
+      ...catalogOptions().filter(option => option.id !== runeguardD10.id && option.id !== stonebound.id), warrior, knight, ...runes,
+    ];
+    const own = "class-own-fighter" as PcClassId;
+    /** Warrior to `levels` levels, then as many of a typed class the player named Fighter. */
+    const sheet = (levels: number, others = 0) => {
+      const base = tracked(Array.from({ length: levels }, (_, index) => record(index + 1, { method: "average", value: 6 })));
+      const entry = base.build.classes[0];
+      return reprojectSheet(base, { build: {
+        ...base.build,
+        levels: [...base.build.levels!, ...Array.from({ length: others }, (_, index): PcLevelRecord =>
+          ({ level: levels + index + 1, classId: own, spells: [], hp: { method: "average", value: 6 } }))],
+        classes: [
+          { ...entry, level: levels, origin: { ...entry.origin, name: "Warrior" }, subclass: {
+            ...stoneOrigin, choices: [{ key: "rune-3", selections: [{ key: "963", label: "Frost Rune", catalogId: 963 }] }],
+          } },
+          ...(others > 0 ? [{ id: own, level: others, hitDie: 10 as const, origin: { name: "Fighter" } }] : []),
+        ],
+      } });
+    };
+    const show = (held: PcSheet) => renderTrack(held, createFakeCatalog({ options: borrowing() }).adapter, borrowing());
+
+    test("Warrior 4, finished, names the rune and goes back to its answer; a custom Fighter gets none", async () => {
+      const user = userEvent.setup();
+      show(sheet(4, 1));
+      await openBuild(user);
+      const other = await openStop(user, 5);
+      expect(within(other).queryByRole("region", { name: "You can also replace" })).toBeNull();
+      const panel = within(within(await openStop(user, 4)).getByRole("region", { name: "You can also replace" }));
+      expect(panel.getByText(BORROWED)).toBeVisible();
+      await user.click(panel.getByRole("button", { name: "Change Frost Rune at level 3" }));
+      const source = await screen.findByRole("form", { name: "Finished Level 3" });
+      expect(row(source, "Rune carved")).toHaveFocus();
+    });
+
+    test("Warrior 4, being taken, names the rune and goes back to its answer", async () => {
+      const user = userEvent.setup();
+      show(withGrantedLevel(sheet(3), 4));
+      await openBuild(user);
+      const level = await screen.findByRole("form", { name: "Level 4" });
+      const panel = within(within(level).getByRole("region", { name: "You can also replace" }));
+      await user.click(panel.getByRole("button", { name: "Change Frost Rune at level 3" }));
+      expect(row(await screen.findByRole("form", { name: "Finished Level 3" }), "Rune carved")).toHaveFocus();
+    });
+  });
+
+  test("a decision of another class does not offer this class's picks under the same line", async () => {
+    const user = userEvent.setup();
+    const second = "class-second" as PcClassId;
+    const other: PcCatalogOptionDetail = { ...runeguardD10, id: 975, name: "Stonecaller", references: [], choices: [choice("other", "Other rune", 1, runes, RUNE_LINE)] };
+    const all = [...options(), other];
+    const base = held();
+    renderTrack(reprojectSheet(base, { build: {
+      ...base.build,
+      levels: [...base.build.levels!, { level: 4, classId: second, spells: [], hp: { method: "average", value: 6 } }],
+      classes: [...base.build.classes, { id: second, level: 1, hitDie: 10, origin: { name: "Stonecaller", book: "IRONVALE", catalogId: 975, catalogRevision: 1, choices: [] } }],
+    } }), createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    const form = await openStop(user, 4);
+    await user.click(row(form, "Other rune"));
+    expect(within(form).queryByRole("region", { name: "Replace one you know" })).toBeNull();
   });
 });

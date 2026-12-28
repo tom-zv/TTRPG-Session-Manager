@@ -300,7 +300,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
         state: answer.done && !error && !review ? "done" : "open",
         workspace: (<>
           {/* Above the chooser: under a long list of options it would not be found. */}
-          <HeldPicks choice={choice} />
+          <HeldPicks choice={choice} classId={nodeClassId(preview.build, node)} />
           <ChoiceChooser
             definition={choice}
             draft={draft ?? { picks: [] }}
