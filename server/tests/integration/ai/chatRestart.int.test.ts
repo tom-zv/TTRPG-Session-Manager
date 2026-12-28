@@ -4,7 +4,7 @@ import { once } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiChatSnapshot } from "shared/domain/ai/chat.js";
 import { vaultIdentity } from "src/api/notes/vaultStore.js";
 import { corePool } from "src/db.js";
@@ -41,7 +41,7 @@ async function askOther(text: string) {
   const { browser, child: started, post, createChat, readOtherChat } = await startOther();
   const chat = await createChat();
   expect((await post(`chats/${chat}/prompts`, { id: randomUUID(), text })).status).toBe(204);
-  return { browser, chat, child: started, readOtherChat };
+  return { browser, chat, child: started, post, readOtherChat };
 }
 
 /**
@@ -60,30 +60,46 @@ const waitForLockWait = () => vi.waitFor(async () => {
   expect(rows).toHaveLength(1);
 }, { timeout: 8000, interval: 150 });
 
-test.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server's end (%s) is kept so far, leaves no program, and the chat goes on", async signal => {
-  // Just over the second between two stores, so that one lies between the words. A longer wait made a slow
-  // machine's second word miss the next store and wait for a third.
-  const { browser, chat, child: other, readOtherChat } = await askOther("say: The guild\nwait: 1050\nsay: owns\nhang");
-  // A clean end stores what is not stored yet. After a kill only what was stored once a second is there.
-  const heard = async () => textOf(lastAnswer(await readOtherChat(chat)));
+/** Release the next words after the first periodic save, without guessing when the agent started. */
+async function waitForSecondSave({ chat, post, readOtherChat }: Awaited<ReturnType<typeof askOther>>) {
   const stored = async () => JSON.stringify((await corePool.query("SELECT content FROM core.agent_messages WHERE role = 'answer'"))[0]);
-  const [look, word] = signal === "SIGTERM" ? [heard, "The guild"] : [stored, "owns"];
-  await vi.waitFor(async () => expect(await look()).toContain(word), 8000);
-  const { pid } = (await desk.scripted.log("start"))[0]!;
-  other.kill(signal);
-  await once(other, "exit");
-  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 5000);
+  await vi.waitFor(async () => expect(await stored()).toContain("The guild"), 8000);
+  const approval = await vi.waitFor(async () => {
+    const found = (await readOtherChat(chat)).approvals[0];
+    expect(found).toBeDefined();
+    return found!;
+  }, 8000);
+  expect((await post(`chats/${chat}/approvals/${approval.id}`, { choiceId: "once" })).status).toBe(204);
+  await vi.waitFor(async () => expect(await stored()).toContain("It ran."), 8000);
+}
 
-  const { chat: found } = (await browser.get(`/api/ai/chats/${chat}`).expect(200)).body as AiChatSnapshot;
-  expect(found.state).toBe("idle");
-  expect(lastAnswer(found).state).toBe("interrupted");
-  expect(textOf(lastAnswer(found))).toMatch(/^The guild/);
-  await send(browser, chat, "say: Go on").expect(204);
-  await waitForChat(browser, chat, isOver);
-  expect(textOf(lastAnswer(await readChat(browser, chat)))).toBe("Go on");
-  // The provider's own conversation goes on: nothing is told again.
-  expect(await desk.scripted.log("resume")).toHaveLength(1);
-  expect((await desk.scripted.log("prompt")).at(-1)?.texts).toEqual(["say: Go on"]);
+describe.each(["SIGKILL", "SIGTERM"] as const)("an answer cut off by the server's end (%s)", signal => {
+  let running: Awaited<ReturnType<typeof askOther>>;
+  beforeEach(async () => {
+    running = await askOther(signal === "SIGKILL" ? "say: The guild\nask: hold\nhang" : "say: The guild\nhang");
+  });
+
+  test("is kept so far, leaves no program, and the chat goes on", async () => {
+    const { browser, chat, child: other, readOtherChat } = running;
+    // A clean end must save even the words that have only reached the live chat.
+    await vi.waitFor(async () => expect(textOf(lastAnswer(await readOtherChat(chat)))).toContain("The guild"), 8000);
+    if (signal === "SIGKILL") await waitForSecondSave(running);
+    const { pid } = (await desk.scripted.log("start"))[0]!;
+    other.kill(signal);
+    await once(other, "exit");
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 5000);
+
+    const { chat: found } = (await browser.get(`/api/ai/chats/${chat}`).expect(200)).body as AiChatSnapshot;
+    expect(found.state).toBe("idle");
+    expect(lastAnswer(found).state).toBe("interrupted");
+    expect(textOf(lastAnswer(found))).toBe(signal === "SIGKILL" ? "The guild It ran." : "The guild");
+    await send(browser, chat, "say: Go on").expect(204);
+    await waitForChat(browser, chat, isOver);
+    expect(textOf(lastAnswer(await readChat(browser, chat)))).toBe("Go on");
+    // The provider's own conversation goes on: nothing is told again.
+    expect(await desk.scripted.log("resume")).toHaveLength(1);
+    expect((await desk.scripted.log("prompt")).at(-1)?.texts).toEqual(["say: Go on"]);
+  });
 });
 
 test("a server killed after an edit has the note in its list with the old text, and Undo works", async () => {
