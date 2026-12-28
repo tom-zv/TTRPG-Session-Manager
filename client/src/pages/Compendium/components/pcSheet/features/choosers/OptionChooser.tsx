@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import { isPcStyleFamily, PC_MANEUVER_FAMILY, pcSamePrinted } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { usePcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionPreview } from "../OptionLibrary.js";
 import { fitsFamilyChoice, TAKEN_WORDS, type FamilyChoice } from "./fits.js";
@@ -14,6 +15,7 @@ import styles from "./Choosers.module.css";
 const PAGE = 100;
 
 const UNMET = "Prerequisite not met";
+const CHOSEN = "Already chosen in another printing";
 
 function OptionDetail({ id, unmet }: { id: number; unmet: boolean }) {
   const catalog = usePcCatalogAdapter();
@@ -91,6 +93,9 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
   const eligible = catalog?.useEligible?.({ ...request, offset });
   const held = useHeldOptions(eligibility, picks);
   // Library-only hosts have no assignment endpoint. Keep their ordinary lookup separate.
+  // The server leaves a repeat out of the list. Say so, so that a missing name is not read as a missing book.
+  const fightingStyles = families.some(isPcStyleFamily);
+  const maneuvers = families.includes(PC_MANEUVER_FAMILY) && !!choice?.owner.startsWith("subclass:");
   const library = !catalog?.useEligible ? catalog?.useSearch({
     kind: explicit ? undefined : definition.kind, q: request.q, limit: PAGE, offset,
     family: families.length === 1 ? families[0] : undefined, source: sources.length === 1 ? sources[0] : undefined,
@@ -120,13 +125,19 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
     const unmet = id !== undefined && !!(assigned?.unmetIds.includes(id) || heldShown?.unmetIds.includes(id));
     const taken = id !== undefined && !!(assigned?.takenIds?.includes(id) || heldShown?.takenIds?.includes(id));
     const repeatable = id !== undefined && !!(assigned?.repeatableIds?.includes(id) || heldShown?.repeatableIds?.includes(id));
+    // The request leaves this answer's own picks out, so two printings ticked together are stopped here.
+    const printed = (fightingStyles || maneuvers) && !!match && !picks.some(entry => entry.catalogId === id)
+      && picks.some(entry => pcSamePrinted({ name: entry.label }, match));
     const group = id === undefined || !match ? "Chosen" : grouped.get(id) ?? "Other";
     return {
       pick,
       name: pick.label,
       group: group === "Chosen" || group === "Other" ? group : familyName(group),
       groupOrder: group === "Chosen" ? "" : group === leading ? " " : familyName(group),
-      facts: shown || taken || unmet ? <>{shown && <span>{shown.source}</span>}{taken && <span>{TAKEN_WORDS}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
+      facts: shown || taken || unmet || printed ? <>
+        {shown && <span>{shown.source}</span>}{printed ? <span>{CHOSEN}</span> : taken && <span>{TAKEN_WORDS}</span>}{unmet && <span>{UNMET}</span>}
+      </> : undefined,
+      unavailable: printed,
       repeatable,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} unmet={unmet} />,
     };
@@ -161,6 +172,9 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
           </nav>
         ) || undefined}
       />
+      {eligible && (fightingStyles || maneuvers) && <p className={styles.muted}>
+        {fightingStyles ? "Fighting Styles" : "Maneuvers"} you already have, in any printing, are not listed.
+      </p>}
       {assigned?.unmetHidden && <p className={styles.muted}>Some options need prerequisites this character does not meet. Search by name to find them.</p>}
     </>
   );

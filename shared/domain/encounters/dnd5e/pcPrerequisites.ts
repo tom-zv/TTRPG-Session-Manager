@@ -1,4 +1,4 @@
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcLevelRecord, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 
 type Subject = { name: string; source?: string };
@@ -147,20 +147,52 @@ export function evaluatePcPrerequisites(alternatives: readonly Alternative[], co
   return result;
 }
 
+/** A picked option as far as repeats go. */
+export type PcPickTarget = Pick<PcCatalogOptionIdentity, "name" | "families"> & Partial<Pick<PcCatalogOptionIdentity, "origin">>;
+
 export interface PcFreePick {
   owner: PcOriginRef;
   choice: PcCatalogChoice;
   targetId: number;
+  /** Absent where the campaign no longer shows the option. */
+  target?: PcPickTarget;
 }
+
+/** A catalog feature the character holds that no choice asked for. */
+export type PcHeldPick = PcPickTarget & { id: number };
 
 function disciplineGroup({ choice }: PcFreePick): string | undefined {
   if (choice.kind !== "optionalFeature" || !choice.filter.families.includes("ED")) return undefined;
   return /^optionalfeatureProgression-(\d+)-\d+$/.exec(choice.key)?.[1];
 }
 
-/** Refuse a repeated free discipline. Include pending answers, keep outright grants separate. */
-export function repeatsPcFreePick(pick: PcFreePick, accepted: readonly PcFreePick[]): boolean {
+export const isPcStyleFamily = (family: string) => family === "FS" || family.startsWith("FS:");
+export const PC_MANEUVER_FAMILY = "MV:B";
+
+/** Printings of a style or maneuver share a name. Homebrew shares a name, not a rule. */
+export const pcSamePrinted = (a: PcPickTarget, b: PcPickTarget) => a.origin !== "homebrew" && b.origin !== "homebrew"
+  && a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+
+/**
+ * A Fighting Style held anywhere, or a maneuver the same subclass already asked for. A maneuver from a feat or a style
+ * (Martial Adept, Superior Technique) is its own provider and is not judged.
+ */
+function repeatsNamedPick({ owner, choice, targetId, target }: PcFreePick, accepted: readonly PcFreePick[], held: readonly PcHeldPick[]) {
+  if (!target) return false;
+  const style = !!target.families?.some(isPcStyleFamily);
+  const maneuver = owner.startsWith("subclass:") && !!target.families?.includes(PC_MANEUVER_FAMILY);
+  if (!style && !maneuver) return false;
+  const others = accepted.filter(other => !(other.owner === owner && other.choice.key === choice.key && other.targetId === targetId)
+    && (style || other.owner === owner));
+  return others.some(other => other.targetId === targetId || !!other.target && pcSamePrinted(other.target, target))
+    // The choice takes a held copy of the very option as its own; only another printing is a second one.
+    || style && held.some(other => other.id !== targetId && pcSamePrinted(other, target));
+}
+
+/** Refuse a repeated discipline, style or maneuver. Include pending answers, keep outright grants separate. */
+export function repeatsPcFreePick(pick: PcFreePick, accepted: readonly PcFreePick[], held: readonly PcHeldPick[] = []): boolean {
   const group = disciplineGroup(pick);
-  return group !== undefined && accepted.some(other => other.owner === pick.owner && other.targetId === pick.targetId
-    && other.choice.key !== pick.choice.key && disciplineGroup(other) === group);
+  return repeatsNamedPick(pick, accepted, held)
+    || group !== undefined && accepted.some(other => other.owner === pick.owner && other.targetId === pick.targetId
+      && other.choice.key !== pick.choice.key && disciplineGroup(other) === group);
 }

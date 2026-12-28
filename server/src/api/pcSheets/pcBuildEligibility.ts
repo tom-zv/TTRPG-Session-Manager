@@ -1,6 +1,7 @@
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { repeatsPcFreePick, type PcFreePick } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import { isPcStyleFamily, repeatsPcFreePick, type PcFreePick, type PcHeldPick } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { repeatsDiscipline } from "shared/domain/encounters/dnd5e/pcMonk/disciplineChanges.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { BuildResolver } from "./pcBuildResolver.js";
@@ -8,7 +9,8 @@ import type { BuildResolver } from "./pcBuildResolver.js";
 // ─── Repeated free picks (D5) ─────────────────────────────────────────────────
 // The only catalog-eligibility refusal on a build write. An unmet prerequisite is never refused here: the picker
 // tags it and the save stores it like any other pick, with no marker. A free pick of an elemental discipline that
-// repeats one the same owner holds at another key of the same progression is refused, whichever path stored it
+// repeats one the same owner holds at another key of the same progression is refused, as is a Fighting Style already
+// held or a maneuver the same subclass already asked for, in any printing, whichever path stored it
 // (explicit answer, acquisition, nested feature answer, refresh). Which picks are new is followed through each stage of
 // the write (`FreePickTracker`); the check itself runs once on the final build, so same-save picks and swaps are judged
 // as they end up.
@@ -82,7 +84,7 @@ export class FreePickTracker {
   }
 
   /**
-   * Refuses a new or changed free pick that repeats a discipline in the same progression (D5), with the neutral
+   * Refuses a new or changed free pick that repeats a discipline, style or maneuver (D5), with the neutral
    * field-level 400 every other unavailable target gets. `build` is the write's final build (recorded as its last
    * stage). Every surviving pick of the owner counts as accepted, including picks made earlier in the same write.
    * Both sides of the comparison read each owner's definition once, through the write's player-scoped resolver, so a
@@ -101,16 +103,29 @@ export class FreePickTracker {
     })));
     if (!fresh.length) return;
 
-    // Only picks of the owners that took something new can be repeated by it.
-    const owners = new Set(fresh.map(({ answer }) => answer.owner));
+    // A style can be repeated from any owner; the rest only by picks of the owner that took something new.
+    const targets = new Map<number, PcCatalogOptionDetail | null>();
+    const target = async (id: number) => {
+      if (!targets.has(id)) targets.set(id, await resolver.option(id));
+      return targets.get(id) ?? undefined;
+    };
+    const freshOwners = new Set(fresh.map(({ answer }) => answer.owner));
+    const styles = (await Promise.all(fresh.map(entry => target(entry.targetId)))).some(option => option?.families?.some(isPcStyleFamily));
     const accepted: PcFreePick[] = [];
     for (const { owner, optionId, choices } of answers) {
-      if (!owners.has(owner)) continue;
+      if (!styles && !freshOwners.has(owner)) continue;
       const option = await resolver.option(optionId);
       for (const { key, selections } of choices) {
         const choice = option?.choices.find(entry => entry.key === key);
-        if (choice) for (const pick of selections) if (pick.catalogId !== undefined) accepted.push({ owner, choice, targetId: pick.catalogId });
+        if (choice) for (const pick of selections) {
+          if (pick.catalogId !== undefined) accepted.push({ owner, choice, targetId: pick.catalogId, target: await target(pick.catalogId) });
+        }
       }
+    }
+    const held: PcHeldPick[] = [];
+    if (styles) for (const { from, source } of build.features) {
+      const found = from || source.catalogId === undefined ? undefined : await target(source.catalogId);
+      if (found) held.push(found);
     }
     // Two new picks that repeat each other are reported at the one taken later: the earlier one was legal when made.
     let refused: (typeof fresh)[number] | undefined;
@@ -118,8 +133,8 @@ export class FreePickTracker {
       const option = await resolver.option(candidate.answer.optionId);
       const choice = option?.choices.find(entry => entry.key === candidate.key);
       if (!choice) continue;
-      const pick = { owner: candidate.answer.owner, choice, targetId: candidate.targetId };
-      if (!(repeatsDiscipline(option, pick, accepted) ?? repeatsPcFreePick(pick, accepted))) continue;
+      const pick = { owner: candidate.answer.owner, choice, targetId: candidate.targetId, target: await target(candidate.targetId) };
+      if (!(repeatsDiscipline(option, pick, accepted) ?? repeatsPcFreePick(pick, accepted, held))) continue;
       if (!refused || later(candidate.order, refused.order)) refused = candidate;
     }
     if (!refused) return;

@@ -3,13 +3,13 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { NERIS_IDS as N, emptyCaster, nerisVoss, reprojectSheet } from "../../testSupport/fixtures.js";
 import { renderSheet } from "../../testSupport/renderSheet.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../../catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { catalogOption, createFakeCatalog, spellSummary } from "../../testSupport/catalogFixtures.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
 import { ChoiceChooser, StopSpellPicksContext, type ChoiceChooserProps } from "./ChoiceChooser.js";
@@ -678,16 +678,33 @@ describe("assignment options", () => {
   };
   const hint = "Some options need prerequisites this character does not meet. Search by name to find them.";
   const eligibility = { classes: [], picks: [] };
-  const renderPicker = (definition: PcCatalogChoice, useEligible: NonNullable<PcCatalogAdapter["useEligible"]>) => {
+  const renderPicker = (definition: PcCatalogChoice, useEligible: NonNullable<PcCatalogAdapter["useEligible"]>, draft: PcEligibilityDraft = eligibility) => {
     const { adapter } = createFakeCatalog({ options: [step, cloak] });
     let latest: ChoiceDrafts = {};
     renderWithProviders(
       <PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible }}>
-        <Harness definition={definition} eligibility={eligibility} report={drafts => { latest = drafts; }} />
+        <Harness definition={definition} eligibility={draft} report={drafts => { latest = drafts; }} />
       </PcCatalogAdapterContext.Provider>,
     );
     return () => choicesFromDrafts([definition], latest).choices;
   };
+
+  test("two printings of a maneuver cannot be ticked together, and the list says why a known one is missing", async () => {
+    const user = userEvent.setup();
+    const newer = { ...step, families: ["MV:B" as const] };
+    const older = { ...newer, id: step.id + 1000, source: "PHB" };
+    const saved = renderPicker({ ...invocation, label: "Maneuvers", count: 3, filter: { families: ["MV:B"] } }, () => ({ status: "ready", retry: () => {},
+      data: { rows: [newer, older], total: 2, limit: 100, offset: 0, unmetIds: [], unmetHidden: false } }),
+    { classes: [], choice: { owner: "subclass:c1" as PcOriginRef, optionId: 1, key: "x" } });
+    expect(screen.getByText("Maneuvers you already have, in any printing, are not listed.")).toBeVisible();
+    const [first, second] = screen.getAllByRole("checkbox", { name: step.name });
+    await user.click(first);
+    expect(second).toBeDisabled();
+    expect(second).toHaveAccessibleDescription(/Already chosen in another printing/);
+    await user.click(first);
+    expect(second).toBeEnabled();
+    expect(saved()).toEqual([]);
+  });
 
   test("a held option is read with the words and can still be chosen", async () => {
     const user = userEvent.setup();

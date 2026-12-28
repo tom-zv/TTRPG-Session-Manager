@@ -118,6 +118,29 @@ test("a free Four Elements slot can replay itself but cannot repeat another slot
   expect(repeatsPcFreePick(pick(6, 42, "AI"), [pick(2, 42, "AI")])).toBe(false);
 });
 
+test("a maneuver is one per subclass and a style one per character, whichever printing", () => {
+  const pick = (targetId: number, name: string, family: string, level = 3, owner: PcFreePick["owner"] = `subclass:${fighter}`): PcFreePick => ({
+    owner, targetId, target: { name, families: [family], origin: "imported" },
+    choice: { kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Choose", level, count: 3, filter: { families: [family] } },
+  });
+  const parry = pick(1, "Parry", "MV:B");
+  expect(repeatsPcFreePick(parry, [parry])).toBe(false);
+  expect(repeatsPcFreePick(pick(2, "Parry", "MV:B"), [parry])).toBe(true);
+  expect(repeatsPcFreePick(pick(1, "Parry", "MV:B", 7), [parry])).toBe(true);
+  expect(repeatsPcFreePick(pick(3, "Riposte", "MV:B", 7), [parry])).toBe(false);
+  expect(repeatsPcFreePick(pick(2, "Parry", "MV:B", 3, "feature:adept" as PcFreePick["owner"]), [parry])).toBe(false);
+  expect(repeatsPcFreePick(parry, [pick(2, "Parry", "MV:B", 3, "feature:adept" as PcFreePick["owner"])])).toBe(false);
+  expect(repeatsPcFreePick({ ...pick(2, "Parry", "MV:B"), target: { name: "Parry", families: ["MV:B"], origin: "homebrew" } }, [parry])).toBe(false);
+
+  const archery = pick(10, "Archery", "FS", 1, `class:${fighter}`);
+  const older = pick(11, "Archery", "FS:F", 10);
+  expect(repeatsPcFreePick(older, [archery])).toBe(true);
+  expect(repeatsPcFreePick(pick(12, "Defense", "FS:F", 10), [archery])).toBe(false);
+  // A held copy of the same option is the one the choice takes; another printing of it is a second style.
+  expect(repeatsPcFreePick(older, [], [{ id: 11, name: "Archery" }])).toBe(false);
+  expect(repeatsPcFreePick(older, [], [{ id: 10, name: "Archery" }])).toBe(true);
+});
+
 test("Clench of the North Wind and Boots of the Winding Path open at six in their own class", () => {
   const clench = [{ requires: [], clauses: [{ kind: "level", minimum: 6,
     class: { name: "Monk", source: "PHB" }, subclass: { name: "Four Elements" } }] }];

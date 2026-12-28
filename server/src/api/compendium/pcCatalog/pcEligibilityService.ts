@@ -1,4 +1,4 @@
-import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
+import type { PcEligibilityClass, PcEligibilityHeld, PcEligibilityPage, PcEligibilityPick, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import type { PcCatalogChoice, PcCatalogEdition, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -8,8 +8,8 @@ import { pcTakenCheck } from "shared/domain/encounters/dnd5e/pcRepeats.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { repeatsDiscipline } from "shared/domain/encounters/dnd5e/pcMonk/disciplineChanges.js";
 import {
-  decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
-  type PcFreePick, type PcPrerequisiteClass,
+  decodePcPrerequisites, evaluatePcPrerequisites, isPcStyleFamily, pcPrerequisiteContext, repeatsPcFreePick,
+  type PcFreePick, type PcPickTarget, type PcPrerequisiteClass,
 } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { PoolConnection } from "mysql2/promise";
 import { NotFoundError } from "src/api/HttpErrors.js";
@@ -21,19 +21,32 @@ import type { PcEligibilityLinkRow } from "./types.js";
 
 const unavailable = () => new NotFoundError("PC option not found");
 
+async function pickTargets(connection: PoolConnection, campaignId: number, ids: number[]) {
+  const found = new Map<number, PcPickTarget>();
+  const query = { limit: PC_CATALOG_LIMITS.pageSize, offset: 0 };
+  for await (const row of eligibilityCandidates(connection, campaignId, query, ids)) found.set(row.id, projectPcCatalogIdentity(row));
+  return found;
+}
+
 /**
  * On save supply the locked executor, surviving answers (including earlier accepted picks)
  * and a candidate from the server-resolved definition. Never use the preview request on save.
- * Only free optional-feature answers can repeat across progression slots.
+ * Only free optional-feature and feat answers can repeat across progression slots.
  */
-export async function pcFreePickCheck(executor: SqlExecutor, campaignId: number, accepted: readonly PcEligibilityPick[]) {
-  const owners = await readEligibilityLinks(executor, campaignId, [...new Set(accepted.map(pick => pick.optionId))]);
+export async function pcFreePickCheck(connection: PoolConnection, campaignId: number, accepted: readonly PcEligibilityPick[], held: readonly PcEligibilityHeld[] = []) {
+  const owners = await readEligibilityLinks(connection, campaignId, [...new Set(accepted.map(pick => pick.optionId))]);
+  const targets = await pickTargets(connection, campaignId, [...new Set([...accepted.map(pick => pick.targetId), ...held.map(row => row.id)])]);
   const picks: PcFreePick[] = [];
   for (const { owner, optionId, key, targetId } of accepted) {
     const choice = owners.get(optionId)?.choices.find(entry => entry.key === key);
-    if (choice?.kind === "optionalFeature") picks.push({ owner, choice, targetId });
+    if (choice?.kind === "optionalFeature" || choice?.kind === "feat") picks.push({ owner, choice, targetId, target: targets.get(targetId) });
   }
-  return (candidate: PcFreePick, option?: PcCatalogOptionDetail) => repeatsDiscipline(option, candidate, picks) ?? repeatsPcFreePick(candidate, picks);
+  const features = held.flatMap(({ id }) => {
+    const target = targets.get(id);
+    return target?.families?.some(isPcStyleFamily) ? [{ ...target, id }] : [];
+  });
+  return (candidate: PcFreePick, option?: PcCatalogOptionDetail) =>
+    repeatsDiscipline(option, candidate, picks) ?? repeatsPcFreePick(candidate, picks, features);
 }
 
 // Import keys keep the original class name, subclass short name and printing across GM edits.
@@ -174,7 +187,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
     const classes = await linkedClasses(connection, request);
     const context = pcPrerequisiteContext(classes, levels, bound?.award);
     if (!context) throw unavailable();
-    const repeats = await pcFreePickCheck(connection, campaignId, picks);
+    const repeats = await pcFreePickCheck(connection, campaignId, picks, request.held);
     const exclude = new Set(excludeIds);
     let ids = request.ids;
     const definition = bound?.definition;
@@ -199,7 +212,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
         || (families?.length && !summary.families?.some(family => families.includes(family)))
         || (sources?.length && !sources.includes(row.source))
         || (bound && (!fits(bound.definition, summary)
-          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id }, bound.option)))
+          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id, target: summary }, bound.option)))
         || otherPrinting?.(summary)) continue;
 
       const rules = decodePcPrerequisites(row.rules, new Set(row.positions));
