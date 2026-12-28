@@ -145,7 +145,13 @@ describe("an answer", () => {
     const chat = await newChat(browser);
     const [first, second] = [await watch(url, browser, chat), await watch(url, browser, chat)];
     await send(browser, chat, "Who rules the harbour?", { activeNote: { path: "Towns/Saltmere.md" } }).expect(204);
-    await vi.waitFor(() => expect(first.heard.length).toBeGreaterThan(20));
+    // Starting the scripted process can take longer than receiving the next twenty words.
+    await waitForChat(browser, chat, hasText("## What I found"));
+    await vi.waitFor(() => {
+      expect(first.heard.length).toBeGreaterThan(20);
+      expect(textOf(lastAnswer(second.chat))).toContain("## What I found");
+    });
+    expect(lastAnswer(second.chat).state).toBe("running");
     second.socket.disconnect();
     const back = await watch(url, browser, chat);
     await waitForChat(browser, chat, isOver);
