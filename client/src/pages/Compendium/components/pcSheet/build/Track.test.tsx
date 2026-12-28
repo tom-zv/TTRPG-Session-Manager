@@ -1259,7 +1259,11 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
       const species = { name: "Elf", choices: [{ key: "lineage", selections: [{ key: `new-${HIGH_ELF}`, label: "High Elf", catalogId: HIGH_ELF }] }] };
       const heldHighElf: PcFeature = { id: "feature-high-elf" as PcFeatureId, name: "High Elf", category: "species", paragraphs: [], choices: [],
         from: { ref: "species", choice: "lineage" }, source: { name: "High Elf", book: "IRONVALE", catalogId: HIGH_ELF, catalogRevision: 1 } };
-      renderTrack(confirmedElf({ ...languages, species, features: [heldHighElf] }), createFakeCatalog({ gm: false, options: options() }).adapter, options());
+      const gift: PcFeature = { ...heldHighElf, id: "gift" as PcFeatureId, name: "Duskborn",
+        from: { ref: "species", choice: "kin-gift" }, source: { name: "Duskborn" } };
+      species.choices.unshift({ key: "kin-gift", selections: [{ key: "new-77", label: "Duskborn", catalogId: 77 }] });
+      const sheet = { ...confirmedElf({ ...languages, species, features: [gift, heldHighElf] }), lineageFeatureId: heldHighElf.id };
+      renderTrack(sheet, createFakeCatalog({ gm: false, options: options() }).adapter, options());
       await openBuild(user);
       await user.click(origin());
       const stop = within(await screen.findByRole("form", { name: "Origin" }));
@@ -1284,6 +1288,7 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
       await openBuild(user);
       await user.click(origin());
       const stop = within(await screen.findByRole("form", { name: "Origin" }));
+      expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription(/Wildkin · Moonshadow/);
       await user.click(stop.getByRole("button", { name: "Species" }));
       expect(stop.queryByRole("textbox", { name: "Lineage" })).not.toBeInTheDocument();
       await user.click(stop.getByRole("button", { name: "Languages" }));

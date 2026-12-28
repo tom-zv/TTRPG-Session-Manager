@@ -838,6 +838,8 @@ export interface PcFeatureCatalogEntry {
 }
 
 export interface PcSheet {
+  /** A stat-block edit can advance the revision while the build is still virtual. */
+  hasStoredBuild: boolean;
   wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
   /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
@@ -851,6 +853,8 @@ export interface PcSheet {
   vitals: PcVitals;
   calculated: PcCalculatedSheet;
   legacyFeatures: PcFeature[];
+  /** Local feature held for the species' lineage choice, even when the catalog links are hidden. */
+  lineageFeatureId?: PcFeatureId;
   /** Catalog metadata for visible options linked from this build. */
   featureCatalog?: Partial<Record<PcCatalogOptionId, PcFeatureCatalogEntry>>;
   /**

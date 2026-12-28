@@ -10,8 +10,8 @@ export type PcCommandOutcome =
   | { kind: "ok"; sheet: PcSheet }
   /** 409 with the current scoped state. */
   | { kind: "conflict"; sheet: PcSheet; reason: string; code?: PcConflictReason }
-  /** 404 or loss of permission. */
-  | { kind: "unavailable" }
+  /** 404 or loss of permission. `stored`: the write was accepted, but its host closed before the answer could be shown. */
+  | { kind: "unavailable"; stored?: true }
   /** 400 field issues. */
   | { kind: "invalid"; issues: WriteIssue[] }
   | { kind: "failed"; message: string; retryable: boolean };

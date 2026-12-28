@@ -1,9 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -11,8 +11,9 @@ import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { Compendium } from "../Compendium.js";
-import { NERIS_IDS, newPc, nerisVoss, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
+import { NERIS_IDS, newPc, nerisVoss, reprojectSheet, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
 import { deferred } from "../pcSheet/testSupport/renderSheet.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -330,10 +331,12 @@ describe("leaving a build editor with unsaved changes", () => {
     expect(await sheet()).toBeVisible();
   }
 
-  const resume = () => within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" });
+  const unsavedBar = () => screen.queryByRole("region", { name: "Unsaved changes" });
+  const resume = () => within(unsavedBar()!).getByRole("button", { name: "Resume" });
+  const discardMayor = () => within(unsavedBar()!).getByRole("button", { name: "Discard" });
 
-  /** The GM on Neris Voss's sheet, with a renamed creature waiting in the unsaved bar. */
-  async function mayorWaits(user: ReturnType<typeof userEvent.setup>) {
+  /** The GM on Neris Voss's sheet, with a renamed creature waiting in the unsaved bar, `saving` or not. */
+  async function mayorWaits(user: ReturnType<typeof userEvent.setup>, { saving = false } = {}) {
     serveCharacters();
     renderCompendium(`/compendium?entity=${npc.templateId}`, true);
     await user.click(await screen.findByRole("button", { name: `Actions for ${npc.name}` }));
@@ -341,6 +344,7 @@ describe("leaving a build editor with unsaved changes", () => {
     // The inline editor opens with its text selected, so typing replaces it.
     await user.click(await screen.findByRole("button", { name: `Edit Name, ${npc.name}` }));
     await user.keyboard("The Old Mayor{Enter}");
+    if (saving) await user.click(screen.getByRole("button", { name: "Save" }));
     press(row("Neris Voss"));
     expect(await sheet()).toBeVisible();
     expect(resume()).toBeVisible();
@@ -380,8 +384,8 @@ describe("leaving a build editor with unsaved changes", () => {
       expect(dialog()).not.toBeInTheDocument();
     };
 
-    async function draftThenFight(isGm = true, { mayor = false } = {}) {
-      if (mayor) await mayorWaits(userEvent.setup());
+    async function draftThenFight(isGm = true, { mayor = false }: { mayor?: boolean | "saving" } = {}) {
+      if (mayor) await mayorWaits(userEvent.setup(), { saving: mayor === "saving" });
       else {
         serveCharacters();
         renderCompendium(isGm ? url : `${url}&view=mine`, isGm);
@@ -461,7 +465,7 @@ describe("leaving a build editor with unsaved changes", () => {
 
     describe.each(["loading", "failed"] as const)("back in the Compendium with the sheet %s", state => {
       /** Returns to Neris Voss while her sheet is not shown; `recover` lets the read answer. */
-      async function returnWithoutSheet(isGm = true, options?: { mayor?: boolean }) {
+      async function returnWithoutSheet(isGm = true, options?: { mayor?: boolean | "saving" }) {
         await draftThenFight(isGm, options);
         const pending = deferred<void>();
         let answers = false;
@@ -551,6 +555,21 @@ describe("leaving a build editor with unsaved changes", () => {
         await expectMayorResumed();
       });
 
+      test("the creature's save landing while Resume asks closes the question and keeps the draft", async () => {
+        const saved = deferred<void>();
+        server.use(http.put(`/api/dnd5e/entities/${npc.templateId}`, async () => {
+          await saved.promise;
+          return json({ entity: { ...npc, name: "The Old Mayor" } });
+        }));
+        const recover = await returnWithoutSheet(true, { mayor: "saving" });
+        await userEvent.click(resume());
+        expect(dialog()).toBeVisible();
+        await act(async () => saved.resolve());
+        await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+        expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+        await recover();
+      });
+
       test("a player's Browse asks: keep stays on My characters, discard shows it", async () => {
         await returnWithoutSheet(false);
         const view = (name: string) => screen.getByRole("button", { name });
@@ -621,6 +640,143 @@ describe("leaving a build editor with unsaved changes", () => {
       expect(back).toBeVisible();
       await userEvent.click(back);
       await answerDialog("Discard changes");
+      expect(await sheet("Old Bram")).toBeVisible();
+    });
+  });
+
+  describe("a save still in flight as its page is left", () => {
+    const fight = "/encounter-manager/1/1";
+    const dialog = () => screen.queryByRole("dialog", { name: "Discard unsaved build changes?" });
+    const stored = (text: string, base: PcSheet) => reprojectSheet(base, {
+      build: { ...base.build, progressionNotes: text }, revisions: { ...base.revisions, build: base.revisions.build + 1 },
+    });
+
+    /** Saves a note and leaves for a fight before the answer. `land` lets the server answer, after storing what it accepts. */
+    async function saveThenFight(isGm: boolean, reply: "stored" | "conflict" | "refused" | "lost" = "stored") {
+      let current = nerisVoss;
+      const sent: PcBuildSave[] = [];
+      const answer = deferred<void>();
+      const answered = deferred<void>();
+      serveCharacters(id => id === pcId ? current : newPc);
+      server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async ({ request }) => {
+        const body = await request.json() as PcBuildSave;
+        sent.push(body);
+        await answer.promise;
+        try {
+          if (reply === "refused") return json({ message: "Not a build." }, 400);
+          current = stored(reply === "conflict" ? "The GM's note." : body.build.progressionNotes ?? "", current);
+          if (reply === "conflict") return json({ message: "The build changed.", reason: "stale", domain: "build", sheet: current }, 409);
+          return reply === "lost" ? HttpResponse.error() : json(current);
+        } finally {
+          answered.resolve();
+        }
+      }));
+      const view = isGm ? "" : "&view=mine";
+      renderCompendium(`${url}${view}`, isGm);
+      expect(await sheet()).toBeVisible();
+      await openBuild(userEvent.setup());
+      await userEvent.click(within(editor()!).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      await go(fight);
+      expect(editor()).not.toBeInTheDocument();
+      return {
+        sent, own: `${url}${view}`, other: `${bramUrl}${view}`,
+        land: () => act(async () => {
+          answer.resolve();
+          await answered.promise;
+          // The reply passes through the client before the save settles.
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }),
+      };
+    }
+
+    test.each([
+      { isGm: true, width: 1280 }, { isGm: false, width: 1280 }, { isGm: false, width: 390 },
+    ])("once stored, a link to another character opens without a question (GM $isGm, $width px)", async ({ isGm, width }) => {
+      installMatchMedia(width, { pointer: "coarse" });
+      const { sent, own, other, land } = await saveThenFight(isGm);
+      await land();
+      await go(other);
+      expect(dialog()).not.toBeInTheDocument();
+      expect(await sheet("Old Bram")).toBeVisible();
+
+      // A clean build left by a link is still open on the way back.
+      await go(own);
+      await userEvent.click(await screen.findByRole("button", { name: "Basics" }));
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+      expect(sent).toHaveLength(1);
+    });
+
+    test.each(["conflict", "refused", "lost"] as const)("a %s save still asks, and its draft is there on the way back", async reply => {
+      const { sent, own, other, land } = await saveThenFight(true, reply);
+      await land();
+      await go(other);
+      await userEvent.click(within(dialog()!).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => expect(currentUrl()).toBe(fight));
+      await go(own);
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+      expect(sent).toHaveLength(1);
+    });
+
+    test("until it is answered a link asks; the answer closes the question and the link goes on", async () => {
+      const { other, land } = await saveThenFight(true);
+      await go(other);
+      expect(dialog()).toBeVisible();
+      await land();
+      await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+      expect(await sheet("Old Bram")).toBeVisible();
+    });
+
+    test.each([
+      { isGm: true, edit: "a field" }, { isGm: false, edit: "a field" }, { isGm: true, edit: "training text not added yet" },
+    ])("back before the answer, $edit changed since is kept and asked about (GM $isGm)", async ({ isGm, edit }) => {
+      const { own, other, land } = await saveThenFight(isGm);
+      await go(own);
+      const training = edit !== "a field";
+      if (training) await userEvent.click(await screen.findByRole("button", { name: "Proficiencies and languages" }));
+      const box = () => training ? screen.getByRole("textbox", { name: "Languages" }) : notes();
+      await waitFor(() => expect(box()).toBeEnabled());
+      const text = training ? "Sylvan" : "Training soon. At dawn.";
+      fireEvent.change(box(), { target: { value: text } });
+      await land();
+      act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
+      expect(box()).toHaveValue(text);
+
+      await leave(() => go(other), "keep");
+      await waitFor(() => expect(currentUrl()).toBe(own));
+      expect(box()).toHaveValue(text);
+    });
+
+    test("back before the answer, a language half typed that so far names a listed one is not lost", async () => {
+      const { own, land } = await saveThenFight(true);
+      await go(own);
+      await userEvent.click(await screen.findByRole("button", { name: "Proficiencies and languages" }));
+      const box = await screen.findByRole("textbox", { name: "Languages" });
+      await waitFor(() => expect(box).toBeEnabled());
+      const listed = nerisVoss.build.training.languages[0];
+      fireEvent.change(box, { target: { value: listed } });
+      await land();
+      expect(box).toHaveValue(listed);
+    });
+
+    test("back before the answer, it empties the draft and closes the question a row asked; the row then opens at once", async () => {
+      const { own, land } = await saveThenFight(true);
+      await go(own);
+      await screen.findByRole("textbox", { name: "Progression notes" });
+      press(row("Old Bram"));
+      expect(question()).toBeVisible();
+      await land();
+      await waitFor(() => expect(question()).not.toBeInTheDocument());
+      // The draft goes only once the sheet under it has the saved value.
+      expect(notes()).toHaveValue("Training soon.");
+      expect(screen.getByRole("button", { name: "Back to sheet" })).toHaveFocus();
+      expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+
+      // The dropped question leaves nothing behind: closing Details returns to the stop, not to the sheet.
+      await userEvent.click(within(editor()!).getByRole("button", { name: "Close" }));
+      expect(screen.getByRole("button", { name: "Back to sheet" })).toBeVisible();
+      press(row("Old Bram"));
+      expect(question()).not.toBeInTheDocument();
       expect(await sheet("Old Bram")).toBeVisible();
     });
   });
@@ -792,6 +948,86 @@ describe("leaving a build editor with unsaved changes", () => {
     press(row("Neris Voss"));
     expect(await sheet()).toBeVisible();
     expect(editor()).not.toBeInTheDocument();
+  });
+
+  describe("the creature's draft goes while Resume asks", () => {
+    /** Holds the creature's save until it is let go with an answer. */
+    function holdMayorSave() {
+      const held = deferred<"saved" | "failed">();
+      server.use(http.put(`/api/dnd5e/entities/${npc.templateId}`, async () => await held.promise === "saved"
+        ? json({ entity: { ...npc, name: "The Old Mayor" } })
+        : json({ message: "The entity could not be saved." }, 500)));
+      return (answer: "saved" | "failed") => act(async () => held.resolve(answer));
+    }
+
+    /** The character's edits are as they were, on her address, and save. */
+    async function expectDetailsSave(user: ReturnType<typeof userEvent.setup>) {
+      await expectStillEditing();
+      expect(row("Neris Voss")).toHaveAttribute("aria-selected", "true");
+      const saves: unknown[] = [];
+      server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async ({ request }) => {
+        saves.push(await request.json());
+        return json(nerisVoss);
+      }));
+      await user.click(within(editor()!).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saves).toMatchObject([{ build: { progressionNotes: "Training soon." } }]));
+    }
+
+    test("discarding it closes the question, and the character's edits stay and save", async () => {
+      const user = userEvent.setup();
+      await mayorWaits(user);
+      await openBuild(user);
+      await user.click(resume());
+      expect(question()).toBeInTheDocument();
+
+      // By keyboard: in the split pane jsdom presses land on the separator, which takes focus.
+      act(() => discardMayor().focus());
+      await user.keyboard("{Enter}");
+      expect(unsavedBar()).not.toBeInTheDocument();
+      expect(question()).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Back to sheet" })).toHaveFocus();
+      await expectDetailsSave(user);
+    });
+
+    test("its save landing closes the question, and the character's edits stay and save", async () => {
+      const user = userEvent.setup();
+      const answer = holdMayorSave();
+      await mayorWaits(user, { saving: true });
+      await openBuild(user);
+      await user.click(resume());
+      expect(question()).toBeInTheDocument();
+
+      await answer("saved");
+      await waitFor(() => expect(unsavedBar()).not.toBeInTheDocument());
+      expect(question()).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Back to sheet" })).toHaveFocus();
+      await expectDetailsSave(user);
+    });
+
+    test("its save failing keeps the draft and the question, and Discard changes resumes it", async () => {
+      const user = userEvent.setup();
+      const answer = holdMayorSave();
+      await mayorWaits(user, { saving: true });
+      await openBuild(user);
+      await leave(async () => {
+        await user.click(resume());
+        await answer("failed");
+      }, "discard");
+      await expectMayorResumed();
+      expect(await screen.findByText("The entity could not be saved.")).toBeVisible();
+    });
+
+    test("a leave asked after Resume keeps its question, and its answer applies to that leave", async () => {
+      const user = userEvent.setup();
+      await mayorWaits(user);
+      await openBuild(user);
+      await user.click(resume());
+      await user.click(sectionTab("Items"));
+      await user.click(discardMayor());
+      expect(question()).toBeInTheDocument();
+      await user.click(within(question()!).getByRole("button", { name: "Discard changes" }));
+      expect(sectionTab("Items")).toHaveAttribute("aria-selected", "true");
+    });
   });
 
   test("Resume beside a clean build opens the creature's edit without a question", async () => {
@@ -1076,6 +1312,200 @@ describe("leaving a build editor with unsaved changes", () => {
 
     await act(async () => saved.resolve());
     expect(await screen.findByText("Build saved.")).toBeVisible();
+  });
+});
+
+describe("focus after Retry", () => {
+  const retry = () => screen.getByRole("button", { name: "Retry" });
+  const heading = (view = "character sheet") => within(screen.getByRole("article", { name: `${nerisVoss.entity.name} ${view}` })).getByRole("heading", { level: 2, name: nerisVoss.entity.name });
+  type Answer = "sheet" | "error" | "gone";
+
+  /** Opens Neris. Every sheet read answers with `state.answer`, once `state.gate` opens. */
+  async function open(width: number, isGm: boolean, first: Answer) {
+    installMatchMedia(width);
+    const state: { answer: Answer; gate?: Promise<void> } = { answer: first };
+    const reads = serveCharacters();
+    const writes: string[] = [];
+    server.use(
+      http.get(`/api/dnd5e/entities/${pcId}/pc-sheet`, async () => {
+        reads.push(pcId);
+        await state.gate;
+        return state.answer === "sheet" ? json(nerisVoss) : state.answer === "gone" ? json({ message: "Not found" }, 404) : json({ message: "The sheet could not be read." }, 500);
+      }),
+      http.post(`/api/dnd5e/entities/${pcId}/pc-sheet/commands`, () => { writes.push("command"); return json(nerisVoss); }),
+      http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, () => { writes.push("build"); return json(nerisVoss); }),
+    );
+    const { queryClient } = renderCompendium(isGm ? url : `${url}&view=mine`, isGm);
+    if (first === "error") await screen.findByRole("button", { name: "Retry" });
+    else await sheet();
+    return { state, reads, writes, queryClient, user: userEvent.setup() };
+  }
+
+  /** The player's list no longer has Neris. */
+  const dropNeris = (left = [newPc.entity]) => server.use(
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: left.map(entity => ({ ...entity, gm: { hidden: false, libraryHidden: false } })) })),
+  );
+
+  /** The watch joined and nothing is being read, so every late focus move has had its chance. */
+  const settled = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+
+  const hosts = [["a player on a phone", 390, false], ["a player on a desktop", 1280, false], ["the GM's pane", 1280, true], ["the GM's narrow reader", 390, true]] as const;
+
+  test.each(hosts)("%s: a repeated failure keeps Retry focused and a slow success focuses the character's name", async (_, width, isGm) => {
+    const { state, reads, writes, user } = await open(width, isGm, "error");
+    await settled();
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(retry()).toHaveFocus();
+
+    const slow = deferred<void>();
+    Object.assign(state, { answer: "sheet", gate: slow.promise });
+    const before = reads.length;
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(screen.getByText("Loading character sheet…")).toBeVisible();
+    await act(async () => slow.resolve());
+    await waitFor(() => expect(heading()).toHaveFocus());
+    await settled();
+    expect(heading()).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(reads.length).toBeGreaterThan(before);
+    await user.tab();
+    expect(heading()).not.toHaveFocus();
+    expect(heading()).not.toHaveAttribute("tabindex");
+    expect(writes).toEqual([]);
+  });
+
+  test.each(hosts)("%s: a retry that finds the character unavailable leaves focus on what is shown instead", async (_, width, isGm) => {
+    const { state, user } = await open(width, isGm, "error");
+    await settled();
+    if (!isGm) dropNeris();
+    state.answer = "gone";
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    const shown = isGm ? screen.getByText("This character is not available to you.") : screen.getByRole("button", { name: "Show Old Bram" });
+    expect(shown).toBeVisible();
+    expect(shown).toHaveFocus();
+  });
+
+  test.each([390, 1280])("a player at %i whose last character is gone is left on the message", async width => {
+    const { state, user } = await open(width, false, "error");
+    await settled();
+    dropNeris([]);
+    state.answer = "gone";
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(screen.getByRole("heading", { name: "Create your character" })).toBeVisible();
+    expect(screen.getByText("This character is not available to you.")).toHaveFocus();
+  });
+
+  test.each([390, 1280])("a player's list at %i that drops the character during a slow retry leaves focus on the way back", async width => {
+    const { state, queryClient, user } = await open(width, false, "error");
+    await settled();
+    const slow = deferred<void>();
+    Object.assign(state, { answer: "gone", gate: slow.promise });
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    dropNeris();
+    await act(() => queryClient.invalidateQueries({ queryKey: MY_CHARACTER_KEYS.all }));
+    await settled();
+    expect(screen.getByRole("button", { name: "Show Old Bram" })).toHaveFocus();
+    await act(async () => slow.resolve());
+    await settled();
+    expect(screen.getByRole("button", { name: "Show Old Bram" })).toHaveFocus();
+  });
+
+  test.each([true, false])("a retry never takes focus back from a control used meanwhile (GM %s)", async isGm => {
+    const { state, user } = await open(1280, isGm, "error");
+    await settled();
+    const slow = deferred<void>();
+    Object.assign(state, { answer: "sheet", gate: slow.promise });
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    const elsewhere = within(screen.getByRole("tablist", { name: "Compendium sections" })).getByRole("tab", { name: "Entities" });
+    act(() => elsewhere.focus());
+    await act(async () => slow.resolve());
+    await sheet();
+    await settled();
+    expect(elsewhere).toHaveFocus();
+  });
+
+  test("a switch to another character during a slow retry keeps focus on the switcher", async () => {
+    const { state, user } = await open(390, false, "error");
+    await settled();
+    const slow = deferred<void>();
+    Object.assign(state, { answer: "sheet", gate: slow.promise });
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    const switcher = screen.getByRole("combobox", { name: "Character" });
+    await user.selectOptions(switcher, "Old Bram");
+    await sheet("Old Bram");
+    await act(async () => slow.resolve());
+    await settled();
+    expect(switcher).toHaveFocus();
+  });
+
+  test.each(hosts)("%s: a failed reread of a shown sheet offers one Retry, which returns focus to the name", async (_, width, isGm) => {
+    const { state, writes, user } = await open(width, isGm, "sheet");
+    await settled();
+    state.answer = "error";
+    act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
+    await screen.findByRole("alert");
+    await settled();
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(retry()).toHaveFocus();
+    state.answer = "sheet";
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(heading()).toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Hit points.*Edit vitals/i })).toBeEnabled();
+    expect(writes).toEqual([]);
+  });
+
+  test.each([true, false])("a failed reread behind Build returns focus to the character's name in Build (GM %s)", async isGm => {
+    const { state, writes, user } = await open(1280, isGm, "sheet");
+    await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+    await user.click(screen.getByRole("menuitem", { name: "Build" }));
+    await screen.findByRole("article", { name: "Neris Voss build" });
+    await settled();
+    state.answer = "error";
+    act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
+    await screen.findByRole("button", { name: "Retry" });
+    state.answer = "sheet";
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(heading("build")).toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
+  test("a failed watch keeps its own Retry until it joins, then focuses the name and allows edits", async () => {
+    let joins: "no" | "yes" = "no";
+    fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => joins === "yes" ? { success: true } : { success: false, error: "Could not follow this character." });
+    const { user } = await open(390, false, "sheet");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not follow this character.");
+    const vitals = { name: /Hit points.*Edit vitals/i };
+    expect(screen.queryByRole("button", vitals)).not.toBeInTheDocument();
+    act(() => retry().focus());
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(retry()).toHaveFocus();
+    joins = "yes";
+    await user.keyboard("{Enter}");
+    await settled();
+    expect(heading()).toHaveFocus();
+    expect(screen.getByRole("button", vitals)).toBeEnabled();
   });
 });
 

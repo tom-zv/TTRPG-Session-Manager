@@ -884,7 +884,7 @@ export function calculatePcPlaySheet(
   return monkView(wizard, build, active, worn, status);
 }
 
-/** Read projection. Missing documents remain virtual at revision zero. */
+/** Read projection. Missing documents use defaults independently of their revisions. */
 export function projectPcSheet(input: PcSheetInput): PcSheet {
   const { entity, context } = input;
   const build = input.build ?? initialPcBuild(entity);
@@ -897,7 +897,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
     exhaustion: play.exhaustion,
   };
   return {
-    entity, build, play, revisions, context, vitals,
+    entity, build, hasStoredBuild: input.build != null, play, revisions, context, vitals,
     inventory: { items, revision: revisions.inventory },
     calculated: calculatePcPlaySheet(entity, build, play, items, { context, vitals }),
     legacyFeatures: legacyPcFeatures(entity),

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
-import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
+import type { PcConditionId, PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { PcSheetFocus, PcSheetTab, PcCommandOutcome } from "./adapter.js";
 import { BrowserActiveContext } from "../browser/BrowserLayout.js";
 import { PcSheetFrame, type PcSheetFrameProps } from "./PcSheetFrame.js";
@@ -265,19 +265,32 @@ describe("PcSheetFrame play-state commands", () => {
     expect(line).toHaveAttribute("data-health", "critical");
   });
 
-  test("the identity line names a lineage taken as its species' choice by the feature it holds", () => {
-    const sheet = realSheet("highElfHeld");
-    expect(sheet.build.lineage).toBeUndefined();
-    renderFrame({}, { sheet });
-    expect(screen.getByText("Elf – High Elf Lineage")).toBeVisible();
-    expect(screen.queryByText("Elf", { exact: true })).not.toBeInTheDocument();
-  });
-
-  test("10cut-R1: a name typed beside a lineage the species' choice gave does not stand in for the held lineage", () => {
-    const sheet = realSheet("highElfHeld");
+  test.each(["highElfHeld", "highElfHidden"] as const)("10cut-R1: %s takes precedence over a stray typed lineage", name => {
+    const elf = realSheet(name);
+    const sheet = { ...elf, lineageFeatureId: elf.build.features[0].id };
     renderFrame({}, { sheet: { ...sheet, build: { ...sheet.build, lineage: "Wood Elf" } } });
     expect(screen.getByText("Elf – High Elf Lineage")).toBeVisible();
     expect(screen.queryByText("Wood Elf")).not.toBeInTheDocument();
+  });
+
+  test("a homebrew gift before the hidden lineage does not replace the character's identity", () => {
+    const gift: PcFeature = { id: "gift" as PcFeatureId, name: "Duskborn", category: "species", paragraphs: [], choices: [],
+      source: { name: "Duskborn" }, from: { ref: "species", choice: "kin-gift" } };
+    const moon: PcFeature = { ...gift, id: "moon" as PcFeatureId, name: "Moonshadow",
+      source: { name: "Moonshadow" }, from: { ref: "species", choice: "descent" } };
+    const species = { name: "Wildkin", choices: [gift, moon].map(feature => ({
+      key: feature.from!.choice, selections: [{ key: feature.id, label: feature.name }],
+    })) };
+    const sheet = { ...nerisVoss, lineageFeatureId: moon.id, build: { ...nerisVoss.build, species, features: [gift, moon], lineage: undefined } };
+    renderFrame({}, { sheet });
+    expect(screen.getByText("Moonshadow")).toBeVisible();
+  });
+
+  test.each([["Moonshadow", "Moonshadow"], [undefined, "Wildkin"]] as const)("an unconfirmed species pick leaves the saved identity %s alone", (lineage, expected) => {
+    const gift: PcFeature = { id: "gift" as PcFeatureId, name: "Duskborn", category: "species", paragraphs: [], choices: [],
+      source: { name: "Duskborn" }, from: { ref: "species", choice: "kin-gift" } };
+    renderFrame({}, { sheet: { ...nerisVoss, build: { ...nerisVoss.build, species: { name: "Wildkin" }, features: [gift], lineage } } });
+    expect(screen.getByText(expected)).toBeVisible();
   });
 
   test("combat vitals only render on Play while rests stay in the persistent header", async () => {

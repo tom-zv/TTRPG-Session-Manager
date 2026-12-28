@@ -124,8 +124,7 @@ export function previewVitals(
   const { build } = preview;
   const { owed, confirmedMaximum } = previewMaximum(sheet, build, preview.entity.abilityScores.con, base, typed, gained);
   const { maximum } = confirmedMaximum;
-  // Before the first save (revision zero) the save may find that nobody typed the AC, and derives it from then on.
-  const shown = sheet.revisions.build === 0 ? pcWithDerivedFirstArmor(build, sheet.entity, sheet.inventory.items) : build;
+  const shown = sheet.hasStoredBuild ? build : pcWithDerivedFirstArmor(build, sheet.entity, sheet.inventory.items);
   const project = (build: PcBuild) => calculatePcSheetPreview({ ...sheet, entity: { ...sheet.entity, ...preview.entity }, build });
   const { ac, size } = project(shown);
   const before = contributions(sheet.build, sheet);

@@ -2,6 +2,7 @@ import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginText, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { withoutRetiredPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -149,6 +150,9 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
   const [draft, setDraft] = useState<ResourceDraft>(() => draftFromConfig(opening));
   const [error, setError] = useState<string>();
   const sharedWith = pool ? poolSharers(sheet.build, pool.id, feature.id) : [];
+  // The submitted build keeps shared pools until the server checks for a remaining provider.
+  const losesPool = pool && sharedWith.length > 0
+    && !withoutRetiredPools(sheet.build, applyUses(sheet.build, feature.id, pool.id)).pools.some(entry => entry.id === pool.id);
   // What a later option adds to the recovery counts while the uses follow their rule: a counter made manual keeps its own.
   const recovery = (draft?.scaled && sheet.calculated.pools.find(entry => entry.id === pool?.id)?.recovery) || pool?.recovery;
   const detailedRecovery = recovery && (recovery.length > 1 || recovery.some(rule => "amount" in rule || rule.fromLevel !== undefined));
@@ -173,7 +177,11 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
         <p className={styles.muted}>Recovers: {recoveryLabel(recovery)}. Kept unless you change when it recovers.</p>
       )}
       {sharedWith.length > 0 && (
-        <p className={styles.muted}>Shared with {sharedWith.join(", ")}: changes apply to all of them, and it stays theirs if you stop tracking it here.</p>
+        <p className={styles.muted}>
+          {losesPool
+            ? `Changes affect everyone sharing this counter. If you stop tracking here, ${new Intl.ListFormat("en").format(sharedWith)} will also lose access to ${pool.label}.`
+            : `Shared with ${sharedWith.join(", ")}: changes apply to all of them, and it stays theirs if you stop tracking it here.`}
+        </p>
       )}
       <ResourceConfigFields value={draft} onChange={setDraft} error={error} scaling={poolScaling(sheet, pool?.id)} />
       <SaveFeedback save={save} />

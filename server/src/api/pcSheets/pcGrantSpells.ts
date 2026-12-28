@@ -10,12 +10,24 @@ import { readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptio
 import { findGrantSpellIds } from "src/api/compendium/spells/grantSpells.js";
 import { fetchSpellById, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 
+/** The ID of the compendium spell each grant names, by the players' rule: undefined when the campaign has none. Looks all names up at once. */
+export async function grantedSpellIds(
+  connection: PoolConnection, campaignId: number | null, option: PcCatalogOptionDetail, spells: readonly PcGrantSpell[],
+): Promise<(number | undefined)[]> {
+  const named = spells.filter(({ spellId }) => spellId === undefined);
+  const found = await findGrantSpellIds(connection, campaignId, option, named);
+  return spells.map(spell => {
+    if (spell.spellId !== undefined) return spell.spellId;
+    const ids = found[named.indexOf(spell)];
+    return (spell.preferRevised ? ids?.revisedId : undefined) ?? ids?.id;
+  });
+}
+
 /** The compendium spell an option's grant names, read by the players' rule: null when the campaign cannot use it. */
 export async function findGrantSpell(
   connection: PoolConnection, campaignId: number | null, option: PcCatalogOptionDetail, spell: PcGrantSpell,
 ): Promise<SpellWithTags | null> {
-  const found = spell.spellId === undefined ? (await findGrantSpellIds(connection, campaignId, option, [spell]))[0] : undefined;
-  const id = spell.spellId ?? (spell.preferRevised ? found?.revisedId : undefined) ?? found?.id;
+  const [id] = await grantedSpellIds(connection, campaignId, option, [spell]);
   return id === undefined ? null : fetchSpellById(connection, id, { isGm: false, campaignId });
 }
 

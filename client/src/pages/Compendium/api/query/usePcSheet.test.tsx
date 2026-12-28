@@ -1,5 +1,5 @@
-import { onlineManager } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
@@ -7,12 +7,14 @@ import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSu
 import { guardianWolf, withHide } from "shared/domain/encounters/dnd5e/pcDruid/guardian.testSupport.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { boundNeris, nerisVoss, NERIS_IDS, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { useUpdateDnD5eEntity } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders } from "src/test/render.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { reconcileItemWrite } from "./itemCache.js";
+import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { reconcileSpellWrite } from "./spellCache.js";
 import { usePcCatalogUsage } from "./usePcCatalog.js";
@@ -271,9 +273,52 @@ describe("PC sheet scoped data", () => {
     await waitFor(() => expect(api.writes).toBe(1));
     rerender({ campaignId: null });
     held.release();
-    await waitFor(() => expect(outcome).toEqual({ kind: "unavailable" }));
+    await waitFor(() => expect(outcome).toEqual({ kind: "unavailable", stored: true }));
     expect(queryClient.getQueryData(key)).toBeUndefined();
     expect(queryClient.getQueryData(INVENTORY_KEYS.projection(viewer, entityId))).toBeUndefined();
+  });
+
+  test("a write stored after its sheet closed still marks the lists that show the character stale", async () => {
+    const api = serverSheet();
+    const { result, queryClient, unmount } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.entity.name).toBe("Neris Voss"));
+    const lists = [MY_CHARACTER_KEYS.list(viewer.userId, viewer.campaignId), ENTITY_KEYS.summaryLists()];
+    for (const list of lists) queryClient.setQueryData(list, []);
+    const held = deferred();
+    api.holdWrite(held.promise);
+    const outcome = result.current.run(command);
+    await waitFor(() => expect(api.writes).toBe(1));
+    unmount();
+    held.release();
+    expect(await outcome).toEqual({ kind: "unavailable", stored: true });
+    expect(lists.map(list => queryClient.getQueryState(list)?.isInvalidated)).toEqual([true, true]);
+    expect(queryClient.getQueryData(key)).toBeUndefined();
+  });
+
+  test("a write stored after its sheet closed is known as stored while another reader's refresh stalls", async () => {
+    const api = serverSheet();
+    const first = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(first.result.current.data?.entity.name).toBe("Neris Voss"));
+    const { queryClient } = first;
+    const second = renderHook(() => usePcSheet(viewer, entityId), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(second.result.current.data?.entity.name).toBe("Neris Voss"));
+    const write = deferred();
+    const read = deferred();
+    api.holdWrite(write.promise);
+    let outcome: unknown;
+    void first.result.current.run(command).then(value => { outcome = value; });
+    await waitFor(() => expect(api.writes).toBe(1));
+    first.unmount();
+    const reads = api.reads;
+    api.holdRead(read.promise);
+    write.release();
+    await waitFor(() => expect(api.reads).toBe(reads + 1));
+    expect(outcome).toBeUndefined();
+    await waitFor(() => expect(outcome).toEqual({ kind: "unavailable", stored: true }), { timeout: 4000 });
+    read.release();
+    await waitFor(() => expect(spent(second.result.current.data!)).toBe(0));
   });
 
   test("an item write in another section refreshes an open GM sheet", async () => {
@@ -327,6 +372,16 @@ describe("PC sheet scoped data", () => {
     await act(async () => { await refreshPcSheet(rendered.queryClient, viewer, entityId); });
     expect(screen.getByText("second: Neris Voss")).toBeInTheDocument();
     expect(api.reads).toBe(2);
+  });
+
+  test("a refresh with an older virtual build keeps the saved build and its armor precedence together", async () => {
+    const api = serverSheet();
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.hasStoredBuild).toBe(true));
+    api.replace(reprojectSheet(nerisVoss, { build: null, revisions: { ...nerisVoss.revisions, build: 2 } }));
+    await act(async () => { await result.current.refetch(); });
+    expect(result.current.data?.build).toEqual(nerisVoss.build);
+    expect(result.current.data?.hasStoredBuild).toBe(true);
   });
 
   test("a later live binding and independent build and inventory changes win over a late command", async () => {

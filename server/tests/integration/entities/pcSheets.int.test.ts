@@ -179,6 +179,29 @@ describe('who can read and write a character sheet', () => {
 });
 
 describe('catalog vitals in the sheet and stat block', () => {
+  test.each([false, true])('the first build after a GM edit derives AC unless the player supplies it (explicit: %s)', async explicit => {
+    const { owner, read, editStatBlock, saveBuild, id, legacy } = await setup();
+    const fresh = await read();
+    expect(fresh.hasStoredBuild).toBe(false);
+    await editStatBlock({ alignment: 'CG' }).expect(200);
+    const stale = (await saveBuild(owner.token, { expectedRevision: 0, build: fresh.build }).expect(409)).body as PcSheetConflict;
+    expect(stale).toMatchObject({ domain: 'build', sheet: { hasStoredBuild: false, revisions: { build: 1 } } });
+    expect(await storedBuild(id)).toBeNull();
+    const edited = await read();
+    expect(edited.hasStoredBuild).toBe(false);
+    const grant = await catalogOption('feat', 'Guard', { metadata: { armorBonus: { when: 'always', amount: 1 } } });
+    const saved = (await saveBuild(owner.token, {
+      expectedRevision: edited.revisions.build, build: { ...wizard(edited.build, 1), features: [feature('guard', grant)] },
+      ...(explicit && { entity: { ac: 12 } }),
+    }).expect(200)).body as PcSheet;
+    const total = explicit ? 12 : 13;
+    for (const sheet of [saved, await read()]) {
+      expect(sheet).toMatchObject({ hasStoredBuild: true, revisions: { build: 2 }, calculated: { ac: { total } } });
+      expect(sheet.calculated.ac.manual).toBe(explicit ? 12 : undefined);
+    }
+    expect((await legacy()).ac).toBe(total);
+  });
+
   test('hidden duplicate grants count once for both viewers and in a preview removing either copy', async () => {
     const { gm, owner, read, saveBuild, id } = await setup();
     const metadata = {

@@ -26,6 +26,15 @@ function project(build?: PcBuild, base = entity) {
   } });
 }
 
+test("a stat-block revision and a stored copy of the defaults are distinct from a first build", () => {
+  const fresh = project();
+  expect(fresh.hasStoredBuild).toBe(false);
+  const input = { entity, context: fresh.context, revisions: { build: 1 } };
+  const edited = projectPcSheet({ ...input, build: null });
+  expect(edited).toMatchObject({ hasStoredBuild: false, revisions: { build: 1 } });
+  expect(projectPcSheet({ ...input, build: edited.build }).hasStoredBuild).toBe(true);
+});
+
 function pcClass(name: string, level: number, spellcasting?: PcClass["spellcasting"]): PcClass {
   return { id: name as PcClass["id"], origin: { name }, level, hitDie: 8, spellcasting };
 }

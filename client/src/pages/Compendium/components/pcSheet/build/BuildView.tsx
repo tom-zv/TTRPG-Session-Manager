@@ -82,6 +82,11 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
   const leaving = useRef<object | null>(null);
   // Discard for a waiting leave closed Build already, so Back to sheet's own leave does not close it twice.
   const closedByDiscard = useRef(false);
+  // A leave waits only on unsaved Details: once those are stored, Details asks nothing and the leave is dropped.
+  const onDetailsDirty = useCallback((dirty: boolean) => {
+    if (!dirty) leaving.current = null;
+    setDetailsDirty(dirty);
+  }, []);
   /**
    * Details closes. Its own Close, or Discard after its own Cancel, returns to the stop (X29), with
    * focus on the section's entry in the rail; Discard for a waiting leave closes Build as the leave asked.
@@ -358,7 +363,7 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
                 leaveGuard={detailsGuard}
                 onGuardedChange={setDetailsGuarded}
                 details={{
-                  onDirtyChange: setDetailsDirty,
+                  onDirtyChange: onDetailsDirty,
                   onRetryChange,
                   saveLocked: stopPending,
                   leavePrompt: { slot: promptSlot, focus: backRef },

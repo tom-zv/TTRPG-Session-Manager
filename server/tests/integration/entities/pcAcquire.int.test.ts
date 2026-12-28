@@ -258,6 +258,51 @@ describe('Custom Lineage through Build', () => {
 });
 
 describe('acquiring catalog options with a build save', () => {
+  test('a homebrew gift before the lineage does not displace it when either link is hidden or the species is removed', async () => {
+    const { save, read, create, hide, remove, owner, stored } = await setup();
+    const gift = await create({ kind: 'species', name: 'Duskborn', description: 'At dusk.' });
+    const moon = await create({ kind: 'lineage', name: 'Moonshadow', description: 'By moonlight.' });
+    const kin = await create({ kind: 'species', name: 'Wildkin', description: 'Of the wild.', choices: [
+      { kind: 'catalog', key: 'kin-gift', label: 'Gift', count: 1, optionIds: [gift.id] },
+      { kind: 'lineage', key: 'descent', label: 'Descent', count: 1, optionIds: [moon.id] },
+    ] });
+    const first = await read();
+    const selections = [gift, moon].map(({ id, name }, index) => ({
+      key: kin.choices[index].key, selections: [{ key: `new-${id}`, label: name, catalogId: id }],
+    }));
+    const saved = (await save({
+      expectedRevision: first.revisions.build, build: { ...first.build, species: pcBuildOrigin(kin) },
+      acquire: [{ optionId: kin.id, selections, keys: selections.map(({ key, selections: [pick] }) => `${kin.id}:feature:choice.${key}.${pick.catalogId}`) }],
+    }).expect(200)).body as PcSheet;
+    const picks = saved.build.features.filter(feature => feature.from?.ref === 'species' && feature.category === 'species');
+    expect(picks.map(feature => feature.name)).toEqual(['Duskborn', 'Moonshadow']);
+    const before = await stored();
+    await hide(moon.id);
+    const hiddenLineage = await read(owner.token);
+    await hide(kin.id);
+    const hidden = await read(owner.token);
+    expect(hidden.build.species?.catalogId).toBeUndefined();
+    expect(hidden.build.features.find(feature => feature.id === picks[1].id)?.source.catalogId).toBeUndefined();
+    expect(hidden).toMatchObject({ lineageFeatureId: picks[1].id });
+    expect(saved).toMatchObject({ lineageFeatureId: picks[1].id });
+    expect(hiddenLineage).toMatchObject({ lineageFeatureId: picks[1].id });
+    expect(catalogIds(hidden)).not.toContain(moon.id);
+    expect(catalogIds(hidden)).not.toContain(kin.id);
+    expect(hidden.featureCatalog?.[kin.id]).toBeUndefined();
+    expect(hidden.featureCatalog?.[moon.id]).toBeUndefined();
+    const training = { ...hidden.build.training, languages: ['Common', 'Dwarvish', 'Elvish'] };
+    await save({ expectedRevision: hidden.revisions.build, build: { ...hidden.build, training } }, owner.token).expect(200);
+    expect((await stored())?.build).toEqual({ ...before!.build, training });
+    await hide(kin.id, false);
+    await hide(moon.id, false);
+    expect(await read(owner.token)).toMatchObject({ lineageFeatureId: picks[1].id });
+    await remove(kin.id).expect(204);
+    const removed = await read(owner.token);
+    expect(removed.build.species?.catalogId).toBeUndefined();
+    expect(removed.featureCatalog?.[kin.id]).toBeUndefined();
+    expect(removed.lineageFeatureId).toBe(picks[1].id);
+  });
+
   test('Undo Warlock 5 keeps the Ascendant Step and Levitate picked on reopening Warlock 2', async () => {
     const { save, read, create, createSpell, detail, levelTo, owner } = await setup();
     const levitate = await createSpell('Levitate', false, 2);

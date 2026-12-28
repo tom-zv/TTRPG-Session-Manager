@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FiChevronRight } from "react-icons/fi";
 import type {
@@ -480,10 +480,26 @@ export function useDetailsDraft(owner?: string) {
     setPendingTraining(EMPTY_PENDING_TRAINING);
     setChanged(null);
   }
+  const latest = useRef({ draft, pendingTraining });
+  useLayoutEffect(() => {
+    latest.current = { draft, pendingTraining };
+  }, [draft, pendingTraining]);
+  /**
+   * Drops the draft a save has stored, also after the editor that sent it closed. A draft changed since
+   * then stays whole, as does one begun later or for another character. So does text typed since and not
+   * added yet, even while it only repeats a listed entry: the rest of the word may be on its way.
+   */
+  const dropStored = useCallback((base: PcSheet, fields: BuildFields, sentText: Record<Training, string>) => {
+    const { draft: held, pendingTraining: text } = latest.current;
+    if (held?.base !== base || !sameJson({ ...held.fields, training: resolveTraining(held.fields.training, text) }, fields)) return;
+    if ((Object.keys(TRAINING) as Training[]).some(key => text[key] !== "" && text[key] !== sentText[key])) return;
+    setDraft(null);
+    setPendingTraining(EMPTY_PENDING_TRAINING);
+  }, []);
   // The editor can close in the update that empties the draft, before it says so.
   const stored = draft !== null || Object.values(pendingTraining).some(text => text !== "");
   return {
-    section, setSection, draft, setDraft, pendingTraining, setPendingTraining,
+    section, setSection, draft, setDraft, pendingTraining, setPendingTraining, dropStored,
     /** The character the draft holds unsaved changes to, as the editor last said; kept while it is unmounted. */
     unsaved: stored ? changed : null,
     setChanged,
@@ -530,7 +546,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const advancementId = useId();
   const fieldsId = useId();
   const layout = useContext(BuildLayoutContext);
-  const { draft, setDraft, pendingTraining, setPendingTraining, section: shown, setChanged } = details.session;
+  const { draft, setDraft, pendingTraining, setPendingTraining, section: shown, setChanged, dropStored } = details.session;
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   const retryRef = useRef<HTMLButtonElement | null>(null);
@@ -594,7 +610,9 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
       if (leaving.current !== waiting) return;
       leaving.current = null;
       if (promptFor.current !== "leave") return;
-      const focused = keepRef.current?.parentElement?.contains(document.activeElement) === true;
+      // Also when focus went with the control that ended the leave (Discard in the unsaved bar).
+      const active = document.activeElement;
+      const focused = !active || active === document.body || keepRef.current?.parentElement?.contains(active) === true;
       closePrompt();
       if (focused) refocus("leave");
     };
@@ -639,6 +657,22 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     };
     // The prompt moves when Cancel takes over a leave's question: focus Keep editing where it is now.
   }, [showConfirmDiscard, prompt, leaveFocus]);
+
+  // A save sent before this editor opened was stored while it asked: the question asks about nothing. It closes as a
+  // withdrawn one does. A held address then goes on by itself, and a control waits to be used again.
+  const settledQuestion = prompt !== null && !dirty && !pending;
+  useEffect(() => {
+    if (!settledQuestion) return;
+    const by = promptFor.current;
+    promptFor.current = null;
+    leaving.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the question ends with the draft it was about
+    setPrompt(null);
+    // Focus was in the question, which is no longer drawn.
+    if (!document.activeElement || document.activeElement === document.body) {
+      ((by === "leave" ? leaveFocus?.current : null) ?? cancelRef.current)?.focus();
+    }
+  }, [settledQuestion, leaveFocus]);
 
   const edit = (patch: Partial<BuildFields>) => {
     setDraft(current => {
@@ -725,6 +759,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
           setMessage({ text: outcome.message, failed: true, alert: true });
           break;
         case "unavailable":
+          // This editor is gone, but the draft outlives it: a stored one must not be asked about again.
+          if (outcome.stored) dropStored(base, effectiveFields, pendingTraining);
           setMessage({ text: "This character is not available to you.", alert: true });
           break;
       }

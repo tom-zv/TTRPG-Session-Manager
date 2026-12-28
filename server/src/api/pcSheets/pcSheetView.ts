@@ -17,6 +17,7 @@ import { paladinSpellViews } from "./pcPaladinTurn.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcSelectedLineages } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { isPcUnsentMark, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf, pcTurnedDownOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { isPcMissingLine, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
@@ -36,7 +37,7 @@ import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
 import { projectInventory } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
-import { findGrantSpell, originHoldsSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
+import { grantedSpellIds, originHoldsSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
 import { readPcCatalogLinks, readPcItemRules, type PcSheetRow } from "./pcSheetModel.js";
 import { inventoryViewer, type LockedSheet, type PcSheetViewer } from "./pcSheetAccess.js";
 
@@ -49,6 +50,7 @@ import { inventoryViewer, type LockedSheet, type PcSheetViewer } from "./pcSheet
 // back keeps the stored link (BuildResolver).
 
 export interface LinkScope {
+  lineageFeatureId?: PcSheet["lineageFeatureId"];
   options: ReadonlyMap<number, PcFeatureCatalogEntry>;
   spells: ReadonlySet<number>;
 }
@@ -83,8 +85,13 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
       if (spell.binding && spell.spellId !== undefined) spellIds.add(spell.spellId);
     }
   }
+  let lineageFeatureId: PcSheet["lineageFeatureId"];
   if (optionIds.length > 0) {
-    const rows = await readPcCatalogLinks(connection, optionIds, viewer);
+    const speciesId = build.species?.catalogId;
+    const { rows, lineageKey } = await readPcCatalogLinks(connection, optionIds, viewer, speciesId);
+    if (speciesId !== undefined && lineageKey !== undefined) {
+      lineageFeatureId = pcSelectedLineages(build, speciesId, lineageKey)[0]?.feature?.id;
+    }
     const visibleIds = new Set(rows.map(row => row.id));
     const heldIds = new Set(build.features.map(feature => feature.source.catalogId));
     for (const row of rows) {
@@ -109,7 +116,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   for (const spellId of spellIds) {
     if (await fetchSpellById(connection, spellId, { isGm: viewer.isGm, campaignId: viewer.campaignId })) spells.add(spellId);
   }
-  return { options, spells };
+  return { options, spells, lineageFeatureId };
 }
 
 /**
@@ -246,9 +253,9 @@ async function leftOutSpellReady(
   const option = marked.size ? await readPcCatalogOption({ campaignId, optionId, includeHidden: false }, connection) : null;
   if (!option) return false;
   const taken = takenSpellLines(build, ref);
-  for (const { line, spell } of await originSpellLines(connection, campaignId, build, ref, option)) {
-    if (!marked.has(line) || taken.has(line)) continue;
-    const found = await findGrantSpell(connection, campaignId, option, spell);
+  const left = (await originSpellLines(connection, campaignId, build, ref, option)).filter(({ line }) => marked.has(line) && !taken.has(line));
+  for (const id of await grantedSpellIds(connection, campaignId, option, left.map(({ spell }) => spell))) {
+    const found = id === undefined ? null : await fetchSpellById(connection, id, { isGm: false, campaignId });
     if (found && !originHoldsSpell(build, ref, option, found)) return true;
   }
   return false;
@@ -461,6 +468,7 @@ export async function project(
     ...(druidBeasts ? { druidBeasts } : {}),
     ...sheet,
     ...(wizardBeasts && { wizardBeasts }),
+    ...(scope.lineageFeatureId ? { lineageFeatureId: scope.lineageFeatureId } : {}),
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
     ...(states ? { catalogStates: states } : {}),
     ...(leftOut ? { leftOutClassFeatures: leftOut } : {}),

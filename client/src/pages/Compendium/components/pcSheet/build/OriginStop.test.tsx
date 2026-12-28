@@ -1476,6 +1476,15 @@ describe("Languages and species follow the rules (F2)", () => {
     expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Dwarvish", "Elvish"]);
   });
 
+  test("a typed species can still name its own lineage", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    const { stop } = renderOrigin({ sheet: { ...base, build: { ...base.build, species: { name: "Wildkin" } } } });
+    await focusOn(user, stop, "Species");
+    await user.type(decision(stop, "Species").getByRole("textbox", { name: "Lineage" }), "Moonshadow");
+    expect(stop.getByRole("button", { name: "Species" })).toHaveAccessibleDescription(/Wildkin · Moonshadow/);
+  });
+
   test("N18: a species without lineages asks none, and one with two sizes starts on Medium", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();

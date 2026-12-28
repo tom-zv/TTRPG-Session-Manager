@@ -319,20 +319,32 @@ describe("O9: a choice of the class's first level is drawn once", () => {
   });
 });
 
-test.each(["default", "decline", "manual", "untyped"])("a new class feature offers its AC once on the level save (%s)", async choice => {
+test.each([
+  { choice: "default", ac: 19, revision: 1, armor: "derived" },
+  { choice: "decline", ac: 19, revision: 1, armor: "derived" },
+  { choice: "manual", ac: 19, revision: 1, armor: "manual" },
+  { choice: "untyped", ac: 12, revision: 0, armor: "first" },
+  { choice: "after GM edit", ac: 12, revision: 1, armor: "first" },
+  { choice: "stored", ac: 12, revision: 1, armor: "manual" },
+])("a new class feature offers its AC once on the level save ($choice)", async ({ choice, ac, revision, armor }) => {
   const user = userEvent.setup();
   const sheet = classless(10);
+  const stored = armor === "manual" ? sheet.build : { ...sheet.build, armor: { options: [], manual: null } };
   const { recorder } = renderLevelOne(reprojectSheet(sheet, {
-    // Before the first save, an AC that is only what Dexterity gives counts as one nobody typed.
-    entity: { ...sheet.entity, ac: choice === "untyped" ? 12 : 19, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
-    ...(choice === "untyped" && { revisions: { build: 0, play: 0, inventory: 0 } }),
-    build: { ...sheet.build, armor: choice === "manual" || choice === "untyped" ? { options: [] } : { options: [], manual: null } },
+    entity: { ...sheet.entity, ac, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
+    revisions: { build: revision },
+    build: armor === "first" ? null : stored,
+    inventory: choice === "after GM edit" ? [{
+      rowId: "ring", name: "Ring", equipped: true, quantity: 1,
+      rules: { category: "ring", effects: [{ kind: "armorClass", mode: "bonus", value: 1 }] },
+    }] : [],
   }), runeguardCatalog().map(option => option.id === runeSight.id
     ? { ...option, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } } : option));
   const stop = await pickRuneguard(user);
-  expect(await stop.findByText(/Armor Class 16 with Unarmored Defense/)).toBeVisible();
-  if (choice === "manual") {
-    expect(stop.getByText(/Manual AC 19/)).toBeVisible();
+  const total = choice === "after GM edit" ? 17 : 16;
+  expect(await stop.findByText(new RegExp(`Armor Class ${total} with Unarmored Defense`))).toBeVisible();
+  if (armor === "manual") {
+    expect(stop.getByText(new RegExp(`Manual AC ${ac}`))).toBeVisible();
     expect(stop.queryByRole("checkbox", { name: "Use it" })).toBeNull();
   } else {
     const offer = stop.getByRole("checkbox", { name: "Use it" });
@@ -340,5 +352,5 @@ test.each(["default", "decline", "manual", "untyped"])("a new class feature offe
     if (choice === "decline") await user.click(offer);
   }
   await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
-  expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" || choice === "untyped" ? "formula:monk" : undefined);
+  expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" || armor === "first" ? "formula:monk" : undefined);
 });

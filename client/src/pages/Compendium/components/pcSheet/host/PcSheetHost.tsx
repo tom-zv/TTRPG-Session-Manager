@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
 import { PcSheetUnavailableError } from "../../../api/pcSheetApi.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
@@ -62,8 +63,17 @@ type PcSheetHostProps = PcSheetNavigation & {
   flush?: boolean;
 };
 
+/** What stands in for a character that is gone: the way back to the player's own, or else this message again. */
+const unavailableTarget = () =>
+  document.querySelector<HTMLElement>("[data-show-own]") ?? document.querySelector<HTMLElement>("[data-sheet-unavailable]");
+
 export function PcSheetUnavailable() {
-  return <p className={browserStyles.status}>This character is not available to you.</p>;
+  return (
+    // The player's list can drop the character right after this shows, which replaces it.
+    <p className={browserStyles.status} data-sheet-unavailable="" tabIndex={-1} onFocus={event => handOnFocus(event.currentTarget, unavailableTarget)}>
+      This character is not available to you.
+    </p>
+  );
 }
 
 function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<PcSheetHostProps, "scope" | "entityId" | "viewerRole" | "eligible">) {
@@ -111,7 +121,13 @@ function useSheetWatch({ scope, entityId, viewerRole, eligible = true }: Pick<Pc
     });
   }, [attempt, campaignId, client, eligible, entityId, isGm, userId, viewerRole]);
 
-  return { ready: eligible && campaignId !== null && readyCampaign === campaignId, error, retry: () => setAttempt(value => value + 1) };
+  return {
+    ready: eligible && campaignId !== null && readyCampaign === campaignId, error,
+    /** Keeps the error, and so its Retry, until the watch is ready. */
+    retry: () => setAttempt(value => value + 1),
+    /** Joins again with a new read of the sheet, which answers for the last error. */
+    restart: () => { setError(undefined); setAttempt(value => value + 1); },
+  };
 }
 
 /** The full sheet for a GM's selected PC or an eligible owner character. Key it by viewer scope and entity. */
@@ -126,6 +142,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const catalog = useCompendiumPcCatalog(scope);
   const outer = useRef<HTMLDivElement>(null);
   const layout = usePcSheetLayout(outer);
+  const readRetry = useRef<HTMLButtonElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const setup = useRef<HTMLButtonElement>(null);
   const opener = useRef<"chip" | "setup" | "menu">("menu");
@@ -160,10 +177,26 @@ export function PcSheetHost(props: PcSheetHostProps) {
     sheet, context, role: viewerRole, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
   } : undefined;
 
-  const watchNotice = watch.error && (
+  // A Retry that goes away while it has focus hands it on: to a Retry still offered, or to what the read brought.
+  const afterRetry = () => {
+    // The player's list can also drop the character while the read runs, which takes this host away.
+    if (!outer.current) return unavailableTarget();
+    const target = readRetry.current
+      ?? outer.current.querySelector<HTMLElement>("[data-sheet-unavailable], [data-sheet-body]:not([hidden]) header h2");
+    if (target instanceof HTMLHeadingElement) {
+      // The name takes focus for this only: a press on it must not, so a closing editor can still return it.
+      target.tabIndex = -1;
+      target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+    }
+    return target;
+  };
+  const keepFocus = (event: SyntheticEvent<HTMLButtonElement>) => handOnFocus(event.currentTarget, afterRetry);
+
+  // A failed read also stops the watch. Its Retry restarts both, so the watch has none of its own meanwhile.
+  const watchNotice = watch.error && !query.isError && (
     <div role="alert">
       <p>{watch.error}</p>
-      <Button size="sm" onClick={watch.retry}>Retry</Button>
+      <Button size="sm" onFocus={keepFocus} onClick={event => { keepFocus(event); watch.retry(); }}>Retry</Button>
     </div>
   );
 
@@ -175,11 +208,11 @@ export function PcSheetHost(props: PcSheetHostProps) {
       {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
-          {!detailsRetry && <Button onClick={() => { void query.refetch(); watch.retry(); }}>Retry</Button>}
+          {!detailsRetry && <Button ref={readRetry} onFocus={keepFocus} onClick={event => { keepFocus(event); void query.refetch(); watch.restart(); }}>Retry</Button>}
         </div>
       ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
       {adapter && (
-        <div hidden={!visible} className={fills ? styles.hostFlushInner : undefined}>
+        <div hidden={!visible} data-sheet-body="" className={fills ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
               <BuildStatusScope>

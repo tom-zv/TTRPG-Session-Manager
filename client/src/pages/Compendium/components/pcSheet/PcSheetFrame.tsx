@@ -210,7 +210,7 @@ function XpChip() {
 function IdentityLine({ sheet }: { sheet: PcSheet }) {
   const { build, calculated } = sheet;
   // The lineage held as the feature a species' lineage choice gave (P5-U5), or the one named at Origin for a species without that choice.
-  const lineage = build.features.find(feature => feature.category === "species" && feature.from?.ref === "species")?.name ?? build.lineage;
+  const lineage = build.features.find(feature => feature.id === sheet.lineageFeatureId)?.name ?? build.lineage;
   const parts = [classNames(sheet), lineage ?? build.species?.name, build.background?.name].filter(Boolean);
   return (
     <p className={styles.identity}>

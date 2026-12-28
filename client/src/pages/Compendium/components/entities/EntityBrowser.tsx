@@ -1,5 +1,5 @@
 import { CatalogEditor } from "./art/CatalogEditor.js";
-import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -52,7 +52,7 @@ import { createDefaultEntity, duplicateEntity, type EntityDraft } from "./editor
 import { InventorySection } from "./InventorySection.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import type { EditLocation } from "../../hooks/useCompendiumUrl.js";
+import type { EditLocation, LeaveGuard } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { hasInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import {
@@ -201,6 +201,16 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   });
   const { shown: slot, kept: keptSlot, parked: parkedSlot, updateDraft, updateSave, updatePlacement } = slots;
   const slotShown = slot !== null;
+  // The draft the unsaved bar offers to resume, and the last Resume's leave. Once that draft is
+  // discarded, saved, parked or replaced, a question still waiting asks about nothing: withdraw it.
+  const resumable = keptSlot && !parkedSlot ? keptSlot.serial : null;
+  const resumeLeave = useRef<{ serial: number; withdraw: ReturnType<LeaveGuard> } | null>(null);
+  useLayoutEffect(() => {
+    const asked = resumeLeave.current;
+    if (!asked || asked.serial === resumable) return;
+    resumeLeave.current = null;
+    asked.withdraw?.();
+  }, [resumable]);
   // On narrow screens the editor is always in the open reader, also after Forward to the selected
   // row's edit URL or a resize from the desktop layout. Closing the reader ends edit mode first.
   const detailState = useBrowserDetail({
@@ -332,10 +342,13 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const unsavedBar = keptSlot && (
     <UnsavedBar
       name={parkedSlot ? `${draftName(keptSlot)} (${parkedSlot.campaignName})` : draftName(keptSlot)}
-      onResume={parkedSlot ? undefined : () => mayLeaveBuild(() => {
-        setBuilding(undefined);
-        onEdit(keptSlot.edit);
-      })}
+      onResume={parkedSlot ? undefined : () => {
+        const withdraw = mayLeaveBuild(() => {
+          setBuilding(undefined);
+          onEdit(keptSlot.edit);
+        });
+        resumeLeave.current = { serial: keptSlot.serial, withdraw };
+      }}
       onDiscard={slots.discard}
     />
   );

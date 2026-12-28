@@ -23,6 +23,8 @@ const readable = (viewer: ItemViewer | null, entityId: number | null): viewer is
 const generations = new WeakMap<QueryClient, Map<string, number>>();
 type RefreshBarrier = { count: number; failed: boolean; waiting: (() => void)[] };
 const refreshing = new WeakMap<QueryClient, Map<string, RefreshBarrier>>();
+/** How long a stored write whose host closed waits for another host's read of the sheet. */
+const STORED_REFRESH_WAIT_MS = 2000;
 const scopeId = ({ viewer, entityId }: SheetScope) => `${ITEM_KEYS.scopeSegment(viewer)}:${entityId}`;
 function advance(client: QueryClient, scope: SheetScope): number {
   const map = generations.get(client) ?? new Map<string, number>();
@@ -48,7 +50,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     && cached.context.authority.operationVersion > context.authority.operationVersion) {
     context = { ...context, authority: cached.context.authority };
   }
-  const { entity, build, legacyFeatures, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines } = buildSource;
+  const { entity, build, legacyFeatures, lineageFeatureId, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines } = buildSource;
   const { play } = playSource;
   const { inventory } = inventorySource;
   const vitalsSource = playSource.context.authority.kind === "persistent" && context.authority.kind === "persistent"
@@ -61,12 +63,13 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     currentHp: Math.min(maxHp, vitalsSource.currentHp),
   };
   const sheet: PcSheet = {
-    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines,
+    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, lineageFeatureId, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines,
     revisions: {
       build: buildSource.revisions.build,
       play: playSource.revisions.play,
       inventory: inventorySource.revisions.inventory,
     },
+    hasStoredBuild: buildSource.hasStoredBuild,
     druidBeasts: buildSource.druidBeasts,
     wizardBeasts: buildSource.wizardBeasts,
     calculated: calculatePcSheetPreview({ ...buildSource, context, vitals, play, inventory }),
@@ -326,22 +329,40 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     const refusal = permit?.();
     if (refusal) return refusal;
     const result = await send(scope);
+    // The answer is not this host's to show any more. That the write was stored stays true for the session that sent it.
+    const departed = async (): Promise<PcCommandOutcome> => {
+      const stored = () => result.kind === "ok" && localStorage.getItem("sessionToken") === token;
+      if (!stored()) return { kind: "unavailable" };
+      // The lists and other readers that show this character are stale all the same.
+      invalidateRelated(client, scope);
+      // A host that opened meanwhile reads the sheet again first, so a draft dropped for this does not uncover the
+      // old value. A read that stalls does not hold back what is already known.
+      if (client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
+        await Promise.race([
+          refreshPcSheet(client, scope.viewer, scope.entityId).catch(() => undefined),
+          new Promise<void>(resolve => { setTimeout(resolve, STORED_REFRESH_WAIT_MS); }),
+        ]);
+      }
+      return stored() ? { kind: "unavailable", stored: true } : { kind: "unavailable" };
+    };
     // A sheet refresh or closing this host can supersede the answer, but the commit still changed usage.
     if (result.kind === "ok" && affectsUsage) refreshUsage(client);
-    if (!stillCurrent()) return { kind: "unavailable" };
+    if (!stillCurrent()) return departed();
     if (result.kind === "ok" || result.kind === "conflict" || result.kind === "unavailable") {
       await client.cancelQueries({ queryKey: key, exact: true });
-      if (!stillCurrent()) return { kind: "unavailable" };
+      if (!stillCurrent()) return departed();
     }
     if (!current(client, scope, version)) {
       try {
         await refreshPcSheet(client, scope.viewer, scope.entityId);
       } catch (error) {
+        // Closing the host drops the sheet under its own refresh, which then fails.
+        if (!stillCurrent()) return departed();
         return { kind: "failed", message: error instanceof Error ? error.message : "The refresh failed.", retryable: true };
       }
-      if (!stillCurrent()) return { kind: "unavailable" };
+      if (!stillCurrent()) return departed();
       const latest = client.getQueryData<PcSheet | null>(key);
-      if (!latest) return { kind: "unavailable" };
+      if (!latest) return departed();
       return result.kind === "conflict" ? { ...result, sheet: latest } : result.kind === "ok"
         ? { kind: "ok", sheet: withRefreshIssues(latest, result.sheet) } : result;
     }

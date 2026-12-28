@@ -568,7 +568,7 @@ describe("Configure uses", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Which uses" }), "Ward charges");
     const form = screen.getByRole("form", { name: "Configure uses for Magical Cunning" });
     expect(form).toHaveTextContent("Recovers: 1 on short rest · All on long rest");
-    expect(form).toHaveTextContent("Shared with Fey Ancestry");
+    expect(form).toHaveTextContent(/Shared with Fey Ancestry.*stays theirs if you stop tracking/i);
     const uses = within(form).getByRole("spinbutton", { name: "Uses" });
     await user.clear(uses);
     await user.type(uses, "4");
@@ -1910,5 +1910,18 @@ describe("Held maneuvers paying Superiority Dice", () => {
     expect(within(acquiredList()).getByLabelText("Second Breath: 1 of 1 uses")).toBeVisible();
   });
 
-  test.todo("04-G1: Configure uses on Combat Superiority says the dice stay with Ambush and Trip Attack if it stops tracking them, but the server retires the pool and their links");
+  test.each([
+    { feature: provider, consequence: /If you stop tracking here, Ambush and Trip Attack will also lose access to Superiority Dice/ },
+    { feature: ambush, consequence: /Shared with Combat Superiority, Trip Attack.*stays theirs if you stop tracking/ },
+  ])("Configure uses explains who keeps the dice when $feature.name stops tracking, and Cancel saves nothing", async ({ feature, consequence }) => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures({ focus: { featureId: feature.id } }, brakka);
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
+    const form = screen.getByRole("form", { name: `Configure uses for ${feature.name}` });
+    await user.click(within(form).getByRole("checkbox", { name: "Track uses" }));
+    expect(within(form).getByText(consequence)).toBeVisible();
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(form).not.toBeInTheDocument();
+    expect(recorder.saves).toEqual([]);
+  });
 });

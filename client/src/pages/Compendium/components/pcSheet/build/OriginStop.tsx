@@ -162,11 +162,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // lineage picked there is held as its feature, and its own choices follow it (P5-U5). Any other species names its
   // lineage here, from the Compendium's lineages for it or typed (N18).
   const lineageChoice = (species?.catalogId === undefined ? undefined : details.options.get(species.catalogId))?.choices.find(choice => choice.kind === "lineage");
-  // Without the species' details (a player's hidden species, its link dropped), the lineage its choice gave is the
-  // feature the build holds from it: that species asks no lineage here either. That guess only hides the second input:
-  // a name already held is kept, as the feature may be another choice's pick (10cut-A5).
-  const heldLineage = species !== undefined && species.catalogId === undefined
-    ? previous.features.find(feature => feature.category === "species" && feature.from?.ref === "species") : undefined;
+  // The sheet identifies the held answer even when either link is hidden. Leave the saved name alone on unrelated saves.
+  const heldLineage = !lineageChoice && previous.species
+    ? previous.features.find(feature => feature.id === sheet.lineageFeatureId) : undefined;
   const lineageAsChoice = lineageChoice !== undefined || heldLineage !== undefined;
   const newLineage = !species || lineageAsChoice || previous.lineage ? undefined : state.lineage;
   const current = sheet.entity.abilityScores;
@@ -566,7 +564,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
 
   const lineageShown = lineageChoice ? undefined : heldLineage ? heldLineage.name : previous.lineage || newLineage;
   // Lineage is asked only of a species the Compendium has lineages for (N18); a typed species may name one.
-  const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage && !lineageChoice });
+  const lineages = catalog?.useSearch({ kind: "lineage", parentId: species?.catalogId, limit: 1 }, { enabled: species?.catalogId !== undefined && !previous.lineage && !lineageAsChoice });
   const hasLineages = (lineages?.data?.total ?? 0) > 0;
   const sizeOpen = newSpecies !== undefined && sizes.length > 1 && size === undefined;
   // Scores are answered once chosen in full (N5): a partly placed array or unspent points stay open, with what is left.

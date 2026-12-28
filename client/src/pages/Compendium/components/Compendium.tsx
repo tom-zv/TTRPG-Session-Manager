@@ -87,7 +87,9 @@ export const Compendium: React.FC = () => {
   // From another section the draft stays as it is, so only a control used beside the sheet asks.
   const withdrawLeave = useRef<ReturnType<LeaveGuard>>(undefined);
   const mayLeaveSheet: LeaveGuard = (onLeave, onStay) => {
-    withdrawLeave.current = leaveThrough(leaveGuard, entitiesActive ? kept.guard : undefined)(onLeave, onStay);
+    const withdraw = leaveThrough(leaveGuard, entitiesActive ? kept.guard : undefined)(onLeave, onStay);
+    withdrawLeave.current = withdraw;
+    return withdraw;
   };
   // Back or Forward can leave the sheet's page or section under a control's question, which then asks about nothing.
   useEffect(() => {

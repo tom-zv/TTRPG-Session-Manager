@@ -171,7 +171,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const notYours = selectedId !== null && !eligibleSelected && main !== null && (
     <div className={styles.notYours}>
       <p className={browserStyles.status}>This character is not one of yours in this campaign.</p>
-      <Button onClick={() => selectCharacter(main.templateId, "keyboard")}>Show {main.name}</Button>
+      <Button data-show-own="" onClick={() => selectCharacter(main.templateId, "keyboard")}>Show {main.name}</Button>
     </div>
   );
   const createForm = (
