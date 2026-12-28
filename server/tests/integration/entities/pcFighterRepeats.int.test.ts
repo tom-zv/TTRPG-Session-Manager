@@ -78,7 +78,7 @@ describe.skipIf(!existsSync(pinnedData))("a Fighter takes no maneuver or style t
     expect(await refused(3, [], [answer(three, parry, oldParry, riposte)])).toContain(UNAVAILABLE);
     const { build: acquired } = await save(3, [], [answer(three, parry, riposte, ambush)]);
     expect(acquired.classes[0].origin.applied).toContain(FIGHTER_MARK + "XPHB");
-    expect(acquired.features.flatMap(({ source }) => source.applied ?? []).some(mark => mark.startsWith(FIGHTER_USE_MARK))).toBe(true);
+    expect(acquired.classes[0].subclass!.applied).toContain(FIGHTER_USE_MARK + "master");
 
     for (const next of [parry, oldParry]) expect(await refused(7, [], [answer(seven, next, trip)])).toContain(UNAVAILABLE);
     const rows = await offered(7, seven, [{ owner: `subclass:${ID}`, optionId: taken.id, key: three, targetId: parry.id }]);
