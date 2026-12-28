@@ -4,7 +4,7 @@ import { PC_SPELL_POOL, pcSpellMarks } from "./pcSpellGrants.js";
 
 export const FIGHTER_USE_MARK = PC_EFFECT_MARK + "fighterUse=";
 
-export const FIGHTER_USES = ["master", "superiority", "enemy", "relentless",
+export const FIGHTER_USES = ["archer", "ammunition", "master", "superiority", "enemy", "relentless",
   "psi", "psiTce", "psiDice", "psiDiceTce", "psiUse", "psiUseTce", "telekinesis", "telekinesisTce"] as const;
 export type FighterUse = typeof FIGHTER_USES[number];
 
@@ -75,6 +75,11 @@ export function pcFighterExchange(build: PcBuild, poolId: PcPoolId): FighterExch
   if (!pool) return;
   const owner = pool.scaling ? build.classes.find(entry => entry.id === pool.scaling?.classId) : telekinesisOwner(build, pool);
   if (!owner) return;
+  if (owner.level >= 7 && holds(owner.subclass, "archer") && counter(build, owner, "ammunition", "magical-ammunition")?.id === poolId) {
+    const wind = build.pools.filter(entry => entry.resourceKey === "second-wind" && entry.scaling?.classId === owner.id
+      && entry.source.catalogId !== undefined && entry.source.catalogId === owner.origin.catalogId);
+    if (wind.length === 1) return { payerId: wind[0].id, cost: "Second Wind" };
+  }
   if (owner.level >= 7 && holds(owner.subclass, "master") && counter(build, owner, "enemy", "know-your-enemy")?.id === poolId) {
     const dice = counter(build, owner, "superiority", "superiority-dice");
     if (dice) return { payerId: dice.id, cost: "Superiority Die" };

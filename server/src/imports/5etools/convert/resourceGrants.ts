@@ -349,8 +349,10 @@ const POOL_RULES: Readonly<Record<string, PcCatalogPoolRule[]>> = {
   "feat:spell subterfuge|au": [{ resourceKey: "spell-subterfuge", uses: { abilityOf: "ability-1" } }],
 };
 
-// WoW's Battle Master grants the XPHB features. PHB Relentless instead refills on Initiative.
+// Only the printed feature and subclass pairs below can exchange uses.
 const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
+  "subclass:arcane archer|fighter|xphb|au": "archer",
+  "subclassFeature:magical ammunition|fighter|xphb|arcane archer|au|7|au": "ammunition",
   "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb": "psiDice",
   "subclassFeature:telekinetic movement|fighter|xphb|psi warrior|xphb|3|xphb": "psiUse",
   "subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb": "psiUse",

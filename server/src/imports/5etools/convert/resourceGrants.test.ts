@@ -109,6 +109,31 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
     return applyPcSheetCommand(from, { kind: "exchangePool", poolId, payerId, expected: from.revisions });
   };
 
+  test("AU Magical Ammunition at 7 accepts only its own class's Second Wind", () => {
+    const fighter = option("Fighter", "XPHB", "class");
+    const wind = fighter.metadata.resources!.find(resource => resource.key === "second-wind")!;
+    const archer = option("Arcane Archer", "AU", "subclass");
+    const ammo = option("Magical Ammunition", "AU");
+    const id = "magical-ammunition" as PcManualPoolId;
+    const payer = "wind" as PcManualPoolId;
+    const at = (level: number) => {
+      const build = held(level, archer, ammo);
+      const source = { name: fighter.name, catalogId: fighter.id };
+      build.classes[0].origin = source;
+      build.pools.push({ id: payer, label: wind.label, resourceKey: wind.key, source, capacity: 0,
+        scaling: { ...wind.capacity, classId }, recovery: wind.recovery });
+      return build;
+    };
+    expect(exchange(at(6), id, { [id]: 1 }, payer).ok).toBe(false);
+    expect(exchange(at(7), id, {}, payer).ok).toBe(false);
+    expect(exchange(at(7), id, { [id]: 1, wind: 3 }, payer).ok).toBe(false);
+    const wrong = at(7);
+    wrong.pools[1].source = { name: "Second Wind", catalogId: 99999 };
+    expect(exchange(wrong, id, { [id]: 1 }, payer).ok).toBe(false);
+    const last = exchange(at(7), id, { [id]: 1, wind: 2 }, payer);
+    expect(last.ok && last.change.play?.spent).toEqual({ wind: 3 });
+  });
+
   test("TCE Psionic Power returns a die from level 3 on the Fighter's own allowance", () => {
     const regain = "regain-psionic-die" as PcManualPoolId;
     const spend = (level: number) => {
