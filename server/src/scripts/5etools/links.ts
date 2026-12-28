@@ -5,13 +5,13 @@ import { buildCreatureLookup, buildOptionLookup } from "src/imports/5etools/conv
 import type { CreatureLookup, TextLinks } from "src/imports/5etools/convert/text-renderer.js";
 import type { SourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import type { FiveEToolsMonster } from "src/imports/5etools/convert/types.js";
-import { indexedFiles } from "./cli.js";
+import { indexedFiles, readIndexed } from "./cli.js";
 import { readRuleLookup } from "./rules.js";
 
 /** Every book's creatures as printed, including those the selection leaves out. */
 async function readAllMonsters(mirror: FiveEToolsMirror): Promise<FiveEToolsMonster[]> {
   const files = await indexedFiles(mirror, "bestiary", () => true);
-  return (await mirror.readAll(files.map(entry => entry.file))).flatMap(parse5eToolsMonsters);
+  return (await readIndexed(mirror, files)).flatMap(parse5eToolsMonsters);
 }
 
 export const readCreatureLookup = async (
@@ -20,8 +20,9 @@ export const readCreatureLookup = async (
 
 /** Every file that prints a class, feature, feat, species or background. */
 async function readOptionInputs(mirror: FiveEToolsMirror): Promise<PcCatalogInputs> {
-  const classFiles = [...new Set((await indexedFiles(mirror, "class", () => true)).map(entry => entry.file))];
-  const [races, backgrounds, feats, optionalFeatures, psionics, ...classes] = await mirror.readAll(
+  const entries = await indexedFiles(mirror, "class", () => true);
+  const classFiles = [...new Set(entries.map(entry => entry.file))];
+  const [races, backgrounds, feats, optionalFeatures, psionics, ...classes] = await readIndexed(mirror, entries,
     ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json", "psionics.json", ...classFiles]);
   return { races, backgrounds, feats, optionalFeatures, psionics, classFiles: classFiles.map((file, index) => ({ file, data: classes[index] })) };
 }

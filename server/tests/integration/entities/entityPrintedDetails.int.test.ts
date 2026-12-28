@@ -1,10 +1,12 @@
-import { expect, test } from 'vitest';
+import type { RowDataPacket } from 'mysql2/promise';
+import { expect, test, vi } from 'vitest';
+import type { Item } from 'shared/domain/dnd5e/item.js';
 import type { Spell } from 'shared/domain/dnd5e/spell.js';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityResponse, EntityOfficialResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { disguisedDetails } from 'shared/domain/encounters/dnd5e/publicIdentity.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
-import { dnd5ePool } from 'src/db.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import type { FiveEToolsMonster } from 'src/imports/5etools/convert/types.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { createCompendium } from '../../support/compendium.js';
@@ -113,6 +115,135 @@ test('renaming an item or a spell repairs the gear and the summoner that name it
   expect(((await send('get', `/entities/${templateId}`).expect(200)).body as { entity: DnD5eEntityDetails }).entity.printedDetails).toEqual({
     ac: '12 (Moss Net)', gear: '{@item Moss Web|homebrew|Moss Nets} (2), {@item Spear|XPHB}', summonedBy: '{@spell Beckon Moss|homebrew}',
   });
+});
+
+const spellInput = (name: string) => ({
+  name, source: 'homebrew', level: 3, school: 'transmutation', ritual: false, concentration: true, range: 'Touch',
+  castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, duration: '10 minutes',
+  description: 'Rules.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: ['Soar'],
+});
+
+/** Creatures whose lines tag the record named `name` or only say the word, and a rename that shows which of them it locks. */
+async function namesakes(tag: 'spell' | 'item', name: string) {
+  const { send, campaign, itemInput, createEntity } = await createCompendium();
+  const [route, input] = tag === 'spell' ? ['/spells', spellInput] as const : ['/items', (own: string) => itemInput(own)] as const;
+  const { id } = ((await send('post', route, { ...input(name), placement: { campaignIds: null, hidden: false } }).expect(201)).body as Record<string, Spell | Item>)[tag];
+  const creature = async (label: string, patch: object) => (await createEntity(label, patch)).templateId;
+  const plain: number[] = [];
+  for (let at = 0; at < 24; at += 1) {
+    plain.push(await creature(`Bystander ${at}`, at % 4 === 3 ? { legendaryHeader: [`It may use ${name} twice.`] }
+      : { printedDetails: { speed: `30 ft., ${name} 60 ft.`, summonedBy: '{@spell Call Moss|homebrew}' } }));
+  }
+  const lower = name.toLowerCase();
+  const tagged = {
+    line: await creature('Line', { printedDetails: { gear: `{@item Spear|XPHB}, {@${tag} ${name}|homebrew} (2)`, summonedBy: `{@${tag} ${name}}` } }),
+    mixed: await creature('Mixed', { printedDetails: { speed: `${name} 60 ft.`, summonedBy: `{@${tag.toUpperCase()} ${lower}|HOMEBREW|“up”}` } }),
+    header: await creature('Header', { legendaryHeader: ['First.', `Then {@${tag} ${name}||${lower}}.`] }),
+    // Hidden from the players, and in one campaign only.
+    hidden: await creature('Hidden', { printedDetails: { ac: `12 (with {@${tag} ${name}})` } }),
+  };
+  await send('put', `/entities/${tagged.hidden}/visibility?campaignId=${campaign.id}`, { scope: 'campaign', hidden: true }).expect(200);
+  // Another family, another source and an alias: none of them means the record.
+  const others = await creature('Others', { printedDetails: {
+    gear: `{@creature ${name}|homebrew}, {@${tag} ${name}|XPHB}`, summonedBy: `{@${tag} Soar|homebrew}, {@condition ${name}}`,
+  } });
+  const deleted = await creature('Deleted', { printedDetails: { gear: `{@${tag} ${name}|homebrew}` } });
+  await send('delete', `/entities/${deleted}`).expect(200);
+
+  const stored = async () => {
+    const [rows] = await dnd5ePool.query<Array<RowDataPacket & { id: number; lines: unknown }>>(
+      'SELECT id, JSON_ARRAY(printed_details, legendary_header) AS `lines` FROM entities ORDER BY id');
+    return new Map(rows.map(row => [row.id, row.lines]));
+  };
+  const rename = (to: string) => send('put', `${route}/${id}`, input(to));
+  /** Runs a rename up to its commit, calls `held` with the creatures it holds, and commits or fails. */
+  async function renameHolding(to: string, held: (locked: number[]) => Promise<void>) {
+    const connection = await dnd5ePool.getConnection();
+    const checkout = vi.spyOn(dnd5ePool, 'getConnection').mockResolvedValueOnce(connection);
+    const commit = connection.commit.bind(connection);
+    const committing = vi.spyOn(connection, 'commit').mockImplementationOnce(async () => {
+      const [rows] = await connection.query<Array<RowDataPacket & { id: string }>>(
+        `SELECT DISTINCT LOCK_DATA AS id FROM performance_schema.data_locks
+         WHERE OBJECT_NAME = 'entities' AND INDEX_NAME = 'PRIMARY' AND LOCK_TYPE = 'RECORD'`);
+      await held(rows.map(row => Number(row.id)).sort((a, b) => a - b));
+      await commit();
+    });
+    try {
+      const response = await rename(to);
+      expect(committing).toHaveBeenCalledOnce();
+      return response;
+    } finally {
+      committing.mockRestore();
+      checkout.mockRestore();
+    }
+  }
+  return { send, plain, tagged, others, deleted, stored, rename, renameHolding };
+}
+
+test.each([
+  ['spell', 'Fly'], ['item', 'Shield'], ['spell', '"Fly" \\ 50%_up'],
+] as const)('renaming the %s %s holds only the creatures with a tag, and the others stay editable', async (tag, name) => {
+  const { send, plain, tagged, others, stored, renameHolding } = await namesakes(tag, name);
+  const before = await stored();
+  const locks: number[][] = [];
+
+  // A failure at the commit takes back every repair.
+  await renameHolding('Soaring', async locked => {
+    locks.push(locked);
+    throw new Error('The connection was lost.');
+  }).then(response => expect(response.status).toBe(500));
+  expect(await stored()).toEqual(before);
+
+  const renamed = await renameHolding('Soaring', async locked => {
+    locks.push(locked);
+    expect(locked).not.toContain(plain[0]);
+    await send('put', `/entities/${plain[0]}`, { data: { printedDetails: { speed: `${name} 90 ft.` } } }).expect(200);
+  });
+  // The tags of another source and family are read again under the lock, and stay.
+  const holding = [...Object.values(tagged), others];
+  expect(locks).toEqual([holding, holding]);
+  expect(renamed.body).toMatchObject({ renamed: { entities: 4, characters: 0, items: 0, options: 0, spells: 0, total: 4 } });
+  expect(await stored()).toEqual(new Map<number, unknown>([
+    ...before,
+    [plain[0], [{ speed: `${name} 90 ft.` }, null]],
+    [tagged.line, [{ gear: `{@item Spear|XPHB}, {@${tag} Soaring|homebrew} (2)`, summonedBy: `{@${tag} Soaring}` }, null]],
+    [tagged.mixed, [{ speed: `${name} 60 ft.`, summonedBy: `{@${tag.toUpperCase()} Soaring|homebrew|“up”}` }, null]],
+    [tagged.header, [null, ['First.', `Then {@${tag} Soaring}.`]]],
+    [tagged.hidden, [{ ac: `12 (with {@${tag} Soaring})` }, null]],
+  ]));
+});
+
+test('a tag whose letters MySQL and the app pair differently is still repaired', async () => {
+  const { createEntity, send } = await createCompendium();
+  const spell = ((await send('post', '/spells', { ...spellInput('İce Wing'), placement: { campaignIds: null, hidden: false } }).expect(201)).body as { spell: Spell }).spell;
+  const { templateId } = await createEntity('Drake', { printedDetails: {
+    speed: 'İce Wing 60 ft.', summonedBy: `{@spell ${'İce Wing'.toLowerCase()}|homebrew}`,
+  } });
+  expect((await send('put', `/spells/${spell.id}`, spellInput('Frost Wing')).expect(200)).body).toMatchObject({ renamed: { entities: 1, total: 1 } });
+  expect(((await send('get', `/entities/${templateId}`).expect(200)).body as { entity: DnD5eEntityDetails }).entity.printedDetails)
+    .toEqual({ speed: 'İce Wing 60 ft.', summonedBy: '{@spell Frost Wing|homebrew}' });
+});
+
+test('a rename waits for an edit of a tagged creature and repairs the lines that edit left', async () => {
+  const { tagged, stored, rename } = await namesakes('spell', 'Fly');
+  let renaming: Promise<{ status: number; body: unknown }> | undefined;
+  try {
+    await withTransaction(dnd5ePool, async editor => {
+      await editor.execute('UPDATE entities SET printed_details = ? WHERE id = ?', [JSON.stringify({ speed: 'Fly 60 ft.' }), tagged.line]);
+      await editor.execute('UPDATE entities SET printed_details = ? WHERE id = ?', [JSON.stringify({ gear: '{@spell fly|homebrew}, Fly' }), tagged.mixed]);
+      renaming = rename('Soaring').then(({ status, body }) => ({ status, body: body as unknown }));
+      await vi.waitFor(async () => {
+        const [waits] = await editor.query<RowDataPacket[]>('SELECT 1 FROM performance_schema.data_lock_waits');
+        expect(waits).not.toEqual([]);
+      }, { timeout: 3000 });
+    });
+  } finally {
+    await renaming;
+  }
+  expect(await renaming).toMatchObject({ status: 200, body: { renamed: { entities: 3, total: 3 } } });
+  const after = await stored();
+  expect(after.get(tagged.line)).toEqual([{ speed: 'Fly 60 ft.' }, null]);
+  expect(after.get(tagged.mixed)).toEqual([{ gear: '{@spell Soaring|homebrew}, Fly' }, null]);
 });
 
 test.each([

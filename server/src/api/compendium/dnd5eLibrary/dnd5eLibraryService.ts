@@ -3,6 +3,7 @@ import {
   type Dnd5eSource, type RuleRef, type RuleResolveResult, type SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
+import { HOMEBREW_SPELL_SOURCE } from "shared/domain/dnd5e/spell.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { dnd5ePool, isDuplicateEntryError, withTransaction, type SqlExecutor } from "src/db.js";
 import * as model from "./dnd5eLibraryModel.js";
@@ -62,12 +63,17 @@ export async function registerSource(executor: SqlExecutor, code: string): Promi
   await model.insertSourceIfMissing(executor, validated.value);
 }
 
-/** Importers use this so an upstream book is registered as official rather than homebrew. */
+/**
+ * Importers use this so an upstream book is registered as official: a later edit in the app would
+ * register it as homebrew. The name and edition a known source has stay. The app's own homebrew
+ * source is no book.
+ */
 export async function registerOfficialSource(
   executor: SqlExecutor, code: string, edition: Dnd5eSource["edition"] = null,
 ): Promise<void> {
   const validated = validateLibraryCode(code, SOURCE_CODE_LIMIT);
   if (!validated.ok) throw new ValidationError("Invalid source code.", validated.issues);
+  if (validated.value.toLowerCase() === HOMEBREW_SPELL_SOURCE) return;
   await model.upsertOfficialSource(executor, validated.value, validated.value, edition);
 }
 

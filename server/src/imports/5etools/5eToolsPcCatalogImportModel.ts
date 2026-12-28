@@ -1,4 +1,5 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import type { PcCatalogOfficial } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import type { PcCatalogImportRow } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import type { SqlExecutor } from "src/db.js";
@@ -7,19 +8,35 @@ import type { SqlExecutor } from "src/db.js";
 
 export interface ImportedRow extends RowDataPacket {
   id: number;
+  kind: PcCatalogKind;
+  name: string;
+  source: string;
   official: PcCatalogOfficial | null;
   locally_edited: number;
   deleted: number;
 }
 
-/** The option imported under the key, locked for update; undefined when there is none yet. */
-export async function lockImportedPcCatalogOption(connection: PoolConnection, key: string): Promise<ImportedRow | undefined> {
+/** The option imported under the key, locked for update with `lock`; undefined when there is none yet. */
+export async function readImportedPcCatalogOption(
+  connection: PoolConnection, key: string, { lock }: { lock: boolean },
+): Promise<ImportedRow | undefined> {
   const [[prior]] = await connection.execute<ImportedRow[]>(
-    `SELECT id, official, locally_edited, deleted_at IS NOT NULL AS deleted
-       FROM dnd5e.pc_catalog_options WHERE import_key = ? FOR UPDATE`,
+    `SELECT id, kind, name, source, official, locally_edited, deleted_at IS NOT NULL AS deleted
+       FROM dnd5e.pc_catalog_options WHERE import_key = ? ${lock ? "FOR UPDATE" : ""}`,
     [key],
   );
   return prior;
+}
+
+/** The other live imported options with the name, whatever their source and kind. */
+export async function readImportedNamesakes(
+  connection: PoolConnection, name: string, exceptId: number | undefined,
+): Promise<Array<{ import_key: string; locally_edited: number }>> {
+  const [rows] = await connection.execute<Array<RowDataPacket & { import_key: string; locally_edited: number }>>(
+    `SELECT import_key, locally_edited FROM dnd5e.pc_catalog_options
+       WHERE name = ? AND id <> ? AND import_key IS NOT NULL AND deleted_at IS NULL`, [name, exceptId ?? 0],
+  );
+  return rows;
 }
 
 /** Whether the option is deleted, holding a shared lock on it until commit when it is. */

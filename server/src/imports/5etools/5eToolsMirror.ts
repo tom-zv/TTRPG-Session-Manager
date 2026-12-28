@@ -117,13 +117,13 @@ export class FiveEToolsMirror {
   }
 
   /** Reads several files, fetching up to CONCURRENCY at a time; results keep the order of `files`. */
-  async readAll(files: string[]): Promise<unknown[]> {
+  async readAll(files: string[], read: (file: string) => Promise<unknown> = file => this.readJson(file)): Promise<unknown[]> {
     const results: unknown[] = new Array(files.length);
     let next = 0;
     const worker = async () => {
       while (next < files.length) {
         const index = next++;
-        results[index] = await this.readJson(files[index]);
+        results[index] = await read(files[index]);
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));

@@ -24,7 +24,8 @@ import { createCampaign, createGm, createPlayer } from "../../support/factories.
 import { asToken, createHttpAgent } from "../../support/http.js";
 
 const serverDir = fileURLToPath(new URL("../../../", import.meta.url));
-const tsx = path.join(serverDir, "node_modules", ".bin", "tsx");
+// Every integration run builds the server first. The compiled CLI starts in a third of the time tsx takes to load the source.
+const importCli = path.join(serverDir, "dist/server/src/scripts/import-5etools.js");
 const emptyContent = JSON.stringify({ sections: [], metadata: {}, choices: [] });
 
 interface OptionRow extends RowDataPacket {
@@ -64,8 +65,8 @@ async function runCli(args: string[], fixtures: PcCatalogInputs, lookups: Record
       ...lookups,
     };
     await Promise.all(Object.entries(files).map(([file, data]) => writeFile(path.join(dir, file), JSON.stringify(data))));
-    const { stdout } = await promisify(execFile)(tsx, [
-      "src/scripts/import-5etools.ts", "--only", "pc-catalog", "--data-dir", dir, ...args,
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      importCli, "--only", "pc-catalog", "--data-dir", dir, ...args,
     ], { cwd: serverDir, env: process.env });
     return stdout;
   } finally {

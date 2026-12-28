@@ -10,6 +10,7 @@ import { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
 import {
   COMMON_USAGE,
   indexedFiles,
+  readIndexed,
   parseForce,
   PREVIEW,
   printExclusions,
@@ -165,7 +166,7 @@ async function readBestiary(mirror: FiveEToolsMirror, withGroups = true): Promis
   // Every book: a left-out book can still be the parent of a kept copy.
   const files = await indexedFiles(mirror, "bestiary", () => true);
   const groupJson = withGroups ? await mirror.readJson("bestiary/legendarygroups.json") : undefined;
-  const [templateJson, ...contents] = await mirror.readAll(["bestiary/template.json", ...files.map(entry => entry.file)]);
+  const [templateJson, ...contents] = await readIndexed(mirror, files, ["bestiary/template.json", ...files.map(entry => entry.file)]);
   const monsters = contents.flatMap(parse5eToolsMonsters);
   const revision = mirror.revision ?? hashOf([templateJson, groupJson, ...contents]);
   return { monsters, templateJson, groupJson, revision, origin: `${files.length} bestiary file(s)` };

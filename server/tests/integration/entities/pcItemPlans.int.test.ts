@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcConditionId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -59,12 +59,13 @@ function pinnedItems() {
     variants: { magicvariant: rows('magicvariants.json', 'magicvariant').filter(row => row.inherits?.source === 'XDMG' && row.name === 'Cast-Off Armor') },
   });
 }
-let planItems: ReturnType<typeof pinnedItems> | undefined;
+let planItems: ReturnType<typeof pinnedItems>;
 
-async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earlier?: Parameters<typeof pinnedWorld>[1]) {
+/** `items`: the names of the only items a case uses. */
+async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earlier?: Parameters<typeof pinnedWorld>[1], items?: string[]) {
   const made = await pinnedWorld(first, earlier);
-  planItems ??= pinnedItems();
-  expect((await import5eToolsItems(planItems, { revision: 'pinned' })).failed).toBe(0);
+  const wanted = items ? { ...planItems, records: planItems.records.filter(({ name }) => items.includes(name)) } : planItems;
+  expect(await import5eToolsItems(wanted, { revision: 'pinned' })).toMatchObject({ failed: 0, inserted: wanted.records.length });
   const options = new Map<number, PcCatalogOptionDetail>();
   const readAll = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
@@ -88,9 +89,12 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
     const asked = items === 'change' ? changedAcquisitions(sheet.build, build) : items.map(({ option, featureId }) => ({ optionId: option.id, classId: ID, editing: true, ...(featureId ? { featureId } : {}) }));
     const choices: Record<string, object> = {};
     const run = () => previewAcquire({ build, entity: sheet.entity, previous: sheet.build }, asked, { ticks: {}, choices }, { options, failed: new Set() });
+    // An answer may reveal another question. Plan again only while there are new answers.
+    let final = run();
     for (let step = 0; step < 4; step += 1) {
+      const before = JSON.stringify(choices);
       const seen = new Map<number, number>();
-      for (const node of run().nodes) {
+      for (const node of final.nodes) {
         // An option listed twice answers its copies in turn.
         const own = answers.filter(([option]) => option.id === node.option.id);
         const copy = seen.get(node.option.id) ?? 0;
@@ -99,8 +103,10 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
         choices[node.id] = Object.fromEntries(given.map(({ key, selections }) => [key, selections[0]?.key !== 'manual' ? { picks: selections, dirty: true }
           : { picks: [], text: selections[0].label, dirty: true }]));
       }
+      if (JSON.stringify(choices) === before) break;
+      final = run();
     }
-    return { sheet, build, final: run() };
+    return { sheet, build, final };
   };
   /** Saves that preview, and reads the sheet as its player does. */
   const take = async (...args: Parameters<typeof preview>) => {
@@ -112,11 +118,12 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
-  const level = async (klass: PcCatalogOptionDetail, to: number, answers: Answers = [], subclass?: PcCatalogOptionDetail) => {
+  /** `more`: other levels the same save takes. */
+  const level = async (klass: PcCatalogOptionDetail, to: number, answers: Answers = [], subclass?: PcCatalogOptionDetail, more = (build: PcBuild) => build) => {
     const request = made.levelTo(await made.read(), klass, to);
     const classes = request.build.classes.map(entry => subclass && !entry.subclass
       ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
-    return take('change', answers, () => ({ ...request.build, classes }));
+    return take('change', answers, () => more({ ...request.build, classes }));
   };
   /** Edit choices: the feature's answers in the build, with no acquire request, as the client sends answers that grant nothing. */
   const edit = async (status: number, name: string, answers: PcFeatureChoice[], token?: string) => {
@@ -156,11 +163,17 @@ const START = {
   'item-plan-1': 'Alchemy Jug', 'item-plan-2': "Common magic item that isn't a Potion, a Scroll, or cursed", 'item-plan-2-common-item': 'Clockwork Amulet',
   'item-plan-3': "Common magic item that isn't a Potion, a Scroll, or cursed", 'item-plan-3-common-item': 'Cloak of Billowing', 'item-plan-4': 'Bag of Holding',
 };
+const TEN = { ...START, 'item-plan-5': 'Armor +1', 'item-plan-6': "Uncommon Wondrous Item that isn't cursed", 'item-plan-6-uncommon-item': 'Broom of Flying' };
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('item plans', () => {
-  test('are learned at 2, 6 and 10, exchanged once per class level, and restored when that level is undone', async () => {
-    const made = await world();
-    const { named, level, take, edit, known, open, offers, featureOf, undo, options, unchanged, save, read, owner, gear } = made;
+  // Read once, outside the first case's time: the item files and the client's preview.
+  beforeAll(async () => {
+    planItems = pinnedItems();
+    await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`);
+  });
+
+  test('are learned at 2, 6 and 10, and dropped with the level that brought them', async () => {
+    const { named, level, take, known, open, offers, featureOf, undo, options, unchanged, gear } = await world();
     const [artificer, feature] = [named('Artificer'), named('Replicate Magic Item')];
     // A plan is a recipe: nothing else on the character moves with it.
     const bare = await level(artificer, 2);
@@ -173,21 +186,32 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(open(sheet, feature.name)).toEqual([]);
     sheet = await level(artificer, 6, [[feature, plan(5, 'armor-1')]]);
     sheet = await level(artificer, 10, [[feature, plan(6, 'uncommon-item', 'Broom of Flying')]]);
-    const ten = { ...START, 'item-plan-5': 'Armor +1', 'item-plan-6': "Uncommon Wondrous Item that isn't cursed", 'item-plan-6-uncommon-item': 'Broom of Flying' };
-    expect([known(sheet), open(sheet, feature.name)]).toEqual([ten, []]);
+    expect([known(sheet), open(sheet, feature.name)]).toEqual([TEN, []]);
     // Another plan's row is gone from the list, the open rows are not.
     expect(['armor-1', 'common-item', 'alchemy-jug', 'elven-chain', 'flame-tongue'].map(id => offers(sheet, feature.name, 'branch.item-plan-1').includes(id)))
       .toEqual([false, true, true, true, false]);
+    sheet = await undo(10, [...options.values()]);
+    expect([known(sheet), open(sheet, feature.name)]).toEqual([{ ...START, 'item-plan-5': 'Armor +1' }, []]);
+    sheet = await undo(6, [...options.values()].filter(option => option.id !== feature.id));
+    expect(known(sheet)).toEqual(START);
+  });
+
+  test('are exchanged once per class level, and restored when that level is undone', async () => {
+    const { named, level, edit, known, open, undo, options, save, read, owner } = await world();
+    const [artificer, feature] = [named('Artificer'), named('Replicate Magic Item')];
+    await level(artificer, 9, [[feature, [...FOUR, ...plan(5, 'armor-1')]]]);
+    let sheet = await level(artificer, 10, [[feature, plan(6, 'uncommon-item', 'Broom of Flying')]]);
+    expect(known(sheet)).toEqual(TEN);
     // The player exchanges the first plan by editing the answer; the sixth stays the sixth.
     await edit(200, feature.name, plan(1, 'elven-chain'), owner.token);
     await save({ expectedRevision: sheet.revisions.build, build: sheet.build }).expect(409);
     sheet = await read();
-    expect(known(sheet)).toEqual({ ...ten, 'item-plan-1': 'Elven Chain' });
+    expect(known(sheet)).toEqual({ ...TEN, 'item-plan-1': 'Elven Chain' });
     await edit(200, feature.name, plan(1, 'wand-of-secrets'), owner.token);
-    expect(known(await read())).toEqual({ ...ten, 'item-plan-1': 'Wand of Secrets' });
+    expect(known(await read())).toEqual({ ...TEN, 'item-plan-1': 'Wand of Secrets' });
     await edit(400, feature.name, plan(4, 'elven-chain'), owner.token);
     await edit(200, feature.name, plan(1, 'alchemy-jug'), owner.token);
-    expect(known(await read())).toEqual(ten);
+    expect(known(await read())).toEqual(TEN);
     // Returning to the original answer releases the exchange. Correcting it twice keeps its first value for Undo.
     await edit(200, feature.name, plan(4, 'elven-chain'), owner.token);
     await edit(200, feature.name, plan(4, 'wand-of-secrets'), owner.token);
@@ -595,8 +619,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
       if (!entry?.correction?.ok) throw new Error(JSON.stringify(entry));
       await send({ type: 'history', values: entry.correction.preview });
     };
-    const check = async (hp: number, field?: number) => {
-      const sheet = await read();
+    /** `given`: the sheet a case has just read. */
+    const check = async (hp: number, field?: number, given?: PcSheet) => {
+      const sheet = given ?? await read();
       expect([sheet.vitals.tempHp, sheet.play.artificer?.field]).toEqual([hp, field]);
       expect(sheet.play.artificer).not.toHaveProperty('fieldOnReset');
       return sheet.revisions.play;
@@ -623,19 +648,21 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     moon?: boolean; opening?: "field" | "other" | "none"; rank?: 12 | 15;
   } = {}) {
     const made = await world(moon
-      ? { classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA'], ['druid', 'XPHB', 'Moon|XPHB']) } : records());
-    const { named, level, take, read, command, act, owner, http, campaign, replaceInventory } = made;
+      ? { classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA'], ['druid', 'XPHB', 'Moon|XPHB']) } : records(), undefined, ['Leather Armor']);
+    const { named, level, read, command, act, owner, http, campaign, replaceInventory } = made;
     const model = named('Armor Model', 'subclassFeature');
-    await level(named('Artificer'), rank, [[model, [picks('armor-model', ['new-1', 'Guardian',
-      { catalogId: named('Guardian', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
-    if (moon) {
+    const druid = (build: PcBuild): PcBuild => {
       const classId = 'druid' as PcClassId;
       const origin = pcBuildOrigin(named('Druid', 'class'));
       const subclass = pcBuildOrigin(named('Circle of the Moon', 'subclass'));
-      const sheet = await take('change', [], build => ({
+      return {
         ...build, classes: [...build.classes, { id: classId, origin, subclass, level: 4, hitDie: 8 }],
         levels: [...build.levels ?? [], ...Array.from({ length: 4 }, (_, i) => ({ classId, level: 13 + i, spells: [] }))],
-      }));
+      };
+    };
+    const sheet = await level(named('Artificer'), rank, [[model, [picks('armor-model', ['new-1', 'Guardian',
+      { catalogId: named('Guardian', 'subclassFeature').id }])]]], named('Armorer', 'subclass'), moon ? druid : undefined);
+    if (moon) {
       const { results } = await import5eToolsEntities([{ name: 'Wolf', source: 'XMM', type: 'beast', hp: { average: 9, formula: '2d8' },
         speed: { walk: 40 }, cr: '1/4', dex: 16 }], {});
       await command({ kind: 'druid', action: { kind: 'learn', beastId: results[0].entityId }, expected: sheet.revisions }).expect(200);
@@ -998,9 +1025,10 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   test('rewinding a Field refresh through a paid Wild Shape restores the remaining points to the melded suit', async () => {
     const { read, send, raise, check, group, setArmor, boardId, playerUse } = await guardianBoard({ moon: true });
     const pool = (await read()).build.pools.find(row => row.resourceKey === 'wild-shape')!.id;
-    const form = async () => {
+    const checkForm = async (form: string | undefined, hp: number, field?: number) => {
       const sheet = await read();
-      return [sheet.calculated.druidForm?.name, sheet.play.spent[pool] ?? 0];
+      expect([sheet.calculated.druidForm?.name, sheet.play.spent[pool] ?? 0]).toEqual([form, form ? 1 : 0]);
+      return check(hp, field, sheet);
     };
     await send(damage(0, 4));
     await check(8, 12);
@@ -1009,19 +1037,16 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await send({ type: 'useDruid', values: {
       targetId: 0, command: { kind: 'druid', action: { kind: 'shape', form: 0 }, expected: (await read()).revisions },
     } });
-    const paid = await check(12);
-    expect(await form()).toEqual(['Wolf', 1]);
+    const paid = await checkForm('Wolf', 12);
     const use = await playerUse();
     await use({ type: 'defensiveField', tempHp: 'replace' }, false);
     expect(await check(12)).toBe(paid);
     await group(refresh, 'rewind');
-    expect(await form()).toEqual([undefined, 0]);
-    expect(await check(8, 12)).toBe(paid + 1);
+    expect(await checkForm(undefined, 8, 12)).toBe(paid + 1);
     await group(refresh, 'redo');
-    expect(await form()).toEqual(['Wolf', 1]);
-    expect(await check(12)).toBe(paid + 2);
+    expect(await checkForm('Wolf', 12)).toBe(paid + 2);
     await group(refresh, 'rewind');
-    expect(await form()).toEqual([undefined, 0]);
+    await checkForm(undefined, 8, 12);
     await send(await reviewed(boardId, 'endCombat'));
     await check(8, 12);
     await setArmor(false);

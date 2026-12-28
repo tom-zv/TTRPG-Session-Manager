@@ -196,11 +196,43 @@ export function printList(lines: string[], verbose: boolean, what: string): void
   if (!verbose && lines.length > PREVIEW) console.log(`... ${lines.length - PREVIEW} more ${what} omitted; --verbose lists them.`);
 }
 
-/** Reads `<dir>/index.json` ({ SOURCE: file }) and returns the files of sources the filter keeps. */
-export async function indexedFiles(mirror: FiveEToolsMirror, dir: string, keep: (source: string) => boolean): Promise<Array<{ source: string; file: string }>> {
-  const index = await mirror.readJson(`${dir}/index.json`);
-  if (typeof index !== "object" || index === null || Array.isArray(index)) throw new Error(`${dir}/index.json must map sources to files.`);
-  return Object.entries(index)
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string" && keep(entry[0]))
-    .map(([source, file]) => ({ source, file: `${dir}/${file}` }));
+interface IndexedFile {
+  source: string;
+  file: string;
+}
+
+export function indexEntries(index: unknown, dir: string, keep: (source: string) => boolean): IndexedFile[] {
+  const path = `${dir}/index.json`;
+  if (typeof index !== "object" || index === null || Array.isArray(index)) throw new Error(`${path} must map sources to files.`);
+  const files: IndexedFile[] = [];
+  for (const [source, file] of Object.entries(index)) {
+    if (!keep(source)) continue;
+    if (!source.trim()) throw new Error(`${path} has a blank source name for ${JSON.stringify(file)}.`);
+    if (typeof file !== "string" || !file.trim()) {
+      throw new Error(`${path} source ${JSON.stringify(source)} requires a nonblank filename string.`);
+    }
+    files.push({ source, file: `${dir}/${file}` });
+  }
+  return files;
+}
+
+export async function indexedFiles(mirror: FiveEToolsMirror, dir: string, keep: (source: string) => boolean): Promise<IndexedFile[]> {
+  return indexEntries(await mirror.readJson(`${dir}/index.json`), dir, keep);
+}
+
+/** Keep the index context when a book fails to load, including every name sharing that file. */
+export function readIndexed(
+  mirror: FiveEToolsMirror, entries: IndexedFile[], files = entries.map(entry => entry.file),
+  read: (file: string) => Promise<unknown> = file => mirror.readJson(file),
+): Promise<unknown[]> {
+  return mirror.readAll(files, async file => {
+    try {
+      return await read(file);
+    } catch (cause) {
+      const sources = entries.filter(entry => entry.file === file).map(entry => entry.source);
+      if (!sources.length) throw cause;
+      const index = file.split("/")[0] + "/index.json";
+      throw new Error(`${index} source ${sources.join(", ")} (${file}): ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    }
+  });
 }

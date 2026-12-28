@@ -10,10 +10,11 @@ import {
   carryPcPrerequisiteRules, insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
   updatePcCatalogOption, type PcCatalogOfficial, type PcCatalogStoredOption,
 } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import type { PcCatalogImportPlan, PcCatalogImportRow } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import type { FiveEToolsImportMode } from "./5eToolsEntityImportService.js";
 import {
-  linkPendingPcCatalogRelations, lockDeletedPcCatalogOption, lockImportedPcCatalogOption, updatePcCatalogImport, type ImportedRow,
+  linkPendingPcCatalogRelations, lockDeletedPcCatalogOption, readImportedPcCatalogOption, readImportedNamesakes, updatePcCatalogImport, type ImportedRow,
 } from "./5eToolsPcCatalogImportModel.js";
 
 interface ImportOptions {
@@ -28,6 +29,7 @@ interface ImportOptions {
 type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped" | "edited";
 
 function isRetryable(error: unknown, retryDuplicate: boolean): boolean {
+  if (error instanceof StaleRename) return true;
   return typeof error === "object" && error !== null && "code" in error
     && (error.code === "ER_LOCK_DEADLOCK" || retryDuplicate && error.code === "ER_DUP_ENTRY");
 }
@@ -54,6 +56,20 @@ const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 /** Other options' links do not fit the official version. Their own forced import may still resolve it. */
 class LinkConflict extends Error {}
+
+/**
+ * An option the run has yet to rename still has the name this one gets. References to either would fit both
+ * for that moment, so the other one goes first.
+ */
+class NameHeld extends Error {}
+
+/** What the rows of one run need to know of each other. */
+interface ImportRun {
+  /** The official names of the rows not written yet, by import key. */
+  waiting: Map<string, string>;
+  /** Options that got official text in this run. It names every option as the run leaves it. */
+  written: Set<number>;
+}
 
 /** Replaces the live option. Only an option edited in the app can conflict with links made to it since. */
 async function overwriteOption(connection: PoolConnection, { id, locally_edited }: ImportedRow, official: PcCatalogOfficial): Promise<boolean> {
@@ -155,20 +171,48 @@ async function attachRulesAndDisplay(
   return true;
 }
 
+const nameOf = ({ name, source, kind }: RecordName): RecordName => ({ name, source, kind });
+
 /**
  * Refreshes the option's official version. The live option follows it when it changed, except where
  * the GM edited or deleted the option (unless forced). Deletion, campaigns and visibility always stay.
+ * A live option that gets another name, source or kind takes the references to it along.
  */
-async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revision, mode, force }: ImportOptions): Promise<WriteStatus> {
+async function writeRow(
+  { key, upstream, ...row }: PcCatalogImportRow, { revision, mode, force }: ImportOptions, { waiting, written }: ImportRun, waitForNames: boolean,
+): Promise<WriteStatus> {
   const official = plain(row) as PcCatalogOfficial;
-  return retryWrite(() => withTransaction(dnd5ePool, async connection => {
-    const prior = await lockImportedPcCatalogOption(connection, key);
-    if (prior && mode === "skip") return "skipped";
+  const isKept = (stored: ImportedRow) => Boolean(stored.locally_edited || stored.deleted);
+  const follows = (stored: ImportedRow) => isKept(stored) ? force === true : !isDeepStrictEqual(stored.official, official);
+  // No reference opens a deleted option, so its name changes alone.
+  const renames = (stored: ImportedRow | undefined): stored is ImportedRow => stored !== undefined && mode === "upsert"
+    && !stored.deleted && follows(stored) && !sameRecord(nameOf(stored), nameOf(official));
+
+  const givesUpName = (other: { import_key: string; locally_edited: number }) => {
+    const next = waiting.get(other.import_key);
+    return next !== undefined && next.toLowerCase() !== official.name.toLowerCase() && (force === true || !other.locally_edited);
+  };
+
+  const { status, writtenId } = await retryWrite(() => withTransaction(dnd5ePool, async (connection): Promise<{ status: WriteStatus; writtenId?: number }> => {
+    // The records that refer to a renamed option are locked before it, as in the app, so the rename
+    // is planned from an unlocked read.
+    const before = await readImportedPcCatalogOption(connection, key, { lock: false });
+    if (waitForNames && mode === "upsert" && (!before || renames(before))
+      && (await readImportedNamesakes(connection, official.name, before?.id)).some(givesUpName)) {
+      throw new NameHeld(`Another option is still called "${official.name}".`);
+    }
+    const repair = renames(before)
+      ? await prepareRename(connection, "option", before.id, nameOf(before), nameOf(official), new Set([...written, before.id])) : null;
+    const prior = await readImportedPcCatalogOption(connection, key, { lock: true });
+    if (renames(prior) !== (repair !== null) || repair && before && prior && !sameRecord(nameOf(before), nameOf(prior))) {
+      throw new StaleRename("The option was renamed during the import.");
+    }
+    if (prior && mode === "skip") return { status: "skipped" };
     if (prior && mode === "insert") throw new Error("already imported");
 
     await registerOfficialSource(connection, official.source, official.edition ?? null);
 
-    const kept = Boolean(prior && (prior.locally_edited || prior.deleted));
+    const kept = prior !== undefined && isKept(prior);
     let id: number;
     let deleted = false;
     let changed = false;
@@ -178,40 +222,51 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
       deleted = await hasDeletedParent(connection, option);
     } else {
       id = prior.id;
-      if (kept ? force : !isDeepStrictEqual(prior.official, official)) {
+      if (follows(prior)) {
         changed = !kept && prior.official && onlyUnseenChange(prior.official, official)
           ? await attachRulesAndDisplay(connection, id, prior.official, official)
           : await overwriteOption(connection, prior, official);
       }
     }
     await updatePcCatalogImport(connection, id, official, upstream, revision, deleted);
-    if (!prior) return "inserted";
-    if (kept && !force) return prior.locally_edited && !prior.deleted ? "edited" : "skipped";
-    return changed ? "updated" : "unchanged";
-  }), mode !== "insert");
+    // After the official version is stored, which tells the option's own official text from a reference to repair.
+    await repair?.();
+    if (!prior) return { status: "inserted", writtenId: id };
+    if (kept && !force) return { status: prior.locally_edited && !prior.deleted ? "edited" : "skipped" };
+    return { status: changed ? "updated" : "unchanged", writtenId: follows(prior) ? id : undefined };
+  }, "READ COMMITTED"), mode !== "insert");
+  if (writtenId !== undefined) written.add(writtenId);
+  return status;
 }
 
 export async function import5eToolsPcCatalog(plan: PcCatalogImportPlan, options: ImportOptions) {
   const result = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, edited: [] as Array<{ name: string; source: string }>, failed: [] as Array<{ key: string; message: string }> };
   if (plan.invalid.length && !options.continueOnError) return result;
 
-  // A conflicting row waits until the rest of the plan is written, then gets one more try.
-  const deferred: PcCatalogImportRow[] = [];
-  passes: for (const rows of [plan.rows, deferred]) {
+  // A conflicting row waits until the rest of the plan is written, then is tried again for as long as
+  // others still get written. When none does, names are no longer waited for, and then a conflict is final.
+  const run: ImportRun = { waiting: new Map(plan.rows.map(row => [row.key, row.name])), written: new Set() };
+  let rows = plan.rows;
+  let stalled = 0;
+  passes: while (rows.length > 0) {
+    const deferred: PcCatalogImportRow[] = [];
     for (const row of rows) {
       try {
-        const status = await writeRow(row, options);
+        const status = await writeRow(row, options, run, stalled === 0);
         result[status === "edited" ? "skipped" : status] += 1;
         if (status === "edited") result.edited.push({ name: row.name, source: row.source });
       } catch (error) {
-        if (error instanceof LinkConflict && rows !== deferred) {
+        if (error instanceof NameHeld || error instanceof LinkConflict && stalled < 2) {
           deferred.push(row);
           continue;
         }
         result.failed.push({ key: row.key, message: error instanceof Error ? error.message : String(error) });
         if (!options.continueOnError) break passes;
       }
+      run.waiting.delete(row.key);
     }
+    stalled = deferred.length === rows.length ? stalled + 1 : 0;
+    rows = deferred;
   }
   // Restrict reconciliation to pending imported references so skip mode and partial imports
   // leave authored content and resolved links alone.

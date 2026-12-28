@@ -397,14 +397,15 @@ async function duplicateItem(id: number, copy: ItemDuplicateInput, viewer: ItemV
       const base = await findBaseCandidate(connection, input.baseItemId);
       if (!base || base.deleted || base.kind !== "concrete" || base.hasFamily) delete input.baseItemId;
     }
+    const memberIds = locked.kind === "group" ? await fetchGroupMemberIds(connection, id) : [];
+    // Members before the source, the order an import of a member locks them in.
+    const byId = new Map((await lockMemberCandidates(connection, memberIds)).map(member => [member.id, member]));
     await registerSource(connection, source);
     const campaignIds = locked.kind === "concrete" && viewer.campaignId !== null ? [viewer.campaignId] : null;
     const copyId = await insertHomebrewItem(
       connection, itemInputToDb(input), { campaignIds, hidden: true }, { kind: locked.kind, derivedFromId: id },
     );
     if (locked.kind === "group") {
-      const memberIds = await fetchGroupMemberIds(connection, id);
-      const byId = new Map((await lockMemberCandidates(connection, memberIds)).map(member => [member.id, member]));
       const members = memberIds.flatMap(memberId => byId.get(memberId) ?? []).filter(member => !member.deleted);
       await replaceGroupMembers(connection, copyId, members);
     }

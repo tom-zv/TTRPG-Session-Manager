@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { buildPcCatalogImportPlan, readPcOptionPrintings, type PcCatalogImportPlan, type PcCatalogInputs } from "src/imports/5etools/convert/pc-catalog-converter.js";
-import { COMMON_USAGE, printExclusions, printList, type CommonOptions, type ImportCommand, type RunContext } from "./cli.js";
+import { COMMON_USAGE, indexEntries, printExclusions, printList, readIndexed, type CommonOptions, type ImportCommand, type RunContext } from "./cli.js";
 import { isRecord } from "src/imports/5etools/convert/primitives.js";
 import { buildOptionLookup, buildReplacementLookup, itemReplacementRecords, replaceOptionReferences, type Replacements } from "src/imports/5etools/convert/replacements.js";
 import type { SourceFilter } from "src/imports/5etools/convert/source-filter.js";
@@ -36,14 +36,14 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
     return JSON.parse(bytes.toString("utf8")) as unknown;
   };
   const index = mirror.revision ? await mirror.readJson(INDEX) : await readLocal(INDEX);
-  if (!isRecord(index) || !Object.keys(index).length || !Object.values(index).every(file => typeof file === "string" && /^[\w-]+\.json$/.test(file))) {
-    throw new Error(`${INDEX} must map class names to JSON filenames.`);
+  const entries = indexEntries(index, "class", () => true);
+  if (!entries.length) throw new Error(`${INDEX} must map class names to JSON filenames.`);
+  for (const { source, file } of entries) {
+    if (!/^class\/[\w-]+\.json$/.test(file)) throw new Error(`${INDEX} source ${source} has an invalid class filename: ${file}.`);
   }
-  const classFiles = [...new Set(Object.values(index).map(file => `class/${String(file)}`))].sort();
+  const classFiles = [...new Set(entries.map(entry => entry.file))].sort();
   const files = [...OPTION_FILES, ...classFiles];
-  const [races, backgrounds, feats, optionalFeatures, ...classes] = mirror.revision
-    ? await mirror.readAll(files)
-    : await Promise.all(files.map(readLocal));
+  const [races, backgrounds, feats, optionalFeatures, ...classes] = await readIndexed(mirror, entries, files, mirror.revision ? undefined : readLocal);
   const [itemsBase, items, psionics] = await Promise.all([...ITEM_FILES, PSIONICS_FILE].map(async file => mirror.revision
     ? mirror.readJson(file)
     : readLocal(file).catch(absent)));
@@ -99,7 +99,8 @@ async function noteMissingFamilies(plan: PcCatalogImportPlan): Promise<void> {
 
 /** A file a local data folder does not have reads as undefined. A mirror run never comes here. */
 function absent(error: unknown): undefined {
-  const cause = error instanceof Error && isRecord(error.cause) ? error.cause : error;
+  let cause = error;
+  while (cause instanceof Error && cause.cause !== undefined) cause = cause.cause;
   if (isRecord(cause) && cause.code === "ENOENT") return undefined;
   throw error;
 }

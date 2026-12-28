@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import { HOMEBREW_SPELL_SOURCE, spellKey } from "shared/domain/dnd5e/spell.js";
+import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { registerOfficialSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5ePool, isDuplicateEntryError, withTransaction } from "src/db.js";
 import {
@@ -87,10 +87,7 @@ async function writeSpell(
   const official = JSON.parse(JSON.stringify(spellDbToInput(spell, tags))) as ReturnType<typeof spellDbToInput>;
 
   let deleted = false;
-  // Otherwise a later edit in the app would register an unseeded book as homebrew.
-  const registerBook = async () => {
-    if (spell.source.toLowerCase() !== HOMEBREW_SPELL_SOURCE) await registerOfficialSource(connection, spell.source, null);
-  };
+  const registerBook = () => registerOfficialSource(connection, spell.source);
 
   const follow = async (id: number): Promise<Written> => {
     const overwrites = (stored: SpellLockDB) =>

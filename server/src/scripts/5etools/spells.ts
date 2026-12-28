@@ -19,6 +19,7 @@ import type { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
 import {
   COMMON_USAGE,
   indexedFiles,
+  readIndexed,
   parseForce,
   printExclusions,
   printList,
@@ -135,7 +136,7 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<L
   const mirror = await context.mirror();
   // Spells do not copy each other, so only kept books are imported.
   const files = await indexedFiles(mirror, "spells", source => context.filter.keepsSource(source));
-  const [lookup, ...contents] = await mirror.readAll([CLASS_LOOKUP_FILE, ...files.map(entry => entry.file)]);
+  const [lookup, ...contents] = await readIndexed(mirror, files, [CLASS_LOOKUP_FILE, ...files.map(entry => entry.file)]);
   // Left-out records name their replacement, so these are read whole.
   const [items, base, variants] = await mirror.readAll(["items.json", "items-base.json", "magicvariants.json"]);
   const replacements: Replacements = {
@@ -156,7 +157,7 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<L
 /** Every book's spells, including those the selection leaves out. */
 export async function readAllSpells(mirror: FiveEToolsMirror): Promise<FiveEToolsSpell[]> {
   const files = await indexedFiles(mirror, "spells", () => true);
-  return (await mirror.readAll(files.map(entry => entry.file))).flatMap(parse5eToolsSpells);
+  return (await readIndexed(mirror, files)).flatMap(parse5eToolsSpells);
 }
 
 function dryRun(

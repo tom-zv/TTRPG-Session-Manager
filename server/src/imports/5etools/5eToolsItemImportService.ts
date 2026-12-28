@@ -1,5 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
+import { registerOfficialSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { replaceItemAliases } from "src/api/compendium/items/itemModel.js";
 import { itemUid, type ItemKind } from "shared/domain/dnd5e/item.js";
@@ -78,7 +79,8 @@ const sameName = (a: ItemName, b: ItemName) => sameRecord(nameOf(a), nameOf(b));
  * missing from the plan are left alone: a partial input never deletes anything. A row that already
  * holds the planned content is `unchanged` and keeps its live columns, aliases and relations. An
  * overwrite that changes the name repairs the references to the item, as a rename in the app does.
- * Those repaired rows are not counted.
+ * Those repaired rows are not counted. The book of each record it writes or refreshes becomes an
+ * official source with it.
  */
 export async function import5eToolsItems(
   plan: ItemImportPlan,
@@ -216,7 +218,12 @@ export async function import5eToolsItems(
     const warnings = [...record.warnings];
     try {
       const written = await retryRename(() =>
-        withTransaction(dnd5ePool, connection => writeRecord(connection, record, warnings), "READ COMMITTED"));
+        withTransaction(dnd5ePool, async connection => {
+          const result = await writeRecord(connection, record, warnings);
+          // Last, since the app also locks an item and what it links to before its source.
+          if (mode === "upsert" || result.status !== "skipped") await registerOfficialSource(connection, record.source);
+          return result;
+        }, "READ COMMITTED"));
       summary[written.status] += 1;
       summary.results.push({ ...label, ...written, warnings });
       if (written.status === "skipped") continue;

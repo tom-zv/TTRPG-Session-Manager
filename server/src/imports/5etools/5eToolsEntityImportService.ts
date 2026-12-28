@@ -26,7 +26,7 @@ import {
   type EntityProvenanceWrite,
   type ImportedEntityRow,
 } from "./5eToolsEntityImportModel.js";
-import { vocabularyCodes } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
+import { registerOfficialSource, vocabularyCodes } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { transform5eToolsMonster } from "src/imports/5etools/convert/monster-converter.js";
 import type { Replacements } from "src/imports/5etools/convert/replacements.js";
 import { dnd5eEntityWriteDbToOfficial } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -96,7 +96,8 @@ const MAX_PAGE = 65_535;
  * keeps the match. A row edited in the app is skipped unless `force`. A row that already holds what
  * the import would write is `unchanged` and keeps its live columns and child rows. An overwrite that
  * changes the name or source repairs the references to the creature, as a rename in the app does.
- * Those repaired rows are not counted.
+ * Those repaired rows are not counted. The book of each creature it writes or refreshes becomes an
+ * official source with it.
  */
 export async function import5eToolsEntities(
   monsters: FiveEToolsMonster[],
@@ -132,7 +133,14 @@ export async function import5eToolsEntities(
         provenance,
       };
       const written = await retryRename(() =>
-        withTransaction(corePool, connection => writeMonster(connection, payload, mode, options), "READ COMMITTED"));
+        withTransaction(corePool, async connection => {
+          const result = await writeMonster(connection, payload, mode, options);
+          // Last, since the app also locks a creature before its source.
+          if ((mode === "upsert" || result.status !== "skipped") && provenance.source.trim()) {
+            await registerOfficialSource(connection, provenance.source);
+          }
+          return result;
+        }, "READ COMMITTED"));
       summary[written.status] += 1;
       summary.results.push({ ...label, ...written, warnings });
     } catch (error) {

@@ -107,12 +107,13 @@ export function mentions(text: string, record: RenamedRecord): boolean {
   return [...text.matchAll(TAG_PATTERN)].some(([, tag, body]) => tag.toLowerCase() === record.tag && means(tagReference(record, body), record));
 }
 
-/** renameTags on every string of a JSON value. */
-function renameTagsIn<T>(value: T, record: RenamedRecord): T {
-  if (typeof value === "string") return renameTags(value, record) as T;
-  if (Array.isArray(value)) return value.map((entry: unknown) => renameTagsIn(entry, record)) as T;
+/** renameTags on every string of a JSON value, except one that `settled` has too in the same place. */
+function renameTagsIn<T>(value: T, record: RenamedRecord, settled?: unknown): T {
+  if (typeof value === "string") return value === settled ? value : renameTags(value, record) as T;
   if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, renameTagsIn(entry as unknown, record)])) as T;
+  const kept = (typeof settled === "object" && settled !== null ? settled : {}) as Record<string, unknown>;
+  if (Array.isArray(value)) return value.map((entry: unknown, at) => renameTagsIn(entry, record, kept[at])) as T;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, renameTagsIn(entry as unknown, record, kept[key])])) as T;
 }
 
 export interface ReferencingIds {
@@ -139,7 +140,15 @@ const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 /** Case-insensitive search of a JSON column's text. */
 const jsonText = (column: string) => `CONVERT(CAST(${column} AS CHAR) USING utf8mb4) COLLATE utf8mb4_0900_ai_ci`;
 const tagPattern = ({ tag, from }: RenamedRecord) => `%{@${tag} %${escapeLike(from.name)}%`;
-const jsonPattern = (name: string) => `%${escapeLike(JSON.stringify(name).slice(1, -1))}%`;
+/** The name as a JSON column's text spells it. */
+const jsonName = (name: string) => escapeLike(JSON.stringify(name).slice(1, -1));
+/**
+ * A JSON text where only tags are repaired: the name has to follow the start of one, so a plain "Fly 60 ft."
+ * is no candidate. A name outside plain ASCII keeps the wide search for the name alone, because MySQL and
+ * `same` may pair its letters differently.
+ */
+const jsonTagPattern = ({ tag, from }: RenamedRecord) =>
+  /^[!-~]([ -~]*[!-~])?$/.test(from.name) ? `%{@${tag} %${jsonName(from.name)}%` : `%${jsonName(from.name)}%`;
 
 async function readIds(connection: PoolConnection, sql: string, values: unknown[]): Promise<number[]> {
   const [rows] = await connection.query<Array<RowDataPacket & { id: number }>>(sql, values);
@@ -154,12 +163,13 @@ async function liveEntities(connection: PoolConnection, ids: number[]): Promise<
 /** Live records that may hold such a reference. Takes no locks; the caller checks each one again. */
 export async function findCandidates(connection: PoolConnection, record: RenamedRecord): Promise<ReferencingIds> {
   const text = tagPattern(record);
-  const json = jsonPattern(record.from.name);
+  // Items and options also hold names outside tags.
+  const json = `%${jsonName(record.from.name)}%`;
   return {
     entities: await liveEntities(connection, await readIds(connection, [
       ...ENTITY_TEXTS.map(({ from, owner }) => `SELECT ${owner} AS id FROM ${from} WHERE t.description LIKE ?`),
       ...ENTITY_JSON_TEXTS.map(column => `SELECT id FROM dnd5e.entities WHERE ${jsonText(column)} LIKE ?`),
-    ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), ...ENTITY_JSON_TEXTS.map(() => json)])),
+    ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), ...ENTITY_JSON_TEXTS.map(() => jsonTagPattern(record))])),
     items: new Set(await readIds(connection,
       `SELECT id FROM dnd5e.items WHERE deleted_at IS NULL
          AND (${jsonText("details->'$.description'")} LIKE ? OR ${jsonText("details->'$.spells'")} LIKE ?
@@ -230,7 +240,7 @@ function renameOptionChoice(choice: PcCatalogStoredChoice, record: RenamedRecord
 
 /** Rewrites the locked candidates' text and structured names, and returns the records that changed. */
 async function repairCandidates(
-  connection: PoolConnection, ids: ReferencingIds, recordId: number, record: RenamedRecord,
+  connection: PoolConnection, ids: ReferencingIds, recordId: number, record: RenamedRecord, officialOptions?: ReadonlySet<number>,
 ): Promise<ReferencingIds> {
   const touched: ReferencingIds = { entities: new Set(), items: new Set(), options: new Set(), spells: new Set() };
   if (ids.entities.size > 0) {
@@ -274,11 +284,11 @@ async function repairCandidates(
     }
   }
   if (ids.options.size > 0) {
-    const [rows] = await connection.query<Array<RowDataPacket & { id: number; content: PcCatalogContent }>>(
-      "SELECT id, content FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]],
+    const [rows] = await connection.query<Array<RowDataPacket & { id: number; content: PcCatalogContent; official: unknown }>>(
+      "SELECT id, content, official->'$.content' AS official FROM dnd5e.pc_catalog_options WHERE id IN (?) FOR UPDATE", [[...ids.options]],
     );
-    for (const { id, content } of rows) {
-      const next = renameTagsIn(content, record);
+    for (const { id, content, official } of rows) {
+      const next = renameTagsIn(content, record, officialOptions?.has(id) ? official : undefined);
       if (record.tag === "spell" && next.metadata?.spellSuggestions) {
         next.metadata.spellSuggestions = next.metadata.spellSuggestions.map(suggestion => renameReference(suggestion, record));
       } else if (record.tag === "item" && next.metadata?.equipmentSuggestions) {
@@ -486,10 +496,11 @@ export async function readNamedRecord(
  * For an item, option or creature about to be saved as `to`: locks it and every record that may refer
  * to it, and returns the repair to run after the save. Null when its name, source and kind stay
  * (letter case aside). Call it before locking the record, and throw StaleRename if the locked record
- * is no longer `from`.
+ * is no longer `from`. An import passes the options it wrote in this run as `officialOptions`: a text of
+ * theirs that is the official one already uses the names the run gives back, so it stays as it is.
  */
 export async function prepareRename(
-  connection: PoolConnection, tag: NamedTag, id: number, from: RecordName, to: RecordName,
+  connection: PoolConnection, tag: NamedTag, id: number, from: RecordName, to: RecordName, officialOptions?: ReadonlySet<number>,
 ): Promise<(() => Promise<RenameRepair>) | null> {
   if (sameRecord(from, to)) return null;
   const { family } = NAMED_FAMILIES[tag];
@@ -498,7 +509,7 @@ export async function prepareRename(
   ids[family].add(id);
   await lockCandidates(connection, ids);
   return async () => {
-    const touched = await repairCandidates(connection, ids, id, record);
+    const touched = await repairCandidates(connection, ids, id, record, officialOptions);
     touched[family].delete(id);
     return countRepair(touched);
   };
