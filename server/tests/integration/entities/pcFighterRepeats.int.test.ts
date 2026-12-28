@@ -4,6 +4,8 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcEligibilityPage, PcEligibilityPick } from "shared/DTO/pcCatalog/eligibility.js";
 import type { PcBuild, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { FIGHTER_MARK } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
+import { FIGHTER_USE_MARK } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { asToken } from "../../support/http.js";
@@ -74,7 +76,9 @@ describe.skipIf(!existsSync(pinnedData))("a Fighter takes no maneuver or style t
     await save(1);
     await save(2);
     expect(await refused(3, [], [answer(three, parry, oldParry, riposte)])).toContain(UNAVAILABLE);
-    await save(3, [], [answer(three, parry, riposte, ambush)]);
+    const { build: acquired } = await save(3, [], [answer(three, parry, riposte, ambush)]);
+    expect(acquired.classes[0].origin.applied).toContain(FIGHTER_MARK + "XPHB");
+    expect(acquired.features.flatMap(({ source }) => source.applied ?? []).some(mark => mark.startsWith(FIGHTER_USE_MARK))).toBe(true);
 
     for (const next of [parry, oldParry]) expect(await refused(7, [], [answer(seven, next, trip)])).toContain(UNAVAILABLE);
     const rows = await offered(7, seven, [{ owner: `subclass:${ID}`, optionId: taken.id, key: three, targetId: parry.id }]);
