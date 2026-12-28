@@ -55,7 +55,7 @@ function PickRows({ picks, locked, go }: { picks: readonly AnsweredChoice[]; loc
   );
 }
 
-/** Under a decision that says a known pick can be replaced: the picks of that kind held from earlier stops. */
+/** Over the chooser of a decision that says a known pick can be replaced: the picks of that kind held from earlier stops. */
 export function HeldPicks({ choice }: { choice: PcCatalogChoice }) {
   const view = useContext(BuildPicksContext);
   const stop = useContext(StopPicksContext);

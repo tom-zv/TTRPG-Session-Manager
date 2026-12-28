@@ -299,6 +299,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
           : eligibility && draft?.picks.length ? <>{answer.text}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></> : answer.text,
         state: answer.done && !error && !review ? "done" : "open",
         workspace: (<>
+          {/* Above the chooser: under a long list of options it would not be found. */}
+          <HeldPicks choice={choice} />
           <ChoiceChooser
             definition={choice}
             draft={draft ?? { picks: [] }}
@@ -318,7 +320,6 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             classId={nodeClassId(preview.build, node)}
           />
           {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
-          <HeldPicks choice={choice} />
         </>),
       };
     });

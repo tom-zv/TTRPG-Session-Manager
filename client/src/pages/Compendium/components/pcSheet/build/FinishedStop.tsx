@@ -443,6 +443,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
       workspace = (<>
+        <HeldPicks choice={choice} />
         <ChoiceChooser
           definition={choice}
           draft={draft ?? { picks: [] }}
@@ -461,7 +462,6 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           classId={nodeClassId(preview.build, node)}
         />
         {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
-        <HeldPicks choice={choice} />
       </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
