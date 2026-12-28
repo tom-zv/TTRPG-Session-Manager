@@ -1,20 +1,32 @@
-import { installLayoutApis } from "src/test/fakes/matchMedia.js";
-import { onlineManager } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Suspense } from "react";
+import { BrowserRouter, useLocation } from "react-router-dom";
+import { SessionResumeProvider } from "src/app/contexts/SessionResumeContext.js";
+import { AuthProvider, useAuth } from "src/app/contexts/AuthContext.js";
+import { NOTE_KEYS } from "src/pages/Notes/api/query/keys.js";
+import { draftRecoveryStore } from "src/pages/Notes/services/draftRecovery.js";
+import { loadWorkspace, saveWorkspace } from "src/pages/Notes/services/savedWorkspace.js";
+import { TOP_POSITION } from "src/pages/Notes/services/workspaceState.js";
+import { Notes } from "src/pages/Notes/components/Notes.js";
+import { sessionNoteOf, setSessionNote } from "src/pages/Notes/services/sessionNote.js";
+import { noteText, setNoteText } from "src/test/noteText.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { NoteMoveOperationDTO } from "shared/DTO/notes/types.js";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { writeLastCampaign } from "src/app/campaignSelection.js";
-import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
+import { CampaignSelectionProvider, useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser } from "src/test/render.js";
-import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { createTestQueryClient, renderWithProviders, testUser } from "src/test/render.js";
+import { currentHash, currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { EncounterListView, useEncounterListPlace } from "src/pages/EncounterManager/components/EncounterListView/EncounterListView.js";
 import { Home } from "./Home.js";
 
@@ -62,7 +74,7 @@ beforeEach(() => {
 
 const renderHome = () =>
   renderWithProviders(
-    <CampaignSelectionProvider userId={gm.id}><Home /></CampaignSelectionProvider>,
+    <CampaignSelectionProvider userId={gm.id}><SessionResumeProvider><Home /></SessionResumeProvider></CampaignSelectionProvider>,
     { route: "/", user: gm, sessionToken: "gm-token" },
   );
 
@@ -87,6 +99,7 @@ describe("GM home", () => {
     };
     expect(await screen.findByRole("alert")).toHaveTextContent(/campaigns/i);
     expectNoPrompt();
+    expect(screen.queryByText("Resume session note")).toBeNull();
     const sections = within(screen.getByRole("list", { name: "Sections" }));
     expect(sections.getAllByRole("link").map(link => link.getAttribute("href")))
       .toEqual(["/sound-manager", "/encounter-manager", "/compendium"]);
@@ -105,6 +118,7 @@ describe("GM home", () => {
     expect(await screen.findByRole("link", { name: "Resume" })).toHaveAttribute("href", "/encounter-manager/11/101");
     expect(await screen.findByText("rowan")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await resume()).toBeEnabled();
     expect(reads).toBe(2);
   });
 
@@ -117,6 +131,7 @@ describe("GM home", () => {
         .rejects.toThrow("Database away");
     });
     expect(screen.getByRole("heading", { name: ashes.name })).toBeInTheDocument();
+    expect(await resume()).toBeEnabled();
     expect(screen.getByRole("link", { name: "Resume" })).toHaveAttribute("href", "/encounter-manager/11/101");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -125,6 +140,7 @@ describe("GM home", () => {
     campaigns = [ashes, brine];
     renderHome();
     expect(await screen.findByRole("heading", { name: "No campaign selected" })).toBeInTheDocument();
+    expect(screen.queryByText("Resume session note")).toBeNull();
     expect(screen.getByRole("link", { name: "Choose a campaign" })).toHaveAttribute("href", "/campaigns");
     expect(screen.queryByRole("heading", { name: "Shown to players" })).not.toBeInTheDocument();
   });
@@ -207,7 +223,7 @@ describe("returning to Home", () => {
     current = cached;
     renderWithProviders(
       <KeyboardShortcutsProvider>
-        <CampaignSelectionProvider userId={gm.id}><Home /></CampaignSelectionProvider>
+        <CampaignSelectionProvider userId={gm.id}><SessionResumeProvider><Home /></SessionResumeProvider></CampaignSelectionProvider>
         <RouterProbe />
       </KeyboardShortcutsProvider>,
       { route: "/", user: gm, sessionToken: "gm-token" },
@@ -253,4 +269,402 @@ describe("returning to Home", () => {
     expect(await spotlight().findByRole("alert")).toHaveTextContent("Could not load the current encounter.");
     await expectUnconfirmed();
   });
+});
+
+const scope = { accountId: "1", vaultId: "fixture-vault" };
+const target = "Session + 3.md";
+const destination = "/notes?" + new URLSearchParams({ note: target });
+const resume = () => screen.findByRole("button", { name: "Resume session note" });
+
+function SwitchScope() {
+  const { select } = useCampaignSelection();
+  const { login, logout, currentUser } = useAuth();
+  return <>
+    <button onClick={() => select(ashes.id)}>Choose Ashes</button>
+    <button onClick={() => select(brine.id)}>Choose Brine</button>
+    <button onClick={() => void login({ username: "", password: "" })}>Change account</button>
+    <button onClick={() => void logout()}>Sign out</button>
+    <span>{currentUser?.username ?? "Signed out"}</span>
+  </>;
+}
+
+const together = (mounted: boolean) => (
+  <KeyboardShortcutsProvider>
+    <SessionResumeProvider><Home />{mounted && <Notes />}<RouterProbe /><SwitchScope /></SessionResumeProvider>
+  </KeyboardShortcutsProvider>
+);
+
+function siblings(route = "/", mounted = true, bookmark: string | null = target) {
+  installLayoutApis();
+  installMatchMedia(1280);
+  if (bookmark) setSessionNote(scope, ashes.id, bookmark);
+  const saves: string[] = [];
+  const reads: string[] = [];
+  server.use(
+    http.get("/api/notes/tree", () => json({
+      configured: true, vaultId: scope.vaultId, notes: [target, "Other.md"].map(path => ({ path })), assets: [], truncated: false,
+    })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      reads.push(path);
+      return json({ path, content: "Text of " + path, hash: "hash-1" });
+    }),
+    http.put("/api/notes/note", ({ request }) => {
+      saves.push(request.url);
+      return apiError(500, "Unexpected save");
+    }),
+  );
+  const view = renderWithProviders(
+    together(mounted),
+    { route, user: gm, campaigns: [ashes] },
+  );
+  return { ...view, saves, reads };
+}
+
+test("Resume session note selects the dirty sibling pane without replacing the active file", async () => {
+  localStorage.setItem("ttrpg:notes:autosave", "off");
+  const { saves } = siblings(destination);
+  await screen.findByText("Text of " + target);
+  fireEvent.click(screen.getByRole("button", { name: "Split pane right" }));
+  const right = within(await screen.findByRole("region", { name: "Pane 2" }));
+  fireEvent.click(await right.findByRole("button", { name: "Edit" }));
+  const field = await right.findByRole("textbox", { name: "Note text" });
+  await act(async () => setNoteText(field, "Pending edit"));
+  const left = within(screen.getByRole("region", { name: "Pane 1" }));
+  fireEvent.click(left.getByRole("tab"));
+  fireEvent.click(within(screen.getByRole("region", { name: "Vault notes" })).getByRole("button", { name: "Other" }));
+  await left.findByText("Text of Other.md");
+  await go("/?from=another");
+  fireEvent.click(await resume());
+  await waitFor(() => expect(currentUrl()).toBe(destination));
+  expect(noteText(right.getByRole("textbox", { name: "Note text" }))).toBe("Pending edit");
+  expect(left.getByText("Text of Other.md")).toBeVisible();
+  expect(saves).toEqual([]);
+  await go(-1);
+  expect(currentUrl()).toBe("/?from=another");
+  await go(1);
+  expect(currentUrl()).toBe(destination);
+});
+
+function savedReader() {
+  const tab = (path: string) => ({ path, position: TOP_POSITION, back: [], forward: [] });
+  saveWorkspace(scope, {
+    version: 1, activePane: 0, recent: [],
+    panes: [
+      { width: 55, activeTab: 0, tabs: [tab("Other.md")] },
+      { width: 45, activeTab: 0, tabs: [tab("Other.md"), { ...tab(target), fragment: "Day 2" }] },
+    ],
+  });
+}
+
+test.each(["tree", "operations"])("Late Notes restores the saved sibling once while %s refreshes last", async last => {
+  current = null;
+  savedReader();
+  const view = siblings("/?ignore=yes", false);
+  const user = userEvent.setup();
+  const button = await resume();
+  button.focus();
+  await user.keyboard("{Enter}");
+  expect(button).toBeDisabled();
+  const delayed = Promise.withResolvers<void>();
+  let calls = 0;
+  server.use(http.get("/api/notes/" + last, async () => {
+    if (++calls > 1) await delayed.promise;
+    return json(last === "tree"
+      ? { configured: true, vaultId: scope.vaultId, notes: [target, "Other.md"].map(path => ({ path })), assets: [], truncated: false }
+      : { vaultId: scope.vaultId, operation: null, setupProblems: [], trashProblems: [], mover: "obsidian" });
+  }));
+  view.rerender(together(true));
+  const pane = within(await screen.findByRole("region", { name: "Pane 2" }));
+  await pane.findByText("Text of " + target);
+  await waitFor(() => expect(calls).toBeGreaterThan(1));
+  expect(currentUrl()).toBe(destination);
+  expect(currentHash()).toBe("#Day 2");
+  delayed.resolve();
+  await waitFor(() => expect(view.queryClient.isFetching({ queryKey: NOTE_KEYS.all })).toBe(0));
+  expect(pane.getByRole("tab", { selected: true })).toHaveTextContent("Session + 3");
+  expect(screen.getAllByRole("tab")).toHaveLength(3);
+});
+
+test.each(["copy", "saved reader", "malformed"])("Recovery stays manual with a %s and no live draft", async kind => {
+  if (kind === "saved reader") savedReader();
+  if (kind === "malformed") localStorage.setItem("ttrpg:notes:draft:v1:1:fixture-vault:d", "{");
+  else draftRecoveryStore.checkpoint({
+    ...scope, draftId: "d", path: target, draft: "Pending", saved: "Disk", baseHash: "hash", revision: 1, updatedAt: 1,
+  });
+  const { queryClient, reads } = siblings();
+  fireEvent.click(await resume());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/recovery/i);
+  expect(currentUrl()).toBe("/");
+  expect(queryClient.getQueryData(NOTE_KEYS.tree())).toBeUndefined();
+  expect(queryClient.getQueryData(NOTE_KEYS.operations())).toBeUndefined();
+  expect(reads).toEqual([]);
+  expect(localStorage.getItem("ttrpg:notes:draft:v1:1:fixture-vault:d")).not.toBeNull();
+});
+
+test.each(["campaign", "account", "logout", "departure", "unmount", "bookmark"])("A late read cannot navigate after %s changes", async kind => {
+  campaigns = [ashes, brine];
+  writeLastCampaign(gm.id, ashes.id);
+  const view = siblings();
+  const next = testUser({ id: 2, username: "new-gm" });
+  const signedIn = () => json({ user: next, session: { token: "two", createdAt: next.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } });
+  const delayed = Promise.withResolvers<void>();
+  let calls = 0;
+  server.use(
+    http.get("/api/campaigns/12/stats", () => json(emptyStats(brine))),
+    http.post("/api/auth/logout", () => json({})),
+    http.post("/api/auth/login", signedIn),
+    http.get("/api/notes/operations", async () => {
+      calls++;
+      await delayed.promise;
+      return json({ vaultId: scope.vaultId, operation: null, setupProblems: [], trashProblems: [] });
+    }),
+  );
+  const button = await resume();
+  expect(calls).toBe(0);
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(button).toBeDisabled();
+  await waitFor(() => expect(calls).toBe(1));
+  if (kind === "campaign") {
+    fireEvent.click(screen.getByText("Choose Brine"));
+    await screen.findByRole("heading", { name: brine.name });
+    fireEvent.click(screen.getByText("Choose Ashes"));
+    await screen.findByRole("heading", { name: ashes.name });
+  } else if (kind === "account") {
+    server.use(http.get("/api/auth/user-session", signedIn));
+    fireEvent.click(screen.getByText("Change account"));
+    await screen.findByText("new-gm");
+  } else if (kind === "logout") {
+    fireEvent.click(screen.getByText("Sign out"));
+    await screen.findByText("Signed out");
+  } else if (kind === "departure") {
+    await go("/campaigns");
+    await go(-1);
+  } else if (kind === "unmount") view.unmount();
+  else setSessionNote(scope, ashes.id, "Other.md");
+  await act(async () => { delayed.resolve(); await delayed.promise; });
+  if (kind === "bookmark") await screen.findByRole("alert");
+  expect(screen.queryByText(/session note changed/i) !== null).toBe(kind === "bookmark");
+  expect(screen.queryByText("Checking Notes…")).toBeNull();
+  expect(currentUrl()).toBe("/");
+  expect(view.queryClient.getQueryData(NOTE_KEYS.tree())).toBeUndefined();
+  expect(view.reads).toEqual([]);
+  expect(calls).toBe(1);
+});
+
+test("A vault mismatch leaves the active tab alone and retry reads only the verified file", async () => {
+  const { reads, queryClient } = siblings("/notes?note=Other.md");
+  await screen.findByText("Text of Other.md");
+  await go("/");
+  reads.length = 0;
+  const previous = queryClient.getQueryData(NOTE_KEYS.tree());
+  server.use(http.get("/api/notes/operations", () => json({
+    vaultId: "elsewhere", operation: null, setupProblems: [], trashProblems: [],
+  }), { once: true }));
+  fireEvent.click(await resume());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/vault changed/i);
+  expect(queryClient.getQueryData(NOTE_KEYS.tree())).toBe(previous);
+  expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Other");
+  expect(reads).toEqual([]);
+  fireEvent.click(await resume());
+  await screen.findByText("Text of " + target);
+  expect(currentUrl()).toBe(destination);
+  expect(new Set(reads)).toEqual(new Set([target]));
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+});
+
+test("A matching path in a new vault never displays old text or a late previous response", async () => {
+  const { queryClient } = siblings(destination);
+  await screen.findByText("Text of " + target);
+  await go("/");
+  const old = Promise.withResolvers<void>();
+  const fresh = Promise.withResolvers<void>();
+  const oldRead = async () => { await old.promise; return { path: target, content: "Late old text", hash: "old" }; };
+  const previous = queryClient.fetchQuery({
+    queryKey: NOTE_KEYS.note(target),
+    queryFn: oldRead,
+    staleTime: 0,
+  }).catch(() => {});
+  const vaultId = "new-vault";
+  setSessionNote({ ...scope, vaultId }, ashes.id, target);
+  const actions: string[] = [];
+  server.use(
+    http.get("/api/notes/tree", () => json({ configured: true, vaultId, notes: [{ path: target }], assets: [], truncated: false })),
+    http.get("/api/notes/operations", () => json({ vaultId, operation: null, setupProblems: [], trashProblems: [] })),
+    http.get("/api/notes/note", async () => {
+      await fresh.promise;
+      return json({ path: target, content: "New text\n\n%%ttrpg Creak :: sfx:41%%", hash: "new" });
+    }),
+    http.all("/api/audio/*", ({ request }) => { actions.push(request.url); return json([]); }),
+  );
+  fireEvent.click(await resume());
+  await waitFor(() => expect(currentUrl()).toBe(destination));
+  expect(screen.queryByText("Text of " + target)).toBeNull();
+  fresh.resolve();
+  await screen.findByText("New text");
+  await act(async () => { old.resolve(); await previous; });
+  expect(screen.getByText("New text")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Edit action Creak" })).toBeInTheDocument();
+  expect(actions).toEqual([]);
+});
+
+test("A session note in another vault never falls back to the no-campaign choice", async () => {
+  setSessionNote({ ...scope, vaultId: "elsewhere" }, ashes.id, "Private.md");
+  setSessionNote(scope, null, target);
+  setSessionNote(scope, brine.id, target);
+  setSessionNote({ ...scope, accountId: "2" }, ashes.id, target);
+  const { reads } = siblings("/", true, null);
+  fireEvent.click(await resume());
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(/another vault/i);
+  expect(alert).not.toHaveTextContent(/Private/);
+  expect(currentUrl()).toBe("/");
+  expect(reads).toEqual([]);
+});
+
+test("A verified move updates the choice and reads only the destination, even after a failed preflight", async () => {
+  localStorage.setItem("ttrpg:notes:recent", JSON.stringify(["Other.md"]));
+  const { reads } = siblings("/", true, "Old.md");
+  server.use(
+    http.get("/api/notes/tree", () => apiError(500, "Offline"), { once: true }),
+    http.get("/api/notes/operations", () => json({
+      vaultId: scope.vaultId, setupProblems: [], trashProblems: [], mover: "obsidian",
+      operation: {
+        id: "move", kind: "move", state: "verified", phase: null, filesDone: 1, filesTotal: 1,
+        source: "Old.md", destination: target, moves: [{ from: "Old.md", to: target }],
+        startedAt: "2026-12-25T10:00:00.000Z", finishedAt: null, backupId: "b", linksChecked: 0, message: null, problems: [],
+      } satisfies NoteMoveOperationDTO,
+    })),
+  );
+  fireEvent.click(await resume());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/try again/i);
+  expect(sessionNoteOf(scope, ashes.id).path).toBe("Old.md");
+  expect(localStorage.getItem("ttrpg:notes:recent")).not.toBeNull();
+  expect(loadWorkspace(scope)).toBeNull();
+  fireEvent.click(await resume());
+  await screen.findByText("Text of " + target);
+  expect(currentUrl()).toBe(destination);
+  expect(new Set(reads)).toEqual(new Set([target]));
+  expect(sessionNoteOf(scope, ashes.id).path).toBe(target);
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(loadWorkspace(scope)?.recent).toEqual([target, "Other.md"]);
+});
+
+test.each(["link", "Back", "Forward"])("A pending %s to Campaigns wins before its route renders", async step => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  const previous = { url: window.location.href, state: window.history.state as unknown };
+  window.history.replaceState(null, "", step === "Back" ? "/campaigns" : "/");
+  const tree = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>();
+  const route = Promise.withResolvers<void>();
+  let blocked = false;
+  function PendingPage() {
+    const { pathname } = useLocation();
+    if (blocked && pathname === "/campaigns") throw route.promise;
+    return null;
+  }
+  localStorage.setItem("sessionToken", "gm-token");
+  setSessionNote(scope, ashes.id, target);
+  server.use(
+    http.get("/api/auth/user-session", () => json({
+      user: gm, session: { token: "gm-token", createdAt: gm.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" },
+    })),
+    http.get("/api/notes/tree", async () => {
+      reading.resolve();
+      await tree.promise;
+      return json({ configured: true, vaultId: scope.vaultId, notes: [{ path: target }], assets: [], truncated: false });
+    }),
+    http.get("/api/notes/note", () => json({ path: target, content: "Unexpected", hash: "hash" })),
+  );
+  const client = createTestQueryClient();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <BrowserRouter>
+        <AuthProvider>
+          <CampaignSelectionProvider userId={gm.id}>
+            <Suspense fallback={null}><PendingPage />{together(true)}</Suspense>
+          </CampaignSelectionProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </QueryClientProvider>,
+  );
+  try {
+    await screen.findByText(gm.username);
+    if (step === "Back") await go("/");
+    if (step === "Forward") {
+      await go("/campaigns");
+      await go(-1);
+    }
+    await waitFor(() => expect(currentUrl()).toBe("/"));
+    fireEvent.click(await resume());
+    await reading.promise;
+    blocked = true;
+    if (step === "link") fireEvent.click(screen.getByRole("link", { name: "Manage campaigns" }));
+    else await go(step === "Back" ? -1 : 1);
+    await waitFor(() => expect(window.location.pathname).toBe("/campaigns"));
+    expect(currentUrl()).toBe("/");
+    tree.resolve();
+    await waitFor(() => expect(screen.queryByText("Checking Notes…")).toBeNull());
+    expect(window.location.pathname).toBe("/campaigns");
+    expect(client.getQueryData(NOTE_KEYS.tree())).toBeUndefined();
+    expect(client.getQueryData(NOTE_KEYS.operations())).toBeUndefined();
+    blocked = false;
+    await act(async () => route.resolve());
+    await waitFor(() => expect(currentUrl()).toBe("/campaigns"));
+  } finally {
+    view.unmount();
+    tree.resolve();
+    route.resolve();
+    window.history.replaceState(previous.state, "", previous.url);
+  }
+});
+
+test("The first ordinary tree and operation answers may arrive during resume for the same vault", async () => {
+  const { queryClient } = siblings();
+  const reading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  server.use(http.get("/api/notes/tree", async () => {
+    reading.resolve();
+    await release.promise;
+    return json({ configured: true, vaultId: scope.vaultId, notes: [{ path: target }], assets: [], truncated: false });
+  }));
+  fireEvent.click(await resume());
+  await reading.promise;
+  queryClient.setQueryData(NOTE_KEYS.tree(), {
+    configured: true, vaultId: scope.vaultId, notes: [], assets: [], truncated: false,
+  });
+  queryClient.setQueryData(NOTE_KEYS.operations(), {
+    vaultId: scope.vaultId, operation: null, setupProblems: [], trashProblems: [],
+  });
+  release.resolve();
+  await screen.findByText("Text of " + target);
+  expect(currentUrl()).toBe(destination);
+});
+
+test("Returning to a draft’s vault through Home closes clean tabs from the temporary vault", async () => {
+  localStorage.setItem("ttrpg:notes:autosave", "off");
+  siblings(destination);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const field = await screen.findByRole("textbox", { name: "Note text" });
+  await act(async () => setNoteText(field, "Still here"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+  server.use(
+    http.get("/api/notes/tree", () => json({
+      configured: true, vaultId: "temporary", notes: [{ path: "Bee.md" }], assets: [], truncated: false,
+    }), { once: true }),
+    http.get("/api/notes/operations", () => json({
+      vaultId: "temporary", operation: null, setupProblems: [], trashProblems: [],
+    }), { once: true }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Bee" }), { ctrlKey: true });
+  await screen.findByText("Text of Bee.md");
+  await go("/");
+  fireEvent.click(await resume());
+  await waitFor(() => expect(currentUrl()).toBe(destination));
+  expect(noteText(screen.getByRole("textbox", { name: "Note text" }))).toBe("Still here");
+  expect(screen.queryByRole("tab", { name: /Bee/ })).toBeNull();
 });

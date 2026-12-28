@@ -303,9 +303,9 @@ export function useNotesWorkspace(
     return () => window.removeEventListener("popstate", recheckReturnedNote);
   }, [isActive, location, urlAddress, urlPath]);
 
-  const addressFor = (tab: NoteTab | undefined) => {
+  const addressFor = (tab: NoteTab | undefined, params = searchParams) => {
     const fragment = tab?.arrival?.fragment;
-    const search = withNote(searchParams, tab?.path ?? null).toString();
+    const search = withNote(params, tab?.path ?? null).toString();
     return { pathname: "/notes", search: search && "?" + search, hash: fragment ? passageHash(fragment) : "" };
   };
 
@@ -597,6 +597,11 @@ export function useNotesWorkspace(
     address: { path: urlPath, fragment: urlFragment },
     pushOver,
     takeState,
+    /** Home has no Notes address to update. Select first so activation sees an already matching tab. */
+    resumeFromHome(next: NotesWorkspaceState) {
+      commit(() => next);
+      navigate(addressFor(getActiveTab(next), new URLSearchParams()));
+    },
     isUntouched,
     hasChanged,
     markKept,

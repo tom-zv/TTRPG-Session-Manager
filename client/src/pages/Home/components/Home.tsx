@@ -2,6 +2,7 @@ import React from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FiBookOpen, FiChevronRight, FiFlag, FiMusic, FiUsers } from "react-icons/fi";
 import { GiCrossedSwords } from "react-icons/gi";
+import { useSessionResume } from "src/app/contexts/SessionResumeContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
@@ -89,6 +90,7 @@ export const Home: React.FC = () => {
 };
 
 const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
+  const resume = useSessionResume();
   const navigate = useNavigate();
   const current = useCurrentEncounter(campaign.id);
   // Null while the players wait. Undefined until this visit's read answers: an earlier answer, a wait
@@ -157,6 +159,13 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
             <p className={styles.muted}>No encounter yet. Players see the one whose combat you start.</p>
           )}
         </section>
+        {resume && (
+          <div className={styles.sessionNote}>
+            <Button icon={<FiBookOpen />} loading={!!resume.request} onClick={resume.start}>Resume session note</Button>
+            {resume.request && <span role="status">Checking Notes…</span>}
+            {resume.error && <span role="alert">{resume.error}</span>}
+          </div>
+        )}
         <CampaignCombatHighlights campaignId={campaign.id} />
 
         <section className={styles.card} aria-labelledby="home-recent-encounters">

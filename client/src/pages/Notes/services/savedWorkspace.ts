@@ -205,7 +205,7 @@ export function saveWorkspace(scope: DraftRecoveryScope, record: WorkspaceRecord
  * Moves the old browser-wide recents into the record of `scope`, unless it has its own. The old list
  * is removed only once stored, so it is taken over once and by one account and vault.
  */
-export function takeOverOldRecents(scope: DraftRecoveryScope, getStorage = browserStorage): void {
+export function takeOverOldRecents(scope: DraftRecoveryScope, getStorage = browserStorage): string[] | undefined {
   try {
     const storage = getStorage();
     const old = storage.getItem(OLD_RECENT_KEY);
@@ -213,7 +213,9 @@ export function takeOverOldRecents(scope: DraftRecoveryScope, getStorage = brows
     const record = loadWorkspace(scope, getStorage) ?? { version: 1, panes: [], activePane: 0, recent: [] };
     if (record.recent.length > 0) return;
     const recent = readRecent(JSON.parse(old));
-    if (saveWorkspace(scope, { ...record, recent }, getStorage)) storage.removeItem(OLD_RECENT_KEY);
+    if (!saveWorkspace(scope, { ...record, recent }, getStorage)) return;
+    storage.removeItem(OLD_RECENT_KEY);
+    return recent;
   } catch {
     // Refused storage or a damaged old list: there is nothing to take over.
   }

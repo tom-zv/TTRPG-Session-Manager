@@ -97,3 +97,9 @@ export function renameSessionNotes({ accountId, vaultId }: DraftRecoveryScope, r
   if (notes.every(([, path]) => rename(path) === path)) return;
   write(accountId, { ...kept, [vaultId]: Object.fromEntries(notes.map(([campaign, path]) => [campaign, rename(path)])) });
 }
+
+/** Capture the campaign choice at the press, before even a lazy Notes import can delay the read. */
+export function snapshotSessionNote(accountId: string, campaignId: number) {
+  const kept = read(stored(accountId));
+  return (vaultId: string) => sessionNoteIn(kept, vaultId, campaignId).path;
+}

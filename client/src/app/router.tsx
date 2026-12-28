@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { SessionResumeProvider, useSessionResume } from "./contexts/SessionResumeContext.js";
 import { GalleryProvider } from "src/pages/Gallery/index.js";
 import NavBar from '../components/NavBar/NavBar.js';
 import { useHistoryButtons } from '../hooks/useHistoryButtons.js';
@@ -31,8 +32,8 @@ function SectionUnavailable() {
 
 // Keep the page shells in the DOM for usePageTransition. A failed import only replaces
 // its own section, so the rest of the workspace (including playback) stays mounted.
-function lazySection(load: () => Promise<React.ComponentType>) {
-  const Section = React.lazy(async () => ({ default: await load().catch(() => SectionUnavailable) }));
+function lazySection(load: () => Promise<React.ComponentType>, fallback = SectionUnavailable) {
+  const Section = React.lazy(async () => ({ default: await load().catch(() => fallback) }));
   return function LazySection() {
     return <React.Suspense fallback={null}><Section /></React.Suspense>;
   };
@@ -45,7 +46,13 @@ const EncounterManager = lazySection(async () =>
   (await import('src/pages/EncounterManager/components/EncounterManager.js')).EncounterManager);
 const SoundManager = lazySection(async () =>
   (await withAudioSession(import('src/pages/SoundManager/components/SoundManager.js'))).default);
-const Notes = lazySection(async () => (await withAudioSession(import('src/pages/Notes/components/Notes.js'))).Notes);
+function NotesUnavailable() {
+  const unavailable = useSessionResume()?.unavailable;
+  useEffect(() => { unavailable?.(); }, [unavailable]);
+  return <SectionUnavailable />;
+}
+
+const Notes = lazySection(async () => (await withAudioSession(import('src/pages/Notes/components/Notes.js'))).Notes, NotesUnavailable);
 
 type QuickOpenRequest = Pick<QuickOpenProps, 'returnFocusTo'>;
 
@@ -143,13 +150,13 @@ const AppPages = React.memo(function AppPages({ isGm, userId }: { isGm: boolean;
   return (
     <div className="page-wrapper">
       {isGm && (
-        <>
+        <SessionResumeProvider>
           <div id="home-page" className="app-page"><Home /></div>
           <div id="sound-manager-page" className="app-page"><SoundManager key={userId} /></div>
           <div id="encounter-manager-page" className="app-page"><EncounterManager key={userId} /></div>
           <div id="campaigns-page" className="app-page"><Campaigns /></div>
           <div id="notes-page" className="app-page"><Notes /></div>
-        </>
+        </SessionResumeProvider>
       )}
       {!isGm && <div id="encounter-manager-page" className="app-page"><PlayerEncounter /></div>}
       <div id="gallery-page" className="app-page"><Gallery /></div>

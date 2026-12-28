@@ -256,3 +256,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.sessionNote {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  color: var(--text-secondary);
+}

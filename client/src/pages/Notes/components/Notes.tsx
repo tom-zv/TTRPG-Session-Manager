@@ -31,6 +31,8 @@ import {
 } from "../hooks/useDraftRecovery.js";
 import { NoteSavingContext, useAutosave } from "../hooks/useAutosave.js";
 import { textareaValue } from "../hooks/useNoteDraft.js";
+import { useResumeFromHome } from "../hooks/useSessionResume.js";
+import { ResumeProblem, selectSessionTab } from "../services/sessionResume.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import { useVaultChanges } from "../hooks/useVaultChanges.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
@@ -39,7 +41,7 @@ import { createNoteTabSessions, isEditDirty, type NoteTabSession } from "../serv
 import { useMarkedLines } from "../services/markedLines.js";
 import { hasNoteDragPayload, readNoteDragPayload } from "../services/noteDrag.js";
 import { renameSessionNotes, setSessionNote, useSessionNote } from "../services/sessionNote.js";
-import { loadWorkspace, MAX_SAVED_RECENT, restoreWorkspace, saveWorkspace, takeOverOldRecents, toRecord } from "../services/savedWorkspace.js";
+import { type RestoreContext, loadWorkspace, MAX_SAVED_RECENT, restoreWorkspace, saveWorkspace, takeOverOldRecents, toRecord } from "../services/savedWorkspace.js";
 import {
   createInitialWorkspace, findTabByPath, getActivePane, MAX_NOTE_PANES, NARROW_PANES_QUERY, TOP_POSITION,
   type NotePane as Pane,
@@ -316,6 +318,10 @@ function RecoveryPanel({ snapshot, notePaths, onRestore, onDiscard, onRetryRemov
   );
 }
 
+function restoreKept(scope: DraftRecoveryScope, context: RestoreContext) {
+  return restoreWorkspace(loadWorkspace(scope) ?? { version: 1, panes: [], activePane: 0, recent: [] }, context);
+}
+
 export const Notes: FC = () => {
   const { currentUser, isLoading } = useAuth();
   const isGm = currentUser?.isGm === true;
@@ -462,7 +468,7 @@ export const Notes: FC = () => {
   };
   const [focusEntry, setFocusEntry] = useState<{ path: string } | null>(null);
   const operations = useNoteOperations({ enabled });
-  const lastChange = operations.data?.operation;
+  const lastChange = operations.data?.vaultId === vaultId ? operations.data?.operation : null;
   const trashProblems = operations.data?.trashProblems ?? [];
   const openView = (view: VaultView) => {
     // The backup folder may be there by now, or gone.
@@ -487,7 +493,39 @@ export const Notes: FC = () => {
     && (operations.data?.vaultId === vaultId || !operations.isFetching);
   /** Another vault answered for a while, whose notes may have been opened beside the draft that kept the page. */
   const wasElsewhere = useRef(false);
-  /** The one place that brings back what was kept, once for each account and vault. */
+  function adopt(scope: DraftRecoveryScope, recent: string[]) {
+    setOwner(scope);
+    setTrackedPath(null);
+    setRecentPaths(current => [...new Set([...(owner ? [] : current), ...recent])].slice(0, MAX_SAVED_RECENT));
+  }
+
+  useResumeFromHome((scope, target, publish) => {
+    const own = owner?.accountId === scope.accountId && owner.vaultId === scope.vaultId;
+    const editing = [...tabSessions.values()].some(session => session.getSnapshot().edit);
+    if (!own && editing) throw new ResumeProblem("Check the vault of the open editor in Notes first.");
+    const restore = !own && (owner !== null || workspace.isUntouched());
+    const kept = restore ? restoreKept(scope, {
+      notePaths: target.paths, isComplete: true, address: { path: null }, rename: target.rename, nextId: state.nextId,
+    }) : null;
+    const baseline = kept ? kept.state ?? createInitialWorkspace(null, undefined, state.nextId) : state;
+    const selected = selectSessionTab(baseline, target, scope, tabSessions, sessionStore.getDirtyTabIds());
+
+    publish(!own);
+    if (!own) {
+      wasElsewhere.current = false;
+      // Migrate only after acceptance. The earlier restore could not see these paths yet.
+      const migrated = takeOverOldRecents(scope);
+      const recent = migrated?.map(path => target.rename?.(path) ?? path).filter(path => target.paths.has(path));
+      adopt(scope, recent ?? kept?.recent ?? []);
+      if (kept) {
+        widths.current = kept.widths ?? {};
+        takeState(baseline);
+      }
+    }
+    workspace.resumeFromHome(selected);
+  });
+
+  /** Ordinary Notes activation, including a link opened after a reload. */
   const settleWorkspace = useStableCallback(() => {
     if (!enabled || !recoveryScope) return;
     if (isOwn) {
@@ -505,18 +543,13 @@ export const Notes: FC = () => {
     // The address of the state that goes away is no link into this vault, unless it has that note too.
     const address = isSwitch && !notePaths.includes(linked ?? "") ? { path: null } : { path: linked, fragment };
     takeOverOldRecents(recoveryScope);
-    const kept = restoreWorkspace(loadWorkspace(recoveryScope) ?? { version: 1, panes: [], activePane: 0, recent: [] }, {
+    const kept = restoreKept(recoveryScope, {
       notePaths: new Set(notePaths),
-      // Where a note went is not known without the last operation, nor until that has ended well.
       isComplete: vaultNotePaths !== null && operations.isSuccess
         && lastChange?.state !== "running" && lastChange?.state !== "needs-recovery",
-      address,
-      rename,
-      nextId: state.nextId,
+      address, rename, nextId: state.nextId,
     });
-    setOwner(recoveryScope);
-    setTrackedPath(null);
-    setRecentPaths(current => [...new Set([...(isSwitch ? [] : current), ...kept.recent])].slice(0, MAX_SAVED_RECENT));
+    adopt(recoveryScope, kept.recent);
     if (isSwitch || (!isEditing && workspace.isUntouched())) {
       widths.current = kept.widths ?? {};
       takeState(kept.state ?? (isSwitch ? createInitialWorkspace(address.path, address.fragment, state.nextId) : state));
