@@ -33,7 +33,7 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
       classFiles: ["class-fighter.json", "class-warrior.json"].map(file => ({ file, data: JSON.parse(readFileSync(join(data, file), "utf8")) as unknown })),
       races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
-    expect(plan.invalid).toEqual([]);
+    if (plan.invalid.length) throw new Error(JSON.stringify(plan.invalid));
     rows = plan.rows;
   });
 
@@ -58,8 +58,8 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
         { id: classId, origin: { name: "Fighter" }, level: at, hitDie: 10 },
         { id: "other" as PcClassId, origin: { name: "Bard" }, level: 1, hitDie: 8 },
       ] }, `pool:${pool.id}`, detail)!;
-      const play = recoverPcInitiative(build, { ...initialPcPlayState(), spent: { held: capacity - left } }, scores);
-      return [capacity - (play.spent.held ?? 0), recoveryOffers(build, play, scores, { currentHp: 20, maxHp: 20 }).map(row => row.restores)];
+      const play = recoverPcInitiative(build, { ...initialPcPlayState(), spent: { [pool.id]: capacity - left } }, scores);
+      return [capacity - (play.spent[pool.id] ?? 0), recoveryOffers(build, play, scores, { currentHp: 20, maxHp: 20 }).map(row => row.restores)];
     };
     expect(start(level - 1, 0)).toEqual([0, []]);
     expect(start(level, 0)).toEqual(book === "AU" ? [0, [1]] : [1, []]);
@@ -119,7 +119,7 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
     const at = (level: number) => {
       const build = held(level, archer, ammo);
       const source = { name: fighter.name, catalogId: fighter.id };
-      build.classes[0].origin = source;
+      build.classes[0].origin = { ...source, choices: [] };
       build.pools.push({ id: payer, label: wind.label, resourceKey: wind.key, source, capacity: 0,
         scaling: { ...wind.capacity, classId }, recovery: wind.recovery });
       return build;

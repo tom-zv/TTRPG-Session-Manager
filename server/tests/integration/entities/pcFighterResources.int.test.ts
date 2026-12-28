@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
-import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcBuild, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { formHistory, startFormCombat } from '../../support/checkLiveForm.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
-test('Know Your Enemy gains its exchange only on Update and a repeated payment cannot spend twice', async () => {
+async function battleMaster() {
   const owner = { className: 'Fighter', classSource: 'XPHB', source: 'XPHB' };
   const master = { ...owner, subclassShortName: 'Battle Master', subclassSource: 'XPHB' };
   const records = { classFile: {
@@ -24,7 +25,7 @@ test('Know Your Enemy gains its exchange only on Update and a repeated payment c
   });
   const start = await made.read();
   const subclass = await made.option('subclass', 'Battle Master');
-  const build = { ...start.build, startingClassId: ID, classes: [
+  const build: PcBuild = { ...start.build, startingClassId: ID, classes: [
     { id: ID, level: 7, hitDie: 10, origin: pcBuildOrigin(await made.option('class', 'Fighter')), subclass: pcBuildOrigin(subclass) },
   ], levels: Array.from({ length: 7 }, (_, i) => ({ level: i + 1, classId: ID, spells: [] })) };
   const requests = [subclass, await made.option('subclassFeature', 'Combat Superiority'), await made.option('subclassFeature', 'Know Your Enemy')]
@@ -36,6 +37,11 @@ test('Know Your Enemy gains its exchange only on Update and a repeated payment c
   const payerId = old.build.pools.find(row => row.resourceKey === 'superiority-dice')!.id;
   const exchange = (sheet: PcSheet) => made.command({ kind: 'exchangePool', poolId, payerId, expected: sheet.revisions });
   const spend = async (id: string, amount: number) => made.command({ kind: 'spendPool', poolId: id, amount, expected: (await made.read()).revisions }).expect(200);
+  return { made, old, feature, ref, poolId, payerId, exchange, spend, records };
+}
+
+test('Know Your Enemy gains its exchange only on Update and a repeated payment cannot spend twice', async () => {
+  const { made, old, feature, ref, poolId, payerId, exchange, spend, records } = await battleMaster();
   await spend(poolId, 1);
   await spend(payerId, 4);
   const forged = structuredClone(old.build);
@@ -62,4 +68,22 @@ test('Know Your Enemy gains its exchange only on Update and a repeated payment c
   await made.command({ kind: 'restorePool', poolId: payerId, amount: 1, expected: (await made.read()).revisions }).expect(200);
   await exchange(await made.read()).expect(409);
   expect((await made.read()).play.spent).toEqual({ [payerId]: 4 });
+});
+
+test('a bound sheet payment stays paid through Undo, Rewind and Redo of board actions', async () => {
+  const { made, ref, poolId, payerId, exchange, spend, records } = await battleMaster();
+  await made.load(records);
+  await made.command({ kind: 'refreshOrigin', originRef: ref, expected: { build: (await made.read()).revisions.build } }).expect(200);
+  const { board, encounterId } = await startFormCombat(made);
+  const history = formHistory(made, board, encounterId);
+  await board.send({ type: 'setCurrentHp', values: { targetId: 0, hp: 14 } });
+  const hit = await history.latest();
+  await spend(poolId, 1);
+  await exchange(await made.read()).expect(200);
+  expect(await history.latest()).toBe(hit);
+  for (const kind of ['undo', 'redo', 'rewind', 'redo'] as const) {
+    if (kind === 'rewind') await board.send({ type: 'setCurrentHp', values: { targetId: 0, hp: 12 } });
+    await history.reverse(hit, kind);
+    expect((await made.read()).play.spent).toEqual({ [payerId]: 1 });
+  }
 });
