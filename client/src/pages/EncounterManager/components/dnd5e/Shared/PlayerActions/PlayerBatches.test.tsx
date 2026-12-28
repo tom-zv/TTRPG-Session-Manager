@@ -283,6 +283,27 @@ test.each(phones)("a target hidden from a waiting action leaves no name, number 
   expect(recipients()).toEqual([[FIRST, "full", 12]]);
 });
 
+test("Back restores the other shares but a returning target starts without its old amount", async () => {
+  const user = await board();
+  await open(user, "Damage", ORIN, FIRST, LURKER);
+  await user.keyboard("12");
+  await user.click(await screen.findByRole("button", { name: "Adjust damage by target" }));
+  await user.click(portion(0, "Half"));
+  await user.click(portion(2, "Zero"));
+  fireEvent.change(screen.getByLabelText("Amount for Outrider"), { target: { value: "7" } });
+  await user.click(button("Done"));
+  await user.click(button("Adjust damage by target"));
+  await user.click(portion(0, "Full"));
+  deliver(hide(FIRST));
+  await screen.findByRole("button", { name: "Remove unavailable target" });
+  deliver(hide(FIRST, false));
+  await user.click(button("Remove unavailable target"));
+  await user.click(button("Back"));
+  await user.click(row(FIRST));
+  await apply(user);
+  expect(recipients()).toEqual([[ORIN, "half", 6], [LURKER, "zero", 0], [FIRST, "full", 12]]);
+});
+
 test("two of one name leave two places that differ only by order, and who is left is who stayed", async () => {
   const user = await board();
   await open(user, "Heal", FIRST, SECOND, ORIN);

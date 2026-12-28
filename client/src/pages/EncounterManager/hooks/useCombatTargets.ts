@@ -2,121 +2,28 @@ import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
-import { parseAmount } from "../components/dnd5e/Shared/amount.js";
-import { printedEdits, rollPrinted, type PrintedDraft, type PrintedHit } from "../components/dnd5e/Shared/printedDamage.js";
+import { printedEdits, rollPrinted, type PrintedHit } from "../components/dnd5e/Shared/printedDamage.js";
 import type { ReopenedInput } from "../components/dnd5e/Shared/reopenDraft.js";
-import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type Vitals, type VitalsChoice, type VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
+import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type VitalsChoice } from "../components/dnd5e/Shared/vitalsDraft.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
-import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { ApplicationSource, DamageSettlement } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DamageLink, LinkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import {
+  basisOf, chooseRecipients, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
+  type Draft, type HitLink, type Reopened, type Selection,
+} from "./combatDraft.js";
 
-type Action = "damage" | "heal" | "setTempHp" | "correctTempHp" | "setCurrentHp" | "group" | "split" | "hide" | "reveal" | "effect";
-type Selection = { ids: number[]; anchor?: number };
+export { withoutSuggestion, type Before, type HitLink, type Reopened } from "./combatDraft.js";
+
 /** `selecting`: a press on a row chooses it instead of opening it. Only a player's board has this mode. */
 type BoardSelection = Selection & { selecting?: boolean };
-/** An adjustment's way back: the edits, who was left out of a heal, and whose amount was still asked for. */
-export type Before = DamageEdits & { choices?: VitalsChoices; again?: number[] };
-/** The effect a hit comes from and the turn it answers. The hit reaches nobody that this one does not still ask for. */
-export type HitLink = DamageLink & {
-  name: string;
-  /** The turn in words, absent for a hit at any time. */
-  when?: string;
-  /** Who the effect came from when that was last looked at. */
-  from: ApplicationSource;
-  /** It came from somebody else while the hit was being entered. */
-  moved?: true;
-  /** Where in the effects it was opened, which Cancel goes back to. One that was reopened from Activity goes back there. */
-  origin?: { instanceId: number; first?: string; trigger: HTMLElement };
-};
-/** The recorded action that a draft replaces. It was undone for that, and stays undone unless the GM restores it. */
-export type Reopened = {
-  operationId: string;
-  title: string;
-  /** How much of it was left out of the statistics. The replacement counts anew. */
-  excluded?: "all" | "some";
-  /** Who had the credit for each result when it was undone, without the one who only hit themselves. */
-  credits: { source: CombatEventSource; name: string }[];
-  /** Who was recorded to have done it. */
-  source?: CombatEventSource;
-};
 /** What the board says of a link. `now` is null once its effect or turn is gone. What was recorded outlives both. */
 export type LinkStatus = { now: LinkedDamage | null; settled: DamageSettlement[] };
-type Draft = Selection & {
-  link?: HitLink;
-  reopened?: Reopened;
-  /** Tells one opening from the next, so a swap or a new draft starts its own editor. */
-  opening: number;
-  /** Who left the board while it was open or set aside. A return never chooses them again: only `review` clears this. */
-  left?: number[];
-  action: Action;
-  seen: BoardSeen;
-  input: string;
-  /** The creature action it was opened from, as it read then, with its amounts by damage type. */
-  printed?: PrintedDraft;
-  onAccepted?: () => void;
-  roller?: number;
-  source?: CombatEventSource;
-  guard?: number;
-  turn?: number;
-  /** Who was acting when it was opened. A player's draft keeps no name, which could be hidden since. */
-  turnName?: string;
-  /** The GM queued its source, so leaving it untouched still keeps it. */
-  nominated?: boolean;
-  /** Everyone it could be for, so a recipient who left the board still has a name. */
-  people?: Map<number, DnD5eEntity>;
-  /** Everyone's HP when it was opened. */
-  hp?: Map<number, Vitals>;
-  /** Everyone's HP when its amount was last given. */
-  typed?: Map<number, Vitals>;
-  choices?: VitalsChoices;
-  /** Whose choice was dropped because their HP changed after it. */
-  lapsed?: number[];
-  damage?: DamageEdits;
-  /** Adjusting by target, with the edits to go back to. */
-  before?: Before;
-  /** A player's targets and roll that `before` was taken on. */
-  basis?: string;
-  /** Whether a player's entry answers a table prompt (true) or a roll (false). Absent before the first answer came. */
-  table?: boolean;
-  /**
-   * The amount was begun before the question it now stands under, so Apply waits. `kept`: it is still whole, and the
-   * next edit or a press settles it. `cleared`: its beginning is gone, so only a press says that the rest is whole.
-   */
-  unchecked?: "kept" | "cleared";
-  /** Temporary HP chosen from a heal, which it can go back to. */
-  fromHeal?: boolean;
-  /** Choosing a source, with the text searched for. */
-  search?: string;
-  reviewedFacts?: Record<number, string>;
-  /** Whose own amount or choice could not be kept, because the hit changed or an action may have applied. Apply waits until it is made again. */
-  again?: number[];
-  /** The amount of the hit is what one target alone was given, with the hit as it was. It is nobody else's: whoever joins them brings that hit back. */
-  single?: { input: string; was: Pick<Draft, "input" | "damage" | "again" | "unchecked"> };
-  effect?: Editor;
-  /** Everyone an effect was offered for, in the order they came, so whoever is skipped can still be applied to. */
-  listed?: number[];
-  /** Choosing an effect's recipients, with those to go back to. */
-  was?: Pick<Draft, "ids" | "left" | "listed" | "dirty">;
-  dirty?: boolean;
-  blocked?: boolean;
-  origin?: HTMLElement | null;
-  pending?: boolean;
-  failed?: boolean;
-  /** It failed without an answer, so it may have applied. */
-  unconfirmed?: boolean;
-  /** Whom that send was for, whoever is chosen since. */
-  sentTo?: number[];
-  /** It never left: there was no connection. Nothing reached the server. */
-  unsent?: boolean;
-  /** How many server states had been read when it failed. A later one shows the board after it. */
-  since?: number;
-};
 
 type Options = {
   gm?: {
@@ -187,106 +94,6 @@ const sameCredit = (a: CombatEventSource | undefined, b: CombatEventSource) => a
 /** Work on hit points and effects can be set aside. A roster edit is finished or canceled where it stands. */
 const holdable = ({ action }: Draft) => !["group", "split", "hide", "reveal"].includes(action);
 
-/** The amount entered for one target alone. Someone who is skipped takes none. */
-const amountOf = ({ damage }: Draft, id: number) => {
-  const answer = damage?.shares?.[id] === "zero" ? undefined : damage?.answers?.[id];
-  return answer?.finalAmount ?? answer?.settledAmount;
-};
-/** Several targets of a hit without a roll: one amount for all, and any of them may have another. */
-const shared = ({ table, ids, left = [] }: Draft) => !!table && ids.length + left.length > 1;
-/** Who has an amount of their own. Beside a common amount, only one that differs from it is their own. */
-function ownAmounts(draft: Draft): number[] {
-  const typed = parseAmount(draft.input, true);
-  return draft.ids.filter(id => {
-    const amount = amountOf(draft, id);
-    if (amount === undefined) return false;
-    if (!draft.table || draft.damage?.answers?.[id].finalAmount !== undefined) return true;
-    return shared(draft) && amount !== (typed === null ? undefined : portionShare(typed, draft.damage?.shares?.[id] ?? "full"));
-  });
-}
-/**
- * An amount given for one target is never replaced unseen. Whoever had one before a change and has none after it is
- * asked about again, unless the change was the decision about them. Two cases ask or answer by themselves: beside a
- * roll an amount from the table has a field that is empty now, and a target alone at the table has the amount of the hit.
- */
-function guarded(before: Draft, after: Draft, decided?: number): Draft {
-  const lost = ownAmounts(before).filter(id => id !== decided && after.ids.includes(id)
-    && after.damage?.shares?.[id] !== "zero" && amountOf(after, id) === undefined
-    && (after.table ? shared(after) : (after.damage?.answers?.[id] ?? before.damage?.answers?.[id])?.hit.mode !== "settled"));
-  return lost.length ? { ...after, again: joined(after.again, lost) } : after;
-}
-/**
- * With one recipient left at the table there is no field, share or adjustment for each. What the player gave that one
- * becomes the amount of the hit. It is empty, so that Apply waits, for one who was skipped or is still asked about.
- * An amount of their own was given whole. What the hit still had to be asked about stays with the hit.
- */
-function alone(draft: Draft): Draft {
-  const { damage, input, table, ids: [id, ...others], left = [], again, unchecked } = draft;
-  const answer = damage?.answers?.[id], share = damage?.shares?.[id] ?? "full";
-  if (!table || id === undefined || others.length || left.length || !answer && share === "full" && !again?.includes(id)) return draft;
-  const typed = parseAmount(input, true);
-  const amount = share === "zero" || again?.includes(id) ? undefined
-    : answer ? answer.settledAmount : typed === null ? undefined : portionShare(typed, share);
-  const single = amount === typed ? input : String(amount ?? "");
-  return { ...draft, input: single, single: { input: single, was: { input, damage, again, unchecked } }, damage: { ...damage, answers: {}, shares: {} },
-    again: undefined, before: undefined, basis: undefined, ...(answer && { unchecked: undefined }) };
-}
-/** The same list when it holds everyone already, so that a draft with nothing new to it stays the same draft. */
-const joined = (some: number[] | undefined, more: number[]) =>
-  more.every(id => some?.includes(id)) ? some : [...new Set([...some ?? [], ...more])];
-
-/** What an adjustment was taken on. Other targets or another roll end it. */
-const basisOf = ({ ids, left = [], input }: Pick<Draft, "ids" | "left" | "input">) =>
-  JSON.stringify([[...ids, ...left].sort((a, b) => a - b), input]);
-
-/** What was entered for a hit, without the defenses it was entered on. Amounts agreed at the table rest on none. */
-function entered<Edits extends DamageEdits>(edits: Edits | undefined): Edits | undefined {
-  const known = Object.entries(edits?.answers ?? {}).filter(([, { hit }]) => hit.facts.status === "known");
-  if (!edits || !known.length) return edits;
-  const rulings = known.flatMap(([id, answer]) => answer.rulings?.length ? [[id, answer.rulings]] : []);
-  return { ...edits, answers: keepOthers(edits.answers, known.map(([id]) => Number(id))),
-    ...(rulings.length && { rulings: { ...edits.rulings, ...Object.fromEntries(rulings) } }) };
-}
-/** Who was left out stays out. Any other choice was made on a balance, which is not kept. */
-function skips(choices: VitalsChoices | undefined): VitalsChoices | undefined {
-  if (!choices || Object.values(choices).every(choice => choice.use === false && !choice.at)) return choices;
-  return Object.fromEntries(Object.entries(choices).flatMap(([id, choice]) => choice.use === false ? [[id, { at: "", use: false }]] : []));
-}
-/** An effect chosen from what a character's sheet suggests goes with it, and has to be chosen again. */
-export const withoutSuggestion = (editor: Editor): Editor => editor.pick?.suggestion || editor.unusable
-  ? { ...editor, ...(editor.pick?.suggestion && { pick: undefined }), unusable: undefined, again: true } : editor;
-
-/**
- * An action that may have applied stays to be checked, without anything read through the control that was lost.
- * What the player entered stays, so that a second request says what the first one did. A choice that cannot stay is
- * remembered in `again`, and nothing is sent before it was made once more.
- */
-function bare(draft: Draft | undefined): Draft | undefined {
-  if (!draft || draft.pending) return draft;
-  if (!draft.unconfirmed) return undefined;
-  const { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened } = draft;
-  // Clearing temporary HP is a choice about the balance too.
-  const lost = ids.filter(id => draft.choices?.[id]?.use || action === "setTempHp" && parseAmount(input, true) === 0
-    || draft.damage?.answers?.[id]?.hit.facts.status === "known" && draft.damage.answers[id].finalAmount !== undefined);
-  const again = joined(draft.again, lost);
-  const before = draft.before && entered({ ...draft.before, choices: skips(draft.before.choices) });
-  const kept: Draft = { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
-    dirty: true, failed: true, unconfirmed: true, again, damage: entered(draft.damage), choices: skips(draft.choices),
-    before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,
-    effect: draft.effect && withoutSuggestion(draft.effect) };
-  const same = (Object.keys(draft) as (keyof Draft)[]).every(key => draft[key] === undefined || draft[key] === kept[key] || key === "origin");
-  return same ? draft : kept;
-}
-
-/** A draft's edits without what was entered for the members in `gone`. */
-const keepOthers = <T,>(entries: Record<number, T> | undefined, gone: number[]) =>
-  entries && Object.fromEntries(Object.entries(entries).filter(([id]) => !gone.includes(Number(id))));
-function without<Edits extends Before>(damage: Edits | undefined, gone: number[]): Edits | undefined {
-  if (!damage?.shares && !damage?.answers && !damage?.choices) return damage;
-  const keep = <T,>(entries: Record<number, T> | undefined) => keepOthers(entries, gone);
-  return { ...damage, ...(damage.choices && { choices: keep(damage.choices) }), ...(damage.shares && { shares: keep(damage.shares) }), ...(damage.answers && { answers: keep(damage.answers) }) };
-}
-
 /** The board and the picker each own their IDs and range anchor. A draft remembers who left it
  * until explicit review, so a roster change cannot turn Apply into a partial action. */
 export function useCombatTargets({ gm, player, scope, active = true, turn, phase, members, seen, actions, actionSource, guardedDamageTargetId, heading, lastSendUnconfirmed, lastSendUnsent, paused = false, syncs = 0, recheck, readFailed = false, showActivity }: Options) {
@@ -342,20 +149,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   // Whoever leaves the board leaves the draft, and what was entered for them goes along. A sent draft waits for its answer.
   const departing = (value: Draft | undefined): Draft | undefined => {
     if (!members || !value || value.pending) return value;
-    const { was } = value;
     // What answered for them can be this very hit, so one without a reply keeps everyone until it is reviewed.
     const away = (id: number) => value.unconfirmed ? !eligible.has(id) : !mayHit(value, id);
-    const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? []])].filter(away);
-    if (!gone.length) return value;
-    const here = (ids: number[]) => ids.filter(id => !away(id));
-    const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
-    const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
-    return { ...value, ids: here(value.ids), left: lost(value), listed: value.listed && here(value.listed),
-      was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
-      damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),
-      // The GM still reads who left. A player's draft forgets them at once, also while it is set aside.
-      ...(!gm && { people: stay(value.people), hp: stay(value.hp), typed: stay(value.typed), reviewedFacts: keepOthers(value.reviewedFacts, gone),
-        single: undefined, lapsed: value.lapsed?.filter(id => !gone.includes(id)), again: value.again?.filter(id => !gone.includes(id)) }) };
+    return withoutDeparted(value, away, !!gm);
   };
   // A choice about one recipient's balance ends when that balance changes, also while its draft is held.
   const settled = (opened: Draft | undefined): Draft | undefined => {
@@ -414,7 +210,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     const changes = latest && !latest.pending ? patch(latest) : undefined;
     if (!changes) return latest;
     const next = { ...latest!, ...changes };
-    return decided === "all" ? next : guarded(latest!, next, decided);
+    return decided === "all" ? next : guardAmounts(latest!, next, decided);
   });
   const current = draft ?? board;
   const ids = current.ids;
@@ -428,16 +224,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       setBoard({ ...selection, selecting: board.selecting && selection.ids.length > 0 });
       return;
     }
-    change(({ people, single, ...latest }) => {
-      const joins = single?.input === latest.input && selection.ids.some(id => !latest.ids.includes(id));
-      const { damage, again, ...rest } = joins ? { ...latest, ...single.was, single: undefined } : { ...latest, single };
-      return alone({
-        ...rest, dirty: true, ...selection, ...(rest.action === "effect" && { listed: joined(joined(rest.listed, rest.ids), selection.ids) }), people: new Map([...people ?? [], ...eligible]), again: again?.filter(id => selection.ids.includes(id)), damage,
-        // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.
-        ...(!gm && damage?.answers && { damage: { ...damage, answers: Object.fromEntries(
-          Object.entries(damage.answers).filter(([id]) => selection.ids.includes(Number(id)))) } }),
-      });
-    });
+    change(latest => withTargets(latest, selection, eligible, !!gm));
   };
   const toggle = (id: number, range = false, additive = true, visible?: number[]) => {
     if (!mayHit(draft ?? {}, id)) return;
@@ -454,7 +241,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   };
 
   /** `initialSource` is a player's own default for this one action. A GM's comes from the nomination. */
-  function begin(action: Action, rowId?: number, input = "", opened = seen, onAccepted?: () => void,
+  function begin(action: Draft["action"], rowId?: number, input = "", opened = seen, onAccepted?: () => void,
     initialSource?: CombatEventSource) {
     if (draft || reserved || (rowId !== undefined && !eligible.has(rowId))) return;
     const initial = rowId !== undefined ? [rowId] : [...selected];
@@ -594,7 +381,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const back = () => change(({ before, ...latest }) => {
     if (!before) return undefined;
     const { choices, again, ...damage } = before;
-    return alone({ ...latest, blocked: false, before: undefined, basis: undefined, damage, choices, again: again?.filter(id => latest.ids.includes(id)) });
+    return singleTarget({ ...latest, blocked: false, before: undefined, basis: undefined, damage, choices, again: again?.filter(id => latest.ids.includes(id)) });
   }, "all");
 
   /** Leaves the choice of recipients as it was before it. Whoever left the board since is not brought back. */
@@ -645,7 +432,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const removeLost = (index: number) => change(latest => {
     const left = latest.left?.filter((_, place) => place !== index) ?? [];
     // Taking the last one off is the look at the board that whoever left asked for.
-    return alone({ ...latest, dirty: true, blocked: false, ...(left.length ? { left } : { left: undefined, seen }),
+    return singleTarget({ ...latest, dirty: true, blocked: false, ...(left.length ? { left } : { left: undefined, seen }),
       // Whoever left is no change of the hit being adjusted.
       ...(latest.before && latest.basis === basisOf(latest) && { basis: basisOf({ ...latest, left }) }) });
   });
@@ -675,7 +462,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** Neither place for a draft is free for another one. */
     full: (effect?: Editor) => !!draft && populated(draft, effect) && (!!held || !holdable(draft)), dismiss, swap, back, removeLost, resumeButton, dropRecipients,
     /** Opens the choice of recipients on a copy that Escape gives back. */
-    chooseRecipients: () => change(({ was, ids, left, listed, dirty }) => was ? undefined : { was: { ids, left, listed, dirty }, listed: joined(listed, ids) }),
+    chooseRecipients: () => change(chooseRecipients),
     keepRecipients: () => change(({ was, ids }) => was && ids.length ? { was: undefined } : undefined),
     /** Answers once whether the draft was just opened, resumed or switched to. */
     arrived: () => {
@@ -729,28 +516,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     trigger,
     show: (patch: Pick<Draft, "before" | "basis" | "search">) => change(({ again }) =>
       patch.before ? { ...patch, before: { ...patch.before, again } } : patch),
-    /**
-     * The first answer for these targets came, or another kind of answer. The player can be in the middle of typing, so
-     * what they typed is never left in part: either it stays whole, or Apply waits for a press on what follows.
-     * Before any answer an amount had no kind, and stays. A roll and an amount agreed at the table are different things,
-     * so an entry made for the other one goes.
-     */
-    settleMode: (table: boolean) => change(latest => {
-      if (latest.table === table) return undefined;
-      if (latest.table === undefined) return { table, single: undefined, ...(table && latest.input !== "" && { unchecked: "kept" }) };
-      // The adjustment was of the other kind of answer.
-      const ended = { before: undefined, basis: undefined };
-      const { shares, answers } = latest.damage ?? {};
-      if (latest.input === "" && !Object.keys(answers ?? {}).length) return { table, single: undefined, ...ended };
-      const next: Draft = { ...latest, ...ended, dirty: true, blocked: false, table, input: "", single: undefined,
-        ...(latest.input !== "" && { unchecked: "cleared" }) };
-      // An amount agreed for the one who is left is the amount of the hit. Beside others they are asked again.
-      const last = table ? alone(next) : next;
-      if (last !== next) return last.input === "" ? last : { ...last, unchecked: undefined };
-      // Shares were chosen by the player for whom they are for, whatever the amount. So was an amount from the table
-      // for one of several, which counts beside a roll too.
-      return { ...next, damage: { ...shares && { shares }, ...!table && { answers: Object.fromEntries(ownAmounts(latest).map(id => [id, answers![id]])) } } };
-    }),
+    settleMode: (table: boolean) => change(latest => settleMode(latest, table)),
     /** The player says that the amount in the field is the whole answer to the question above it. */
     confirmAmount: () => change(() => ({ unchecked: undefined })),
     rememberFacts: (reviewedFacts: Record<number, string>) => change(() => ({ reviewedFacts })),
@@ -759,12 +525,12 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
      * That one stays, because it may have applied and still has to be checked.
      */
     retire: () => {
-      setDraft(bare);
-      setHeld(bare);
+      setDraft(retireDraft);
+      setHeld(retireDraft);
       setBoard(empty);
     },
     /** Something would go with `retire`. */
-    retirable: bare(draft) !== draft || bare(held) !== held || board.ids.length > 0,
+    retirable: retireDraft(draft) !== draft || retireDraft(held) !== held || board.ids.length > 0,
     /** Something the player worked on and never sent would go. */
     unsent: [draft, held].some(value => value && !value.pending && !value.unconfirmed),
     revoke: () => {
@@ -817,7 +583,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       if (!draft || draft.pending) return;
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
-      setDraft(alone({ ...draft, failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
+      setDraft(singleTarget({ ...draft, failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
         // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
         ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),
         was: draft.was && { ...draft.was, left: undefined } }));
