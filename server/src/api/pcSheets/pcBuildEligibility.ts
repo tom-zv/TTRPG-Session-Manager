@@ -1,6 +1,7 @@
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { repeatsPcFreePick, type PcFreePick } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import { repeatsDiscipline } from "shared/domain/encounters/dnd5e/pcMonk/disciplineChanges.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { BuildResolver } from "./pcBuildResolver.js";
 
@@ -114,8 +115,11 @@ export class FreePickTracker {
     // Two new picks that repeat each other are reported at the one taken later: the earlier one was legal when made.
     let refused: (typeof fresh)[number] | undefined;
     for (const candidate of fresh) {
-      const choice = (await resolver.option(candidate.answer.optionId))?.choices.find(entry => entry.key === candidate.key);
-      if (!choice || !repeatsPcFreePick({ owner: candidate.answer.owner, choice, targetId: candidate.targetId }, accepted)) continue;
+      const option = await resolver.option(candidate.answer.optionId);
+      const choice = option?.choices.find(entry => entry.key === candidate.key);
+      if (!choice) continue;
+      const pick = { owner: candidate.answer.owner, choice, targetId: candidate.targetId };
+      if (!(repeatsDiscipline(option, pick, accepted) ?? repeatsPcFreePick(pick, accepted))) continue;
       if (!refused || later(candidate.order, refused.order)) refused = candidate;
     }
     if (!refused) return;

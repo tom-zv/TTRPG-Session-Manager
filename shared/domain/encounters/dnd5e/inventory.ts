@@ -101,6 +101,8 @@ export type DnD5eInventoryItemRules = {
   castingItem?: PcCastingItem;
   /** The three printed states of the Hide of the Feral Guardian. */
   feralGuardian?: GuardianRank;
+  /** A reviewed, visible catalog printing. Free-text inventory names never grant a bonus. */
+  monkGear?: import("shared/DTO/pcSheets/monk.js").PcMonkGear;
   category?: ItemCategory;
   /** The catalog's name, for an item with neither effects nor a weapon's attack. */
   name?: string;

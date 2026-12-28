@@ -1,3 +1,5 @@
+import { monkReactions } from "./pcMonk/reactions.js";
+import { monkPool, pcMonk } from "./pcMonk/grants.js";
 import type {
   PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
@@ -77,7 +79,8 @@ export function actionEntries(
   const { attacks, spells } = sheet.calculated;
   const features = withFlashTiming(sheet, entries);
   const covered = featuresInAttacks(features === entries ? sheet.build : { ...sheet.build, features });
-  const timed = features.filter(feature => feature.timing && !covered.has(feature.id));
+  const monk = monkReactions(sheet);
+  const timed = features.filter(feature => monk.has(feature.id) || (feature.timing && !covered.has(feature.id)));
   const named = new Set([...attacks, ...timed].map(entry => entry.name.trim().toLowerCase()));
   const entry = (key: string, label: string, suggested: boolean): PlayEntry =>
     ({ key, label, suggested, shown: shownBy(sheet.build, "actions", key, suggested) });
@@ -94,7 +97,8 @@ export function actionEntries(
         const suggested = (timing === "bonus action" || timing === "reaction") && !named.has(spell.name.trim().toLowerCase());
         return { ...entry(`spell:${spell.sourceId}:${spell.id}`, spell.name, suggested), kind: "spell", timing, spell };
       }),
-    ...timed.map((feature): ActionEntry => ({ ...entry(feature.id, feature.name, true), kind: "feature", timing: feature.timing ?? "other", feature })),
+    ...timed.map((feature): ActionEntry => ({ ...entry(feature.id, feature.name, true), kind: "feature",
+      timing: monk.has(feature.id) ? "reaction" : feature.timing ?? "other", feature })),
   ];
 }
 
@@ -111,6 +115,15 @@ export function entrySpell(sheet: PcSheet, entry: ActionEntry): PcSpellView | un
 
 /** The counters a feature's reaction spends one use of, or an attack's through its feature. */
 export function linkedPools(sheet: PcSheet, entry: ActionEntry): PcPoolView[] {
+  if (entry.kind === "feature") {
+    const grant = monkReactions(sheet).get(entry.feature.id);
+    if (grant === "redirect" || grant === "oldRedirect") {
+      const monk = pcMonk(sheet.build);
+      const focus = monk && monkPool(monk, sheet, "focus-points");
+      return focus ? [focus] : [];
+    }
+    if (grant) return [];
+  }
   const ids = entry.kind === "spell" ? [] : entry.feature?.poolIds ?? [];
   return ids.flatMap(id => sheet.calculated.pools.find(pool => pool.id === id) ?? []);
 }

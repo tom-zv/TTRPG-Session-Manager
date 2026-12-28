@@ -97,6 +97,8 @@ const SHADOW_ARTS = ["darkness", "darkvision", "pass without trace", "silence"].
 const KI: Record<string, string[]> = {
   "subclass:shadow|monk|phb|phb": SHADOW_ARTS,
   "subclass:shadow|monk|xphb|phb": SHADOW_ARTS,
+  "subclass:sun soul|monk|xphb|xge": ["burning hands@6: 2 ki-points"],
+  "subclass:sun soul|monk|phb|xge": ["burning hands@6: 2 ki-points"],
   "classFeature:empty body|monk|phb|18|phb": ["astral projection@18: 8 ki-points"],
   ...Object.fromEntries(Object.entries({
     "breath of winter": "cone of cold@_: 6", "clench of the north wind": "hold person@_: 3", "eternal mountain defense": "stoneskin@_: 5",

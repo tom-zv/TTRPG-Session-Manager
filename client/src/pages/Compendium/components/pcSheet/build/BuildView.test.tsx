@@ -234,6 +234,25 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
   });
 
+  test("a Monk continues the same class across printings, without hiding an unrelated custom class", async () => {
+    const base = ready();
+    const classes = base.build.classes.map(row => ({
+      ...row, origin: { ...row.origin, name: "Monk", book: "XPHB", applied: ["effect.monk=monk"] },
+    }));
+    const version = (id: number, source: string, origin: "imported" | "homebrew" = "imported"): PcCatalogOptionDetail =>
+      ({ ...runeguard, id, source, origin, name: "Monk", edition: "2024" });
+    const user = userEvent.setup();
+    renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, classes } }) }, [
+      ...runeguardCatalog(), version(801, "WoW"), version(802, "Optional", "homebrew"),
+    ]);
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    const options = await picker.findAllByRole("option", { name: /^Monk\b/ });
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("Optional");
+  });
+
   test("a multiclass requirement is marked in the chooser and on the row, and a belt that meets it clears the mark", async () => {
     const barbarian: PcCatalogOptionDetail = {
       ...runeguard, id: 8800, name: "Barbarian", references: [], metadata: { hitDie: { count: 1, faces: 12 }, multiclassRequirements: [{ str: 13 }] },

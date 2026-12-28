@@ -36,6 +36,11 @@ import {
   type PcHeldBonus, type PcNumberBonus,
 } from "./pcRollBonuses.js";
 import { pcWornRows } from "./pcTypedArmor.js";
+import { extraMonkWeapons } from "./pcMonk/kensei.js";
+import { monkVitals, reconcileMonk, retireMonkEffects } from "./pcMonk/state.js";
+import { availableBrewPools } from "./pcMonk/brewing.js";
+import { monkAttacks, monkSpellDcs, monkView } from "./pcMonk/projection.js";
+import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -285,26 +290,33 @@ function spellViews(
   paid: ReturnType<typeof pcSpellUsePayments>,
 ): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
+  const mystic = mysticList(build);
   return pcFollowPreparation(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const bonus = pcSpellItemBonuses(items, entry);
     const maxLevel = sourceSpellLevel(entry);
     const casting = entry && classCasting(entry);
-    return source.spells.map(spell => {
+    // The build keeps earlier Mystic Arts picks for level Undo. They are no
+    // longer known spells, including in the Cantrips and Unprepared groups.
+    const current = mystic?.source.id === source.id && mystic.inactive.size
+      ? source.spells.filter(spell => !mystic.inactive.has(spell.id))
+      : source.spells;
+    return current.map(spell => {
       const ability = spell.ability ?? source.ability ?? casting?.ability ?? featureAbility(build, source);
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
       const rights = spell.binding && (grantRights ??= pcSpellRights(build))(source, spell, spell.binding);
+      const owned = mystic?.source.id === source.id && mystic.ids.has(spell.id);
       const eligible = spell.binding ? !!rights : spell.level <= maxLevel || (entry !== undefined && pcFixedSpell(entry, spell));
       // A known caster's book entries and slotless extras are not spells known.
       const known = casting?.knowsSpells && spell.availability === "learned" && !spell.inSpellbook && spell.withSlot !== false;
       return {
         ...spell, ...paid.get(spell.id), sourceId: source.id, ability, abilityModifier, proficiency, eligible,
         ...(spell.binding ? { rights: rights ?? { withSlot: false, ritual: false, atWill: false } } : {}),
-        prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
+        prepared: eligible && (owned || spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
-        canPrepare: !spell.binding && eligible && spell.level > 0 && spell.availability === "preparable",
+        canPrepare: !owned && !spell.binding && eligible && spell.level > 0 && spell.availability === "preparable",
         attack: spell.attackOverride ?? source.attackOverride ?? (base === undefined ? undefined : base + bonus.attack + attackBonus),
         dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + bonus.dc),
       };
@@ -456,13 +468,17 @@ export function calculatePcSheet(
   const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
     rows: items, weaponRules: effects.weaponRules ?? new Set(), abilities: modifiers, armor: worn.armor.size > 0, shield: worn.shield || ownShield > 0,
     simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
-    dedicated: pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId,
+    dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const suggested = suggestedAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
+  // "Add attack" stores the weapon's own numbers. Reapply Martial Arts as levels or equipment change.
+  const ordinary = effects.weaponRules?.has("monk2024") || effects.weaponRules?.has("monk2014")
+    ? suggestedAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, true, effects.unarmedRules) : undefined;
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = pcSpellItemBonuses(itemModifiers);
   const attackBonus = effects.attackBonus ?? 0;
-  const spells = spellViews(withToolCantrips(build, play, items), play, modifiers, proficiency, itemModifiers, attackBonus, pcSpellUsePayments(build, effects.spellUses ?? [], level));
+  const spells = monkSpellDcs(build, items, spellViews(withToolCantrips(build, play, items), play, modifiers, proficiency, itemModifiers, attackBonus,
+    pcSpellUsePayments(build, effects.spellUses ?? [], level)));
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
@@ -500,14 +516,14 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
-    attacks: deriveAttacks([
+    attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
-    ], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
-    suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
+    ]), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
+    suggestedAttacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), true), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length),
-        ...(picks.some(({ row }) => `item:${row.rowId}` === attack.id) ? { stored: suggested[index] } : {}),
+        ...(ordinary || picks.some(({ row }) => `item:${row.rowId}` === attack.id) ? { stored: ordinary?.[index] ?? suggested[index] } : {}),
       })),
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
@@ -515,7 +531,7 @@ export function calculatePcSheet(
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
-    pools: poolViews,
+    pools: availableBrewPools(build, play, poolViews),
     offers: recoveryOfferViews(build, play, poolViews),
     optionalRecoveries: shortRestRecoveries(build, poolViews),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
@@ -807,13 +823,25 @@ export function hasPcConditionExpired(condition: PcCondition, asOf?: number): bo
 }
 
 /**
- * The sheet as it reads in play. Druid forms and live grants replace the body first, then the Artificer's passing workshop
+ * What a command plans against. Druid forms and live grants replace the body first, then the Artificer's passing workshop
  * effects apply to that result, each once. Stat-block and HP writes keep using `calculatePcSheet`.
  */
-export function calculatePcPlaySheet(
+export function calculatePcCommandSheet(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetContext["authority"],
 ): PcCalculatedSheet {
   return withWorkshopEffects(build, play, items, calculateDruidSheet(entity, build, play, items, calculatePcSheet, authority));
+}
+
+/**
+ * The sheet as it reads in play: the same, without the Monk effects the current vitals have ended, and with the Monk's
+ * passing effects on top, each once. A command still plans against the stored effects, which it retires itself.
+ */
+export function calculatePcPlaySheet(
+  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals">,
+): PcCalculatedSheet {
+  const status = monkVitals(shown);
+  const active = retireMonkEffects(play, status);
+  return monkView(calculatePcCommandSheet(entity, build, active, items, shown.context.authority), build, active, items, status);
 }
 
 /** Read projection. Missing documents remain virtual at revision zero. */
@@ -831,7 +859,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   return {
     entity, build, play, revisions, context, vitals,
     inventory: { items, revision: revisions.inventory },
-    calculated: calculatePcPlaySheet(entity, build, play, items, context.authority),
+    calculated: calculatePcPlaySheet(entity, build, play, items, { context, vitals }),
     legacyFeatures: legacyPcFeatures(entity),
   };
 }
@@ -986,7 +1014,7 @@ export const pcRestingPools = (build: Pick<PcBuild, "species" | "features" | "cl
 
 /** Retain spent counts for reusable IDs. A retired catalog spell allowance goes with its last grant, unless a lineage only set it aside. */
 export function reconcilePcPlayState(build: PcBuild, stored: PcPlayState): PcPlayState {
-  const play = reconcileDruidPlay(build, withoutLostCreatedSlots(build, stored));
+  const play = prepareMysticSpells(build, reconcileMonk(build, reconcileDruidPlay(build, withoutLostCreatedSlots(build, stored))));
   const validPrepared = new Set(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);

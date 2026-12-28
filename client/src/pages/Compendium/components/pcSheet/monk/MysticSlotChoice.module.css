@@ -1,0 +1,12 @@
+.choice {
+  display: grid;
+  gap: var(--spacing-xs);
+  font-weight: var(--fw-medium);
+  min-width: 0;
+}
+
+.choice select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h-lg);
+}

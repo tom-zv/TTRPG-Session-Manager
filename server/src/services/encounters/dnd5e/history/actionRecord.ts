@@ -100,6 +100,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
   /** Private sheet costs and status changes. Never replayed to clients. */
   druid?: import("./druidHistory.js").DruidChange[];
+  /** Automatic duration and condition changes on bound sheets. Never sent on the board. */
+  monk?: import("./monkHistory.js").MonkBoardChange[];
 }
 
 export interface ActionRecord extends NewAction {

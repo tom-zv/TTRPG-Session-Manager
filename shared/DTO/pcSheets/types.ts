@@ -3,6 +3,7 @@ import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
 import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState } from "./artificer.js";
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
+import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
@@ -460,6 +461,8 @@ export interface PcLevelRecord {
   covered?: { by: number; modifier: number };
   /** The class spells picked at this level (compendium spell IDs), written by the save that takes the level: `[]` when it picked none. */
   spells: number[];
+  /** AU pp11–12. Server-recorded local spell pairs, retained so removing this level restores the prior list. */
+  mysticChanges?: { from: PcSpellId; to: PcSpellId }[];
 }
 
 /** The six scores before any increase the build applied, and how they were chosen. */
@@ -476,6 +479,8 @@ export interface PcCustomNote {
   /** What the player sees in the Custom choices list, written when the note is made. */
   label: string;
 }
+
+export type PcLanguageTable = "standard" | "alliance" | "horde" | "unaffiliated";
 
 export interface PcBuild {
   version: 1;
@@ -534,6 +539,8 @@ export interface PcBuild {
   /** One record per class level, in character level order. May be omitted at level zero. */
   levels?: PcLevelRecord[];
   originScores?: PcOriginScores;
+  /** The character's opt-in table and just the names Origin added to training (including a fixed language). */
+  originLanguages?: { table: PcLanguageTable; learned: string[] };
   customNotes?: PcCustomNote[];
 }
 
@@ -575,6 +582,7 @@ export interface PcPlayState {
   /** Instantaneous gifts, in the order received. Only a self-cast slot has an owning class. */
   innervate?: { at: number; classId?: PcClassId }[];
   version: 1;
+  monk?: PcMonkPlay;
   xp: number;
   inspired: boolean;
   tempHp: number;
@@ -646,6 +654,8 @@ export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undef
 
 export interface PcCalculatedSheet {
   druidForm?: { name: string; senses: string[] };
+  /** Applies only to the Focus save DC of this Monk. */
+  monkDcBonus?: number;
   level: number;
   proficiency: number;
   derivedProficiency: number;
@@ -667,7 +677,7 @@ export interface PcCalculatedSheet {
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & {
     rowId: PcInventoryRowId;
-    /** The attack to add to the build where an infusion changes the numbers shown: without it, or its bonus would stay. */
+    /** The attack to add before applying changing effects such as Martial Arts and infusions. */
     stored?: PcAttack;
   })[];
   /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */
@@ -888,6 +898,8 @@ export interface PcAcquireRequest {
 
 export interface PcBuildSave {
   expectedRevision: number;
+  /** One cantrip and one leveled spell can be exchanged at a new Mystic Arts Monk level. */
+  mysticReplacements?: { from: PcSpellId; spellId: number }[];
   /**
    * The resulting maximum HP and HP credit the preview showed when confirming a change. When the save under lock
    * would store others, it is refused as stale and nothing changes. Absent: the save is not checked.
@@ -922,9 +934,17 @@ export interface PcBuildSave {
   originTexts?: true;
 }
 
-interface PcRestSelection {
+export interface PcMonkRest {
+  dedicatedWeaponId?: PcAttackId;
+  brew?: PcBrewChoice;
+  /** Time spent resting when a consumed beverage is still active. */
+  brewHours?: number;
+}
+interface PcRestSelection extends PcMonkRest {
   naturalRecovery?: { slots: { poolId: PcPoolId; amount: number }[] };
   walkerInDreams?: { spellId: PcSpellId; hasDestination?: boolean };
+  /** AU p. 12. Recover one expended spell slot after normal short-rest recovery. */
+  mysticSlot?: PcPoolId;
   /** Allowance IDs selected for this short rest. */
   optional?: PcPoolId[];
   hitDice?: { poolId: PcPoolId; roll: number }[];
@@ -935,7 +955,7 @@ interface PcRestSelection {
 export type PcRest =
   | ({ kind: "short"; completed: true } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | { kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] }
+  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 
@@ -967,9 +987,10 @@ export type PcSheetCommand =
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast; druidChoice?: number }
     | { kind: "rest"; rest: PcRest }
-    | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean }
+    | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))
   | PcSettleMaxHpCommand
+  | (PcExpected<"build" | "play" | "inventory"> & PcMonkCommand)
   | (PcExpected<"play"> & (
     | { kind: "setTempHp"; hp: number }
     | { kind: "setConditions"; conditions: PcCondition[] }

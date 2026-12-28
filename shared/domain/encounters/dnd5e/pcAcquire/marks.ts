@@ -7,6 +7,7 @@ import { PC_SPELL_USE_MARK, pcSpellUseMark } from "../pcFeatSpellSlot.js";
 import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
 import { PC_ATTACK_COUNT_MARKS, pcAttacksMark, pcPactAttacksMark } from "../pcAttackCount.js";
 import { PC_SLOT_CONVERSION_MARK, pcSlotConversionMark } from "../pcSlotConversion.js";
+import { PC_MONK_MARK } from "../pcMonk/grants.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
 import { PC_FEATURE_VALUE_MARK, pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { PC_MASTERY_MARK } from "../pcMastery.js";
@@ -304,7 +305,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
   const automatic = [ARTIFICER_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK];
-  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(PC_MONK_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
   const applied = [
@@ -333,6 +334,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...(featureValues ?? []).map(pcFeatureValueMark),
     ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
     ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
+    ...option.origin === "imported" && option.metadata.monkRule ? [PC_MONK_MARK + option.metadata.monkRule] : [],
   ];
   // The same marks in another order are no change: a refresh must not rewrite an origin that gains nothing.
   if (applied.length === (origin.applied ?? []).length && applied.every(mark => origin.applied?.includes(mark))) return origin;

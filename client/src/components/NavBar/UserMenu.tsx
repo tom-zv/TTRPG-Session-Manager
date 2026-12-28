@@ -49,9 +49,11 @@ const UserMenu: React.FC = () => {
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-haspopup="true"
+        aria-label={currentUser.username}
+        title={currentUser.username}
       >
         <span className={styles.avatar} aria-hidden="true">{currentUser.username.slice(0, 1)}</span>
-        {currentUser.username} <BiChevronDown aria-hidden="true" />
+        <span className={styles.accountName}>{currentUser.username}</span> <BiChevronDown aria-hidden="true" />
       </button>
 
       {isOpen && (

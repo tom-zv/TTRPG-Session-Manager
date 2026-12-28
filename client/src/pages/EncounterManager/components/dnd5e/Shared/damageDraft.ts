@@ -26,8 +26,9 @@ function stillAsked(rulings: readonly DamageRuling[] | undefined, hit: DamageHit
 }
 
 /** Who was hit and what protects them. A draft that was entered on others is asked about again. */
-export const factsKey = ({ recipient, facts }: Pick<DamageHit, "recipient" | "facts">) =>
-  JSON.stringify([recipient.templateId, facts.status === "known" ? [facts.defenses.map(damageDefenseKey).sort(), facts.criticalProtection] : facts.status]);
+export const factsKey = ({ recipient, facts, masteryOffer }: DamagePreview["recipients"][number]) =>
+  JSON.stringify([recipient.templateId, facts.status === "known" ? [facts.defenses.map(damageDefenseKey).sort(), facts.criticalProtection] : facts.status,
+    ...(masteryOffer ? [masteryOffer] : [])]);
 
 /** What a target was answered with before, on the hit as it is now. */
 function kept(previous: DamageReview, hit: DamageHit): Omit<DamageReview, "hit"> {
@@ -38,7 +39,10 @@ function kept(previous: DamageReview, hit: DamageHit): Omit<DamageReview, "hit">
 }
 
 type Calculated = ReturnType<typeof calculateRolledHit>;
-export type Hit = Omit<Calculated, "request"> & { request: DamageRequest | undefined };
+export type Hit = Omit<Calculated, "request"> & {
+  request: DamageRequest | undefined;
+  masteries?: { id: number; selected: boolean; toggle: () => void }[];
+};
 
 export function calculateHit(preview: DamagePreview, expression: string, edits: DamageEdits,
   actionSource: CombatEventSource, guardedDamageTargetId?: number): Hit {

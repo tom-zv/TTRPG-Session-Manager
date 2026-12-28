@@ -292,6 +292,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         const review = events.find(event => event.type === "reviewDamage");
         if (review && events.length !== 1) throw new Error("Apply reviewed damage in a separate request");
+        if (review?.values.recipients.some(row => "mastery" in row) && !await this.unchangedSince(baseVersion)) {
+            throw new Error("The hit changed. Review it and try again.");
+        }
         const advancing = events.find(event => event.type === "advanceTurn");
         if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");
         for (const event of events) {
@@ -586,14 +589,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
-        const beforeDruid = this.pcAuthority && { ...rosterState(this.state) };
+        // One shallow copy from before the event, for every class pass below.
+        const before = this.pcAuthority && { ...rosterState(this.state) };
         const applied = this.applyRequested(requested);
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         if (requested.type !== "history") {
-            if (beforeDruid) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, beforeDruid) ?? []) {
+            if (before) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, before) ?? []) {
                 this.applyEvent(expired);
                 applied.push(expired);
             }
+            if (before) this.pcAuthority?.updateMonks(this.state, applied, before);
             // After the Druid pass, whose expiry can itself clear the temporary HP a Defensive Field gave.
             this.pcAuthority?.updateArtificers(this.state, applied);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
@@ -656,9 +661,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
         }
         // The engine runs every request in one transaction on a pooled connection.
-        const paid = await this.payForReaction(transaction as PoolConnection,
+        const { changed, ...paid } = await this.payForReaction(transaction as PoolConnection,
             { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request);
-        if (paid.pools.length || paid.artificer) pcAuthority.sheetWritten(member.templateId);
+        if (changed) pcAuthority.sheetWritten(member.templateId);
         this.paidReaction = { entityId: member.templateId, ...paid };
     }
 
@@ -842,11 +847,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const recipients = link && linkedRecipients(this.state.effects, this.state, link, [...outcomes.keys()]);
         if (link && !recipients) throw new Error(LINK_REFUSED);
         const applied = reviewedDamage.hits.flatMap(({ targetId, amount }) => {
+            const mastery = reviewedDamage.masteries?.get(targetId);
             const hit: DnD5eEncounterEvent = { type: "damage", values: {
                 targetId, amount, source: targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource,
+                ...(mastery && { stayAtOne: true }),
             } };
             // As in an amount-only batch and its Undo, an earlier burial can end a player's part in the fight.
             this.authorizeEvent(hit, reviewer);
+            if (mastery) {
+                if (!this.pcAuthority) throw new Error("Missing character authority");
+                this.pcAuthority.useMastery(targetId, mastery);
+            }
             return this.applyValidatedEvent(hit);
         });
         const effects = this.state.effects;

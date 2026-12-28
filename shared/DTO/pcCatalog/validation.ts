@@ -8,6 +8,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { PC_WEAPON_RULES } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
+import { PC_MONK_RULES } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { isPcRollTarget } from "shared/domain/encounters/dnd5e/pcRollBonuses.js";
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -219,6 +220,7 @@ const metadata = object<PcCatalogMetadata>({
   })),
   itemPick: optional(matches(isPcItemPick, "Expected the kinds of item and what the picked one gives.")),
   weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
+  monkRule: optional(oneOf(...PC_MONK_RULES)),
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
   unarmedBranches: optional(object(Object.fromEntries(PC_UNARMED_RULES.map(rule => [rule, optional(branch)])))),
   unarmoredMovementByLevel: optional(byLevel(distance)),

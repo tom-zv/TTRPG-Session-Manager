@@ -20,8 +20,15 @@ import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
+import { mysticFocus, recoverMysticSlot } from "./pcMonk/mysticFocus.js";
+import { planMonk } from "./pcMonk/actions.js";
+import type { MonkCasting } from "./pcMonk/mysticStyle.js";
+import { enterMonkRound, reconcileMonk, restMonk, retireMonkEffects } from "./pcMonk/state.js";
+import { afterMonkCast, mistPreventsItem, monkDamage } from "./pcMonk/concentration.js";
+import { finishMonkBrew } from "./pcMonk/brewing.js";
+import { pcMonk } from "./pcMonk/grants.js";
 import { PC_CREATED_SLOT_LIMIT, pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
-import { calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { calculatePcCommandSheet, calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 import { afterDruidCommand, restDruid } from "./pcDruid/recovery.js";
 import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
@@ -37,6 +44,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   cauldron: ["build", "play", "inventory"],
   startingGear: ["build", "play", "inventory"],
   artificer: ["build", "play", "inventory"],
+  monk: ["build", "play", "inventory"],
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"],
@@ -67,6 +75,9 @@ export interface PcCommandOptions {
   /** Only the encounter executor can commit the associated live vitals change. */
   druidLive?: true;
   druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
+  monkCasting?: MonkCasting;
+  /** Only the combat transaction can pay and mark a named reaction together. */
+  reaction?: true;
   /** Rules for the locked rows, keyed by carried ID, regardless of link visibility. */
   itemRules?: ReadonlyMap<PcInventoryRowId, PcItemRules>;
   /** Candidate allocated by the caller. Required only when creating an individual copy. */
@@ -86,6 +97,8 @@ interface PcCommandChange {
   /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
   replacedTempHp?: true;
   druidVitals?: { currentHp?: number; tempHp?: number; reaction?: true };
+  /** A spell was cast by a class action without a slot or a standalone spell receipt. Never persisted. */
+  castsSpell?: true;
   build?: PcBuild;
   play?: PcPlayState;
   currentHp?: number;
@@ -183,6 +196,10 @@ function planConversion(sheet: PcSheet, { poolId, slotPoolId, gain, expected }: 
   const conversion = pcSlotConversion(sheet.build, poolId);
   const points = pools.find(entry => entry.id === poolId);
   if (!conversion || !points) return conflict("eligibility", "No feature converts this counter to or from spell slots.", "build");
+  const mystic = mysticFocus(sheet.build, poolId);
+  if (mystic && (gain === "slot" || !mystic.costs.size)) {
+    return conflict("eligibility", "Recover a spell slot at a short rest or when using Uncanny Metabolism.", "play");
+  }
   const slot = pools.find(entry => entry.id === slotPoolId && (entry.kind === "slot" || entry.kind === "pact"));
   const move = (from: PcSheet, kind: "spendPool" | "restorePool", id: PcPoolId, amount: number) => planPool(from, { kind, poolId: id, amount, expected });
 
@@ -452,6 +469,9 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     const error = applyArcaneRecovery(pools, spent, benefits.arcaneRecovery);
     if (error) return error;
   }
+  if (benefits.kind === "short" && benefits.mysticSlot && !recoverMysticSlot(sheet, spent, benefits.mysticSlot)) {
+    return conflict("resource", "Mystic Focus cannot recover that spell slot after this rest.", "play");
+  }
   const long = benefits.kind === "long";
   const expires = play.conditions.filter(condition => {
     if (condition.expiresOn === "short" || (long && condition.expiresOn === "long")) return true;
@@ -460,6 +480,14 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   const recharged = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
   // Created slots end with a Long Rest, used or not.
   const rested: PcPlayState = { ...play };
+  restMonk(build, rested, long, dawn);
+  const issue = finishMonkBrew(sheet, rested, spent, benefits);
+  if (issue) return conflict("eligibility", issue, "play");
+  const dedicatedWeaponId = benefits.dedicatedWeaponId;
+  if (dedicatedWeaponId && (!pcMonk(build)?.has("dedicated") || !sheet.context.capabilities.editBuild
+    || !sheet.calculated.dedicatedWeapon?.offered.includes(dedicatedWeaponId))) {
+    return conflict("eligibility", "Choose an eligible weapon to dedicate at this rest.", "build");
+  }
   if (long) delete rested.createdSlots;
   if (rested.cauldron?.remaining) rested.cauldron = { ...rested.cauldron, remaining: 0 };
   const items = restArtificer(sheet, rested, recharged, benefits.kind, dawn);
@@ -470,6 +498,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     change: {
       ...druidResult,
       ...(hp !== vitals.currentHp ? { currentHp: hp } : {}),
+      ...(dedicatedWeaponId && dedicatedWeaponId !== build.dedicatedWeaponId ? { build: { ...build, dedicatedWeaponId } } : {}),
       ...(items ? { items } : {}),
       play: {
         ...rested, spent,
@@ -621,6 +650,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
       }, options));
     case "druid": return planDruid(sheet, command.action, options);
+    case "monk":
+      return planMonk(sheet, command, options.reaction, options.monkCasting);
     case "setHp":
       if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
@@ -641,7 +672,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         !entry.id.trim() || !entry.name.trim() || (entry.expiresAt !== undefined && !Number.isFinite(pcConditionExpiry(entry.expiresAt))))) {
         return invalid("conditions", "Conditions require unique IDs, names, and valid expiration times when supplied.");
       }
-      return { change: { play: { ...play, conditions: [...command.conditions] } } };
+      return { change: { play: reconcileMonk(sheet.build, { ...play, conditions: [...command.conditions] }) } };
     }
     case "setExhaustion":
       if (!isPcInteger(command.level, 0, PC_LIMITS.exhaustion)) return invalid("level", "Exhaustion must be between 0 and 6.");
@@ -669,11 +700,17 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const offer = sheet.calculated.offers.find(entry => entry.allowanceId === allowanceId);
       if (!offer) return conflict("resource", "This recovery is no longer available.", "play");
       const offers = play.offers?.filter(entry => entry?.allowanceId !== allowanceId);
+      if (command.mysticSlot && (!accept || !offer.healing)) {
+        return conflict("eligibility", "Use Uncanny Metabolism to recover a slot.", "play");
+      }
       if (!accept) return { change: { play: { ...play, offers } } };
       const pool = sheet.calculated.pools.find(entry => entry.id === offer.poolId)!;
       const spent = { ...play.spent };
       spendPool(spent, pool, Math.max(0, pool.spent - offer.restores));
       spend(spent, allowanceId, 1);
+      if (command.mysticSlot && !recoverMysticSlot(sheet, spent, command.mysticSlot, pool.id)) {
+        return conflict("resource", "Mystic Focus cannot recover that spell slot now.", "play");
+      }
       return { change: { play: { ...play, offers, spent } } };
     }
     case "convertSlot":
@@ -720,7 +757,7 @@ export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand): 
 
 /** Play and inventory predictions retain grant decisions, never projected prices or balances. */
 export function calculatePcSheetPreview(sheet: PcSheet) {
-  const calculated = calculatePcPlaySheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet.context.authority);
+  const calculated = calculatePcPlaySheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet);
   retainGrantDecisions(calculated.spells, sheet.calculated.spells, sheet.build, sheet.play);
   return calculated;
 }
@@ -757,8 +794,9 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
 
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
-  const calculated = calculatePcPlaySheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet.context.authority);
+  const calculated = calculatePcCommandSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet.context.authority);
   if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build, sheet.play);
+  if (mistPreventsItem({ ...sheet, calculated }, command)) return conflict("eligibility", "End Gaseous Form before using an item.", "play");
   const result = planCommand({ ...sheet, calculated }, command, options, projected !== undefined);
   if ("ok" in result) return result;
   const { change } = result;
@@ -766,7 +804,27 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const issue = afterDruidCast({ ...sheet, calculated }, result.cast, command.druidChoice, change);
     if (issue) return conflict("eligibility", issue, "play");
   }
+  if (result.cast) {
+    const play = change.play ?? sheet.play;
+    const next = afterMonkCast({ ...sheet, calculated }, result.cast, play);
+    if (typeof next === "string") return conflict("eligibility", next, "play");
+    if (next !== play) change.play = next;
+  }
   afterDruidCommand(sheet, command, change);
+  if (command.kind === "damage") {
+    const play = change.play ?? sheet.play;
+    const checked = monkDamage(play, command.amount);
+    if (checked !== play) change.play = checked;
+  }
+  if (sheet.context.authority.kind === "live" && change.play?.monk && sheet.context.authority.currentRound !== undefined) {
+    change.play = enterMonkRound(change.play, sheet.context.authority.currentRound, true);
+  }
+  if (sheet.context.authority.kind === "persistent" && (change.currentHp !== undefined || change.play)) {
+    const next = change.play ?? sheet.play;
+    const ended = retireMonkEffects(next, { currentHp: change.currentHp ?? sheet.vitals.currentHp,
+      exhaustion: next.exhaustion, conditions: next.conditions });
+    if (ended !== next) change.play = ended;
+  }
   // After the Druid hooks, which can still replace or clear temporary HP.
   if (change.play?.artificer?.field) {
     const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";

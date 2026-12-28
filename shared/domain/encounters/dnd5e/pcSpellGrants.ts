@@ -1,3 +1,5 @@
+import { pcMonk } from "./pcMonk/grants.js";
+import { inactiveMysticSpells } from "./pcMonk/mysticSpells.js";
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
@@ -83,6 +85,7 @@ export function pcFixedSpell(entry: PcClass, spell: PcSpell): boolean {
  * out the always prepared and slotless spells that take no known or prepared place.
  */
 export function pcSpellPlaces(build: PcBuild, entry: PcClass): (spell: PcSpell) => "cantrip" | "spell" | undefined {
+  const inactive = inactiveMysticSpells(build, entry);
   const knows = classCasting(entry).knowsSpells === true;
   const own = pcSpellMarks(entry.origin);
   const awards = new Set(knows ? own.filter(mark => mark.choice).map(mark => mark.id) : []);
@@ -94,6 +97,7 @@ export function pcSpellPlaces(build: PcBuild, entry: PcClass): (spell: PcSpell) 
     .filter(mark => mark.mark.startsWith(PC_SPELL_MARK)).map(mark => mark.id));
   return spell => {
     if ("toolHours" in spell) return undefined;
+    if (inactive.has(spell.id)) return undefined;
     if (awards.has(spell.id)) return "spell";
     if (extra.has(spell.id) && (spell.level === 0 || spell.availability === "learned")) return undefined;
     return spell.level === 0 ? "cantrip" : "spell";
@@ -175,6 +179,7 @@ export function pcSpellResourcePool(build: PcBuild, binding: Extract<PcSpellBind
 
 /** Index only active package marks. Class awards and book picks never authorize a binding. */
 export function pcSpellRights(build: PcBuild) {
+  const dormant = pcMonk(build)?.dormant;
   const total = Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
   const active = new Map<PcSpellId, {
     ref: PcOriginRef; origin: PcOrigin; classId?: PcClassId; picks?: PcFeatureChoice["selections"];
@@ -202,6 +207,7 @@ export function pcSpellRights(build: PcBuild) {
   for (const feature of build.features) index(`feature:${feature.id}`, feature.source, feature.classId, feature.choices);
 
   return (source: PcSpellSource, spell: PcSpell, binding: PcSpellBinding): PcSpellView["rights"] => {
+    if (source.featureId && dormant?.has(source.featureId)) return;
     const owner = active.get(spell.id);
     if (!owner || (owner.picks && (spell.spellId === undefined || !owner.picks.some(pick => pick.spellId === spell.spellId)))) return undefined;
     if (source.classId ? source.classId !== owner.classId : source.origin.catalogId !== owner.origin.catalogId) return undefined;

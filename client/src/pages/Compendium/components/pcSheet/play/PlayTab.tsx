@@ -9,6 +9,8 @@ import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
 import { AddMenu } from "../features/AddMenu.js";
+import { MonkActions } from "../monk/MonkActions.js";
+import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
@@ -327,7 +329,8 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const open = disclosures ?? localDisclosures;
   const setOpen = (next: PlayDisclosures) => (onDisclosuresChange ?? setLocalDisclosures)(next);
 
-  const features = acquiredFeatures(sheet.build.features, sheet.legacyFeatures);
+  const dormant = pcMonk(sheet.build)?.dormant;
+  const features = acquiredFeatures(sheet.build.features, sheet.legacyFeatures).filter(row => !dormant?.has(row.id));
   const shownFeatures = usePlayFeatures(features);
   const gm = useContext(GmReaderContext) && variant === "quick";
   const openInFeatures = (variant === "full" || gm) && onTabChange
@@ -385,7 +388,9 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} />
         <PlayViewMenu entries={playerActions} onChange={() => { look.fold(); shownActions.fold(); }} /></span>}
     >
-      {body(<><DruidActions /><ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} /></>)}
+      {body(<><DruidActions /><MonkActions>
+        <ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} />
+      </MonkActions></>)}
     </SheetSection>
   );
   const limitedModule = (className?: string, jump?: ReactNode) => (

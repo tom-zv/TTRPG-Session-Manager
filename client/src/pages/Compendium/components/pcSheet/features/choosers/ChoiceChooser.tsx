@@ -6,6 +6,7 @@ import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/
 import { pcAnswersPick, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
+import { isKenseiWeaponChoice } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcWeaponTrained } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
@@ -183,6 +184,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         break;
       }
       const skills = definition.kind !== "proficiency";
+      const kensei = !skills && isKenseiWeaponChoice(owner?.metadata?.monkRule, definition.key);
       // An Expertise choice raises a skill held already: only a skill or proficiency choice can be wasted on one.
       const holds = (category: string | undefined) => definition.kind === "skill" || (definition.kind === "proficiency" && category === "skill") ? held?.skills
         : definition.kind === "proficiency" ? held?.proficiencies : undefined;
@@ -193,7 +195,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         // So is one an upgrading choice raises.
         const raises = value.rank === "expertise" || (definition.kind === "skill" && definition.upgrade === true);
         const expert = raises && holdsExpertise(build, value, definition.kind, own);
-        const trained = !raises && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
+        const trained = !raises && !kensei && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
         return {
           pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
           hint: skills ? skillAbility(value.value, value.label)

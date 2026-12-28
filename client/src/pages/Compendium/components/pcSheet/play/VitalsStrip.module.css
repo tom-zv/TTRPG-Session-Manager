@@ -425,6 +425,38 @@
   }
 }
 
+/* Compact Play can live beside the encounter or inside a narrow sheet. */
+@container (max-width: 26rem) {
+  .hpLine {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .hpControls {
+    grid-column: 1 / -1;
+  }
+
+  .hpNumbersButton,
+  .inspiration {
+    min-height: var(--control-h-lg);
+  }
+
+  .statBar {
+    flex-wrap: wrap;
+    gap: var(--spacing-xs) var(--spacing-sm);
+  }
+}
+
+@container (max-width: 22rem) {
+  .vitals:has(.hpControls) > .acShield {
+    grid-row: 1;
+  }
+
+  .vitals:has(.hpControls) .statLine {
+    grid-column: 1 / -1;
+    gap: var(--spacing-sm);
+  }
+}
+
 @media (pointer: coarse) {
   .hpNumbersButton,
   .inspiration {

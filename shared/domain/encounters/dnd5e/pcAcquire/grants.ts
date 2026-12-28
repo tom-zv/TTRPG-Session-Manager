@@ -5,6 +5,7 @@ import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSlotRank, pcSpellKey, pcS
 import { parsePcOriginRef, pcAnswersPick, pcOriginAt, pcTrainingOwners, replaceWhere, same, updateOwnerOrigin } from "./origins.js";
 import { pcCastsSpells, pcReplacedCopy, pcSlotFeats, pcSlotFeatSpells, spellLine } from "./casting.js";
 import { withoutPoolLinks } from "./pools.js";
+import { canRelearnAttunement } from "../pcMonk/disciplineChanges.js";
 
 // ─── Picks and grants ─────────────────────────────────────────────────────────
 
@@ -70,7 +71,8 @@ const PROGRESSION_PICK = "optionalfeatureProgression-";
  * keeps the live family otherwise. Only links this read can see count, so an unavailable target is never named, and
  * no other choice, owner or family is affected.
  */
-export function pcProgressionGrantIds(owner: Pick<PcCatalogOptionDetail, "references">, choice: PcCatalogChoice): ReadonlySet<number> {
+export function pcProgressionGrantIds(owner: Pick<PcCatalogOptionDetail, "references"> & Partial<Pick<PcCatalogOptionDetail, "metadata" | "origin">>, choice: PcCatalogChoice): ReadonlySet<number> {
+  if (canRelearnAttunement(owner, choice)) return new Set();
   if (choice.kind !== "optionalFeature" || !choice.key.startsWith(PROGRESSION_PICK)) return new Set();
   const { families } = choice.filter;
   return new Set(owner.references

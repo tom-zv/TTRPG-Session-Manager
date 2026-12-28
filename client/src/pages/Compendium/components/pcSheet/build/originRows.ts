@@ -1,8 +1,11 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcLanguageTable, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { fixedLanguage } from "shared/domain/encounters/dnd5e/pcLanguages.js";
+import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { customDraftOf, customPartStates, owedParts } from "./BackgroundCustom.js";
-import { COMMON, languagesAnswer } from "./LanguagesChooser.js";
+import { languagesAnswer } from "./LanguagesChooser.js";
 import { heldIncreases, readScores, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
 
 // The Origin stop's own rows (Background, a background's custom parts, Species, Languages, Ability scores) as the
@@ -21,18 +24,14 @@ export const isTypedOrigin = (origin: PcOrigin | undefined) => origin !== undefi
 export const originLanguageRules = (options: readonly (PcCatalogOptionDetail | undefined)[]): LanguageRules =>
   options.some(option => option?.edition === "2014" || option?.metadata.proficiencies?.some(entry => entry.kind === "language")) ? "2014" : "2024";
 
-/** The languages Origin starts from: the stored list, with Common held by a character choosing its first origin under the 2024 rules. */
-export function heldOriginLanguages(build: PcBuild, rules: LanguageRules): string[] {
-  const firstOrigin = !build.background || !build.species;
-  const { languages } = build.training;
-  return firstOrigin && rules === "2024" && !languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase()) ? [COMMON, ...languages] : languages;
-}
-
 /**
  * Languages edited at the stop: what this view added and removed, and the saved list it started from. `agreed`: those put in
  * here while the saved list held them, so another view taking one is said though nothing is left to save.
  */
-export type LanguagesEdit = { added: string[]; removed: string[]; from: string[]; agreed: string[] };
+export type LanguagesEdit = {
+  added: string[]; removed: string[]; from: string[]; agreed: string[];
+  table: PcLanguageTable; fromTable: PcLanguageTable;
+};
 
 const without = (list: readonly string[], other: readonly string[]) => {
   const names = new Set(other.map(name => name.trim().toLowerCase()));
@@ -43,12 +42,14 @@ const without = (list: readonly string[], other: readonly string[]) => {
  * `shown` changed to `next` by the player, over the saved list `saved`. What `next` holds beyond the saved list is
  * chosen here, also the Common the 2024 rules showed as held: a background picked later must not take it away.
  */
-export function editLanguages(edit: LanguagesEdit | undefined, shown: readonly string[], next: readonly string[], saved: string[]): LanguagesEdit {
+export function editLanguages(edit: LanguagesEdit | undefined, shown: readonly string[], next: readonly string[], table: PcLanguageTable, build: PcBuild): LanguagesEdit {
+  const saved = build.training.languages;
   const settled = without(saved, edit?.added ?? []);
   // A name put in and taken out again here is no removal: another view may add it.
   const taken = without(shown, next).filter(name => without([name], saved).length === 0);
   const put = without(next, without(shown, edit?.agreed ?? []));
   return {
+    table, fromTable: edit?.fromTable ?? build.originLanguages?.table ?? "standard",
     added: without(next, settled), removed: [...without(edit?.removed ?? [], next), ...taken], from: edit?.from ?? saved,
     // One another view took stays named until it is put in again.
     agreed: [...without(without(edit?.agreed ?? [], saved), next), ...put.filter(name => without([name], saved).length === 0)],
@@ -59,7 +60,7 @@ export function editLanguages(edit: LanguagesEdit | undefined, shown: readonly s
  * What the stop shows for an edit once the saved list is `saved`: the saved one with what this view added and removed.
  * `moved` words what another save added or removed since the edit began; `taken` says that one of them was put in here.
  */
-export function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], saved: readonly string[]): { languages: string[]; moved: string[]; taken: boolean } {
+function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], saved: readonly string[]): { languages: string[]; moved: string[]; taken: boolean } {
   if (!edit) return { languages: held, moved: [], taken: false };
   const taken = without(edit.agreed, saved);
   return {
@@ -70,6 +71,39 @@ export function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], 
       ...[...without(without(without(edit.from, saved), edit.removed), taken), ...taken].map(name => `${name} removed`),
     ],
   };
+}
+
+/** A language known from a class or feature doesn't use up an Origin pick. Never remove such a language on a table change. */
+function grantedLanguages(build: PcBuild): string[] {
+  const keys = new Set<string>();
+  for (const { origin, selections } of pcTrainingOwners(build)) {
+    for (const mark of origin.applied ?? []) {
+      const match = /^(?:own\.training:language\.|(?:grant|share)\.[^=]+=language:|claim\.language:)(.+)$/.exec(mark);
+      if (match) keys.add(match[1]);
+    }
+    for (const answer of selections) {
+      for (const pick of answer.selections) {
+        if (pick.key.startsWith("language:") || answer.category === "language") keys.add(pcTrainingKey(pick.label));
+      }
+    }
+  }
+  return build.training.languages.filter(name => keys.has(pcTrainingKey(name)));
+}
+
+/** The selected table lives on the character. Only languages added at Origin may leave when switching tables. */
+export function originLanguages(build: PcBuild, rules: LanguageRules, edit?: LanguagesEdit) {
+  const saved = build.training.languages;
+  const savedTable = build.originLanguages?.table ?? "standard";
+  const table = edit?.table ?? savedTable;
+  const fixed = fixedLanguage[table];
+  const first = !build.background || !build.species;
+  const hold = fixed && (table !== "standard" || (first && rules === "2024")) && without([fixed], saved).length;
+  const result = mergeLanguages(edit, hold ? [fixed, ...saved] : saved, saved);
+  const granted = grantedLanguages(build);
+  const learned = without(result.languages, [...without(saved, build.originLanguages?.learned ?? []), ...granted]);
+  const selection = table !== "standard" || learned.length || build.originLanguages ? { table, learned } : undefined;
+  if (edit && edit.fromTable !== savedTable && table !== savedTable) result.moved.push(`table changed to ${savedTable}`);
+  return { ...result, selection, granted };
 }
 
 /**
@@ -105,7 +139,8 @@ export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCa
   }
   if (!build.species) rows.push({ key: "species", label: "Species" });
   const rules = originLanguageRules([backgroundOption, optionOf(build.species)]);
-  if (!languagesAnswer(heldOriginLanguages(build, rules), [], rules).done) rows.push({ key: "languages", label: "Languages" });
+  const { languages, granted, selection } = originLanguages(build, rules);
+  if (!languagesAnswer(languages, granted, rules, selection).done) rows.push({ key: "languages", label: "Languages" });
   if (!originScoresAnswered(build, storedScores(build, scores, options))) rows.push({ key: "scores", label: "Ability scores" });
   return rows;
 }

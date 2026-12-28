@@ -108,7 +108,8 @@ export type DnD5eEncounterEvent =
   // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', { review?: string }>
-  | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>
+  // The server may record a hit that leaves the recipient at 1 HP. The choice and its cost stay private.
+  | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number; stayAtOne?: true }>
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
   | TargetedEventBase<'setCurrentHp', { hp: number }>

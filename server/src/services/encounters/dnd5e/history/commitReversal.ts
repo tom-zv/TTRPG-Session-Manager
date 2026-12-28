@@ -15,6 +15,7 @@ import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
 import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
 import { druidStands, sheetPayments } from "./druidHistory.js";
+import { masteryPayments, monkBoardStands } from "./monkHistory.js";
 
 function participantsOf(actions: ActionRecord[]) {
   const participants = new Map<number, ActionParticipant>();
@@ -76,18 +77,24 @@ export async function prepareReversal(
   // The same reading as the review's, so a pool that is gone from the sheet is gone here too, though its count is still stored.
   const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
   const selected = history.filter(action => requested.has(action.operationId));
-  // A named reaction can hold a private casting decision with no pool payment.
-  const read = [...selected.flatMap(sheetPayments), ...selected.flatMap(({ sheetUse }) => sheetUse?.artificer ? [sheetUse] : [])];
-  for (const sheetUse of read) {
-    if (sheets.has(sheetUse.entityId)) continue;
-    sheets.set(sheetUse.entityId, await readPoolStands(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }, true));
+  // A named reaction can hold a private casting decision or Monk change with no pool payment.
+  const read = selected.flatMap(action => [
+    ...sheetPayments(action).map(payment => payment.entityId),
+    ...masteryPayments(action).map(payment => payment.entityId),
+    ...action.sheetUse?.artificer || action.sheetUse?.monk ? [action.sheetUse.entityId] : [],
+  ]);
+  for (const entityId of read) {
+    if (sheets.has(entityId)) continue;
+    sheets.set(entityId, await readPoolStands(transaction as PoolConnection, entityId, { isGm, userId: user.id, campaignId }, true));
   }
   const plan = planReversal({
     ...run, state, history, bindings, druids: await druidStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
+    boardMonks: await monkBoardStands(transaction, selected, true),
+    monkOf: entityId => sheets.get(entityId)?.monk,
     poolOf: (entityId, poolId) => {
       const stands = sheets.get(entityId);
-      return stands ? stands.get(poolId) ?? null : undefined;
+      return stands ? stands.pools.get(poolId) ?? null : undefined;
     },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     viewer: { userId: user.id, isGm, isCurrentMember },
@@ -104,18 +111,21 @@ export async function prepareReversal(
   // One field can be spent per binding. Its recipient need not be the attacker or pay a pool.
   const fields = new Map(sequence.flatMap(action => action.artificerFields ?? [])
     .filter(field => pcAuthority.isBound(field.entityId, field.instanceId)).map(field => [field.entityId, field]));
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...fields.keys(), ...plan.druids.keys()])) {
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...fields.keys(), ...plan.druids.keys(), ...plan.monks.keys()])) {
     const kept = plan.preview.kept?.some(pool => pool.entityId === entityId);
     const reactions = kept ? [] : sequence.flatMap(({ sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer ? [sheetUse.artificer] : []);
     const stands = plan.pools.get(entityId);
     const field = fields.get(entityId);
     const druid = plan.druids.get(entityId);
-    if (!stands && !reactions.length && !field && !druid) continue;
+    // Null removes the Monk state, so only an absent entry means no change.
+    const monk = plan.monks.get(entityId);
+    if (!stands && !reactions.length && !field && !druid && monk === undefined) continue;
     await pcAuthority.restorePools(transaction, entityId, stands ?? new Map(), {
       redo,
       ...((reactions.length || field) && { artificer: { ...(reactions.length && { reactions }), ...(field && { field }) } }),
       ...(druid && { druid }),
+      ...(monk !== undefined && { monk }),
     });
   }
 

@@ -10,6 +10,7 @@ import { Button } from "src/components/Button/Button.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter, type PcEligibilityDraft } from "../catalogAdapter.js";
+import { warcraftSubclasses } from "./warcraftSubclasses.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { OptionPicker } from "./OptionAuthoringForm.js";
 import { TAKEN_WORDS } from "./choosers/fits.js";
@@ -46,6 +47,8 @@ type PcOptionPickerProps = {
 };
 
 export type PcPickerPrerequisites = {
+  /** Alternate printings of an already held class, just like its own excluded ID. */
+  exclude?: (row: PcCatalogOptionIdentity) => boolean;
   /** What holds for every result, said once above them. */
   notice?: string;
   /** What this option asks that the character does not meet. */
@@ -290,9 +293,11 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   }, { enabled: assigning });
   const ordinary = catalog.useSearch(query, { enabled: !assigning });
   const page = assigning && eligible ? eligible : ordinary;
-  const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id)
+  const excluded = (row: PcCatalogOptionIdentity) => excludeIds?.has(row.id) || prerequisites?.exclude?.(row);
+  const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excluded(row)
     && (filter.parentId === undefined || !supersededDruidCircle(row)));
-  const { rows, loading, failed, retry } = usePickerRows(catalog, matches);
+  const { rows: visible, loading, failed, retry } = usePickerRows(catalog, matches);
+  const rows = activeKind === "subclass" ? warcraftSubclasses(visible, filter.parentId) : visible;
   // A row's rules come with its detail, read here only where there is something to judge.
   const judged = catalog.useDetails(prerequisites ? rows.map(row => row.id) : []);
   const unmetBy = (option: PcCatalogOptionDetail | undefined) => {
@@ -312,7 +317,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
   // Browsing references stays read-only. Assignment can follow a link within the caller's allowed kind.
   const allowed = !linked || (assigning && (!filter.kind || filter.kind === shown?.kind));
-  const selected = shown && allowed && available && !shown.placement?.hidden && !excludeIds?.has(shown.id)
+  const selected = shown && allowed && available && !shown.placement?.hidden && !excluded(shown)
     && (filter.parentId === undefined || !supersededDruidCircle(shown)) ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 

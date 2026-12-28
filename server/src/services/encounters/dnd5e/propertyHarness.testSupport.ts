@@ -97,6 +97,7 @@ export function reachFailures(tally: Tally, kinds: readonly string[] = STEP_KIND
 
 const authority = { originalSelection: 12, selection: 12, before() {}, after: () => [], refreshBeforeEdit: () => undefined,
   artificerFields: [], updateArtificers() {}, druidChanges: [], updateDruids() {},
+  monkChanges: [], updateMonks() {},
   persist: async () => undefined, historyFacts: () => [] } as unknown as PcEncounterAuthority;
 
 class Journal {

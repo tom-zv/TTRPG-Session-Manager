@@ -41,6 +41,7 @@ import { classTableColumns } from "./classTableColumns.js";
 import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, reviewedSpellbookPicks, spellSlots, writesInBook } from "./spellPayments.js";
 import { bonusDisciplines, PSIONIC_FAMILIES, psionicOption, psionicProgressions } from "./psionics.js";
 import { applyChoiceRules } from "./choiceRules.js";
+import { applyMonkCost, applyMonkRules } from "./monkRules.js";
 import { SPELL_CHANGES } from "./spellChanges.js";
 import { invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
@@ -3484,6 +3485,7 @@ export function buildPcCatalogImportPlan(
   // Last, so the choices a progression adds are there to be marked.
   plan.rows.forEach(applyPackageResistances);
   plan.rows.forEach(applyChoiceRules);
+  plan.rows.forEach(row => applyMonkRules(row, pools.weapons));
   // After the lineages are reduced and replace their species' grants, which read the grants without these IDs.
   for (const row of plan.rows) {
     const input = index.get(row.key);
@@ -3509,6 +3511,7 @@ export function buildPcCatalogImportPlan(
   })?.references.find(reference => reference.relation === "parent")?.target.key;
   for (const row of plan.rows) {
     const raw = index.get(row.key)?.normalized;
+    if ((planned.has("class:monk|xphb") || planned.has("class:monk|wow")) && applyMonkCost(row)) continue;
     const consumes = raw && reviewedCost(row.key, raw.consumes);
     if (!raw || !consumes) continue;
     let ownerKey = parentOf("classFeature", raw)?.key;

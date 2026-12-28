@@ -204,7 +204,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
     onDragStart: () => onDrag?.(feature.id), onDragEnd: () => onDrag?.(),
   });
   const level = view === "source" && entry.timelineLevel !== undefined ? `Level ${entry.timelineLevel}` : undefined;
-  const metadata = [featureSourceName(feature), level].filter(Boolean).join(" · ");
+  const metadata = [featureSourceName(feature), level, entry.inactiveDiscipline && "Inactive discipline"].filter(Boolean).join(" · ");
   const numbers = useFeatureNumbers(feature);
   const pools = sheet.calculated.pools.filter(pool => feature.poolIds?.includes(pool.id));
   const gm = useContext(GmReaderContext);

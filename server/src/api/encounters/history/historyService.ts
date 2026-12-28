@@ -1,5 +1,6 @@
 import { druidStands, sheetPayments } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import type { PoolConnection } from "mysql2/promise";
+import { masteryPayments, monkBoardStands } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
@@ -61,8 +62,11 @@ const viewerOf = ({ user }: Scope, campaignId: number) => ({ isGm: Boolean(user.
 async function paidSheets(db: PoolConnection, scope: Scope, campaignId: number, history: readonly ActionRecord[]) {
   const { user } = scope;
   const sheets = new Map<number, PoolStands>();
-  const asked = new Set(history.flatMap(action => user.is_gm || action.actorUserId === user.id
-    ? [...sheetPayments(action).map(payment => payment.entityId), ...action.sheetUse?.artificer ? [action.sheetUse.entityId] : []] : []));
+  const asked = new Set(history.flatMap(action => user.is_gm || action.actorUserId === user.id ? [
+    ...sheetPayments(action).map(payment => payment.entityId),
+    ...masteryPayments(action).map(payment => payment.entityId),
+    ...action.sheetUse?.artificer || action.sheetUse?.monk ? [action.sheetUse.entityId] : [],
+  ] : []));
   for (const entityId of asked) {
     const stands = await readPoolStands(db, entityId, viewerOf(scope, campaignId));
     if (stands) sheets.set(entityId, stands);
@@ -87,10 +91,12 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
+    boardMonks: state.phase === "running" ? await monkBoardStands(db, history) : undefined,
   };
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
   context.mayReadCast = entityId => sheets.has(entityId);
-  context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.get(poolId) ?? null : undefined;
+  context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.pools.get(poolId) ?? null : undefined;
+  context.monkOf = entityId => sheets.get(entityId)?.monk;
   const events = (await combatEventsModel.listForHistory(encounterId, db)).map(toCombatEventRecord);
   return { state, context, events, sheets };
 }
@@ -296,9 +302,11 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
       sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
+    const masteries = targets.flatMap(masteryPayments);
+    for (const { entityId, instanceId } of masteries) owners.set(entityId, instanceId);
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
     const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
-      const pool = sheets.get(entityId)?.get(poolId), instanceId = owners.get(entityId);
+      const pool = sheets.get(entityId)?.pools.get(poolId), instanceId = owners.get(entityId);
       if (!pool || instanceId === undefined) return [];
       return [{ instanceId, label: pool.label, before: left(pool, pool.spent), after: left(pool, spent) }];
     }));
@@ -306,8 +314,9 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       const stands = sheets.get(entityId), instanceId = owners.get(entityId);
       if (!stands || instanceId === undefined) return [];
       // One that is gone from the sheet has the name it was paid under.
-      const pool = stands.get(poolId);
-      const label = pool?.label ?? targets.flatMap(sheetPayments).flatMap(payment => payment.entityId === entityId ? payment.pools : [])
+      const pool = stands.pools.get(poolId);
+      const label = pool?.label ?? [...masteries, ...targets.flatMap(sheetPayments)]
+        .flatMap(use => use.entityId === entityId ? use.pools : [])
         .find(fact => fact.poolId === poolId)!.label;
       const now = pool ? left(pool, pool.spent) : null;
       return [{ instanceId, label, before: now, after: now, kept: true }];

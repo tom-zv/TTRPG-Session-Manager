@@ -35,6 +35,7 @@ export function resolvedItemFiles(itemFiles: unknown[]): unknown[] {
 interface Weapon {
   name: string;
   source: string;
+  range?: "melee" | "ranged";
   category: "simple" | "martial";
   properties: string[];
   firearm: boolean;
@@ -73,7 +74,9 @@ export function weaponPools(itemFiles: unknown[], filter: SourceFilter): WeaponP
         const uid = isRecord(entry) ? text(entry.uid) : text(entry);
         return uid ? [uid.split("|")[0].toUpperCase()] : [];
       });
-      pools[edition].push({ name, source, category, properties, firearm: item.firearm === true, linked });
+      const type = text(item.type)?.split("|")[0];
+      const range = type === "M" ? "melee" : type === "R" ? "ranged" : undefined;
+      pools[edition].push({ name, source, category, properties, firearm: item.firearm === true, linked, range });
     }
   }
   for (const edition of ["2024", "2014"] as const) pools[edition] = uniqueBy(pools[edition], weapon => pcTrainingKey(weapon.name));

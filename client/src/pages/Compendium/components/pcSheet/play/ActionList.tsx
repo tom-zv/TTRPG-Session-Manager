@@ -20,6 +20,7 @@ import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
 import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
+import { FeatureReaction } from "../monk/MonkActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -356,7 +357,7 @@ function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { fea
       </div>
       {((feature.poolIds ?? []).length > 0 || reaction) && <div className={styles.actionSide}>
         <FeaturePools feature={feature} rowKey={rowKey} />
-        {reaction && <UseReaction entry={reaction} />}
+        {reaction && <FeatureReaction entry={reaction} />}
       </div>}
     </li>
   );

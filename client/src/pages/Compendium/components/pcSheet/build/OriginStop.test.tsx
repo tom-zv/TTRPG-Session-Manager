@@ -1332,6 +1332,61 @@ describe("a Customize switch takes effect at once (F2)", () => {
 describe("Languages and species follow the rules (F2)", () => {
   const speechless = () => own(reprojectSheet(fresh(), { build: { ...fresh().build, training: { ...fresh().build.training, languages: [] } } }));
 
+  test("Horde rolls use the printed weights, preserve a manual language and Druidic, and save without Common", async () => {
+    const user = userEvent.setup();
+    const base = speechless();
+    const sheet = own(reprojectSheet(base, { build: { ...base.build,
+      training: { ...base.build.training, languages: ["Druidic", "Cant of Bells"] },
+      features: [{ id: "druidic" as PcFeatureId, name: "Druidic", category: "class", choices: [], paragraphs: [],
+        source: { name: "Druidic", applied: ["own.training:language.druidic"] } }],
+    } }));
+    const rolls = [8, 9, 12];
+    const { stop, recorder } = renderOrigin({ sheet, rollDie: faces => { expect(faces).toBe(12); return rolls.shift()!; } });
+    await focusOn(user, stop, "Languages");
+    const chooser = decision(stop, "Languages");
+    await user.selectOptions(chooser.getByLabelText("Language table"), "horde");
+    expect(chooser.queryByRole("button", { name: /^Common/ })).not.toBeInTheDocument();
+    expect(chooser.getByRole("button", { name: /^Orcish.*Known/ })).toBeDisabled();
+    expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/0 of 2 to choose/);
+    const roll = chooser.getByRole("button", { name: "Roll d12" });
+    await user.click(roll);
+    await user.click(roll);
+    expect(chooser.getByText(/9 · Taur-ahe already known/)).toBeVisible();
+    expect(stop.getByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/1 of 2 to choose/);
+    await user.click(roll);
+    expect(roll).toBeDisabled();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const build = recorder.saves[0].build;
+    expect(build.training.languages).toEqual(["Orcish", "Druidic", "Cant of Bells", "Taur-ahe", "Zandali"]);
+    expect(build.originLanguages).toEqual({ table: "horde", learned: ["Orcish", "Taur-ahe", "Zandali"] });
+  });
+
+  test("switching from a saved Alliance origin keeps independent training and takes three unaffiliated picks from either list", async () => {
+    const user = userEvent.setup();
+    const base = speechless();
+    const sheet = own(reprojectSheet(base, { build: { ...base.build, originLanguages: { table: "alliance", learned: ["Common", "Darnassian", "Hara'ni"] },
+      training: { ...base.build.training, languages: ["Common", "Darnassian", "Hara'ni", "Sylvan"] },
+    } }));
+    const { stop, recorder } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Languages");
+    const chooser = decision(stop, "Languages");
+    const tables = chooser.getByLabelText("Language table");
+    expect(tables).toHaveValue("alliance");
+    await user.selectOptions(tables, "unaffiliated");
+    expect(chooser.getByRole("button", { name: "Common" })).toBeEnabled();
+    expect(chooser.getByRole("button", { name: "Orcish" })).toBeEnabled();
+    expect(chooser.getByRole("button", { name: "Roll Alliance d12" })).toBeEnabled();
+    expect(chooser.getByRole("button", { name: "Roll Horde d12" })).toBeEnabled();
+    expect(chooser.queryByRole("button", { name: "Kalimag" })).not.toBeInTheDocument();
+    await user.click(chooser.getByRole("button", { name: "Vulpera" }));
+    expect(chooser.getByRole("button", { name: "Roll Horde d12" })).toBeDisabled();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Darnassian", "Hara'ni", "Sylvan", "Vulpera"]);
+    expect(recorder.saves[0].build.originLanguages).toEqual({ table: "unaffiliated", learned: ["Darnassian", "Hara'ni", "Vulpera"] });
+  });
+
   test("N11: Common is held and two standard languages are chosen, a typed name last; the list saves with Common", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin({ sheet: speechless() });

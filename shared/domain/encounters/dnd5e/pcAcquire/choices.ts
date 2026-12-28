@@ -1,6 +1,9 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "../pcSheet.js";
+import { isKenseiWeaponChoice, otherKenseiPicks } from "../pcMonk/kensei.js";
+import { namedDisciplines } from "../pcMonk/disciplineChanges.js";
+import { pcLanguageChoice } from "./languages.js";
 import { pcHoldsExpertise, pcHoldsTraining, pcSaveOf, pcSkillOf, pcTrainingIdentity, pcTypedTraining } from "../pcTraining.js";
 import {
   backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
@@ -191,7 +194,8 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
     && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
     && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
-  if (context.answered) return reached;
+  const available = reached.map(choice => pcLanguageChoice(choice, option, context, entry));
+  if (context.answered) return available;
   const owner = pcAcquireOwner(option, context);
   const marks = owner ? pcOriginAt(context.build, owner)?.applied : undefined;
   const ignored = pcIgnoredIncreases(option, context.build, context.options, marks);
@@ -199,7 +203,14 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const followed = pcFollowedPicks(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
   const packaged = pcFollowedPackages(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
   const settling = option.kind === "species" && awaitsLineage(option, context);
-  return reached.filter(choice => !ignored?.choice(choice) && !(settling && "context" in choice && choice.context === "lineage")).map(choice => {
+  return available.filter(choice => !ignored?.choice(choice) && !(settling && "context" in choice && choice.context === "lineage")).map(choice => {
+    if (choice.kind === "proficiency" && option.metadata.monkRule === "four" && isPcBranchChoice(choice.key)) {
+      return { ...choice, values: namedDisciplines(choice.key, choice.values, [...context.selections ?? [], ...storedAnswers(option, context)]) };
+    }
+    if (choice.kind === "proficiency" && isKenseiWeaponChoice(option.metadata.monkRule, choice.key)) {
+      const taken = otherKenseiPicks(context.build, choice.key);
+      return { ...choice, values: choice.values.filter(offer => !taken.has(offer.value)) };
+    }
     if (choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
       const elsewhere = pcHeldElsewhere(option, choice.key.slice(PC_BRANCH_CHOICE.length), selected);
       const held = selected.get(choice.key.slice(PC_BRANCH_CHOICE.length));

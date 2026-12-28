@@ -8,7 +8,8 @@ import { RichText } from "../../RichText/RichText.js";
 import { useTextLinks } from "../../RichText/useTextLinks.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { ItemPick } from "./ItemPick.js";
-import { UseReaction, useNamedReaction } from "./ReactionUse.js";
+import { useNamedReaction } from "./ReactionUse.js";
+import { FeatureReaction } from "../monk/MonkActions.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
 import { useCloseSheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
@@ -65,7 +66,7 @@ export function FeatureParagraph({ text, linked }: { text: string; linked: boole
 export function FeatureUse({ feature }: { feature: PcFeature }) {
   const { sheet } = usePcSheetAdapter();
   const reaction = useNamedReaction(entry => entry.kind !== "spell" && entry.timing === "reaction" && entry.feature?.id === feature.id);
-  return reaction && !entrySpell(sheet, reaction) ? <UseReaction entry={reaction} inline /> : null;
+  return reaction && !entrySpell(sheet, reaction) ? <FeatureReaction entry={reaction} inline /> : null;
 }
 
 /**

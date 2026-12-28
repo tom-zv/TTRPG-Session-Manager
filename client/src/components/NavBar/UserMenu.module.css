@@ -80,3 +80,26 @@
 .menuItem:focus-visible {
   outline-offset: -2px;
 }
+
+@media (max-width: 768px) {
+  [data-player-nav] :is(.trigger, .menuItem) {
+    min-height: var(--control-h-lg);
+  }
+
+  [data-player-nav] .accountName {
+    max-width: 6rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  [data-player-nav] .username {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 480px) {
+  [data-player-nav] .accountName {
+    display: none;
+  }
+}

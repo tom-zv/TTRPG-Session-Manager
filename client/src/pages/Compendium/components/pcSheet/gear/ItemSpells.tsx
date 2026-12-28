@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { Button } from "src/components/Button/Button.js";
 import { effectRequirement, fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -97,7 +98,7 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const kind = cost.kind === "charges" ? "spendCharge" : "spendPool";
   const castable = cost.kind !== "atWill" && canRun(context, kind);
   const unit = cost.kind === "charges" ? "charges" : "uses";
-  const reason = needs ? NEEDS_TEXT[needs]
+  const reason = monkInMist(sheet) ? "End Gaseous Form before using items" : needs ? NEEDS_TEXT[needs]
     : castable && left !== undefined && left.current < price ? (cost.kind === "charges" ? "Not enough charges left" : "No uses left")
       : undefined;
   const describe = (next: PcSheet) => {

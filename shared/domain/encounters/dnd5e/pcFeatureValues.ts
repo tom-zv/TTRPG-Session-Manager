@@ -5,6 +5,7 @@ import { pcDiceLabel, pcFeatureDice } from "./pcFeatureDice.js";
 import { pcMarkedValues } from "./pcFeatureValueMarks.js";
 import { pcEffectMark } from "./pcSheet.js";
 import { pcMartialArtsDieAt } from "./pcUnarmedRules.js";
+import { pcMonk } from "./pcMonk/grants.js";
 
 /** One value as the sheet prints it: `label` where the value names its trait, `text` like `1d10+5`, `DC 14` or `Attack +4`. */
 export interface PcFeatureValueLine {
@@ -14,7 +15,7 @@ export interface PcFeatureValueLine {
 
 const traitOf = (value: PcCatalogFeatureValue): string => `${value.kind}:${value.label ?? ""}`;
 
-type Numbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "level">;
+type Numbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "level" | "monkDcBonus">;
 
 /** A species' lineage, which prints the species' traits again. */
 const isLineage = (feature: Pick<PcFeature, "from">): boolean => feature.from?.ref === "species" && feature.from.choice === "lineage";
@@ -69,7 +70,8 @@ export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Num
       const abilities = value.answeredBy === undefined ? value.abilities : answered(feature, build, value.answeredBy, value.abilities);
       if (abilities.length === 0) return [];
       const bonus = numbers.proficiency + Math.max(...abilities.map(ability => numbers.abilities[ability].modifier));
-      return line(value.kind === "dc" ? `DC ${8 + bonus}` : `Attack ${bonus < 0 ? bonus : `+${bonus}`}`);
+      const belt = numbers.monkDcBonus && [...pcMonk(build)?.features.values() ?? []].some(row => row.id === feature.id) ? numbers.monkDcBonus : 0;
+      return line(value.kind === "dc" ? `DC ${8 + bonus + belt}` : `Attack ${bonus < 0 ? bonus : `+${bonus}`}`);
     }
     if (value.kind === "dice" && value.upgrade) return [];
     const at = value.by === "classLevel" ? classLevel : level;

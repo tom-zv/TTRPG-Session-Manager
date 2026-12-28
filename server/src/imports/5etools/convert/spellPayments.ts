@@ -122,6 +122,8 @@ const tranquility = [noCast("11", undefined, "1", "sanctuary", "wis")];
 const rules = new Map<string, SpellPaymentRule[]>([
   ["subclass:shadow|monk|phb|phb", shadowArts],
   ["subclass:shadow|monk|xphb|phb", shadowArts],
+  ["subclass:sun soul|monk|xphb|xge", kiCast("6", 2, "burning hands")],
+  ["subclass:sun soul|monk|phb|xge", kiCast("6", 2, "burning hands")],
   ["optionalFeature:breath of winter|phb", kiCast("_", 6, "cone of cold")],
   ["optionalFeature:clench of the north wind|phb", kiCast("_", 3, "hold person")],
   ["optionalFeature:eternal mountain defense|phb", kiCast("_", 5, "stoneskin")],

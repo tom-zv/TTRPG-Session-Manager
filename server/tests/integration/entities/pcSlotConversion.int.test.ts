@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcPlayState, PcPoolId, PcRestKind, PcSheet, PcSheetCommand } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcPlayState, PcPoolId, PcRestKind, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -43,7 +43,10 @@ type Convert = Extract<PcSheetCommand, { kind: 'convertSlot' }>;
 type WithoutExpected<T> = T extends unknown ? Omit<T, 'expected'> : never;
 
 async function world(names: string[], subclasses: string[] = [], earlier?: Parameters<typeof pinnedWorld>[1]) {
-  const records = { classFile: classFile(names, subclasses) };
+  const records = { classFile: classFile(names, subclasses), ...(subclasses.includes('Four Elements') ? {
+    optionalFeatures: (JSON.parse(readFileSync(join(data, '../optionalfeatures.json'), 'utf8')) as { optionalfeature: { featureType?: string[] }[] })
+      .optionalfeature.filter(row => row.featureType?.includes('ED')),
+  } : {}) };
   const made = await pinnedWorld(records, earlier);
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
   const catalog = async () => {
@@ -309,11 +312,14 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     const start = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:mystic arts|monk|xphb|au', level: 6 });
     const points = pointsId(start);
     expect([count(start, 'slot:1'), count(start, points)]).toEqual(['3/3', '6/6']);
-    expect(await refused(await toSlot(1))).toBe('resource');
+    const recover = { kind: 'rest', rest: { kind: 'short', completed: true, mysticSlot: 'slot:1' } } as const;
+    expect(await refused(recover)).toBe('resource');
     await spend('slot:1', 2);
-    let sheet = await run(await toSlot(1));
+    expect(await refused(await toSlot(1))).toBe('eligibility');
+    await spend(points, 6);
+    let sheet = await run(recover);
     expect([count(sheet, 'slot:1'), count(sheet, points)]).toEqual(['2/3', '4/6']);
-    expect(await refused(await toSlot(2))).toBe('eligibility');
+    expect(await refused({ ...recover, rest: { ...recover.rest, mysticSlot: 'slot:2' } })).toBe('resource');
     sheet = await run(await toPoints('slot:1'));
     expect([count(sheet, 'slot:1'), count(sheet, points)]).toEqual(['1/3', '5/6']);
     expect((await storedPlay()).play).not.toHaveProperty('createdSlots');
@@ -369,5 +375,266 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     expect(count(sheet, 'slot:2')).toBe('3/3');
     sheet = await rest('long');
     expect(count(sheet, 'slot:2')).toBe('2/2');
+  });
+});
+
+describe.skipIf(!existsSync(data))('Monk actions on pinned imported grants', () => {
+  test('Mastery of Death spends one Focus before crossing zero and keeps Superior Defense on reload', async () => {
+    const made = await world(['monk'], ['Long Death']);
+    await made.levels({ id: ID, key: 'class:monk|xphb', subclass: 'subclass:long death|monk|xphb|scag', level: 18 });
+    await made.run({ kind: 'setHp', hp: 5 });
+    const ready = await made.run({ kind: 'setTempHp', hp: 4 });
+    const save = { kind: 'monk', action: 'masteryDeath', option: 'prevent', incoming: 9 };
+    await made.command({ kind: 'monk', action: 'superior', option: 'resist', expected: ready.revisions }).expect(200);
+    const before = await made.read();
+    await made.command({ ...save, expected: ready.revisions }).expect(409);
+    await made.command({ ...save, incoming: 8, expected: before.revisions }).expect(409);
+    expect((await made.read()).play).toEqual(before.play);
+    await made.command({ ...save, expected: before.revisions }).expect(200);
+    const after = await made.read();
+    expect(after.vitals).toMatchObject({ currentHp: 1, tempHp: 0 });
+    expect(after.calculated.defenses.resist).toHaveLength(12);
+    expect(made.count(after, made.pointsId(after))).toBe('14/18');
+    expect(after.revisions.play).toBe(before.revisions.play + 1);
+    await made.command({ ...save, expected: before.revisions }).expect(409);
+    expect((await made.read()).play).toEqual(after.play);
+  });
+
+  test('Mystic Style takes action spells granted by the Sorcerer subclass, then loses them on Undo', async () => {
+    const made = await world(['monk', 'sorcerer'], ['Mystic Arts', 'Aberrant']);
+    const subclass = 'subclass:aberrant|sorcerer|xphb|xphb';
+    for (const [name, rank] of [['Mind Sliver', 0], ['Arms of Hadar', 1], ['Calm Emotions', 2],
+      ['Detect Thoughts', 2], ['Dissonant Whispers', 1]] as const) await made.createSpell(name, false, rank, false, 'XPHB', ['Sorcerer']);
+    const start = await made.levels(
+      { id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:mystic arts|monk|xphb|au', level: 17 },
+      { id: ID, key: SORCERER, subclass, level: 3 },
+    );
+    const offer = (await made.catalog()).byKey.get(subclass)!;
+    const asks = made.asks(start, offer);
+    const active = await made.saved([{ ...asks, keys: asks.keys.filter(key => /:spell(?:Source)?:/.test(key)) }]);
+    const spell = (name: string) => active.calculated.spells.find(spell => spell.name === name)!;
+    expect(spell('Mind Sliver')).toMatchObject({ prepared: true, ability: 'cha', dc: 14 });
+    const bolt = { kind: 'monk', action: 'style', option: spell('Mind Sliver').id };
+    const paired = { kind: 'monk', action: 'improvedStyle', option: spell('Arms of Hadar').id + '/slot:1' };
+    await made.command({ ...bolt, expected: active.revisions }).expect(200);
+    await made.command({ ...paired, expected: (await made.read()).revisions }).expect(200);
+    const after = await made.read();
+    expect([made.count(after, made.pointsId(after)), made.count(after, 'slot:1')]).toEqual(['16/17', '3/4']);
+    await made.hide(offer.id);
+    await made.command({ ...bolt, expected: after.revisions }).expect(409);
+    await made.hide(offer.id, false);
+    const undone = await made.undoTo(20);
+    expect(undone.calculated.spells.map(row => row.id)).not.toContain(bolt.option);
+    await made.command({ ...bolt, expected: undone.revisions }).expect(409);
+  });
+
+  test('Mystic Arts exchanges one of each only with a Monk level, pays the Flurry and spell together and restores both earlier spells on Undo', async () => {
+    const made = await world(['monk'], ['Mystic Arts']);
+    const first = await made.levels({ id: ID, key: 'class:monk|xphb', subclass: 'subclass:mystic arts|monk|xphb|au', level: 17 });
+    const list = first.build.classes[0].subclass!.catalogId!;
+    async function add(name: string, level: number, reaction = false) {
+      const spellId = await made.createSpell(name, false, level, false, 'XPHB', ['Sorcerer'], reaction ? 'reaction' : 'action');
+      await made.onList(spellId, list);
+      return { id: `spell-${spellId}` as PcSpellId, name, level, spellId, availability: level ? 'preparable' : 'learned' } satisfies PcSpell;
+    }
+    const fire = await add('Fire Bolt', 0);
+    const missile = await add('Magic Missile', 1);
+    const shield = await add('Shield', 1, true);
+    const frost = await add('Ray of Frost', 0);
+    const cloud = await add('Fog Cloud', 1);
+    const up = (sheet: PcSheet, level: number, learned: (PcSpell & { spellId: number })[] = []) => ({
+      expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, classes: [{ ...sheet.build.classes[0], level }],
+        levels: [...sheet.build.levels!, { level, classId: ID, spells: learned.map(row => row.spellId) }],
+        // The no-spells helper filters the source too. Build creates it on the first ordinary pick.
+        spellSources: sheet.build.spellSources.length ? sheet.build.spellSources : [{
+          id: 'mystic' as PcSpellSourceId, classId: ID, origin: { name: 'Monk', catalogId: sheet.build.classes[0].origin.catalogId }, spells: learned,
+        }] },
+    });
+    await made.save(up(first, 18, [fire, missile, shield])).expect(200);
+    const ready = await made.read();
+    expect(ready.play.preparedSpellIds).toEqual([missile.id, shield.id]);
+    const flurry = { kind: 'monk', action: 'improvedStyle', expected: ready.revisions };
+    await made.command({ ...flurry, option: shield.id + '/slot:1' }).expect(409);
+    await made.command({ ...flurry, option: missile.id + '/slot:3' }).expect(409);
+    await made.command({ ...flurry, option: missile.id + '/slot:2' }).expect(200);
+    const paid = await made.read();
+    expect([made.count(paid, made.pointsId(paid)), made.count(paid, 'slot:2')]).toEqual(['17/18', '2/3']);
+    const cantrip = { kind: 'monk', action: 'style', option: fire.id };
+    await made.command({ ...cantrip, expected: paid.revisions }).expect(200);
+    const mysticReplacements = [{ from: fire.id, spellId: frost.spellId }, { from: missile.id, spellId: cloud.spellId }];
+    await made.save({ expectedRevision: paid.revisions.build, build: paid.build, mysticReplacements }).expect(400);
+    const advance = up(paid, 19);
+    await made.save({ ...advance, mysticReplacements: [mysticReplacements[0], mysticReplacements[0]] }).expect(400);
+    await made.save({ ...advance, mysticReplacements }).expect(200);
+    const after = await made.read();
+    const available = (sheet: PcSheet) => sheet.calculated.spells.filter(row => row.prepared).map(row => row.name).sort();
+    expect(available(after)).toEqual(['Fog Cloud', 'Ray of Frost', 'Shield']);
+    expect(after.calculated.spells.map(row => row.name).sort()).toEqual(available(after));
+    expect(after.build.spellSources[0].spells).toHaveLength(5);
+    await made.command({ ...cantrip, expected: after.revisions }).expect(409);
+    const forged = structuredClone(after.build);
+    delete forged.levels!.at(-1)!.mysticChanges;
+    await made.save({ expectedRevision: after.revisions.build, build: forged }).expect(400);
+    expect(available(await made.undoTo(19))).toEqual(['Fire Bolt', 'Magic Missile', 'Shield']);
+  });
+
+  test('a Four Elements discipline can be exchanged and restored on Undo without using the spell cost ceiling for Water Whip', async () => {
+    const made = await world(['monk'], ['Four Elements']);
+    const subclass = 'subclass:four elements|monk|xphb|phb';
+    const first = await made.levels({ id: ID, key: 'class:monk|xphb', subclass, level: 6 });
+    const { byKey } = await made.catalog();
+    const tradition = byKey.get(subclass)!;
+    const pick = (key: string, name: string) => {
+      const target = byKey.get('optionalFeature:' + name + '|phb')!;
+      return picks(key, ['option:' + target.id, target.name, { catalogId: target.id }]);
+    };
+    const held = await made.saved([made.asks(first, tradition, [
+      picks('branch.monk-ed-3', ['keep', 'Keep my disciplines']),
+      pick('optionalfeatureProgression-1-3', 'fangs of the fire snake'),
+    ])]);
+    const change = (name: string) => made.asks(held, tradition, [
+      picks('branch.monk-ed-6', ['3', 'Replace Fangs of the Fire Snake']),
+      pick('optionalfeatureProgression-1-6', 'unbroken air'), pick('monk-ed-6-3', name),
+    ]);
+    await made.send([change('unbroken air')]).then(response => expect(response.status).toBe(400));
+    const exchanged = await made.saved([change('water whip')]);
+    const fangs = { kind: 'monk', action: 'fangs', option: 'extend' };
+    await made.command({ ...fangs, expected: exchanged.revisions }).expect(409);
+    await made.command({ kind: 'monk', action: 'whip', option: '5', rolls: [1, 2, 3, 4, 5, 6], expected: exchanged.revisions }).expect(200);
+    expect(made.count(await made.read(), made.pointsId(first))).toBe('1/6');
+    const undone = await made.undoTo(6);
+    await made.command({ kind: 'monk', action: 'whip', option: '2', rolls: [6, 6, 6], expected: undone.revisions }).expect(409);
+    await made.command({ ...fangs, expected: (await made.rest('short')).revisions }).expect(200);
+  });
+
+  test.each([
+    ['standard', 'common-sign-language', 'Common Sign Language', 'titan'],
+    ['horde', 'nerglish', 'Nerglish', 'undercommon'],
+  ] as const)('Tongue of Dragons follows the %s table through save, table change and level undo', async (table, key, label, invalid) => {
+    const made = await world(['monk'], ['Ascendant Dragon']);
+    const start = await made.levels({ id: ID, key: 'class:monk|xphb', subclass: 'subclass:ascendant dragon|monk|xphb|ftd', level: 3 });
+    const learned = table === 'horde' ? ['Orcish', 'Draconic', 'Goblin'] : ['Common', 'Draconic', 'Goblin'];
+    const build = { ...start.build, training: { ...start.build.training, languages: learned }, originLanguages: { table, learned } };
+    const sheet = await made.saved([], { build });
+    const disciple = await made.option('subclassFeature', 'Draconic Disciple');
+    const featureId = sheet.build.features.find(feature => feature.source.catalogId === disciple.id)!.id;
+    const ask = made.asks(sheet, disciple, [picks('language-1', ['language:' + key, 'untrusted'])], featureId);
+    expect(ask.keys).toContain(disciple.id + ':training:choice.language-1.language:' + key);
+    const refused = await made.send([{ ...ask, selections: [picks('language-1', ['language:' + invalid, invalid])] }]);
+    expect(refused.status).toBe(400);
+    expect((await made.read()).revisions).toEqual(sheet.revisions);
+    const result = await made.saved([ask]);
+    expect(result.build.training.languages).toEqual([...learned, label]);
+    expect(result.entity.languages).toEqual(result.build.training.languages);
+    const next = table === 'horde' ? 'alliance' : 'horde';
+    const changed = await made.saved([], { build: { ...result.build, originLanguages: { table: next, learned: [] } } });
+    expect(changed.build.training.languages).toContain(label);
+    expect((await made.undoTo(3)).build.training.languages).toEqual(learned);
+  });
+
+  test('Dragon uses the class allowance before the two-point fallback and always pays the augmentation', async () => {
+    const { levels, command, read, pointsId, count, rest } = await world(['monk'], ['Ascendant Dragon']);
+    const sheet = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:ascendant dragon|monk|xphb|ftd', level: 17 });
+    const points = pointsId(sheet);
+    const breath = sheet.build.pools.find(row => row.resourceKey === 'breath-of-the-dragon')!.id;
+    expect(count(sheet, breath)).toBe('6/6');
+    await command({ kind: 'spendPool', poolId: breath, amount: 5, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    const doBreath = async (before: PcSheet) => (await command({
+      kind: 'monk', action: 'breath', option: 'augmentCone', choices: ['Fire'], rolls: [1, 12, 6, 9], expected: before.revisions,
+    }).expect(200)).body as PcSheet;
+    const last = await doBreath(await read());
+    expect([count(last, points), count(last, breath)]).toEqual(['16/17', '0/6']);
+    expect(count(await doBreath(last), points)).toBe('13/17');
+    const short = await rest('short');
+    expect([count(short, points), count(short, breath)]).toEqual(['17/17', '0/6']);
+    expect(count(await doBreath(short), points)).toBe('14/17');
+    expect(count(await rest('long'), breath)).toBe('6/6');
+  });
+
+  test('an imported Sun Soul can use three points for a level two Arc at Monk seven, never four', async () => {
+    const { levels, command, read, pointsId, count } = await world(['monk'], ['Sun Soul']);
+    const sheet = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:sun soul|monk|xphb|xge', level: 7 });
+    const input = { kind: 'monk', action: 'arc', expected: sheet.revisions };
+    await command({ ...input, option: '3', rolls: [5, 6, 4, 3, 2] }).expect(409);
+    await command({ ...input, option: '2', rolls: [5, 6, 4, 3] }).expect(200);
+    const paid = await read();
+    expect(count(paid, pointsId(sheet))).toBe('4/7');
+    expect(paid.play.monk?.last?.result).toContain('4d6');
+  });
+
+  test('Mystic Brews stores one enhanced pint and carries its spent Dip dice through another short rest', async () => {
+    const { levels, command, read, pointsId, count, run, rest, undoTo } = await world(['monk'], ['Mystic Brews']);
+    const sheet = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:mystic brews|monk|xphb|wow', level: 17 });
+    const points = pointsId(sheet);
+    const dip = sheet.build.pools.find(row => row.resourceKey === 'refreshing-dip')!.id;
+    const prepare = { kind: 'rest', expected: { build: sheet.revisions.build, play: sheet.revisions.play } };
+    const choice = { supplies: true, vessel: 'bottle', enhance: true };
+    await command({ ...prepare, rest: { kind: 'long', completed: true, brew: { ...choice, flavors: ['Refreshing Dip', 'Refreshing Dip'] } } }).expect(409);
+    const stocked = await run({ kind: 'rest', rest: { kind: 'short', completed: true, brew: {
+      supplies: true, vessel: 'bottle', enhance: true, flavors: ['Refreshing Dip', 'Heavenly Spirit'],
+    } } });
+    expect([count(stocked, points), count(stocked, dip)]).toEqual(['16/17', undefined]);
+    await command({ kind: 'monk', action: 'brew', option: 'drink', choices: ['Radiant', 'Cold'], expected: stocked.revisions }).expect(200);
+    const consumed = await read();
+    expect(consumed.calculated.defenses.resist).toEqual(expect.arrayContaining([{ value: 'radiant' }, { value: 'cold' }]));
+    expect(consumed.play.monk?.bottle).toBeUndefined();
+    const capacity = 8 + consumed.calculated.abilities.wis.modifier;
+    expect(count(consumed, dip)).toBe(`${capacity}/${capacity}`);
+    await command({ kind: 'monk', action: 'dip', option: 'heal', rolls: [3], expected: consumed.revisions }).expect(200);
+    const back = await rest('short');
+    expect(back.play.monk?.effects).toMatchObject([{ amount: 7 }]);
+    expect(count(back, dip)).toBe(`${capacity - 1}/${capacity}`);
+    const undone = await undoTo(17);
+    expect(count(undone, dip)).toBeUndefined();
+    expect(undone.calculated.defenses.resist).toEqual([]);
+  });
+
+  test('both prices for Mercy are durable, checked together and removed with the granting level', async () => {
+    const { levels, command, read, undoTo, pointsId, count, rest } = await world(['monk'], ['Mercy']);
+    const sheet = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', subclass: 'subclass:mercy|monk|xphb|xphb', level: 17 });
+    const points = pointsId(sheet);
+    const mercy = sheet.build.pools.find(pool => pool.resourceKey === 'hand-of-ultimate-mercy')!.id;
+    const input = { kind: 'monk', action: 'revive', option: 'revive', rolls: [1, 6, 7, 8], expected: sheet.revisions };
+    await command({ ...input, expected: { ...sheet.revisions, inventory: 1 + sheet.revisions.inventory } }).expect(409);
+    await command({ ...input, focus: 0 }).expect(400);
+    await command({ ...input, rolls: [1, 6, 7, 11] }).expect(409);
+    expect((await read()).play).toEqual(sheet.play);
+    await command(input).expect(200);
+    const paid = await read();
+    expect([count(paid, points), count(paid, mercy)]).toEqual(['12/17', '0/1']);
+    expect(paid.play.monk?.last?.result).toContain('4d10');
+    await command(input).expect(409);
+    await command({ ...input, expected: paid.revisions }).expect(409);
+    expect((await read()).play).toEqual(paid.play);
+    const short = await rest('short');
+    expect([count(short, points), count(short, mercy)]).toEqual(['17/17', '0/1']);
+    const again = await rest('long');
+    expect(count(again, mercy)).toEqual('1/1');
+    await command({ ...input, expected: again.revisions }).expect(200);
+    const undone = await undoTo(17);
+    expect(undone.play.monk?.last).toBeUndefined();
+    expect(count(undone, mercy)).toBeUndefined();
+    await command({ ...input, expected: undone.revisions }).expect(409);
+  });
+
+  test('Heightened Focus rolls and ongoing defenses survive a reload until the next turn or rest', async () => {
+    const { levels, command, read, pointsId, count, rest } = await world(['monk']);
+    const sheet = await levels({ id: 'm' as PcClassId, key: 'class:monk|xphb', level: 18 });
+    const points = pointsId(sheet);
+    await command({ kind: 'monk', action: 'patient', option: 'dodge', rolls: [11, 7], expected: sheet.revisions }).expect(200);
+    const dodging = await read();
+    expect([dodging.vitals.tempHp, count(dodging, points)]).toEqual([18, '17/18']);
+    expect(dodging.play.monk?.effects.map(row => row.key)).toEqual(['disengage', 'dodge']);
+    await command({ kind: 'monk', action: 'turn', option: 'own', expected: dodging.revisions }).expect(200);
+    const ready = await read();
+    expect(ready.play.monk?.effects).toEqual([]);
+    await command({ kind: 'monk', action: 'superior', option: 'resist', expected: ready.revisions }).expect(200);
+    const protectedSheet = await read();
+    expect(count(protectedSheet, points)).toBe('14/18');
+    expect(protectedSheet.calculated.defenses.resist).toHaveLength(12);
+    const rested = await rest('short');
+    expect(rested.calculated.defenses.resist).toEqual([]);
+    expect(count(rested, points)).toBe('18/18');
   });
 });

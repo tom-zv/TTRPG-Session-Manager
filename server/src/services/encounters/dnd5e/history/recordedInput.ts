@@ -24,7 +24,12 @@ function valueOf(event: DnD5eEncounterEvent): Value | null {
  */
 export function recordedInput(action: ActionRecord): RecordedInput | null {
   if (action.reversal) return null;
-  if (action.reviewedDamage) return { type: "damage", request: action.reviewedDamage.command };
+  if (action.reviewedDamage) {
+    // Reopening a hit never repeats consent to spend a character's Focus or exposes their revisions.
+    const request = structuredClone(action.reviewedDamage.command);
+    for (const row of request.recipients) if ("mastery" in row) delete row.mastery;
+    return { type: "damage", request };
+  }
   const asked = action.appliedEvents.filter(event => event.type !== "moveToGrave" &&
     !(event.type === "effectChange" && (event.values.kind === "hit" || event.values.kind === "placement")));
   const [first] = asked.map(valueOf);

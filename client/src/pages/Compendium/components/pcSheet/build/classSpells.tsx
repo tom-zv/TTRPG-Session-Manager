@@ -5,6 +5,7 @@ import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { pcCastingOptionId, pcClassSpellSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "../spells/SpellsTab.module.css";
 import { PickList } from "../features/choosers/PickList.js";
@@ -45,6 +46,8 @@ export type ClassSpellAsk = {
   maxLevel: number;
   /** A class that knows its spells keeps them learned; one that prepares gets them preparable, then prepared. */
   knows: boolean;
+  /** Mystic Arts acquires prepared spells with the level itself, even on the first pick. */
+  mysticArts?: true;
   /** IDs excluded from the ordinary chooser (N9). Book and fixed grants are source-specific. */
   held: number[];
   classHeld?: number[];
@@ -127,9 +130,11 @@ export function classSpellAsk(
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
   const ids = (rows: PcSpell[]) => rows.flatMap(spell => spell.spellId === undefined || fromBook.has(spell.id) ? [] : [spell.spellId]);
+  const monk = pcMonk(preview);
   return {
     classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
+    ...(monk?.entry.id === entry.id && monk.has("casting") ? { mysticArts: true } : {}),
     held: [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
     classHeld: ids([...held, ...granted]),
   };
@@ -194,7 +199,7 @@ export function withClassSpells(build: PcBuild, ask: ClassSpellAsk, picks: Class
 
 /** The picks a class that prepares has to prepare after the save: its levelled spells. */
 export function spellsToPrepare(ask: ClassSpellAsk | undefined, picks: ClassSpellPicks): number[] {
-  if (!ask || (ask.knows && !ask.book)) return [];
+  if (!ask || ask.mysticArts || (ask.knows && !ask.book)) return [];
   return (ask.book ? picks.prepare ?? [] : picks.spells).flatMap(pick => pick.spellId ?? []);
 }
 

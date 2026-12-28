@@ -54,7 +54,7 @@ const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void
   );
 
   return (
-    <nav className={styles.navBar} aria-label="Main">
+    <nav className={styles.navBar} aria-label="Main" data-player-nav={!isGm || undefined}>
       <div className={styles.container}>
         {/* Home belongs to the GM; a player's app has no home page. */}
         {isGm ? (

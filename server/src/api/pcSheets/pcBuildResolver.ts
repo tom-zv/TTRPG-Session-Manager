@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { changeMysticSpells } from "./pcMonkSpells.js";
+import { repeatedMonk } from "./pcMonkClass.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
+  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeatureChoice,
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -45,6 +47,7 @@ import {
 import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcDoubledSkills, pcGrantedPackages, pcInitiateAbilities, pcWithUpgradeRanks, substitutePrimary } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTrainingClaims, type PcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { pcLanguageChoice } from "shared/domain/encounters/dnd5e/pcAcquire/languages.js";
 import {
   pcDisplacedFeatures, pcGivenUpCopies, pcGoneFeatures, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
@@ -61,6 +64,7 @@ import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.j
 import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
+import { kenseiIssue } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
 import {
   pcFixedIdentity, pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, pcPickLabelIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
@@ -985,7 +989,8 @@ export class BuildResolver {
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      resolved.push(await this.choice(definition, choice, previous, at, detail, entry, build, classId));
+      const offered = pcLanguageChoice(definition, detail, { build, classId, persisted: stored }, entry ?? build.classes.find(row => row.id === classId));
+      resolved.push(await this.choice(offered, choice, previous, at, detail, entry, build, classId));
     }
     return resolved;
   }
@@ -1318,6 +1323,14 @@ export class BuildResolver {
       };
     }
     return build;
+  }
+
+  async mysticChanges(build: PcBuild, requests: PcBuildSave["mysticReplacements"]) {
+    const viewer = { isGm: false, campaignId: this.viewer.campaignId };
+    return changeMysticSpells(this.stored, build, requests, async (spellId, listId) => {
+      const found = await this.spell(spellId);
+      if (found && (await fetchListOptionIds(this.connection, viewer, { spellId })).includes(listId)) return acquiredSpell(found);
+    });
   }
 
   private spell(id: number): Promise<SpellWithTags | null> {
@@ -1713,7 +1726,7 @@ export class BuildResolver {
   private async refuseMastery(
     build: PcBuild, only: (ref: PcOriginRef) => boolean, at: (issue: { ref: PcOriginRef; key: string; at: number }) => string | undefined = () => undefined,
   ): Promise<void> {
-    const issue = pcMasteryIssue(build, await this.masteryOptions(build), this.stored, only);
+    const issue = kenseiIssue(build, only) ?? pcMasteryIssue(build, await this.masteryOptions(build), this.stored, only);
     if (!issue) return;
     const { ref, key } = issue;
     const answers = (owner: PcBuildOrigin | undefined) => owner?.catalogId !== undefined ? owner.choices : [];
@@ -2352,6 +2365,8 @@ export class BuildResolver {
         if (issue) throw buildIssue(`${path}.subclass`, issue);
       }
     }
+    const duplicate = await repeatedMonk(classes, stored?.classes ?? [], id => this.option(id));
+    if (duplicate !== undefined) throw buildIssue(`build.classes.${duplicate}.origin.catalogId`, "Continue the existing Monk instead of adding a second printing.");
     const features = [];
     for (const [index, feature] of build.features.entries()) {
       const previous = byId(stored?.features, feature.id);

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcBuild, PcClass, PcFeature, PcManualPoolId, PcPlayState, PcPoolId, PcSheet, PcSheetCommandKind, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "./pcResources.js";
+import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState } from "./pcSheet.js";
 import { pcSlotConversion, pcSlotConversionMark, pcSlotConversionOf } from "./pcSlotConversion.js";
 
@@ -150,7 +151,7 @@ describe("a spell slot into points", () => {
   });
 });
 
-test("Mystic Arts brings back a spent slot and never makes an extra one", () => {
+test("an unrestricted recovery brings back a spent slot and never makes an extra one", () => {
   const applied = [mark("2014", "recover")];
   let sheet = made(5, { applied });
   expect(refusal(sheet, toSlot(1))).toBe("resource");
@@ -158,6 +159,63 @@ test("Mystic Arts brings back a spent slot and never makes an extra one", () => 
   expect([count(sheet, "slot:1"), count(sheet, POINTS)]).toEqual(["4/4", "3/5"]);
   expect(sheet.play).not.toHaveProperty("createdSlots");
   expect(refusal(run(sheet, { kind: "spendPool", poolId: POINTS, amount: 2 }), toSlot(1))).toBe("resource");
+});
+
+describe("Mystic Focus (AU pp. 11–12)", () => {
+  const allowanceId = "metabolism" as PcManualPoolId;
+  const monk = (level: number, others: PcClass[] = [], spent: PcPlayState["spent"] = {}, restores?: number) => {
+    const owner: PcClass = { id: sorcerer(1).id, level, hitDie: 8, origin: { name: "Monk" }, subclass: { name: "Warrior of the Mystic Arts" },
+      rules: { subclassSpellcasting: { ability: "wis", progression: "third", preparation: "prepared" } } };
+    const applied = [pcSlotConversionMark({ resourceKey: "focus-points", slot: "recover",
+      costs: [2, 3, 5, 6].map((points, index) => ({ points, level: [6, 7, 13, 19][index] })) })];
+    return made(level, {
+      applied, build: { classes: [owner, ...others], pools: [
+        { id: POINTS, label: "Focus", source: owner.origin, capacity: 0, resourceKey: "focus-points",
+          scaling: { kind: "formula", by: "classLevel", factor: 1, classId: owner.id },
+          recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" },
+            { on: "initiative", kind: "optional", allowance: "uncanny-metabolism", healsLevelPlusDie: true }] },
+        { id: allowanceId, label: "Uncanny Metabolism", source: owner.origin, capacity: 0, resourceKey: "uncanny-metabolism",
+          scaling: { kind: "fixed", amount: 1, classId: owner.id }, recovery: [{ on: "long", kind: "all" }] },
+      ] },
+      play: { spent, ...(restores !== undefined ? { offers: [{ poolId: POINTS, allowanceId, restores }] } : {}) },
+    });
+  };
+  const recover = (mysticSlot: PcPoolId): Body => ({ kind: "rest", rest: { kind: "short", completed: true, mysticSlot } });
+  const use = (mysticSlot: PcPoolId, accept = true): Body => ({ kind: "answerRecovery", allowanceId, accept, mysticSlot });
+  test.each([[6, 1, 2], [7, 2, 3], [13, 3, 5], [19, 4, 6]])("Monk %i can recover one expended rank %i slot for %i Focus only at recovery", (level, rank, cost) => {
+    const slot = `slot:${rank}` as const;
+    const sheet = monk(level, [], { [slot]: 1, [POINTS]: level });
+    expect(refusal(sheet, toSlot(rank))).toBe("eligibility");
+    const rested = run(sheet, recover(slot));
+    expect(rested.play.spent).toEqual({ [POINTS]: cost });
+    expect(refusal(rested, recover(slot))).toBe("resource");
+    expect(run(rested, toPoints(slot)).play.spent).toEqual({ [POINTS]: cost - rank, [slot]: 1 });
+  });
+  test("multiclass slots do not bypass Monk levels or pay twice at a rest", () => {
+    const pactId = "pact:p" as PcPoolId;
+    const sheet = monk(6, [wizard(5), warlock(3)], { "slot:2": 1, [pactId]: 1, [POINTS]: 5 });
+    expect(refusal(sheet, recover("slot:2"))).toBe("resource");
+    expect(refusal(sheet, recover(pactId))).toBe("resource");
+    expect(run(sheet, toPoints("slot:4")).play.spent).toEqual({ "slot:2": 1, "pact:p": 1, [POINTS]: 1, "slot:4": 1 });
+    const pact = monk(7, [warlock(3)], { [pactId]: 1 });
+    expect(refusal(pact, recover(pactId))).toBe("resource");
+    const beforeRest = monk(7, [warlock(3)], { [pactId]: 1 }, 0);
+    expect(run(beforeRest, use(pactId)).play.spent).toEqual({ [POINTS]: 3, [allowanceId]: 1 });
+  });
+  test("a spent slot alone can make Metabolism useful at full Focus and full HP", () => {
+    const atStart = (sheet: PcSheet) => recoveryOffers(sheet.build, sheet.play, entity.abilityScores, sheet.vitals);
+    expect(atStart(monk(7, [], { "slot:2": 1 }))).toEqual([{ poolId: POINTS, allowanceId, restores: 0 }]);
+    expect(atStart(monk(6, [], { "slot:2": 1 }))).toEqual([]);
+  });
+  test("Metabolism may recover one slot, accounting for Focus spent after initiative, once and only on acceptance", () => {
+    const sheet = monk(7, [], { "slot:2": 2, [POINTS]: 6 }, 5);
+    expect(refusal(sheet, use("slot:2", false))).toBe("eligibility");
+    expect(refusal(sheet, use("slot:1"))).toBe("resource");
+    const after = run(sheet, use("slot:2"));
+    expect(after.play.spent).toEqual({ "slot:2": 1, [POINTS]: 4, [allowanceId]: 1 });
+    expect(refusal(after, use("slot:2"))).toBe("resource");
+    expect(run(after, rest("long")).play.spent).toEqual({});
+  });
 });
 
 describe("a level that keeps more spent slots than it has now", () => {

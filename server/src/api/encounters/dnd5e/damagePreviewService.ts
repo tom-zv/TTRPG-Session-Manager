@@ -8,6 +8,7 @@ import type { UserDB } from "src/api/users/types.js";
 import { corePool, type SqlExecutor, withReadSnapshot } from "src/db.js";
 import { readDamageDefenses } from "src/services/encounters/dnd5e/damageDefenses.js";
 import { damageParticipants } from "src/services/encounters/dnd5e/prepareReviewedDamage.js";
+import { readMasteries } from "src/services/encounters/dnd5e/monkMastery.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
 import { readAccess } from "../history/actionReadModel.js";
@@ -69,10 +70,17 @@ async function readDamagePreview(request: DamagePreviewRequest): Promise<DamageP
     const { runId } = await runningFight(db, request);
     const { board, viewer } = await actingBoard(db, request);
     const { source, recipients } = damageParticipants(viewer, board.entityStates, sourceId, targetIds);
-    const facts = await readDamageDefenses(db, board, { isGm: viewer.isGm, userId: user.id, campaignId }, targetIds);
+    const reader = { isGm: viewer.isGm, userId: user.id, campaignId };
+    const facts = await readDamageDefenses(db, board, reader, targetIds);
+    const rows: DamagePreview["recipients"] = recipients.map((recipient, index) => ({ recipient, facts: facts[index] }));
+    const masteries = await readMasteries(db, reader, encounterId, rows);
+    for (const row of rows) {
+      const mastery = masteries.get(row.recipient.instanceId);
+      if (mastery) row.masteryOffer = mastery.offer;
+    }
     return {
       encounterId, runId, version: board.version, source,
-      recipients: recipients.map((recipient, index) => ({ recipient, facts: facts[index] })),
+      recipients: rows,
     };
   });
   // The snapshot cannot see access that ended, or a fight that was reset, while it was read.

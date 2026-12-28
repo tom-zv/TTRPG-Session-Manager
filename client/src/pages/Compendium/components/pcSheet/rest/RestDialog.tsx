@@ -1,6 +1,6 @@
 import { useId, useState, type RefObject } from "react";
 import { FiX } from "react-icons/fi";
-import type { PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcMonkRest, PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { Button } from "src/components/Button/Button.js";
@@ -12,6 +12,9 @@ import { useCommand } from "../useCommand.js";
 import { DruidRest, shortRestChoices, type DruidRestChoices } from "../druid/DruidRest.js";
 import { druidRestChanges } from "../druid/restChanges.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { MysticSlotChoice } from "../monk/MysticSlotChoice.js";
+import { BrewChoice } from "../monk/BrewChoice.js";
+import { DedicateWeapon } from "../monk/DedicateWeapon.js";
 import styles from "./RestDialog.module.css";
 
 type HitDieRoll = { poolId: PcPoolId; roll: number };
@@ -19,6 +22,8 @@ type RecoveryChoice = { amount: number; conditionMet: boolean };
 
 type Draft = {
   druid?: DruidRestChoices;
+  mysticSlot?: PcPoolId;
+  monk?: PcMonkRest;
   rolls: HitDieRoll[];
   optional: PcPoolId[];
   recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
@@ -34,7 +39,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
-  if (kind === "long") return { kind: "long", completed: true, ...(draft.dawn ? { dawn: true } : {}),
+  if (kind === "long") return { kind: "long", completed: true, ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
     ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
@@ -47,6 +52,8 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   return {
     kind: "short", completed: true,
     ...shortRestChoices(draft.druid),
+    ...draft.monk,
+    ...(draft.mysticSlot ? { mysticSlot: draft.mysticSlot } : {}),
     ...(optional.length ? { optional } : {}),
     ...(draft.rolls.length ? { hitDice: draft.rolls } : {}),
     ...(recoveries.length ? { recoveries } : {}),
@@ -354,6 +361,15 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
         ))}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
         <DruidRest kind={kind} value={draft.druid} change={druid => setDraft({ ...draft, druid })} />
+        <DedicateWeapon value={draft.monk?.dedicatedWeaponId} onChange={dedicatedWeaponId => setDraft({ ...draft, monk: { ...draft.monk, dedicatedWeaponId } })} />
+        <BrewChoice kind={kind} value={draft.monk} onChange={monk => setDraft({ ...draft, monk })} />
+        {kind === "short" && (
+          <MysticSlotChoice
+            trigger={{ kind: "rest", rest: restSelection(kind, { ...draft, mysticSlot: undefined }, sheet), expected: sheet.revisions }}
+            value={draft.mysticSlot}
+            onChange={mysticSlot => setDraft({ ...draft, mysticSlot })}
+          />
+        )}
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>
           {preview.ok ? (

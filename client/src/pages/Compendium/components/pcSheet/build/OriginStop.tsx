@@ -36,8 +36,8 @@ import {
   useOtherGrants, useStandardParts, type CustomDraft,
 } from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
-import { LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
-import { editLanguages, heldOriginLanguages, isTypedOrigin, mergeLanguages, originLanguageRules, originScoresAnswered, type LanguagesEdit } from "./originRows.js";
+import { LanguagesChooser, languagesAnswer } from "./LanguagesChooser.js";
+import { editLanguages, isTypedOrigin, originLanguages, originLanguageRules, originScoresAnswered, type LanguagesEdit } from "./originRows.js";
 import { ChangePreview, LineageChangePreview } from "./ChangePreview.js";
 import { lineageTarget, type LineageTarget } from "./useChangePlan.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
@@ -193,11 +193,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // The 2024 rules ask Common and two standard languages; a 2014 background or species, or one that gives languages
   // of its own, asks its languages as its choices and lines (N11).
   const languageRules = originLanguageRules([backgroundOption, species?.catalogId === undefined ? undefined : details.options.get(species.catalogId)]);
-  // Common is held: a character choosing its first origin under the 2024 rules starts with it.
-  // A language this view did not add or remove follows the saved sheet (`mergeLanguages`).
-  const mergedLanguages = mergeLanguages(state.languages, heldOriginLanguages(previous, languageRules), previous.training.languages);
-  const languages = mergedLanguages.languages;
-  const languagesChanged = !sameJson(languages, previous.training.languages);
+  const mergedLanguages = originLanguages(previous, languageRules, state.languages);
+  const { languages, selection } = mergedLanguages;
+  const languagesChanged = !sameJson(languages, previous.training.languages) || !sameJson(selection, previous.originLanguages);
 
   // The background's custom parts: stored, or as switched and answered here.
   const storedCustom = useMemo(() => customDraftOf(previous.background?.custom, previous), [previous]);
@@ -223,7 +221,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ...(backgroundOut ? { background: backgroundOut } : {}),
     ...(newSpecies ? { species: newSpecies } : {}),
     ...(newLineage ? { lineage: newLineage } : {}),
-    ...(languagesChanged ? { training: { ...previous.training, languages } } : {}),
+    ...(languagesChanged ? { training: { ...previous.training, languages }, originLanguages: selection } : {}),
     ...(scoresTouched && placed ? { originScores: { method: draft.method, base: placed } } : {}),
   };
   // A reopened decision answered with a standard answer here loses its note, and its outside feature, in the same save: the
@@ -320,9 +318,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   if (foundIncreases.join("\n") !== originIncreases.join("\n")) setOriginIncreases(foundIncreases);
   const after = preview.entity.abilityScores;
   // The languages the stop's answers give: a new species' or background's join the list before Confirm (X27).
-  const givenLanguages = preview.nodes.flatMap(node => node.lines.flatMap(view => view.state === "add" && view.ticked && view.line.apply?.kind === "training"
-    && view.line.apply.list === "languages" ? [view.line.apply.value] : []));
-  const languagesTold = languagesAnswer(languages, givenLanguages, languageRules);
+  const givenLanguages = [...mergedLanguages.granted, ...preview.nodes.flatMap(node => node.lines.flatMap(view => view.state === "add" && view.ticked && view.line.apply?.kind === "training"
+    && view.line.apply.list === "languages" ? [view.line.apply.value] : []))];
+  const languagesTold = languagesAnswer(languages, givenLanguages, languageRules, selection);
   const increases = mapScores(ability => held[ability] + after[ability] - before[ability]);
 
   const level = pcTotalLevel(previous);
@@ -775,8 +773,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     label: "Languages",
     state: stateOf(languagesTold.done),
     answer: languagesTold.shown.length === 0 ? "Not chosen"
-      : `${languagesTold.shown.join(", ")}${languageRules === "2024" && !languagesTold.done ? ` · ${languagesTold.picks.length} of ${STANDARD_PICKS} to choose` : ""}`,
-    workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} onChange={list => update({ languages: editLanguages(state.languages, languages, list, previous.training.languages) })} disabled={command.locked} />,
+      : `${languagesTold.shown.join(", ")}${!languagesTold.legacy && !languagesTold.done ? ` · ${languagesTold.picks.length} of ${languagesTold.count} to choose` : ""}`,
+    workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} selection={selection} rollDie={adapter.rollDie}
+      onChange={(list, table) => update({ languages: editLanguages(state.languages, languages, list, table, previous) })} disabled={command.locked} />,
   }, {
     key: "scores",
     label: "Ability scores",

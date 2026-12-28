@@ -2,6 +2,7 @@ import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcShe
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import type { PcWeaponRule } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
+import type { PcMonkRule } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
@@ -523,6 +524,8 @@ export interface PcCatalogMetadata {
   itemPick?: PcCatalogItemPick;
   /** Rules for the attacks of equipped weapons, by ID. */
   weaponRules?: PcWeaponRule[];
+  /** Reviewed Monk printing. Only an imported, unmodified option gives the play rule. */
+  monkRule?: PcMonkRule;
   /** Unarmed strikes and natural attacks, by ID. */
   unarmedRules?: PcUnarmedRule[];
   /** The `unarmedRules` that only one alternative of a group gives, by ID. */

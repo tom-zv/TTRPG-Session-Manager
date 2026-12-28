@@ -200,6 +200,24 @@ a.brand:focus-visible {
 }
 
 @media (max-width: 768px) {
+  [data-player-nav] .container {
+    column-gap: var(--spacing-sm);
+  }
+
+  [data-player-nav] .actions {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    gap: var(--spacing-xs);
+  }
+
+  [data-player-nav] :is(.driveLink, .shortcutsButton) {
+    flex: none;
+    justify-content: center;
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+
   .container {
     flex-wrap: wrap;
     height: auto;

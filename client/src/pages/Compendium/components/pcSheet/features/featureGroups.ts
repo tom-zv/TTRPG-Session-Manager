@@ -3,12 +3,14 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { pcFeatureAwardLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { acquiredFeatures } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 
 export type FeatureView = "source" | "level";
 export type FeatureSort = "name" | "level";
 
 export type FeatureEntry = {
   feature: PcFeature;
+  inactiveDiscipline?: true;
   parentId?: PcFeatureId;
   family?: PcSpecialFeatureFamily;
   reference: boolean;
@@ -77,6 +79,7 @@ export function featureEntries(sheet: PcSheet, options: ReadonlyMap<number, PcCa
   const pools = sheet.calculated.pools;
   const superiorityDice = new Set(pools.filter(pool => /^superiority dice(?: \(d\d+\))?$/i.test(pool.label.trim())).map(pool => pool.id));
   const acquired = acquiredFeatures(build.features, sheet.legacyFeatures);
+  const dormant = pcMonk(build)?.dormant;
   const directOptions = new Set(acquired.map(feature => feature.source.catalogId));
   const fixedOriginFeats = new Set([build.species, build.background].flatMap(origin => catalog(origin?.catalogId)?.grantedFeatIds ?? []));
   const pickedLevels = new Map<number, number>();
@@ -91,6 +94,7 @@ export function featureEntries(sheet: PcSheet, options: ReadonlyMap<number, PcCa
     const timelineLevel = pcFeatureAwardLevel(build, feature, options) ?? ruleLevel(feature, build, option);
     entries.push({
       feature, family, timelineLevel, reference: isBuildReference(feature, build),
+      ...(dormant?.has(feature.id) ? { inactiveDiscipline: true } : {}),
     });
     for (const choice of feature.choices) {
       const progression = option?.progression?.find(entry => entry.key === choice.key);

@@ -24,6 +24,7 @@ import { ItemPicker } from "../../items/ItemPicker.js";
 import { RichText } from "../../RichText/RichText.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { addMonkGearContribution } from "../monk/monkGearContribution.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { chargeCounter } from "../play/ResourceCounter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
@@ -486,6 +487,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
   const { sheet, context } = adapter;
   const command = useCommand();
   const { active, waiting } = gearContributions(row, sheet.calculated);
+  addMonkGearContribution(row, sheet, { active, waiting });
   const suggested = sheet.calculated.suggestedAttacks.find(attack => attack.rowId === row.rowId);
   const added = suggested !== undefined && sheet.build.attacks.some(attack => attack.id === suggested.id);
   const needs = (kind: "equipped" | "attuned") => waiting.filter(entry => entry.needs === kind).map(entry => entry.text);

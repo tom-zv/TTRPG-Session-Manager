@@ -1,5 +1,6 @@
 import { artificerActionCheck } from "./artificer/validation.js";
 import type { ReactionPayment } from "../../../DTO/pcSheets/reactions.js";
+import { MONK_BREWS } from "../../../DTO/pcSheets/monk.js";
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
   PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
@@ -292,6 +293,7 @@ const levelFields = object<PcLevelRecord>({
   rollOwed: optional(confirmed),
   covered: optional(object({ by: integer(2, PC_LIMITS.level), modifier: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
   spells: list(catalogId),
+  mysticChanges: optional(list(object({ from: featureId, to: featureId }), 2, 1)),
 });
 /** A recorded gain is in the maximum, so its level cannot owe a roll as well. Only a total typed above it counts an owed one. */
 const levelRecord: Check = (value, path) => levelFields(value, path)
@@ -304,6 +306,9 @@ const build = object<PcBuild>({
   species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
   advancement: choices("xp", "milestone"), progressionNotes: optional(longText),
   training: object({ armor: list(shortText), weapons: list(shortText), tools: list(shortText), languages: list(shortText) }),
+  originLanguages: optional(object<NonNullable<PcBuild["originLanguages"]>>({
+    table: choices("standard", "alliance", "horde", "unaffiliated"), learned: list(shortText),
+  })),
   toolExpertise: optional(list(shortText)),
   story: object<PcBuild["story"]>({
     appearance: optional(longText), alignment: optional(shortText), personality: optional(longText),
@@ -402,11 +407,12 @@ const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
+    mysticReplacements: optional(list(object({ from: featureId, spellId: catalogId }), 2, 1)),
     confirmedMaximum: optional(confirmedMaximum), typedMaximum: optional(confirmed),
     scoresCountForMaximum: optional(confirmed), originTexts: optional(confirmed),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts } = value as PcBuildSave;
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts, mysticReplacements } = value as PcBuildSave;
   // A typed total is a statement about the maximum sent with it, never inferred from a note.
   if (typedMaximum && (!isPlainObject(entity) || entity.hp === undefined)) {
     return { ok: false, issues: [issue("typedMaximum", "A typed maximum needs entity.hp.")] };
@@ -416,6 +422,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
   }
   const decoded: PcBuildSave = {
     expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}),
+    ...(mysticReplacements ? { mysticReplacements } : {}),
     ...(confirmedHp ? { confirmedMaximum: { maximum: confirmedHp.maximum, credit: confirmedHp.credit } } : {}),
     ...(typedMaximum ? { typedMaximum } : {}),
     ...(scoresCountForMaximum ? { scoresCountForMaximum } : {}),
@@ -433,7 +440,12 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
   atWill: object({ kind: choices("atWill") }),
   ritual: object({ kind: choices("ritual") }),
 });
+const monk = { action: text(80, true), option: text(256, true), choices: optional(list(text(256, true), 5, 1)),
+  keepOnes: optional(confirmed),
+  temporaryHp: optional(choices("keep", "replace")),
+  target: optional(text(80, true)), rolls: optional(list(integer(1, 100), 100, 1)), incoming: optional(amount) };
 const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
+  monk: object({ kind: choices("monk"), inventory: integer(0, PC_LIMITS.revision), ...monk }),
   slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
   pool: object({ kind: choices("pool"), poolId }),
 });
@@ -445,9 +457,16 @@ const reactionUse = object({
 /** The values of a `useReaction` request. */
 export const validReactionUse = (value: unknown): boolean => reactionUse(value, "values") === undefined;
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
+const monkRest = {
+  dedicatedWeaponId: optional(id),
+  brew: optional(object({ flavors: list(choices(...MONK_BREWS), 2, 1), supplies: confirmed, vessel: choices("bottle", "flask"), enhance: optional(confirmed) })),
+  brewHours: optional(integer(1, 8)),
+};
 const shortRestSelection = {
   naturalRecovery: optional(object({ slots: list(object({ poolId, amount: positive }), 5, 1) })),
   walkerInDreams: optional(object({ spellId: id, hasDestination: optional(flag) })),
+  ...monkRest,
+  mysticSlot: optional(slotPoolId),
   optional: optional(list(manualPoolId)),
   hitDice: optional(list(object({ poolId, roll: integer(1, Math.max(...PC_HIT_DICE)) }), PC_LIMITS.level)),
   recoveries,
@@ -460,7 +479,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
-    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), recoveries,
+    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), recoveries, ...monkRest,
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object(shortRestSelection)) }),
   }),
@@ -502,10 +521,11 @@ const commandFields = {
   artificer: { action: artificerActionCheck({ object, choices, optional, integer, list, taggedVariant, rowId, id, slotPoolId, catalogId, label, confirmed }) },
   druid: { action: druidActionCheck({ choices, object, taggedVariant, list, optional, integer, id, slotPoolId, rowId,
     revision: integer(0, PC_LIMITS.revision), positive, flag, confirmed, amount }) },
+  monk,
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
-  answerRecovery: { allowanceId: manualPoolId, accept: flag },
+  answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
   addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },

@@ -175,6 +175,58 @@ test.each([true, false])("Take 6: a hit on the player's own character starts unc
   expect(await screen.findByText("Seren 33 → 27 HP")).toBeVisible();
 });
 
+test.each([true, false])("Mastery applies only by choice on the current lethal hit (phone %s)", async phone => {
+  Object.assign(snapshot.entityStates[0], { currentHp: 5, tempHp: 4 });
+  const mastery = { build: 8, play: 5, inventory: 1, threshold: 9 };
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, () => json({
+    encounterId: encounter.id, version: snapshot.version, runId: run, source: null,
+    recipients: [{ recipient: { instanceId: SEREN, templateId: seren.templateId },
+      facts: { targetId: SEREN, status: "known", defenses: [] }, masteryOffer: mastery }],
+  })));
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  const option = { name: /Mastery of Death.*1 Focus/ };
+  expect(await screen.findByText(/Seren · 5 → 1 HP/)).toBeVisible();
+  expect(screen.queryByRole("checkbox", option)).toBeNull();
+  const amount = screen.getByRole("textbox", { name: /Amount/ });
+  fireEvent.change(amount, { target: { value: "9" } });
+  expect(await screen.findByText(/Seren · 5 → 0 HP/)).toBeVisible();
+  const choice = await screen.findByRole("checkbox", option);
+  expect(choice).not.toBeChecked();
+  await user.click(choice);
+  expect(screen.getByText(/Seren · 5 → 1 HP/)).toHaveTextContent("4 absorbed");
+  fireEvent.change(amount, { target: { value: "12" } });
+  expect(screen.getByRole("checkbox", option)).not.toBeChecked();
+  await user.click(screen.getByRole("checkbox", option));
+  expect(requests()).toHaveLength(0);
+  await apply(user);
+  expect(last()).toMatchObject({ type: "reviewDamage", values: { expression: "12", recipients: [{ mastery }] } });
+  deliver(42, { type: "damage", values: { targetId: SEREN, amount: 12, stayAtOne: true, source: { kind: "unknown" } } });
+  expect(await screen.findByText("Seren 5 → 1 HP")).toBeVisible();
+});
+
+test("a missing Mastery offer after a refresh needs review before the hit can instead drop the Monk to zero", async () => {
+  let available = true;
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, () => json({
+    encounterId: encounter.id, version: snapshot.version, runId: run, source: null,
+    recipients: [{ recipient: { instanceId: SEREN, templateId: seren.templateId },
+      facts: { targetId: SEREN, status: "known", defenses: [] },
+      ...(available && { masteryOffer: { build: 8, play: 5, inventory: 1, threshold: 33 } }) }],
+  })));
+  const user = await board(true);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("33");
+  await user.click(await screen.findByRole("checkbox", { name: /Mastery of Death/ }));
+  expect(screen.getByText(/Seren · 33 → 1 HP/)).toBeVisible();
+  available = false;
+  deliver(42, elsewhere);
+  expect(await screen.findByText(/Defenses changed · Seren/)).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: /Mastery of Death/ })).toBeNull();
+  expect(applyButton()).toBeDisabled();
+  expect(requests()).toHaveLength(0);
+});
+
 test("an incoming 8 never credits the character who took it, and a deliberate self-hit keeps its hint", async () => {
   const user = await board(false);
   await start(user, "Hale", "Damage");

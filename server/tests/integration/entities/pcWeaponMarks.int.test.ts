@@ -12,8 +12,9 @@ import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCa
 const dhampir = () => (JSON.parse(readFileSync(join(pinnedData, 'races.json'), 'utf8')) as { race: { name: string; source: string }[] })
   .race.filter(entry => entry.name === 'Dhampir' && entry.source === 'VRGR');
 
-async function world() {
-  const made = await pinnedWorld({ classFile: pinnedClasses(['monk', 'PHB'], ['warlock', 'PHB', 'Hexblade|XGE']), races: dhampir() });
+async function world(revisedMonk = false) {
+  const made = await pinnedWorld({ classFile: revisedMonk ? pinnedClasses(['monk', 'XPHB'])
+    : pinnedClasses(['monk', 'PHB'], ['warlock', 'PHB', 'Hexblade|XGE']), races: dhampir() });
   const read = () => made.read();
   /** Equips a martial melee weapon and adds the attack it suggests, as Gear's Add attack does. */
   const arm = async (dice: string) => {
@@ -21,7 +22,7 @@ async function world() {
       requiresAttunement: false, aliases: [], details: { weaponCategory: 'martial', damage: { type: 'slashing', dice }, properties: [] }, placement: { campaignIds: null, hidden: false } }).expect(201);
     await made.replaceInventory([{ name: 'Blade', quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
     const sheet = await read();
-    const [attack] = sheet.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, ...entry }) => entry);
+    const [attack] = sheet.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, stored, ...entry }) => stored ?? entry);
     return { id: attack.id, sheet: await made.saved([], { build: { ...sheet.build, attacks: [attack] } }) };
   };
   /** Saves a change of the build as the character's own player, and reads the sheet again. */
@@ -35,6 +36,27 @@ async function world() {
 }
 
 describe.skipIf(!existsSync(pinnedData))('weapon marks in the attack list', () => {
+  test('a revised Monk opts into Dedicated Weapon, chooses it on a Short Rest and sees the new mark on reload', async () => {
+    const made = await world(true);
+    const monk = await made.option('class', 'Monk');
+    await made.save(made.levelTo(await made.read(), monk, 11)).expect(200);
+    await made.load({ classFile: pinnedClasses(['monk', 'PHB']) });
+    const before = await made.read();
+    const request = made.asks(before, await made.option('classFeature', 'Dedicated Weapon'));
+    delete request.classId;
+    const held = await made.saved([request]);
+    expect(held.build.features.find(feature => feature.name === 'Dedicated Weapon')?.classId).toBe(before.build.classes[0].id);
+    await made.change(build => ({ ...build, training: { ...build.training, weapons: [...build.training.weapons, 'Martial'] } }));
+    const { id, sheet: armed } = await made.arm('1d6');
+    const body = { kind: 'rest', expected: armed.revisions, rest: { kind: 'short', completed: true, dedicatedWeaponId: id } };
+    await made.command(body).expect(200);
+    const after = await made.read();
+    expect(after.revisions.build).toBe(armed.revisions.build + 1);
+    expect(after.build.dedicatedWeaponId).toBe(id);
+    expect(made.line(after)).toEqual(['6 1d10+2']);
+    await made.command(body).expect(409);
+  });
+
   test('a Hexblade marks a weapon, which then attacks with Charisma, and clearing the mark takes it away', async () => {
     const made = await world();
     const sheet = await made.read();

@@ -413,6 +413,19 @@ describe("a Battle Master's Maneuvers offers the whole visible family", () => {
   });
 });
 
+test("Kensei can designate an already proficient weapon as a Kensei type (XGE p34)", async () => {
+  const user = userEvent.setup();
+  const { saved } = renderChooser({
+    kind: "proficiency", key: "kensei-ranged", label: "Ranged Kensei weapon", count: 1,
+    values: [{ category: "weapon", value: "weapon:hand-crossbow", label: "Hand Crossbow" }],
+  }, {
+    held: { skills: new Set(), proficiencies: new Set(["hand crossbow"]) },
+    owner: { references: [], metadata: { monkRule: "kenseiWeapons" } },
+  });
+  await user.click(tile("Hand Crossbow"));
+  expect(saved().choices).toEqual([{ key: "kensei-ranged", selections: [{ key: "weapon:hand-crossbow", label: "Hand Crossbow" }] }]);
+});
+
 describe("a training substitute (15, policy 1)", () => {
   const substitute: PcCatalogChoice = {
     kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools",

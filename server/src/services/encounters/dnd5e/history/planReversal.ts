@@ -16,6 +16,7 @@ import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from ".
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
 import { onlyPrivateSince } from "./privateWork.js";
 import { type druidStands, reverseDruidChanges, sheetPayments } from "./druidHistory.js";
+import { masteryPayments, reverseMonkChanges, type MonkStand } from "./monkHistory.js";
 
 export interface ReversalContext extends ActionRun {
   druids?: Awaited<ReturnType<typeof druidStands>>;
@@ -30,6 +31,8 @@ export interface ReversalContext extends ActionRun {
   mayReadCast?: (entityId: number) => boolean;
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
+  monkOf?: (entityId: number) => MonkStand | undefined;
+  boardMonks?: ReadonlyMap<number, MonkStand>;
 }
 
 export interface ReversalPreview extends ActionRun, ActionReversal {
@@ -93,10 +96,10 @@ function walkPools({ poolOf, mayReadCast }: ReversalContext, targets: readonly A
   const uses = new Map<number, Map<PcPoolId, PoolFact[]>>();
   const ordered = redo ? targets : [...targets].reverse();
   for (const { sheetUse } of ordered) if (sheetUse?.artificer && !mayReadCast?.(sheetUse.entityId)) return "forbidden";
-  for (const sheetUse of ordered.flatMap(sheetPayments)) {
-    const pools = uses.get(sheetUse.entityId) ?? new Map<PcPoolId, PoolFact[]>();
-    uses.set(sheetUse.entityId, pools);
-    for (const fact of sheetUse.pools) pools.set(fact.poolId, [...pools.get(fact.poolId) ?? [], fact]);
+  for (const use of ordered.flatMap(action => [...sheetPayments(action), ...masteryPayments(action)])) {
+    const pools = uses.get(use.entityId) ?? new Map<PcPoolId, PoolFact[]>();
+    uses.set(use.entityId, pools);
+    for (const fact of use.pools) pools.set(fact.poolId, [...pools.get(fact.poolId) ?? [], fact]);
   }
   const stands = new Map<number, Map<PcPoolId, PoolStand>>();
   const kept: KeptPool[] = [];
@@ -263,6 +266,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const { stands: pools, kept } = walked;
   const druids = reverseDruidChanges(context.druids, targets, redo);
   if (!druids) return refuse("resource");
+  const monks = reverseMonkChanges(context, targets, redo);
+  if (typeof monks === "string") return refuse(monks);
 
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
@@ -281,7 +286,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, pools, druids, statistics, targets, restored };
+  return { ok: true as const, preview, restore, pools, druids, monks, statistics, targets, restored };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

@@ -4,6 +4,10 @@ import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/p
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, untimedSpells, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
+import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { monkReactionChange, type MonkReactionChange } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { commandOnLockedSheet, readCastingTimes, readScopedSheet } from "./pcSheetService.js";
@@ -28,6 +32,7 @@ export interface PaidReaction {
   use: ReactionUse;
   pools: PoolFact[];
   artificer?: ArtificerReaction;
+  monk?: MonkReactionChange;
 }
 
 const refuse = (message: string) => new ConflictError(message);
@@ -35,6 +40,18 @@ const refuse = (message: string) => new ConflictError(message);
 /** The command that pays, from the sheet alone. Null when the use costs nothing. */
 function commandFor(sheet: PcSheet, entry: ActionEntry, { payment, expected, artificer }: ReactionRequest): PcSheetCommand | null {
   const revisions = { build: expected.build, play: expected.play };
+  if (payment?.kind === "monk") {
+    const kit = monkActions(sheet);
+    const action = kit?.actions.find(row => row.id === payment.action);
+    if (!kit || !action?.timing.startsWith("Reaction") || entry.kind !== "feature" || kit.features.get(action.grant)?.id !== entry.feature.id) {
+      throw refuse("This Monk reaction is unavailable.");
+    }
+    const { inventory, ...input } = payment;
+    return { ...input, expected: { ...revisions, inventory } };
+  }
+  if (entry.kind === "feature" && monkReactions(sheet).has(entry.feature.id)) {
+    throw refuse("Choose this Monk reaction’s option first.");
+  }
   const spell = entrySpell(sheet, entry);
   if (spell || entry.kind === "spell") {
     if (!spell || !payment || payment.kind === "pool") throw refuse("Choose what pays for this spell.");
@@ -66,10 +83,10 @@ function costOf(pool: PcPoolView, amount: number, payment: ReactionPayment | und
  */
 export async function payForReaction(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number, request: ReactionRequest,
-): Promise<PaidReaction> {
+): Promise<PaidReaction & { changed: boolean }> {
   const { key, payment, override, expected } = request;
   let entry: ActionEntry | undefined;
-  const { locked, input, row } = await commandOnLockedSheet(connection, viewer, entityId, async sheet => {
+  const { locked, input, row, changed } = await commandOnLockedSheet(connection, viewer, entityId, async sheet => {
     // A use without a cost has no command to check these for it.
     if (sheet.revisions.build !== expected.build || sheet.revisions.play !== expected.play) throw refuse("The character has changed. Review the reaction and try again.");
     const issue = sheetReactionIssue(sheet);
@@ -89,12 +106,15 @@ export async function payForReaction(
     if (was === is) continue;
     const at = spentAt[pool.id] ?? (pool.legacyId === undefined ? undefined : spentAt[pool.legacyId]) ?? null;
     pools.push({ poolId: pool.id, label: pool.label, before: { spent: was, at }, after: { spent: is, at: row.playRevision } });
-    costs.push(costOf(pool, is - was, payment));
+    if (is > was) costs.push(costOf(pool, is - was, payment));
   }
   const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
   return {
     use: { name: entry!.label, spell: entrySpell(input, entry!) !== undefined, costs, ...(override && { override }) },
-    pools, ...artificer && { artificer },
+    pools, changed, ...artificer && { artificer },
+    ...(row.play?.monk && (payment?.kind === "monk" || !sameJson(input.play.monk, row.play.monk)) && {
+      monk: monkReactionChange(locked.row.buildRevision, input.play.monk, row.play.monk),
+    }),
   };
 }
 
@@ -103,7 +123,10 @@ export async function payForReaction(
 export async function readPoolStands(connection: PoolConnection, entityId: number, viewer: PcSheetViewer, lock = false) {
   const sheet = await readScopedSheet(connection, entityId, viewer, lock);
   if (!sheet) return null;
-  const { spentAt } = await readPcSheetRow(connection, entityId, lock);
-  return new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
-    [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }]));
+  const { spentAt, buildRevision, play } = await readPcSheetRow(connection, entityId, lock);
+  return {
+    monk: { buildRevision, state: play?.monk },
+    pools: new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
+      [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }])),
+  };
 }

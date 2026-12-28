@@ -6,6 +6,7 @@ import { resolveStartingGear } from "./startingGearService.js";
 import { resolveCauldron } from "./cauldron.js";
 import { reconcileArtificerBuild, resolveArtificerAction } from "./artificerService.js";
 import { notifyPcSheetChanged } from "./pcSheetChanges.js";
+import { monkStyleSources } from "./pcMonkSpells.js";
 import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
@@ -227,6 +228,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
+    state = { ...state, build: await resolver.mysticChanges(state.build, save.mysticReplacements) };
     // A species or background linked here shows its printed text; a lineage taken or gone moves which copy that is.
     // Compared with the stored build: a background taken anew keeps the entry it has.
     state = { ...state, build: await resolver.originTexts(state.build, stored, { missing: save.originTexts }) };
@@ -682,15 +684,20 @@ export async function commandOnLockedSheet(
   const druidBeasts = chosen.kind === "druid" ? await readDruidBeasts(connection, viewer.campaignId, input.build, chosen.action,
     wornGuardian(input.inventory.items, input.play.druid)?.rules?.feralGuardian) : undefined;
   if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
+  const monkCasting = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle")
+    ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), castingTime: await readCastingTimes(connection, viewer) }
+    : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
     ...live, druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
-    rollDie: sides => randomInt(1, sides + 1),
+    rollDie: sides => randomInt(1, sides + 1), monkCasting,
+    ...(typeof command === "function" ? { reaction: true } : {}),
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
   const { change } = outcome;
   // Rest exchanges keep the class list and its level records together. They have no stat-block fields or grant payments.
-  if (editsBuild && change.build) {
+  // A rest may also move the Dedicated Weapon mark. It changes no permanent stat block values.
+  if ((editsBuild || chosen.kind === "rest") && change.build) {
     row = { ...row, build: change.build, buildRevision: outcome.revisions.build };
     await storePcBuild(connection, entityId, change.build, row.buildRevision);
   }

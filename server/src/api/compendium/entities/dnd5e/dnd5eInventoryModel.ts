@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
+import { monkGear } from "shared/domain/encounters/dnd5e/pcMonk/gear.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { pcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import { guardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
@@ -88,15 +89,17 @@ type StoredRules = {
 };
 
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
+  const gear = row.import_key && !row.locally_edited ? monkGear(row.name, row.source) : undefined;
   const { effects, strength, damage, weaponCategory, range, properties, mastery } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
   // What a plain item is says whether an infusion can go on it.
-  if (!effects?.length && !damage) return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
+  if (!effects?.length && !damage && !gear) return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
   const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
   const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
   return {
     ...(castingItem && { castingItem }),
     ...(feralGuardian && { feralGuardian }),
+    ...(gear ? { monkGear: gear, name: row.name as string } : {}),
     ...(row.category ? { category: row.category as ItemCategory } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),
     ...(effects?.length ? { effects } : {}),

@@ -449,12 +449,11 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       metadata.resources = [counter("death-coil", "Death Coil Dice",
         { kind: "formula", by: "classLevel", factor: 0, plus: 1, ability: "cha", minimum: 1 })];
       break;
-    // WoW p. 44: Wisdom modifier plus half the Monk level in dice, in a beverage brewed anew on each rest.
+    // WoW p. 44. An enhanced drink can outlast another short rest. Only a fresh Dip refills its dice.
     case "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow":
-      // One beverage a rest, whichever of the three it is.
       metadata.resources = [use("mystic-brew", "Mystic Brew", once, shortOrLong), {
         ...counter("refreshing-dip", "Refreshing Dip Dice", { kind: "formula", by: "classLevel", factor: 0.5, ability: "wis" }),
-        recovery: shortOrLong,
+        recovery: [{ on: "manual", kind: "manual", description: "When you drink a new Refreshing Dip" }],
       }];
       break;
     // XPHB p. 211: ten d10s.

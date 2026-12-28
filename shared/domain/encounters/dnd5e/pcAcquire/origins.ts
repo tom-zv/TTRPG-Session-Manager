@@ -5,6 +5,7 @@ import { ABILITY_KEYS } from "../playerCharacter.js";
 import { PC_CAPPED_MARK } from "./marks.js";
 import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
 import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
+import { isOptionalMonkRule, pcMonk } from "../pcMonk/grants.js";
 
 // ─── Origins ──────────────────────────────────────────────────────────────────
 
@@ -333,7 +334,8 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
  * per action by class level, and an infusion's bonus that rises with one, count only toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
-  metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
+  isOptionalMonkRule(metadata.monkRule)
+  || metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
   || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
@@ -346,6 +348,11 @@ export const pcHoldsClassSpells = ({ kind, metadata, choices }: PcCatalogOptionD
 export function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
   const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
   if (linked || classId) return build.classes.find(entry => entry.id === (linked || classId));
+  // TCE pp48–49. A separately chosen option still points to the PHB printing, even on an approved revised Monk.
+  if (option.origin === "imported" && isOptionalMonkRule(option.metadata.monkRule)) {
+    const monk = pcMonk(build);
+    if (monk) return monk.entry;
+  }
   const parent = option.parent?.id;
   if (parent === undefined) return undefined;
   const owners = build.classes.filter(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);

@@ -56,7 +56,7 @@ const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
 
 /** Worn or wielded makes a difference: a visible weapon, armor or shield, or an item with effects. Always true while equipped, so it can be taken off. */
 export const isEquippable = (row: PcInventoryRow): boolean =>
-  Boolean(row.equipped || row.rules?.weapon || row.rules?.effects?.length || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
+  Boolean(row.equipped || row.rules?.weapon || row.rules?.monkGear || row.rules?.effects?.length || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
 
 type GearContribution = { text: string; overruled?: true };
 export type GearContributions = {

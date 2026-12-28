@@ -1,84 +1,124 @@
 import { useId, useState } from "react";
+import type { PcBuild, PcLanguageTable } from "shared/DTO/pcSheets/types.js";
+import { azerothLanguages, fixedLanguage, languageIdentity, languageRolls, STANDARD_LANGUAGES, type PcLanguageDie } from "shared/domain/encounters/dnd5e/pcLanguages.js";
 import { Button } from "src/components/Button/Button.js";
 import { ChipChooser, type Chip } from "../features/choosers/ChipChooser.js";
 import styles from "./OriginStop.module.css";
 
-// The Origin stop's languages (N11): a chooser like the tool one. Common is held; the 2024 rules add two
-// standard languages of the player's choice; a typed name comes last, for a language the lists lack.
+const labels = { standard: "Standard", alliance: "Alliance", horde: "Horde", unaffiliated: "Unaffiliated" };
+const tables: PcLanguageTable[] = ["standard", "alliance", "horde", "unaffiliated"];
+const has = (list: readonly string[], name: string) => list.some(entry => languageIdentity(entry) === languageIdentity(name));
+const available = (table: PcLanguageTable, rules: "2024" | "2014") => table === "standard" ? STANDARD_LANGUAGES[rules] : azerothLanguages[table];
 
-export const COMMON = "Common";
-/** The standard languages besides Common, by the rules of each edition. */
-const STANDARD: Record<"2024" | "2014", string[]> = {
-  "2024": ["Common Sign Language", "Draconic", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
-  "2014": ["Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
-};
-/** How many standard languages the 2024 rules let a character choose. */
-export const STANDARD_PICKS = 2;
+type Selection = PcBuild["originLanguages"];
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const has = (list: readonly string[], name: string) => list.some(entry => same(entry, name));
-
-/**
- * What the row says of the languages: every one the character will know, and under the 2024 rules whether the
- * two of the player's choice are chosen (Common and those an origin gives are not theirs to choose).
- */
-export function languagesAnswer(own: readonly string[], given: readonly string[], rules: "2024" | "2014"): { shown: string[]; picks: string[]; done: boolean } {
+/** A character can already know languages from outside Origin, including a class language and typed ones. */
+export function languagesAnswer(own: readonly string[], given: readonly string[], rules: "2024" | "2014", selection: Selection) {
+  const table = selection?.table ?? "standard";
+  const fixed = fixedLanguage[table];
+  const known = [...fixed ? [fixed] : [], ...given];
+  const legacy = table === "standard" && rules === "2014";
+  const count = table === "unaffiliated" ? 3 : 2;
   const shown = [...own, ...given.filter(name => !has(own, name))];
-  const picks = own.filter(name => !same(name, COMMON) && !has(given, name));
-  return { shown, picks, done: rules === "2024" ? picks.length >= STANDARD_PICKS : shown.length > 0 };
+  const picks = own.filter(name => !has(known, name) &&
+    (table === "standard" || (has(selection?.learned ?? [], name) && has(available(table, rules), name))));
+  return { table, picks, shown, count, legacy, done: legacy ? shown.length > 0 : picks.length >= count };
 }
 
 type LanguagesChooserProps = {
-  /** The list as it will be saved. */
   own: readonly string[];
-  /** Languages this stop's background or species give: known, not chosen. */
   given: readonly string[];
   rules: "2024" | "2014";
-  onChange: (list: string[]) => void;
+  selection: Selection;
+  onChange: (list: string[], table: PcLanguageTable) => void;
+  rollDie?: (faces: number) => number;
   disabled?: boolean;
 };
 
-/** Common held, the standard languages as chips, then a typed name. */
-export function LanguagesChooser({ own, given, rules, onChange, disabled }: LanguagesChooserProps) {
+export function LanguagesChooser({ own, given, rules, selection, onChange, rollDie, disabled }: LanguagesChooserProps) {
   const id = useId();
   const [text, setText] = useState("");
-  const { picks } = languagesAnswer(own, given, rules);
-  const known = [COMMON, ...given];
-  const names = [...STANDARD[rules], ...picks.filter(name => !has(STANDARD[rules], name))];
-  const chips: Chip[] = [COMMON, ...names.filter(name => !same(name, COMMON))].map(name => ({
+  const [result, setResult] = useState("");
+  const { table, picks, legacy, count } = languagesAnswer(own, given, rules, selection);
+  const fixed = fixedLanguage[table];
+  const known = [...fixed ? [fixed] : [], ...given, ...own.filter(name => !has(picks, name))];
+  const names = available(table, rules);
+  const chips: Chip[] = [...names, ...picks.filter(name => !has(names, name))].map(name => ({
     pick: { key: name.toLowerCase(), label: name },
     ...(has(known, name) ? { held: "Known" } : {}),
   }));
-  // Under the 2014 rules the list is the player's own: as many as they know.
-  const count = rules === "2024" ? Math.max(STANDARD_PICKS, picks.length) : names.length;
-  const save = (next: readonly string[]) => onChange([COMMON, ...next.filter(name => !same(name, COMMON) && !has(given, name))]);
+  const save = (next: readonly string[]) => {
+    const held = own.filter(name => !has(picks, name));
+    onChange([...held, ...next.filter(name => !has(known, name))], table);
+  };
+  const changeTable = (next: PcLanguageTable) => {
+    if (next === table) return;
+    const nextFixed = fixedLanguage[next];
+    const learned = selection?.learned ?? [];
+    const other = own.filter(name => !has(learned, name) || has(given, name));
+    const kept = picks.filter(name => has(learned, name) && has(available(next, rules), name) && name !== nextFixed);
+    const required = nextFixed && !has(other, nextFixed) ? [nextFixed] : [];
+    onChange([...required, ...other, ...kept.slice(0, next === "unaffiliated" ? 3 : 2)], next);
+    setResult("");
+  };
   const add = () => {
     const name = text.trim();
     if (!name || has(known, name) || has(picks, name)) return;
     save([...picks, name]);
     setText("");
   };
+  const roll = (die: PcLanguageDie) => {
+    const face = rollDie?.(12) ?? 1 + Math.floor(Math.random() * 12);
+    const name = languageRolls[die][face - 1];
+    const duplicate = has(known, name) || has(picks, name);
+    setResult(`${labels[die]} d12 · ${face} · ${name}${duplicate ? " already known. Roll again." : ""}`);
+    if (!duplicate) save([...picks, name]);
+  };
+  const full = !legacy && picks.length >= count;
+  const dice: PcLanguageDie[] = table === "unaffiliated" ? ["alliance", "horde"] : [table];
   return (
     <div className={styles.languages}>
+      <div className={styles.inlineGroup}>
+        <label className={styles.subLabel} htmlFor={id + "-table"}>Language table</label>
+        <select className={styles.text} id={id + "-table"} value={table} disabled={disabled} onChange={event => {
+          const next = tables.find(key => key === event.target.value);
+          if (next) changeTable(next);
+        }}>
+          <option value="standard">Standard</option>
+          <optgroup label="World of Warcraft">
+            <option value="alliance">Alliance</option>
+            <option value="horde">Horde</option>
+            <option value="unaffiliated">Unaffiliated</option>
+          </optgroup>
+        </select>
+      </div>
+      {table !== "standard" && <p className={styles.muted}>{fixed ? `${fixed} plus two ${labels[table]} languages.` :
+        "Choose three from either table. Common or Orcish is recommended."} Only Origin picks change when switching tables.</p>}
       <ChipChooser
-        label={rules === "2024" ? "Standard languages" : "Languages"}
-        count={count}
+        label={legacy ? "Languages" : labels[table] + " languages"}
+        count={legacy ? chips.length : Math.max(count, picks.length)}
         picks={picks.map(name => ({ key: name.toLowerCase(), label: name }))}
         chips={chips}
         disabled={disabled}
         noun="languages"
-        onChange={next => save(next.map(pick => pick.label))}
+        onChange={next => { setResult(""); save(next.map(pick => pick.label)); }}
       />
-      <div className={styles.inlineGroup}>
+      {!legacy && <div className={styles.inlineGroup}>
+        {dice.map(die => <Button key={die} size="sm" variant="secondary" disabled={disabled || full} onClick={() => roll(die)}>
+          {dice.length === 1 ? "Roll d12" : `Roll ${labels[die]} d12`}
+        </Button>)}
+        <span className={styles.muted} role="status">{result}</span>
+      </div>}
+      {table === "standard" && <div className={styles.inlineGroup}>
         <label htmlFor={id} className={styles.subLabel}>Not listed</label>
-        <input id={id} className={styles.text} placeholder="Type a language" value={text} disabled={disabled || (rules === "2024" && picks.length >= count)}
+        <input id={id} className={styles.text} placeholder="Type a language" value={text} disabled={disabled || full}
           onChange={event => setText(event.target.value)} onKeyDown={event => {
             if (event.key !== "Enter") return;
             event.preventDefault();
             add();
           }} />
-        <Button size="sm" variant="secondary" disabled={disabled || !text.trim() || (rules === "2024" && picks.length >= count)} onClick={add}>Add</Button>
-      </div>
+        <Button size="sm" variant="secondary" disabled={disabled || !text.trim() || full} onClick={add}>Add</Button>
+      </div>}
     </div>
   );
 }

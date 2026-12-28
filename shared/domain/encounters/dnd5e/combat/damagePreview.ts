@@ -1,3 +1,4 @@
+import type { PcMasteryOfDeath } from "shared/DTO/pcSheets/monk.js";
 import type { DamageHit } from "./damageReview.js";
 
 /** As many distinct recipients as one HP batch accepts. */
@@ -16,5 +17,5 @@ export interface DamagePreview {
   /** Null when the request asked for no combatant as source. */
   source: DamageHit["source"];
   /** In the order asked. A `settled` recipient looks the same whatever defenses it has. */
-  recipients: Pick<DamageHit, "recipient" | "facts">[];
+  recipients: (Pick<DamageHit, "recipient" | "facts"> & { masteryOffer?: PcMasteryOfDeath })[];
 }

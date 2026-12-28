@@ -6,6 +6,7 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { DruidCallChoice } from "../druid/DruidCallChoice.js";
+import { monkCastWarning, monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -42,6 +43,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return blocked;
+  if (monkInMist(sheet)) return "End Gaseous Form before casting";
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -270,13 +272,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{choiceLabel(option)}</span>{" "}
+                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option)].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{spell.binding ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell."}</p>}
+        ) : !command.pending && <p className={styles.empty}>{spell.binding || monkInMist(sheet) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell."}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

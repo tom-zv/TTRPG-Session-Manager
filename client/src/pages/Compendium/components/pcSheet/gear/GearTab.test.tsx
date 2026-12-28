@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ItemListResult, ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { held } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
@@ -1061,6 +1062,32 @@ describe("Item effects on gear rows", () => {
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].items.find(entry => entry.rowId === "r-blade")).toMatchObject({ itemId: 40, equipped: true });
     expect(saves[0].items.find(entry => entry.rowId === "r-shield")).toMatchObject({ equipped: true });
+  });
+
+  test("Monk gear can be worn even without a generic item effect, and shows what else it needs", async () => {
+    const user = userEvent.setup();
+    const saves: DnD5eInventoryReplacement[] = [];
+    const rows: PcInventoryRow[] = [
+      { rowId: "r-belt", name: "Belt", itemId: 61, quantity: 1, attunement: {}, copy: { attuned: true },
+        rules: { category: "wondrous item", monkGear: { kind: "belt", bonus: 2 } } },
+      { rowId: "r-claw", name: "Tattoo", itemId: 62, quantity: 1, equipped: true, attunement: {},
+        rules: { category: "wondrous item", monkGear: { kind: "tattoo", bonus: 1 } } },
+      { rowId: "r-wraps", name: "Wraps", itemId: 63, quantity: 1, equipped: true,
+        rules: { category: "wondrous item", monkGear: { kind: "wraps", bonus: 3 } } },
+      { rowId: "r-insignia", name: "Insignia", itemId: 64, quantity: 1,
+        rules: { category: "wondrous item", monkGear: { kind: "insignia", bonus: 1 } } },
+      hiddenRing,
+    ];
+    renderGear(reprojectSheet(gearHeavyNeris, { build: held(12), inventory: rows }),
+      { inventoryEdit: makeInventoryEdit(async replacement => void saves.push(replacement)) });
+    expect(row("Belt")).toHaveTextContent("When equipped: +2 to Monk save DC");
+    expect(row("Tattoo")).toHaveTextContent("When attuned: +1 to Unarmed Strike");
+    expect(row("Wraps")).toHaveTextContent("Adds +3 to Unarmed Strike");
+    expect(within(row("Insignia")).getByRole("button", { name: "Equip Insignia" })).toBeEnabled();
+    expect(within(row("Odd ring")).queryByRole("button", { name: "Equip Odd ring" })).not.toBeInTheDocument();
+    await user.click(within(row("Belt")).getByRole("button", { name: "Equip Belt" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].items.find(entry => entry.rowId === "r-belt")).toMatchObject({ itemId: 61, equipped: true });
   });
 
   test("the contributes line names each active bonus, says what waits for equipping, and a hidden item says nothing", () => {

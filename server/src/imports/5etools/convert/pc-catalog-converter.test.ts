@@ -1872,8 +1872,15 @@ describe("an optional-feature progression and the feature that lists the same pi
     allowances: [{ text: "When you learn a new discipline, you can also replace one you know." }],
   }));
 
-  // 05-R4/R5. Attunement is granted once at 3 and each free pick stays the live family: the picker and the save leave
-  // the owner's granted discipline out (`pcProgressionGrantIds`), so a discipline added later is offered too.
+  const exchanges = [[3, 0], [6, 0, 3], [11, 0, 3, 6], [17, 0, 3, 6, 11]].flatMap(([level, ...earlier]) => earlier.map(slot => ({
+    kind: "optionalFeature", key: `monk-ed-${level}-${slot}`, label: "Replacement discipline", count: 1, level,
+    filter: { families: ["ED"] }, branch: { groupId: `monk-ed-${level}`, alternativeId: String(slot) },
+  })));
+  const disciplineChoices = (row: PcCatalogImportRow) => row.key.includes("|xphb|")
+    ? [...FAMILY_PICKS, ...exchanges] : FAMILY_PICKS;
+
+  // Each ordinary pick still uses the live family. On the revised Monk, only the selected
+  // exchange branch adds a replacement, which suspends the earlier discipline until Undo.
   test("both Way of the Four Elements owners grant Elemental Attunement at 3 and pick one from the ED family at 3, 6, 11 and 17", () => {
     const { rows, invalid, unresolved } = phbPlan();
     expect(invalid).toEqual([]);
@@ -1882,7 +1889,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(owners.map(row => row.key)).toEqual(["subclass:four elements|monk|phb|phb", "subclass:four elements|monk|xphb|phb"]);
     for (const tradition of owners) {
       expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
-      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+      expect(tradition.content.choices).toEqual(disciplineChoices(tradition));
     }
     const list = byName(rows, "Elemental Disciplines", "subclassFeature");
     expect(list.content.choices).toEqual([]);
@@ -1897,7 +1904,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     for (const tradition of owners) {
       expect(unresolved.filter(issue => issue.label === tradition.key)).toEqual([]);
       expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
-      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+      expect(tradition.content.choices).toEqual(disciplineChoices(tradition));
     }
     // The list names disciplines the input lacks, so it is not verified and keeps its own choice (as any such list does).
     expect(byName(rows, "Elemental Disciplines", "subclassFeature").content.choices).toHaveLength(1);
@@ -1911,7 +1918,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     for (const tradition of owners) {
       expect(unresolved).toContainEqual({ label: tradition.key, message: `Missing grant "${ATTUNEMENT}".` });
       expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
-      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+      expect(tradition.content.choices).toEqual(disciplineChoices(tradition));
     }
     const list = byName(rows, "Elemental Disciplines", "subclassFeature");
     expect(list.content.choices).toEqual([]);
@@ -2966,7 +2973,8 @@ describe("named counters and existing resource costs", () => {
     ["subclassFeature:warrior of the gods|barbarian|xphb|zealot|xphb|3|xphb", "warrior-of-the-gods", "Warrior of the Gods Dice",
       { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7] }, long],
     ["classFeature:death coil|death knight|wow|1|wow", "death-coil", "Death Coil Dice", byClass(0, { plus: 1, ability: "cha", minimum: 1 }), long],
-    ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow", "refreshing-dip", "Refreshing Dip Dice", byClass(0.5, { ability: "wis" }), either],
+    ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow", "refreshing-dip", "Refreshing Dip Dice", byClass(0.5, { ability: "wis" }),
+      [{ on: "manual", kind: "manual", description: "When you drink a new Refreshing Dip" }]],
     ["subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce", "psionic-energy-dice", "Psionic Energy Dice",
       { kind: "formula", by: "proficiency", factor: 2 }, long],
     ["subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce", "psionic-energy-dice", "Psionic Energy Dice",
@@ -4337,7 +4345,8 @@ describe("features learned together and Custom Lineage's single feat", () => {
       const { row, warnings } = convert(example);
       expect(warnings).toEqual([]);
       // Genie's Vessel asks what the object is; an answer not on its table is typed.
-      expect(row.content.choices.filter(choice => !choice.branch)).toEqual([]);
+      expect(row.content.choices.filter(choice => !choice.branch).map(choice => choice.key))
+        .toEqual(name === "Path of the Kensei" ? ["way-of-the-brush"] : []);
       expect(row.references.filter(ref => ref.relation === "feature").map(ref => ref.target.key))
         .toEqual(children.map(child => "subclassFeature:" + [child, uid, row.source].join("|").toLowerCase()));
     });

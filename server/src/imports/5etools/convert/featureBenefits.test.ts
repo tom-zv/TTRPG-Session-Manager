@@ -1065,7 +1065,7 @@ describe.skipIf(!existsSync(data))("counters and free casts, from the pinned rec
     ["subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge", ["Ethereal Step [ethereal-step]: 1, short,long"]],
     ["classFeature:pet specialization|ranger|xphb|6|wow", BEAST],
     ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow",
-      ["Mystic Brew [mystic-brew]: 1, short,long", "Refreshing Dip Dice [refreshing-dip]: classLevel x0.5, short,long"]],
+      ["Mystic Brew [mystic-brew]: 1, short,long", "Refreshing Dip Dice [refreshing-dip]: classLevel x0.5, manual"]],
     ["feat:arathi heritage|wow", ["Lethargy Resilience (back after 1d4 Long Rests) [lethargy-resilience]: 1, manual"]],
     ...["cloud", "fire", "frost", "hill", "stone", "storm"].map((giant): [string, string[]] =>
       [`feat:strike of the giants; ${giant}|bgg`, ["Strike of the Giants [strike-of-the-giants]: proficiency x1, long"]]),

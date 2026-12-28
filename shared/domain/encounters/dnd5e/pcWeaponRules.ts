@@ -50,7 +50,7 @@ export const isFirearm = (row: PcInventoryRow): boolean =>
 
 const isRanged = (row: PcInventoryRow): boolean => row.rules?.category === "ranged weapon";
 /** A magic staff is a simple melee weapon with its own category. */
-const isMelee = (row: PcInventoryRow): boolean =>
+export const isMelee = (row: PcInventoryRow): boolean =>
   row.rules?.category === "melee weapon" || (!isRanged(row) && row.rules?.weapon?.weaponCategory !== undefined);
 
 /**
@@ -62,21 +62,27 @@ const isMagic = (row: PcInventoryRow): boolean => !["none", "unknown"].includes(
   || (row.rules?.effects?.some(effect => effect.kind === "attack") ?? false);
 
 const MONK_WEAPONS = {
-  monk2024: row => isMelee(row) && (row.rules?.weapon?.weaponCategory === "simple" || pcWeaponHas(row, "light")),
+  monk2024: row => isMelee(row) && (row.rules?.weapon?.weaponCategory === "simple"
+    || (row.rules?.weapon?.weaponCategory === "martial" && pcWeaponHas(row, "light"))),
   monk2014: row => isMelee(row) && (/\bshortsword\b/i.test(itemName(row))
     || (row.rules?.weapon?.weaponCategory === "simple" && !pcWeaponHas(row, "heavy") && !pcWeaponHas(row, "two-handed"))),
 } satisfies Partial<Record<PcWeaponRule, (row: PcInventoryRow) => boolean>>;
 
 /** The equipped weapons. An equipped weapon counts as held. */
-export const heldWeapons = (rows: readonly PcInventoryRow[]) => rows.filter(row => row.equipped && row.rules?.weapon);
+export const heldWeapons = (rows: readonly PcInventoryRow[]) => rows.filter(isInHand);
+
+export type ExtraMonkWeapons = PcInventoryRowId | ReadonlySet<PcInventoryRowId>;
+
+export const isMonkWeapon = (rule: keyof typeof MONK_WEAPONS, row: PcInventoryRow, extra?: ExtraMonkWeapons) =>
+  (typeof extra === "string" ? row.rowId === extra : extra?.has(row.rowId)) || MONK_WEAPONS[rule](row);
 
 /**
  * Whether a Monk's benefits hold: no armor, no shield, and no equipped weapon but Monk weapons. Unarmed counts.
- * `dedicated`: the row of the dedicated weapon, which counts as one.
+ * Includes Kensei and Dedicated Weapon types, plus damage-less weapons such as nets in the check.
  */
 export const fightsAsMonk = (
-  rule: keyof typeof MONK_WEAPONS, rows: readonly PcInventoryRow[], unarmored: boolean, dedicated?: PcInventoryRowId,
-): boolean => unarmored && heldWeapons(rows).every(row => row.rowId === dedicated || MONK_WEAPONS[rule](row));
+  rule: keyof typeof MONK_WEAPONS, rows: readonly PcInventoryRow[], unarmored: boolean, extra?: ExtraMonkWeapons,
+): boolean => unarmored && heldWeapons(rows).every(row => isMonkWeapon(rule, row, extra));
 
 /** A PHB Net has no damage, so no weapon rules, and is still a weapon in hand. */
 const isInHand = (row: PcInventoryRow): boolean =>
@@ -143,6 +149,8 @@ export function pcMarkedWeaponAttack(
       if (index > 0 || own.expression !== undefined) return own;
       if (monk?.die && own.dice && `${own.dice.count}d${own.dice.sides}` === monk.own.replaceAll(" ", "")) {
         own = { ...own, dice: { count: 1, sides: monk.die } };
+      } else if (monk?.die && !own.dice && own.flat !== undefined && /^\d+$/.test(monk.own)) {
+        own = { ...own, dice: { count: 1, sides: monk.die }, flat: own.flat - Number(monk.own) };
       }
       return extra ? { ...own, flat: (own.flat ?? 0) + extra } : own;
     }),
@@ -171,7 +179,7 @@ export interface PcWeaponUse {
  */
 export function pcWeaponUse(
   row: PcInventoryRow, rows: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule>, unarmored: boolean, charisma: number, martialArtsDie?: number,
-  dedicated?: PcInventoryRowId,
+  dedicated?: ExtraMonkWeapons,
 ): PcWeaponUse {
   const properties = rules.has("revenantBlade") && /\bdouble-bladed scimitar\b/i.test(itemName(row)) && !pcWeaponHas(row, "finesse") ? ["Finesse"] : [];
   const abilities: PcAbility[] = isRanged(row) ? ["dex"] : ["str"];

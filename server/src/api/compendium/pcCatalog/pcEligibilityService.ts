@@ -5,6 +5,7 @@ import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e
 import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcTakenCheck } from "shared/domain/encounters/dnd5e/pcRepeats.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { repeatsDiscipline } from "shared/domain/encounters/dnd5e/pcMonk/disciplineChanges.js";
 import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
   type PcFreePick, type PcPrerequisiteClass,
@@ -31,7 +32,7 @@ export async function pcFreePickCheck(executor: SqlExecutor, campaignId: number,
     const choice = owners.get(optionId)?.choices.find(entry => entry.key === key);
     if (choice?.kind === "optionalFeature") picks.push({ owner, choice, targetId });
   }
-  return (candidate: PcFreePick) => repeatsPcFreePick(candidate, picks);
+  return (candidate: PcFreePick, option?: PcCatalogOptionDetail) => repeatsDiscipline(option, candidate, picks) ?? repeatsPcFreePick(candidate, picks);
 }
 
 // Import keys keep the original class name, subclass short name and printing across GM edits.
@@ -196,7 +197,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
         || (families?.length && !summary.families?.some(family => families.includes(family)))
         || (sources?.length && !sources.includes(row.source))
         || (bound && (!fits(bound.definition, summary)
-          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id })))
+          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id }, bound.option)))
         || otherPrinting?.(summary)) continue;
 
       const rules = decodePcPrerequisites(row.rules, new Set(row.positions));

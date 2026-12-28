@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { staysAtOne } from "./useMasteryChoices.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
@@ -124,7 +125,7 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
     // Whoever the board has a record for takes nothing more from this hit.
     const told = targets.linked?.settled.some(row => row.instanceId === id);
     const dealt = !told && result?.status === "damage" ? result.amount : undefined;
-    const after = dealt === undefined ? undefined : Math.max(0, member.currentHp - Math.max(0, dealt - member.tempHp));
+    const after = dealt === undefined ? undefined : applyDamage(member, dealt, staysAtOne(hit, id)).currentHp;
     return [`${targetName(member)} · ${was ? `${vitalsText(was)} → ` : ""}${vitalsText(member)}${after !== undefined && hit?.valid ? ` · After hit ${after} HP` : ""}${again ? " · Your choice was cleared, choose again" : ""}`];
   });
 

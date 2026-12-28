@@ -15,7 +15,7 @@ function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
 // TODO add stat logging
 export const hpHandlers = {
   damage(_s, entity, event){
-    Object.assign(entity, applyDamage(entity, event.values.amount));
+    Object.assign(entity, applyDamage(entity, event.values.amount, event.values.stayAtOne));
   },
 
   /**

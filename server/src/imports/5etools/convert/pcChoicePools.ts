@@ -1,4 +1,6 @@
 import type { PcCatalogEdition, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import { RARE_LANGUAGES, STANDARD_LANGUAGES } from "shared/domain/encounters/dnd5e/pcLanguages.js";
+export { STANDARD_LANGUAGES };
 import type { UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, uniqueBy } from "./primitives.js";
 import type { SourceFilter } from "./source-filter.js";
@@ -35,15 +37,6 @@ const TOOL_TYPES = new Map<string, keyof ToolPools>([
   ["INS", "anyMusicalInstrument"], ["AT", "anyArtisansTool"], ["GS", "anyGamingSet"], ["T", "kit"],
 ]);
 const isToolPoolKey = (value: string): value is ToolPoolKey => value === "anyMusicalInstrument" || value === "anyArtisansTool" || value === "anyGamingSet";
-/** Languages a player may take: 2024 Player's Handbook "Standard" and "Rare", 2014 "Standard" and "Exotic". */
-export const STANDARD_LANGUAGES: Editions<string[]> = {
-  "2024": ["Common", "Common Sign Language", "Draconic", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
-  "2014": ["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
-};
-const RARE_LANGUAGES: Editions<string[]> = {
-  "2024": ["Abyssal", "Celestial", "Deep Speech", "Druidic", "Infernal", "Primordial", "Sylvan", "Thieves' Cant", "Undercommon"],
-  "2014": ["Abyssal", "Celestial", "Deep Speech", "Draconic", "Infernal", "Primordial", "Sylvan", "Undercommon"],
-};
 /**
  * The tools table of the 2014 Player's Handbook ends in "Vehicles (land or water)" (PHB p154), which upstream has as no
  * item. Each is a proficiency of its own (XGE, Tool Proficiencies), named as the fixed grants are. The 2024 tools have none.

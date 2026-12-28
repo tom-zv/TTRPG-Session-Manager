@@ -110,6 +110,26 @@ async function ready() {
   await waitFor(() => expect(button("Apply")).toBeEnabled());
 }
 
+test("a GM sees the post-replacement HP and concentration check before applying Mastery", async () => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates[0], { currentHp: 5, tempHp: 4, isConcentrating: true });
+  const user = await board(snapshot);
+  const mastery = { build: 4, play: 7, inventory: 9, threshold: 9 };
+  server.use(http.get("/api/dnd5e/encounters/7/damage-preview", () => json({
+    encounterId: 7, version: snapshot.version, runId: fightId, source: null,
+    recipients: [{ recipient: { instanceId: 0, templateId: 101 },
+      facts: { targetId: 0, status: "known", defenses: [] }, masteryOffer: mastery }],
+  })));
+  button("Seren").focus();
+  await user.keyboard("d9");
+  const choice = await screen.findByRole("checkbox", { name: /Seren.*Mastery of Death/ });
+  expect(screen.getByText(/0 HP · concentration ends/)).toBeVisible();
+  await user.click(choice);
+  expect(screen.getByText(/1 HP · concentration check/)).toBeVisible();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: { recipients: [{ mastery }] } }] });
+});
+
 test("only current name or tile number focus supplies a fallback, and an explicit selection wins", async () => {
   const user = await board();
   await user.keyboard("pdhe");

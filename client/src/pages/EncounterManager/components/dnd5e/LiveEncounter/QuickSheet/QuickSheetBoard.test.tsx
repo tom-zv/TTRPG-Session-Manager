@@ -10,6 +10,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
+import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -187,6 +188,33 @@ describe("encounter quick sheet", () => {
       targetId: 0, command: { kind: "druid", action: { kind: "symbiosis" } },
     } }] }] : []);
     expect(commands).toMatchObject(replace ? [] : [{ kind: "druid", action: { kind: "symbiosis", keepTemp: true } }]);
+  });
+
+  test("the player can use Monk actions on a bound sheet and still see the new resistances after a refresh", async () => {
+    const user = userEvent.setup();
+    const build = monkBuild(18, undefined, ["superior"]);
+    const original = sheetOf(build);
+    served = reprojectSheet(liveNeris, { build, play: original.play });
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      served = reprojectSheet(served, {
+        play: useMonkAction(original, "superior", "resist").play,
+        revisions: { ...served.revisions, play: served.revisions.play + 1 },
+      });
+      return json(served);
+    }));
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
+    const reader = within(panel());
+    await user.click(await reader.findByRole("button", { name: /^Monk actions.*18\/18/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Monk actions" }));
+    await user.click(menu.getByRole("button", { name: "Defense" }));
+    await user.click(menu.getByRole("button", { name: "Use Superior Defense" }));
+    await waitFor(() => expect(commands).toEqual([expect.objectContaining({ kind: "monk", action: "superior", option: "resist" })]));
+    await user.click(menu.getByRole("button", { name: "Close" }));
+    await sheetSignal("sheet");
+    expect(await reader.findByRole("button", { name: /^Monk actions.*15\/18/ })).toBeEnabled();
+    expect(reader.getByText("thunder")).toBeInTheDocument();
   });
 
   test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {

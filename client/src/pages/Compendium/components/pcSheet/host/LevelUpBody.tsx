@@ -9,6 +9,7 @@ import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dn
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcCoveredLevels, pcOwesRoll, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
+import { holdsMonk, monkPrinting } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -36,6 +37,7 @@ import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type S
 import { choiceDecisions, describeAnswer, RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
+import { mysticExchanges, type MysticDraft } from "../monk/MysticExchanges.js";
 import {
   ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
   useClassSpellData, useSchoolMark, useSpellChanges, withClassSpells, type ClassSpellPicks,
@@ -79,6 +81,7 @@ export type LevelUpState = {
   feat?: { kind: "picked"; feature: PcFeature };
   /** Class spells picked at this level (O11), by the class that takes it. */
   spells?: Partial<Record<PcClassId, ClassSpellPicks>>;
+  mystic?: MysticDraft;
 };
 
 /**
@@ -270,6 +273,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const spellChanges = useSpellChanges(spellEntry);
   // The class spells this stop adds: its other choices take them as held (a `known` target may be one of them).
   const addedSpellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
+  const exchanges = mysticExchanges(previous, spellEntry, state.mystic, addedSpellIds, mystic => set({ mystic }), command.locked);
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
   const { con: heldCon } = sheet.entity.abilityScores;
@@ -333,6 +337,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const submit = async () => {
     if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked) return;
     const problems = [
+      ...exchanges?.issues ?? [],
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
       ...(spellData.missing.length > 0 ? [`${spellData.missing.join(", ")} could not be read from the Compendium: pick again or clear ${spellData.missing.length === 1 ? "it" : "them"} in Spells.`] : []),
       ...(nextEntry && state.newClass && state.newClass.hitDie === undefined ? [`Choose a Hit Die for ${nextEntry.origin.name}.`] : []),
@@ -368,6 +373,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...earlierLevels, record] } : {}) };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
+      ...(exchanges?.requests.length ? { mysticReplacements: exchanges.requests } : {}),
       // The class spells go into the class's source in this save; a class acquired here finds that source.
       build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
       ...(!bound && baseHp !== undefined ? { entity: { hp: baseHp }, ...(typedTotal ? { typedMaximum: true as const } : {}) } : {}),
@@ -459,6 +465,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const subclassShort = speciesShort(judged.get(state.subclass?.catalogId ?? -1));
   const heldShort = unmetMulticlassRequirements(finalScores, heldClasses);
   const classPrerequisites = {
+    exclude: previous.classes.some(entry => holdsMonk(entry, judged.get(entry.origin.catalogId ?? -1))) ? monkPrinting : undefined,
     notice: heldShort.length > 0 ? `Prerequisite not met for another class: ${classesShort(heldShort)}` : undefined,
     unmet: (option: PcCatalogOptionDetail) => {
       const own = unmetMulticlassRequirements(finalScores, heldClasses, multiclassClass(option)).find(entry => entry.catalogId === option.id);
@@ -791,6 +798,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   }
 
 
+  if (exchanges) decisions.push(exchanges.decision);
+
   let hpAnswer: ReactNode;
   if (bound) hpAnswer = "The encounter controls hit points";
   else if (keepMaximum && !maximumChanges) hpAnswer = `Max HP stays ${sheet.entity.hp}`;
@@ -912,6 +921,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const summaryExtra = [
     { group: "Features", lines: [...(levelFeat ? [levelFeat.name] : []), ...Object.values(state.outside ?? {}).map(entry => entry.name), ...(manualClass ? state.given ?? [] : [])] },
     { group: "Spells", lines: [...classSpellAdditions(spellsTaken).map(pick => pick.label), ...packageSpellsTaken(preview)] },
+    ...(exchanges?.labels.length ? [{ group: "Mystic Arts", lines: exchanges.labels }] : []),
   ];
   // Closed, the summary still says what the level gives, in words (owner's eye).
   const summaryCount = summaryGroups(preview, summaryExtra);

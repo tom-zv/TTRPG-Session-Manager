@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcSlotConversion, pcSlotPoolId } from "shared/domain/encounters/dnd5e/pcSlotConversion.js";
+import { mysticFocus } from "shared/domain/encounters/dnd5e/pcMonk/mysticFocus.js";
 import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -94,6 +95,7 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
         {group("points", "Spell slot to points")}
         {pool.spent === 0 && <p className={styles.empty}>Already full, so a slot would give no points.</p>}
         {group("slot", "Points to spell slot")}
+        {mysticFocus(sheet.build, pool.id) && <p className={styles.empty}>Recover one expended slot at a short rest or when using Uncanny Metabolism.</p>}
         {rows.points.length + rows.slot.length === 0 && !command.pending && <p className={styles.empty}>Nothing to convert now.</p>}
         {rows.slot.length > 0 && (
           <p className={styles.empty}>{conversion?.slot === "create" ? "An extra slot ends on a Long Rest." : "The feature's text says when a slot comes back."}</p>

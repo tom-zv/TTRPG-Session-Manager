@@ -5,6 +5,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
+import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { canBePactWeapon, isPcAttackAtHand } from "./pcAttackCount.js";
 import { pcItemPickModifiers, type PcActiveItemPick } from "./pcItemPicks.js";
 import { castingItemActive } from "./pcCastingItems.js";
@@ -255,7 +256,7 @@ export function suggestedAttacks(
 ): PcAttack[] {
   const worn = pcWornArmor(rows);
   const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
-  const dedicated = pcDedicatedRow(build, rows, rules)?.rowId;
+  const dedicated = extraMonkWeapons(build, rows, pcDedicatedRow(build, rows, rules)?.rowId);
   const martialArtsDie = pcMartialArtsDie(unarmed, rows, unarmored, dedicated);
   return rows.flatMap((row): PcAttack[] => {
     const weapon = row.rules?.weapon;
@@ -273,7 +274,7 @@ export function suggestedAttacks(
       : { expression: `${weapon.damage.dice}${signed(flat + abilities[ability])}` };
     return [{
       id: `item:${row.rowId}` as PcAttackId, name: row.name, timing: "action",
-      roll: { kind: "attack", ability, proficient: isTrained(build.training.weapons, row), ...(adjustment ? { adjustment } : {}) },
+      roll: { kind: "attack", ability, proficient: dedicated.has(row.rowId) || isTrained(build.training.weapons, row), ...(adjustment ? { adjustment } : {}) },
       damage: [{ type: weapon.damage.type ?? "", ...damage }],
       ...(weapon.range ? { range: weapon.range } : {}),
       ...(weapon.mastery?.length ? { mastery: weapon.mastery.join(", ") } : {}),
@@ -371,15 +372,15 @@ export function withMarkedWeapons(
 ): PcAttack[] {
   const worn = pcWornArmor(rows);
   const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
-  const dedicated = pcDedicatedRow(build, rows, rules)?.rowId;
-  const monk = dedicated !== undefined && (["monk2024", "monk2014"] as const)
+  const dedicated = extraMonkWeapons(build, rows, pcDedicatedRow(build, rows, rules)?.rowId);
+  const monk = (["monk2024", "monk2014"] as const)
     .some(rule => rules.has(rule) && fightsAsMonk(rule, rows, unarmored, dedicated));
   const martialArtsDie = monk ? pcMartialArtsDie(unarmed, rows, unarmored, dedicated) : undefined;
   return build.attacks.map(attack => {
     const infused = infusionOf(picks, attack.id, rules);
     const markable = canBePactWeapon(attack) && isPcAttackAtHand(attack.id, rows);
     const pact = markable && attack.id === build.pactWeaponId;
-    const asMonk = markable && monk && attack.id === `item:${dedicated}`;
+    const asMonk = markable && monk && attack.id.startsWith("item:");
     if (!pact && !asMonk) return withInfusedWeapon(attack, picks, abilities, rules);
     const row = rows.find(entry => `item:${entry.rowId}` === attack.id && entry.rules?.weapon);
     const use = row && pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie, dedicated);

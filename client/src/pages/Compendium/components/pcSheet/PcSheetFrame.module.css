@@ -360,6 +360,25 @@
   font-size: var(--fs-xs);
 }
 
+.sheet[data-layout="compact"] .hpAdjust {
+  flex-wrap: wrap;
+}
+
+.sheet[data-layout="compact"] :is(.adjustButton, .amountInput) {
+  min-height: var(--control-h-lg);
+  min-width: var(--control-h-lg);
+}
+
+@container (max-width: 22rem) {
+  .hpAdjust .amountInput {
+    width: 3.75rem;
+  }
+
+  .hpAdjust .adjustButton {
+    padding-inline: var(--spacing-xs);
+  }
+}
+
 /* Label · stepper · Set, one aligned row per value; a note spans the row below it. */
 .stepperGrid {
   display: grid;
@@ -472,12 +491,21 @@
   .rests button,
   .xpForm button,
   .xpForm input,
-  .vitalsPopover button,
   .amountInput,
-  .stepper input,
   .conditionName,
   .conditionEnds {
     min-height: var(--control-h-lg);
+  }
+}
+
+@media (pointer: coarse), (max-width: 480px) {
+  .vitalsPopover button,
+  .stepper input {
+    min-height: var(--control-h-lg);
+  }
+
+  .stepperGrid {
+    grid-template-columns: minmax(min-content, 1fr) minmax(8.5rem, 10rem) auto;
   }
 
   /* Icon-only close and remove buttons, and the stepper's +/-, get a full square target. */
@@ -487,7 +515,7 @@
 
   /* The reused stepper lays + and - side by side, so each reaches the floor without doubling the row. */
   .stepper {
-    grid-template-columns: minmax(2.5rem, 1fr) auto;
+    grid-template-columns: minmax(var(--control-h-lg), 1fr) auto;
     max-width: 10rem;
   }
 
