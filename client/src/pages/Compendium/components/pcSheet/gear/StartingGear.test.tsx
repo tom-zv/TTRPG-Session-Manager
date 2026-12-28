@@ -39,8 +39,7 @@ const sheet = reprojectSheet(newPc, {
   inventory: [],
 });
 
-function show(start: PcSheet = sheet) {
-  const options = [paladin, wanderer];
+function show(start: PcSheet = sheet, options = [paladin, wanderer]) {
   const { adapter } = createFakeCatalog({ options });
   let id = 0;
   const { recorder } = renderSheet(
@@ -114,4 +113,29 @@ test("a reader sees suggestions without a command", async () => {
   show(reprojectSheet(sheet, { context: persistentContext({ commands: [] }) }));
   expect(await screen.findByText("Mist Wanderer")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Choose starting gear" })).not.toBeInTheDocument();
+});
+
+test("the Fighter's three printed packages are one choice each, and one is recorded", async () => {
+  const user = userEvent.setup();
+  const fighter = catalogOption({
+    name: "Fighter", id: 716, source: "XPHB", kind: "class", edition: "2024", revision: 1, origin: "imported",
+    metadata: { equipmentSuggestions: [
+      { name: "javelin", quantity: 8, source: "xphb", group: "A" }, { kind: "text", label: "4 GP", group: "A" },
+      { name: "longbow", source: "xphb", group: "B" }, { kind: "text", label: "11 GP", group: "B" },
+      { kind: "text", label: "155 GP", group: "C" },
+    ] },
+  });
+  const recorder = show(reprojectSheet(sheet, { build: { ...sheet.build, background: undefined, classes: [
+    { id: first, level: 1, hitDie: 10, origin: { name: "Fighter", book: "XPHB", catalogId: 716, choices: [] } },
+  ] } }), [fighter]);
+  await user.click(await screen.findByRole("button", { name: "Choose starting gear" }));
+  const choices = group(/First class/);
+  expect(choices.queryByLabelText("Equipment")).not.toBeInTheDocument();
+  expect(choices.getByLabelText("A · 8 × Javelin, 4 GP")).toBeVisible();
+  expect(choices.getByLabelText("C · 155 GP")).toBeVisible();
+  await user.click(choices.getByLabelText("B · Longbow, 11 GP"));
+  expect(screen.getByText("Add to Gear · Longbow, 11 GP")).toBeVisible();
+  await user.click(button("Review choices"));
+  await user.click(button("Confirm starting gear"));
+  expect(recorder.runs[0]).toMatchObject({ choices: { firstClass: { choice: "equipment", answers: [{ key: "pack-0", value: "B" }] } } });
 });

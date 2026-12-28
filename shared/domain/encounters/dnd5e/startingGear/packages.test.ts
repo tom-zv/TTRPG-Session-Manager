@@ -45,6 +45,25 @@ describe("starting packages", () => {
     expect(hasStartingPackage(name, undefined)).toBe(false);
   });
 
+  test.each([["Fighter", "XPHB"], ["Warrior", "WoW"]])("a %s takes one of three whole packages, counts included", (name, source) => {
+    expect(hasStartingPackage(name, source)).toBe(true);
+    const owner = makeOwner(name, [
+      { ...item("javelin"), quantity: 8 }, coins("4 GP"), item("arrows (20)"), coins("11 GP"), coins("155 GP", "C"),
+    ].map((entry, at) => ({ ...entry, group: at < 2 ? "A" : at < 4 ? "B" : "C" })), { kind: "class", source });
+    expect(goldAlternative(owner)).toBeUndefined();
+    const [question] = gear(owner).questions;
+    expect(question.values.map(row => row.label)).toEqual(["8 × Javelin, 4 GP", "Arrows (20), 11 GP", "155 GP"]);
+    const take = (value: string) => startingBundle(owner, "equipment", [{ key: question.key, value }]);
+    expect(take("A")).toMatchObject({ items: [{ name: "Javelin", quantity: 8 }], coins: { gp: 4 } });
+    expect(take("B")).toMatchObject({ items: [{ name: "Arrow", quantity: 20, link: { name: "Arrow" } }], coins: { gp: 11 } });
+    expect(take("C")).toMatchObject({ items: [], coins: { gp: 155 } });
+  });
+
+  test("a custom or older namesake has no package", () => {
+    expect(hasStartingPackage("Fighter", "PHB")).toBe(false);
+    expect(hasStartingPackage("Warrior", "XPHB")).toBe(false);
+  });
+
   test("source-specific contents and quantities survive abbreviated or bundled catalog labels", () => {
     expect(gear(makeOwner("Scribe", [item("oil"), item("parchment")])).items).toMatchObject([
       { name: "Oil", quantity: 3 }, { name: "Parchment", quantity: 12 },

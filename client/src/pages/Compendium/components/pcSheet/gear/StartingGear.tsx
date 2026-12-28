@@ -36,6 +36,9 @@ function PackageChoice({ owner, pick, update }: {
   const name = useId();
   const gold = goldAlternative(owner);
   const gear = startingBundle(owner, "equipment", pick?.answers);
+  // The 2024 Fighter prints three whole packages and no plain gold alternative: each is a choice of its own.
+  const packages = !gold && option.edition === "2024" ? gear.questions.find(row => row.key === "pack-0") : undefined;
+  const questions = gear.questions.filter(row => row !== packages);
   const selected = pick?.choice ?? "later";
   const offer = (choice: PcStartingPackage["choice"] | "later", label: string) => (
     <label className={styles.option}>
@@ -47,17 +50,23 @@ function PackageChoice({ owner, pick, update }: {
   return (
     <fieldset className={styles.group}>
       <legend>{packageName[owner.part]} · {option.name}</legend>
-      <div className={styles.choices}>
-        {offer("equipment", "Equipment")}
+      <div className={packages ? styles.packages : styles.choices}>
+        {packages ? packages.values.map(row => (
+          <label key={row.key} className={styles.option}>
+            <input type="radio" name={name} checked={selected === "equipment" && packages.selected === row.key}
+              onChange={() => update({ choice: "equipment", answers: [{ key: packages.key, value: row.key }], optionId: option.id, revision: option.revision ?? 0 })} />
+            <span>{row.key} · {row.label}</span>
+          </label>
+        )) : offer("equipment", "Equipment")}
         {gold && offer("gold", coinLabel(gold))}
         {offer("manual", "Already handled")}
         {offer("later", "Later")}
       </div>
-      {(selected === "later" || selected === "equipment") && (
+      {(selected === "later" || selected === "equipment") && (!packages || questions.length > 0) && (
         <div className={styles.newItems}>
           <p>{contents(gear)}{gear.questions.some(row => !row.selected) && " · Includes a choice"}</p>
           {gear.blocked && <p className={styles.help}>{gear.blocked}</p>}
-          {pick?.choice === "equipment" && gear.questions.map(question => (
+          {pick?.choice === "equipment" && questions.map(question => (
             <label key={question.key} className={styles.field}>
               {question.label}
               <select value={question.selected ?? ""} onChange={event => {
