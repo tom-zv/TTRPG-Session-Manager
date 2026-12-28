@@ -6,6 +6,8 @@ import { pcRitualAvailable } from "shared/domain/encounters/dnd5e/pcResources.js
 import { pcCastingRows } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { paladinPreparation } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
+import { PaladinPreparationLink } from "../play/paladin/Choices.js";
 import { Button } from "src/components/Button/Button.js";
 import { CauldronButton } from "./BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
@@ -98,7 +100,7 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
 }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
-  const [exchange, setExchange] = useState(false);
+  const [wizardExchange, setExchange] = useState(false);
   if (!spell.canPrepare || !canRun(context, "setPrepared")) return null;
   const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
   const wizard = source && !source.featureId && wizardClass(sheet.build, source.classId);
@@ -109,15 +111,16 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
       <Button iconOnly size="sm" variant="ghost" className={styles.prepDot} data-prepared={spell.prepared || undefined}
         disabled={!enabled || command.locked} title={title} aria-label={title} aria-haspopup="dialog"
         icon={<span className={styles.prepCircle} aria-hidden="true" />} onClick={() => setExchange(true)} />
-      {enabled && exchange && <WizardDialog classId={wizard.id} initial="prepare" exchange={spell.id} onClose={() => setExchange(false)} />}
+      {enabled && wizardExchange && <WizardDialog classId={wizard.id} initial="prepare" exchange={spell.id} onClose={() => setExchange(false)} />}
     </>;
   }
-  const blocked = !spell.prepared && full;
+  const exchange = paladinPreparation(sheet, spell);
+  const blocked = exchange || (!spell.prepared && full);
   const toggle = (from: PcSheet): PcSheetCommand => ({
     kind: "setPrepared", sourceId: spell.sourceId, spellId: spell.id, prepared: !spell.prepared,
     expected: { build: from.revisions.build, play: from.revisions.play },
   });
-  const tooltip = spell.prepared
+  const tooltip = exchange ? "Exchange one Paladin spell after a Long Rest." : spell.prepared
     ? `Unprepare ${spell.name}`
     : blocked
       ? `Limit reached (${limitText})`
@@ -130,7 +133,7 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
           className={styles.prepInput}
           checked={spell.prepared}
           disabled={blocked || command.blocked}
-          aria-describedby={blocked ? limitId : undefined}
+          aria-describedby={blocked && !exchange ? limitId : undefined}
           onChange={() => void command.submit(
             toggle(sheet),
             {
@@ -141,7 +144,7 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
           )}
         />
         <span className={styles.prepCircle} aria-hidden="true" />
-        <span className="visually-hidden">Prepare {spell.name}</span>
+        <span className="visually-hidden">Prepare {spell.name}{exchange && ` · ${tooltip}`}</span>
       </label>
       <CommandNote command={command} />
     </span>
@@ -454,6 +457,7 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
         )}
       </header>
       {changes && <p className={styles.changes}>{changes}</p>}
+      <PaladinPreparationLink source={source} />
       {spells.length === 0 ? <p className={styles.muted}>{all.length === 0 && pcIsSaveDcSource(sheet.build, source) ? "No spells." : "No spells in this view."}</p> : view === "level" ? (
         <div className={styles.sourceBody} data-split={splitLevels || undefined}>
           <div className={styles.sourceColumn}>

@@ -2,6 +2,7 @@ import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcShe
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import type { PcWeaponRule } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
+import type { PaladinGrant } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import type { PcMonkRule } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import type { WarcraftRule } from "shared/DTO/pcSheets/warcraft.js";
 import type { WizardRule } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
@@ -451,6 +452,8 @@ export interface PcCatalogTableColumn {
 }
 
 export interface PcCatalogMetadata {
+  /** Identifies the printed Paladin rule to keep with the class, oath or feature on acquisition. */
+  paladin?: PaladinGrant;
   wizardRule?: WizardRule;
   warcraftRule?: WarcraftRule;
   spellRecall?: true;

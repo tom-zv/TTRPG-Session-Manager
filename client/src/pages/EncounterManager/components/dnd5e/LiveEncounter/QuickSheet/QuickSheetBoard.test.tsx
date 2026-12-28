@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -240,6 +241,32 @@ describe("encounter quick sheet", () => {
     act(() => socket().serverConnect());
     await shown(18);
     expect(sheetReads).toHaveLength(0);
+  });
+
+  test.each([390, 1440])("Paladin healing, auras and cover use the bound board vitals at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    const user = userEvent.setup();
+    const base = knight(15);
+    const context = liveContext();
+    context.capabilities.commands.push("paladin");
+    const character = { ...neris, ac: 16 };
+    const owner = base.build.classes[0].id;
+    const play = { ...base.play, paladin: { owner, effects: { smiteProtection: { rounds: 1 } } } };
+    served = reprojectSheet(base, { entity: character, play, context });
+    const normal = reprojectSheet(base, { entity: character, context }).calculated.ac.total;
+    expect(served.calculated.ac.total).toBe(normal + 2);
+    server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const hp = await screen.findByText("33 / 40", { selector: "header strong" });
+    expect(hp.parentElement).toHaveTextContent("AC " + (normal + 2));
+    const panel = within(await screen.findByRole("group", { name: "Paladin actions" }));
+    await user.click(panel.getByRole("button", { name: "Lay on Hands" }));
+    expect(await screen.findByRole("button", { name: "Myself · 33/40 HP" })).toBeVisible();
+    deliver(operation(5, [{ type: "setConditions", values: { targetId: 0,
+      conditions: [{ name: "Stunned", duration: 1, startedOnRound: 1 }] } }]));
+    await waitFor(() => expect(hp.parentElement).toHaveTextContent("AC " + normal));
+    expect(commands).toHaveLength(0);
   });
 
   test.each([390, 1440])("Moon's active form supplies AC while the board supplies HP at %i px", async width => {

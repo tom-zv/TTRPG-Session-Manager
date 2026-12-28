@@ -29,6 +29,7 @@ import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInp
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesBroughtBack } from "src/services/encounters/dnd5e/history/commitReversal.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
+import { paladinStands } from "src/services/encounters/dnd5e/history/paladinHistory.js";
 import { isPrivate } from "src/services/encounters/dnd5e/history/privateWork.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
@@ -89,6 +90,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: access.current },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
+    paladins: state.phase === "running" ? await paladinStands(db, history) : undefined,
     wizards: state.phase === "running" ? await wizardStands(db, history) : undefined,
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
     boardMonks: state.phase === "running" ? await monkBoardStands(db, history) : undefined,

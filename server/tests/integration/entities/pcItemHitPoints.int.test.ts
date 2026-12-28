@@ -107,6 +107,53 @@ async function enter(made: Made) {
 
 const withCon = (sheet: PcSheet, score: number) => ({ ...sheet.entity.abilityScores, con: score });
 
+describe('retaking the first level after its hit die is removed', () => {
+  async function undoFirst() {
+    const made = await setup();
+    const { build, entity } = resolveChangePlan(await made.read(), { kind: 'removeLevels', fromLevel: 1 }, new Map());
+    await made.save({ build, entity });
+    expect(await made.read()).toMatchObject({ build: { classes: [], startingHitPoints: 'max' }, entity: { hp: 1 } });
+    return made;
+  }
+
+  test('a new class replaces the floor and a later Constitution increase counts the new die once', async () => {
+    const made = await undoFirst();
+    const wizard = 'wizard' as PcClassId;
+    const { build } = await made.read();
+    delete build.startingHitPoints;
+    const taken = await made.save({ build: {
+      ...build, startingClassId: wizard, classes: [{ id: wizard, origin: { name: 'Wizard' }, level: 1, hitDie: 6 }],
+      levels: [{ level: 1, classId: wizard, hp: { method: 'max', value: 6 }, spells: [] }],
+    }, entity: { hp: 8 } });
+    const after = await made.save({ entity: { abilityScores: withCon(taken, 16) }, scoresCountForMaximum: true });
+    expect(after.entity.hp).toBe(9);
+    expect((await made.save()).entity.hp).toBe(9);
+    const gone = resolveChangePlan(await made.read(), { kind: 'removeLevels', fromLevel: 1 }, new Map());
+    const again = await made.save({ build: gone.build, entity: gone.entity });
+    expect(again.entity.hp).toBe(1);
+    expect(again.build.startingHitPoints).toBe('max');
+  });
+
+  test.each([1, 10])('a typed maximum of %i survives keeping the first level and undoing it', async hp => {
+    const made = await undoFirst();
+    const { build } = await made.save({ entity: { hp }, typedMaximum: true });
+    expect(build.startingHitPoints).toBe('keep');
+    const taken = await made.save({ build: {
+      ...build, startingClassId: FIGHTER, classes: [{ id: FIGHTER, origin: { name: 'Fighter' }, level: 1, hitDie: 10 }],
+      levels: [{ level: 1, classId: FIGHTER, spells: [] }],
+    } });
+    const gone = resolveChangePlan(taken, { kind: 'removeLevels', fromLevel: 1 }, new Map());
+    await made.save({ build: gone.build, entity: gone.entity });
+    expect(await made.read()).toMatchObject({ entity: { hp }, build: { startingHitPoints: 'keep' } });
+  });
+
+  test('typing the creation default in the stat block after undo counts as a choice', async () => {
+    const made = await undoFirst();
+    await made.editStatBlock({ hp: 10 });
+    expect(await made.read()).toMatchObject({ entity: { hp: 10 }, build: { startingHitPoints: 'keep' } });
+  });
+});
+
 describe('the Amulet of Health on a level 5 character with Constitution 14', () => {
   test('attuning raises maximum HP by 10 at once, ending the attunement takes it back, and the answer holds the stored revisions', async () => {
     const made = await setup();

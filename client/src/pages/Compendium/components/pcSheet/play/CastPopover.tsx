@@ -1,12 +1,16 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCastingPayment, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
+import { pcPlantGrowth } from "shared/domain/encounters/dnd5e/pcPlantGrowth.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { paladinCastDialog } from "./paladin/PaladinCast.js";
+import { WarcraftReactionNotice } from "./paladin/Warcraft.js";
+import { paladinCastingHint } from "shared/domain/encounters/dnd5e/pcPaladin/turn.js";
 import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
@@ -53,6 +57,8 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return blocked;
   if (monkInMist(sheet)) return "End Gaseous Form before casting";
+  const turn = paladinCastingHint(sheet, spell);
+  if (turn) return turn;
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -70,7 +76,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
 }
 
 /** Offer each payment the shared planner accepts for this projected spell. */
-export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId, rules?: PcCastRules): PcCastChoice[] {
+export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId, rules?: PcCastRules, plantGrowth?: PcPlantGrowth): PcCastChoice[] {
   if (sheet.calculated.untrainedArmor) return [];
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
@@ -90,7 +96,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   return candidates.flatMap(({ payment, label }) => {
-    const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected }, rules);
+    const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected, ...(plantGrowth && { plantGrowth }) }, rules);
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;
     const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"
@@ -144,6 +150,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
+  const [plantGrowth, chooseGrowth] = useState<PcPlantGrowth>("overgrowth");
   const [druidChoice, setDruidChoice] = useState(0);
   const { moved, review } = useReactionMoved(sent);
   const soleChoice = () => {
@@ -186,10 +193,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
   const wizardHeld = heldWizardConcentration(sheet);
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld);
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld
+    || !!sheet.play.paladin?.turn || !!sheet.play.paladin?.spells?.some(row => row.focus));
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
-  const options = pcCastChoices(sheet, sourceId, spellId, { catalog }).filter(row => !clearcasting || row.payment.kind !== "ritual");
+  const growth = !desk && pcPlantGrowth(spell);
+  const rules = { catalog, longCast: growth && plantGrowth === "enrichment" };
+  const options = pcCastChoices(sheet, sourceId, spellId, rules, growth ? plantGrowth : undefined).filter(row => !clearcasting || row.payment.kind !== "ritual");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
@@ -229,7 +239,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const outcome = await command.submit(
-      { kind: "cast", sourceId, spellId, payment, ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
+      { kind: "cast", sourceId, spellId, payment, ...(growth && { plantGrowth }), ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
         ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } },
@@ -244,6 +254,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     if (outcome?.kind === "ok") finish();
   };
 
+  const paladin = !desk && canRun(context, "paladin") && paladinCastDialog(sheet, spell, command, pcCastChoices, finish, owner);
+  if (paladin) return paladin;
   return (
     <Popover
       id={popoverId}
@@ -270,6 +282,15 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
           {owner && <p>Charges {owner}.</p>}
           {details?.materialCost && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
+        {growth && <label className={styles.growth}>
+          Casting time
+          <select value={plantGrowth} onChange={event => chooseGrowth(event.target.value === "enrichment" ? "enrichment" : "overgrowth")}>
+            <option value="overgrowth">Overgrowth · 1 action</option>
+            <option value="enrichment">Enrichment · 8 hours</option>
+          </select>
+          {plantGrowth === "enrichment" && <span>Concentrate for 8 hours, ending any previous Concentration. Pay when the casting is complete.</span>}
+        </label>}
+        {desk && <WarcraftReactionNotice sheet={sheet} spell={spell} />}
         {artificer?.control}
         {cauldron?.control}
         <DruidCallChoice call={call} choice={druidChoice} choose={setDruidChoice} spell={spell} options={options} />
@@ -294,14 +315,14 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, { catalog }),
-                  wizardHeld && castNeedsConcentration(spell, option, { catalog }) && "Ends " + wizardHeld].filter(Boolean).join(" · ")}</span>{" "}
+                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, rules),
+                  wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
+        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? paladinCastingHint(sheet, spell) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

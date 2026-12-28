@@ -9,6 +9,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { NO_ANSWERS, refusedLines } from "../features/acquireDraft.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { usePaladinOath } from "../features/PaladinOath.js";
 import type { CommandState } from "../useCommand.js";
 import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
 import { choiceDecisions, SlotTablesNote } from "./choiceDecisions.js";
@@ -66,7 +67,8 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   const [chosen, setChange] = useState<Exclude<PcChange, { kind: "removeLevels" }>>();
   const change = undo ? target : chosen;
   const [answers, setAnswers] = useState(NO_ANSWERS);
-  const { plan, preview, vitals, loading, save, error, refresh } = useChangePlan(change, answers);
+  const oath = usePaladinOath(sheet, target.kind === "subclass" ? target.classId : undefined, chosen?.kind === "subclass" ? chosen.to : undefined);
+  const { plan, preview, vitals, loading, save, error, refresh } = useChangePlan(oath.atoning && target.kind === "subclass" ? target : change, answers);
   const [refused, setRefused] = useState<{ id?: string; label: string; message: string }[]>([]);
   const title = useRef<HTMLHeadingElement>(null);
   const level = target.kind === "class" ? target.level : undo ? target.fromLevel : undefined;
@@ -91,7 +93,9 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   };
   const submit = async () => {
     if (!save || !plan || reason || command.locked || !old || !label) return;
-    const result = await command.submit(() => adapter.saveBuild(save), { describe: () => undo ? `Undid ${label}.` : `Changed ${old.name} to ${label}.` });
+    const result = await command.submit(() => adapter.saveBuild(oath.confirm(save)), {
+      describe: () => undo ? `Undid ${label}.` : oath.atoning ? `Began the trial for ${label}.` : `Changed ${old.name} to ${label}.`,
+    });
     if (result?.kind === "ok") {
       report(droppedNames(sheet, result.sheet, plan.drops));
       close(true);
@@ -140,6 +144,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
       <h4 ref={title} tabIndex={-1}>Change preview</h4>
       {undo ? <p>Undo {label} · {old?.name}</p>
         : <p>{old?.name} → {replacement?.name}</p>}
+      {oath.panel}
       <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />
       <List title="Removes">
         {plan.removes.map((row, i) => <li key={i}>{row.label}{removed[i] && <small>{removed[i]}</small>}</li>)}
@@ -177,7 +182,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   );
   const unavailable = !old || (change && !label) || (change?.kind === "class" && classId === change.toClassId)
     || (!undo && change && change.kind !== "class" && change.kind !== "background" && old.catalogId !== undefined && old.catalogId === replacement?.catalogId);
-  const reason = blocked ?? (unavailable ? "This answer has changed. Cancel and choose again." : error);
+  const reason = blocked ?? oath.issue ?? (unavailable ? "This answer has changed. Cancel and choose again." : error);
   return (
     <StopShell
       label={undo ? "Undo level" : `Change ${target.kind}`}

@@ -33,6 +33,7 @@ import {
 } from "./resourceGrants.js";
 import { ROLL_BONUSES } from "./rollBonuses.js";
 import { featureValueGrants } from "./featureValues.js";
+import { paladinGrants } from "./paladin.js";
 import { warcraftRules } from "./warcraftRules.js";
 import { wizardRules } from "./wizardRules.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
@@ -2851,6 +2852,7 @@ function normalizeRow(
   featureBenefits(context);
   resourceGrants(row.key, metadata, raw.entries, context.unsupported);
   featureValueGrants(row.key, metadata);
+  paladinGrants(row.key, metadata);
   wizardRules(row.key, metadata);
   warcraftRules(row.key, metadata);
   printedUses({ key: row.key, kind: row.kind, name: row.name, entries: raw.entries }, metadata);

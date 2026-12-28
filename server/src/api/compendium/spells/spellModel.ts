@@ -363,6 +363,18 @@ export async function fetchSpellById(db: Queryable, id: number, viewer: SpellVie
 
 // ─── Campaign writes (GM) ─────────────────────────────────────────────────────
 
+/** Only unedited, imported spells visible to players can supply special Paladin effects. */
+export async function readPaladinSpellPrintings(db: Queryable, ids: number[], campaignId: number) {
+  type Printing = Pick<SpellDB, "id" | "name" | "source" | "level">;
+  if (!ids.length) return new Map<number, Printing>();
+  const [rows] = await db.query<(Printing & RowDataPacket)[]>(
+    `SELECT s.id, s.name, s.source, s.level ${fromSpells}
+     WHERE s.id IN (?) AND s.import_key IS NOT NULL AND s.locally_edited = 0 AND ${visibleTo({ campaignId, isGm: false })}`,
+    [campaignId, ids],
+  );
+  return new Map<number, Printing>(rows.map(row => [row.id, row]));
+}
+
 /** Which of these spells the viewer may read: one statement, the same scope as fetchSpellById. */
 export async function readVisibleSpellIds(db: Queryable, ids: number[], viewer: SpellViewer): Promise<Set<number>> {
   if (ids.length === 0) return new Set();

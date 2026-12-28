@@ -21,6 +21,7 @@ import { wizardConsequence, type wizardStands } from "./wizardHistory.js";
 import { planWizardChanges } from "./wizardReplay.js";
 import { reconcileWizardForms, wizardLinkDependency } from "./wizardReconciliation.js";
 import { onlyPrivateSince } from "./privateWork.js";
+import { type paladinStands, planPaladinChanges } from "./paladinHistory.js";
 import { type druidStands, removedGuardianGrant } from "./druidHistory.js";
 import { FieldReplay } from "./fieldReplay.js";
 import { planPools } from "./sheetPayments.js";
@@ -44,6 +45,7 @@ export interface ReversalContext extends ActionRun {
   mayReadCast?: (entityId: number) => boolean;
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
+  paladins?: Awaited<ReturnType<typeof paladinStands>>;
   artificerOf?: (entityId: number) => ArtificerStand | undefined;
   artificerBoardFields?: Awaited<ReturnType<typeof artificerFieldStands>>;
   monkOf?: (entityId: number) => MonkStand | undefined;
@@ -253,6 +255,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof forms === "string") return refuse(forms);
   const martial = planMonkChanges(context, ordered, replay);
   if (typeof martial === "string") return refuse(martial);
+  const holy = planPaladinChanges(context.paladins, ordered, replay);
+  if (typeof holy === "string") return refuse(holy);
   const magic = planWizardChanges(context.wizards, ordered, replay);
   if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");
@@ -281,6 +285,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     if (!restored) return refuse("mismatch");
   }
   const monks = martial(restored);
+  const paladins = holy(restored);
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
@@ -293,7 +298,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
-    druids, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
+    druids, paladins, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

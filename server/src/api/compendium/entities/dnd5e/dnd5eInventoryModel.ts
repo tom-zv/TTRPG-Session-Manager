@@ -6,6 +6,7 @@ import { type ArtificerCharge, reverseArtificerCharges } from "src/api/pcSheets/
 import { ValidationError } from "src/api/HttpErrors.js";
 import { monkGear } from "shared/domain/encounters/dnd5e/pcMonk/gear.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
+import { isDevoutAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/devout.js";
 import { pcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import { guardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import {
@@ -92,6 +93,7 @@ type StoredRules = {
 
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const gear = row.import_key && !row.locally_edited ? monkGear(row.name, row.source) : undefined;
+  const devout = !row.locally_edited && isDevoutAmulet(row.import_key);
   const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
   const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
   const { effects, strength, damage, weaponCategory, range, properties, mastery } =
@@ -102,7 +104,7 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     : /^(?:specific:plate armor of etherealness \(\*\)\|xdmg>(?:half )?plate armor\|xphb|named:plate armor of etherealness\|dmg)$/.test(key) ? "etherealArmor" : undefined;
   const armorTraining = /^(?:specific:elven chain\|xdmg>chain (?:mail|shirt)\|xphb|named:elven chain\|dmg)$/.test(key);
   // What a plain item is says whether an infusion can go on it.
-  if (!effects?.length && !damage && !gear && !armorTraining && !wizardBook && !castingItem && !feralGuardian && !directMagic) {
+  if (!effects?.length && !damage && !gear && !armorTraining && !wizardBook && !castingItem && !devout && !feralGuardian && !directMagic) {
     return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
   }
   return {
@@ -110,6 +112,7 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     ...(feralGuardian && { feralGuardian }),
     ...(gear ? { monkGear: gear, name: row.name as string } : {}),
     ...(row.category ? { category: row.category as ItemCategory } : {}),
+    ...(devout ? { devout: true } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),
     ...(wizardBook ? { wizardBook } : {}),
     ...(armorTraining ? { armorTraining: true } : {}),
@@ -118,6 +121,7 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     ...(strength ? { strength } : {}),
     ...(damage ? {
       weapon: {
+        ...(row.import_key && !row.locally_edited ? { printed: true } : {}),
         name: row.name as string, ...(row.rarity !== "none" ? { rarity: row.rarity as ItemRarity } : {}),
         damage, ...(weaponCategory ? { weaponCategory } : {}), ...(range ? { range } : {}),
         ...(properties?.length ? { properties } : {}), ...(mastery?.length ? { mastery } : {}),

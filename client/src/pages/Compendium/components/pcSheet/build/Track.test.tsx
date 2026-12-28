@@ -480,6 +480,51 @@ describe("a background's exclusive feat package is one question at Origin (14b)"
 });
 
 describe("a finished level saved without hit points (08-R3)", () => {
+  test("answering a deferred first die replaces the placeholder once and keeps later gains", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked([{ ...record(1), rollOwed: true }, record(2, { method: "roll", value: 8 }), record(3, { method: "average", value: 6 })]);
+    const { recorder, stored } = renderTrack(reprojectSheet(sheet, {
+      entity: { ...sheet.entity, hp: 21, abilityScores: { ...sheet.entity.abilityScores, con: 16 } },
+    }));
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Hit points" }));
+    expect(stop.queryByRole("radio", { name: /Average|Roll/ })).toBeNull();
+    await user.click(stop.getByRole("radio", { name: "Class maximum (13)" }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(stored.sheet?.build.levels?.[0]).toEqual(record(1, { method: "max", value: 10 })));
+    expect(recorder.saves[0].entity).toEqual({ hp: 33 });
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    await user.click(track().getByRole("button", { name: "Level 1" }));
+    const reopened = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    await user.click(reopened.getByRole("button", { name: "Hit points" }));
+    expect(reopened.getByRole("button", { name: "Hit points" })).toHaveAccessibleDescription("Done d10: 10 (maximum)");
+    expect(reopened.queryByRole("radio", { name: /Class maximum/ })).toBeNull();
+  });
+
+  test("a kept first maximum is settled without a die and can be exchanged for the class maximum", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked([record(1), record(2, { method: "average", value: 6 }), record(3, { method: "average", value: 6 })]);
+    const { recorder, stored } = renderTrack(withClassAnswers(sheet,
+      [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "insight", label: "Insight" }] }],
+      { athletics: { rank: "proficient" }, insight: { rank: "proficient" } }));
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Hit points" }));
+    await user.click(stop.getByRole("radio", { name: /Keep the current maximum/ }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(stored.sheet?.build.startingHitPoints).toBe("keep"));
+    expect(recorder.saves[0].entity).toBeUndefined();
+    await waitFor(() => expect(track().getByRole("button", { name: "Level 1" })).not.toHaveAccessibleDescription(/open/));
+    const reopened = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    await user.click(reopened.getByRole("button", { name: "Hit points" }));
+    expect(reopened.getByRole("radio", { name: /Keep the current maximum/ })).toBeChecked();
+    await user.click(reopened.getByRole("radio", { name: /Class maximum/ }));
+    await user.click(reopened.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(stored.sheet?.build.levels?.[0].hp).toEqual({ method: "max", value: 10 }));
+    expect(stored.sheet?.build.startingHitPoints).toBeUndefined();
+  });
+
   test("saving another answer there records no hit points the player did not choose", async () => {
     const user = userEvent.setup();
     const levels = [record(1), record(2, { method: "average", value: 6 }), record(3, { method: "average", value: 6 })];

@@ -5,6 +5,7 @@ import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDru
 import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./warcraft.js";
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
+import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -489,6 +490,7 @@ export interface PcCustomNote {
 export type PcLanguageTable = "standard" | "alliance" | "horde" | "unaffiliated";
 
 export interface PcBuild {
+  paladinAtonement?: PaladinAtonement;
   version: 1;
   startingClassId?: PcClassId;
   classes: PcClass[];
@@ -544,6 +546,8 @@ export interface PcBuild {
   featurePlacements?: { key: string; hidden?: boolean; level?: number }[];
   /** One record per class level, in character level order. May be omitted at level zero. */
   levels?: PcLevelRecord[];
+  /** The first maximum to use after undo, or a deliberate decision to keep the existing one instead of taking a die. */
+  startingHitPoints?: "max" | "keep";
   originScores?: PcOriginScores;
   /** The character's opt-in table and just the names Origin added to training (including a fixed language). */
   originLanguages?: { table: PcLanguageTable; learned: string[] };
@@ -597,6 +601,7 @@ export interface PcPlayState {
   /** Instantaneous gifts, in the order received. Only a self-cast slot has an owning class. */
   innervate?: { at: number; classId?: PcClassId }[];
   version: 1;
+  paladin?: PaladinState;
   monk?: PcMonkPlay;
   xp: number;
   inspired: boolean;
@@ -654,6 +659,8 @@ export interface PcPoolView {
 }
 
 export interface PcSpellView extends PcSpell {
+  /** A custom, edited, mismatched or unavailable link keeps ordinary casting only. */
+  paladinCastOnly?: true;
   /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
   toolHours?: number;
   druidGrant?: "circle" | "companion" | "dreams";
@@ -718,7 +725,15 @@ export interface PcCalculatedSheet {
   itemSpells: PcItemSpellSource[];
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
   speeds: DnD5eEntityDetails["speeds"];
-  defenses: Record<"resist" | "immune" | "vulnerable" | "conditionImmune", { value: string; note?: string; rowId?: PcInventoryRowId; item?: string }[]>;
+  defenses: Record<"resist" | "immune" | "vulnerable" | "conditionImmune", {
+    value: string;
+    /** A qualifier the damage resolver must ask about. */
+    note?: string;
+    /** Display only. A named, active defense may have no remaining conditions. */
+    sourceLabel?: string;
+    rowId?: PcInventoryRowId;
+    item?: string;
+  }[]>;
   /** Changes a critical hit to a normal hit unless Incapacitated. Never modifies a typed damage total. */
   criticalProtection?: "fungalBody";
   cantripMultiplier: number;
@@ -795,7 +810,8 @@ export type PcSheetAuthority =
       /** Only the bound character's timing, never another combatant's identity. */
       druidTurn?: boolean;
       vitals: PcVitals;
-      combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "reactionUsed" | "isConcentrating">;
+      combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "reactionUsed" | "isConcentrating">
+        & { ownTurn?: boolean };
     };
 
 export interface PcSheetContext {
@@ -927,6 +943,7 @@ export interface PcAcquireRequest {
 }
 
 export interface PcBuildSave {
+  paladinOath?: PaladinOathDecision;
   expectedRevision: number;
   /** Fill open places on this newly advanced class, in selection order, under the same lock as the level. */
   levelPreparation?: { classId: PcClassId; spellIds: number[]; expectedPlay: number };
@@ -992,6 +1009,7 @@ export type PcRest =
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 
 type PcExpected<K extends keyof PcRevisions> = { expected: Pick<PcRevisions, K> };
+export type PcPlantGrowth = "overgrowth" | "enrichment";
 export type PcCastingPayment =
   | { kind: "slot"; poolId: PcPoolId }
   | { kind: "freeUse"; poolId: PcPoolId }
@@ -1015,12 +1033,13 @@ export type PcSheetCommand =
     | { kind: "wizardBook"; classId: PcClassId; action: WizardBookAction }
     | { kind: "setHp"; hp: number }
     | { kind: "damage"; amount: number }
+    | { kind: "paladin"; action: PaladinAction }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
     | { kind: "druid"; action: PcDruidAction }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))

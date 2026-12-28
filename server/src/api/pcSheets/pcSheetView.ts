@@ -12,6 +12,8 @@ import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/in
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
+import { paladinView } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
+import { paladinSpellViews } from "./pcPaladinTurn.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
@@ -70,6 +72,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   const selections = buildSelections(build);
   const optionIds = [...new Set([
     ...pcBuildOrigins(build).flatMap(({ origin }) => origin.catalogId ?? []),
+    ...(typeof build.paladinAtonement?.trial === "number" ? [build.paladinAtonement.trial] : []),
     ...selections.flatMap(selection => selection.catalogId ?? []),
     ...(build.background?.applied ?? []).flatMap(mark => pcAsideOf(mark)?.id ?? []),
     ...build.features.flatMap(feature => (feature.source.applied ?? []).flatMap(mark => pcSubclassMarkOf(mark) ?? [])),
@@ -328,6 +331,8 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
   const awards = new Set(build.classes.flatMap(entry => pcSpellMarks(entry.subclass).filter(mark => mark.line === "book").map(mark => mark.id)));
   return {
     ...build,
+    ...(typeof build.paladinAtonement?.trial === "number" && !scope.options.has(build.paladinAtonement.trial)
+      ? { paladinAtonement: { ...build.paladinAtonement, trial: "unavailable" as const } } : {}),
     classes: build.classes.map(entry => ({
       ...entry, origin: redactBuildOrigin(entry.origin, scope), ...(entry.subclass ? { subclass: redactBuildOrigin(entry.subclass, scope) } : {}),
     })),
@@ -386,7 +391,7 @@ export async function project(
   const sheet = projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
     build: row.build && redactBuild(row.build, scope),
-    play: playForSheet(row, context),
+    play: paladinView(playForSheet(row, context)),
     currentHp,
     inventory: await withWizardPages(connection, context.campaignId, items),
     revisions: { build: row.buildRevision, play: row.playRevision, inventory: inventory.revision },
@@ -443,6 +448,7 @@ export async function project(
     }), row.build);
     sheet.calculated.spells = wizardSpellViews(row.build, sheet.play, sheet.calculated.spells);
   }
+  await paladinSpellViews(connection, viewer.campaignId, sheet);
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
   if (row.build) druidSpellOwners(row.build, sheet.calculated.spells, sheet.play);

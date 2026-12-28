@@ -5,6 +5,7 @@ import { actionEntries } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { SPELL_RECALL_MARK } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
+import { auraKnight, growth, restorer } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { predictSheet } from "../predictSheet.js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcBuild, PcClass, PcAttackId, PcPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
@@ -279,6 +280,60 @@ describe("Focus and deep links", () => {
 });
 
 describe("Casting", () => {
+  test("Greater Restoration from Spells needs one effect and explicit confirmed diamond dust", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells(restorer());
+    await user.click(screen.getByRole("button", { name: "Cast Greater Restoration" }));
+    const popup = within(screen.getByRole("dialog", { name: "Cast Greater Restoration" }));
+    await user.selectOptions(popup.getByLabelText("One effect to end"), popup.getByRole("option", { name: /Exhaustion/ }));
+    await user.selectOptions(popup.getByLabelText("Diamond dust · 100+ GP"), "table");
+    const submit = popup.getByRole("button", { name: "Cast Greater Restoration · Action" });
+    const input = popup.getByLabelText("Value supplied (GP)");
+    const agree = popup.getByLabelText("Consume the supplied dust at the table");
+    await user.type(input, "99");
+    await user.click(agree);
+    expect(submit).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, "100");
+    expect(agree).not.toBeChecked();
+    expect(recorder.runs).toHaveLength(0);
+    await user.click(agree);
+    await user.click(submit);
+    expect(recorder.runs).toMatchObject([{ kind: "paladin", action: {
+      kind: "restore", effect: "Exhaustion", dust: { kind: "table", valueGp: 100, consumed: true },
+    } }]);
+  });
+
+  test("an ordinary Paladin aura Cast opens the same focus confirmation and uses the selected slot", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells(auraKnight());
+    await user.click(screen.getByRole("button", { name: "Cast Aura of Life" }));
+    const popup = within(screen.getByRole("dialog", { name: "Cast Aura of Life" }));
+    const picker = popup.getByLabelText("Pay for Aura of Life");
+    await user.selectOptions(picker, within(picker).getByRole("option", { name: /Level 5/ }));
+    await user.click(popup.getByRole("button", { name: "Cast Aura of Life · Action" }));
+    expect(await popup.findByLabelText("Restart this spell")).toBeVisible();
+    expect(recorder.runs).toMatchObject([{
+      kind: "paladin", action: { kind: "spellAura", cast: { spellId: "Aura of Life", payment: { kind: "slot", poolId: "slot:5" } } },
+    }]);
+  });
+
+  test("Plant Growth chooses between an action and eight hours before pricing the same spell", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells(growth());
+    await user.click(screen.getByRole("button", { name: "Cast Plant Growth" }));
+    const popup = screen.getByRole("dialog", { name: "Cast Plant Growth" });
+    const mode = within(popup).getByRole("combobox", { name: /Casting time/ });
+    expect(mode).toHaveValue("overgrowth");
+    await user.selectOptions(mode, "enrichment");
+    expect(popup).toHaveTextContent("Concentrate for 8 hours");
+    expect(recorder.runs).toHaveLength(0);
+    await user.click(castChoices(popup)[0]);
+    expect(recorder.runs).toMatchObject([{
+      kind: "cast", spellId: "growth", plantGrowth: "enrichment", payment: { kind: "slot", poolId: "slot:3" },
+    }]);
+  });
+
   test.each([4, 2])("the slot picker explains Recall and the sheet keeps the server roll of %i visible", async roll => {
     const user = userEvent.setup();
     const fixture = pcCastingFixture("rote");

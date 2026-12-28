@@ -16,6 +16,7 @@ import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from ".
 import { parsePcOriginRef } from "./pcAcquire/origins.js";
 import { PC_HIT_DICE } from "./pcClassRules.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
+import { paladinActionCheck } from "./pcPaladin/validation.js";
 import {
   isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
@@ -308,6 +309,8 @@ const levelRecord: Check = (value, path) => levelFields(value, path)
     : isInput(value) && isInput(value.covered) && (value.rollOwed === undefined || Number(value.covered.by) <= Number(value.level))
       ? issue(`${path}.covered`, "Only a roll still owed can be counted in a total typed at a later level.") : undefined);
 const build = object<PcBuild>({
+  paladinAtonement: optional(object({ classId: id, deity: label, trial: optional((value, path) =>
+    value === "unavailable" ? undefined : catalogId(value, path)) })),
   version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
   species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
   advancement: choices("xp", "milestone"), progressionNotes: optional(longText),
@@ -343,6 +346,7 @@ const build = object<PcBuild>({
   featurePlacements: optional(list(object({ key: text(PC_LIMITS.text, true), hidden: optional(flag), level: optional(integer(1, PC_LIMITS.level)) }))),
   playChoices: optional(object({ actions: optional(playChoiceMap), limitedUses: optional(playChoiceMap) })),
   levels: optional(list(levelRecord, PC_LIMITS.level)),
+  startingHitPoints: optional(choices("max", "keep")),
   originScores: optional(object<PcOriginScores>({
     method: choices("array", "pointBuy", "manual"),
     base: object<PcOriginScores["base"]>(Object.fromEntries(ABILITY_KEYS.map(key => [key, integer(1, 30)])) as Record<PcAbility, Check>),
@@ -417,12 +421,19 @@ const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
+    paladinOath: optional(taggedVariant("kind", {
+      fall: object({ kind: choices("fall"), approved: choices(true) }),
+      correct: object({ kind: choices("correct"), mistaken: choices(true) }),
+      atone: object({ kind: choices("atone"), approved: choices(true), demonstrated: choices(true), deity: label, replacement: catalogId }),
+      replaceTrial: object({ kind: choices("replaceTrial"), approved: choices(true), replacement: catalogId }),
+      trial: object({ kind: choices("trial"), completed: choices(true) }),
+    })),
     mysticReplacements: optional(list(object({ from: featureId, spellId: catalogId }), 2, 1)),
     confirmedMaximum: optional(confirmedMaximum), typedMaximum: optional(confirmed), levelPreparation: optional(levelPreparation),
     scoresCountForMaximum: optional(confirmed), originTexts: optional(confirmed),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, levelPreparation: preparing, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts, mysticReplacements } = value as PcBuildSave;
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, levelPreparation: preparing, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts, mysticReplacements, paladinOath } = value as PcBuildSave;
   // A typed total is a statement about the maximum sent with it, never inferred from a note.
   if (typedMaximum && (!isPlainObject(entity) || entity.hp === undefined)) {
     return { ok: false, issues: [issue("typedMaximum", "A typed maximum needs entity.hp.")] };
@@ -438,6 +449,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
     ...(typedMaximum ? { typedMaximum } : {}),
     ...(scoresCountForMaximum ? { scoresCountForMaximum } : {}),
     ...(originTexts ? { originTexts } : {}),
+    ...(paladinOath ? { paladinOath } : {}),
   };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);
@@ -523,6 +535,9 @@ const startingPackage = optional(object({
   answers: list(object({ key: id, value: label }), 30),
 }));
 const commandFields = {
+  paladin: { action: paladinActionCheck({ object, taggedVariant, choices, integer, optional, list, label, flag, id, poolId, payment,
+    rowId, revision: integer(0, PC_LIMITS.revision),
+    prayer: object({ kind: choices("short"), completed: confirmed, ...shortRestSelection }) }) },
   warcraft: { action: warcraftChecks(checks) },
   wizard: { classId: id, action: wizard.action },
   wizardBook: { classId: id, action: wizard.book },
@@ -544,7 +559,7 @@ const commandFields = {
   monk,
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
-  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, wizard: optional(wizard.cast),
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), wizard: optional(wizard.cast),
     clearcasting: optional(object({ at: integer(1, PC_LIMITS.revision), critical: confirmed })), potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },

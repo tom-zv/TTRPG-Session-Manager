@@ -22,6 +22,7 @@ import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
 import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { FeatureReaction } from "../monk/MonkActions.js";
+import { PaladinActions } from "./paladin/PaladinActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -437,6 +438,7 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions: l
   return (
     <PoolOwnersContext.Provider value={poolOwners}>
     <div ref={listRef} tabIndex={-1} className={styles.actionGroups}>
+      <PaladinActions />
       {entries.length === 0 && <p className={styles.muted}>No actions shown.</p>}
       {TIMINGS.map(({ timing, label }) => {
         const group = entries.filter(entry => entry.timing === timing);

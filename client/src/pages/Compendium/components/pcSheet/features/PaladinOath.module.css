@@ -1,0 +1,32 @@
+.panel,
+.panel label {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-md);
+}
+
+.panel p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.panel select,
+.panel input:not([type="checkbox"]) {
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: var(--control-h);
+}
+
+.panel .check {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  cursor: pointer;
+}

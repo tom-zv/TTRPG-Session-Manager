@@ -5,6 +5,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionIdentity, type PcCatalogOptionSummary,
 } from "shared/DTO/pcCatalog/types.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { oathChoice } from "shared/domain/encounters/dnd5e/pcPaladin/oath.js";
 import { supersededDruidCircle } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { Button } from "src/components/Button/Button.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
@@ -47,6 +48,7 @@ type PcOptionPickerProps = {
 };
 
 export type PcPickerPrerequisites = {
+  paladinLevel?: number;
   /** Alternate printings of an already held class, just like its own excluded ID. */
   exclude?: (row: PcCatalogOptionIdentity) => boolean;
   /** What holds for every result, said once above them. */
@@ -317,7 +319,8 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
   // Browsing references stays read-only. Assignment can follow a link within the caller's allowed kind.
   const allowed = !linked || (assigning && (!filter.kind || filter.kind === shown?.kind));
-  const selected = shown && allowed && available && !shown.placement?.hidden && !excluded(shown)
+  const oathIssue = allowed ? oathChoice(shown, prerequisites?.paladinLevel) : undefined;
+  const selected = shown && allowed && available && !oathIssue && !shown.placement?.hidden && !excluded(shown)
     && (filter.parentId === undefined || !supersededDruidCircle(shown)) ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 
@@ -606,6 +609,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
             {assigning && shown && check?.data?.takenIds?.includes(shown.id) && <p>{TAKEN_WORDS}</p>}
             {assigning && shown && check?.data?.unmetIds.includes(shown.id) && <p>Prerequisite not met</p>}
             {unmetBy(shown) && <p className={styles.unmet}>{unmetBy(shown)}</p>}
+            {oathIssue && <p role="note" className={styles.unmet}>{oathIssue}</p>}
             {shown ? (
               <OptionPreview detail={shown} fixedKind={linked ? undefined : activeKind} onOpenReference={openReference} />
             ) : detail.status === "loading" ? <p role="status">Loading option…</p> : (

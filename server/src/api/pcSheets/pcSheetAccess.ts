@@ -39,6 +39,7 @@ export function setPcAuthorityReader(next: PcAuthorityReader): () => void {
 }
 
 const COMMANDS = Object.keys({
+  paladin: true,
   warcraft: true,
   wizard: true, wizardBook: true, wizardVolume: true,
   cauldron: true,

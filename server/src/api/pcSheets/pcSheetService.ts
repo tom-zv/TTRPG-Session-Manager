@@ -41,6 +41,11 @@ import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/e
 import { pcConstitutionGain, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { isPaladinChoice } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
+import { paladinAfterLevel, restoreStyleCantrips } from "shared/domain/encounters/dnd5e/pcPaladin/styleCantrips.js";
+import { paladinChoiceOnLockedSheet } from "./pcPaladinChoice.js";
+import { resolvePaladinOath } from "./pcPaladinOath.js";
+import { paladinCastFacts } from "./pcPaladinTurn.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -268,6 +273,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     await picks.refuse(resolver, state.build, save.acquire);
     state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
     state = { ...state, build: await resolver.turnedDownMarks(previous, state) };
+    state = { ...state, build: await resolvePaladinOath(resolver, stored, state.build, save, currentDomain.alignment) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { levelPreparation: save.levelPreparation, unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
       async final => {
@@ -398,11 +404,12 @@ async function storeBuild(
   locked = { ...locked, inventory: workshop.inventory };
   const carried = await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer)));
   const armored = locked.row.build || requested.ac !== undefined ? settledArmor : pcWithDerivedFirstArmor(settledArmor, currentDomain, carried);
-  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, armored), { ...currentDomain, ...requested }, locked.row.build);
+  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(held, restoreStyleCantrips(armored, locked.row.play)), { ...currentDomain, ...requested }, locked.row.build);
   const typed = confirmed.typedMaximum === true;
   // A score typed without the maximum following it: what the levels a typed total counts hold of it stays as it was.
   const { constitution, scoresCount } = confirmed;
-  const rebased = constitution === undefined || scoresCount || (typed && requested.hp !== undefined) ? normalized
+  const rebased = typed && requested.hp !== undefined && !normalized.classes.length ? { ...normalized, startingHitPoints: "keep" as const }
+    : constitution === undefined || scoresCount || (typed && requested.hp !== undefined) ? normalized
     : pcWithRebasedCovered(normalized, currentDomain.abilityScores.con, constitution, carried);
   const { build, patch, raised } = settleHpCredit(
     locked, rebased, carried, settleConstitution(locked, rebased, carried, requested, constitution, typed), typed,
@@ -420,7 +427,7 @@ async function storeBuild(
   }
 
   const lockedPlay = workshop.original;
-  const reconciled = reconcilePcPlayState(build, workshop.play, carried);
+  const reconciled = reconcilePcPlayState(build, paladinAfterLevel(locked.row.build, build, workshop.play), carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;
@@ -698,7 +705,7 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"] },
+  live?: { row: PcSheetRow; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"] },
 ) {
   const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
   const stoneWrite = typeof command !== "function" && writesStone(command);
@@ -731,6 +738,7 @@ export async function commandOnLockedSheet(
     return rules ? [[row.rowId, rules] as const] : [];
   }));
   const splitRowId = newInventoryRowId();
+  const facts = await paladinCastFacts(connection, viewer.campaignId, input, chosen);
   const wizardPick = bookWrite && chosen.kind === "wizardBook" ? await readWizardPick(connection, input, chosen) : undefined;
   const wizardBeast = chosen.kind === "cast" && chosen.wizard?.shape
     ? await readWizardBeast(connection, locked.context.campaignId, input.build, input.play, chosen.wizard.shape.beastId) : undefined;
@@ -751,6 +759,7 @@ export async function commandOnLockedSheet(
   const monkCasting = style ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), catalog } : { catalog };
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
+    ...facts, paladinBoardTurn: live?.paladinBoardTurn,
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, artificerLive: live?.artificerLive,
     druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
@@ -833,6 +842,11 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
   if (command.kind === "settleMaxHp") return settleMaxHp(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
   const result = await withTransaction(dnd5ePool, async connection => {
+    if (command.kind === "paladin" && isPaladinChoice(command.action)) {
+      const locked = await lockSheet(connection, entityId, viewer, true);
+      const { build, play } = await paladinChoiceOnLockedSheet(connection, viewer, locked, command.action, command.expected);
+      return storeBuild(connection, entityId, viewer, locked, build, {}, { effect: { play } });
+    }
     const { locked, input, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
     const land = landAtRest(command);
     if (land && row.build) {

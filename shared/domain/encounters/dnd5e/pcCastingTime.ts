@@ -5,6 +5,8 @@ import type { PcCastOutcome } from "./pcResources.js";
 
 export interface PcCastRules {
   catalog?: PcCastingLookup;
+  /** The current visible printing, after resolving a linked cast on the locked sheet. */
+  printed?: { castingTime?: string; concentration?: boolean };
   /** Only a verified choice of the longer casting time, e.g. Plant Growth. */
   longCast?: boolean;
   /** A verified use of Awakened Spellbook (TCE p79) removes the extra ten minutes only. */
@@ -31,10 +33,10 @@ type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" 
 /** XPHB pp236, 246, 295, 363. Separate concentrating during a long casting from
  * maintaining the finished spell. An action from Pact of the Chain replaces the hour. */
 export function pcCastTiming(
-  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual }: PcCastRules = {},
+  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, printed }: PcCastRules = {},
 ): PcCastTiming {
-  const details = spell.details ?? catalog?.(spell);
-  const first = details?.castingTime.split(/\s+or\s+/i, 1)[0];
+  const details = printed ?? spell.details ?? catalog?.(spell);
+  const first = details?.castingTime?.split(/\s+or\s+/i, 1)[0];
   const chain = payment.kind === "atWill" && spell.binding?.kind === "chain";
   const printedLong = first ? /^\s*(?:[1-9]\d*\s+)?(?:minutes?|hours?)\b/i.test(first)
     : spell.magic?.castingUnit === "minute" || spell.magic?.castingUnit === "hour";

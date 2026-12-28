@@ -214,6 +214,24 @@ describe("the Level stop takes a level as the dialog did", () => {
     expect(entity).toEqual({ hp: 19 });
   });
 
+  test("Wizard 1 taken as character level 4 gets the later-level average and roll options", async () => {
+    const wizard: PcCatalogOptionDetail = { ...runeguard, id: 8812, name: "Wizard", references: [], choices: [], metadata: { hitDie: { count: 1, faces: 6 } } };
+    const user = userEvent.setup();
+    const { recorder } = renderBuild({}, [...runeguardCatalog(), wizard]);
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    await user.click(await picker.findByRole("option", { name: /^Wizard\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Wizard" }));
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("radio", { name: "Average (4)" })).toBeChecked();
+    expect(stop.getByRole("radio", { name: "Roll" })).toBeVisible();
+    expect(stop.queryByRole("radio", { name: /Class maximum/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.levels?.at(-1)).toMatchObject({ level: 4, hp: { method: "average", value: 4 } });
+  });
+
   test("another class taken for the level replaces Runeguard 3 → 4 and can be undone", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild();

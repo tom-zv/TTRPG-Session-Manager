@@ -73,7 +73,9 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
     const command = validatePcSheetCommand(req.body);
     if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
     const sheet = await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value);
-    if (WRITES_STAT_BLOCK.has(command.value.kind) || settledMaximum(command.value, sheet)
+    const action = command.value.kind === "paladin" && command.value.action;
+    const gear = action && action.kind === "restore" && (action.attunement || action.dust?.kind === "carried");
+    if (gear || WRITES_STAT_BLOCK.has(command.value.kind) || settledMaximum(command.value, sheet)
       || ((command.value.kind === "artificer" || command.value.kind === "startingGear" || command.value.kind === "cauldron") && sheet.revisions.inventory !== command.value.expected.inventory)
       || (command.value.kind === "cast" && command.value.potionId !== undefined)
       || (command.value.kind === "rest" && sheet.play.artificer)) notifyEntityTemplateUpdated(entityId);

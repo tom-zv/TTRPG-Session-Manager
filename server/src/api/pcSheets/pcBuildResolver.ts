@@ -93,7 +93,7 @@ const CLASS_OPTION_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "clas
 const linked = (selection: PcFeatureChoiceSelection) => selection.catalogId !== undefined || selection.spellId !== undefined;
 
 /** A compendium spell against a catalog spell filter. */
-function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags): boolean {
+export function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags): boolean {
   const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
   const tagged = (type: string) => new Set(found.tags.filter(tag => tag.tag_type === type).map(tag => lower(tag.tag)));
   const { spell } = found;

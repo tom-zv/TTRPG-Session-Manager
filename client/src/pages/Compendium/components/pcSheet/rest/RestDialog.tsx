@@ -41,6 +41,9 @@ type Draft = {
 
 const EMPTY: Draft = { rolls: [], optional: [], recoveries: {}, arcane: {}, dawn: true };
 
+// Prayer of Healing uses the same Short Rest controls and the same choices within the paid cast.
+export { EMPTY as emptyRestDraft, HitDiceSection, RecoveryChoices, ArcaneRecoveryChoice, restSelection, previewRest };
+
 /** The rest selection exactly as it will be sent. */
 function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)

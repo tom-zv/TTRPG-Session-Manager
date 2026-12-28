@@ -3,10 +3,14 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
+import { paladinBoardEffects, paladinBoundary } from "./paladinBoard.js";
+import { paladinChange, restorePaladinState, type PaladinChange } from "./history/paladinHistory.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
+import { hasPaladinCover, hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { bindWizard, carryWizardSaves, wizardBoardEffects, type WizardConsequence } from "./wizardBoard.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
@@ -86,10 +90,10 @@ function combatProjection(instance: DnD5eEntityState) {
 
 function boardArmor(row: PcSheetRow) {
   const wizard = row.play?.wizards?.flatMap(state => state.singing || state.form ? [[state.classId, state.singing, state.form?.at]] : []);
-  return [druidBoardArmor(row), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
+  return [druidBoardArmor(row), hasPaladinCover(row.build, row.play), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
 }
 
-function druidTurn(snapshot: DnD5eEncounterState, instanceId: number) {
+function boundTurn(snapshot: DnD5eEncounterState, instanceId: number) {
   return currentSlot(rosterState(snapshot))?.memberIds.includes(instanceId) ?? false;
 }
 
@@ -122,12 +126,14 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   if (live.campaignId !== viewer.campaignId || ((instance.hidden || instance.inReserve) && !viewer.isGm)) {
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
+  const authority = livePcAuthority(snapshot, instance, row.play);
+  if (row.build && paladinOf(row.build)) authority.combat.ownTurn = boundTurn(snapshot, instance.instanceId);
   return {
     authority: {
-      ...livePcAuthority(snapshot, instance, row.play),
+      ...authority,
       currentRound: snapshot.currentRound,
       encounterName: live.encounterName,
-      ...(row.build && pcDruid(row.build) && { druidTurn: druidTurn(snapshot, instance.instanceId) }),
+      ...(row.build && pcDruid(row.build) && { druidTurn: boundTurn(snapshot, instance.instanceId) }),
     },
     liveActions: !instance.inReserve && (viewer.isGm || !instance.inGrave),
   };
@@ -211,6 +217,13 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
       pc.playChanged = true;
     }
   }
+  if (pc.row.play?.paladin) {
+    const play = enterPaladinRound(pc.row.play, round);
+    if (play !== pc.row.play) {
+      pc.row.play = play;
+      pc.playChanged = true;
+    }
+  }
   pc.row.binding = binding;
   pc.bindingChanged = true;
   if (pc.row.play?.monk) {
@@ -280,9 +293,11 @@ export interface RestorePoolExtras {
   wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardState>[1] };
   /** The Monk state to leave. Null removes it. */
   monk?: PcPlayState["monk"] | null;
+  paladin?: PcPlayState["paladin"] | null;
 }
 
 export class PcEncounterAuthority {
+  readonly paladinChanges: PaladinChange[] = [];
   readonly monkChanges: MonkBoardChange[] = [];
   private readonly now = Date.now();
   /** A command or correction already resolved all the affected classes for this member. */
@@ -320,6 +335,8 @@ export class PcEncounterAuthority {
     if (change) this.druidChanges.push(change);
     const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
+    const paladin = after.play && paladinChange(entityId, instanceId, before, after.play, use.kind);
+    if (paladin) this.paladinChanges.push(paladin);
     const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
       before.buildRevision, use.kind === "field");
     if (field) this.artificerFields.push(field);
@@ -329,6 +346,24 @@ export class PcEncounterAuthority {
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;
     this.written.add(entityId);
+  }
+
+  updatePaladins(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
+    if (state.phase !== "running" || this.selection !== state.id) return;
+    const after = rosterState(state);
+    const turn = paladinBoundary(before, after, applied);
+    for (const member of state.entityStates) {
+      const { templateId, instanceId } = member;
+      const pc = this.pcs.get(templateId);
+      if (!pc?.row.play?.paladin || !this.isBound(templateId, instanceId)) continue;
+      const next = paladinBoardEffects(pc.row.play, member, applied, turn, pc.original.playRevision + 1, { before, after });
+      const change = paladinChange(templateId, instanceId, pc.row, next);
+      if (!change) continue;
+      this.paladinChanges.push(change);
+      pc.row.play = next;
+      if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
+      pc.playChanged = true;
+    }
   }
 
   readonly wizardChanges: WizardChange[] = [];
@@ -483,6 +518,7 @@ export class PcEncounterAuthority {
     play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
     play = restoreWizardState(play, wizard?.state);
     play = restoreDruidState(play, druid);
+    play = restorePaladinState(play, extras?.paladin);
     if (!stands.size && play === current && !druid && monk === undefined) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) {
@@ -876,7 +912,7 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
-          !(row.build && pcDruid(row.build) && druidTurn(next, instance.instanceId) !== druidTurn(pc.live.snapshot, instance.instanceId)) &&
+          !(row.build && (pcDruid(row.build) || paladinOf(row.build)) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
           sameJson(combatProjection(instance), combatProjection(previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";

@@ -98,6 +98,8 @@ export type DnD5eInventoryItemLink = {
  * read's campaign can see the item, also in a GM's read, so every viewer calculates the same sheet.
  */
 export type DnD5eInventoryItemRules = {
+  /** Amulet of the Devout, TCE. Its daily use belongs to the attuned copy. */
+  devout?: true;
   /** Exact identity of a visible, unedited item with special spell bonus requirements. */
   castingItem?: PcCastingItem;
   /** The three printed states of the Hide of the Feral Guardian. */
@@ -118,7 +120,7 @@ export type DnD5eInventoryItemRules = {
   /** The Strength score armor asks for, or it slows its wearer. */
   strength?: number;
   /** A weapon's own attack, with the catalog's name and rarity (absent for `none`), which rows without `item` carry only here. */
-  weapon?: { name?: string; rarity?: ItemRarity; damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
+  weapon?: { name?: string; printed?: true; rarity?: ItemRarity; damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
 };
 
 /**

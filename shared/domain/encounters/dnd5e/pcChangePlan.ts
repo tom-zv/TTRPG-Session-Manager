@@ -259,6 +259,9 @@ function planChange(
       draft.build = { ...draft.build, levels: left.filter(record => record.level < change.fromLevel) };
       // A species unlock follows total level, even when the lost level was in a different class.
       const total = pcTotalLevel({ ...draft.build, classes: draft.classes });
+      // The 1 HP floor left when the first die goes is not a maximum the player chose. A kept maximum survives undo.
+      const first = gone.find(row => row.level === 1);
+      if (!total && first) draft.build = { ...draft.build, startingHitPoints: first.hp || first.rollOwed ? "max" : "keep" };
       // A feat that stays loses only the mastery picks of its awards above the new character level (06-R6).
       draft.build = { ...draft.build, features: draft.build.features.map(feature => feature.source.catalogId === undefined ? feature
         : pcFeatureMasteryThroughLevel(feature, draft.options.get(feature.source.catalogId), total)) };

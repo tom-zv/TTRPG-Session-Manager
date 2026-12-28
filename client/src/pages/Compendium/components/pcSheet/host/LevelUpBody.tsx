@@ -7,7 +7,7 @@ import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId
 import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcCoveredLevels, pcOwesRoll, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcCoveredLevels, pcOwesRoll, pcTotalLevel, pcWithFirstMaximum } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
 import { classPrintings } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
@@ -28,6 +28,7 @@ import { blankHint } from "../build/blankHint.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, linkedName } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { usePaladinOath } from "../features/PaladinOath.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
@@ -85,14 +86,15 @@ export type LevelUpState = {
 };
 
 /**
- * A fresh level-up. A build without a class takes its first level: the class maximum is preselected when
- * the stored maximum (`hp`) is still the creation default, keeping that maximum otherwise (design §9).
+ * Use the first maximum left by an undo or manual edit. Older classless builds have only the typed
+ * note or a maximum different from the creation default to show what the player chose.
  */
 export const initialLevelUp = (build: PcBuild, hp?: number): LevelUpState => ({
   classId: build.classes.length === 1 ? build.classes[0].id : undefined,
   answers: NO_ANSWERS,
   hitPoints: {
-    method: build.classes.length > 0 ? "average" : hp === undefined || hp === DEFAULT_PLAYER_CHARACTER.hp ? "max" : "keep",
+    method: build.classes.length > 0 ? "average" : build.startingHitPoints ??
+      (build.customNotes?.some(note => note.kind === "typedValue" && note.decision === "hp") || (hp !== undefined && hp !== DEFAULT_PLAYER_CHARACTER.hp) ? "keep" : "max"),
     value: "",
   },
   startLevel: pcTotalLevel(build),
@@ -190,6 +192,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // characterLevelOf says 1 for a build without classes too: only the total says this is the first level.
   const firstLevel = total === 0;
   const chosen = state.newClass ? undefined : previous.classes.find(entry => entry.id === state.classId);
+  const oath = usePaladinOath(sheet, chosen?.id, state.subclass, chosen && chosen.level + 1);
   const ready = state.newClass !== undefined || chosen !== undefined;
   const leveled = ready ? Object.values(state.outside ?? {}).reduce((build, entry) => addFeature(build, entry.feature), levelledBuild(previous, state)) : previous;
   // A class that is not in the Compendium gives nothing by itself: the player names what the level gives (design §5, J4 case 3).
@@ -335,7 +338,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   ]);
 
   const submit = async () => {
-    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked) return;
+    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked || oath.issue) return;
     const problems = [
       ...exchanges?.issues ?? [],
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
@@ -371,6 +374,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const kept_ = liveNotes(previous).filter(note => !replaced.has(note.decision) && !taken.has(note.decision));
     const notes = [...kept_, ...added];
     const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...earlierLevels, record] } : {}) };
+    const recorded = firstLevel ? pcWithFirstMaximum(levelled, keepMaximum) : levelled;
     const preparing = spellsToPrepare(spellAsk, spellsTaken);
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
@@ -379,11 +383,11 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       } : {}),
       ...(exchanges?.requests.length ? { mysticReplacements: exchanges.requests } : {}),
       // The class spells go into the class's source in this save; a class acquired here finds that source.
-      build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
+      build: spellAsk ? withClassSpells(recorded, spellAsk, spellsTaken) : recorded,
       ...(!bound && baseHp !== undefined ? { entity: { hp: baseHp }, ...(typedTotal ? { typedMaximum: true as const } : {}) } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
-    const decoded = validatePcBuildSave(change);
+    const decoded = validatePcBuildSave(oath.confirm(change));
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
     setIssues([...problems, ...invalid]);
     setRefused({ lines: {}, other: [] });
@@ -477,7 +481,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
-      prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort } : undefined}
+      prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort, paladinLevel: chosen && chosen.level + 1 } : undefined}
       // Independent additions are judged on the pending build; class and subclass browsing stay unassigned.
       assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build, undefined,
         outsidePicker ? [outsideFeatureId(outsidePicker.outside)] : levelFeat ? [levelFeat.id] : []) : undefined}
@@ -722,17 +726,21 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
 
   if (offersSubclass) decisions.push({
     key: "subclass",
-    label: chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
+    label: oath.trial ? "Oath trial" : chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
     state: state.subclass ? "done" : "open",
     answer: state.subclass?.name ?? "Not chosen",
+    ...oath.inProgress,
     unmet: subclassShort && `Prerequisite not met: ${subclassShort}`,
     actions: (
       <>
-        {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
+        {oath.trial && !state.subclass ? <Button size="sm" onClick={() => {
+          if (oath.goal) set({ subclass: pcBuildOrigin(oath.goal) });
+          focus.set("subclass");
+        }}>{oath.goal ? "Complete trial…" : "Review trial…"}</Button> : !oath.trial && catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}
         {state.subclass && <Button size="sm" variant="ghost" onClick={() => set({ subclass: undefined })}>Clear</Button>}
       </>
     ),
-    workspace: inWorkspace("subclass") ?? (catalog ? undefined : (
+    workspace: inWorkspace("subclass") ?? oath.panel ?? (catalog ? undefined : (
       <p className={styles.muted}>The Compendium is not available here, so the subclass cannot be chosen.</p>
     )),
   });
@@ -766,7 +774,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const subclassDue = parentId !== undefined && chosen !== undefined && subclassAt !== undefined && chosen.level + 1 >= subclassAt;
   // A Spells row not chosen in full stays open too, as its row says (p4-U5).
   const spellsBlank = spellAsk !== undefined && !classSpellsAnswer(spellAsk, spellsTaken).done;
-  const blank = (offersSubclass && subclassDue && !state.subclass ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0) + (spellsBlank ? 1 : 0);
+  const blank = (offersSubclass && subclassDue && !state.subclass && !oath.trial ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0) + (spellsBlank ? 1 : 0);
   decisions.push(...rowsFor(otherNodes));
 
   if (spellAsk) {
@@ -968,7 +976,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></> : "Confirm saves this level.")}
+      hint={blocked ?? oath.issue ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></>
+        : oath.inProgress ? "Confirm saves this level and keeps the trial open at Paladin level 3." : "Confirm saves this level.")}
       hintId={blockedId}
       actions={(
         <>
@@ -976,7 +985,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined}
+            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined || !!oath.issue}
             loading={command.pending}
             aria-describedby={blocked || !ready ? blockedId : undefined}
           >

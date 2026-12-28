@@ -61,6 +61,22 @@ export function pcSettledLevel(record: PcLevelRecord): PcLevelRecord {
 /** Whether the level's roll is still to be recorded, and counted in no maximum. */
 export const pcOwesRoll = (record: PcLevelRecord): boolean => record.rollOwed === true && !record.covered;
 
+/** A kept maximum pays the first level without recording a die. An encounter can leave it genuinely unanswered. */
+export const pcKeptFirstMaximum = (build: PcBuild, record: PcLevelRecord): boolean =>
+  record.level === 1 && !record.hp && !record.rollOwed && build.startingHitPoints === "keep";
+
+/** A recorded maximum replaces both the classless preference and any earlier hand-entered maximum. */
+export function pcWithFirstMaximum(build: PcBuild, keep: boolean): PcBuild {
+  if (keep) return { ...build, startingHitPoints: "keep" };
+  const next = { ...build };
+  delete next.startingHitPoints;
+  if (next.customNotes) {
+    next.customNotes = next.customNotes.filter(note => note.decision !== "hp");
+    if (!next.customNotes.length) delete next.customNotes;
+  }
+  return next;
+}
+
 /** `records` once a whole maximum is typed at level `by`, at the own Constitution `modifier`: it counts each roll still owed. */
 export const pcCoveredLevels = (records: readonly PcLevelRecord[], by: number, modifier: number): PcLevelRecord[] =>
   records.map(record => pcOwesRoll(record) && record.level < by ? { ...record, covered: { by, modifier } } : record);

@@ -239,6 +239,7 @@ function withStatBlockVitals(build: PcBuild, held: number, con: number, rows: re
   const credit = typed === undefined ? pcRebasedCredit(build, held, con, rows, build.hpCredit)
     : pcSettledMaximum(settled, rows, { base: typed, credit: build.hpCredit, held, con, typed: true }).credit;
   const credited: PcBuild = { ...settled, hpCredit: credit };
+  if (typed !== undefined && !credited.classes.length) credited.startingHitPoints = "keep";
   if (credit === 0) delete credited.hpCredit;
   return credited;
 }

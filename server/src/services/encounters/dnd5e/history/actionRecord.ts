@@ -108,6 +108,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reviewedDamage?: ReviewedDamage;
   /** Only on a named reaction. */
   sheetUse?: SheetUse;
+  /** Private effects changed by this board action. Never added to the public replay. */
+  paladin?: import("./paladinHistory.js").PaladinChange[];
   /** Bound Defensive Fields raised, refreshed or spent by this action. Private journal data only. */
   artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
   /** Private sheet costs and status changes. Never replayed to clients. */

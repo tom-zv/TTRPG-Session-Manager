@@ -1,6 +1,8 @@
 import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
 import { VitalsPreview } from "./VitalsPreview.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
+import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { usePaladinOath } from "../features/PaladinOath.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
@@ -11,7 +13,7 @@ import { pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/shared
 import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
-import { pcSettledLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcKeptFirstMaximum, pcSettledLevel, pcWithFirstMaximum } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -160,7 +162,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // Each class that lacks a subclass here has its own decision (X37): the answers by class.
   const [subclasses, setSubclasses] = useState<Record<string, PcBuildOrigin>>({});
   // Unanswered until the player picks Average or Roll, so a save of another answer here adds no hit points (08-R3).
-  const [hp, setHp] = useState<{ method?: "average" | "roll"; value: string }>({ value: "" });
+  const [hp, setHp] = useState<{ method?: "max" | "keep" | "average" | "roll"; value: string }>({ value: "" });
   // The decision key whose subclass chooser is open.
   const [picker, setPicker] = useState<string | null>(null);
   // The Ability Score Improvement lines (by decision key) answered with a feat taken at their level (work item 6).
@@ -174,6 +176,12 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   const subclassesOpen = decisions.filter((decision): decision is Extract<OpenDecision, { kind: "subclass" }> => decision.kind === "subclass");
   const chosenSubclasses = subclassesOpen.flatMap(decision => subclasses[decision.key] ? [{ decision, subclass: subclasses[decision.key] }] : []);
+  const oathOwner = paladinOf(sheet.build)?.entry.id;
+  // A pre-Update class has no mark yet. Its newly selected oath still has to meet the current requirements.
+  const newOaths = (catalog?.useDetails ?? noDetails)(oathOwner ? [] : chosenSubclasses.flatMap(({ subclass }) => subclass.catalogId ?? [])).options;
+  const oathRow = subclassesOpen.find(decision => decision.classId === oathOwner)
+    ?? chosenSubclasses.find(({ subclass }) => subclass.catalogId && newOaths.get(subclass.catalogId)?.metadata.paladin)?.decision;
+  const oath = usePaladinOath(sheet, oathRow?.classId, oathRow && subclasses[oathRow.key]);
   const hpOpen = decisions.find(decision => decision.kind === "hp");
   const previous = sheet.build;
   const asiTaken = decisions.flatMap(decision => decision.kind === "line" && decision.asiFeat && featsTaken[decision.key] ? [{ decision, asiFeat: decision.asiFeat }] : []);
@@ -253,27 +261,36 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   const faces = entry?.hitDie;
   const con = scoreModifier(sheet.entity.abilityScores.con);
-  const roll = hp.method === undefined ? undefined : hp.method === "average" ? (faces ? average(faces) : undefined) : Number(hp.value);
+  const first = record?.level === 1;
+  const kept = !!record && pcKeptFirstMaximum(previous, record);
+  const roll = first ? (hp.method === "max" ? faces : undefined)
+    : hp.method === "average" && faces ? average(faces) : hp.method === "roll" && hp.value.trim() ? Number(hp.value) : undefined;
   const validRoll = roll !== undefined && Number.isInteger(roll) && roll >= 1 && (!faces || roll <= faces);
-  const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");
+  const keep = first && hp.method === "keep";
+  const hpAnswered = !bound && (hpOpen !== undefined || kept) && (validRoll || (keep && !kept));
   const gained = hpAnswered && roll !== undefined ? Math.max(1, roll + con) : undefined;
 
   // The roll is sent at the Constitution held. The save then moves every level once for an increase answered with it.
-  const baseHp = gained === undefined ? undefined : Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained);
-  const levels = hpAnswered && record && roll !== undefined && hp.method
-    ? previous.levels?.map(entry => entry.level === record.level ? { ...pcSettledLevel(entry), hp: { method: hp.method!, value: roll } } : entry)
+  // Level 1 replaces the placeholder. Later recorded gains and the credit already counted by the server stay in the base.
+  const base = first ? (previous.levels ?? []).reduce((sum, row) =>
+    row.level > 1 && row.hp ? sum + Math.max(1, row.hp.value + con) : sum, previous.hpCredit ?? 0) : sheet.entity.hp;
+  const baseHp = gained === undefined ? undefined : Math.max(1, Math.min(PLAYER_CHARACTER_LIMITS.hp[1], base + gained));
+  const die = hp.method && hp.method !== "keep" && roll !== undefined ? { method: hp.method, value: roll } : undefined;
+  const levels = hpAnswered && record
+    ? previous.levels?.map(entry => entry.level === record.level ? { ...pcSettledLevel(entry), ...(die ? { hp: die } : {}) } : entry)
     : undefined;
   const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, dropped, preview, answers, { hp: baseHp, levels });
 
   // A choice answered here that the character had typed an answer to before it became a list (R1): the typed mark goes in the same save.
   const retyped: { item: AcquireItem; key: string }[] = [];
-  const changed = displaced.size > 0 || preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || resets.size > 0
+  const changed = !!oath.replace || displaced.size > 0 || preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || resets.size > 0
     || !sameJson(withTypedAnswers(next, preview), next);
   const reset = () => {
     onSettled?.();
     setFeatsTaken({});
     setAnswers(NO_ANSWERS);
     setSubclasses({});
+    oath.changeTrial();
     setPicker(null);
     setHp({ value: "" });
     setRefused({ lines: {}, other: [] });
@@ -281,15 +298,16 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   };
 
   const submit = async () => {
-    if (!changed || preview.loading || heldOptions.loading || vitalsLoading || command.locked || blocked) return;
+    if (!changed || preview.loading || heldOptions.loading || vitalsLoading || command.locked || blocked || oath.issue) return;
     const problems = preview.invalid ? ["Finish or clear the half-answered choices."] : [];
+    const answered = { ...withoutTypedAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), retyped), ...(levels ? { levels } : {}) };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withoutTypedAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), retyped), ...(levels ? { levels } : {}) },
+      build: first && hpAnswered ? pcWithFirstMaximum(answered, keep) : answered,
       ...(baseHp !== undefined ? { entity: { hp: baseHp } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
-    const decoded = validatePcBuildSave(change);
+    const decoded = validatePcBuildSave(oath.confirm(change));
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
     setIssues([...problems, ...invalid]);
     setRefused({ lines: {}, other: [] });
@@ -518,6 +536,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       return rest;
     });
     const picking = picker === open.key;
+    const trial = open === oathRow && oath.trial;
     const chooser = (
       <PcOptionPicker
         isOpen={picking}
@@ -529,10 +548,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           setPicker(null);
         }}
         onPick={option => {
-          choose(pcBuildOrigin(option));
+          if (trial) oath.changeTrial(option);
+          else choose(pcBuildOrigin(option));
           setPicker(null);
         }}
-        onCustom={name => {
+        onCustom={trial ? undefined : name => {
           choose({ name });
           setPicker(null);
         }}
@@ -540,15 +560,20 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     );
     rows.push({
       key: open.key,
-      label: owner ? `Subclass · arrives at ${owner.origin.name} ${open.level}` : "Subclass",
+      label: trial ? "Oath trial" : owner ? `Subclass · arrives at ${owner.origin.name} ${open.level}` : "Subclass",
       state: subclass ? "done" : "open",
       answer: subclass?.name ?? "None chosen",
+      ...(trial && oath.inProgress),
       actions: catalog && (
         <>
-          <Button size="sm" variant="secondary" onClick={() => {
+          {trial && !subclass && !!oath.goal && !oath.replace && <Button size="sm" onClick={() => {
+            if (oath.goal) choose(pcBuildOrigin(oath.goal));
+            focus.set(open.key);
+          }}>Complete trial…</Button>}
+          {(!trial || !subclass) && <Button size="sm" variant="secondary" onClick={() => {
             focus.set(open.key);
             setPicker(open.key);
-          }}>{subclass ? "Change…" : "Choose…"}</Button>
+          }}>{trial ? "Change trial oath…" : subclass ? "Change…" : "Choose…"}</Button>}
           {subclass && <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>Clear</Button>}
         </>
       ),
@@ -556,7 +581,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
         <>
           {inPlace && picking && chooser}
           {!inPlace && chooser}
-          {!picking && (
+          {!picking && open === oathRow && oath.panel}
+          {!picking && !trial && (
             <p className={styles.muted}>
               {subclass ? `${subclass.name} arrived at ${owner?.origin.name ?? "the class"} ${open.level}.`
                 : catalog ? "Choose the subclass this character took." : "The Compendium is not available here, so the subclass cannot be chosen."}
@@ -583,9 +609,21 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     } : {
       key: hpOpen?.key ?? "hp",
       label: "Hit points",
-      state: bound ? "done" : hpAnswered ? "done" : "open",
-      answer: bound ? "The encounter controls hit points" : gained !== undefined ? `Max HP ${sheet.entity.hp} → ${vitals.maximum}` : "Not recorded",
-      workspace: bound ? <p className={styles.muted}>The encounter controls hit points. Enter them once it ends.</p> : (
+      state: bound || hpAnswered || kept ? "done" : "open",
+      answer: bound ? "The encounter controls hit points" : gained !== undefined ? `Max HP ${sheet.entity.hp} → ${vitals.maximum}`
+        : kept || keep ? `Max HP stays ${sheet.entity.hp}` : "Not recorded",
+      workspace: bound ? <p className={styles.muted}>The encounter controls hit points. Enter them once it ends.</p> : first ? (
+        <div className={styles.hpRow}>
+          <label className={styles.check}>
+            <input type="radio" name={`${hintId}-hp`} checked={hp.method === "max"} disabled={!faces} onChange={() => setHp({ method: "max", value: "" })} />
+            <span>Class maximum{faces ? ` (${Math.max(1, faces + con)})` : ""}</span>
+          </label>
+          <label className={styles.check}>
+            <input type="radio" name={`${hintId}-hp`} checked={keep || (kept && hp.method === undefined)} onChange={() => setHp({ method: "keep", value: "" })} />
+            <span>Keep the current maximum ({sheet.entity.hp})</span>
+          </label>
+        </div>
+      ) : (
         <div className={styles.hpRow}>
           <label className={styles.check}>
             <input type="radio" name={`${hintId}-hp`} checked={hp.method === "average"} onChange={() => setHp({ method: "average", value: "" })} />
@@ -736,7 +774,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   const heading = `Level ${stop.level}`;
   const hasOpen = decisions.length > 0;
-  const editing = editable.some(({ item, choice }) => answers.choices[acquireItemId(item)]?.[choice.key]?.dirty);
+  const editing = hpAnswered || editable.some(({ item, choice }) => answers.choices[acquireItemId(item)]?.[choice.key]?.dirty);
   const headingNote = entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel}${hasOpen ? "" : " · finished"}` : hasOpen ? undefined : "Finished";
   // A refused line drawn in its own row says so there; the others are listed with a way to leave them out (L4).
   const inRows = new Set(decisions.flatMap(decision => decision.kind === "line" ? nodeOf(decision.item)?.lines.filter(view => view.line.key === decision.line.key).map(view => view.id) ?? [] : []));
@@ -780,9 +818,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <CommandNote command={command} />
         </>
       )}
-      hint={hasOpen
-        ? blocked ?? `${decisions.length} open ${decisions.length === 1 ? "decision" : "decisions"}. Answers are saved as one change; the level stays as it was taken.`
-        : editing ? blocked ?? "Save the updated answers for this level." : "Nothing to confirm on a finished stop."}
+      hint={oath.issue ?? (hasOpen
+        ? blocked ?? (oath.inProgress && decisions.length === 1 ? "The trial stays open until you complete it."
+          : `${decisions.length} open ${decisions.length === 1 ? "decision" : "decisions"}. Answers are saved as one change; the level stays as it was taken.`)
+        : editing ? blocked ?? "Save the updated answers for this level." : "Nothing to confirm on a finished stop.")}
       hintId={hintId}
       actions={(hasOpen || editing) && (
         <>
@@ -790,7 +829,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <Button
             type="submit"
             variant="primary"
-            disabled={!changed || command.locked || preview.loading || heldOptions.loading || vitalsLoading || blocked !== undefined}
+            disabled={!changed || command.locked || preview.loading || heldOptions.loading || vitalsLoading || blocked !== undefined || !!oath.issue}
             loading={command.pending}
             aria-describedby={blocked ? hintId : undefined}
           >

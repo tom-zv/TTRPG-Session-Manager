@@ -8,7 +8,7 @@ import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/origin
 import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { asiFeatId, pcAvailableLevel, pcKeptFirstMaximum, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
@@ -643,7 +643,7 @@ export function openDecisions(
 
   for (const record of records) {
     // A roll a later typed total counts is not asked.
-    if (record.hp || record.covered) continue;
+    if (record.hp || record.covered || pcKeptFirstMaximum(build, record)) continue;
     const stop: StopKey = `level:${record.level}`;
     decisions.push({ kind: "hp", key: `${stop}:hp`, stop, label: "Hit points", record });
   }

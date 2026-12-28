@@ -17,6 +17,7 @@ import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
 import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
+import { paladinStands } from "./paladinHistory.js";
 import { druidStands } from "./druidHistory.js";
 import { paymentOwners } from "./sheetPayments.js";
 import { monkBoardStands } from "./monkHistory.js";
@@ -90,6 +91,7 @@ export async function prepareReversal(
   }
   const plan = planReversal({
     ...run, state, history, bindings, druids: await druidStands(transaction, selected, true),
+    paladins: await paladinStands(transaction, selected, true),
     wizards: await wizardStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
     boardMonks: await monkBoardStands(transaction, selected, true),
@@ -113,7 +115,7 @@ export async function prepareReversal(
   const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys(),
+  for (const entityId of new Set([...plan.pools.keys(), ...plan.paladins.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys(),
     ...plan.wizards.keys(), ...plan.casts.keys()])) {
     const reactions = sequence.flatMap(({ operationId, sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer && !keptArtificer.has(operationId) ? [sheetUse.artificer] : []);
@@ -124,17 +126,19 @@ export async function prepareReversal(
     }
     const stands = plan.pools.get(entityId);
     const fields = plan.artificerFields.get(entityId) ?? [];
+    const paladin = plan.paladins.get(entityId);
     const druid = plan.druids.get(entityId);
     // Null removes the Monk state, so only an absent entry means no change.
     const monk = plan.monks.get(entityId);
     const casts = plan.casts.get(entityId);
     const state = plan.wizards.get(entityId);
-    if (!casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined) continue;
+    if (!casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined && paladin === undefined) continue;
     pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
       ...((reactions.length || fields.length) && { artificer: { reactions, fields } }),
       ...((casts || state) && { wizard: { casts, state } }),
       ...(druid && { druid }),
+      ...(paladin !== undefined && { paladin }),
       ...(monk !== undefined && { monk }),
     });
   }

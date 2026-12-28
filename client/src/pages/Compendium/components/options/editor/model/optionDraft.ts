@@ -4,6 +4,7 @@ import type {
 
 /** Every metadata field the editor knows. They sit beside the option's own fields in the draft. */
 const METADATA_KEYS = [
+  "paladin",
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
   "subclassEntryLevel", "sizes", "speeds", "speedBranches", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
   "spellcasting", "spellChanges", "repeatable", "resources", "tableColumns", "poolRules", "primaryAbilities", "groups", "replacesParentGrants", "replacesClassFeatures", "defenses", "senseEffects",

@@ -4,6 +4,7 @@ import type {
   PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
 import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
+import { paladinActions } from "./pcPaladin/reactions.js";
 import { withFlashTiming } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
 import { pcCastingRows } from "./pcClassPreparations.js";
@@ -62,7 +63,7 @@ export function catalogCastingTimes(spells: readonly SpellSummary[]): (spell: Pc
 }
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
-function spellTiming(castingTime: string | undefined): PcTiming {
+export function spellTiming(castingTime: string | undefined): PcTiming {
   const unit = /^\s*(?:\d+\s+)?(bonus action|reaction|action)\b/i.exec(castingTime ?? "")?.[1].toLowerCase();
   return unit === "bonus action" || unit === "reaction" || unit === "action" ? unit : "other";
 }
@@ -92,7 +93,7 @@ export function actionEntries(
   const features = withFlashTiming(sheet, entries);
   const covered = featuresInAttacks(features === entries ? sheet.build : { ...sheet.build, features });
   const monk = monkReactions(sheet);
-  const timed = features.filter(feature => monk.has(feature.id) || (feature.timing && !covered.has(feature.id)));
+  const timed = paladinActions(sheet, features).filter(feature => monk.has(feature.id) || (feature.timing && !covered.has(feature.id)));
   const named = new Set([...attacks, ...timed].map(entry => entry.name.trim().toLowerCase()));
   const entry = (key: string, label: string, suggested: boolean): PlayEntry =>
     ({ key, label, suggested, shown: shownBy(sheet.build, "actions", key, suggested) });

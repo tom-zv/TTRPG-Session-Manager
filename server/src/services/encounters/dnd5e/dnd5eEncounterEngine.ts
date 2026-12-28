@@ -101,12 +101,14 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             if (!store) return;
             run ??= await store.ensureRun(previous.id, transaction);
             const authority = executor.pcAuthority;
+            if (authority?.paladinChanges.length) action.paladin = authority.paladinChanges;
             if (authority?.artificerFields.length) action.artificerFields = authority.artificerFields;
             if (authority?.druidChanges.length) action.druid = authority.druidChanges;
             const selected = authority?.originalSelection;
             const outgoing = starts && selected != null && selected !== previous.id
                 ? await store.currentRun(selected, transaction) : null;
             const participants = new Set(action.participants.map(entity => entity.instanceId));
+            for (const change of action.paladin ?? []) participants.add(change.instanceId);
             for (const change of action.druid ?? []) participants.add(change.instanceId);
             if (authority?.monkChanges?.length) {
                 action.monk = authority.monkChanges;

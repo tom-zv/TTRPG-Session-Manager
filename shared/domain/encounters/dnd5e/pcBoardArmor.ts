@@ -1,4 +1,5 @@
 import type { PcBuild, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { paladinOf } from "./pcPaladin/traits.js";
 import { druidArmor } from "./pcDruid/projection.js";
 import { trackedSpell } from "./pcWizard/bonuses.js";
 import { wizardFeature } from "./pcWizard/features.js";
@@ -13,8 +14,14 @@ export function hasWizardArmor(build: PcBuild | null, play: PcPlayState | null, 
     || (play?.wizards?.some(row => row.classId === entry.id && row.singing) && wizardFeature(build, entry, "bladesong")));
 }
 
+export function hasPaladinCover(build: PcBuild | null, play: PcPlayState | null) {
+  if (!build || !play?.paladin?.effects?.smiteProtection) return false;
+  const paladin = paladinOf(build);
+  return paladin?.entry.id === play.paladin.owner && !!paladin.traits.smiteProtection && !!paladin.traits.protection;
+}
+
 export function pcBoardArmor(sheet: PcSheet) {
   const { authority } = sheet.context;
-  return hasWizardArmor(sheet.build, sheet.play, authority.kind === "live" && authority.combat.isConcentrating)
+  return hasPaladinCover(sheet.build, sheet.play) || hasWizardArmor(sheet.build, sheet.play, authority.kind === "live" && authority.combat.isConcentrating)
     ? sheet.calculated.ac.total : druidArmor(sheet);
 }

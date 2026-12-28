@@ -136,7 +136,37 @@ describe("a character without a class takes Level 1 in Build", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
     expect(save.entity).toBeUndefined();
+    expect(save.build.startingHitPoints).toBe("keep");
     expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id, spells: [] }]);
+  });
+
+  test.each([1, 10])("restarting with a deliberately kept %i HP does not replace it with the class die", async hp => {
+    const user = userEvent.setup();
+    const sheet = classless(hp);
+    const { recorder } = renderLevelOne(reprojectSheet(sheet, { build: { ...sheet.build, startingHitPoints: "keep" } }));
+    const stop = await pickRuneguard(user);
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("radio", { name: `Keep the current maximum (${hp})` })).toBeChecked();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity).toBeUndefined();
+    expect(recorder.saves[0].build.startingHitPoints).toBe("keep");
+  });
+
+  test("after undo the 1 HP floor defaults to the new die with the current Constitution", async () => {
+    const user = userEvent.setup();
+    const sheet = classless(1);
+    const { recorder } = renderLevelOne(reprojectSheet(sheet, {
+      build: { ...sheet.build, startingHitPoints: "max" },
+      entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, con: 16 } },
+    }));
+    const stop = await pickRuneguard(user);
+    await focusOn(user, stop, "Hit points");
+    expect(stop.getByRole("radio", { name: "Class maximum (15)" })).toBeChecked();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].entity).toEqual({ hp: 15 });
+    expect(recorder.saves[0].build.startingHitPoints).toBeUndefined();
   });
 
   test.each([[31, {}], [10, { rollOwed: true }]])("in an encounter, a first level at %i hit points owes its roll only when the maximum would not be kept", async (hp, mark) => {

@@ -29,6 +29,20 @@
   font-size: var(--fs-md);
 }
 
+.growth {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.growth select {
+  min-width: 0;
+  min-height: var(--control-h-lg);
+  color: var(--text-primary);
+}
+
 .choices {
   display: flex;
   flex-direction: column;

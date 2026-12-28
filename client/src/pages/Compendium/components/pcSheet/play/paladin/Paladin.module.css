@@ -1,0 +1,149 @@
+.launch,
+.row,
+.line,
+.choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.launch {
+  gap: 2px;
+  padding-block-end: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.launch button {
+  padding-inline: var(--spacing-sm);
+  color: var(--accent-text);
+}
+
+.launch button[aria-pressed="true"],
+.row button[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+}
+
+.dialog {
+  inline-size: min(30rem, calc(100vw - 2rem));
+}
+
+.content,
+.group,
+.field,
+.commit,
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.content {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  gap: var(--spacing-md);
+}
+
+.content p {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.content button {
+  white-space: normal;
+  height: auto;
+  min-height: var(--control-h-sm);
+}
+
+.line {
+  justify-content: space-between;
+}
+
+.line span {
+  color: var(--text-secondary);
+}
+
+.row {
+  align-items: end;
+}
+
+.field {
+  flex: 1 1 8rem;
+  color: var(--text-secondary);
+  gap: var(--spacing-xs);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h);
+  color: var(--text-primary);
+}
+
+.choices {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.choices legend {
+  color: var(--text-secondary);
+  margin-block-end: var(--spacing-xs);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-sm);
+  gap: var(--spacing-xs);
+  cursor: pointer;
+}
+
+.group {
+  padding-block-start: var(--spacing-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.result {
+  border-inline-start: 3px solid var(--accent-primary);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-sm);
+  background: var(--bg-secondary);
+  gap: var(--spacing-xs);
+}
+
+.commit {
+  gap: var(--spacing-xs);
+}
+
+.commit small {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.commit button {
+  min-height: var(--control-h);
+}
+
+.details summary {
+  color: var(--accent-text);
+  cursor: pointer;
+  padding-block: var(--spacing-xs);
+}
+
+@media (pointer: coarse) {
+  .launch button,
+  .content button,
+  .field select,
+  .field input,
+  .toggle {
+    min-height: var(--control-h-lg);
+  }
+}

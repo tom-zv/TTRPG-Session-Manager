@@ -37,11 +37,13 @@ async function world(book: Book | 'WoW' = 'XPHB', choice = 'Spores|TCE') {
     const next = app.levelTo(sheet, parent, level);
     next.build.classes[0].origin = sheet.build.classes[0]?.origin ?? pcBuildOrigin(parent);
     if (level >= 3) next.build.classes[0].subclass = sheet.build.classes[0]?.subclass ?? pcBuildOrigin(option);
+    const fall = choice === 'Oathbreaker|DMG' && level >= 3 && !sheet.build.classes[0]?.subclass;
+    if (fall) next.build.story = { ...next.build.story, alignment: 'Neutral Evil' };
     const projected = await app.detail(option.id, app.owner.token);
     const { lines } = resolveAcquirePlan(projected, { build: next.build, classId: ID, characterLevel: level });
     // A GM can see the unredacted option, but the player's campaign determines what they can receive.
     return { labels: lines.filter(line => line.kind === 'spell').map(line => line.label),
-      body: { ...next, acquire: level < 3 ? next.acquire : [...next.acquire, app.asks({ ...sheet, build: next.build }, option)] } };
+      body: { ...next, ...(fall && { paladinOath: { kind: 'fall', approved: true } }), acquire: level < 3 ? next.acquire : [...next.acquire, app.asks({ ...sheet, build: next.build }, option)] } };
   };
   const level = async (n = 3) => {
     const response = await app.save((await draft(n)).body);
@@ -61,6 +63,7 @@ describe.skipIf(!existsSync(pinnedData))('the fixed spells of older circles and 
     ['XPHB', 'Crown|SCAG', 'Command'], ['WoW', 'Crown|SCAG', 'Command'],
     ['XPHB', 'Conquest|XGE', 'Command'], ['XPHB', 'Redemption|XGE', 'Sleep'],
     ['XPHB', 'Watchers|TCE', 'Detect Magic'], ['XPHB', 'Oathbreaker|DMG', 'Inflict Wounds'],
+    ['WoW', 'Redemption|XGE', 'Sleep'], ['WoW', 'Watchers|TCE', 'Detect Magic'], ['WoW', 'Oathbreaker|DMG', 'Inflict Wounds'],
   ] as const)('%s with %s uses the revised %s through acquisition, Undo and re-level', async (book, choice, name) => {
     const app = await world(book, choice);
     await printing(name, 'PHB');

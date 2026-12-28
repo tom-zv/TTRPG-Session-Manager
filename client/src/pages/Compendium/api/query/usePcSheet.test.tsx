@@ -3,6 +3,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { guardianWolf, withHide } from "shared/domain/encounters/dnd5e/pcDruid/guardian.testSupport.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { boundNeris, nerisVoss, NERIS_IDS, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
@@ -131,6 +132,32 @@ describe("PC sheet scoped data", () => {
     ]));
     expect(cached.revisions).toMatchObject({ inventory: inventory.revision, play: gifted.revisions.play + 1 });
     expect(cached.vitals.tempHp).toBe(66);
+  });
+
+  test("a Paladin keeps Divine Shield as newer gear and zero HP change different parts of a reply", async () => {
+    const base = knight(15);
+    const pc = reprojectSheet(base, { entity: { ...base.entity, templateId: entityId } });
+    const api = serverSheet(pc);
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(pc.revisions));
+    const play = { ...pc.play, paladin: { owner: pc.build.classes[0].id, effects: { smiteProtection: { rounds: 1 } },
+      spells: [{ name: "Divine Shield", rounds: 1, revision: 10, detail: "Immune" }] } };
+    const next = reprojectSheet(pc, { play, revisions: { ...pc.revisions, play: 10 } });
+    api.replace(next);
+    const inventory = { revision: pc.revisions.inventory + 1, items: [{ rowId: "rope", name: "Rope", quantity: 1 }] };
+    queryClient.setQueryData(INVENTORY_KEYS.projection(viewer, entityId), inventory);
+    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
+    const shield = result.current.latest()!;
+    expect(shield.inventory).toEqual(inventory);
+    expect(shield.calculated.defenses.immune).toHaveLength(13);
+    expect(shield.calculated.ac.total).toBe(pc.calculated.ac.total + 2);
+    api.replace(reprojectSheet(next, { currentHp: 0, revisions: { ...next.revisions, play: 11 } }));
+    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
+    const down = result.current.latest()!;
+    expect(down.inventory).toEqual(inventory);
+    expect(down.calculated.ac.total).toBe(pc.calculated.ac.total);
+    expect(down.calculated.saves.dex.derived).toBe(pc.calculated.saves.dex.derived - 3);
+    expect(down.calculated.defenses.immune).toHaveLength(13);
   });
 
   test("a refresh or newer inventory keeps active elixirs exactly once", async () => {

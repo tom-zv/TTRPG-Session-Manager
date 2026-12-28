@@ -629,6 +629,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (before) this.pcAuthority?.updateMonks(this.state, applied, before);
             // After the Druid pass, whose expiry can itself clear the temporary HP a Defensive Field gave.
             this.pcAuthority?.updateArtificers(this.state, applied);
+            if (before) this.pcAuthority?.updatePaladins(this.state, applied, before);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
             const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];
             if (passed.length) {
@@ -691,7 +692,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // The engine runs every request in one transaction on a pooled connection.
         const before = pcAuthority.commandRow(member);
         const { changed, after, ...paid } = await this.payForReaction(transaction as PoolConnection,
-            { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before);
+            { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before,
+            currentSlot(rosterState(this.state))?.memberIds.includes(targetId) ? "own" : "other");
         if (changed) pcAuthority.stageCommand(member, before, after, { kind: "reaction", reaction: paid });
         this.paidReaction = { entityId: member.templateId, ...paid };
     }

@@ -55,6 +55,8 @@ export type StopDecision = {
   key: string;
   label: string;
   state: DecisionState;
+  /** Spoken status when a decision stays open for a reason other than a missing answer. */
+  stateLabel?: string;
   heading?: string;
   answer?: ReactNode;
   note?: ReactNode;
@@ -227,7 +229,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
                   onClick={() => focus.set(decision.key)}
                 >
                   <span id={labelId} className={styles.decisionLabel}>{decision.label}</span>
-                  <span id={stateId} className="visually-hidden">{STATES[decision.state].word}</span>
+                  <span id={stateId} className="visually-hidden">{decision.stateLabel ?? STATES[decision.state].word}</span>
                   {decision.answer !== undefined && <span id={answerId} className={styles.decisionAnswer}>{decision.answer}</span>}
                   {decision.note !== undefined && <span className={styles.decisionNote}>{decision.note}</span>}
                   {decision.unmet !== undefined && <span id={unmetId} className={styles.decisionNote}>{decision.unmet}</span>}

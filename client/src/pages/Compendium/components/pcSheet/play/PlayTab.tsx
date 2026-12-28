@@ -4,6 +4,7 @@ import type { PcCalculatedSheet, PcFeatureId, PcPoolView, PcRecoveryRule, PcShee
 import { acquiredFeatures, actionEntries, isNamedReaction } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { shownInView } from "shared/domain/users/playViews.js";
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { paladinDefenseSummary } from "shared/domain/encounters/dnd5e/pcPaladin/aura.js";
 import { SpellRecall } from "./SpellRecall.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
@@ -263,8 +264,9 @@ function useReactionLook(entries: ActionEntry[], enabled: boolean) {
 /** The character's own defenses and those of runes, infusions and items, each named once. */
 function defenseItems(entries: PcCalculatedSheet["defenses"]["resist"]): string[] {
   const named = new Map<string, string>();
-  for (const { value, note } of entries) {
-    const text = note ? `${value} (${note})` : value;
+  for (const { value, note, sourceLabel } of entries) {
+    const description = note ?? sourceLabel;
+    const text = description ? `${value} (${description})` : value;
     const key = text.trim().toLowerCase();
     if (!named.has(key)) named.set(key, text);
   }
@@ -282,9 +284,9 @@ function defenseRows(sheet: PcSheet): FactRow[] {
     .map(([mode, value]) => `${mode} ${value} ft`);
   return [
     { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(senses ?? [])] },
-    { label: "Resistances", values: defenseItems(defenses.resist) },
+    { label: "Resistances", values: defenseItems(paladinDefenseSummary(defenses.resist)) },
     { label: "Vulnerabilities", values: defenseItems(defenses.vulnerable), tone: "warning" },
-    { label: "Immunities", values: defenseItems(defenses.immune) },
+    { label: "Immunities", values: defenseItems(paladinDefenseSummary(defenses.immune)) },
     { label: "Condition immunities", values: defenseItems(defenses.conditionImmune) },
     { label: "Other speeds", values: speeds },
     ...(wildguard(sheet.build, sheet.play) ? [{ label: "Wildguard", values: ["Advantage on saves against spells"] }] : []),
