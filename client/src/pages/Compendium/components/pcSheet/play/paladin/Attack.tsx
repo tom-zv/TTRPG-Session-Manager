@@ -68,6 +68,8 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
   const [rolls, setRolls] = useState<string[]>([]);
   const [radiant, setRadiant] = useState(false);
   const [extra, setExtra] = useState("");
+  const [decay, setDecay] = useState("");
+  const [frost, setFrost] = useState("");
   const [favor, setFavor] = useState("");
   const [mantle, setMantle] = useState("");
   const [save, setSave] = useState("");
@@ -80,7 +82,7 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
   const second = attacks?.cleave?.weapon === weapon.id && !attacks.cleaved;
   const mode = chosen === "cleave" ? second ? chosen : "normal" : light ? chosen : "normal";
   const result = outcome ?? "hit";
-  const stats = attackStats(controls, weapon, { target, grip, mode, result, otherHeld });
+  const stats = attackStats(controls, weapon, { target, grip, mode, result, otherHeld, object });
   const { property } = weapon;
   const canApply = property && property !== "Nick" && !object && (property === "Graze" ? result === "miss" : result !== "miss")
     && !(property === "Cleave" && (mode === "cleave" || attacks?.cleaved));
@@ -100,6 +102,8 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
     ...(rider && { mastery: rider }), ...(object && { object }), ...(otherHeld && { otherHeld }), ...(otherCopy && { otherCopy }),
     ...(mounted && { mounted }), ...(mode === "cleave" && { cleaveFeet: Number(cleave) }),
     ...(stats.blessed && radiant && result !== "miss" && { radiant }),
+    ...(stats.decay && decay && { decayRoll: Number(decay) }),
+    ...(stats.runic && extra && { runicRoll: Number(extra) }), ...(stats.frost && frost && { frostRoll: Number(frost) }),
     ...(stats.radiant && extra && { radiantRoll: Number(extra) }), ...(stats.favor && favor && { favorRoll: Number(favor) }),
     ...(stats.mantle && mantle && { mantleRoll: Number(mantle) }),
   };
@@ -108,7 +112,7 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
     : rider?.kind === "Topple" && !save ? "Choose the Constitution save result."
     : rider?.kind === "Push" && !distance ? "Choose the distance to push."
     : dice.some(n => !n) ? "Roll or enter each weapon die." : undefined;
-  const resetRolls = () => { setRolls([]); setExtra(""); setFavor(""); setMantle(""); setApplies(false); setSave(""); setDealtDamage(false); };
+  const resetRolls = () => { setRolls([]); setExtra(""); setFrost(""); setDecay(""); setFavor(""); setMantle(""); setApplies(false); setSave(""); setDealtDamage(false); };
   const count = attackLimit(controls, weapon);
   const spent = attacks?.count ?? 0;
   const range = stats.range ? `${stats.range.join("/")} ft.` : `${stats.reach} ft. reach`;
@@ -148,6 +152,11 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
           change={value => setRolls(dice.map((_, j) => i === j ? value : rolls[j] ?? ""))} />)}
         {rollDie && <Button size="sm" onClick={() => setRolls(dice.map(() => String(rollDie(stats.sides))))}>Roll {stats.count}d{stats.sides}</Button>}
       </div>}
+      {!!stats.decay && <Roll label="Death and Decay · on damage" value={decay} change={setDecay} count={stats.decay} sides={6} />}
+      {!!stats.runic && <Roll label="Runic Strikes" value={extra} change={setExtra} count={stats.runic} sides={8} />}
+      {!!stats.frost && <Roll label="Frost rune" value={frost} change={setFrost} count={stats.frost} sides={4} />}
+      {!!stats.unholy && <p>Unholy · +{stats.unholy} necrotic on this first hit</p>}
+      {stats.ignore && <p>Ignore {stats.ignore} resistance</p>}
       {!!stats.radiant && <Roll label="Radiant Strikes" value={extra} change={setExtra} count={stats.radiant} sides={8} />}
       {!!stats.favor && <Roll label="Divine Favor" value={favor} change={setFavor} count={stats.favor} sides={4} />}
       {!!stats.mantle && <Roll label="Crusader’s Mantle" value={mantle} change={setMantle} count={stats.mantle} sides={4} />}
@@ -182,7 +191,7 @@ export function Attack({ controls }: { controls: Controls }) {
       </select>
     </label>
     <AttackForm key={selected.id} controls={controls} weapon={selected} />
-    {controls.state.hit && controls.state.hit.hit !== "ranged" && controls.paladin.traits.smite
+    {controls.state.hit && controls.state.hit.hit !== "ranged" && (controls.paladin.traits.smite || controls.paladin.traits.runicSmite)
       && <p>Open Smite to use this hit against {controls.state.hit.target}.</p>}
     <MasteryEffects controls={controls} />
     {controls.paladin.traits.unarmed && <GrappleDamage controls={controls} />}

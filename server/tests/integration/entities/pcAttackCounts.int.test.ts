@@ -42,6 +42,7 @@ function records(book: Book, ...classes: string[]) {
     classFile: {
       class: files.flatMap(file => file.class.filter(entry => books.includes(entry.source))),
       classFeature: files.flatMap(file => (file.classFeature ?? []).filter(entry => books.includes(entry.classSource!) && books.includes(entry.source))),
+      subclass: files.flatMap(file => (file.subclass ?? []).filter(entry => entry.className === 'Death Knight' && entry.source === 'WoW')),
     },
     optionalFeatures: readData('optionalfeatures.json').optionalfeature.filter(entry => entry.source === book && BLADES.includes(entry.name)),
   };
@@ -57,14 +58,17 @@ async function world(...[book, ...classes]: Parameters<typeof records>) {
   const options = new Map((await read()).map(detail => [detail.id, detail]));
 
   /** Takes a class to a level as the client's preview plans it, with the invocations named. Returns the sheet as reloaded. */
-  const level = async (name: string, to: number, invocations: string[] = []) => {
+  const level = async (name: string, to: number, invocations: string[] = [], previous?: PcSheet) => {
     const option = [...options.values()].find(entry => entry.kind === 'class' && entry.name === name)!;
-    const sheet = await made.read();
+    const sheet = previous ?? await made.read();
     const classId = name.toLowerCase() as PcClassId;
     const held = sheet.build.classes.find(entry => entry.id === classId);
+    const fixed = [...options.values()].find(entry => entry.kind === 'subclass' && entry.parent?.id === option.id && entry.metadata.paladin === 'ebon');
     const taken = sheet.build.levels ?? [];
     const build: PcBuild = { ...sheet.build, startingClassId: sheet.build.startingClassId ?? classId,
-      classes: [...sheet.build.classes.filter(entry => entry !== held), held ? { ...held, level: to } : { id: classId, origin: pcBuildOrigin(option), level: to, hitDie: 8 }],
+      classes: [...sheet.build.classes.filter(entry => entry !== held), held ? { ...held, level: to } : {
+        id: classId, origin: pcBuildOrigin(option), level: to, hitDie: 8, ...(fixed && { subclass: pcBuildOrigin(fixed) }),
+      }],
       levels: [...taken, ...Array.from({ length: to - (held?.level ?? 0) }, (_, index) => ({ level: taken.length + index + 1, classId, spells: [] }))] };
     /** The invocations, each dealt to the first question asked at a level that may take it. */
     const answer = (node: PcCatalogOptionDetail): PcFeatureChoice[] => {
@@ -78,10 +82,20 @@ async function world(...[book, ...classes]: Parameters<typeof records>) {
     };
     const choices: Record<string, object> = {};
     const now = () => previewAcquire({ build, entity: sheet.entity, previous: sheet.build }, [{ optionId: option.id, classId, classLevel: to }], { ticks: {}, choices }, { options, failed: new Set() });
-    if (invocations.length) for (let step = 0; step < 3; step += 1) {
-      for (const node of now().nodes) choices[node.id] = Object.fromEntries(answer(node.option).map(given => [given.key, { picks: given.selections, text: given.key, dirty: true }]));
+    // An invocation may reveal another choice. Replan only after supplying a new answer.
+    let final = now();
+    for (let step = 0; invocations.length && step < 3; step += 1) {
+      let changed = false;
+      for (const node of final.nodes) {
+        if (Object.hasOwn(choices, node.id)) continue;
+        const given = answer(node.option);
+        if (!given.length) continue;
+        choices[node.id] = Object.fromEntries(given.map(({ key, selections }) => [key, { picks: selections, text: key, dirty: true }]));
+        changed = true;
+      }
+      if (!changed) break;
+      final = now();
     }
-    const final = now();
     expect([final.loading, final.invalid]).toEqual([false, false]);
     const response = await made.save({ expectedRevision: sheet.revisions.build, build, acquire: final.requests
       .map(request => ({ ...request, keys: request.keys.filter(key => !/:spell(?:Source)?:/.test(key)) })).filter(request => request.keys.length > 0 || request.selections) });
@@ -89,13 +103,12 @@ async function world(...[book, ...classes]: Parameters<typeof records>) {
     return made.read();
   };
   /** Saves a change of the build as the character's own player, and reads the sheet again. */
-  const change = async (edit: (build: PcBuild) => PcBuild) => {
-    const sheet = await made.read();
+  const change = async (sheet: PcSheet, edit: (build: PcBuild) => PcBuild) => {
     const response = await made.save({ expectedRevision: sheet.revisions.build, build: edit(sheet.build) }, made.owner.token);
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
-  /** Equips weapons and adds the attack each suggests, as Gear's Add attack does. Returns their attack IDs. */
+  /** Equips weapons and adds the attack each suggests, as Gear's Add attack does. */
   const arm = async (...names: string[]) => {
     const items = [];
     for (const name of names) {
@@ -104,10 +117,10 @@ async function world(...[book, ...classes]: Parameters<typeof records>) {
       items.push({ name, quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true });
     }
     await made.replaceInventory(items);
-    const { calculated } = await made.read();
-    const attacks = calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }) => attack);
-    await change(build => ({ ...build, attacks }));
-    return attacks.map(attack => attack.id);
+    const equipped = await made.read();
+    const attacks = equipped.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }) => attack);
+    const sheet = await change(equipped, build => ({ ...build, attacks }));
+    return { sheet, ids: attacks.map(attack => attack.id) };
   };
   return { ...made, options, level, change, arm };
 }
@@ -180,27 +193,29 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
   test('Paladin 5 / Warlock 12: 2 attacks, 3 with the marked weapon, through reload, another mark, unequipping, a dropped invocation and Undo', async () => {
     const made = await world('XPHB', 'Paladin', 'Warlock');
     const { level, change, read, undo, hide, options, owner, gm } = made;
-    await level('Paladin', 5);
-    expect(count(await level('Warlock', 4, ['Pact of the Blade']))).toEqual([2, undefined, undefined]);
-    expect(count(await level('Warlock', 11, ['Pact of the Blade', 'Thirsting Blade']))).toEqual([2, 2, undefined]);
-    expect(count(await level('Warlock', 12, BLADES))).toEqual([2, 3, undefined]);
+    const paladin = await level('Paladin', 5);
+    const pact = await level('Warlock', 4, ['Pact of the Blade'], paladin);
+    expect(count(pact)).toEqual([2, undefined, undefined]);
+    const thirsting = await level('Warlock', 11, ['Pact of the Blade', 'Thirsting Blade'], pact);
+    expect(count(thirsting)).toEqual([2, 2, undefined]);
+    expect(count(await level('Warlock', 12, BLADES, thirsting))).toEqual([2, 3, undefined]);
 
     // Two carried weapons, each attack added from Gear: a copy under the item's own ID.
-    const [sword, axe] = await made.arm('Longsword', 'Battleaxe');
-    const marked = await change(build => ({ ...build, pactWeaponId: sword }));
+    const { sheet, ids: [sword, axe] } = await made.arm('Longsword', 'Battleaxe');
+    const marked = await change(sheet, build => ({ ...build, pactWeaponId: sword }));
     expect([count(marked), count(await read(gm.token))]).toEqual([[2, 3, sword], [2, 3, sword]]);
     const { before, after } = await made.unchanged();
     expect(after.build).toEqual(before.build);
-    expect(count(await change(build => ({ ...build, pactWeaponId: axe })))).toEqual([2, 3, axe]);
+    const switched = await change(after, build => ({ ...build, pactWeaponId: axe }));
+    expect(count(switched)).toEqual([2, 3, axe]);
 
-    const equip = async (equipped: boolean) => {
-      const { inventory } = await read();
+    const equip = async ({ inventory }: PcSheet, equipped: boolean) => {
       await made.replaceInventory(inventory.items.map(({ rowId, name, quantity, itemId }) => ({ rowId, name, quantity, itemId, equipped })));
       return read();
     };
-    const away = await equip(false);
+    const away = await equip(switched, false);
     expect([count(away), away.build.pactWeaponId]).toEqual([[2, 3, undefined], axe]);
-    expect(count(await equip(true))).toEqual([2, 3, axe]);
+    expect(count(await equip(away, true))).toEqual([2, 3, axe]);
 
     // The player still reads the numbers of invocations the GM has hidden, and no link to them.
     const blades = [...options.values()].filter(option => BLADES.includes(option.name));
@@ -212,17 +227,17 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
 
     const eleven = await undo(17, [...options.values()]);
     expect([count(eleven), eleven.build.pactWeaponId]).toEqual([[2, 2, axe], axe]);
-    const dropped = await change(build => ({ ...build, features: build.features.filter(feature => feature.name !== 'Thirsting Blade') }));
+    const dropped = await change(eleven, build => ({ ...build, features: build.features.filter(feature => feature.name !== 'Thirsting Blade') }));
     // Pact of the Blade still names the marked weapon, with no number of its own.
     expect([count(dropped), dropped.build.pactWeaponId]).toEqual([[2, undefined, axe], axe]);
-    const removed = await change(build => ({ ...build, attacks: [] }));
+    const removed = await change(dropped, build => ({ ...build, attacks: [] }));
     expect(removed.build.pactWeaponId).toBe(axe);
   });
 
   test.each(['XPHB', 'PHB'] as const)('%s Warlock 10 with Thirsting Blade: nothing in general, 2 with the pact weapon', async book => {
     const { level, arm, change } = await world(book, 'Warlock');
     await level('Warlock', 10, ['Pact of the Blade', 'Thirsting Blade']);
-    const [sword] = await arm('Longsword');
-    expect(count(await change(build => ({ ...build, pactWeaponId: sword })))).toEqual([1, 2, sword]);
+    const { sheet, ids: [sword] } = await arm('Longsword');
+    expect(count(await change(sheet, build => ({ ...build, pactWeaponId: sword })))).toEqual([1, 2, sword]);
   });
 });

@@ -1,9 +1,11 @@
 import type { PoolConnection } from "mysql2/promise";
-import type { PcMasteryOfDeath, PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
+import type { PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import type { PcPlayState, PcPoolView } from "shared/DTO/pcSheets/types.js";
-import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import { preventsZero, type DeathPrevention, type DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { linkedFocus, monkKit } from "shared/domain/encounters/dnd5e/pcMonk/kit.js";
+import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { paladinPool } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
 import { pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -13,38 +15,49 @@ import { readPcBuilds, type PcSheetRow } from "src/api/pcSheets/pcSheetModel.js"
 import { readScopedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { PreparedDamage } from "./damageRequest.js";
 
-export interface MonkMastery {
+export type SurvivalPayment = {
   entityId: number;
-  offer: PcMasteryOfDeath;
-  focus: PcPoolView;
-  state: PcMonkPlay;
-}
+  offer: DeathPrevention;
+  pool: PcPoolView;
+} & ({ kind: "mastery"; state: PcMonkPlay } | { kind: "sentinel"; owner: PcMonkPlay["classId"] });
 
 const changed = () => new ConflictError("The hit changed. Review it and try again.");
 
-/** SCAG p131. Only a GM or the controller of this exact live copy can decide about its Focus.
+/** SCAG p131, XPHB p118. Only the GM or the controller of this exact live copy can decide.
+ * Reaching both level 11 Monk and level 15 Paladin is impossible on a level 20 sheet.
  * Read the full sheet only for candidates, just as for payment of a named reaction. */
 export async function readMasteries(
   db: PoolConnection, viewer: PcSheetViewer, encounterId: number, recipients: DamagePreview["recipients"],
 ) {
-  const offers = new Map<number, MonkMastery>();
+  const offers = new Map<number, SurvivalPayment>();
   const known = recipients.filter(entry => entry.facts.status === "known");
   const builds = await readPcBuilds(db, [...new Set(known.map(entry => entry.recipient.templateId))]);
   for (const [entityId, build] of builds) {
-    if (!pcMonk(build)?.has("masteryDeath")) continue;
+    if (!pcMonk(build)?.has("masteryDeath") && !paladinOf(build)?.traits.sentinel) continue;
     const sheet = await readScopedSheet(db, entityId, viewer);
     const authority = sheet?.context.authority;
     if (!sheet?.context.capabilities.liveActions || authority?.kind !== "live" || authority.encounterId !== encounterId ||
       !known.some(entry => entry.recipient.instanceId === authority.instanceId && entry.recipient.templateId === entityId)) continue;
-    const { currentHp, tempHp } = sheet.vitals;
+    const { currentHp, tempHp, maxHp } = sheet.vitals;
+    if (currentHp <= 0) continue;
+    const offer = { ...sheet.revisions, threshold: currentHp + tempHp };
+    const paladin = paladinOf(sheet.build);
+    if (paladin?.traits.sentinel) {
+      const pool = paladinPool(sheet, paladin, "sentinel");
+      if (!pool || (!pool.unlimited && pool.current < 1)) continue;
+      const regain = Math.min(3 * paladin.entry.level, maxHp - 1);
+      offers.set(authority.instanceId, {
+        kind: "sentinel", entityId, pool, offer: { ...offer, sentinel: { maxHp, regain } }, owner: paladin.entry.id,
+      });
+      continue;
+    }
     const kit = monkKit(sheet);
     const feature = kit?.features.get("masteryDeath");
-    if (!kit || !feature || currentHp <= 0) continue;
+    if (!kit || !feature) continue;
     const focus = linkedFocus(kit, "masteryDeath");
     if (!focus || (!focus.unlimited && focus.current < 1)) continue;
-    const offer = { ...sheet.revisions, threshold: currentHp + tempHp };
     offers.set(authority.instanceId, {
-      entityId, offer, focus,
+      kind: "mastery", entityId, offer, pool: focus,
       state: { ...kit.state, last: { grant: "masteryDeath", featureId: feature.id, name: "Mastery of Death", result: "Stayed at 1 HP." } },
     });
   }
@@ -60,19 +73,29 @@ export async function prepareMasteries(db: PoolConnection, viewer: PcSheetViewer
   for (const { recipient: { instanceId }, mastery } of choices) {
     const hit = prepared.hits.find(row => row.targetId === instanceId);
     const eligible = fresh.get(instanceId);
-    if (!eligible || !sameJson(mastery, eligible.offer) || !hit || hit.amount < eligible.offer.threshold) throw changed();
+    if (!eligible || !sameJson(mastery, eligible.offer) || !hit || !preventsZero(eligible.offer, hit.amount)) throw changed();
   }
   prepared.masteries = fresh;
 }
 
 /** Leave stamping to storePcPlay with the rest of this operation. Never write the board's vitals to the sheet. */
-export function payMastery(row: PcSheetRow, play: PcPlayState, { focus, offer, state }: MonkMastery, revision: number) {
+export function payMastery(row: PcSheetRow, play: PcPlayState, payment: SurvivalPayment, revision: number) {
+  const { pool, offer } = payment;
   if (row.buildRevision !== offer.build || row.playRevision !== offer.play) throw changed();
-  const spent = pcPoolStored(play.spent, focus);
-  if (spent !== focus.spent) throw changed();
-  const at = row.spentAt[focus.id] ?? (focus.legacyId && row.spentAt[focus.legacyId]) ?? null;
-  const pools: PoolFact[] = focus.unlimited ? [] : [{
-    poolId: focus.id, label: focus.label, before: { spent, at }, after: { spent: spent + 1, at: revision },
+  const spent = pcPoolStored(play.spent, pool);
+  if (spent !== pool.spent) throw changed();
+  const at = row.spentAt[pool.id] ?? (pool.legacyId && row.spentAt[pool.legacyId]) ?? null;
+  const pools: PoolFact[] = pool.unlimited ? [] : [{
+    poolId: pool.id, label: pool.label, before: { spent, at }, after: { spent: spent + 1, at: revision },
   }];
-  return { pools, next: { ...play, monk: state, spent: focus.unlimited ? play.spent : { ...play.spent, [focus.id]: spent + 1 } } };
+  const next = { ...play, spent: pool.unlimited ? play.spent : { ...play.spent, [pool.id]: spent + 1 } };
+  if (payment.kind === "mastery") next.monk = payment.state;
+  else {
+    const { owner } = payment;
+    const regain = offer.sentinel!.regain;
+    next.paladin = { ...play.paladin, owner, last: {
+      title: "Undying Sentinel", rule: "sentinel", lines: [`Dropped to 1 HP and regained ${regain} HP on the board.`],
+    } };
+  }
+  return { pools, next };
 }

@@ -737,6 +737,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const event: DnD5eEncounterEvent = { type: "namedReaction",
                 values: { targetId, ...(!this.findEntity(targetId).hidden && { use: this.paidReaction.use }) } };
             this.applyEvent(event);
+            // Blood pays with HP, not damage. Use the normal zero-HP and concentration consequences
+            // while leaving temporary HP, resistance and damage-save triggers alone.
+            if (this.paidReaction.bloodLoss) {
+                const hp = Math.max(0, this.findEntity(targetId).currentHp - this.paidReaction.bloodLoss);
+                return [event, ...this.applyRequested({ type: "setCurrentHp", values: { targetId, hp } })];
+            }
             return [event];
         }
         if (requested.type === "history") {
@@ -881,7 +887,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const mastery = reviewedDamage.masteries?.get(targetId);
             const hit: DnD5eEncounterEvent = { type: "damage", values: {
                 targetId, amount, source: targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource,
-                ...(mastery && { stayAtOne: true }),
+                ...(mastery && { stayAtOne: mastery.offer.sentinel ? { regain: mastery.offer.sentinel.regain } : true }),
             } };
             // As in an amount-only batch and its Undo, an earlier burial can end a player's part in the fight.
             this.authorizeEvent(hit, reviewer);

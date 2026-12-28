@@ -2,17 +2,19 @@ import type { PaladinAction, PaladinSteed } from "shared/DTO/pcSheets/paladin.js
 import type { PcConditionId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { castPaladinSpell, paladinMagic, revisedSpell } from "./casting.js";
+import { deathKnight } from "./traits.js";
 import { validHealingTarget } from "./healing.js";
 import { incapacitated, paladinConditions, steedMaximum } from "./state.js";
 import { refuse, use, type PaladinPlan, type PaladinUse } from "./use.js";
 
 type Action = Extract<PaladinAction, {
-  kind: "summon" | "mount" | "steedHp" | "steedCounter" | "steedFall" | "riderDied" | "bond" | "steedAction" | "touch" | "step" | "glare";
+  kind: "summon" | "mount" | "steedHp" | "steedCounter" | "steedFall" | "riderDied" | "bond" | "steedAction" | "touch" | "step" | "glare" | "ghostlyStride";
 }>;
 
 export const steedTypes = {
   Celestial: { damage: "radiant", ability: "Healing Touch" },
   Fey: { damage: "psychic", ability: "Fey Step" },
+  Undead: { damage: "necrotic", ability: "Ghostly Stride" },
   Fiend: { damage: "necrotic", ability: "Fell Glare" },
 } as const;
 
@@ -54,6 +56,7 @@ export function steedAction(context: PaladinUse, action: Action): PaladinPlan {
   const magic = paladinMagic(sheet, paladin);
   const rule = "steed";
   if (action.kind === "summon") {
+    if (action.type === "Undead" && !deathKnight(paladin.entry)) return refuse("Only a Death Knight can call an Undead steed.");
     if (action.swift && (!state.effects?.elder || !paladin.traits.elder)) return refuse("Swift Spells needs an active Elder Champion.");
     if (!action.unoccupied || action.feet > 30) return refuse("Choose an unoccupied space within 30 ft.");
     const result = castPaladinSpell(context, action.cast, spell => revisedSpell(spell, "Find Steed", 2));
@@ -133,6 +136,29 @@ export function steedAction(context: PaladinUse, action: Action): PaladinPlan {
   steed.used = true;
   const ability = steedTypes[type].ability;
   switch (action.kind) {
+    case "ghostlyStride": {
+      if (type !== "Undead" || !deathKnight(paladin.entry)) return refuse("An Undead steed is required.");
+      const lines = [`${form}${steed.riding ? " and rider" : ""} · Pass through creatures and objects as difficult terrain this turn.`];
+      if (!action.inside) return done(ability, ...lines);
+      const { mount, rider } = action.inside;
+      if (steed.riding !== (rider !== undefined)) return refuse("Include Force damage for a mounted rider.");
+      steed.hp = Math.max(0, hp - mount);
+      lines.push(`${form} · ${mount} force · ${steed.hp} / ${max} HP`);
+      if (!steed.hp) {
+        delete state.steed;
+        lines.push(`${form} disappears and leaves its gear behind.`);
+      }
+      if (!rider) return done(ability, ...lines);
+      if (sheet.context.authority.kind === "live") return done(ability, ...lines, `Rider · Resolve ${rider} force on the encounter board.`);
+      const { defenses } = sheet.calculated;
+      const force = (kind: "resist" | "immune" | "vulnerable") =>
+        defenses[kind].some(row => !row.note && row.value.toLowerCase() === "force");
+      const amount = force("immune") ? 0 : Math.floor(rider / (force("resist") ? 2 : 1)) * (force("vulnerable") ? 2 : 1);
+      const damage = context.planDamage(sheet, amount);
+      if ("ok" in damage) return damage;
+      lines.push(`Rider · ${amount} force`);
+      return use(context, { rule, title: ability, lines, ...damage.change });
+    }
     case "step":
       if (type !== "Fey" || !action.unoccupied || action.feet > 60) return refuse("A Fey steed needs an unoccupied destination within 60 ft.");
       return done(ability, `Teleport ${form}${steed.riding ? " and rider" : ""} up to 60 ft.`);

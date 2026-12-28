@@ -3,7 +3,7 @@ import { PC_EFFECT_MARK, type PcBuild, type PcClass, type PcFeature, type PcOrig
 
 /** A rule belongs to the acquired printing, not to a display name or a character's total level. */
 export const PALADIN_OATHS = {
-  devotion: "Devotion", glory: "Glory", ancients: "Ancients", vengeance: "Vengeance", genies: "Noble Genies", holy: "Holy",
+  devotion: "Devotion", glory: "Glory", ancients: "Ancients", vengeance: "Vengeance", genies: "Noble Genies", holy: "Holy", ebon: "Ebon Blade",
   crown: "Crown", conquest: "Conquest", redemption: "Redemption", watchers: "Watchers", oathbreaker: "Oathbreaker",
 } as const;
 export type PaladinOath = keyof typeof PALADIN_OATHS;
@@ -32,6 +32,16 @@ export const PALADIN_TRAITS = {
   radiant: trait("Radiant Strikes", 11),
   restoring: trait("Restoring Touch", 14),
   expansion: trait("Aura Expansion", 18),
+
+  coil: trait("Death Coil", 1, undefined, "bonus action"),
+  runicSmite: trait("Runic Smite", 2),
+  runicStrikes: trait("Runic Strikes", 11),
+  improvedCoil: trait("Improved Death Coil", 14),
+  runeforging: trait("Runeforging", 3, "ebon", "other"),
+  runicPower: trait("Runic Power", 3, "ebon", "other"),
+  deathly: trait("Aura of Deathly Endurance", 7, "ebon"),
+  runicMastery: trait("Runic Mastery", 15, "ebon"),
+  horsemen: trait("Aspect of the Horsemen", 20, "ebon", "bonus action"),
 
   sacredWeapon: trait("Sacred Weapon", 3, "devotion", "other"),
   devotionAura: trait("Aura of Devotion", 7, "devotion"),
@@ -98,8 +108,8 @@ export type CantripStyle = typeof CANTRIP_STYLES[number];
 export const cantripList = (rule: CantripStyle) => rule === "arcane" ? "Wizard" : "Cleric";
 export const cantripLevel = (build: PcBuild, entry: PcClass, rule: CantripStyle) =>
   rule === "arcane" ? build.classes.reduce((total, row) => total + row.level, 0) : entry.level;
-export type PaladinGrant = "paladin" | "supersededOath" | PaladinOath | PaladinTrait;
-export const PALADIN_GRANTS = ["paladin", "supersededOath", ...Object.keys(PALADIN_OATHS), ...Object.keys(PALADIN_TRAITS)];
+export type PaladinGrant = "paladin" | "deathKnight" | "supersededOath" | PaladinOath | PaladinTrait;
+export const PALADIN_GRANTS = ["paladin", "deathKnight", "supersededOath", ...Object.keys(PALADIN_OATHS), ...Object.keys(PALADIN_TRAITS)];
 export const PALADIN_MARK = `${PC_EFFECT_MARK}paladin=`;
 
 export function paladinMarks(option: PcCatalogOptionDetail): string[] {
@@ -116,6 +126,10 @@ export function paladinTrait(feature: PcFeature): PaladinTrait | undefined {
   return key && Object.hasOwn(PALADIN_TRAITS, key) ? key as PaladinTrait : undefined;
 }
 
+export const deathKnight = (entry: Pick<PcClass, "origin">) => grant(entry.origin) === "deathKnight";
+export const ebonFeature = (key: PaladinTrait) => key === "coil" || key === "improvedCoil" || key === "runicSmite" || key === "runicStrikes";
+const replaced = (key: PaladinTrait) => key === "hands" || key === "restoring" || key === "smite" || key === "radiant";
+
 export interface Paladin {
   entry: PcClass;
   oath?: PaladinOath;
@@ -124,15 +138,16 @@ export interface Paladin {
 
 /** Losing the feature, its class link, the oath or the required level removes its actions. */
 export function paladinOf(build: PcBuild): Paladin | undefined {
-  const entry = build.classes.find(row => grant(row.origin) === "paladin");
+  const entry = build.classes.find(row => grant(row.origin) === "paladin" || deathKnight(row));
   if (!entry) return undefined;
   const key = grant(entry.subclass);
-  const oath = key && entry.level >= 3 && Object.hasOwn(PALADIN_OATHS, key) ? key as PaladinOath : undefined;
+  const hero = deathKnight(entry);
+  const oath = key && entry.level >= 3 && (key === "ebon") === hero && Object.hasOwn(PALADIN_OATHS, key) ? key as PaladinOath : undefined;
   const traits: Paladin["traits"] = {};
   for (const feature of build.features) {
     if (feature.classId !== entry.id) continue;
     const rule = paladinTrait(feature);
-    if (!rule) continue;
+    if (!rule || (hero ? replaced(rule) : ebonFeature(rule))) continue;
     if (paladinStyle(rule) && feature.category !== "feat") continue;
     if (rule === "blessed" && (feature.from?.ref !== `class:${entry.id}` || feature.from.choice !== "featProgression-1-2")) continue;
     const printed = PALADIN_TRAITS[rule];

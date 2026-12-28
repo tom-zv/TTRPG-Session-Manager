@@ -3,7 +3,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuildSave, PcClassId, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { PaladinOathDecision } from "shared/DTO/pcSheets/paladin.js";
 import { EVIL_ALIGNMENTS, OTHER_ALIGNMENTS, needsOathApproval, oathAlignment, oathChoice } from "shared/domain/encounters/dnd5e/pcPaladin/oath.js";
-import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { deathKnight, paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import styles from "./PaladinOath.module.css";
 
@@ -24,7 +24,8 @@ export function usePaladinOath(sheet: PcSheet, classId?: PcClassId, chosen?: PcO
   const owner = classId && pc?.entry.id === classId ? pc : undefined;
   const held = sheet.build.classes.find(row => row.id === classId);
   const earlier = !owner?.oath && chosen ? held?.subclass?.catalogId : undefined;
-  const history = classId && classId === sheet.build.paladinAtonement?.classId ? sheet.build.paladinAtonement : undefined;
+  const history = classId && !(held && deathKnight(held)) && (owner || classId === sheet.build.paladinAtonement?.classId)
+    ? sheet.build.paladinAtonement : undefined;
   const id = chosen?.catalogId;
   const trial = history?.trial;
   const [correction, setCorrection] = useState<{ revision: number; option: number }>();
@@ -36,6 +37,7 @@ export function usePaladinOath(sheet: PcSheet, classId?: PcClassId, chosen?: PcO
   const replacement = replace ? details?.options.get(replace) : undefined;
   const leaving = !!chosen && (owner?.oath === "oathbreaker" || earlier !== undefined && needsOathApproval(details?.options.get(earlier)));
   const selecting = needsOathApproval(option);
+  const cancel = selecting && trial !== undefined;
   const key = `${classId}:${id}:${chosen?.name}:${sheet.revisions.build}:${replace}`;
   const [draft, setDraft] = useState<{ key: string; answers: Answers }>();
   const answers: Answers = draft?.key === key ? draft.answers : {};
@@ -50,13 +52,16 @@ export function usePaladinOath(sheet: PcSheet, classId?: PcClassId, chosen?: PcO
   let decision: PaladinOathDecision | undefined;
   let issue = oathChoice(option, level ?? held?.level);
   if (owner && id !== undefined && !option) issue = details?.loading ? "Reading this oath…" : "This oath is unavailable. Choose another.";
-  if (!issue && trial !== undefined && chosen && id !== trial) issue = "Choose the oath agreed for this trial.";
+  if (!issue && trial !== undefined && chosen && id !== trial && !cancel) issue = "Choose the oath agreed for this trial.";
   if (!issue && needsAlignment && !alignment) issue = selecting ? "Choose the evil alignment to save in Story." : "Choose a non-evil alignment to save in Story.";
   if (!issue && replace) {
     if (!replacement || replacement.placement?.hidden || !replacement.metadata.paladin || needsOathApproval(replacement) || oathChoice(replacement)) {
       issue = "Choose an available Sacred Oath.";
     } else if (!answers.approved) issue = "Confirm the DM’s approval of the new trial oath.";
     else decision = { kind: "replaceTrial", approved: true, replacement: replace };
+  } else if (!issue && cancel) {
+    if (!answers.approved || !answers.mistaken) issue = "Confirm the mistaken trial and your DM’s approval.";
+    else decision = { kind: "cancelTrial", approved: true, mistaken: true };
   } else if (!issue && trial !== undefined && chosen) {
     if (!answers.completed) issue = "Confirm that you completed the DM’s trial.";
     else decision = { kind: "trial", completed: true };
@@ -90,10 +95,14 @@ export function usePaladinOath(sheet: PcSheet, classId?: PcClassId, chosen?: PcO
     </>}
     {selecting && <>
       <strong>Oathbreaker · Paladin 3+</strong>
-      <p>Replaces the previous oath’s spells and features. {history && "After this second fall, no further atonement is possible."}</p>
+      {cancel ? <label className={styles.check}>
+        <input type="checkbox" checked={!!answers.mistaken} onChange={e => set({ mistaken: e.target.checked })} />
+        I started this trial in error. Restore Oathbreaker without recording an atonement.
+      </label> : <p>Replaces the previous oath’s spells and features. {history && "After this second fall, no further atonement is possible."}</p>}
     </>}
-    {trial !== undefined && <>
+    {trial !== undefined && !cancel && <>
       <strong>Trial · {goal?.name ?? "Awaiting the chosen oath"}</strong>
+      {!chosen && <p>Started in error? Choose Oathbreaker under Change trial oath to correct it with your DM.</p>}
       {!goal && !details?.loading && <p>This oath is unavailable. Ask the DM to restore it or agree on another oath and change it at Paladin level 3.</p>}
       <p>Deity · {history?.deity}. Until you complete the trial, you have the Paladin class benefits and no oath benefits.</p>
       {replacement && !replacement.placement?.hidden && <label className={styles.check}>

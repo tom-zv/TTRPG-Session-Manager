@@ -1,3 +1,4 @@
+import { runeOf } from "../pcPaladin/runes.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
@@ -393,7 +394,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
     const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
     const revised = !present && spell.preferRevised && option.revisedSpellNames?.includes(spell.name);
-    add("spell", detail, revised ? `${spell.name} · XPHB` : spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
+    const rune = option.metadata.paladin === "ebon" && runeOf(spell.name);
+    const label = rune ? `${spell.name} · ${rune} rune` : revised ? `${spell.name} · XPHB` : spell.name;
+    add("spell", detail, label, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
   };
   const packages = option.choices.some(choice => choice.key === "spell-package");
   const revised = prefersRevisedGrants(option, entry);

@@ -307,6 +307,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
+    for (const target of targets) for (const change of target.paladin ?? []) owners.set(change.entityId, change.instanceId);
     const masteries = targets.flatMap(masteryPayments);
     for (const { entityId, instanceId } of masteries) owners.set(entityId, instanceId);
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);

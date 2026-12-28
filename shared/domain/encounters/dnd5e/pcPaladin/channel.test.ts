@@ -44,6 +44,14 @@ describe("Channel Divinity from the current Paladin oath", () => {
     expect(step(failed, { kind: "resolve", group: 0, target: "Orc", result: "end" }).play.paladin?.groups).toEqual([]);
   });
 
+  test("Champion Challenge lasts until separation or incapacity, including normal sleep", () => {
+    const first = step(knight(3, "crown"), group("challenge"));
+    const { play, build } = step(first, { kind: "resolve", group: 0, target: "Orc", result: "failed" });
+    expect(restPaladin(play, false, build).paladin?.groups).toEqual(play.paladin?.groups);
+    expect(restPaladin(play, true, build, true).paladin?.groups).toEqual(play.paladin?.groups);
+    expect(restPaladin(play, true, build).paladin?.groups).toEqual([]);
+  });
+
   test("a second Control Undead releases the previous subject. One long rest is only 8 of 24 hours", () => {
     const pc = knight(4, "oathbreaker");
     const channel = { ...group("control"), cr: 4 };

@@ -2,7 +2,8 @@ import type { PaladinCast, PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcSheet, PcSheetCommand, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { castPaladinSpell, paladinSpells, revisedSpell } from "./casting.js";
 import { sustain } from "./strike.js";
-import { paladinOf } from "./traits.js";
+import { ebonSpell } from "./ebonCasting.js";
+import { deathKnight, paladinOf } from "./traits.js";
 import { refuse, use, type PaladinUse } from "./use.js";
 
 const auras = [
@@ -43,8 +44,16 @@ export function paladinAuraCommand(sheet: PcSheet, request: PcSheetCommand): PcS
   if (!paladin?.traits.casting || !sheet.context.capabilities.commands.includes("paladin")) return request;
   const { sourceId, spellId, payment } = cast;
   const spell = paladinSpells(sheet, paladin).find(row => row.sourceId === sourceId && row.id === spellId);
-  if (!spell || !spellAura(spell)) return request;
+  if (!spell) return request;
+  const selected: PaladinCast = { sourceId, spellId, payment,
+    ...cast.artificer && { artificer: { revision: sheet.inventory.revision, ...cast.artificer } } };
+  if (request.kind === "cast" && deathKnight(paladin.entry) && ebonSpell(spell) === "Vampiric Blood") {
+    return { kind: "paladin", expected: request.expected, action: {
+      kind: "ebonSpell", cast: selected, targets: [],
+    } };
+  }
+  if (!spellAura(spell)) return request;
   return { kind: "paladin", expected: request.expected, action: {
-    kind: "spellAura", cast: { sourceId, spellId, payment }, ...(request.kind === "paladin" && { swift: true }),
+    kind: "spellAura", cast: selected, ...(request.kind === "paladin" && { swift: true }),
   } };
 }

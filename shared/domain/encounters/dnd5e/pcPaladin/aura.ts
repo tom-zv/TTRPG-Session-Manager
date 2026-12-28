@@ -93,9 +93,9 @@ export function paladinDefenses(defenses: PcCalculatedSheet["defenses"], build: 
   const element = auraElement(paladin, state);
   const inAura = (entry: { note?: string; rowId?: string }) => !entry.rowId && entry.note === PALADIN_AURA_NOTE;
   const resist = defenses.resist.flatMap(entry => {
-    if (!inAura(entry) || !paladin.traits.shielding && !paladin.traits.warding) return [entry];
+    if (!inAura(entry) || !paladin.traits.shielding && !paladin.traits.warding && !paladin.traits.deathly) return [entry];
     if (!active || paladin.traits.shielding) return [];
-    return [{ value: entry.value, sourceLabel: "Aura of Warding" }];
+    return [{ value: entry.value, sourceLabel: paladin.traits.deathly ? "Aura of Deathly Endurance" : "Aura of Warding" }];
   });
   if (active && element) resist.push({ value: element, sourceLabel: "Aura of Elemental Shielding" });
   const spell = !incapacitated(conditions) && activeSpellAura(state);
@@ -156,7 +156,7 @@ export function auraFor(sheet: PcSheet, paladin: Paladin, target: AuraRecipient)
   if (spell && able && (self || ally && !target.totalCover && target.feet <= 30)) {
     if (target.sameSpell) results.push(`${spell.name} · Use one casting only`);
     else if (spell.name === "Aura of Life") {
-      const resisted = inside && traits.protection && traits.warding;
+      const resisted = inside && traits.protection && (traits.warding || traits.deathly);
       results.push(`Aura of Life · ${resisted ? "" : "Resist necrotic damage. "}Maximum HP cannot be reduced.`);
       if (ally && target.startsAtZero) results.push("Ally regains 1 HP at turn start");
     } else if (spell.name === "Circle of Power") {
@@ -186,6 +186,7 @@ export function auraFor(sheet: PcSheet, paladin: Paladin, target: AuraRecipient)
     else if (!target.otherAura) results.push(`+${bonus} saving throws`);
     if (traits.courage) results.push("Immune to Frightened, suppress existing fear");
     if (traits.devotionAura) results.push("Immune to Charmed, suppress existing charm");
+    if (traits.deathly) results.push("Resist cold, necrotic and psychic");
     if (traits.warding) results.push("Resist necrotic, psychic and radiant");
     const element = auraElement(paladin, state);
     if (element) results.push(`Resist ${element}`);

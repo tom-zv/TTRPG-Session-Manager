@@ -237,6 +237,31 @@ test("an independent paid reaction can restore its own Wizard field when another
   expect([...result.pools.get(100)!.keys()]).toEqual(["slot:2"]);
 });
 
+test.each(["slot:1", "slot:4"] as const)("keeping %s and its Recall result does not keep an unrelated spell payment", pool => {
+  const { context, pay, change, preview, reverse } = paidTable();
+  const before = wizardPlay({});
+  const first = pay(100, "slot:1");
+  const middle = wizardPlay({}, { spellRecall: { roll: 2, slotLevel: 1, retained: false, revision: 3 } });
+  const after = wizardPlay({}, { spellRecall: { roll: 1, slotLevel: 4, retained: false, revision: 5 } });
+  first.sheetUse!.cast = reactionCast(before, middle, 1);
+  pay(100, "slot:4").sheetUse!.cast = reactionCast(middle, after, 1);
+  change(100, pool, 0);
+  context.wizards = new Map([[100, wizardStand({ play: after, buildRevision: 1 })]]);
+  const rewind = planReversal(context, preview("rewind", first));
+  if (!rewind.ok) throw new Error(rewind.reason);
+  const other = pool === "slot:4" ? "slot:1" : "slot:4";
+  expect(rewind.preview.kept).toEqual([{ entityId: 100, poolId: pool }]);
+  expect([...rewind.pools.get(100)!.keys()]).toEqual([other]);
+  const kept = reverseReactionCasts(after, 1, rewind.casts.get(100) ?? [], false);
+  expect(kept).toEqual(pool === "slot:4" ? after : middle);
+  expect(reverse("rewind", first).ok).toBe(true);
+  context.wizards.set(100, wizardStand({ play: kept, buildRevision: 1 }));
+  const redo = planReversal(context, preview("redo", first));
+  if (!redo.ok) throw new Error(redo.reason);
+  expect([...redo.pools.get(100)!.keys()]).toEqual([other]);
+  expect(reverseReactionCasts(kept, 1, redo.casts.get(100) ?? [], true)).toEqual(after);
+});
+
 test("a retained Wizard roll with no pool still needs access and a current choice", () => {
   const { record, context, preview } = paidTable();
   const before = wizardPlay({});

@@ -29,6 +29,9 @@ export function commandCastingTime(
   const spells = sheet.calculated.spells;
   if (cast) {
     const spell = spells.find(row => row.id === cast.spellId && row.sourceId === cast.sourceId);
+    if (command.kind === "paladin" && command.action.kind === "undeadSpirit") {
+      return { longCast: false, sustained: !command.action.mastery };
+    }
     if (spell && command.kind === "wizardVolume" && command.action.kind === "tome") return tomeCastingTime(spell, rules);
     if (spell) return wizardCastingTime(sheet, spell, cast.payment, command.kind === "cast" ? command.wizard : undefined,
       command.kind === "cast" && command.plantGrowth === "enrichment" ? { ...rules, longCast: true } : rules);

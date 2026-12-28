@@ -13,6 +13,7 @@ import { Target } from "./Targets.js";
 import styles from "./Paladin.module.css";
 
 const confirms: Record<ReactionRule, string> = {
+  runicMastery: "A creature just hit this other creature with an attack roll",
   intercept: "The attacker hit a creature other than me with an attack roll",
   protect: "The attacker is making an attack roll against another creature",
   gloriousDefense: "The attack hit before this AC bonus",
@@ -46,7 +47,9 @@ function ReactionUse({ controls, reaction, triggered, issue, reset }: {
       {preview.lines.map(line => <p key={line}>{line}</p>)}
     </div>}
     {live ? <>
-      <p>The encounter handles the reaction and payment. Apply any damage on the board.</p>
+      <p>{rule === "runicMastery"
+        ? "The board spends the reaction and Runic Mastery and deducts your HP. Apply the reduced damage to the other creature."
+        : "The encounter handles the reaction and payment. Apply any damage on the board."}</p>
       {error ? <p>{error}</p> : !triggered ? <p>Confirm the trigger.</p> : preview && "ok" in preview
         ? <p>{preview.issue.kind === "conflict" ? preview.issue.message : "Check this reaction."}</p>
         : named && reactions?.use ? <UseReaction entry={named} inline /> : <p>Open this character on the encounter board to react.</p>}
@@ -77,14 +80,15 @@ export function Reaction({ controls, rule }: { controls: Controls; rule: Reactio
   const protection = rule === "gloriousDefense" || rule === "vigilant" || rule === "scion";
   const absorb = rule === "allegiance" || rule === "guardian";
   const style = rule === "intercept" || rule === "protect";
-  const damage = absorb || rule === "violent" || rule === "rebuke" || rule === "intercept";
+  const damage = rule === "runicMastery" || absorb || rule === "violent" || rule === "rebuke" || rule === "intercept";
   const saveRequired = rule === "violent" || rule === "rebuke";
-  const needsTarget = ally || absorb || rule === "soul" || rule === "violent" || style;
-  const range = rule === "gloriousDefense" ? 10 : rule === "allegiance" || style ? 5 : rule === "guardian" || rule === "scion"
+  const needsTarget = rule === "runicMastery" || ally || absorb || rule === "soul" || rule === "violent" || style;
+  const range = rule === "gloriousDefense" || rule === "runicMastery" ? 10 : rule === "allegiance" || style ? 5 : rule === "guardian" || rule === "scion"
     ? auraRadius(paladin) : rule === "soul" ? Number(reach) : 30;
   const movement = Math.floor((sheet.calculated.speeds.walk ?? 0) / 2);
   const reaction = (): PaladinReaction => {
     switch (rule) {
+      case "runicMastery": return { rule, target, visible, damage: Number(value) };
       case "protect": return { rule, target, visible, held };
       case "intercept": return { rule, target, visible, held, damage: Number(value), roll: Number(rolled) };
       case "gloriousDefense": return { rule, attack: Number(value), critical, inRange, ...(ally && { other: { ...target, ac: Number(ac), visible } }) };
@@ -107,7 +111,7 @@ export function Reaction({ controls, rule }: { controls: Controls; rule: Reactio
     <strong>{reactionTitle(rule)}</strong>
     {protection && <Toggle checked={ally} change={setAlly}>{rule === "scion" ? "An ally in my aura" : "Another creature"}</Toggle>}
     {needsTarget && <Target label={rule === "violent" ? "Attacker" : "Creature"} target={target} range={range} change={setTarget} />}
-    {ally && rule !== "scion" && <Toggle checked={visible} change={setVisible}>I can see the creature</Toggle>}
+    {(rule === "runicMastery" || ally && rule !== "scion") && <Toggle checked={visible} change={setVisible}>I can see the creature</Toggle>}
     {style && <>
       <Toggle checked={visible} change={setVisible}>I can see the attacker</Toggle>
       <Toggle checked={held} change={setHeld}>I’m holding a Shield{rule === "intercept" && " or a Simple or Martial weapon"}</Toggle>
@@ -128,7 +132,7 @@ export function Reaction({ controls, rule }: { controls: Controls; rule: Reactio
     </>}
     {rule === "relentless" && <Amount label={`Move up to ${movement} ft.`} value={value} change={setValue} placeholder="0" max={movement} />}
     {rule === "soul" && <Amount label="Melee reach (ft.)" value={reach} change={setReach} />}
-    {damage && <Amount label="Damage" value={value} change={setValue} min={rule === "rebuke" ? 0 : 1} />}
+    {damage && <Amount label="Damage" value={value} change={setValue} min={rule === "rebuke" || rule === "runicMastery" ? 0 : 1} />}
     {rule === "intercept" && <Roll label={`Reduction · 1d10 + ${sheet.calculated.proficiency}`} sides={10} value={rolled} change={setRolled} />}
     {rule === "rebuke" && <label className={styles.field}>Rebuke damage type
       <select value={element} onChange={event => setElement(event.target.value as PaladinElement)}>

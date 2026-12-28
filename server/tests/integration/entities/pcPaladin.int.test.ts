@@ -10,10 +10,12 @@ import { reviewed } from '../../fixtures/lifecycle.js';
 import { pcBuildOrigin, pcBuildOrigins } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
+import * as recall from 'shared/domain/encounters/dnd5e/pcSpellRecall.js';
 import { paladinOf } from 'shared/domain/encounters/dnd5e/pcPaladin/traits.js';
 import { attackWeapons } from 'shared/domain/encounters/dnd5e/pcPaladin/armory.js';
 import { devoutOptions } from 'shared/domain/encounters/dnd5e/pcPaladin/devout.js';
-import { dnd5ePool } from 'src/db.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
+import { storePcBuild } from 'src/api/pcSheets/pcSheetModel.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { import5eToolsItems } from 'src/imports/5etools/5eToolsItemImportService.js';
 import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
@@ -24,8 +26,9 @@ import { addEntity, encounterRequest, turnRequest } from '../../fixtures/encount
 import { asToken } from '../../support/http.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
+import { wizardItems } from '../../support/wizard.js';
 import { ID } from '../../support/pcAcquireSetup.js';
-import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js', () => ({ ChoiceChooser: () => null }));
@@ -40,7 +43,7 @@ const pinned = (file: string): unknown => JSON.parse(readFileSync(join(pinnedDat
 async function learnable() {
   const lookup = pinned('generated/gendata-spell-source-lookup.json');
   const names = ['Bless', 'Cure Wounds', 'Command', 'Detect Magic', 'Shield', 'Aid', 'Light', 'Guidance', 'Fire Bolt', 'Sacred Flame', 'Resistance', 'Mage Hand',
-    'Healing Word', 'Prayer of Healing', 'Aura of Vitality', 'Mass Healing Word', 'Mass Cure Wounds', 'Plant Growth',
+    'Thunderwave', 'Alarm', 'Charm Person', 'Healing Word', 'Prayer of Healing', 'Aura of Vitality', 'Mass Healing Word', 'Mass Cure Wounds', 'Plant Growth',
     "Crusader's Mantle", 'Aura of Life', 'Aura of Purity', 'Circle of Power', 'Lesser Restoration', 'Greater Restoration'];
   const spells = parse5eToolsSpells(pinned('spells/spells-xphb.json')).filter(row => names.includes(String(row.name)));
   const summary = await import5eToolsSpells(spells, { classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup) });
@@ -62,7 +65,9 @@ async function warcraftSpells() {
 
 // Save the actual Build preview from a pinned printing. The two spell rows are separate, as on a server import.
 async function world(oath = 'Devotion|XPHB', training = false) {
-  const file = oath === 'Oathbreaker|DMG'
+  const ebon = oath === 'Ebon Blade|WoW';
+  const file = ebon ? pinnedClasses(['paladin', 'XPHB', 'Devotion|XPHB'], ['deathknight', 'WoW', oath])
+    : oath === 'Oathbreaker|DMG'
     ? pinnedClasses(['paladin', 'XPHB', oath, 'Devotion|XPHB', 'Ancients|XPHB', 'Devotion|PHB'], ['paladin', 'PHB', oath, 'Devotion|PHB'])
     : /\|(DMG|XGE|TCE|SCAG)$/.test(oath)
     ? pinnedClasses(['paladin', 'XPHB', oath], ['paladin', 'PHB', oath]) : pinnedClasses(['paladin', 'XPHB', oath]);
@@ -73,12 +78,23 @@ async function world(oath = 'Devotion|XPHB', training = false) {
   } : {}) });
   await made.createSpell('Divine Smite', false, 1, false, 'XPHB', ['Paladin'], 'bonus action');
   await made.createSpell('Find Steed', false, 2, false, 'XPHB', ['Paladin']);
+  if (ebon) {
+    const lookup = pinned('generated/gendata-spell-source-lookup.json');
+    const names = ['Rune Strike', 'Death Grip', 'Death and Decay', 'Summon Undead', 'Freedom of Movement', 'Circle of Power',
+      'Vampiric Blood', 'Spiritual Weapon', 'Leeching Strike', "Evard's Black Tentacles", 'Bonestorm',
+      'Chains of Ice', 'Frostscythe', 'Remorseless Winter', 'Ice Storm', 'Cone of Cold',
+      'Scourge Strike', 'Ray of Enfeeblement', 'Bestow Curse', 'Blight', 'Contagion', 'Cure Wounds', 'Bless'];
+    const spells = ['spells/spells-wow.json', 'spells/spells-xphb.json'].flatMap(path =>
+      parse5eToolsSpells(pinned(path)).filter(row => names.includes(String(row.name))));
+    const summary = await import5eToolsSpells(spells, { classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup) });
+    if (summary.inserted !== names.length) throw new Error("Incomplete pinned Ebon Blade spell list.");
+  }
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
   const details = await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)));
   const options = new Map(details.map(entry => [entry.id, entry]));
-  const main = details.find(entry => entry.kind === 'class' && entry.metadata.paladin === 'paladin')!;
-  const subclass = details.find(entry => entry.kind === 'subclass' && entry.metadata.paladin)!;
+  const main = details.find(entry => entry.kind === 'class' && entry.metadata.paladin === (ebon ? 'deathKnight' : 'paladin'))!;
+  const subclass = details.find(entry => entry.kind === 'subclass' && (ebon ? entry.metadata.paladin === 'ebon' : entry.metadata.paladin))!;
   const oathDraft = (sheet: PcSheet, level: number, replacement?: PcCatalogOptionDetail, alignment = sheet.build.story.alignment) => {
     const held = sheet.build.classes[0];
     const planned = held?.subclass ? resolveChangePlan(sheet, { kind: 'subclass', classId: ID,
@@ -197,6 +213,84 @@ async function carryDevout(made: Awaited<ReturnType<typeof world>>) {
 }
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024 Paladin', () => {
+  test('a former Paladin’s pending trial survives taking and advancing a Death Knight without displacing the fixed oath', async () => {
+    const made = await world('Ebon Blade|WoW');
+    const blank = await made.read();
+    const devotion = made.details.find(row => row.metadata.paladin === 'devotion')!;
+    const history = { classId: ID, trial: devotion.id, deity: 'Tyr' };
+    await withTransaction(dnd5ePool, db => storePcBuild(db, made.id, { ...blank.build, paladinAtonement: history }, blank.revisions.build + 1));
+    const afterRemoval = await made.read();
+    await made.save(made.oathDraft(afterRemoval, 3, devotion)).expect(400);
+    await made.save(made.oathDraft(afterRemoval, 3, made.subclass)).expect(200);
+    expect((await made.unchanged()).after.build.paladinAtonement).toEqual(history);
+    const advanced = await made.levelTo(4);
+    expect(advanced.build.classes[0].subclass?.catalogId).toBe(made.subclass.id);
+    expect(advanced.build.paladinAtonement).toEqual(history);
+  });
+
+  test.each([1, 3])('the Death Knight starts at %i with a fixed oath and earns the revised and replacement links at their levels', async start => {
+    const made = await world('Ebon Blade|WoW');
+    const blank = await made.read();
+    await made.save(made.oathDraft(blank, start)).expect(400);
+    const request = made.oathDraft(blank, start, made.subclass);
+    if (start === 1) await made.save(request).expect(400);
+    expect((await made.read()).revisions).toEqual(blank.revisions);
+    const response = await made.save({ ...request, ...(start === 1 && { paladinOath: { kind: 'earlyHero', approved: true } }) });
+    if (response.status !== 200) throw new Error(JSON.stringify(response.body).slice(0, 500));
+    const initial = (await made.unchanged()).after;
+    expect(initial.build.classes[0].subclass?.catalogId).toBe(made.subclass.id);
+    expect(initial.calculated.creatureType).toBe('undead');
+    const initialPower = paladinOf(initial.build);
+    expect(initialPower?.traits.coil).toBeDefined();
+    expect(!!initialPower?.traits.runeforging).toBe(start === 3);
+    expect(initial.build.pools.some(pool => pool.resourceKey === 'lay-on-hands')).toBe(false);
+    const gear = { kind: 'startingGear', choices: { firstClass: {
+      optionId: made.main.id, revision: made.main.revision, choice: 'gold', answers: [],
+    } } };
+    await made.command({ ...gear, expected: initial.revisions }).expect(start === 1 ? 200 : 409);
+    const equipped = await made.read();
+    expect(equipped.play.startingGear?.firstClass).toBe(start === 1 ? 'gold' : undefined);
+    expect(equipped.play.coins.gp).toBe(start === 1 ? 150 : initial.play.coins.gp);
+    await made.command({ ...gear, expected: equipped.revisions }).expect(409);
+    await made.save(made.oathDraft(equipped, start)).expect(400);
+    const third = start === 1 ? await made.levelTo(3) : initial;
+    const spells = (pc: PcSheet) => pc.calculated.spells.filter(row => row.prepared).map(row => row.name.toLowerCase()).sort();
+    expect(spells(third)).toEqual(['death grip', 'rune strike']);
+    const lower = await made.undo(3, made.details);
+    expect(lower.build.classes[0].subclass?.catalogId).toBe(made.subclass.id);
+    expect(paladinOf(lower.build)?.traits.runeforging).toBeUndefined();
+    expect(spells(lower)).toEqual(['rune strike']);
+    const restored = await made.levelTo(3);
+    const ready = await made.change(restored, rest('long'));
+    const frost = { kind: 'inscribe', weapon: 'weapon:longsword', rune: 'Frost', held: true } satisfies PaladinAction;
+    const inscribed = await made.act(ready, frost);
+    expect(spells(inscribed)).toEqual(['chains of ice', 'death grip', 'rune strike']);
+    await made.act(inscribed, { ...frost, rune: 'Unholy' }, 409);
+    const fourth = await made.levelTo(4);
+    const changed = await made.act(fourth, { ...frost, rune: 'Unholy' });
+    expect(spells(changed)).toEqual(['death grip', 'rune strike', 'scourge strike']);
+    expect(spells(await made.undo(4, made.details))).toEqual(spells(inscribed));
+    const twenty = await made.levelTo(20);
+    const features = paladinOf(twenty.build)!.traits;
+    for (const key of ['hands', 'smite', 'radiant', 'restoring'] as const) expect(features[key]).toBeUndefined();
+    for (const key of ['casting', 'steed', 'protection', 'runicSmite', 'runicStrikes', 'improvedCoil', 'runicPower', 'deathly', 'runicMastery', 'horsemen'] as const) {
+      expect({ key, granted: !!features[key] }).toEqual({ key, granted: true });
+    }
+    expect(spells(twenty)).toEqual(['chains of ice', 'circle of power', 'cone of cold', 'death and decay', 'death grip', 'find steed',
+      'freedom of movement', 'frostscythe', 'ice storm', 'remorseless winter', 'rune strike', 'summon undead']);
+    const saved = (await made.unchanged()).after;
+    expect(spells(saved)).toEqual(spells(twenty));
+    // The printed limit and the reviewed slot recovery belong to one use.
+    const key = 'aspect-of-the-horsemen';
+    expect(saved.build.pools.filter(pool => pool.label === 'Aspect of the Horsemen').map(pool => pool.resourceKey)).toEqual([key]);
+    const active = await made.act(saved, { kind: 'capstone', rule: 'horsemen', mode: 'activate' });
+    expect(remaining(active, key)).toBe(0);
+    expect(active.play.paladin?.effects?.horsemen?.rounds).toBe(100);
+    const regained = await made.act(active, { kind: 'capstone', rule: 'horsemen', mode: 'restore', slotId: 'slot:5' });
+    expect(remaining(regained, key)).toBe(1);
+    expect(regained.play.spent['slot:5']).toBe(1);
+  }, 40_000);
+
   test('new oaths check actual Paladin level and printing. A new Oathbreaker needs approval and an exact evil alignment, Undo stays a correction', async () => {
     const made = await world('Oathbreaker|DMG');
     const blank = await made.read();
@@ -242,7 +336,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const devotion = made.details.find(row => row.kind === 'subclass' && row.metadata.paladin === 'devotion')!;
     const spells = (sheet: PcSheet) => sheet.calculated.spells.filter(row => row.prepared).map(row => row.name);
     const fall = { kind: 'fall', approved: true };
-    await made.save(made.oathDraft(await made.read(), 7, devotion, 'Lawful Good')).expect(200);
+    const original = await made.read();
+    await made.save(made.oathDraft(original, 7, devotion, 'Lawful Good')).expect(200);
     const good = await made.read();
     expect(spells(good)).toContain('Shield of Faith');
     const first = { ...made.oathDraft(good, 7, broken, 'Chaotic Evil'), paladinOath: fall };
@@ -280,7 +375,34 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const refusal = await made.save({ ...forged, paladinOath: atone }).expect(400);
     expect(JSON.stringify(refusal.body)).toMatch(/second fall/);
     expect((await made.read()).revisions).toEqual(twice.revisions);
+    await made.save({ expectedRevision: twice.revisions.build, build: original.build }).expect(200);
+    const empty = await made.read();
+    expect(empty.build.classes).toEqual([]);
+    expect(empty.build.paladinAtonement).toEqual(restored.build.paladinAtonement);
+    await made.save({ ...made.oathDraft(empty, 7, broken, 'LE'), paladinOath: fall }).expect(200);
+    await made.save({ ...made.oathDraft(await made.read(), 7, undefined, 'Lawful Good'), paladinOath: atone }).expect(400);
   }, 25_000);
+
+  test('a trial entered by mistake requires a confirmed correction back to an evil Oathbreaker', async () => {
+    const made = await world('Oathbreaker|DMG');
+    const broken = made.details.find(row => row.metadata.paladin === 'oathbreaker')!;
+    const devotion = made.details.find(row => row.kind === 'subclass' && row.metadata.paladin === 'devotion')!;
+    const fall = { kind: 'fall', approved: true };
+    await made.save({ ...made.oathDraft(await made.read(), 3, broken, 'Neutral Evil'), paladinOath: fall }).expect(200);
+    const atone = { kind: 'atone', approved: true, demonstrated: true, deity: 'Tyr', replacement: devotion.id };
+    await made.save({ ...made.oathDraft(await made.read(), 3, undefined, 'Lawful Good'), paladinOath: atone }).expect(200);
+    const pending = await made.read();
+    const cancel = { kind: 'cancelTrial', approved: true, mistaken: true };
+    await made.save({ ...made.oathDraft(pending, 3, broken), paladinOath: cancel }).expect(400);
+    await made.save({ ...made.oathDraft(pending, 3, devotion, 'LE'), paladinOath: cancel }).expect(400);
+    const restore = made.oathDraft(pending, 3, broken, 'LE');
+    await made.save({ ...restore, paladinOath: fall }).expect(400);
+    await made.save({ ...restore, paladinOath: cancel }, made.owner.token).expect(200);
+    const corrected = await made.read();
+    expect(paladinOf(corrected.build)?.oath).toBe('oathbreaker');
+    expect(corrected.build.paladinAtonement).toBeUndefined();
+    await made.save({ ...made.oathDraft(corrected, 3, undefined, 'Lawful Good'), paladinOath: atone }).expect(200);
+  });
 
   test('hidden and deleted trial oaths stay private. Leveling keeps the trial pending and an approved replacement earns nothing early', async () => {
     const made = await world('Oathbreaker|DMG');
@@ -599,6 +721,96 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     expect(copies(await made.read()).map(row => row.ability)).toEqual(['cha']);
   }, 20_000);
 
+  test('Artificer Cure Wounds through Life Bond checks the chosen focus and inventory before spending once', async () => {
+    const made = await world();
+    const id = await learnable();
+    const base = await made.levelTo(5);
+    await made.load({ classFile: pinnedClasses(['artificer', 'EFA']) });
+    const artisan = await made.option('class', 'Artificer');
+    const classId = 'artisan' as PcClassId;
+    const origin = pcBuildOrigin(artisan);
+    const cure = picked('Cure Wounds', id('Cure Wounds'), 'artisan-cure');
+    const sourceId = 'artisan-list' as PcSpellSourceId;
+    const build: PcBuild = { ...base.build,
+      classes: [...base.build.classes, { id: classId, level: 1, origin, hitDie: 8 }],
+      levels: [...base.build.levels!, { level: 6, classId, spells: [cure.spellId!] }],
+      spellSources: [...base.build.spellSources, { id: sourceId, classId, origin, ability: 'int', spells: [cure] }],
+    };
+    const { lines } = resolveAcquirePlan(artisan, { build, entity: base.entity, classId, characterLevel: 6 });
+    const keys = lines.filter(line => line.apply && !line.alreadyPresent && line.unticked !== 'choice').map(line => line.key);
+    const mixed = await made.saved([{ optionId: artisan.id, classId, classLevel: 1, keys }], { build });
+    const steed = mixed.calculated.spells.find(row => row.name.toLowerCase() === 'find steed')!;
+    const riding = await made.act(mixed, { kind: 'summon', type: 'Fey', form: 'Elk', feet: 5, unoccupied: true,
+      cast: { spellId: steed.id, sourceId: steed.sourceId, payment: { kind: 'freeUse', poolId: steed.rights!.poolId! } } });
+    const hurt = await made.act(riding, { kind: 'steedHp', change: 'damage', amount: 15 });
+    const prepared = await made.change(hurt, prepare(hurt, cure.id));
+    const ready = await made.change(prepared, { kind: 'damage', amount: 15 });
+    const spell = ready.calculated.spells.find(row => row.id === cure.id)!;
+    expect(spell).toMatchObject({ prepared: true, ability: 'int', sourceId });
+    const cast = { spellId: cure.id, sourceId, payment: { kind: 'slot', poolId: 'slot:1' } } as const;
+    const heal = { kind: 'spellHeal', cast, targets: [{ target: self, rolled: 8 }], near: true } satisfies PaladinAction;
+    const missing = await made.command({ kind: 'paladin', expected: ready.revisions, action: heal }).expect(409);
+    expect(JSON.stringify(missing.body)).toContain('Artificer spellcasting focus');
+    const focus = "held:tinker's tools";
+    const wield = (revision: number, selected = focus): PaladinAction =>
+      ({ ...heal, cast: { ...cast, artificer: { focus: selected, revision } } });
+    await made.act(ready, wield(ready.inventory.revision, 'unavailable'), 409);
+    await made.replaceInventory([{ name: 'Waterskin', quantity: 1 }]);
+    const changed = await made.read();
+    expect(changed.inventory.revision).not.toBe(ready.inventory.revision);
+    const stale = await made.act(changed, wield(ready.inventory.revision), 409);
+    expect(stale.vitals).toEqual(ready.vitals);
+    expect(stale.play.spent).toEqual(ready.play.spent);
+    const saved = await made.act(stale, wield(stale.inventory.revision));
+    const restored = 8 + saved.calculated.abilities.int.modifier;
+    expect(saved.vitals.currentHp).toBe(ready.vitals.currentHp + restored);
+    expect(saved.play.paladin?.steed?.hp).toBe(10 + restored);
+    expect(saved.play.artificer?.cast).toMatchObject({ focus, spellId: cure.id, sourceId, revision: saved.revisions.play });
+    expect(saved.play.spent['slot:1']).toBe(1);
+    expect(saved.revisions.play).toBe(stale.revisions.play + 1);
+  }, 20_000);
+
+  test.each([false, true])('Greater Restoration breaks the cursed Grimoire without undoing the cost, surviving page %s', async other => {
+    const made = await world('Holy|WoW');
+    const id = await learnable();
+    await addWizard(made, await made.levelTo(17), id('Detect Magic'), id('Shield'));
+    const wizard = await made.option('class', 'Wizard');
+    for (const name of ['Thunderwave', 'Alarm', 'Charm Person']) await made.onList(id(name), wizard.id);
+    const books = await wizardItems(made, ['Grimoire Infinitus (Dormant)'], 'EGW');
+    if (other) books.push(...await wizardItems(made, ['Fulminating Treatise']));
+    await made.replaceInventory([...books, { name: 'Diamond dust (25 GP)', quantity: 5 }]);
+    let held = await made.read();
+    for (const { rowId } of held.inventory.items.slice(0, books.length)) {
+      held = await made.change(held, { kind: 'attune', rowId, completedRest: true, prerequisiteMet: true });
+    }
+    const readied = await made.change(held, rest('long'));
+    const rowId = readied.inventory.items[0].rowId;
+    const spells = ['Detect Magic', 'Shield', 'Alarm', 'Thunderwave', 'Charm Person'].map(name =>
+      readied.calculated.spells.find(row => row.name === name && row.sourceId === 'wizard-book')!.id);
+    const prepared = await made.change(readied, { kind: 'wizard', classId: 'wizard', action: { kind: 'prepare', grimoire: rowId, spells } });
+    expect(prepared.play.wizards?.[0].grimoire?.spells).toEqual([spells[4]]);
+    const ready = await made.act(prepared, { kind: 'turn', step: 'start' });
+    const row = ready.calculated.spells.find(spell => spell.name === 'Greater Restoration')!;
+    const { revision } = ready.inventory;
+    const release = {
+      kind: 'restore', target: self, effect: 'Curse',
+      cast: { sourceId: row.sourceId, spellId: row.id, payment: { kind: 'slot', poolId: 'slot:5' } },
+      attunement: { rowId, revision, cursed: true },
+      dust: { kind: 'carried', rowId: ready.inventory.items[books.length].rowId, revision },
+    } as const;
+    const after = await made.act(ready, release);
+    expect(after.inventory.items[0].copy?.attuned).toBeFalsy();
+    expect(after.inventory.items[books.length].quantity).toBe(1);
+    expect(after.play.paladin?.turn?.action).toBe('Greater Restoration');
+    expect(after.play.spent['slot:5']).toBe(1);
+    expect(after.play.wizards?.[0].grimoire).toBeUndefined();
+    expect(after.play.preparedSpellIds).toEqual([...spells.slice(0, 2), ...other ? [spells[3]] : []]);
+    expect(after.calculated.spells.some(row => row.id === spells[2] || row.id === spells[4])).toBe(false);
+    expect(after.revisions).toEqual({ ...ready.revisions, inventory: revision + 1, play: ready.revisions.play + 1 });
+    await made.act(ready, release, 409);
+    expect((await made.read()).play).toEqual(after.play);
+  });
+
   test('Holy Restoration removes one tracked instance, checks the carried value and pays for a cursed bond atomically', async () => {
     const made = await world('Holy|WoW');
     await learnable();
@@ -908,6 +1120,114 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     expect(released.play.paladin?.effects?.sense?.rounds).toBe(100);
   }, 25_000);
 
+  test('a retained Divine Shield still owns its roll, effect and board reaction. Redo and Rewind respect access, exact casts and later attacks', async () => {
+    const made = await world('Holy|WoW');
+    const { owner, gm, campaign, id, http } = made;
+    const shield = (await warcraftSpells())('Divine Shield');
+    const base = await made.levelTo(19, [shield]);
+    const boon = 'Boon of Spell Recall';
+    const feats = (pinned('feats.json') as { feat: { name: string; source: string }[] }).feat;
+    await made.load({ feats: feats.filter(row => row.name === boon && row.source === 'XPHB') });
+    const option = await made.option('feat', boon);
+    const learned = await made.saved([made.asks(base, option, [picks('ability-1', ['cha', 'Charisma'])])]);
+    expect(recall.pcSpellRecall(learned.build)).toBe('active');
+    const preparation = await made.change(learned, prepare(learned, shield.id));
+    await made.act(preparation, { kind: 'turn', step: 'start' });
+    const server = await startSocketServer();
+    const encounterId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: campaign.id, name: 'Recollection', gm_notes: [],
+    }, gm.user);
+    const board = await scriptedEncounterClient(await server.connect('/encounter', gm.token), encounterId, gm.user.username);
+    const history = async (token = gm.token) => (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history`), token)
+      .query({ mine: 0, undone: 'show' }).expect(200)).body as EncounterHistory;
+    const batch = await asToken(http.post('/api/dnd5e/entities/batch'), gm.token).send({ entityIds: [id] }).expect(200);
+    const { controllerUserIds, controllerRevision } = (batch.body as { entities: PcSheet['entity'][] }).entities[0];
+    const advance = async () => {
+      const before = board.state.version;
+      await board.send(turnRequest(board.state, (await history()).runId, [{ controllerUserIds: controllerUserIds!, controllerRevision: controllerRevision! }]));
+      await board.waitForVersion(before + 1);
+      return made.read();
+    };
+    await board.send(addEntity(id));
+    await board.send({ type: 'startCombat', values: {} });
+    await board.waitForVersion(2);
+    const player = await scriptedEncounterClient(await server.connect('/encounter', owner.token), encounterId, owner.user.username);
+    const respond = async (pc: PcSheet) => {
+      const authority = pc.context.authority;
+      if (authority.kind !== 'live') throw new Error('Expected a live sheet.');
+      const spell = pc.calculated.spells.find(row => row.id === shield.id)!;
+      const { build, play } = pc.revisions;
+      const request = encounterRequest([{ type: 'useReaction', values: {
+        key: `spell:${spell.sourceId}:${spell.id}`, targetId: authority.instanceId, override: false,
+        payment: { kind: 'slot', poolId: 'slot:4' }, expected: { build, play, reactionUsed: false },
+      } }], { encounterId, baseVersion: authority.operationVersion });
+      expect(await emitWithAck(player.socket, 'encounter:request', request)).toEqual({ success: true });
+      await board.waitForVersion(authority.operationVersion + 1);
+      return made.read();
+    };
+    const opening = await advance();
+    const first = (await history()).entries.find(entry => entry.version === board.state.version)!;
+    const attack = await made.act(opening, { kind: 'attack', weapon: 'unarmed', target: { name: 'Wolf', feet: 5 },
+      mode: 'normal', grip: 'one', result: 'miss', dice: [], revision: opening.inventory.revision });
+    const d4 = vi.fn((_sides: number) => 4).mockReturnValueOnce(1);
+    const resolve = recall.pcResolveSpellRecall;
+    const spy = vi.spyOn(recall, 'pcResolveSpellRecall').mockImplementation((build, before, after, pool, revision, spell, draw) =>
+      resolve(build, before, after, pool, revision, spell, draw && d4));
+    try {
+      const paid = await respond(attack);
+      expect(paid.play.spellRecall).toMatchObject({ retained: false, roll: 1 });
+      expect(paid.play.paladin?.slotCast).toBe(true);
+      const expired = await advance();
+      expect(expired.play.paladin?.spells).toEqual([]);
+      const retained = await respond(expired);
+      expect(retained.play.spellRecall).toMatchObject({ retained: true, roll: 4 });
+      expect(retained.play.spent['slot:4']).toBe(1);
+      expect(retained.play.paladin?.slotCast).toBeUndefined();
+      expect(retained.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+      const latest = board.state.version;
+      const preview = async () => {
+        const entry = (await history(owner.token)).entries.find(entry => entry.version === latest)!;
+        expect(entry.use).toMatchObject({ name: 'Divine Shield', costs: [], spellRecall: { retained: true } });
+        if (!entry.correction?.ok) throw new Error(JSON.stringify(entry.correction));
+        expect(JSON.stringify(entry.correction.preview)).not.toMatch(/paladin|kept|recall|slot:4/i);
+        return entry.correction.preview;
+      };
+      const correct = async (values: Awaited<ReturnType<typeof preview>>) => emitWithAck(player.socket, 'encounter:request',
+        encounterRequest([{ type: 'history', values }], { encounterId, baseVersion: values.version }));
+      expect(await correct(await preview())).toEqual({ success: true });
+      const undone = await made.read();
+      expect(undone.play.paladin).toEqual(expired.play.paladin);
+      expect(undone.play.spellRecall).toEqual(paid.play.spellRecall);
+      expect(undone.play.spent['slot:4']).toBe(1);
+      expect(await correct(await preview())).toEqual({ success: true });
+      const redone = await made.read();
+      expect(redone.play.paladin).toEqual(retained.play.paladin);
+      expect(redone.play.spellRecall).toEqual(retained.play.spellRecall);
+      const suffix = async (kind: 'rewind' | 'redo') => {
+        const result = (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history/${first.operationId}/rewind-preview`), gm.token)
+          .query({ kind }).expect(200)).body as RewindPreview;
+        if (!result.ok) throw new Error(JSON.stringify(result));
+        expect(JSON.stringify(result.preview)).not.toMatch(/paladin\/|keptFields|wizard\//);
+        await board.send({ type: 'history', values: result.preview }, result.preview.version);
+        return made.read();
+      };
+      const reset = await suffix('rewind');
+      expect(reset.play.spent['slot:4']).toBe(1);
+      expect(reset.play.paladin?.spells).toEqual([]);
+      expect(reset.play.spellRecall).toEqual(paid.play.spellRecall);
+      const replayed = await suffix('redo');
+      expect(replayed.play.paladin).toEqual(retained.play.paladin);
+      expect(replayed.play.spellRecall).toEqual(retained.play.spellRecall);
+      expect(d4.mock.calls).toEqual([[4], [4]]);
+      const allowed = await preview();
+      await asToken(http.put(`/api/dnd5e/entities/${id}/controllers`), gm.token).send({ userIds: [] }).expect(200);
+      expect(await correct(allowed)).toMatchObject({ success: false });
+      expect(JSON.stringify(player.state)).not.toMatch(/paladinCast|turnRevision|Immune to all damage|slot:4/);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 35_000);
+
   test('a bound Holy Paladin takes one turn in a group. A second copy, manual Start and history cannot tick the shield', async () => {
     const made = await world('Holy|WoW');
     const { owner, gm, campaign, id, http } = made;
@@ -1077,6 +1397,229 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     expect(reverted.play.paladin?.slotCast).toBe(true);
   }, 25_000);
 
+  test('Death Knight temporary maximum, paid healing, saves and excess HP survive reload only with the same spell', async () => {
+    const made = await world('Ebon Blade|WoW');
+    const ready = await made.change(await made.levelTo(5), rest('long'));
+    const base = ready.entity.hp;
+    const marked = await made.act(ready, { kind: 'inscribe', weapon: 'weapon:maul', rune: 'Blood', held: true });
+    const printed = marked.calculated.spells.find(row => row.name.toLowerCase() === 'vampiric blood')!;
+    const cast = { sourceId: printed.sourceId, spellId: printed.id, payment: { kind: 'slot', poolId: 'slot:2' } } as const;
+    const active = await made.change(marked, { kind: 'cast', ...cast });
+    expect(active.entity.hp).toBe(base);
+    expect(active.vitals).toMatchObject({ maxHp: base + 10, currentHp: base });
+    expect(active.play.spent['slot:2']).toBe(1);
+    const coil = { kind: 'deathCoil', dice: 1, roll: 1, result: 'healed', visible: true, undead: true, target: self } satisfies PaladinAction;
+    const healed = await made.act(active, coil);
+    const extra = healed.play.paladin?.spells?.[0].blood?.extra;
+    expect(extra).toBeGreaterThanOrEqual(2);
+    expect(extra).toBeLessThanOrEqual(12);
+    expect(healed.vitals.currentHp).toBe(base + Math.min(10, 1 + extra!));
+    const revised = await made.change(healed, { kind: 'setHp', hp: base + 4 });
+    expect(revised.vitals.currentHp).toBe(base + 4);
+    const topped = await made.act(revised, { kind: 'vampiricHeal', healing: 1, extra: 4 });
+    expect(topped.vitals.currentHp).toBe(base + 9);
+    expect(topped.play.paladin?.spells?.[0].blood).toEqual({ rank: 2, above: 9, extra: 4 });
+    const damaged = await made.change(topped, { kind: 'damage', amount: 2 + topped.vitals.tempHp });
+    expect(damaged.vitals.currentHp).toBe(base + 7);
+    expect(damaged.play.paladin?.spells?.[0].saves).toHaveLength(1);
+    const ended = await made.act(damaged, { kind: 'focusSave', total: 0 });
+    expect(ended.vitals).toMatchObject({ maxHp: base, currentHp: base });
+    expect(ended.entity.hp).toBe(base);
+    expect(ended.play.paladin?.spells).toEqual([]);
+    expect((await made.unchanged()).after.vitals).toEqual(ended.vitals);
+  });
+
+  async function bloodEncounter() {
+    const made = await world('Ebon Blade|WoW');
+    const { gm, campaign, id } = made;
+    const ready = await made.change(await made.levelTo(5), rest('long'));
+    const base = ready.entity.hp;
+    const marked = await made.act(ready, { kind: 'inscribe', weapon: 'weapon:maul', rune: 'Blood', held: true });
+    const pc = await made.change(marked, { kind: 'setTempHp', hp: 0 });
+    const printed = pc.calculated.spells.find(row => row.name.toLowerCase() === 'vampiric blood')!;
+    const cast = { kind: 'cast', sourceId: printed.sourceId, spellId: printed.id, payment: { kind: 'slot', poolId: 'slot:1' } };
+    const server = await startSocketServer();
+    const encounterId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: campaign.id, name: 'Frozen pass', gm_notes: [],
+    }, gm.user);
+    const board = await scriptedEncounterClient(await server.connect('/encounter', gm.token), encounterId, gm.user.username);
+    const apply = async (event: Parameters<typeof board.send>[0]) => {
+      const version = board.state.version;
+      await board.send(event);
+      await board.waitForVersion(version + 1);
+      return made.read();
+    };
+    const start = { type: 'startCombat', values: {} } as const;
+    return { made, pc, base, cast, id, board, apply, start, encounterId };
+  }
+
+  test('Death Knight takes Vampiric Blood into combat on one copy. End returns the reserve, Reset discards board damage and neither raises permanent HP', async () => {
+    const { made, pc, base, cast, id, board, apply, start, encounterId } = await bloodEncounter();
+    const active = await made.change(pc, cast);
+    const before = await made.act(active, { kind: 'vampiricHeal', healing: 3, extra: 4 });
+    expect(before.vitals).toMatchObject({ currentHp: base + 7, maxHp: base + 10 });
+    const damage = { type: 'damage', values: { targetId: 0, amount: 5 } } as const;
+    await apply([addEntity(id), addEntity(id)]);
+    expect(board.state.entityStates[0]).toMatchObject({ currentHp: base + 7, maxHp: base + 10 });
+    expect(board.state.entityStates[1].maxHp).toBe(base);
+    const joined = await apply(start);
+    expect(joined.context.authority).toMatchObject({ kind: 'live', instanceId: 0 });
+    expect(joined.vitals).toMatchObject({ currentHp: base + 7, maxHp: base + 10 });
+    expect(board.state.entityStates[1].maxHp).not.toBe(base + 10);
+    const hurt = await apply(damage);
+    expect(hurt.vitals.currentHp).toBe(base + 2);
+    const released = await apply(await reviewed(encounterId, 'endCombat'));
+    expect(released.entity.hp).toBe(base);
+    expect(released.revisions.build).toBe(before.revisions.build);
+    expect(released.play.paladin?.bloodMaximum).toBeUndefined();
+    expect(released.play.paladin?.spells?.[0].blood?.above).toBe(2);
+    expect(released.vitals).toMatchObject({ currentHp: base + 2, maxHp: base + 10 });
+    await apply(await reviewed(encounterId, 'resetEncounter'));
+    await apply(start);
+    expect((await apply(damage)).vitals.currentHp).toBe(base - 3);
+    const reset = await apply(await reviewed(encounterId, 'resetEncounter'));
+    expect(reset.vitals).toMatchObject({ currentHp: base + 2, maxHp: base + 10 });
+    expect(reset.play.paladin?.bloodMaximum).toBeUndefined();
+    expect(board.state.entityStates[0]).toMatchObject({ currentHp: base + 2, maxHp: base + 10 });
+    await apply({ type: 'setCurrentHp', values: { targetId: 0, hp: base - 3 } });
+    expect((await apply(start)).vitals).toMatchObject({ currentHp: base - 3, maxHp: base + 10 });
+    await apply(await reviewed(encounterId, 'resetEncounter'));
+    await apply({ type: 'setHp', values: { targetId: 0, hp: base } });
+    expect((await apply(start)).vitals).toMatchObject({ currentHp: base, maxHp: base });
+    await apply(await reviewed(encounterId, 'resetEncounter'));
+    await apply({ type: 'removeEntity', values: { instanceId: 0 } });
+    const again = await apply(start);
+    expect(again.context.authority).toMatchObject({ kind: 'live', instanceId: 1 });
+    expect(again.vitals).toMatchObject({ currentHp: base + 2, maxHp: base + 10 });
+    const partial = await apply({ type: 'setHp', values: { targetId: 1, hp: base + 2 } });
+    await made.act(partial, { kind: 'endSpell', index: 0 });
+    const ended = await apply(await reviewed(encounterId, 'endCombat'));
+    expect(ended.vitals).toMatchObject({ currentHp: base, maxHp: base });
+    expect(ended.play.paladin?.spells).toEqual([]);
+    expect(ended.entity.hp).toBe(base);
+    expect(ended.revisions.build).toBe(before.revisions.build);
+  }, 35_000);
+
+  test('Vampiric Blood seeds a promoted copy before a current HP edit and keeps the ceiling through deliberate setup corrections', async () => {
+    const { made, pc, base, cast, id, board, apply, start, encounterId } = await bloodEncounter();
+    await made.act(await made.change(pc, cast), { kind: 'vampiricHeal', healing: 3, extra: 4 });
+    await apply([addEntity(id), addEntity(id)]);
+    await apply({ type: 'removeEntity', values: { instanceId: 0 } });
+    await apply({ type: 'setCurrentHp', values: { targetId: 1, hp: base + 5 } });
+    const opening = { currentHp: base + 5, maxHp: base + 10 };
+    expect(board.state.entityStates.find(row => row.instanceId === 1)).toMatchObject(opening);
+    expect((await apply(start)).vitals).toMatchObject(opening);
+    const end = async () => apply(await reviewed(encounterId, 'endCombat'));
+    const released = await end();
+    expect(released.entity.hp).toBe(base);
+    expect(released.vitals).toMatchObject(opening);
+
+    const setMax = (hp: number) => apply({ type: 'setHp', values: { targetId: 1, hp } });
+    const restart = async (hp: number) => {
+      await apply(await reviewed(encounterId, 'resetEncounter'));
+      await setMax(hp);
+      return apply(start);
+    };
+    const corrected = await restart(base);
+    expect(corrected.vitals).toMatchObject({ currentHp: base, maxHp: base });
+    expect(corrected.play.paladin?.bloodMaximum).toBe(base + 10);
+    await setMax(base + 10);
+    expect((await end()).entity.hp).toBe(base);
+
+    const partial = await restart(base + 4);
+    expect(partial.vitals).toMatchObject({ currentHp: base + 4, maxHp: base + 4 });
+    const saved = await end();
+    expect(saved.entity.hp).toBe(base);
+    expect(saved.vitals).toMatchObject({ currentHp: base + 4, maxHp: base + 10 });
+
+    const outside = await restart(base + 15);
+    expect(outside.play.paladin?.bloodMaximum).toBeUndefined();
+    expect((await end()).entity.hp).toBe(base + 15);
+  }, 35_000);
+
+  test('Vampiric Blood cast during combat keeps the original maximum if the GM enters current HP first', async () => {
+    const { made, base, cast, id, board, apply, start, encounterId } = await bloodEncounter();
+    await apply(addEntity(id));
+    const live = await made.change(await apply(start), cast);
+    expect(live.play.paladin?.bloodMaximum).toBe(base + 10);
+    // A hit can end concentration before either board value is entered.
+    const down = await apply({ type: 'damage', values: { targetId: 0, amount: base } });
+    expect(down.play.paladin?.bloodMaximum).toBeUndefined();
+    const version = board.state.version;
+    const path = `/api/dnd5e/encounters/${encounterId}/history`;
+    const correction = async () => {
+      const history = (await asToken(made.http.get(path), made.gm.token).query({ mine: 0, undone: 'show' }).expect(200)).body as EncounterHistory;
+      expect(JSON.stringify(history)).not.toMatch(/bloodMaximum|bloodReleasedAt|Vampiric Blood/);
+      const hit = history.entries.find(row => row.version === version);
+      if (!hit?.correction?.ok) throw new Error('Missing hit correction');
+      return { operationId: hit.operationId, preview: hit.correction.preview };
+    };
+    const hit = await correction();
+    expect((await apply({ type: 'history', values: hit.preview })).play.paladin).toEqual(live.play.paladin);
+    expect((await apply({ type: 'history', values: (await correction()).preview })).play.paladin).toEqual(down.play.paladin);
+    const preview = (await asToken(made.http.get(`${path}/${hit.operationId}/rewind-preview`), made.gm.token)
+      .query({ kind: 'rewind' }).expect(200)).body as RewindPreview;
+    if (!preview.ok) throw new Error('Missing range correction');
+    const back = await apply({ type: 'history', values: preview.preview });
+    expect(back.play.paladin).toEqual(live.play.paladin);
+    expect(back.vitals).toEqual(live.vitals);
+    await made.act(back, { kind: 'vampiricHeal', healing: 3, extra: 4 });
+    await apply({ type: 'setHp', values: { targetId: 0, hp: base + 7 } });
+    const kept = await apply(await reviewed(encounterId, 'endCombat'));
+    expect(kept.entity.hp).toBe(base);
+    expect(kept.vitals).toMatchObject({ currentHp: base + 7, maxHp: base + 10 });
+    expect(kept.play.paladin?.bloodMaximum).toBeUndefined();
+    expect(kept.play.paladin?.bloodReleasedAt).toBeUndefined();
+  }, 35_000);
+
+  test('Death Knight Blood mastery pairs direct HP loss with its named reaction, pool and player correction', async () => {
+    const made = await world('Ebon Blade|WoW');
+    const { owner, gm, campaign, id, http } = made;
+    const ready = await made.change(await made.levelTo(15), rest('long'));
+    const charged = await made.act(ready, { kind: 'inscribe', weapon: 'weapon:maul', rune: 'Blood', held: true });
+    expect(charged.vitals.tempHp).toBeGreaterThan(0);
+    const server = await startSocketServer();
+    const encounterId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: campaign.id, name: 'Blood', gm_notes: [],
+    }, gm.user);
+    const join = async (account: typeof gm) => scriptedEncounterClient(await server.connect('/encounter', account.token), encounterId, account.user.username);
+    const board = await join(gm);
+    await board.send(addEntity(id));
+    await board.send({ type: 'startCombat', values: {} });
+    const player = await join(owner);
+    const pc = await made.read();
+    const authority = pc.context.authority;
+    if (authority.kind !== 'live') throw new Error('Expected a live sheet.');
+    const { build, play } = pc.revisions;
+    const power = paladinOf(pc.build)!.traits.runicMastery!;
+    const poolId = pc.build.pools.find(pool => pool.resourceKey === 'runic-mastery')!.id;
+    const use = { type: 'useReaction', values: { key: power.id, targetId: authority.instanceId, override: false,
+      payment: { kind: 'pool', poolId }, expected: { build, play, reactionUsed: false } } } as const;
+    const request = encounterRequest([use], { encounterId, baseVersion: authority.operationVersion });
+    expect(await emitWithAck(player.socket, 'encounter:request', request)).toEqual({ success: true });
+    const paid = await made.read();
+    expect(paid.vitals).toMatchObject({ currentHp: Math.max(0, pc.vitals.currentHp - 15), tempHp: pc.vitals.tempHp });
+    expect(remaining(paid, 'runic-mastery')).toBe(0);
+    expect(paid.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+    const correct = async () => {
+      const history = (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history`), owner.token)
+        .query({ mine: 0, undone: 'show' }).expect(200)).body as EncounterHistory;
+      const entry = history.entries.find(row => row.use?.name.includes('Runic Mastery') && row.correction?.ok);
+      if (!entry?.correction?.ok) throw new Error(JSON.stringify(history.entries.map(row => [row.summary, row.correction])));
+      const { preview } = entry.correction;
+      expect(await emitWithAck(player.socket, 'encounter:request', encounterRequest([{ type: 'history', values: preview }],
+        { encounterId, baseVersion: preview.version }))).toEqual({ success: true });
+      return made.read();
+    };
+    const undone = await correct();
+    expect(undone.vitals).toEqual(pc.vitals);
+    expect(remaining(undone, 'runic-mastery')).toBe(1);
+    expect(undone.context.authority).toMatchObject({ combat: { reactionUsed: false } });
+    const redone = await correct();
+    expect(redone.vitals).toEqual(paid.vitals);
+    expect(remaining(redone, 'runic-mastery')).toBe(0);
+  }, 30_000);
+
   test.each(['class', 'amulet'])('the live board pays for Rebuke the Violent with the %s, rejects a separate reaction and undoes payment', async payer => {
     const made = await world('Redemption|XGE');
     const { owner, gm, campaign, id, http } = made;
@@ -1156,7 +1699,12 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const short = await made.change(saved, rest('short'));
     expect(short.play.paladin?.groups?.[0].targets).toEqual([{ name: 'First', pending: false }]);
     expect(remaining(short, 'channel-divinity')).toBe(2);
-    const stunned = await made.change(short, { kind: 'setConditions', conditions: [{ id: 's', name: 'Stunned' }] });
+    const awake = await made.change(short, { kind: 'rest', rest: { kind: 'long', completed: true, paladinAwake: true } });
+    expect(awake.play.paladin?.groups).toEqual(short.play.paladin?.groups);
+    const slept = await made.change(awake, rest('long'));
+    expect(slept.play.paladin?.groups).toEqual([]);
+    const again = await made.act(slept, challenge);
+    const stunned = await made.change(again, { kind: 'setConditions', conditions: [{ id: 's', name: 'Stunned' }] });
     expect(stunned.play.paladin?.groups).toEqual([]);
   });
 

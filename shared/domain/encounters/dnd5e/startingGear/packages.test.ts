@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogEquipmentSuggestion, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { goldAlternative, startingBundle, type StartingOwner } from "./packages.js";
+import { goldAlternative, hasStartingPackage, startingBundle, type StartingOwner } from "./packages.js";
 import { TRINKETS } from "./trinkets.js";
 
 function makeOwner(name: string, entries: PcCatalogEquipmentSuggestion[], changes: Partial<PcCatalogOptionDetail> = {}, training?: string): StartingOwner {
@@ -37,6 +37,12 @@ describe("starting packages", () => {
     expect(startingBundle(owner, "equipment", [{ key: question.key, value: "Emblem" }]).items).toMatchObject([
       { name: "Javelin", quantity: 6 }, { name: "Emblem", link: { name: "Emblem" } },
     ]);
+  });
+
+  test.each(["Paladin", "Death Knight"])("WoW %s offers the Paladin package only with its official class", name => {
+    expect(hasStartingPackage(name, "WoW")).toBe(true);
+    expect(hasStartingPackage(name, "PHB")).toBe(false);
+    expect(hasStartingPackage(name, undefined)).toBe(false);
   });
 
   test("source-specific contents and quantities survive abbreviated or bundled catalog labels", () => {

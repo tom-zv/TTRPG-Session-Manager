@@ -1,6 +1,8 @@
 import type { PaladinCast, PaladinState, PaladinStrike, SmiteRider } from "shared/DTO/pcSheets/paladin.js";
 import type { PcPlayState, PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { castPaladinSpell, paladinMagic, revisedSpell } from "./casting.js";
+import { castPaladinSpell, paladinMagic, printedSpell, revisedSpell } from "./casting.js";
+import { runicEffect, wieldedRune } from "./deathKnight.js";
+import { deathKnight } from "./traits.js";
 import { breakPeace } from "./capstone.js";
 import { incapacitated, paladinConditions, paladinPool } from "./state.js";
 import { refuse, use, type PaladinPlan, type PaladinUse, type Refusal } from "./use.js";
@@ -15,20 +17,29 @@ export const SMITES = {
   "Staggering Smite": { level: 4, die: 6, damage: "psychic", object: false },
   "Banishing Smite": { level: 5, die: 10, damage: "force", object: false },
 } as const;
-export type Smite = keyof typeof SMITES;
-const names = Object.keys(SMITES) as Smite[];
-export const smiteOf = (spell: PcSpellView) => names.find(name => revisedSpell(spell, name, SMITES[name].level));
+export const EBON_STRIKES = {
+  "Rune Strike": { level: 1, die: 8, damage: "necrotic", object: true },
+  "Scourge Strike": { level: 1, die: 6, damage: "necrotic", object: true },
+  "Leeching Strike": { level: 3, die: 8, damage: "necrotic", object: true },
+} as const;
+const strikes = { ...SMITES, ...EBON_STRIKES };
+export type Smite = keyof typeof strikes;
+const names = Object.keys(strikes) as Smite[];
+export const smiteOf = (spell: PcSpellView) =>
+  names.find(name => printedSpell(spell, name, strikes[name].level, name in EBON_STRIKES ? "wow" : "xphb"));
 
 export function smiteDice(name: Smite, rank: number, foe: PaladinStrike["foe"], critical: boolean) {
-  const extra = name === "Divine Smite" ? 1 + Number(foe === "fiend" || foe === "undead") : Number(name === "Thunderous Smite");
+  const extra = name === "Divine Smite" ? 1 + Number(foe === "fiend" || foe === "undead")
+    : name === "Rune Strike" ? 1 + Number(foe === "celestial") : Number(name === "Thunderous Smite" || name === "Scourge Strike");
   const count = (name === "Banishing Smite" ? 5 : rank + extra) * (critical ? 2 : 1);
-  const { die, damage } = SMITES[name];
+  const { die, damage } = strikes[name];
   return { count, die, damage, text: `${count}d${die} ${damage}` };
 }
 
 function smiteEffect(name: Smite, rank: number, dc: number, object: boolean) {
   switch (name) {
-    case "Divine Smite": return;
+    case "Divine Smite": case "Rune Strike": case "Leeching Strike": return;
+    case "Scourge Strike": return { detail: `Constitution DC ${dc} or Poisoned. Repeat at the end of each of its turns.`, rounds: 10 };
     case "Searing Smite": return { detail: `${rank}d6 fire at turn start, then Constitution DC ${dc} ends it`, rounds: 10 };
     case "Thunderous Smite": return { detail: `Audible for 300 ft.${object ? "" : ` Strength DC ${dc} or push 10 ft. and knock Prone.`}`, rounds: 0 };
     case "Wrathful Smite": return { detail: `Wisdom DC ${dc} or Frightened, repeat at turn end`, rounds: 10 };
@@ -124,29 +135,69 @@ export function strike(context: PaladinUse, action: PaladinStrike): PaladinPlan 
     breakPeace(state, target);
     lines.push(`Emissary of Redemption suspended against ${target}`);
   }
+  if (!action.fromAttack && foe !== "object" && state.spells?.some(spell => spell.cursed?.some(row => normalized(row) === normalized(target)))) {
+    lines.push(`Death and Decay · ${critical ? 2 : 1}d6 necrotic on damage`);
+  }
+  if (!action.fromAttack && paladin.traits.runicStrikes && eligible) lines.push(`Runic Strikes · ${critical ? 2 : 1}d8 necrotic`);
   if (!action.fromAttack && paladin.traits.radiant && eligible) lines.push(`Radiant Strikes · ${critical ? 2 : 1}d8 radiant`);
   if (!action.fromAttack && hit !== "unarmed" && state.spells?.some(spell => spell.name === "Divine Favor")) lines.push(`Divine Favor · ${critical ? 2 : 1}d4 radiant`);
   if (!action.fromAttack && state.spells?.some(spell => spell.focus && spell.name === "Crusader's Mantle")) {
     lines.push(`Crusader's Mantle · ${critical ? 2 : 1}d4 radiant`);
   }
   if (!action.cast) {
-    if (rider || radiant !== undefined) return refuse("This effect needs a spell.");
+    if (action.runic || action.leech !== undefined || action.scourgeSaved !== undefined || rider || radiant !== undefined) return refuse("This effect needs a spell.");
     if (!lines.length) return refuse("No Paladin damage applies to that hit.");
-    return use(context, { rule: paladin.traits.radiant && eligible ? "radiant" : "casting", title: `Hit · ${target}`, lines });
+    return use(context, { rule: paladin.traits.radiant && eligible ? "radiant" : paladin.traits.runicStrikes && eligible ? "runicStrikes" : "casting", title: `Hit · ${target}`, lines });
   }
   if (!eligible) return refuse("Smite requires a hit with a Melee weapon or an Unarmed Strike.");
   const paid = castPaladinSpell(context, action.cast, spell => !!smiteOf(spell));
   if ("ok" in paid) return paid;
   const { cast, spell } = paid;
   const name = smiteOf(spell)!;
-  if (foe === "object" && !SMITES[name].object) return refuse("That Smite requires a creature.");
+  if (name in EBON_STRIKES && !deathKnight(paladin.entry)) return refuse("This strike requires a Death Knight.");
+  if (action.runic && (name !== "Rune Strike" || !paladin.traits.runicPower || !runicEffect(state, action.runic.rune))) {
+    return refuse("Runic Power requires Rune Strike and the matching inscription or Aspect of the Horsemen.");
+  }
+  if (action.scourgeSaved !== undefined && name !== "Scourge Strike") return refuse("This save only applies to Scourge Strike.");
+  if (action.leech !== undefined && name !== "Leeching Strike") return refuse("Choose Leeching Strike to regain HP from these dice.");
+  if (foe === "object" && !strikes[name].object) return refuse("That Smite requires a creature.");
   const dice = smiteDice(name, cast.castLevel, foe, critical);
   lines.unshift(`${target} · ${dice.text}${critical ? " (critical)" : ""}`);
   const effect = smiteEffect(name, cast.castLevel, cast.dc ?? paladinMagic(sheet, paladin).dc, foe === "object");
   if (effect) {
     lines.push(effect.detail);
-    if (effect.rounds) sustain(state, `${name} · ${target}`, effect);
+    if (action.scourgeSaved) lines.push("Saved · no poison");
+    else if (effect.rounds) sustain(state, `${name} · ${target}`, effect);
     if (effect.focus) lines.push("Concentration · up to 1 minute");
+  }
+  const rune = wieldedRune(state)?.rune;
+  if (rune === "Unholy" && dice.damage === "necrotic") lines.push("Ignore necrotic resistance");
+  let currentHp: number | undefined;
+  let healing = 0;
+  const power = action.runic;
+  if (name === "Leeching Strike") {
+    if (!action.leech || action.leech < cast.castLevel || action.leech > 4 * cast.castLevel) {
+      return refuse(`Enter the total of ${cast.castLevel}d4 healing, even on a critical hit.`);
+    }
+    healing = action.leech;
+  } else if (power) {
+    if (power.rune === "Blood") {
+      if (power.dealt > dice.count * dice.die * 2) return refuse("Enter only the Rune Strike necrotic damage dealt.");
+      healing = power.dealt;
+    } else if (power.rune === "Frost") {
+      if (power.roll < 2 || power.roll > 12) return refuse("Roll 2d6 cold damage.");
+      lines.push(`${target} and each enemy within 10 ft. of it · ${power.roll} cold${rune === "Frost" ? " · ignore resistance" : ""}`);
+    } else {
+      const detail = "Subtract 1d6 from its next saving throw, then end the curse. Ends after your next turn.";
+      sustain(state, `Unholy · ${target}`, { detail, rounds: 2 });
+      lines.push(detail);
+    }
+    if (!context.devout) lines.push("Spent 1 Channel Divinity");
+  }
+  if (healing) {
+    const restored = Math.min(healing, sheet.vitals.maxHp - sheet.vitals.currentHp);
+    if (sheet.context.authority.kind === "persistent") currentHp = sheet.vitals.currentHp + restored;
+    lines.push(`You · +${restored} HP${currentHp === undefined ? " · apply on the encounter board" : ""}`);
   }
   let play = paid.play;
   if (rider) {
@@ -174,8 +225,10 @@ export function strike(context: PaladinUse, action: PaladinStrike): PaladinPlan 
     }
   }
   const result = use(context, {
-    rule: name === "Divine Smite" && paladin.traits.smite ? "smite" : "casting", title: name, timing: "bonus action",
-    lines, play, cast, ...(rider && { cost: { pool: rider.kind } }),
+    rule: name === "Divine Smite" && paladin.traits.smite ? "smite"
+      : name === "Rune Strike" && paladin.traits.runicSmite ? "runicSmite" : "casting",
+    title: name, timing: "bonus action", currentHp,
+    lines, play, cast, cost: rider ? { pool: rider.kind } : power ? { pool: "runicPower" } : undefined,
   });
   if (!("ok" in result) && rider?.kind === "inspiring" && rider.shares.some(row => row.temporary === "replace")) {
     result.change.replacedTempHp = true;

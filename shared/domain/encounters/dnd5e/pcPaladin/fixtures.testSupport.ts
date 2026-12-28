@@ -1,13 +1,14 @@
-import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
+import type { EbonRune, PaladinAction } from "shared/DTO/pcSheets/paladin.js";
 import { applyPcSheetCommand } from "../pcResources.js";
 import { HEALING_SPELLS } from "./healingSpells.js";
+import { EBON_SPELLS } from "./ebonCasting.js";
 import { WARCRAFT_SPELLS } from "./warcraft.js";
 import { pcMasteryMark } from "../pcMastery.js";
 import type { PcClass, PcConditionId, PcFeature, PcManualPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet } from "../pcSheet.js";
 import { pcSpellMark, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
-import { PALADIN_MARK, PALADIN_OATHS, PALADIN_TRAITS, paladinStyle, type PaladinOath, type PaladinTrait } from "./traits.js";
+import { PALADIN_MARK, PALADIN_OATHS, PALADIN_TRAITS, ebonFeature, paladinStyle, type PaladinOath, type PaladinTrait } from "./traits.js";
 
 export const HANDS = "hands" as PcManualPoolId;
 export const CHANNEL = "channel" as PcManualPoolId;
@@ -21,13 +22,14 @@ export function knight(level = 14, oath: PaladinOath = "devotion", conditions: s
     speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
   };
   let build = initialPcBuild(entity);
+  const hero = oath === "ebon";
   const entry: PcClass = {
-    id: PALADIN_ID, origin: { name: "Paladin", catalogId: 1, applied: [PALADIN_MARK + "paladin"], choices: [] },
-    subclass: level >= 3 ? { name: PALADIN_OATHS[oath], catalogId: 2, applied: [PALADIN_MARK + oath], choices: [] } : undefined,
+    id: PALADIN_ID, origin: { name: hero ? "Death Knight" : "Paladin", catalogId: 1, applied: [PALADIN_MARK + (hero ? "deathKnight" : "paladin")], choices: [] },
+    subclass: level >= 3 || hero ? { name: PALADIN_OATHS[oath], catalogId: 2, applied: [PALADIN_MARK + oath], choices: [] } : undefined,
     level, hitDie: 10, rules: { spellcasting: { ability: "cha", progression: "half", roundUp: true, preparation: "prepared" } },
   };
   build.classes.push(entry);
-  build.pools.push({
+  if (!hero) build.pools.push({
     id: HANDS, label: "Lay on Hands", resourceKey: "lay-on-hands", source: entry.origin, capacity: 0,
     scaling: { kind: "formula", by: "classLevel", factor: 5, classId: entry.id }, recovery: [{ on: "long", kind: "all" }],
   });
@@ -39,6 +41,7 @@ export function knight(level = 14, oath: PaladinOath = "devotion", conditions: s
   for (const key of Object.keys(PALADIN_TRAITS) as PaladinTrait[]) {
     const rule = PALADIN_TRAITS[key];
     if (paladinStyle(key) && !styles.includes(key)) continue;
+    if (hero ? ["hands", "restoring", "smite", "radiant"].includes(key) : ebonFeature(key)) continue;
     if (rule.level > level || rule.oath && rule.oath !== oath) continue;
     const applied = [PALADIN_MARK + key];
     if (key === "protection") applied.push("effect.bonus=aura-of-protection:cha.1:saves");
@@ -53,23 +56,23 @@ export function knight(level = 14, oath: PaladinOath = "devotion", conditions: s
     }
     if (key === "hands") feature.poolIds = [HANDS];
     if (["channel", "sense", "abjure", "sacredWeapon", "beacon", "inspiring", "athlete", "wrath", "vow", "dao", "djinni", "efreeti",
-      "marid", "challenge", "tide", "presence", "guided", "peace", "violent", "will", "extraplanar", "control", "dreadful"].includes(key)) feature.poolIds = [CHANNEL];
-    if ((rule.level === 20 && key !== "emissary") || ["gloriousDefense", "rebuke", "sentinel"].includes(key)) {
+      "marid", "challenge", "tide", "presence", "guided", "peace", "violent", "will", "extraplanar", "control", "dreadful", "runicPower"].includes(key)) feature.poolIds = [CHANNEL];
+    if ((rule.level === 20 && key !== "emissary") || ["gloriousDefense", "rebuke", "sentinel", "coil", "runicMastery"].includes(key)) {
       const id = key as PcManualPoolId;
       feature.poolIds = [id];
       build.pools.push({
         id, label: rule.name, resourceKey: rule.name.toLowerCase().replaceAll(" ", "-"), source: feature.source, capacity: 0,
-        scaling: { kind: "fixed", amount: key === "gloriousDefense" || key === "rebuke" ? 3 : 1, classId: entry.id }, recovery: [{ on: "long", kind: "all" }],
+        scaling: { kind: "fixed", amount: key === "coil" ? 4 : key === "gloriousDefense" || key === "rebuke" ? 3 : 1, classId: entry.id }, recovery: [{ on: "long", kind: "all" }],
       });
     }
     build.features.push(feature);
   }
   const spells: PcSpell[] = [];
-  for (const [name, rank, minimum] of [["Divine Smite", 1, 2], ["Find Steed", 2, 5]] as const) {
+  for (const [name, rank, minimum] of [[hero ? "Rune Strike" : "Divine Smite", 1, 2], ["Find Steed", 2, 5]] as const) {
     if (level < minimum) continue;
     const id = (rank === 1 ? "smite" : "steed") as PcSpellId;
     const terms = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "long", per: "spell" } as const;
-    const row: PcSpell = { id, name, source: "XPHB", spellId: rank, level: rank, availability: "alwaysPrepared", ability: "cha", withSlot: true };
+    const row: PcSpell = { id, name, source: hero && rank === 1 ? "WoW" : "XPHB", spellId: rank, level: rank, availability: "alwaysPrepared", ability: "cha", withSlot: true };
     entry.origin.applied!.push(pcSpellMark(id, id, minimum, "classLevel"));
     const pool = pcSpellPool(`class:${entry.id}`, entry.origin, row, id, { spellGrant: { groupId: id, terms, withSlot: true } })!;
     build = pcWithSpellPool(build, pool);
@@ -141,6 +144,23 @@ export function healer(holy = false) {
     source.spells.push({ name, id: name as PcSpellId, availability: "alwaysPrepared", level, source: "XPHB", spellId: 10 + source.spells.length });
   }
   return projectPcSheet({ ...pc, inventory: [], currentHp: 24 });
+}
+
+export function inscribed(rune: EbonRune, level = 20, weapon = "maul") {
+  const sheet = armed(knight(level, "ebon"), "Maul", "Scimitar", "Dagger");
+  const source = sheet.build.spellSources[0];
+  for (const [name, rank] of [["Scourge Strike", 1], ["Leeching Strike", 3], ["Summon Undead", 3]] as const) {
+    const id = name as PcSpellId;
+    source.spells.push({ id, name, level: rank, spellId: source.spells.length + 1, availability: "alwaysPrepared",
+      source: name === "Summon Undead" ? "XPHB" : "WoW", ability: "cha" });
+  }
+  for (const [name, { level }] of Object.entries(EBON_SPELLS)) {
+    source.spells.push({ name, id: name as PcSpellId, level, spellId: source.spells.length + 100, availability: "alwaysPrepared",
+      source: "WoW", ability: "cha", details: { castingTime: name === "Death Grip" ? "1 Bonus Action" : "1 Action",
+        components: "V, S", range: "Self", concentration: name === "Vampiric Blood", duration: "1 minute", paragraphs: [] } });
+  }
+  const play = { ...sheet.play, paladin: { owner: PALADIN_ID, forging: { inscribed: { rune, weapon: "weapon:" + weapon, wielded: true } } } };
+  return projectPcSheet({ ...sheet, play, currentHp: 24, inventory: [] });
 }
 
 export function plan(sheet: PcSheet, action: PaladinAction) {

@@ -11,6 +11,7 @@ interface Manifestation {
   slot?: "restore" | "activate";
 }
 export const capstone: Record<PaladinCapstone, Manifestation> = {
+  horsemen: { rounds: 100, slot: "restore", description: "Choose any Runic Power or Runic Mastery effect. Spend a level 4 slot to restore Runic Mastery." },
   nimbus: { rounds: 100, slot: "restore", description: "Sunlight in your aura. Advantage on saves a Fiend or Undead forces you to make. Enemies take radiant damage at turn start." },
   legend: { rounds: 100, slot: "restore", description: "Advantage on Charisma checks. Turn a weapon miss into a hit once on your turn, or use a reaction to reroll a failed save." },
   elder: { rounds: 10, slot: "restore", description: "Regain 10 HP at turn start. Cast action spells as bonus actions. Enemies in the aura have disadvantage on saves against your spells and Channel Divinity." },

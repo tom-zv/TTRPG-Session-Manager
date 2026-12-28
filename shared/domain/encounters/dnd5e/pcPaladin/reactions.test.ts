@@ -125,7 +125,10 @@ describe("Paladin reactions and triggers", () => {
     expect(plan(pc, { ...drop, incoming: 23 }).ok).toBe(false);
     expect(plan(pc, { ...drop, incoming: 84 }).ok).toBe(false);
     expect(plan(pc, { ...drop, incoming: 24, notKilled: false }).ok).toBe(false);
+    pc.play.paladin = { owner: pc.build.classes[0].id, spells: [{ name: "Bless", rounds: 2, focus: true, detail: "" }] };
     const kept = step(pc, { ...drop, incoming: 24 });
+    expect(kept.play.paladin?.spells?.[0].saves).toEqual([12]);
+    expect(plan({ ...pc, vitals: { ...pc.vitals, currentHp: 0 } }, drop).ok).toBe(false);
     expect(kept.vitals.currentHp).toBe(46);
     expect(plan(kept, { ...drop, incoming: 46 }).ok).toBe(false);
     const injured = step(knight(15, "redemption"), start);

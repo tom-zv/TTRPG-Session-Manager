@@ -1,15 +1,14 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import type { PcMasteryOfDeath } from "shared/DTO/pcSheets/monk.js";
 import { parseAmount } from "./amount.js";
 import { defenseText, type RecipientDefenses } from "./damageDefenses.js";
-import { MAX_DAMAGE_RECIPIENTS, type DamagePreview } from "./damagePreview.js";
+import { MAX_DAMAGE_RECIPIENTS, type DamagePreview, type DeathPrevention } from "./damagePreview.js";
 import type { DamagePortion, DamageRuling } from "./damageResolution.js";
 import type { DamageHit } from "./damageReview.js";
 import type { DamageLink } from "./linkedDamage.js";
 
 type Member = DamageHit["recipient"];
 type Share = Extract<DamageHit, { mode: "rolled" }>["share"];
-type Known = { recipient: Member; share: Share; facts: Extract<RecipientDefenses, { status: "known" }>; mastery?: PcMasteryOfDeath };
+type Known = { recipient: Member; share: Share; facts: Extract<RecipientDefenses, { status: "known" }>; mastery?: DeathPrevention };
 type Adjudicated = Known & (
   | { rulings?: readonly DamageRuling[]; finalAmount?: never }
   | { finalAmount: number; rulings?: never }
@@ -103,8 +102,12 @@ function validChoice(value: Fields, mode: DamageRequest["mode"], targetId: numbe
     || facts.targetId !== targetId || !validDefenses(facts.defenses)) return false;
   if ("mastery" in value) {
     const choice = value.mastery;
-    if (!fields(choice, ["build", "play", "inventory", "threshold"]) || !id(choice.build) || !id(choice.play) ||
+    if (!fields(choice, ["build", "play", "inventory", "threshold"], ["sentinel"]) || !id(choice.build) || !id(choice.play) ||
       !id(choice.inventory) || !id(choice.threshold) || !choice.threshold || share === "zero") return false;
+    if ("sentinel" in choice) {
+      const benefit = choice.sentinel;
+      if (!fields(benefit, ["maxHp", "regain"]) || !id(benefit.maxHp) || !benefit.maxHp || !id(benefit.regain)) return false;
+    }
     required.push("mastery");
   }
   if (mode === "resolved") return fields(value, required);

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { STEED_TYPES, type PaladinSteed, type SteedType } from "shared/DTO/pcSheets/paladin.js";
+import { deathKnight } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { paladinMagic, paladinSpells, revisedSpell } from "shared/domain/encounters/dnd5e/pcPaladin/casting.js";
 import { healingSelf } from "shared/domain/encounters/dnd5e/pcPaladin/healing.js";
 import { incapacitated, paladinConditions, steedMaximum } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
@@ -24,7 +25,7 @@ function Summon({ controls }: { controls: Controls }) {
       <Name label="Large animal form" value={form} change={setForm} />
       <label className={styles.field}>Steed type
         <select value={type} onChange={event => setType(event.target.value as SteedType)}>
-          {STEED_TYPES.map(option => <option key={option}>{option}</option>)}
+          {STEED_TYPES.filter(option => option !== "Undead" || deathKnight(paladin.entry)).map(option => <option key={option}>{option}</option>)}
         </select>
       </label>
     </div>
@@ -43,6 +44,8 @@ function Summon({ controls }: { controls: Controls }) {
 
 function SteedBonus({ controls, steed }: { controls: Controls; steed: PaladinSteed }) {
   const [feet, setFeet] = useState("5");
+  const [rider, setRider] = useState("5");
+  const [mount, setMount] = useState("5");
   const [confirmed, confirm] = useState(false);
   const [name, setName] = useState("");
   const [rolled, setRolled] = useState("");
@@ -50,6 +53,18 @@ function SteedBonus({ controls, steed }: { controls: Controls; steed: PaladinSte
   const { type } = steed;
   const { ability } = steedTypes[type];
   if (steed.used) return <p>{ability} · Spent until Long Rest</p>;
+  if (type === "Undead") return <div className={styles.group}>
+    <strong>Ghostly Stride · Steed bonus action</strong>
+    <p>Move through creatures and objects as difficult terrain this turn. Resolve where you stop.</p>
+    <Toggle checked={confirmed} change={confirm}>End inside an object</Toggle>
+    {confirmed && <div className={styles.row}>
+      <Roll label="Steed force · 5 or 1d10" count={1} sides={10} value={mount} change={setMount} />
+      {steed.riding && <Roll label="Rider force · 5 or 1d10" count={1} sides={10} value={rider} change={setRider} />}
+    </div>}
+    <Commit controls={controls} action={{ kind: "ghostlyStride", ...(confirmed && {
+      inside: { mount: Number(mount), ...(steed.riding && { rider: Number(rider) }) },
+    }) }}>Use Ghostly Stride</Commit>
+  </div>;
   const healSteed = type === "Celestial" && recipient === "steed";
   const needsName = type === "Fiend" || type === "Celestial" && recipient === "other";
   const issue = !healSteed && !feet ? "Choose a distance." : needsName && !name.trim() ? "Name a target." : undefined;

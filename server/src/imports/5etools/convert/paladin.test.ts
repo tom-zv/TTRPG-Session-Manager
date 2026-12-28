@@ -14,7 +14,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(join(data, name)
 
 describe.skipIf(!existsSync(join(data, "class/class-paladin.json")))("Paladin printings", () => {
   const rows = () => buildPcCatalogImportPlan({
-    classFiles: [{ file: "class/class-paladin.json", data: read("class/class-paladin.json") }],
+    classFiles: ["class/class-paladin.json", "class/class-deathknight.json"].map(file => ({ file, data: read(file) })),
     feats: read("feats.json"), optionalFeatures: read("optionalfeatures.json"), itemsBase: read("items-base.json"),
     races: { race: [] }, backgrounds: { background: [] },
   }, createSourceFilter({ exclude: [], includeReprinted: true })).rows;
@@ -35,16 +35,17 @@ describe.skipIf(!existsSync(join(data, "class/class-paladin.json")))("Paladin pr
   test("every supported rule reaches an imported option, while earlier printings of the base class and superseded oaths stay separate", () => {
     const marked = rows().filter(row => row.content.metadata.paladin);
     expect(new Set(marked.map(row => row.content.metadata.paladin))).toEqual(new Set(PALADIN_GRANTS));
-    expect(marked.filter(row => row.kind === "class").map(row => row.source)).toEqual(["XPHB", "WoW"]);
+    expect(marked.filter(row => row.kind === "class").map(row => row.key).sort()).toEqual(["class:death knight|wow", "class:paladin|wow", "class:paladin|xphb"]);
     const retired = marked.filter(row => row.content.metadata.paladin === "supersededOath");
     expect(retired.map(row => row.source).sort()).toEqual(["PHB", "PHB", "PHB", "TCE"]);
     const oaths = marked.filter(row => row.kind === "subclass" && !retired.includes(row));
     expect(oaths.filter(row => row.key.includes("|xphb|"))).toHaveLength(11);
-    expect(oaths.filter(row => row.key.includes("|wow|wow")).map(row => row.content.metadata.paladin)).toEqual(["devotion", "holy", "vengeance"]);
+    expect(oaths.filter(row => row.key.includes("|paladin|wow|wow")).map(row => row.content.metadata.paladin)).toEqual(["devotion", "holy", "vengeance"]);
     for (const row of oaths) {
       const spells = row.content.metadata.spellSuggestions ?? [];
       expect(spells.filter(spell => spell.mode === "prepared" && spell.spellGrant?.levelBasis === "classLevel")
-        .map(spell => spell.level)).toEqual(row.source === "FRHoF"
+        .map(spell => spell.level)).toEqual(row.content.metadata.paladin === "ebon"
+        ? [3, 5, 9, 13, 17].flatMap(level => [level, level, level, level]) : row.source === "FRHoF"
         ? [3, 3, 3, 5, 5, 9, 9, 13, 13, 17, 17] : [3, 3, 5, 5, 9, 9, 13, 13, 17, 17]);
     }
     for (const row of marked) {

@@ -114,7 +114,7 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', { review?: string }>
   // The server may record a hit that leaves the recipient at 1 HP. The choice and its cost stay private.
-  | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number; stayAtOne?: true }>
+  | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number; stayAtOne?: true | { regain: number } }>
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
   | TargetedEventBase<'setCurrentHp', { hp: number }>

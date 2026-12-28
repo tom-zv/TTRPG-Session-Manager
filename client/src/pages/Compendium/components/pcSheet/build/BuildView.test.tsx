@@ -258,6 +258,12 @@ describe("the Level stop takes a level as the dialog did", () => {
     ["Druid", "WoW", "XPHB", "effect.druid=WoW", "Druid"],
     ["Wizard", "XPHB", "WoW", "effect.wizard=wizard", "Mage"],
     ["Mage", "WoW", "XPHB", "effect.wizard=mage", "Wizard"],
+    ["Paladin", "XPHB", "WoW", "effect.paladin=paladin", "Paladin"],
+    ["Paladin", "WoW", "XPHB", "effect.paladin=paladin", "Paladin"],
+    ["Paladin", "XPHB", "WoW", "effect.paladin=paladin", "Death Knight"],
+    ["Paladin", "WoW", "WoW", "effect.paladin=paladin", "Death Knight"],
+    ["Death Knight", "WoW", "XPHB", "effect.paladin=deathKnight", "Paladin"],
+    ["Death Knight", "WoW", "WoW", "effect.paladin=deathKnight", "Paladin"],
   ])("a %s from %s continues the same class without hiding an unrelated custom class", async (name, held, other, mark, alternative) => {
     const base = ready();
     const classes = base.build.classes.map(row => ({

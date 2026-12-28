@@ -86,6 +86,30 @@ describe("Paladin reaction history", () => {
     expect(receiptFor(before, { ...before, spent: { "slot:4": 1 } }, build)).toBeUndefined();
   });
 
+  test("a private attack before a paid Shield keeps its payment but cannot preserve a later retained Shield", () => {
+    const one = view({ turn: {}, turnRevision: 1 });
+    const two = view({ turn: {}, turnRevision: 2 });
+    const attacked = view({ turn: { action: "Attack" }, turnRevision: 2 });
+    const paid = view({ ...attacked.paladin, slotCast: true, slotRevision: 11, spells: [shield] });
+    const expired = view({ turn: {}, turnRevision: 12, spells: [] });
+    const retained = view({ ...expired.paladin, spells: [{ ...shield, revision: 13 }] });
+    const automatic = (before: PcPlayState, after: PcPlayState) => paladinChange(1, 0, { play: before, buildRevision: build }, after)!;
+    const replay = new FieldReplay("rewind");
+    const ordered = [
+      { operationId: "retained", paladin: [receiptFor(expired, retained, build)!] },
+      { operationId: "expire", paladin: [automatic(paid, expired)] },
+      { operationId: "paid", paladin: [receiptFor(attacked, paid, build)!] },
+      { operationId: "start", paladin: [automatic(one, two)] },
+    ];
+    const plan = planPaladinChanges(new Map([[1, { play: retained, buildRevision: build }]]), ordered, replay);
+    if (typeof plan === "string" || !replay.resolve()) throw new Error("Reversal refused");
+    expect(replay.payment(1, "paid").kept).toBe(true);
+    expect(replay.payment(1, "retained").kept).toBe(false);
+    const rewind = restorePaladinState(retained, plan().get(1));
+    expect(rewind.paladin?.spells).toEqual([]);
+    expect(rewind.paladin?.turnRevision).toBe(12);
+  });
+
   test("a lost concentration effect can only be restored while no other focus has taken its place", () => {
     const old = { name: "Aura of Vitality", detail: "heal", focus: true, rounds: 5 };
     const before = view({ spells: [old] });

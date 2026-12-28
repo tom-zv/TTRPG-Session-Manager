@@ -15,6 +15,16 @@ function cast(pc: PcSheet, name: keyof typeof levels) {
 }
 
 describe("Paladin spell emanations", () => {
+  test("changing Cast or Swift Spells into an emanation never drops the chosen focus or its inventory revision", () => {
+    const pc = step(carrier(20, "ancients"), { kind: "capstone", rule: "elder", mode: "activate" });
+    const cast = payment(pc, "Aura of Life");
+    const focus = "lost";
+    expect(applyPcSheetCommand(pc, { kind: "cast", ...cast, expected: pc.revisions, artificer: { focus } }))
+      .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    expect(plan(pc, { kind: "swift", cast: { ...cast, artificer: { focus, revision: pc.inventory.revision + 1 } } }))
+      .toMatchObject({ ok: false, issue: { reason: "stale" } });
+  });
+
   test.each(Object.keys(levels) as (keyof typeof levels)[])("%s uses the same single payment, focus and action from either Cast route", name => {
     const pc = step(carrier(), { kind: "turn", step: "start" });
     const action = { kind: "spellAura", cast: payment(pc, name) } as const;

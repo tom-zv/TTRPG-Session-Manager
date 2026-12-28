@@ -1,6 +1,7 @@
 import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import type { PoolFact } from "src/api/pcSheets/pcReactionUse.js";
 import type { SqlExecutor } from "src/db.js";
 import { readPcSheetRow, type PcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { concentrationId } from "../monkBoard.js";
@@ -9,8 +10,9 @@ import type { FieldReplay, ReplayField } from "./fieldReplay.js";
 import type { ReversalContext } from "./planReversal.js";
 
 const claims = ["turn", "turnRevision", "slotCast", "slotRevision", "offTurn", "thisTurn", "attacks", "hit"] as const;
-const fields = ["effects", "groups", "marks", "steed", "spells", "protectedFromBanishment", "buried", "last"] as const;
-type Slice = Pick<PaladinState, typeof fields[number] | typeof claims[number]>;
+const blood = ["bloodMaximum", "bloodReleasedAt"] as const;
+const fields = ["effects", "groups", "marks", "steed", "forging", "spells", "protectedFromBanishment", "buried", "last"] as const;
+type Slice = Pick<PaladinState, typeof fields[number] | typeof claims[number] | typeof blood[number]>;
 type Stand = Pick<PcSheetRow, "buildRevision" | "play">;
 type Entry = Pick<ActionRecord, "operationId" | "paladin">;
 type Spell = NonNullable<Slice["spells"]>[number];
@@ -22,7 +24,8 @@ export interface PaladinChange {
   instanceId: number;
   buildRevision: number;
   owner: PaladinState["owner"];
-  use?: "reaction" | "field" | "wizard" | "druid";
+  use?: "reaction" | "field" | "wizard" | "druid" | "sentinel";
+  pools?: PoolFact[];
   before: Slice;
   after: Slice;
 }
@@ -37,7 +40,12 @@ export function paladinChange(
   if (from.owner !== to.owner) return;
   const keys: (keyof Slice)[] = fields.filter(key => !sameJson(from[key], to[key]));
   if (claims.some(key => !sameJson(from[key], to[key]))) keys.push(...claims);
-  if (!keys.length) return;
+  // A ceiling can still be awaiting the GM's edit after the casting disappears.
+  // Capture both ends even if the maximum itself stayed the same.
+  const prior = from.spells?.find(row => row.focus);
+  const nextFocus = to.spells?.find(row => row.focus);
+  if ((prior?.blood || nextFocus?.blood) && casting(prior) !== casting(nextFocus)) keys.push(...blood);
+  if (!keys.length && use !== "sentinel") return;
   return { entityId, instanceId, buildRevision: row.buildRevision, owner: to.owner, use, before: slice(from, keys), after: slice(to, keys) };
 }
 
@@ -85,6 +93,7 @@ export function planPaladinChanges(stands: ReadonlyMap<number, Stand> | undefine
     const [from, to] = replay.redo ? [before, after] : [after, before];
     const valid = !stale.has(entityId);
     const payment = use && replay.payment(entityId, operationId);
+    if (payment) payment.check(valid);
     const writes: ((state: PaladinState) => void)[] = [];
     const visit = (key: string, held: unknown, a: unknown, b: unknown, depends?: ReplayField) => {
       const field = replay.field(entityId, "paladin/" + key);
@@ -102,7 +111,7 @@ export function planPaladinChanges(stands: ReadonlyMap<number, Stand> | undefine
         Object.assign(state, slice(to, claims));
       });
     }
-    for (const key of ["steed", "buried"] as const) {
+    for (const key of ["steed", "forging", "buried"] as const) {
       if (sameJson(before[key], after[key])) continue;
       const field = visit(key, current?.[key], before[key], after[key]);
       writes.push(state => {
@@ -150,9 +159,23 @@ export function planPaladinChanges(stands: ReadonlyMap<number, Stand> | undefine
       const a = before.spells?.find(matches), b = after.spells?.find(matches);
       if (sameJson(a, b)) continue;
       const live = current?.spells?.find(matches);
-      const transition = casting(a) !== casting(b) ? visit(key, casting(live), casting(a), casting(b)) : undefined;
-      if (transition) writes.push(state => {
-        if (transition.kept) return;
+      const changedOwner = casting(a) !== casting(b);
+      const withBlood = (a?.blood || b?.blood) && (before.bloodMaximum !== undefined || after.bloodMaximum !== undefined);
+      const place = replay.field(entityId, "paladin/" + key);
+      const owners: ReplayField[] = [];
+      if (changedOwner) {
+        // Check serial occupancy independently from what each casting cost. An expired
+        // Shield's paid turn cannot keep a later Shield cast with a retained slot.
+        place.check(valid);
+        place.walk(casting(live), casting(a), casting(b));
+        if (withBlood) visit("blood", slice(current ?? {}, blood), slice(before, blood), slice(after, blood)).pair(place);
+      }
+      if (changedOwner) writes.push(state => {
+        if (place.kept || owners.some(field => field.kept)) return;
+        if (withBlood) {
+          for (const field of blood) delete state[field];
+          Object.assign(state, slice(to, blood));
+        }
         const rows = replace(state.spells, matches, to.spells);
         if (!rows) delete state.spells;
         else state.spells = rows.map(row => matches(row) ? { ...row, saves: undefined, boardLink: undefined } : row);
@@ -160,7 +183,16 @@ export function planPaladinChanges(stands: ReadonlyMap<number, Stand> | undefine
       for (const id of new Set([casting(a), casting(b)])) {
         if (!id) continue;
         const source = replay.track(entityId, "paladin/cast/" + id);
-        if (transition) source.dependsOn(transition);
+        if (changedOwner) {
+          const owner = replay.field(entityId, "paladin/owner/" + id);
+          owner.dependsOn(place);
+          // Never evict a newer kept occupant in order to restore an older one.
+          if (casting(live) === id) place.dependsOn(owner);
+          if (owners[0]) owner.pair(owners[0]);
+          if (payment) owner.pair(payment);
+          owners.push(owner);
+          source.dependsOn(owner);
+        }
         const same = (row?: Spell) => casting(row) === id ? row : undefined;
         for (const [part, read] of [["clock", clock], ["saves", queue], ["link", link]] as const) {
           const prior = read(same(a)), next = read(same(b));

@@ -160,6 +160,27 @@ describe("PC sheet scoped data", () => {
     expect(down.calculated.defenses.immune).toHaveLength(13);
   });
 
+  test("Vampiric Blood keeps its working ceiling through cast, healing, late replies and release", async () => {
+    const base = knight(15, "ebon");
+    const pc = reprojectSheet(base, { entity: { ...base.entity, templateId: entityId }, currentHp: 60 });
+    const api = serverSheet(pc);
+    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(pc.revisions));
+    const update = async (play: number, above?: number) => {
+      const spells = above === undefined ? [] : [{ name: "Vampiric Blood", revision: 10, rounds: 10, detail: "Healing",
+        focus: true as const, blood: { rank: 1, above } }];
+      api.replace(reprojectSheet(pc, { currentHp: 60, revisions: { ...pc.revisions, play },
+        play: { ...pc.play, paladin: { owner: pc.build.classes[0].id, spells } } }));
+      await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
+      return result.current.latest()!.vitals;
+    };
+    expect(await update(10, 0)).toMatchObject({ maxHp: 70, currentHp: 60 });
+    expect(await update(11, 7)).toMatchObject({ maxHp: 70, currentHp: 67 });
+    expect(await update(10, 0)).toMatchObject({ maxHp: 70, currentHp: 67 });
+    expect(await update(12)).toMatchObject({ maxHp: 60, currentHp: 60 });
+    expect(await update(11, 7)).toMatchObject({ maxHp: 60, currentHp: 60 });
+  });
+
   test("a refresh or newer inventory keeps active elixirs exactly once", async () => {
     const owner = nerisVoss.build.classes[0];
     const classId = owner.id;

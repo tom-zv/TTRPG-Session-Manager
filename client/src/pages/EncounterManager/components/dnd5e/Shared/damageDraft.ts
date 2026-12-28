@@ -41,7 +41,7 @@ function kept(previous: DamageReview, hit: DamageHit): Omit<DamageReview, "hit">
 type Calculated = ReturnType<typeof calculateRolledHit>;
 export type Hit = Omit<Calculated, "request"> & {
   request: DamageRequest | undefined;
-  masteries?: { id: number; selected: boolean; toggle: () => void }[];
+  masteries?: { id: number; regain?: number; selected: boolean; toggle: () => void }[];
 };
 
 export function calculateHit(preview: DamagePreview, expression: string, edits: DamageEdits,

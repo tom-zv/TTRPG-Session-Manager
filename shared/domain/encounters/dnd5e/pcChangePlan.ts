@@ -32,6 +32,7 @@ import { pcClassPreparations } from "./pcClassPreparations.js";
 import { volumePage, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
+import { deathKnight } from "./pcPaladin/traits.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
@@ -601,7 +602,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   let lowered: PcClass = { ...entry, level };
   const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), { aboveLevel: level });
   lowered.origin = answersThroughLevel(pcTraitsThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level), option, level);
-  const arrives = subclassLevel(option);
+  // A saved borrowed oath still leaves with level 3. Only the hero's fixed oath starts at creation.
+  const arrives = deathKnight(entry) && (!subclass || subclass.metadata.paladin === "ebon") ? 1 : subclassLevel(option);
   if (entry.subclass && arrives !== undefined && level < arrives) {
     dropSubclass(draft, entry);
     lowered = withoutSubclass(lowered);

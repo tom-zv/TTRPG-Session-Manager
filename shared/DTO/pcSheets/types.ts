@@ -684,6 +684,8 @@ export interface PcSpellView extends PcSpell {
 export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] };
 
 export interface PcCalculatedSheet {
+  /** A class can override the species type without changing the original entity. */
+  creatureType?: "undead";
   /** Effective armor worn without training. A Shield alone only loses its AC bonus. */
   untrainedArmor?: { categories: ("light" | "medium" | "heavy")[]; reason: string };
   druidForm?: { name: string; senses: string[] };
@@ -1004,7 +1006,7 @@ interface PcRestSelection extends PcMonkRest {
 export type PcRest =
   | ({ kind: "short"; completed: true } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
+  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; paladinAwake?: true; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
 

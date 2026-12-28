@@ -1,5 +1,8 @@
 import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { ebonCasting } from "./ebonCasting.js";
+import { runicMastery } from "./runicMastery.js";
+import { deathKnightAction } from "./deathKnight.js";
 import { infusion, layOnHands } from "./healing.js";
 import { healBySpell } from "./healingSpells.js";
 import { restoreBySpell } from "./restoration.js";
@@ -27,6 +30,10 @@ export function planPaladin(sheet: PcSheet, action: PaladinAction, payments: Pal
   if (action.devout && !usesChannel(action)) return refuse("The amulet only pays for Channel Divinity.");
   const context: PaladinUse = { sheet, paladin, state, ...payments, devout: action.devout };
   switch (action.kind) {
+    case "ebonSpell": case "curseSave": case "vampiricHeal": return ebonCasting(context, action);
+    case "restoreMastery": case "frostMastery": case "undeadSpirit": case "spiritAttack": case "spiritHp": case "spiritDodge":
+      return runicMastery(context, action);
+    case "deathCoil": case "wield": case "inscribe": case "blood": case "restBlood": return deathKnightAction(context, action);
     case "spellHeal": case "vitality": return healBySpell(context, action);
     case "restore": return restoreBySpell(context, action);
     case "consecrate": case "consecration": case "divineShield": case "guidedPrayer": return warcraftAction(context, action);
@@ -61,7 +68,7 @@ export function planPaladin(sheet: PcSheet, action: PaladinAction, payments: Pal
       return { change: { play: { ...sheet.play, paladin: state } } };
     }
     case "summon": case "mount": case "steedHp": case "steedCounter": case "steedFall": case "riderDied":
-    case "bond": case "steedAction": case "touch": case "step": case "glare":
+    case "bond": case "steedAction": case "touch": case "step": case "glare": case "ghostlyStride":
       return steedAction(context, action);
     case "hands": return layOnHands(context, action);
     case "infusion": return infusion(context, action.radiant);

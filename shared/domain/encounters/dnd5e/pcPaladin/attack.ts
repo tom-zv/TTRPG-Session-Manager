@@ -2,6 +2,7 @@ import type {
   PaladinAction, PaladinAttack, PaladinAttacks, PaladinMark, PaladinState, PaladinStrike,
 } from "shared/DTO/pcSheets/paladin.js";
 import type { PcTiming } from "shared/DTO/pcSheets/types.js";
+import { wieldedRune } from "./deathKnight.js";
 import { attackWeapons, type AttackWeapon } from "./armory.js";
 import { breakPeace, sameName } from "./capstone.js";
 import { paladinMagic } from "./casting.js";
@@ -10,7 +11,7 @@ import { PALADIN_TRAITS } from "./traits.js";
 import { refuse, use, type PaladinPlan, type PaladinUse, type Refusal } from "./use.js";
 
 type Context = Pick<PaladinUse, "sheet" | "paladin" | "state">;
-type AttackInput = Pick<PaladinAttack, "target" | "mode" | "grip" | "result" | "otherHeld">;
+type AttackInput = Pick<PaladinAttack, "target" | "mode" | "grip" | "result" | "otherHeld" | "object">;
 
 export function attackStats(context: Context, weapon: AttackWeapon, input: AttackInput) {
   const { paladin, state, sheet } = context;
@@ -43,15 +44,34 @@ export function attackStats(context: Context, weapon: AttackWeapon, input: Attac
   const multiplier = result === "critical" ? 2 : result === "miss" ? 0 : 1;
   const count = weapon.count * multiplier;
   const radiant = paladin.traits.radiant && hit !== "ranged" ? multiplier : 0;
+  const decay = !input.object && state.spells?.some(row => row.cursed?.some(cursed => sameName(cursed, name))) ? multiplier : 0;
+  const runic = paladin.traits.runicStrikes && hit !== "ranged" ? multiplier : 0;
+  const inscription = wieldedRune(state);
+  const rune = inscription?.rune;
+  const frost = rune === "Frost" && (mode === "nick" || mode === "light") ? multiplier : 0;
+  const fresh = !state.turn && mode === "normal" && (state.attacks?.count ?? 0) >= attackLimit(context, weapon);
+  const unholy = multiplier && !input.object && rune === "Unholy" && weapon.heavy && inscription?.weapon === weapon.id
+    && (!state.attacks?.unholy || fresh) ? Math.max(1, sheet.calculated.abilities.cha.modifier) : 0;
+  const ignore = rune === "Frost" ? "cold" : rune === "Unholy" ? "necrotic" : undefined;
   const favor = hit !== "unarmed" && state.spells?.some(row => row.name === "Divine Favor") ? multiplier : 0;
   const mantle = state.spells?.some(row => row.focus && row.name === "Crusader's Mantle") ? multiplier : 0;
-  return { blessed, sacredBonus, hit, reach, range, advantage, disadvantage, attack, great, dueling, thrown, damage, sides, count, radiant, favor, mantle,
+  return { blessed, sacredBonus, hit, reach, range, advantage, disadvantage, attack, great, dueling, thrown, damage, sides, count, radiant, decay, runic, frost, unholy, ignore, favor, mantle,
     topple: 8 + weapon.modifier + sheet.calculated.proficiency };
 }
 
 export function attackLimit({ sheet }: Context, weapon: AttackWeapon) {
   const { attacksPerAction, pactWeapon } = sheet.calculated;
   return pactWeapon?.attackId === weapon.id ? Math.max(attacksPerAction, pactWeapon.attacks ?? 1) : attacksPerAction;
+}
+
+/** An attack replaced by a class feature still belongs to the same Attack action. */
+export function takeAttack(state: PaladinState, attacks: PaladinAttacks, limit: number, lines: string[]): PcTiming | Refusal {
+  if (state.turn && attacks.count >= limit) return refuse("No attacks remain in this Attack action.");
+  const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
+    && state.turn.action !== PALADIN_TRAITS.vow.name;
+  attacks.count++;
+  if (state.turn) lines.push(`Attack ${attacks.count} of ${limit}`);
+  return first ? "action" : "other";
 }
 
 /** The Light property grants one extra attack. Nick changes its timing, never its number. */
@@ -64,12 +84,10 @@ function payAttack(context: Context, weapon: AttackWeapon, action: PaladinAttack
   let timing: PcTiming = "other";
   delete attacks.cleave;
   if (mode === "normal") {
-    if (state.turn && attacks.count >= limit) return refuse("No attacks remain in this Attack action.");
-    if (!attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
-      && state.turn.action !== PALADIN_TRAITS.vow.name) timing = "action";
-    attacks.count++;
+    const taken = takeAttack(state, attacks, limit, lines);
+    if (typeof taken !== "string") return taken;
+    timing = taken;
     if (weapon.light) attacks.light = [...new Set([...attacks.light ?? [], weapon.id])].slice(-12);
-    if (state.turn) lines.push(`Attack ${attacks.count} of ${limit}`);
   } else if (mode === "cleave") {
     if (prior?.cleaved || prior?.cleave?.weapon !== weapon.id || weapon.property !== "Cleave" || grip !== "two") {
       return refuse("Cleave needs a preceding melee hit with this weapon, once per turn.");
@@ -157,7 +175,8 @@ export function weaponAttack(context: PaladinUse, action: PaladinAttack): Paladi
   if (target.feet > stats.reach) return refuse(`Choose a target within ${stats.reach} ft.`);
   if (action.radiant && (!stats.blessed || result === "miss")) return refuse("Choose radiant damage on a hit with your Sacred Weapon.");
   if (dice.length !== stats.count || dice.some(roll => roll < 1 || roll > stats.sides)) return refuse(`Enter the individual results for ${stats.count}d${stats.sides}.`);
-  if (!bonusDice(stats.radiant, 8, radiantRoll) || !bonusDice(stats.favor, 4, favorRoll)
+  if (!bonusDice(stats.decay, 6, action.decayRoll) || !bonusDice(stats.runic, 8, action.runicRoll) || !bonusDice(stats.frost, 4, action.frostRoll)
+    || !bonusDice(stats.radiant, 8, radiantRoll) || !bonusDice(stats.favor, 4, favorRoll)
     || !bonusDice(stats.mantle, 4, mantleRoll)) return refuse("Check the extra damage dice.");
   const lines: string[] = [];
   // Without a turn tracker, each regular attack can start a new sequence once the previous action is complete.
@@ -182,6 +201,14 @@ export function weaponAttack(context: PaladinUse, action: PaladinAttack): Paladi
     const total = Math.max(0, rolls.reduce((sum, value) => sum + value, stats.damage));
     lines.unshift(`${target.name} · ${result === "critical" ? "Critical hit · " : ""}${total} ${action.radiant ? "radiant" : weapon.type} damage`);
     if (stats.great && rolls.some((roll, i) => roll !== dice[i])) lines.push(`Great Weapon Fighting · ${dice.join(", ")} → ${rolls.join(", ")}`);
+    if (stats.decay && total > 0) lines.push(`Death and Decay · ${action.decayRoll ?? `${stats.decay}d6`} necrotic`);
+    if (stats.runic) lines.push(`Runic Strikes · ${action.runicRoll ?? `${stats.runic}d8`} necrotic`);
+    if (stats.frost) lines.push(`Frost · ${action.frostRoll ?? `${stats.frost}d4`} cold`);
+    if (stats.unholy && state.attacks) {
+      state.attacks.unholy = true;
+      lines.push(`Unholy · ${stats.unholy} necrotic`);
+    }
+    if (stats.ignore) lines.push(`Ignore ${stats.ignore} resistance`);
     if (stats.radiant) lines.push(`Radiant Strikes · ${radiantRoll ?? `${stats.radiant}d8`} radiant`);
     if (stats.favor) lines.push(`Divine Favor · ${favorRoll ?? `${stats.favor}d4`} radiant`);
     if (stats.mantle) lines.push(`Crusader's Mantle · ${mantleRoll ?? `${stats.mantle}d4`} radiant`);

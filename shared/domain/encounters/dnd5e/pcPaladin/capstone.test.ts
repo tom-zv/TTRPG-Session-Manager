@@ -11,7 +11,7 @@ const turn = { kind: "turn", step: "start" } as const;
 
 describe("Paladin oath powers at level 20", () => {
   test.each<[PaladinOath, PaladinCapstone, number]>([
-    ["devotion", "nimbus", 100], ["glory", "legend", 100], ["ancients", "elder", 10],
+    ["ebon", "horsemen", 100], ["devotion", "nimbus", 100], ["glory", "legend", 100], ["ancients", "elder", 10],
     ["vengeance", "angel", 100], ["genies", "scion", 100], ["holy", "deliverance", 100],
   ])("%s can restore %s with an unrestricted level 5 slot, separately from its bonus action", (oath, rule, rounds) => {
     const pc = step(knight(20, oath), turn);

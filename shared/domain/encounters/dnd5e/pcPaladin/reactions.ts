@@ -5,19 +5,21 @@ import { auraActive, auraRadius } from "./aura.js";
 import { paladinMagic } from "./casting.js";
 import { sameName } from "./capstone.js";
 import { validHealingTarget } from "./healing.js";
+import { runicEffect } from "./deathKnight.js";
 import { devoutOptions } from "./devout.js";
 import { currentPaladinState, incapacitated, paladinConditions, paladinPool } from "./state.js";
 import { PALADIN_TRAITS, paladinOf, paladinTrait, type Paladin, type PaladinTrait } from "./traits.js";
 import { refuse, use, type PaladinPlan, type PaladinUse, type Refusal } from "./use.js";
 
-export const REACTION_RULES = ["gloriousDefense", "relentless", "soul", "rebuke", "allegiance", "guardian", "violent", "vigilant", "legend", "scion", "intercept", "protect"] as const;
+export const REACTION_RULES = ["runicMastery", "gloriousDefense", "relentless", "soul", "rebuke", "allegiance", "guardian", "violent", "vigilant", "legend", "scion", "intercept", "protect"] as const;
 export type ReactionRule = PaladinReaction["rule"];
-export const costsUse = (key: PaladinTrait) => key === "gloriousDefense" || key === "rebuke" || key === "violent";
+export const costsUse = (key: PaladinTrait) => key === "runicMastery" || key === "gloriousDefense" || key === "rebuke" || key === "violent";
 export const reactionTitle = (rule: ReactionRule) =>
-  rule === "legend" ? "Saving Throw Reroll" : rule === "scion" ? "Minor Wish" : PALADIN_TRAITS[rule].name;
+  rule === "runicMastery" ? "Runic Mastery · Blood" : rule === "legend" ? "Saving Throw Reroll" : rule === "scion" ? "Minor Wish" : PALADIN_TRAITS[rule].name;
 
 export function reactionAvailable(paladin: Paladin, state: PaladinState, key: ReactionRule) {
   if (!paladin.traits[key]) return false;
+  if (key === "runicMastery") return runicEffect(state, "Blood");
   if (key === "legend" || key === "scion") return !!state.effects?.[key];
   if (key === "soul") return !!state.effects?.vow?.targets?.[0];
   return true;
@@ -32,7 +34,7 @@ export function paladinActions(sheet: PcSheet, features: PcFeature[]): PcFeature
   return features.flatMap(feature => {
     const key = paladinTrait(feature);
     if (!key || paladin.traits[key]?.id !== feature.id) return [feature];
-    const timing = feature.timing ?? PALADIN_TRAITS[key].timing;
+    const timing = key === "runicMastery" ? "reaction" as const : feature.timing ?? PALADIN_TRAITS[key].timing;
     const base = { ...feature, timing };
     const rule = REACTION_RULES.find(rule => rule === key);
     if (!rule) return [base];
@@ -45,12 +47,17 @@ export function paladinActions(sheet: PcSheet, features: PcFeature[]): PcFeature
     const pool = costsUse(rule) && paladinPool(sheet, paladin, rule);
     if (costsUse(rule) && !pool) return [];
     const alternatives = key === "violent" ? devoutOptions(sheet).map(item => item.id) : [];
+    if (rule === "runicMastery" && pool) {
+      const name = `${reactionTitle(rule)} · Lose ${paladin.entry.level} HP`;
+      return [{ ...base, name, poolIds: [pool.id] }];
+    }
     return [{ ...base, poolIds: pool ? [pool.id, ...alternatives] : [] }];
   });
 }
 
 interface ReactionResult {
   lines: string[];
+  hpLoss?: number;
   damage?: number;
   apply?: boolean;
 }
@@ -63,6 +70,12 @@ export function reactionResult({ sheet, paladin, state }: ReactionContext, actio
     return refuse("No uses remain for this reaction.", "resource");
   }
   switch (rule) {
+    case "runicMastery": {
+      if (!action.visible || action.target.feet > 10) return refuse("Choose another creature you can see within 10 ft.");
+      const hpLoss = paladin.entry.level;
+      return { hpLoss, lines: [`${action.target.name} · ${action.damage} → ${Math.max(0, action.damage - hpLoss)} damage`,
+        `Lose ${hpLoss} HP. Temporary HP and damage reduction do not apply.`] };
+    }
     case "intercept": case "protect": {
       if (!action.visible || action.target.feet > 5) return refuse("See the attacker and choose another target within 5 ft. of you.");
       if (!action.held) return refuse(rule === "intercept" ? "Hold a Shield or a Simple or Martial weapon." : "Hold a Shield.");
@@ -137,6 +150,7 @@ export function triggerAction(context: PaladinUse, action: TriggerAction): Palad
     return use(context, { rule, title: reactionTitle(rule), timing: "reaction", lines: outcome.lines,
       ...(action.reaction.rule === "protect" && { effect: { rounds: 1, targets: [action.reaction.target.name], detail: outcome.lines[0] } }),
       ...(costsUse(rule) && { cost: { pool: rule } }),
+      ...(outcome.hpLoss && { currentHp: Math.max(0, vitals.currentHp - outcome.hpLoss) }),
       ...(damage && { currentHp: damage.currentHp, damageTaken: outcome.damage, play: { ...sheet.play, tempHp: damage.tempHp } }),
     });
   }
@@ -150,15 +164,16 @@ export function triggerAction(context: PaladinUse, action: TriggerAction): Palad
   if (target.kind === "other") return refuse("This ability only affects you.");
   const live = target.kind === "board";
   if (action.kind === "sentinel") {
+    if (live) return refuse("Choose Undying Sentinel when reviewing the damage on the board.", "liveAuthority");
     const reachesZero = vitals.currentHp > 0 && action.incoming !== undefined && action.incoming >= vitals.currentHp + vitals.tempHp
       && action.incoming < vitals.currentHp + vitals.tempHp + vitals.maxHp;
-    if (!action.notKilled || !(vitals.currentHp === 0 && action.incoming === undefined || reachesZero)) {
+    if (!action.notKilled || !reachesZero) {
       return refuse("Use this only when you drop to 0 HP without dying outright.");
     }
     const hp = Math.min(1 + 3 * paladin.entry.level, vitals.maxHp);
     return use(context, { rule: action.kind, cost: { pool: action.kind },
-      lines: [`Drop to 1 HP, then regain up to ${3 * paladin.entry.level} HP · ${hp} HP${live ? " on the board" : ""}`],
-      ...(!live && { currentHp: hp, ...(reachesZero && { damageTaken: action.incoming, play: { ...sheet.play, tempHp: 0 } }) }) });
+      lines: [`Drop to 1 HP, then regain up to ${3 * paladin.entry.level} HP · ${hp} HP`],
+      currentHp: hp, damageTaken: action.incoming, play: { ...sheet.play, tempHp: 0 } });
   }
   if (!action.endInCombat || down || vitals.currentHp * 2 >= vitals.maxHp) return refuse("End your turn in combat below half HP and without Incapacitation.");
   const hp = Math.min(vitals.maxHp - vitals.currentHp, action.roll + Math.floor(paladin.entry.level / 2));

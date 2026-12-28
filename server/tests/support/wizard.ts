@@ -94,7 +94,7 @@ export async function wizardWorld(names: string[], tradition?: [string, string],
   return { ...made, start, take, pick, run, rest, play, book, show, ids, wizard, subclass, prepare, cast, refuse };
 }
 
-export async function wizardItems(made: Awaited<ReturnType<typeof wizardWorld>>, names: string[], source = "TCE") {
+export async function wizardItems(made: Pick<Awaited<ReturnType<typeof wizardWorld>>, "http" | "gm">, names: string[], source = "TCE") {
   const { item } = JSON.parse(readFileSync(join(pinnedData, "items.json"), "utf8")) as { item: { name: string; source: string }[] };
   const items = item.filter(row => row.source === source && names.includes(row.name));
   expect(items).toHaveLength(names.length);

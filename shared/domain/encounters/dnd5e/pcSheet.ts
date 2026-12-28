@@ -1,3 +1,6 @@
+import { ebonSpellFilter } from "./pcPaladin/runes.js";
+import { privatePaladinHp } from "./pcPaladin/vampiric.js";
+import { paladinOf } from "./pcPaladin/traits.js";
 import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
 import { applyPaladinAuras, divineShieldActive, paladinAttackCount, paladinDefenses, paladinSpeeds } from "./pcPaladin/aura.js";
 import { paladinConditions, reconcilePaladin, type PaladinConditions } from "./pcPaladin/state.js";
@@ -304,6 +307,7 @@ function spellViews(
 ): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
   const mystic = mysticList(build);
+  const ebon = ebonSpellFilter(build, play);
   return pcFollowPreparation(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const bonus = pcSpellItemBonuses(items, entry);
@@ -314,7 +318,7 @@ function spellViews(
     const current = mystic?.source.id === source.id && mystic.inactive.size
       ? source.spells.filter(spell => !mystic.inactive.has(spell.id))
       : source.spells;
-    return current.map(spell => {
+    return (ebon ? current.filter(ebon) : current).map(spell => {
       const ability = spell.ability ?? source.ability ?? casting?.ability ?? featureAbility(build, source);
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
@@ -529,6 +533,7 @@ export function calculatePcSheet(
   const limit = pcAttunementLimit(build);
   return {
     level, proficiency, derivedProficiency, abilities, skills, saves,
+    ...(paladinOf(build)?.traits.coil && { creatureType: "undead" as const }),
     ...(untrainedArmor && { untrainedArmor }),
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived + passiveBonus, override: passiveOverride },
@@ -887,7 +892,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   const play = wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
-    maxHp: entity.hp, currentHp: Math.min(entity.hp, Math.max(0, input.currentHp ?? entity.hp)),
+    ...privatePaladinHp(build, play, entity.hp, input.currentHp),
     tempHp: play.tempHp, conditions: play.conditions.filter(condition => !hasPcConditionExpired(condition, input.asOf)),
     exhaustion: play.exhaustion,
   };

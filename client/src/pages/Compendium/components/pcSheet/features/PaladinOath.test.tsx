@@ -10,7 +10,7 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { BuildView } from "../build/BuildView.js";
 import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
-import { withGrantedLevel } from "../testSupport/fixtures.js";
+import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 
 const parent = catalogOption({ id: 1, kind: "class", origin: "imported", name: "Paladin", source: "XPHB",
   metadata: { paladin: "paladin", subclassEntryLevel: 3 } });
@@ -23,6 +23,33 @@ const button = (name: string) => screen.findByRole("button", { name });
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
+});
+
+test("Level 1 keeps the Death Knight choice open until the player confirms DM permission", async () => {
+  const user = userEvent.setup();
+  const sheet = reprojectSheet(newPc, { entity: { ...newPc.entity, templateId: 88051 } });
+  const hero = catalogOption({ id: 31, kind: "class", origin: "imported", name: "Death Knight", source: "WoW",
+    metadata: { paladin: "deathKnight", hitDie: { count: 1, faces: 10 }, subclassEntryLevel: 3 } });
+  const ebon = catalogOption({ id: 32, kind: "subclass", parent: hero, origin: "imported", name: "Oath of the Ebon Blade",
+    source: "WoW", level: 3, metadata: { paladin: "ebon" } });
+  const catalog = createFakeCatalog({ options: [hero, ebon] });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+    <BuildView onClose={() => {}} layout="wide" />
+  </PcCatalogAdapterContext.Provider>, { sheet });
+  await user.click(await button("Level 1"));
+  await user.click(await button("Choose a class…"));
+  await user.click(await screen.findByRole("option", { name: /^Death Knight\b/ }));
+  await user.click(await button("Select Death Knight"));
+  const row = await button("Class");
+  const approve = await screen.findByRole("checkbox", { name: /My DM approved/ });
+  expect(row).toHaveAccessibleDescription(/Pending Death Knight 1 Confirm DM permission/);
+  expect(await button("Confirm Level 1")).toBeDisabled();
+  await user.click(approve);
+  expect(row).toHaveAccessibleDescription("Done Death Knight 1");
+  expect(await button("Confirm Level 1")).toBeEnabled();
+  await user.click(approve);
+  expect(row).toHaveAccessibleDescription(/Pending Death Knight 1/);
+  expect(await button("Confirm Level 1")).toBeDisabled();
 });
 
 async function character(mode: "devotion" | "oathbreaker" | "trial" | "earlier", alignment: string, trial: number | "unavailable" = devotion.id, advancing = false) {
@@ -133,4 +160,20 @@ test("a player can agree a replacement for an unavailable trial oath without tak
   await user.click(await button("Save answers"));
   expect(recorder.saves[0].paladinOath).toEqual({ kind: "replaceTrial", replacement: devotion.id, approved: true });
   expect(recorder.saves[0].build.classes[0].subclass).toBeUndefined();
+});
+
+test("a mistaken trial can restore Oathbreaker only with confirmation, alignment and DM approval", async () => {
+  const { user, recorder, preview } = await character("trial", "Neutral Good");
+  await user.click(await button("Change trial oath…"));
+  await preview(broken.name);
+  await user.click(await button(`Select ${broken.name}`));
+  await user.selectOptions(screen.getByLabelText(/current alignment Neutral Good/), "Lawful Evil");
+  await user.click(screen.getByLabelText("My DM approved this choice."));
+  expect(await button("Save answers")).toBeDisabled();
+  await user.click(screen.getByLabelText(/started this trial in error/));
+  await user.click(await button("Save answers"));
+  expect(recorder.saves[0]).toMatchObject({
+    paladinOath: { kind: "cancelTrial", approved: true, mistaken: true },
+    build: { story: { alignment: "Lawful Evil" }, classes: [{ subclass: { catalogId: broken.id } }] },
+  });
 });

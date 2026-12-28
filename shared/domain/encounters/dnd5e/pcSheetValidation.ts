@@ -422,9 +422,11 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
     paladinOath: optional(taggedVariant("kind", {
+      earlyHero: object({ kind: choices("earlyHero"), approved: choices(true) }),
       fall: object({ kind: choices("fall"), approved: choices(true) }),
       correct: object({ kind: choices("correct"), mistaken: choices(true) }),
       atone: object({ kind: choices("atone"), approved: choices(true), demonstrated: choices(true), deity: label, replacement: catalogId }),
+      cancelTrial: object({ kind: choices("cancelTrial"), approved: choices(true), mistaken: choices(true) }),
       replaceTrial: object({ kind: choices("replaceTrial"), approved: choices(true), replacement: catalogId }),
       trial: object({ kind: choices("trial"), completed: choices(true) }),
     })),
@@ -477,7 +479,8 @@ const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
   slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
   pool: object({ kind: choices("pool"), poolId }),
 });
-const artificerCast = optional(object({ focus: label, conduit: optional(confirmed) }));
+const artificerFocus = { focus: label, conduit: optional(confirmed) };
+const artificerCast = optional(object(artificerFocus));
 const reactionUse = object({
   targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag, artificer: artificerCast,
   expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reactionUsed: flag, inventory: optional(integer(0, PC_LIMITS.revision)) }),
@@ -507,7 +510,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
-    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), recoveries, ...monkRest,
+    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), paladinAwake: optional(confirmed), recoveries, ...monkRest,
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object(shortRestSelection)) }),
   }),
@@ -536,6 +539,7 @@ const startingPackage = optional(object({
 }));
 const commandFields = {
   paladin: { action: paladinActionCheck({ object, taggedVariant, choices, integer, optional, list, label, flag, id, poolId, payment,
+    artificer: optional(object({ ...artificerFocus, revision: integer(0, PC_LIMITS.revision) })),
     rowId, revision: integer(0, PC_LIMITS.revision),
     prayer: object({ kind: choices("short"), completed: confirmed, ...shortRestSelection }) }) },
   warcraft: { action: warcraftChecks(checks) },

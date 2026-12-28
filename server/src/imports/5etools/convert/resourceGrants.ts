@@ -159,6 +159,7 @@ export function withPrintedClassPool(
 
 // Printed text that spends a use although the record has no `consumes` field (PHB options of PSA pp. 24, 26 and DMG p. 97).
 const UNMARKED_COSTS: Readonly<Record<string, string>> = {
+  "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": "Channel Divinity",
   "subclassFeature:oketra's blessing|cleric|phb|solidarity (psa)|psa|6|psa": "Channel Divinity",
   "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": "Channel Divinity",
   "subclassFeature:control undead|paladin|phb|oathbreaker|dmg|3|dmg": "Channel Divinity",
@@ -305,6 +306,9 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   "subclassFeature:tides of chaos|sorcerer|xphb|wild magic|xphb|3|xphb": [use("tides-of-chaos", "Tides of Chaos")],
   // TCE p. 63: a soul trinket repeats it, by hand.
   "subclassFeature:ghost walk|rogue|phb|phantom|tce|13|tce": [use("ghost-walk", "Ghost Walk")],
+  // WoW p. 13. The two replenishments require different slots.
+  "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [use("runic-mastery", "Runic Mastery")],
+  "subclassFeature:aspect of the horsemen|death knight|wow|ebon blade|wow|20|wow": [use("aspect-of-the-horsemen", "Aspect of the Horsemen")],
   // DMG p. 97.
   "subclassFeature:dread lord|paladin|phb|oathbreaker|dmg|20|dmg": [use("dread-lord", "Dread Lord")],
   // DSotDQ: one use of each phase's benefit.

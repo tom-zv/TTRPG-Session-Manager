@@ -3,13 +3,13 @@ import { isDamageRequest, type DamageRequest } from "shared/domain/encounters/dn
 import { portionShare, type DamageResolution } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { reviewDamage, type DamageHit } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
 import type { DamageOutcome } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
-import type { MonkMastery } from "./monkMastery.js";
+import type { SurvivalPayment } from "./monkMastery.js";
 
 type Completed = Exclude<DamageResolution, { status: "pending" }>;
 
 export interface PreparedDamage {
   /** Resolved from the locked character, indexed by the exact combatant. Never broadcast. */
-  masteries?: Map<number, MonkMastery>;
+  masteries?: Map<number, SurvivalPayment>;
   /** Private edit input, with the authorized facts used for this decision. */
   history: DamageRequest;
   results: Completed[];

@@ -13,6 +13,28 @@ function summon(pc: PcSheet, type: SteedType, level?: number): Extract<PaladinAc
 }
 
 describe("Find Steed", () => {
+  test("only Death Knights can call an Undead steed and Ghostly Stride charges both mounted participants once", () => {
+    const pc = knight(14, "ebon");
+    const call = summon(pc, "Undead");
+    expect(plan(knight(14), call).ok).toBe(false);
+    const fresh = step(pc, call);
+    const slammed = step(fresh, { kind: "steedAction", action: "Slam", feet: 5 });
+    expect(slammed.play.paladin?.last?.lines.join(" ")).toContain("necrotic");
+    const mounted = step(slammed, { kind: "mount", riding: true, feet: 5 });
+    const stride = { kind: "ghostlyStride", inside: { rider: 7, mount: 10 } } as const;
+    expect(plan(mounted, { kind: "ghostlyStride", inside: { mount: 10 } }).ok).toBe(false);
+    const after = step(mounted, stride);
+    expect(after.vitals.currentHp).toBe(17);
+    expect(after.play.paladin?.steed).toMatchObject({ used: true, hp: 15 });
+    expect(plan(after, stride).ok).toBe(false);
+    const healed = step(after, { kind: "deathCoil", target: { kind: "steed", feet: 0 }, visible: true, roll: 4,
+      dice: 1, result: "healed", undead: true });
+    expect(healed.play.paladin?.steed?.hp).toBe(25);
+    const fey = step(pc, summon(pc, "Fey"));
+    expect(plan(fey, { kind: "deathCoil", target: { kind: "steed", feet: 0 }, visible: true, roll: 4,
+      dice: 1, result: "healed", undead: true }).ok).toBe(false);
+  });
+
   test("one real payment sets level, only one mount remains and a failed replacement preserves both mount and slot", () => {
     const pc = knight(17);
     const paid = step(pc, summon(pc, "Celestial"));

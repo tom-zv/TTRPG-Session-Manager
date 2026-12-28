@@ -1,6 +1,6 @@
 import type { WriteIssue } from "../../../writeValidation.js";
 import {
-  LESSER_RESTORATION, GREATER_RESTORATION,
+  EBON_RUNES, UNDEAD_FORMS, LESSER_RESTORATION, GREATER_RESTORATION,
   GROUP_CHANNELS, PALADIN_CAPSTONES, PALADIN_CONDITIONS, PALADIN_ELEMENTS, STEED_TYPES, type PaladinAction, type PaladinReaction,
 } from "shared/DTO/pcSheets/paladin.js";
 import { PALADIN_TRAITS } from "./traits.js";
@@ -20,19 +20,21 @@ interface Checks {
   revision: Check;
   poolId: Check;
   payment: Check;
+  artificer: Check;
   prayer: Check;
 }
 
 /** Use the sheet's strict tagged objects, bounded integers and labels at the existing command boundary. */
-export function paladinActionCheck({ object, taggedVariant, choices, integer, optional, list, label, flag, id, rowId, revision, poolId, payment, prayer }: Checks): Check {
+export function paladinActionCheck({ object, taggedVariant, choices, integer, optional, list, label, flag, id, rowId, revision, poolId, payment, artificer, prayer }: Checks): Check {
   const action = (kind: PaladinAction["kind"], fields: Record<string, Check> = {}) => object({ kind: choices(kind), devout: optional(poolId), ...fields });
   const feet = integer(0, 10000);
   const target = { name: label, feet };
-  const casting = { sourceId: id, spellId: id, payment };
+  const casting = { sourceId: id, spellId: id, payment, artificer };
   const cast = object(casting);
   const visible = { ...target, visible: flag };
   const absorb = { target: object(target), damage: integer(1), apply: flag };
   const reaction = taggedVariant("rule", {
+    runicMastery: object({ rule: choices("runicMastery"), target: object(target), visible: flag, damage: integer(0) }),
     intercept: object({ rule: choices("intercept"), target: object(target), visible: flag, held: flag, damage: integer(1), roll: integer(1, 10) }),
     protect: object({ rule: choices("protect"), target: object(target), visible: flag, held: flag }),
     gloriousDefense: object({ rule: choices("gloriousDefense"), other: optional(object({ ...visible, ac: integer(0, 100) })), attack: integer(-100, 200), critical: flag, inRange: flag }),
@@ -78,9 +80,27 @@ export function paladinActionCheck({ object, taggedVariant, choices, integer, op
         carried: object({ kind: choices("carried"), rowId, revision }),
       })),
     }),
+    ebonSpell: action("ebonSpell", { cast, roll: optional(integer(1, 120)), healing: optional(integer(4, 24)), center: optional(feet),
+      visible: optional(flag), placed: optional(flag), targets: list(object({ ...target, saved: flag }), 80) }),
+    curseSave: action("curseSave", { index: integer(0, 99), total: integer(-100, 200), roll: integer(1, 6) }),
+    vampiricHeal: action("vampiricHeal", { healing: integer(1), extra: integer(1, 54) }),
+    restoreMastery: action("restoreMastery", { slotId: poolId }),
+    frostMastery: action("frostMastery", { cone: flag, roll: integer(8, 48), targets: list(object({ ...target, saved: flag }), 80) }),
+    undeadSpirit: action("undeadSpirit", { cast, form: choices(...UNDEAD_FORMS), feet, unoccupied: flag, visible: flag, skull: flag, mastery: flag }),
+    spiritAttack: action("spiritAttack", { index: integer(0, 99), target: object(target), result: choices("miss", "hit", "critical"),
+      roll: optional(integer(1, 16)), poisoned: optional(flag) }),
+    spiritHp: action("spiritHp", { index: integer(0, 99), change: choices("heal", "damage"), amount: integer(1) }),
+    spiritDodge: action("spiritDodge", { index: integer(0, 99) }),
+    inscribe: action("inscribe", { rune: choices(...EBON_RUNES), weapon: label, held: flag, temporary: optional(choices("keep", "replace")) }),
+    restBlood: action("restBlood", { temporary: choices("keep", "replace") }),
+    wield: action("wield", { wielded: flag }),
+    blood: action("blood", { enemy: label, reducedToZero: flag, temporary: optional(choices("keep", "replace")) }),
+    deathCoil: action("deathCoil", { target: withSteed, visible: flag, dice: integer(1, 20), roll: integer(1, 160),
+      result: choices("healed", "saved", "failed"), undead: flag }),
     attack: action("attack", {
       weapon: label, grip: choices("one", "two", "throw", "shoot"), mode: choices("normal", "light", "nick", "cleave"),
       target: object(target), result: choices("miss", "hit", "critical"), dice: list(integer(1, 100), 40),
+      decayRoll: optional(integer(1, 12)), runicRoll: optional(integer(1, 16)), frostRoll: optional(integer(1, 8)),
       radiantRoll: optional(integer(1, 16)), favorRoll: optional(integer(1, 8)), mantleRoll: optional(integer(1, 8)),
       mounted: optional(flag), otherHeld: optional(flag),
       object: optional(flag), radiant: optional(flag), otherCopy: optional(flag), cleaveFeet: optional(feet), revision: integer(),
@@ -120,7 +140,13 @@ export function paladinActionCheck({ object, taggedVariant, choices, integer, op
     guided: action("guided", { attack: integer(-100, 200), undecided: flag }),
     tide: action("tide", { confirmed: flag, rolled: integer(1, 6), targets: list(object(target)), self: optional(healing) }),
     strike: action("strike", {
-      hit: choices("melee", "thrown", "unarmed", "ranged"), target: label, foe: choices("creature", "fiend", "undead", "object"),
+      hit: choices("melee", "thrown", "unarmed", "ranged"), target: label, foe: choices("creature", "celestial", "fiend", "undead", "object"),
+      leech: optional(integer(1, 36)), scourgeSaved: optional(flag),
+      runic: optional(taggedVariant("rune", {
+        Blood: object({ rune: choices("Blood"), dealt: integer(0, 1000) }),
+        Frost: object({ rune: choices("Frost"), roll: integer(2, 12) }),
+        Unholy: object({ rune: choices("Unholy") }),
+      })),
       critical: flag, cast: optional(cast), rider: optional(rider), radiant: optional(integer(1)), fromAttack: optional(choices(true)),
     }),
     favor: action("favor", { cast }),
@@ -140,6 +166,7 @@ export function paladinActionCheck({ object, taggedVariant, choices, integer, op
     bond: action("bond", { restored: integer(1), rank: integer(1, 9), feet }),
     steedAction: action("steedAction", { action: choices("Slam", "Dash", "Disengage", "Dodge"), feet }),
     touch: action("touch", { target: withSteed, feet, rolled: integer(2, 16) }),
+    ghostlyStride: action("ghostlyStride", { inside: optional(object({ mount: integer(1, 10), rider: optional(integer(1, 10)) })) }),
     step: action("step", { feet, unoccupied: flag }),
     glare: action("glare", { target: object(target), visible: flag }),
     hands: action("hands", { target: withSteed, hp: integer(0, 100), remove: list(choices(...PALADIN_CONDITIONS), 7), light: optional(integer(1, 6)) }),

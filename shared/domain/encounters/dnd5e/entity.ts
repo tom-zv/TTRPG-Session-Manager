@@ -272,7 +272,10 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
 }
 
 /** Damage consumes temporary HP before it reduces current HP. */
-export function applyDamage({ currentHp, tempHp }: { currentHp: number; tempHp: number }, amount: number, stayAtOne = false) {
+export function applyDamage({ currentHp, tempHp }: { currentHp: number; tempHp: number }, amount: number, stayAtOne: boolean | { regain: number } = false) {
   const absorbed = Math.min(tempHp, amount);
-  return { currentHp: Math.max(stayAtOne && currentHp > 0 ? 1 : 0, currentHp - (amount - absorbed)), tempHp: tempHp - absorbed };
+  const left = Math.max(0, currentHp - (amount - absorbed));
+  // A verified replacement avoids an intermediate zero, even if the final HP exceeds the starting HP.
+  const replacement = stayAtOne && currentHp > 0 && !left ? 1 + (stayAtOne === true ? 0 : stayAtOne.regain) : left;
+  return { currentHp: replacement, tempHp: tempHp - absorbed };
 }

@@ -33,7 +33,7 @@ import {
 } from "./resourceGrants.js";
 import { ROLL_BONUSES } from "./rollBonuses.js";
 import { featureValueGrants } from "./featureValues.js";
-import { paladinGrants } from "./paladin.js";
+import { paladinGrants, paladinSpellGroups } from "./paladin.js";
 import { warcraftRules } from "./warcraftRules.js";
 import { wizardRules } from "./wizardRules.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
@@ -1745,7 +1745,7 @@ function linkIncreasedAbility(raw: UpstreamRecord, { row, unsupported }: Normali
 
 function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row, unsupported } = context;
-  const listed = records(raw.additionalSpells);
+  const listed = paladinSpellGroups(row.key, records(raw.additionalSpells));
   const own = listed.length ? [] : ownPrintedSpells(row.key);
   const picks = listed.length ? [] : reviewedSpellbookPicks(row.key);
   const groups: UpstreamRecord[] = own.length || picks.length ? [{ ability: own[0]?.ability }] : listed;

@@ -14,7 +14,12 @@ export function Trigger({ controls, rule }: { controls: Controls; rule: typeof T
   const { name } = PALADIN_TRAITS[rule];
   const target = healingSelf(sheet);
   const reset = () => { setValue(""); setConfirmed(false); };
-  const before = currentHp > 0;
+  if (rule === "sentinel" && (target.kind === "board" || !currentHp)) return <>
+    <strong>{name}</strong>
+    <p>{paladinPool(sheet, paladin, rule)?.current ?? 0} use left · Drop to 1 HP, then regain {3 * paladin.entry.level} HP.</p>
+    <p>{!currentHp ? "If you missed this choice, undo the hit before entering its damage again."
+      : "Choose Undying Sentinel in the board’s damage review when the hit would drop you to 0 HP without killing you outright."}</p>
+  </>;
   return <>
     <strong>{name}</strong>
     {rule !== "scornful" && <p>{currentHp} / {maxHp} HP · {tempHp} temporary HP{target.kind === "board" && " · Apply healing on the board"}</p>}
@@ -26,10 +31,10 @@ export function Trigger({ controls, rule }: { controls: Controls; rule: typeof T
     </>}
     {rule === "sentinel" && <>
       <p>{paladinPool(sheet, paladin, rule)?.current ?? 0} use left · Drop to 1 HP, then regain {3 * paladin.entry.level} HP.</p>
-      {before && <Amount label="Incoming damage before applying to HP" value={value} change={setValue} min={1} />}
+      <Amount label="Incoming damage before applying to HP" value={value} change={setValue} min={1} />
       <Toggle checked={confirmed} change={setConfirmed}>This drops me to 0 HP without killing me outright</Toggle>
-      <Commit controls={controls} issue={before && !value ? "Enter incoming damage." : undefined}
-        action={{ kind: "sentinel", target, notKilled: confirmed, ...(before && { incoming: Number(value) }) }} onDone={reset}>
+      <Commit controls={controls} issue={!value ? "Enter incoming damage." : undefined}
+        action={{ kind: "sentinel", target, notKilled: confirmed, incoming: Number(value) }} onDone={reset}>
         Use Undying Sentinel · No action
       </Commit>
     </>}

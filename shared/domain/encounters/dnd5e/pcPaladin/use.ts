@@ -11,6 +11,7 @@ export type PaladinPlan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "r
 export interface PaladinPayments {
   catalog?: PaladinCatalog;
   castingTime?: (spell: PcSpellView) => string | undefined;
+  planDamage: (sheet: PcSheet, amount: number) => PaladinPlan;
   planPool: (sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId; amount: number }>) => PaladinPlan;
   planSpell: (sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>) => PaladinPlan;
   planPrayerRest: (sheet: PcSheet, rest: PaladinPrayerRest) => PaladinPlan;

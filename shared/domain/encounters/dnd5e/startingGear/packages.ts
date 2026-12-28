@@ -34,7 +34,9 @@ export const emptyBundle = (): StartingBundle => ({ questions: [], items: [], co
 export const startingParts = ["firstClass", "background"] as const;
 
 export const hasStartingPackage = (name: string, source?: string) =>
-  source === "EFA" && name === "Artificer" || source === "XPHB" && ["Druid", "Monk", "Paladin", "Wizard"].includes(name);
+  source === "EFA" && name === "Artificer" || source === "XPHB" && ["Druid", "Monk", "Paladin", "Wizard"].includes(name)
+  // Both WoW routes use the Player's Handbook Paladin, including its starting package.
+  || source === "WoW" && (name === "Paladin" || name === "Death Knight");
 
 export function startingOrigin(sheet: PcSheet, part: StartingPart) {
   const { build } = sheet;

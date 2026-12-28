@@ -3,7 +3,9 @@ import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
+import { carryPaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { applyRosterChange, normalizeRoster } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { entity, state, withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { FieldReplay } from "./history/fieldReplay.js";
@@ -163,6 +165,39 @@ describe("Bound Paladin timing", () => {
     }
   });
 
+  test.each([50, 52, 57, 60])("Vampiric Blood at a board maximum of %i follows focus through a hit to zero, Undo, Redo and Rewind", maxHp => {
+    const spell = { name: "Vampiric Blood", detail: "HP", rounds: 10, revision: 4, focus: true, blood: { above: 0, rank: 1 } };
+    const prior = sheet({ bloodMaximum: 60, spells: [spell] });
+    const live = { ...member, currentHp: Math.min(maxHp, 57), maxHp, tempHp: 0 };
+    const advanced = paladinBoardEffects(prior, live, [], start, 5);
+    const down = paladinBoardEffects(advanced, { ...live, currentHp: 0 },
+      [{ type: "damage", values: { targetId: member.instanceId, amount: live.currentHp } }], undefined, 6);
+    expect(down.paladin?.spells).toEqual([]);
+    expect(down.paladin?.bloodReleasedAt).toBe(maxHp > 50 && maxHp < 60 ? maxHp : undefined);
+    const hit = { operationId: "hit", paladin: [paladinChange(1, 7, stand(advanced), down)!] };
+    const undo = replayChanges(new Map([[1, stand(down)]]), [hit], false)?.get(1);
+    const restored = restorePaladinState(down, undo);
+    expect(restored).toEqual(advanced);
+    expect(restored.paladin?.bloodReleasedAt).toBeUndefined();
+    expect(carryPaladinHp(restored, { currentHp: 57, maxHp: 60 })).toMatchObject({ currentHp: 50, maxHp: 50 });
+    const redo = replayChanges(new Map([[1, stand(restored)]]), [hit], true)?.get(1);
+    expect(restorePaladinState(restored, redo)).toEqual(down);
+
+    const turn = { operationId: "turn", paladin: [paladinChange(1, 7, stand(prior), advanced)!] };
+    const rewind = (play: PcPlayState) => {
+      const replay = new FieldReplay("rewind");
+      const plan = planPaladinChanges(new Map([[1, stand(play)]]), [hit, turn], replay);
+      if (typeof plan === "string" || !replay.resolve()) throw new Error("Expected a reversible hit.");
+      return restorePaladinState(play, plan().get(1));
+    };
+    expect(rewind(down)).toEqual(prior);
+    const changed = sheet({ ...down.paladin, bloodMaximum: 70, bloodReleasedAt: 65 });
+    expect(rewind(changed)).toEqual(changed);
+    expect(carryPaladinHp(changed, { currentHp: 64, maxHp: 66 })).toMatchObject({ currentHp: 64, maxHp: 66 });
+    const recast = sheet({ spells: [{ ...spell, revision: 8 }], bloodMaximum: 72 });
+    expect(rewind(recast)).toEqual(recast);
+  });
+
   test("a rewind through a free reaction and expiry is ordered, guarded and private", () => {
     const before = sheet({ element: "cold", spells: [focus] });
     const after = sheet({ element: "cold", spells: [focus, shield] });
@@ -179,6 +214,33 @@ describe("Bound Paladin timing", () => {
     expect(replayChanges(new Map([[1, stand(newer)]]), range, false)).toBeUndefined();
     expect(replayChanges(new Map([[1, stand(expired, 6)]]), range, false)).toBeUndefined();
     expect(replayChanges(undefined, range, false)).toBeUndefined();
+  });
+
+  test.each([false, true])("placement and a missed turn count only the boundaries that have passed, group %s", grouped => {
+    const first = normalizeRoster(state(3));
+    let before = grouped ? applyRosterChange(first, { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 })! : first;
+    let play = enterPaladinRound(sheet({ turn: { action: "Attack" }, spells: [shield, prayer, focus],
+      effects: { vow: { rounds: 10 }, elder: { rounds: 10 } } }), before.currentRound);
+    const apply = (event: DnD5eEncounterEvent) => {
+      const after = structuredClone(before);
+      DnD5eEventProcessor.applyEvent(after, event);
+      const member = after.entityStates.find(row => row.instanceId === 1)!;
+      play = paladinBoardEffects(play, member, [event], paladinBoundary(before, after, [event]), 12, { before, after });
+      before = after;
+      return play.paladin!;
+    };
+    const placed = apply({ type: "moveToGrave", values: { targetId: 1 } });
+    expect(placed.buried).toMatchObject([{ instanceId: 1 }]);
+    expect(placed.spells?.map(row => row.name)).toContain(shield.name);
+    expect(enterPaladinRound(play).paladin?.buried).toBeUndefined();
+    const passed = apply({ type: "nextTurn", values: {} });
+    expect(passed.spells?.some(row => row.name === shield.name)).toBe(false);
+    expect(passed.spells?.some(row => row.name === prayer.name)).toBe(grouped);
+    expect(passed.spells?.find(row => row.focus)?.pulse).toBe(false);
+    expect(passed.turn).toEqual({ action: "Attack" });
+    expect(passed.last).toBeUndefined();
+    expect(apply({ type: "nextTurn", values: {} }).spells?.some(row => row.name === prayer.name)).toBe(false);
+    expect(apply({ type: "nextTurn", values: {} }).effects?.vow?.rounds).toBe(9);
   });
 
   test("an action after a turn that refreshed an already empty tracker belongs to that turn", () => {

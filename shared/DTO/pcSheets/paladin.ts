@@ -1,4 +1,5 @@
 import type { BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import type { ArtificerCast } from "./artificer.js";
 import type {
   PcCastingPayment, PcClassId, PcConditionId, PcFeatureChoiceSelection, PcFeatureId, PcInventoryRowId,
   PcPlantGrowth, PcPoolId, PcRest, PcSpell, PcSpellId, PcSpellSourceId, PcTiming,
@@ -7,9 +8,11 @@ import type { PaladinTrait } from "../../domain/encounters/dnd5e/pcPaladin/trait
 
 /** Table declarations. These never grant app privileges or authorize edits to another character. */
 export type PaladinOathDecision =
+  | { kind: "earlyHero"; approved: true }
   | { kind: "fall"; approved: true }
   | { kind: "correct"; mistaken: true }
   | { kind: "atone"; approved: true; demonstrated: true; deity: string; replacement: number }
+  | { kind: "cancelTrial"; approved: true; mistaken: true }
   | { kind: "replaceTrial"; approved: true; replacement: number }
   | { kind: "trial"; completed: true };
 /** Written by the server. Once a trial has been completed, a second fall cannot start another one. */
@@ -34,6 +37,8 @@ export interface PaladinCast {
   sourceId: PcSpellSourceId;
   spellId: PcSpellId;
   payment: PcCastingPayment;
+  /** A cross-class cast uses the focus chosen against this inventory. */
+  artificer?: ArtificerCast & { revision: number };
 }
 
 export type SmiteRider =
@@ -47,11 +52,14 @@ export interface PaladinStrike {
   kind: "strike";
   hit: "melee" | "thrown" | "unarmed" | "ranged";
   target: string;
-  foe: "creature" | "fiend" | "undead" | "object";
+  foe: "creature" | "celestial" | "fiend" | "undead" | "object";
   critical: boolean;
   fromAttack?: true;
   cast?: PaladinCast;
   rider?: SmiteRider;
+  runic?: { rune: "Blood"; dealt: number } | { rune: "Frost"; roll: number } | { rune: "Unholy" };
+  leech?: number;
+  scourgeSaved?: boolean;
   /** The spell dice only, before mitigation. Radiant Strikes is separate. */
   radiant?: number;
 }
@@ -72,6 +80,9 @@ export interface PaladinAttack {
   /** Individual weapon dice only. Great Weapon Fighting never raises a spell or class die. */
   dice: number[];
   radiantRoll?: number;
+  decayRoll?: number;
+  runicRoll?: number;
+  frostRoll?: number;
   favorRoll?: number;
   mantleRoll?: number;
   mounted?: boolean;
@@ -88,6 +99,7 @@ export interface PaladinAttacks {
   count: number;
   light?: string[];
   lightUsed?: boolean;
+  unholy?: boolean;
   loaded?: string[];
   cleave?: { weapon: string; first: string };
   cleaved?: boolean;
@@ -98,7 +110,7 @@ export interface PaladinMark {
   rounds: number;
 }
 
-export const STEED_TYPES = ["Celestial", "Fey", "Fiend"] as const;
+export const STEED_TYPES = ["Celestial", "Fey", "Fiend", "Undead"] as const;
 export type SteedType = typeof STEED_TYPES[number];
 export interface PaladinSteed {
   form: string;
@@ -183,7 +195,7 @@ export type ChannelAction =
   | { kind: "guided"; attack: number; undecided: boolean }
   | { kind: "tide"; confirmed: boolean; rolled: number; targets: PaladinTarget[]; self?: HealingTarget };
 
-export const PALADIN_CAPSTONES = ["nimbus", "legend", "elder", "angel", "scion", "deliverance", "exalted", "invincible", "bulwark", "dread"] as const;
+export const PALADIN_CAPSTONES = ["horsemen", "nimbus", "legend", "elder", "angel", "scion", "deliverance", "exalted", "invincible", "bulwark", "dread"] as const;
 export type PaladinCapstone = typeof PALADIN_CAPSTONES[number];
 export type CapstoneAction =
   | { kind: "capstone"; rule: PaladinCapstone; mode: "restore" | "activate"; slotId?: PcPoolId }
@@ -194,6 +206,7 @@ export type CapstoneAction =
   | { kind: "emissary"; creature: string; event: "aggression" | "hit" | "other"; damage?: number };
 
 export type PaladinReaction =
+  | { rule: "runicMastery"; target: PaladinTarget; visible: boolean; damage: number }
   | { rule: "intercept"; target: PaladinTarget; visible: boolean; held: boolean; damage: number; roll: number }
   | { rule: "protect"; target: PaladinTarget; visible: boolean; held: boolean }
   | { rule: "gloriousDefense"; other?: PaladinTarget & { ac: number; visible: boolean }; attack: number; critical: boolean; inRange: boolean }
@@ -219,14 +232,55 @@ export type PaladinChoice =
   | { kind: "arcane"; outgoing: PcSpellId; spellId: number }
   | { kind: "mastery"; weapons: string[] };
 
+export const EBON_RUNES = ["Blood", "Frost", "Unholy"] as const;
+export type EbonRune = typeof EBON_RUNES[number];
+export interface RuneWeapon {
+  rune: EbonRune;
+  weapon: string;
+  wielded: boolean;
+}
+export interface Runeforging {
+  inscribed?: RuneWeapon;
+  transfer?: boolean;
+  bloodOffer?: number;
+  replaceAt?: number;
+  history?: { level: number; was: RuneWeapon }[];
+}
+export const UNDEAD_FORMS = ["Ghostly", "Putrid", "Skeletal"] as const;
+export interface UndeadSpirit {
+  form: typeof UNDEAD_FORMS[number];
+  rank: number;
+  hp: number;
+  tempHp: number;
+  attack: number;
+  dc: number;
+  mastery?: number;
+  attacks?: number;
+  hit?: boolean;
+}
+
+export interface PaladinSpell extends PaladinDuration {
+  name: string;
+  detail: string;
+  spirit?: UndeadSpirit;
+  blood?: { rank: number; above: number; extra?: number };
+  cursed?: string[];
+  focus?: boolean;
+  pulse?: boolean;
+  boardLink?: number;
+  saves?: number[];
+  revision?: number;
+}
+
 export interface PaladinState {
+  forging?: Runeforging;
   buried?: BuriedTurn[];
   owner: PcClassId;
   attacks?: PaladinAttacks;
   marks?: PaladinMark[];
   hit?: Pick<PaladinStrike, "target" | "hit" | "critical" | "foe">;
   steed?: PaladinSteed;
-  spells?: (PaladinDuration & { name: string; detail: string; focus?: boolean; pulse?: boolean; boardLink?: number; saves?: number[]; revision?: number })[];
+  spells?: PaladinSpell[];
   prayerUsed?: boolean;
   slotCast?: boolean;
   /** Set at End turn. The reaction remains spent through other creatures' turns. */
@@ -234,6 +288,10 @@ export interface PaladinState {
   /** Private. Corrections cannot rewind a newer turn or its allowance. */
   turnRevision?: number;
   slotRevision?: number;
+  /** Temporary maximum on the bound copy. It cannot replace the character's permanent HP. */
+  bloodMaximum?: number;
+  /** An unfinished maximum edit present at concentration loss. A later correction is independent. */
+  bloodReleasedAt?: number;
   effects?: Partial<Record<PaladinTrait, PaladinEffect>>;
   groups?: PaladinGroup[];
   /** Oath of Redemption exclusions and successful saves against Mortal Bulwark. */
@@ -252,6 +310,29 @@ export interface PaladinState {
   last?: { rule: PaladinTrait; title: string; lines: string[] };
 }
 
+export type MasteryAction =
+  | { kind: "restoreMastery"; slotId: PcPoolId }
+  | { kind: "frostMastery"; cone: boolean; roll: number; targets: (PaladinTarget & { saved: boolean })[] }
+  | { kind: "undeadSpirit"; cast: PaladinCast; form: UndeadSpirit["form"]; feet: number; unoccupied: boolean;
+      visible: boolean; skull: boolean; mastery: boolean }
+  | { kind: "spiritAttack"; index: number; target: PaladinTarget; result: "miss" | "hit" | "critical"; roll?: number; poisoned?: boolean }
+  | { kind: "spiritHp"; index: number; change: "heal" | "damage"; amount: number }
+  | { kind: "spiritDodge"; index: number };
+
+export type EbonCasting =
+  | { kind: "ebonSpell"; cast: PaladinCast; roll?: number; healing?: number; center?: number; visible?: boolean;
+      targets: (PaladinTarget & { saved: boolean })[]; placed?: boolean }
+  | { kind: "curseSave"; index: number; total: number; roll: number }
+  | { kind: "vampiricHeal"; healing: number; extra: number };
+
+export type DeathKnightAction =
+  | { kind: "inscribe"; rune: EbonRune; weapon: string; held: boolean; temporary?: "keep" | "replace" }
+  | { kind: "restBlood"; temporary: "keep" | "replace" }
+  | { kind: "wield"; wielded: boolean }
+  | { kind: "blood"; enemy: string; reducedToZero: boolean; temporary?: "keep" | "replace" }
+  | { kind: "deathCoil"; target: HealingRecipient; visible: boolean; dice: number; roll: number;
+      result: "healed" | "saved" | "failed"; undead: boolean };
+
 export type WarcraftAction =
   | { kind: "consecrate"; cast: PaladinCast; swift?: boolean }
   | { kind: "consecration"; target: PaladinTarget; start: boolean; covered: boolean; rolled: number }
@@ -260,6 +341,9 @@ export type WarcraftAction =
 
 export type PaladinAction = (
   | WarcraftAction
+  | DeathKnightAction
+  | MasteryAction
+  | EbonCasting
   | PaladinStrike
   | PaladinAttack
   | { kind: "grappleDamage"; target: string; rolled: number; start: boolean }
@@ -283,6 +367,7 @@ export type PaladinAction = (
   | { kind: "bond"; restored: number; rank: number; feet: number }
   | { kind: "steedAction"; action: "Slam" | "Dash" | "Disengage" | "Dodge"; feet: number }
   | { kind: "touch"; target: HealingRecipient; feet: number; rolled: number }
+  | { kind: "ghostlyStride"; inside?: { mount: number; rider?: number } }
   | { kind: "step"; feet: number; unoccupied: boolean }
   | { kind: "glare"; target: PaladinTarget; visible: boolean }
   | { kind: "hands"; target: HealingRecipient; hp: number; remove: PaladinCondition[]; light?: number }

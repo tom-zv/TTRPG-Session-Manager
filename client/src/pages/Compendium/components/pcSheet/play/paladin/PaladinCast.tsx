@@ -1,7 +1,7 @@
 import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { paladinSpells, revisedSpell } from "shared/domain/encounters/dnd5e/pcPaladin/casting.js";
 import { currentPaladinState } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
-import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { deathKnight, paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { CommandNote } from "../../CommandNote.js";
 import type { CommandState } from "../../useCommand.js";
@@ -15,6 +15,9 @@ import { warcraftSpell } from "shared/domain/encounters/dnd5e/pcPaladin/warcraft
 import { healingSpells } from "shared/domain/encounters/dnd5e/pcPaladin/healingSpells.js";
 import { restorationSpells } from "shared/domain/encounters/dnd5e/pcPaladin/restoration.js";
 import { Strike } from "./Strike.js";
+import { EbonSpells } from "./EbonSpells.js";
+import { ebonSpell } from "shared/domain/encounters/dnd5e/pcPaladin/ebonCasting.js";
+import { RunicMastery } from "./RunicMastery.js";
 import { smiteOf } from "shared/domain/encounters/dnd5e/pcPaladin/strike.js";
 import styles from "./Paladin.module.css";
 
@@ -26,6 +29,8 @@ export function paladinCastDialog(sheet: PcSheet, spell: PcSpellView, command: C
   const heal = healingSpells(sheet, paladin).includes(spell) || restorationSpells(sheet, paladin).includes(spell);
   if (!heal && !paladinSpells(sheet, paladin).includes(spell)) return;
   const Panel = heal ? HealingSpells : warcraftSpell(spell) ? Warcraft : paladin.traits.steed && revisedSpell(spell, "Find Steed", 2) ? Steed
+    : deathKnight(paladin.entry) && ebonSpell(spell) ? EbonSpells
+    : paladin.oath === "ebon" && revisedSpell(spell, "Summon Undead", 3) ? RunicMastery
     : spellAura(spell) ? SpellAuras
     : smiteOf(spell) || revisedSpell(spell, "Divine Favor", 1) ? Strike : undefined;
   if (!Panel) return;

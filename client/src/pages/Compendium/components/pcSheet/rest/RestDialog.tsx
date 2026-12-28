@@ -35,11 +35,13 @@ type Draft = {
   holdingBook?: boolean;
   prepare?: boolean;
   sanctuary?: boolean;
+  paladinAwake?: boolean;
   /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
   dawn: boolean;
 };
 
 const EMPTY: Draft = { rolls: [], optional: [], recoveries: {}, arcane: {}, dawn: true };
+const challenging = (sheet: PcSheet) => sheet.play.paladin?.groups?.some(group => group.rule === "challenge");
 
 // Prayer of Healing uses the same Short Rest controls and the same choices within the paid cast.
 export { EMPTY as emptyRestDraft, HitDiceSection, RecoveryChoices, ArcaneRecoveryChoice, restSelection, previewRest };
@@ -52,6 +54,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   if (kind === "long") return { kind: "long", completed: true, ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
     ...(draft.sanctuary && canReceiveCharm(sheet.build, sheet.play) && { cenarionSanctuary: true }),
+    ...(draft.paladinAwake && challenging(sheet) && { paladinAwake: true }),
     ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
     .filter(choice => !choice.unavailable && draft.optional.includes(choice.allowanceId))
@@ -76,7 +79,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
 type Change = { label: string; before: number; after: number; of?: number } | { label: string; ends: string };
 
 type Preview =
-  | { ok: true; changes: Change[]; healed: number; hpAfter: number }
+  | { ok: true; changes: Change[]; healed: number; hpAfter: number; maximum: number }
   | { ok: false; message: string };
 
 /** Uses step 01's planner on the canonical sheet; the component never applies rest rules itself. */
@@ -90,12 +93,22 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   const { change } = result;
   const play = change.play ?? sheet.play;
   const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
-  const { calculated: after } = projectPcSheet({
+  const { calculated: after, vitals: { maxHp: maximum } } = projectPcSheet({
     ...sheet, play, build: change.build ?? sheet.build, currentHp: hpAfter, inventory: change.items ?? sheet.inventory.items,
   });
   const changes: Change[] = [];
   changes.push(...druidRestChanges(sheet, play, rest));
-  if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: sheet.vitals.maxHp });
+  if (maximum !== sheet.vitals.maxHp) changes.push({ label: "Maximum HP", before: sheet.vitals.maxHp, after: maximum });
+  if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: maximum });
+  if (challenging(sheet) && !play.paladin?.groups?.some(group => group.rule === "challenge")) {
+    changes.push({ label: "Champion Challenge ends", ends: "Sleep incapacitates you" });
+  }
+  const prior = sheet.play.paladin;
+  if (play.paladin?.rest?.prepare && !prior?.rest?.prepare) changes.push({ label: "Change choices", ends: "Replace one prepared Paladin spell" });
+  if (play.paladin?.rest?.mastery && !prior?.rest?.mastery) changes.push({ label: "Change choices", ends: "Change one or both Weapon Masteries" });
+  if (play.paladin?.forging?.transfer && !prior?.forging?.transfer) {
+    changes.push({ label: "Runeforging", ends: prior?.forging?.inscribed ? "Transfer your rune" : "Inscribe a melee weapon" });
+  }
   if (play.tempHp !== sheet.play.tempHp) changes.push({ label: "Temporary HP", before: sheet.play.tempHp, after: play.tempHp });
   if (play.exhaustion !== sheet.play.exhaustion) changes.push({ label: "Exhaustion", before: sheet.play.exhaustion, after: play.exhaustion });
   for (const pool of sheet.calculated.pools) {
@@ -106,7 +119,7 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   }
   changes.push(...artificerRestChanges(sheet, play, change.items));
   for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
-  return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter };
+  return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter, maximum };
 }
 
 /** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
@@ -122,7 +135,7 @@ function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: 
   const { sheet, rollDie } = usePcSheetAdapter();
   const [entries, setEntries] = useState<Partial<Record<PcPoolId, string>>>({});
   const hitDice = sheet.calculated.pools.filter(pool => pool.kind === "hitDie");
-  const atMax = preview.ok ? preview.hpAfter >= sheet.vitals.maxHp : sheet.vitals.currentHp >= sheet.vitals.maxHp;
+  const atMax = preview.ok ? preview.hpAfter >= preview.maximum : sheet.vitals.currentHp >= sheet.vitals.maxHp;
   const con = sheet.calculated.abilities.con.modifier;
 
   const add = (pool: PcPoolView, roll: number) => {
@@ -375,6 +388,10 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
             The rest lasts past dawn
           </label>
         )}
+        {kind === "long" && challenging(sheet) && <label className={styles.checkRow}>
+          <input type="checkbox" checked={!!draft.paladinAwake} onChange={event => setDraft({ ...draft, paladinAwake: event.target.checked })} />
+          A trait let me stay conscious throughout this rest · keep Champion Challenge
+        </label>}
         {kind === "long" && canReceiveCharm(sheet.build, sheet.play) && <label className={styles.checkRow}>
           <input type="checkbox" checked={!!draft.sanctuary} onChange={event => setDraft({ ...draft, sanctuary: event.target.checked })} />
           Rest in a Cenarion Circle sanctuary · gain a Charm of Restoration with 3 charges

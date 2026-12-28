@@ -23,7 +23,9 @@ export function paladinAfterLevel(before: PcBuild | null, build: PcBuild, play: 
   }
   if (Object.keys(levels).length) state.styleLevels = levels;
   else if (state.styleLevels) delete state.styleLevels;
-  else return play;
+  if (state.forging?.inscribed && current.traits.runeforging) {
+    state.forging = { ...state.forging, replaceAt: pcTotalLevel(build) };
+  } else if (!state.styleLevels && !play.paladin?.styleLevels) return play;
   return { ...play, paladin: state };
 }
 

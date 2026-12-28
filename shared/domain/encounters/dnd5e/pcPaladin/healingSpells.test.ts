@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { HealingCast, SpellRecipient } from "shared/DTO/pcSheets/paladin.js";
-import type { PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
-import { applyPcSheetCommand } from "../pcResources.js";
+import type { PcClassId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { cast as druidCast, druidFixture, id, plan as druidPlan, run, src, use } from "../pcDruid/fixture.testSupport.js";
+import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
 import { projectPcSheet } from "../pcSheet.js";
-import { CHANNEL, healer, plan, step } from "./fixtures.testSupport.js";
+import { CHANNEL, healer, inscribed, knight, plan, step } from "./fixtures.testSupport.js";
 import { HEALING_SPELLS, type HealingSpell } from "./healingSpells.js";
 
 const myself: SpellRecipient = { target: { kind: "self" }, rolled: 9 };
@@ -14,13 +15,16 @@ const cast = (pc: PcSheet, name: HealingSpell, targets = [myself], rank: number 
     payment: { kind: "slot", poolId: `slot:${rank}` } },
 });
 
+function hurtSteed(pc: PcSheet) {
+  const spell = pc.calculated.spells.find(row => row.name === "Find Steed")!;
+  const steed = step(pc, { kind: "summon", cast: { spellId: spell.id, sourceId: spell.sourceId, payment: { kind: "freeUse", poolId: spell.rights!.poolId! } },
+    form: "Mare", type: "Celestial", feet: 5, unoccupied: true });
+  return step(steed, { kind: "steedHp", amount: 12, change: "damage" });
+}
+
 describe("Paladin healing spells", () => {
   test("the paid slot sets the dice. A mounted steed receives actual healing after the cap, with no second charge", () => {
-    const pc = healer();
-    const spell = pc.calculated.spells.find(row => row.name === "Find Steed")!;
-    const steed = step(pc, { kind: "summon", cast: { spellId: spell.id, sourceId: spell.sourceId, payment: { kind: "freeUse", poolId: spell.rights!.poolId! } },
-      form: "Mare", type: "Celestial", feet: 5, unoccupied: true });
-    const hurt = step(steed, { kind: "steedHp", amount: 12, change: "damage" });
+    const hurt = hurtSteed(healer());
     const mounted = step(hurt, { kind: "mount", riding: true, feet: 5 });
     const wounded = projectPcSheet({ ...mounted, inventory: [], currentHp: 54 });
     const high = [{ ...myself, rolled: 32 }];
@@ -32,6 +36,46 @@ describe("Paladin healing spells", () => {
     const touch = cast(healed, "Cure Wounds", [{ target: { kind: "steed", feet: 5 }, rolled: 3 }]);
     expect(step(healed, touch).play.paladin?.steed?.hp).toBe(25);
     expect(plan(healed, { ...touch, targets: [{ target: { kind: "steed", feet: 10 }, rolled: 3 }] }).ok).toBe(false);
+  });
+
+  test("Wild Shape allows the same Moon Cure Wounds with or without Life Bond and still rejects the ordinary copy", () => {
+    function mixed(circle: "moon" | "land") {
+      const pc = knight(5);
+      const druid = druidFixture(3, circle);
+      for (const spell of druid.build.spellSources[0].spells) {
+        if (spell.name === "Cure Wounds") Object.assign(spell, { source: "XPHB", spellId: 75 });
+      }
+      return projectPcSheet({
+        entity: druid.entity, currentHp: 24, play: druid.play, inventory: [],
+        context: { ...pc.context, capabilities: { ...pc.context.capabilities, commands: [...pc.context.capabilities.commands, "druid"] } },
+        build: { ...pc.build, classes: [...pc.build.classes, ...druid.build.classes], pools: [...pc.build.pools, ...druid.build.pools],
+          spellSources: [...pc.build.spellSources, ...druid.build.spellSources] },
+      });
+    }
+    const pc = mixed("moon");
+    const shift = (sheet: PcSheet) => use(sheet, { kind: "shape", form: 0 });
+    const alone = shift(pc);
+    expect(run(alone, druidCast("circle")).play.spent["slot:1"]).toBe(1);
+    expect(druidPlan(alone, druidCast("own")).ok).toBe(false);
+    const rider = hurtSteed(pc);
+    const bonded = shift(rider);
+    const action = (key: string): HealingCast => ({ kind: "spellHeal", near: true, targets: [myself],
+      cast: { sourceId: src, spellId: id(key), payment: { kind: "slot", poolId: "slot:1" } } });
+    for (const copy of ["own", "circle"]) {
+      expect(druidPlan(pc, druidCast(copy)).ok).toBe(true);
+      expect(plan(rider, action(copy)).ok).toBe(true);
+    }
+    expect(previewPcSheetCommand(bonded, { kind: "paladin", action: action("circle"), expected: bonded.revisions }).ok).toBe(true);
+    const healed = step(bonded, action("circle"));
+    expect(healed.play.spent["slot:1"]).toBe(1);
+    expect(healed.vitals.currentHp).toBe(37);
+    expect(healed.play.paladin?.steed?.hp).toBe(25);
+    expect(healed.play.druid?.shape?.form).toBe(0);
+    expect(plan(bonded, action("own")).ok).toBe(false);
+    expect(plan(shift(hurtSteed(mixed("land"))), action("circle")).ok).toBe(false);
+    const druid = bonded.play.druid!;
+    const guardian = { ...druid, shape: { ...druid.shape!, form: "guardian" as const } };
+    expect(plan({ ...bonded, play: { ...bonded.play, druid: guardian } }, action("circle")).ok).toBe(false);
   });
 
   test("Mass Healing Word checks every target, applies each Lightbringer die in range and halves only actual healing to others", () => {
@@ -61,6 +105,36 @@ describe("Paladin healing spells", () => {
     expect(plan(pc, { ...action, targets: [other(91)] }).ok).toBe(false);
     expect(plan(pc, { ...action, targets: [myself] }).ok).toBe(false);
     expect(plan(pc, { ...action, targets: [myself], center: 30, confirmed: false }).ok).toBe(false);
+  });
+
+  test("Prayer ends Vampiric Blood before using the permanent ceiling for healing, Life Bond and Hit Dice", () => {
+    const pc = inscribed("Blood", 5);
+    const classId = "cleric" as PcClassId;
+    const sourceId = "wisdom" as PcSpellSourceId;
+    const origin = { name: "Cleric", choices: [] };
+    pc.build.classes.push({ id: classId, origin, level: 3, hitDie: 8, spellcasting: "full" });
+    pc.build.spellSources.push({ id: sourceId, classId, origin, ability: "wis",
+      spells: [{ id: prayer as PcSpellId, name: prayer, source: "XPHB", spellId: 83, level: 2, availability: "alwaysPrepared" }] });
+    const rider = hurtSteed(projectPcSheet({ ...pc, entity: { ...pc.entity, hp: 40 }, inventory: [], currentHp: 40 }));
+    const blood = rider.calculated.spells.find(spell => spell.name === "Vampiric Blood")!;
+    const active = step(rider, { kind: "ebonSpell", targets: [], placed: true,
+      cast: { sourceId: blood.sourceId, spellId: blood.id, payment: { kind: "slot", poolId: "slot:1" } } });
+    expect(active.vitals).toMatchObject({ currentHp: 40, maxHp: 50 });
+    const die = active.calculated.pools.find(row => row.kind === "hitDie")!;
+    const prayerCast = cast(active, prayer, [{ ...myself, rolled: 2 }]);
+    const action = { ...prayerCast, near: true, cast: { ...prayerCast.cast, sourceId } };
+    const withDie = { ...action, prayer: { kind: "short", completed: true, hitDice: [{ poolId: die.id, roll: 5 }] } } satisfies HealingCast;
+    expect(plan(active, withDie).ok).toBe(false);
+    const healed = step(active, action);
+    expect(healed.play.paladin?.steed?.hp).toBe(13);
+    expect(healed.play.spent[die.id]).toBeUndefined();
+    expect(healed.vitals).toMatchObject({ currentHp: 40, maxHp: 40 });
+    const hurt = projectPcSheet({ ...active, inventory: [], currentHp: 33 });
+    const restored = step(hurt, withDie);
+    expect(restored.vitals).toMatchObject({ currentHp: 40, maxHp: 40 });
+    expect(restored.play.spent[die.id]).toBe(1);
+    expect(restored.play.paladin?.steed?.hp).toBe(15);
+    expect(restored.play.paladin?.last?.lines.join(" ")).toContain("Hit Dice · +5 HP");
   });
 
   test("Prayer grants a real Short Rest once per Long Rest, pays separately, and never carries a one-minute Beacon through the casting", () => {

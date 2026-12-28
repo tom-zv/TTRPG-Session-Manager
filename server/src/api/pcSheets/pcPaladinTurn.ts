@@ -6,6 +6,7 @@ import { healingSpell } from "shared/domain/encounters/dnd5e/pcPaladin/healingSp
 import { restorationSpell } from "shared/domain/encounters/dnd5e/pcPaladin/restoration.js";
 import { smiteOf } from "shared/domain/encounters/dnd5e/pcPaladin/strike.js";
 import { spellAura } from "shared/domain/encounters/dnd5e/pcPaladin/spellAuras.js";
+import { ebonSpell } from "shared/domain/encounters/dnd5e/pcPaladin/ebonCasting.js";
 import { warcraftSpell } from "shared/domain/encounters/dnd5e/pcPaladin/warcraft.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { fetchSpellById, readPaladinSpellPrintings } from "src/api/compendium/spells/spellModel.js";
@@ -20,8 +21,8 @@ function samePrinting(spell: PcSpellView, row?: { name: string; source: string; 
 export async function paladinSpellViews(connection: PoolConnection, campaignId: number, sheet: PcSheet) {
   const paladin = paladinOf(sheet.build)?.traits.casting;
   const candidates = sheet.calculated.spells.filter(row => !row.binding && row.spellId !== undefined
-    && (pcPlantGrowth(row) || paladin && (warcraftSpell(row) || healingSpell(row) || restorationSpell(row) || smiteOf(row) || spellAura(row)
-      || revisedSpell(row, "Divine Favor", 1) || revisedSpell(row, "Find Steed", 2))));
+    && (pcPlantGrowth(row) || paladin && (ebonSpell(row) || warcraftSpell(row) || healingSpell(row) || restorationSpell(row) || smiteOf(row) || spellAura(row)
+      || revisedSpell(row, "Summon Undead", 3) || revisedSpell(row, "Divine Favor", 1) || revisedSpell(row, "Find Steed", 2))));
   if (!candidates.length) return;
   const printed = await readPaladinSpellPrintings(connection, [...new Set(candidates.map(row => row.spellId!))], campaignId);
   for (const row of candidates) {
@@ -40,7 +41,7 @@ export async function paladinCastFacts(connection: PoolConnection, campaignId: n
   if (!spell) return;
   const growth = command.kind === "cast" ? command.plantGrowth
     : command.kind === "paladin" && command.action.kind === "swift" ? command.action.cast.plantGrowth : undefined;
-  const paladin = (warcraftSpell(spell) || spellAura(spell)) && paladinOf(sheet.build);
+  const paladin = (ebonSpell(spell) || warcraftSpell(spell) || spellAura(spell)) && paladinOf(sheet.build);
   const checkBook = !spell.binding && (growth !== undefined || command.kind === "paladin" && command.action.kind !== "swift"
     || !!paladin?.traits.casting && sheet.build.spellSources
       .some(source => source.id === spell.sourceId && source.classId === paladin.entry.id));

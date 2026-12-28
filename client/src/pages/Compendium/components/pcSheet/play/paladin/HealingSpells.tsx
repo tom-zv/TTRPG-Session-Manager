@@ -4,7 +4,7 @@ import type { PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { healingRecipient, healingSelf, receivesLight } from "shared/domain/encounters/dnd5e/pcPaladin/healing.js";
 import { restorationSpell, restorationSpells } from "shared/domain/encounters/dnd5e/pcPaladin/restoration.js";
 import {
-  HEALING_SPELLS, healingDice, healingSpell, healingSpells, type HealingSpell,
+  HEALING_SPELLS, healingDice, healingSpell, healingSpells, prayerVitals, type HealingSpell,
 } from "shared/domain/encounters/dnd5e/pcPaladin/healingSpells.js";
 import { Button } from "src/components/Button/Button.js";
 import { ArcaneRecoveryChoice, emptyRestDraft, HitDiceSection, previewRest, RecoveryChoices, restSelection } from "../../rest/RestDialog.js";
@@ -51,8 +51,9 @@ function SpellForm({ controls, name, spell, pulse }: FormProps) {
   const myself = recipients.find(({ target }) => target.kind === "self" || target.kind === "board");
   const myRest = myself && prayer && sheet.context.authority.kind === "persistent";
   const rest = myRest && restSelection("short", draft, sheet);
-  const afterHp = Math.min(sheet.vitals.maxHp, sheet.vitals.currentHp + (myself?.rolled ?? 0) + (myself?.light ?? 0));
-  const preview = rest && previewRest({ ...sheet, vitals: { ...sheet.vitals, currentHp: afterHp } }, rest);
+  const vitals = prayer ? prayerVitals(sheet) : sheet.vitals;
+  const afterHp = Math.min(vitals.maxHp, vitals.currentHp + (myself?.rolled ?? 0) + (myself?.light ?? 0));
+  const preview = rest && previewRest({ ...sheet, vitals: { ...vitals, currentHp: afterHp } }, rest);
   const bond = !!myself && !!state.steed && !state.steed.riding && near;
   const action: HealingCast | undefined = pulse ? { kind: "vitality", recipient: recipients[0], near: bond }
     : cast && { kind: "spellHeal", cast, targets: recipients, near: bond, confirmed, swift: !!swiftAllowed && swift,
@@ -65,6 +66,7 @@ function SpellForm({ controls, name, spell, pulse }: FormProps) {
   return <>
     {!pulse && picker}
     {prayer && <p>Cast for 10 minutes. Each recipient gains Short Rest benefits once per Long Rest.</p>}
+    {prayer && vitals.maxHp !== sheet.vitals.maxHp && <p>Vampiric Blood ends before healing. Your maximum returns to {vitals.maxHp} HP.</p>}
     {vitality && <p>30 ft. · Concentration for up to 1 minute. Restore 2d6 HP on creation and at the start of each turn.</p>}
     {massCure && <Amount label="Distance to center (ft.)" min={0} max={60} value={center} change={setCenter} />}
     {targets.map((row, index) => {
@@ -73,12 +75,12 @@ function SpellForm({ controls, name, spell, pulse }: FormProps) {
       const healing = recipients[index];
       const total = Math.max(0, healing.rolled + dice.bonus) + (healing.light ?? 0);
       const offered = healingRecipient(state, healing.target);
-      const missing = offered?.kind === "other" ? offered.missing : sheet.vitals.maxHp - sheet.vitals.currentHp;
+      const missing = offered?.kind === "other" ? offered.missing : vitals.maxHp - vitals.currentHp;
       return <fieldset className={styles.group} key={index}>
         <legend>Recipient {rule.max > 1 ? index + 1 : ""}</legend>
         <label className={styles.field}>Heal
           <select value={row.kind} onChange={e => change(fresh(e.target.value as Target["kind"]))}>
-            <option value="self" disabled={row.kind !== "self" && !!myself}>Myself · {sheet.vitals.currentHp}/{sheet.vitals.maxHp} HP</option>
+            <option value="self" disabled={row.kind !== "self" && !!myself}>Myself · {vitals.currentHp}/{vitals.maxHp} HP</option>
             <option value="other">Another creature</option>
             {state.steed && <option value="steed">{state.steed.form} · {state.steed.hp} HP</option>}
           </select>

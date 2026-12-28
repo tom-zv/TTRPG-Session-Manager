@@ -6,6 +6,7 @@ import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js"
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { endPaladinTurn, startPaladinTurn } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
 import { onPaladinConditions } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
+import { releaseBloodMaximum } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { concentrationId } from "./monkBoard.js";
 import { pcBuriedTurns } from "./pcBuriedTurns.js";
 import { paladinDamageSave } from "shared/domain/encounters/dnd5e/pcPaladin/turn.js";
@@ -73,5 +74,5 @@ export function paladinBoardEffects(
     }
   }
   const conditions = dead || currentHp === 0 ? [{ name: "Unconscious" }] : member.conditions ?? [];
-  return onPaladinConditions({ ...play, paladin: state }, conditions);
+  return releaseBloodMaximum(play, onPaladinConditions({ ...play, paladin: state }, conditions), maxHp);
 }

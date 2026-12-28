@@ -30,7 +30,7 @@ export function usesChannel(action: PaladinAction) {
   switch (action.kind) {
     case "sense": case "beacon": case "group": case "sacredWeapon": case "vow":
     case "athlete": case "peace": case "guided": case "tide": return true;
-    case "strike": return !!action.rider;
+    case "strike": return !!action.rider || !!action.runic;
     case "reaction": return action.reaction.rule === "violent";
     default: return false;
   }

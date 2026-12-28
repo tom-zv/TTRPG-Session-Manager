@@ -1,7 +1,8 @@
 import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
 import { VitalsPreview } from "./VitalsPreview.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
-import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { needsOathApproval } from "shared/domain/encounters/dnd5e/pcPaladin/oath.js";
+import { deathKnight, paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { usePaladinOath } from "../features/PaladinOath.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -516,7 +517,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       label: "Subclass",
       state: "done",
       answer: entry.subclass.name,
-      actions: catalog && changes && (
+      actions: catalog && changes && !deathKnight(entry) && (
         <Button size="sm" aria-label="Change subclass…" onClick={() => change({ kind: "subclass", classId: entry.id })}>Change…</Button>
       ),
     });
@@ -548,8 +549,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           setPicker(null);
         }}
         onPick={option => {
-          if (trial) oath.changeTrial(option);
-          else choose(pcBuildOrigin(option));
+          if (trial && !needsOathApproval(option)) oath.changeTrial(option);
+          else {
+            if (trial) oath.changeTrial();
+            choose(pcBuildOrigin(option));
+          }
           setPicker(null);
         }}
         onCustom={trial ? undefined : name => {

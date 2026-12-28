@@ -3,6 +3,7 @@ import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tan
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eInventory, DnD5eInventoryEntry } from "shared/domain/encounters/dnd5e/inventory.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { privatePaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
@@ -52,9 +53,12 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
   const { inventory } = inventorySource;
   const vitalsSource = playSource.context.authority.kind === "persistent" && context.authority.kind === "persistent"
     ? playSource.vitals : incoming.vitals;
+  // The winning Play reply already includes any HP above the permanent
+  // maximum. Recheck its ceiling against Build without adding them twice.
+  const { maxHp } = privatePaladinHp(build, play, entity.hp);
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
-    ...vitalsSource, maxHp: entity.hp,
-    currentHp: Math.min(entity.hp, vitalsSource.currentHp),
+    ...vitalsSource, maxHp,
+    currentHp: Math.min(maxHp, vitalsSource.currentHp),
   };
   const sheet: PcSheet = {
     ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines,

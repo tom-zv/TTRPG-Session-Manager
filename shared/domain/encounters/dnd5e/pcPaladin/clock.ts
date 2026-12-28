@@ -15,7 +15,7 @@ export function endPaladinTurn(state: PaladinState) {
   }
 }
 
-const throughNextTurn = (name: string) => name === "Guided Prayer" || name.startsWith("Staggering Smite · ");
+const throughNextTurn = (name: string) => name === "Death and Decay" || name.startsWith("Unholy · ") || name === "Guided Prayer" || name.startsWith("Staggering Smite · ");
 const turnSpell = (name: string) => name === "Divine Shield" || throughNextTurn(name);
 
 /** Joining a board, activating an effect there, or releasing the character to the sheet. Existing timers
@@ -35,6 +35,11 @@ export function enterPaladinRound(play: PcPlayState, round?: number, onlyNew = f
   };
   const next = { ...paladin };
   if (counted === undefined) {
+    if (next.bloodMaximum !== undefined && !onlyNew) {
+      changed = true;
+      delete next.bloodMaximum;
+      delete next.bloodReleasedAt;
+    }
     if (next.buried) {
       changed = true;
       delete next.buried;
@@ -80,6 +85,7 @@ export function startPaladinTurn(state: PaladinState, revision: number, extraTur
   if (!extraTurn && state.protectedFromBanishment) state.protectedFromBanishment = advanceImmunity(state, 1, round);
   if (state.spells) state.spells = state.spells.flatMap(spell => {
     const next = turnSpell(spell.name) ? advanceDuration(spell, 1) : advanceDuration(spell, extraTurn ? 0 : 1, round);
+    if (next?.spirit && !buried) return [{ ...next, spirit: { ...next.spirit, attacks: 0, hit: false } }];
     return next ? [{ ...next, ...(spell.name === "Aura of Vitality" && { pulse: !buried }) }] : [];
   });
 }

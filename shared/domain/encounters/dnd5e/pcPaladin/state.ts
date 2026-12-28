@@ -1,6 +1,7 @@
 import type { PaladinDuration, PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcBuild, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { CANTRIP_STYLES, cantripLevel, paladinOf, type Paladin, type PaladinTrait } from "./traits.js";
+import { pcTotalLevel } from "../pcLevels.js";
+import { CANTRIP_STYLES, cantripLevel, deathKnight, paladinOf, type Paladin, type PaladinTrait } from "./traits.js";
 
 /** Persistent and round-limited conditions are separate on a live sheet. Neither must be copied into the other. */
 export type PaladinConditions = readonly { name: string }[];
@@ -32,6 +33,7 @@ export function paladinView(play: PcPlayState | null): PcPlayState | null {
 
 const poolKeys: Partial<Record<PaladinTrait, string>> = {
   hands: "lay-on-hands", nimbus: "holy-nimbus", legend: "living-legend", gloriousDefense: "glorious-defense",
+  coil: "death-coil", runicMastery: "runic-mastery", horsemen: "aspect-of-the-horsemen",
   sentinel: "undying-sentinel", elder: "elder-champion", angel: "avenging-angel", rebuke: "elemental-rebuke",
   scion: "noble-scion", deliverance: "holy-deliverance", exalted: "exalted-champion", invincible: "invincible-conqueror",
   bulwark: "mortal-bulwark", dread: "dread-lord",
@@ -74,7 +76,7 @@ export function advanceImmunity(state: PaladinState, rounds: number, round?: num
 
 export const steedMaximum = (rank: number) => 5 + 10 * rank;
 
-export function restPaladin(play: PcPlayState, long: boolean, build?: PcBuild): PcPlayState {
+export function restPaladin(play: PcPlayState, long: boolean, build?: PcBuild, stayedAwake = false): PcPlayState {
   const pc = build && paladinOf(build);
   const before = pc ? currentPaladinState(play, pc) : play.paladin;
   if (!before) return play;
@@ -83,7 +85,12 @@ export function restPaladin(play: PcPlayState, long: boolean, build?: PcBuild): 
     owner: before.owner, effects: advanceEffects(before, rounds), groups: advanceGroups(before, rounds),
     protectedFromBanishment: advanceImmunity(before, rounds),
   };
+  // SCAG, Champion Challenge. No timer, but sleep incapacitates the
+  // Paladin. A trait such as Trance can let them rest without sleeping.
+  if (long && !stayedAwake && paladin.groups) paladin.groups = paladin.groups.filter(row => row.rule !== "challenge");
   if (long && pc) paladin.rest = { level: pc.entry.level, prepare: !!pc.traits.casting, mastery: !!pc.traits.mastery };
+  if (pc?.traits.runeforging && long) paladin.forging = { ...before.forging, transfer: true };
+  else if (before.forging) paladin.forging = before.forging;
   if (!long && before.rest) paladin.rest = before.rest;
   if (!long && before.prayerUsed) paladin.prayerUsed = true;
   if (before.styleUndo) paladin.styleUndo = before.styleUndo;
@@ -127,7 +134,20 @@ export function reconcilePaladin(build: PcBuild, play: PcPlayState): PcPlayState
     else if (keep.length !== paladin.styleUndo.length) paladin.styleUndo = keep;
   }
   if (paladin.rest && paladin.rest.level !== current.entry.level) paladin.rest = { ...paladin.rest, level: current.entry.level };
-  if (!current.traits.steed) delete paladin.steed;
+  if (!current.traits.runeforging) delete paladin.forging;
+  else if (paladin.forging) {
+    const forging = { ...paladin.forging };
+    const total = pcTotalLevel(build);
+    if (forging.replaceAt !== total) delete forging.replaceAt;
+    if (forging.history?.some(entry => entry.level > total)) {
+      // Level Undo also restores the prior oath column. Never refund a cost by replaying the inscription.
+      forging.inscribed = forging.history.find(entry => entry.level > total)!.was;
+      forging.history = forging.history.filter(entry => entry.level <= total);
+      delete forging.bloodOffer;
+    }
+    paladin.forging = forging;
+  }
+  if (!current.traits.steed || (paladin.steed?.type === "Undead" && !deathKnight(current.entry))) delete paladin.steed;
   if (!current.traits.mastery) {
     delete paladin.attacks;
     delete paladin.marks;

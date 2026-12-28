@@ -314,8 +314,10 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
       {!display?.common && questions}
       {save && rows.length > 0 && <p className={styles.help}>Mark who saved. Everyone else takes full damage.</p>}
       {outcomes}
-      {hit?.masteries?.map(({ id, selected, toggle }) => <div key={id} className={display ? player.more : undefined}>
-        <label><input type="checkbox" checked={selected} onChange={toggle} /> {name(id)} · Mastery of Death · Spend 1 Focus to stay at 1 HP</label>
+      {hit?.masteries?.map(({ id, selected, regain, toggle }) => <div key={id} className={display ? player.more : undefined}>
+        <label><input type="checkbox" checked={selected} onChange={toggle} /> {name(id)} · {regain === undefined
+          ? "Mastery of Death · Spend 1 Focus to stay at 1 HP"
+          : `Undying Sentinel · Use once per Long Rest to drop to 1 HP, then regain ${regain} HP`}</label>
       </div>)}
       {display ? (rows.length > 1 || !display.common) && <button type="button" ref={adjust} className={player.adjust} onClick={() => setBefore(edits)}>
         {targets.missing.length ? "Review targets" : `Adjust damage${rows.length > 1 ? " by target" : ""}`}</button> : <div className={styles.allocation}>

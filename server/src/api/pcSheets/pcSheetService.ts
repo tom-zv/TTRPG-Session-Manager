@@ -42,6 +42,7 @@ import { pcConstitutionGain, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcW
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { isPaladinChoice } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
+import { bloodReserve } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { paladinAfterLevel, restoreStyleCantrips } from "shared/domain/encounters/dnd5e/pcPaladin/styleCantrips.js";
 import { paladinChoiceOnLockedSheet } from "./pcPaladinChoice.js";
 import { resolvePaladinOath } from "./pcPaladinOath.js";
@@ -273,7 +274,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     await picks.refuse(resolver, state.build, save.acquire);
     state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
     state = { ...state, build: await resolver.turnedDownMarks(previous, state) };
-    state = { ...state, build: await resolvePaladinOath(resolver, stored, state.build, save, currentDomain.alignment) };
+    state = { ...state, build: await resolvePaladinOath(resolver, stored, state.build, save, currentDomain.alignment,
+      pcAvailableLevel(previous ?? initialPcBuild(currentDomain), locked.row.play ?? initialPcPlayState())) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { levelPreparation: save.levelPreparation, unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
       async final => {
@@ -542,7 +544,8 @@ function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eSt
 const carriedChanged = (before: PcSheetRow["play"], after: PcSheetRow["play"]): boolean => {
   const from = before ?? initialPcPlayState();
   const to = after ?? from;
-  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || !sameJson(from.conditions, to.conditions);
+  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || bloodReserve(from) !== bloodReserve(to) ||
+    !sameJson(from.conditions, to.conditions);
 };
 
 /**

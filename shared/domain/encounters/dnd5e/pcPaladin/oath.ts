@@ -14,6 +14,7 @@ export function oathAlignment(text?: string) {
 export function oathChoice(option: PcCatalogOptionDetail | null | undefined, level?: number) {
   if (option?.kind !== "subclass" || option.origin !== "imported" || !option.metadata.paladin) return;
   if (option.metadata.paladin === "supersededOath") return "This oath was replaced. Choose its 2024 printing for this Paladin.";
+  if (option.metadata.paladin === "ebon") return;
   if (level !== undefined && level < 3) return "A Paladin chooses a Sacred Oath at Paladin level 3.";
 }
 

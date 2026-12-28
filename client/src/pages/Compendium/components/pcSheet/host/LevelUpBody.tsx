@@ -7,7 +7,7 @@ import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId
 import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcCoveredLevels, pcOwesRoll, pcTotalLevel, pcWithFirstMaximum } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcAvailableLevel, pcCoveredLevels, pcOwesRoll, pcTotalLevel, pcWithFirstMaximum } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
 import { classPrintings } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
@@ -57,7 +57,7 @@ export type LevelUpState = {
   /** The class that gains the level. */
   classId?: PcClassId;
   /** A class added at level 1: from the catalog, or typed by the player. */
-  newClass?: { id: PcClassId; origin: PcBuildOrigin; hitDie?: PcClass["hitDie"] };
+  newClass?: { id: PcClassId; origin: PcBuildOrigin; hitDie?: PcClass["hitDie"]; deathKnight?: true; approved?: boolean };
   /** A subclass chosen at this level. */
   subclass?: PcBuildOrigin;
   answers: AcquireAnswers;
@@ -128,7 +128,7 @@ const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: bo
 function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
-    const added: PcClass = { id, origin, level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
+    const added: PcClass = { id, origin, ...(state.newClass.deathKnight && { subclass: state.subclass }), level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
     // The first class is the starting class (a stale id on a build without classes is replaced).
     const startingClassId = build.classes.length === 0 ? id : build.startingClassId ?? build.classes[0].id;
     return { ...build, classes: [...build.classes, added], startingClassId };
@@ -193,8 +193,21 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const firstLevel = total === 0;
   const chosen = state.newClass ? undefined : previous.classes.find(entry => entry.id === state.classId);
   const oath = usePaladinOath(sheet, chosen?.id, state.subclass, chosen && chosen.level + 1);
+  // WoW p11. The choice is fixed now. Runeforging and the oath spells still arrive at Paladin 3.
+  const hero = state.newClass?.deathKnight;
+  const early = hero && pcAvailableLevel(previous, sheet.play) < 3;
+  const options = catalog?.useSearch({ kind: "subclass", parentId: state.newClass?.origin.catalogId,
+    q: "Oath of the Ebon Blade", match: "name", source: "WoW", limit: 10 }, { enabled: !!hero });
+  const locked = hero && options?.data?.rows.find(row => row.origin === "imported" && row.name === "Oath of the Ebon Blade");
+  const fixed = catalog?.useDetails(locked ? [locked.id] : []);
+  const ebon = locked && fixed?.options.get(locked.id);
+  const oathIssue = !hero ? oath.issue : !ebon || ebon.metadata.paladin !== "ebon" || ebon.placement?.hidden
+    ? options?.status === "loading" || fixed?.loading ? "Reading the Death Knight oath…" : "The Oath of the Ebon Blade is unavailable."
+    : early && !state.newClass?.approved ? "Confirm DM permission to start below level 3." : undefined;
+  const heroIssue = hero ? oathIssue : undefined;
   const ready = state.newClass !== undefined || chosen !== undefined;
-  const leveled = ready ? Object.values(state.outside ?? {}).reduce((build, entry) => addFeature(build, entry.feature), levelledBuild(previous, state)) : previous;
+  const leveled = ready ? Object.values(state.outside ?? {}).reduce((build, entry) => addFeature(build, entry.feature), levelledBuild(previous,
+    ebon ? { ...state, subclass: pcBuildOrigin(ebon) } : state)) : previous;
   // A class that is not in the Compendium gives nothing by itself: the player names what the level gives (design §5, J4 case 3).
   const manualClass = ready && (state.newClass ? state.newClass.origin.catalogId === undefined : chosen?.origin.catalogId === undefined);
   const manualClassId = state.newClass?.id ?? chosen?.id;
@@ -338,7 +351,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   ]);
 
   const submit = async () => {
-    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked || oath.issue) return;
+    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked || oathIssue) return;
     const problems = [
       ...exchanges?.issues ?? [],
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
@@ -377,6 +390,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const recorded = firstLevel ? pcWithFirstMaximum(levelled, keepMaximum) : levelled;
     const preparing = spellsToPrepare(spellAsk, spellsTaken);
     const change: PcBuildSave = {
+      ...(early && state.newClass?.approved && { paladinOath: { kind: "earlyHero" as const, approved: true as const } }),
       expectedRevision: sheet.revisions.build,
       ...(spellAsk && preparing.length > 0 ? {
         levelPreparation: { classId: spellAsk.classId, spellIds: preparing, expectedPlay: sheet.revisions.play },
@@ -420,7 +434,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
    */
   const pickClass = (option: PcCatalogOptionDetail) => {
     const held = previous.classes.find(entry => entry.origin.catalogId === option.id);
-    if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: pcBuildOrigin(option), hitDie: option.metadata.hitDie?.faces });
+    if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: pcBuildOrigin(option), hitDie: option.metadata.hitDie?.faces,
+      ...option.origin === "imported" && option.metadata.paladin === "deathKnight" && { deathKnight: true as const } });
     else if (state.newClass && held.id === state.classId) undoNewClass();
     else if ((state.newClass || held.id !== state.classId) && held.level < PC_LIMITS.level) takeHeldClass(held.id);
     closePicker();
@@ -614,9 +629,10 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const decisions: StopDecision[] = [{
     key: "class",
     label: firstLevel ? "Class" : `Class for level ${newLevel}`,
-    state: ready ? "done" : "open",
+    state: ready && !heroIssue ? "done" : "open",
+    stateLabel: heroIssue && "Pending",
     answer: classAnswer,
-    unmet: state.newClass && short.length > 0 ? `Prerequisite not met: ${classesShort(short)}` : undefined,
+    unmet: state.newClass && short.length > 0 ? `Prerequisite not met: ${classesShort(short)}` : heroIssue,
     actions: classAction,
     workspace: (
       <>
@@ -640,6 +656,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
                 <input type="radio" name={`${id}-class`} checked readOnly />
                 <span>{state.newClass.origin.name} 1{firstLevel ? "" : " (new class)"}</span>
               </label>
+              {hero && <div>
+                <strong>Oath of the Ebon Blade · fixed</strong>
+                <p>Undead Paladin. Death Coil replaces Lay on Hands. Runeforging starts at Paladin 3.</p>
+                {early && <label className={styles.choice}><input type="checkbox" checked={!!state.newClass.approved}
+                  onChange={event => set({ newClass: { ...state.newClass!, approved: event.target.checked } })} />
+                  My DM approved starting this hero class below level 3.</label>}
+              </div>}
               {state.newClass.origin.catalogId === undefined || !state.newClass.hitDie ? (
                 <label className={styles.inline}>
                   <span>Hit Die</span>
@@ -976,7 +999,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? oath.issue ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></>
+      hint={blocked ?? oathIssue ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></>
         : oath.inProgress ? "Confirm saves this level and keeps the trial open at Paladin level 3." : "Confirm saves this level.")}
       hintId={blockedId}
       actions={(
@@ -985,7 +1008,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined || !!oath.issue}
+            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined || !!oathIssue}
             loading={command.pending}
             aria-describedby={blocked || !ready ? blockedId : undefined}
           >

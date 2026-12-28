@@ -5,12 +5,14 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail, PcCatalogPage } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
+import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcCastingListIds } from 'shared/domain/encounters/dnd5e/pcAcquire/casting.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { pcSpellListOwners } from 'shared/domain/encounters/dnd5e/pcSpellLists.js';
-import { dnd5ePool } from 'src/db.js';
+import { storePcBuild } from 'src/api/pcSheets/pcSheetModel.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 import { ID, setup } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
@@ -113,9 +115,10 @@ async function world(classFile: PinnedRecords['classFile']) {
     return (response.body as PcCatalogPage).rows.map(row => `${row.name}|${row.source}|${row.parent?.name}|${row.parent?.source}`).sort();
   };
   /** Saves `target` classes at their levels, each with what the preview ticks. */
-  const takeClasses = async (entries: [PcClassId, PcCatalogOptionDetail, number][]) => {
+  const takeClasses = async (entries: [PcClassId, PcCatalogOptionDetail, number][], legacyOath?: PcCatalogOptionDetail) => {
     const sheet = await made.read();
-    const classList = entries.map(([entry, option, level]) => ({ id: entry, origin: { name: option.name, catalogId: option.id, choices: [] }, level, hitDie: 8 as const }));
+    const classList = entries.map(([entry, option, level]) => ({ id: entry, origin: pcBuildOrigin(option), level, hitDie: 8 as const,
+      ...(legacyOath && { subclass: pcBuildOrigin(legacyOath) }) }));
     const build: PcBuild = { ...sheet.build, startingClassId: entries[0][0], classes: classList,
       levels: classList.flatMap(entry => Array.from({ length: entry.level }, (_, i) => ({ classId: entry.id, level: i + 1, spells: [] })))
         .map((record, index) => ({ ...record, level: index + 1 })) };
@@ -123,7 +126,14 @@ async function world(classFile: PinnedRecords['classFile']) {
       keys: resolveAcquirePlan(option, { build, entity: sheet.entity, classId: entry, characterLevel: level }).lines
         // The class's own spell grants need spells no case here reads.
         .filter(line => !line.alreadyPresent && !line.unticked && line.apply?.kind !== 'spell').map(line => line.key) }));
-    const response = await made.save({ expectedRevision: sheet.revisions.build, build, acquire });
+    // Before the fixed hero oath and common class identity checks, both these links could be saved.
+    // Hold those exact links and ask the current resolver for the grants as on an Update.
+    let expectedRevision = sheet.revisions.build;
+    if (legacyOath) {
+      expectedRevision++;
+      await withTransaction(dnd5ePool, db => storePcBuild(db, made.id, build, expectedRevision));
+    }
+    const response = await made.save({ expectedRevision, build, acquire });
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
@@ -150,7 +160,7 @@ const featuresOf = (sheet: PcSheet, classId: PcClassId) => sheet.build.features
   .filter(feature => feature.classId === classId).map(feature => feature.name).sort();
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('subclasses lent to a World of Warcraft class', () => {
-  test('a Death Knight takes a Paladin oath, which follows the Death Knight and leaves with level 3', async () => {
+  test('a saved Death Knight keeps its borrowed Paladin oath, which leaves with level 3', async () => {
     const made = await world(OATHS());
     const [knight, paladin] = [await made.classOption('Death Knight', 'WoW'), await made.classOption('Paladin', 'XPHB')];
     const vengeance = await made.subclassOf('Oath of Vengeance', paladin);
@@ -161,7 +171,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
     expect((await made.offered(paladin.id)).every(name => name.endsWith('|Paladin|XPHB'))).toBe(true);
 
     for (const spell of ['Bane', "Hunter's Mark"]) await made.createSpell(spell, false, 1, false, 'XPHB', ['Paladin']);
-    const before = await made.takeClasses([[ID, knight, 3]]);
+    const before = await made.takeClasses([[ID, knight, 3]], vengeance);
     const taken = await made.takeSubclass(ID, vengeance);
     expect(taken.build.classes[0].subclass).toMatchObject({ name: 'Oath of Vengeance', catalogId: vengeance.id });
     expect(spellsOf(taken, ID)).toEqual(expect.arrayContaining(['bane', "hunter's mark"]));
@@ -185,12 +195,12 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
     expect(featuresOf(before, ID)).toEqual(expect.arrayContaining(featuresOf(undone, ID)));
   });
 
-  test('a Death Knight 3 / Paladin 3 holds the same oath twice, each with its own class', async () => {
+  test('a saved Death Knight 3 / Paladin 3 keeps the same oath twice, each with its own class', async () => {
     const made = await world(OATHS());
     const [knight, paladin] = [await made.classOption('Death Knight', 'WoW'), await made.classOption('Paladin', 'XPHB')];
     const vengeance = await made.subclassOf('Oath of Vengeance', paladin);
     for (const spell of ['Bane', "Hunter's Mark"]) await made.createSpell(spell, false, 1, false, 'XPHB', ['Paladin']);
-    await made.takeClasses([[ID, knight, 3], [OTHER, paladin, 3]]);
+    await made.takeClasses([[ID, knight, 3], [OTHER, paladin, 3]], vengeance);
     await made.takeSubclass(ID, vengeance);
     const both = await made.takeSubclass(OTHER, vengeance);
     for (const id of [ID, OTHER]) {

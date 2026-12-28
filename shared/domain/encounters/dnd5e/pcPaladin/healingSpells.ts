@@ -6,6 +6,7 @@ import { advanceEffects, advanceGroups, advanceImmunity, incapacitated, paladinC
 import { sustain } from "./strike.js";
 import type { Paladin } from "./traits.js";
 import { refuse, use, type PaladinPlan, type PaladinUse } from "./use.js";
+import { bloodReserve } from "./vampiric.js";
 
 export const HEALING_SPELLS = {
   "Cure Wounds": { level: 1, die: 8, max: 1, range: 5, timing: "action" },
@@ -76,6 +77,13 @@ export function healTargets(context: HealingContext, recipients: SpellRecipient[
   return { lines, currentHp, own };
 }
 
+/** The ten-minute cast ends Vampiric Blood before the healing and Short Rest benefits. */
+export function prayerVitals(sheet: PcSheet) {
+  if (sheet.context.authority.kind !== "persistent" || bloodReserve(sheet.play) === undefined) return sheet.vitals;
+  const maxHp = sheet.entity.hp;
+  return { ...sheet.vitals, maxHp, currentHp: Math.min(maxHp, sheet.vitals.currentHp) };
+}
+
 function prayerTime(state: PaladinState) {
   // The casting takes ten minutes even for someone who receives the benefits of a Short Rest.
   state.effects = advanceEffects(state, 100);
@@ -118,7 +126,9 @@ export function healBySpell(context: PaladinUse, action: HealingCast): PaladinPl
   if ("ok" in paid) return paid;
   if (!paid.cast) return refuse("This spell cannot be cast.");
   const dice = healingDice(name, paid.cast.castLevel, sheet.calculated.abilities[spell.ability ?? "cha"].modifier);
-  const result = healTargets(context, action.targets, dice, rule.range, !!action.near, action.center);
+  const vitals = prayer ? prayerVitals(sheet) : sheet.vitals;
+  const recipients = vitals === sheet.vitals ? context : { ...context, sheet: { ...sheet, vitals } };
+  const result = healTargets(recipients, action.targets, dice, rule.range, !!action.near, action.center);
   if ("ok" in result) return result;
   const { lines, own } = result;
   const play = paid.change.play ?? sheet.play;
@@ -136,8 +146,8 @@ export function healBySpell(context: PaladinUse, action: HealingCast): PaladinPl
   if (sheet.context.authority.kind !== "persistent" || !sheet.context.capabilities.commands.includes("rest")) {
     return refuse("Your own Short Rest benefits require a sheet outside live combat.", "liveAuthority");
   }
-  const currentHp = result.currentHp ?? sheet.vitals.currentHp;
-  const rested = context.planPrayerRest({ ...sheet, play: cast.change.play!, vitals: { ...sheet.vitals, currentHp } },
+  const currentHp = result.currentHp ?? vitals.currentHp;
+  const rested = context.planPrayerRest({ ...sheet, play: cast.change.play!, vitals: { ...vitals, currentHp } },
     action.prayer ?? { kind: "short", completed: true });
   if ("ok" in rested) return rested;
   if (!rested.change.play) return refuse("Short Rest benefits are unavailable.");

@@ -4,6 +4,7 @@ import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/p
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcReactionConditions.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
 import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -39,6 +40,8 @@ export interface PaidReaction {
   artificer?: ArtificerReaction;
   monk?: MonkReactionChange;
   cast?: ReactionCast;
+  /** Fixed cost of Blood Runic Mastery. Derived from the locked reaction, never a client amount. */
+  bloodLoss?: number;
 }
 
 const refuse = (message: string) => new ConflictError(message);
@@ -133,11 +136,13 @@ export async function payForReaction(
   const spell = entrySpell(input, entry!) !== undefined;
   const cast = row.play && row.playRevision !== input.revisions.play
     ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
+  const knight = paladinOf(input.build);
+  const bloodLoss = entry?.kind === "feature" && knight?.traits.runicMastery?.id === entry.feature.id ? knight.entry.level : undefined;
   const result = cast?.recall?.after;
   const spellRecall = result && { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained };
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
-    pools, changed, after: row, ...(cast && { cast }), ...artificer && { artificer },
+    pools, changed, after: row, ...(bloodLoss && { bloodLoss }), ...(cast && { cast }), ...artificer && { artificer },
     ...(monk && { monk }),
   };
 }

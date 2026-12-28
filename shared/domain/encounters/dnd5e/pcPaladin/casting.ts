@@ -17,11 +17,13 @@ export function paladinMagic(sheet: PcSheet, paladin: Paladin) {
   return { cha, bonus: Math.max(1, cha), attack: example?.attack ?? source?.attackOverride ?? base, dc: example?.dc ?? source?.dcOverride ?? 8 + base };
 }
 
-export function revisedSpell(spell: PcSpellView, name: string, level: number): boolean {
+export function printedSpell(spell: PcSpellView, name: string, level: number, book: "xphb" | "wow"): boolean {
   if (spell.paladinCastOnly || !spell.prepared || !spell.eligible || spell.level !== level || spell.name.trim().toLowerCase() !== name.toLowerCase()) return false;
   // A hidden catalog grant loses its link but keeps the authorized casting terms on the projection.
-  return (spell.spellId !== undefined || !!spell.binding && !!spell.rights) && spell.source?.toLowerCase() === "xphb";
+  return (spell.spellId !== undefined || !!spell.binding && !!spell.rights) && spell.source?.toLowerCase() === book;
 }
+
+export const revisedSpell = (spell: PcSpellView, name: string, level: number) => printedSpell(spell, name, level, "xphb");
 
 export function castPaladinSpell(context: PaladinUse, cast: PaladinCast, accepts: (spell: PcSpellView) => boolean) {
   const { sheet, paladin } = context;

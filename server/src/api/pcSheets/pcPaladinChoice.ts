@@ -27,7 +27,7 @@ async function paladinCatalog(
   if (!paladin || !id) return {};
   const resolver = new BuildResolver(connection, viewer);
   const option = await resolver.option(id);
-  if (!option || option.metadata.paladin !== "paladin" || option.origin !== "imported") return {};
+  if (!option || (option.metadata.paladin !== "paladin" && option.metadata.paladin !== "deathKnight") || option.origin !== "imported") return {};
   if (action.kind === "mastery") {
     const options = new Map([[id, option]]);
     for (const ownerId of pcMasteryOwnerIds(build)) {

@@ -30,6 +30,7 @@ export function planWizardChanges(
   const casts: ((out: Map<number, ReactionCast[]>) => void)[] = [];
   const stale = new Set<number>();
   const cursors = new Map<number, Map<PcClassId, ReturnType<typeof castDecisions>>>();
+  const rolls = new Map<number, { value: WizardStand["recall"]; field: ReplayField }>();
   for (const action of ordered) {
     if (action.sheetUse?.cast && stands?.get(action.sheetUse.entityId)?.build !== action.sheetUse.cast.build) stale.add(action.sheetUse.entityId);
     for (const { entityId, build } of action.wizard ?? []) {
@@ -52,7 +53,24 @@ export function planWizardChanges(
         return field;
       };
       const mage = cast.mage && fieldOf("mage", stand.mage, cast.mage.before, cast.mage.after);
-      const recall = cast.recall && fieldOf("recall", stand.recall, cast.recall.before, cast.recall.after);
+      // Each roll belongs to one cast. Its payment follows that exact result.
+      // A kept result also remains visible in place of older rolls. This
+      // one-way dependency must not hold unrelated older slots or effects.
+      let recall: ReplayField | undefined;
+      if (cast.recall) {
+        const previous = rolls.get(entityId);
+        const revision = cast.recall.after.revision;
+        const receipt = replay.field(entityId, "wizard/receipt/" + revision);
+        receipt.check(valid);
+        if (payment) receipt.pair(payment);
+        recall = replay.field(entityId, "wizard/recall/" + revision);
+        recall.dependsOn(receipt);
+        if (!replay.redo || !recall.kept) {
+          receipt.check(sameJson(previous ? previous.value : stand.recall, cast.recall[from]));
+          if (previous) recall.dependsOn(previous.field);
+          rolls.set(entityId, { value: cast.recall[to], field: recall });
+        }
+      }
       const wizards = cast.wizards.map(change => {
         const { before, after } = change;
         const { classId } = before;

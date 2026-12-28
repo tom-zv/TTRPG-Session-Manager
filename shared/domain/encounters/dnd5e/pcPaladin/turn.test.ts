@@ -1,7 +1,9 @@
-import { describe, expect, test } from "vitest";
-import type { PcCastingPayment, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import { describe, expect, test, vi } from "vitest";
+import type { PcCastingPayment, PcFeatureId, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
-import { projectPcSheet } from "../pcSheet.js";
+import { beasts, druidFixture } from "../pcDruid/fixture.testSupport.js";
+import { SPELL_RECALL_MARK } from "../pcSpellRecall.js";
+import { PC_LIMITS, projectPcSheet } from "../pcSheet.js";
 import { knight, plan, step } from "./fixtures.testSupport.js";
 import { checkPaladinCast, paladinCastingHint, recordPaladinSlot } from "./turn.js";
 
@@ -9,8 +11,8 @@ const start = { kind: "turn", step: "start" } as const;
 const end = { kind: "turn", step: "end" } as const;
 const slot = { kind: "slot", poolId: "slot:1" } as const;
 
-function spells() {
-  const pc = knight(14);
+function spells(level = 14) {
+  const pc = knight(level);
   const source = pc.build.spellSources[0];
   for (const [name, castingTime] of [["Bless", "1 Action"], ["Rebuke", "1 reaction, when damaged"], ["Shield", "Reaction"],
     ["Word", "Bonus Action"], ["Light", "1 action"], ["Ritual", "10 minutes"]]) {
@@ -136,6 +138,67 @@ describe("Paladin turn tracking", () => {
     const conversion = { change: { play: { ...before.play, spent: { [slot.poolId]: 1 } } } };
     recordPaladinSlot(before, conversion, {});
     expect(conversion.change.play.paladin?.slotCast).toBeUndefined();
+  });
+
+  test("Recall rolls once after timing, armor and revision checks. A retained slot costs the action only", () => {
+    const pc = spells(19);
+    const name = "Boon of Spell Recall";
+    pc.build.features.push({
+      id: "recall" as PcFeatureId, category: "feat", name, choices: [], paragraphs: [], source: { name, applied: [SPELL_RECALL_MARK] },
+    });
+    const rollDie = vi.fn(() => 1);
+    const options = { rollDie };
+    const bless = request(pc, "Bless");
+    expect(previewPcSheetCommand(pc, bless).ok).toBe(true);
+    const refused = structuredClone(pc);
+    refused.play.paladin!.turn = { action: "Attack" };
+    expect(applyPcSheetCommand(refused, bless, options).ok).toBe(false);
+    refused.play.paladin!.turn = {};
+    Object.assign(refused.build.classes[0].origin, { book: "XPHB", catalogRevision: 1 });
+    refused.build.training.armor = ["light armor", "medium armor"];
+    refused.inventory.items = [{ rowId: "suit", name: "Plate", quantity: 1, equipped: true, rules: { category: "heavy armor" } }];
+    expect(applyPcSheetCommand(refused, bless, options)).toMatchObject({ ok: false, issue: { message: expect.stringContaining("heavy armor") } });
+    refused.inventory.items = [];
+    refused.revisions.play = PC_LIMITS.revision;
+    expect(applyPcSheetCommand(refused, request(refused, "Bless"), options).ok).toBe(false);
+    expect(rollDie).not.toHaveBeenCalled();
+    const paid = applyPcSheetCommand(pc, bless, options);
+    if (!paid.ok) throw new Error(JSON.stringify(paid.issue));
+    expect(paid.cast?.slotExpended).toBe(false);
+    expect(paid.change.play?.paladin?.turn).toEqual({ action: "Bless" });
+    expect(paid.change.play?.paladin?.slotCast).toBeUndefined();
+    expect(paid.change.play?.spent).toEqual(pc.play.spent);
+    expect(rollDie).toHaveBeenCalledExactlyOnceWith(4);
+    const next = projectPcSheet({ ...pc, play: paid.change.play, revisions: paid.revisions, inventory: [] });
+    expect(applyPcSheetCommand(next, request(next, "Bless"), options).ok).toBe(false);
+    rollDie.mockReturnValue(4);
+    const word = applyPcSheetCommand(next, request(next, "Word"), options);
+    expect(word).toMatchObject({ ok: true, cast: { slotExpended: true }, change: { play: {
+      spent: { "slot:1": 1 }, paladin: { slotCast: true, turn: { action: "Bless", "bonus action": "Word" } },
+    } } });
+    expect(rollDie).toHaveBeenCalledTimes(2);
+  });
+
+  test("dedicated Wild Companion costs one Magic action while only an expended slot bars another slotted spell", () => {
+    const pc = spells(2);
+    const druid = druidFixture(17);
+    pc.context.capabilities.commands.push("druid");
+    pc.build.classes.push(...druid.build.classes);
+    pc.build.spellSources.push(...druid.build.spellSources);
+    pc.build.features.push(...druid.build.features);
+    pc.build.pools.push(...druid.build.pools);
+    pc.play.druid = druid.play.druid;
+    pc.play.paladin!.spells = [{ name: "Bless", detail: "", rounds: 10, focus: true }];
+    const action = { kind: "companion", beastId: 2 } as const;
+    for (const slot of [undefined, "slot:2"] as const) {
+      const plan = applyPcSheetCommand(pc, { kind: "druid", action: { ...action, slot }, expected: pc.revisions }, { druidBeasts: beasts });
+      if (!plan.ok) throw new Error(JSON.stringify(plan.issue));
+      expect(plan.change.play?.paladin?.turn).toEqual({ action: "Druid spell" });
+      expect(plan.change.play?.paladin?.spells).toEqual(pc.play.paladin?.spells);
+      const next = projectPcSheet({ ...pc, play: plan.change.play, revisions: plan.revisions, inventory: [] });
+      expect(applyPcSheetCommand(next, request(next, "Bless")).ok).toBe(false);
+      expect(applyPcSheetCommand(next, request(next, "Word")).ok).toBe(!slot);
+    }
   });
 
   test("a retained slot does not spend the turn's allowance", () => {

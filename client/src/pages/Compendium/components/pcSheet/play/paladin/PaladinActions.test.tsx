@@ -1,10 +1,12 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { armed, auraKnight, healer, knight, restorer, step, warcraft, wearingAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import type { PcClassId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { druidFixture, use as useDruid } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
+import { armed, auraKnight, healer, inscribed, knight, restorer, step, warcraft, wearingAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetAdapterContext } from "../../adapter.js";
-import { boundNeris, readOnlyContext } from "../../testSupport/fixtures.js";
+import { boundNeris, readOnlyContext, reprojectSheet } from "../../testSupport/fixtures.js";
 import { renderSheet } from "../../testSupport/renderSheet.js";
 import { PlayTab } from "../PlayTab.js";
 import { PaladinActions } from "./PaladinActions.js";
@@ -15,6 +17,40 @@ beforeEach(() => {
 });
 
 describe("Paladin Play", () => {
+  test("when only a level replacement is available, offer just the other two runes on this weapon", async () => {
+    const sheet = inscribed("Frost");
+    sheet.play.paladin!.forging!.replaceAt = 20;
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PaladinActions />, { sheet });
+    await user.click(screen.getByRole("button", { name: "Frost" }));
+    const panel = within(screen.getByRole("dialog"));
+    const options = within(panel.getByLabelText("Rune")).getAllByRole("option");
+    expect(options.map(option => option.textContent)).toEqual(["Blood", "Unholy"]);
+    expect(panel.queryByLabelText("Melee weapon")).not.toBeInTheDocument();
+    await user.click(panel.getByLabelText("I am holding this melee weapon"));
+    await user.click(panel.getByRole("button", { name: "Replace with Blood" }));
+    expect(recorder.runs[0]).toMatchObject({ action: { kind: "inscribe", rune: "Blood", weapon: "weapon:maul" } });
+  });
+
+  test("a Death Knight picks a rune spell, checks sight and range, and pays the selected slot", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PaladinActions />, { sheet: inscribed("Frost") });
+    await user.click(screen.getByRole("button", { name: "Ebon Blade spells" }));
+    const panel = within(screen.getByRole("dialog"));
+    await user.selectOptions(panel.getByLabelText("Ebon Blade spell"), "Chains of Ice");
+    const payment = panel.getByLabelText("Pay for Chains of Ice");
+    await user.selectOptions(payment, within(payment).getByRole("option", { name: /Level 2/ }));
+    await user.type(panel.getByLabelText("Creature"), "Frost giant");
+    await user.type(panel.getByLabelText("2d10 cold damage"), "17");
+    const button = panel.getByRole("button", { name: "Cast Chains of Ice · Action" });
+    expect(button).toBeDisabled();
+    await user.click(panel.getByLabelText("I can see the target"));
+    await user.click(panel.getByLabelText("Saved"));
+    await user.click(button);
+    expect(recorder.runs[0]).toMatchObject({ action: { kind: "ebonSpell", cast: { payment: { poolId: "slot:2" } },
+      visible: true, roll: 17, targets: [{ name: "Frost giant", feet: 5, saved: true }] } });
+  });
+
   test("Restoration selects one condition instance and a paid dose from Gear", async () => {
     const user = userEvent.setup();
     const sheet = restorer();
@@ -151,6 +187,71 @@ describe("Paladin Play", () => {
     expect(await panel.findByText(/Concentration lost/)).toBeVisible();
     expect(panel.queryByText("End Aura of Vitality")).toBeNull();
     expect(recorder.runs).toHaveLength(2);
+  });
+
+  test("the healing picker explains a blocked copy in Wild Shape without implying that slots ran out", async () => {
+    const pc = knight(5);
+    const wolf = useDruid(druidFixture(3), { kind: "shape", form: 0 });
+    pc.build.classes.push(...wolf.build.classes);
+    pc.play.druid = wolf.play.druid;
+    pc.build.spellSources[0].spells.push({ name: "Cure Wounds", source: "XPHB", id: "cure" as PcSpellId, spellId: 41,
+      level: 1, availability: "alwaysPrepared" });
+    const user = userEvent.setup();
+    renderSheet(<PaladinActions />, { sheet: reprojectSheet(pc) });
+    await user.click(screen.getByRole("button", { name: "Healing spells" }));
+    const panel = within(screen.getByRole("dialog"));
+    expect(panel.getByText(/current form prevents casting this copy of Cure Wounds/)).toBeVisible();
+    expect(panel.queryByText(/No eligible slot/)).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: /Cast Cure Wounds/ })).not.toBeInTheDocument();
+  });
+
+  test("Prayer shows the same maximum before offering healing or Hit Dice after Vampiric Blood", async () => {
+    const pc = inscribed("Blood", 5);
+    const blood = pc.calculated.spells.find(spell => spell.name === "Vampiric Blood")!;
+    const active = step(pc, { kind: "ebonSpell", targets: [], placed: true,
+      cast: { sourceId: blood.sourceId, spellId: blood.id, payment: { kind: "slot", poolId: "slot:1" } } });
+    active.build.spellSources[0].spells.push({ name: "Prayer of Healing", source: "XPHB", id: "prayer" as PcSpellId, spellId: 42,
+      level: 2, availability: "alwaysPrepared" });
+    const sheet = reprojectSheet(active, { currentHp: 60 });
+    expect(sheet.vitals).toMatchObject({ currentHp: 60, maxHp: 70 });
+    const user = userEvent.setup();
+    renderSheet(<PaladinActions />, { sheet });
+    await user.click(screen.getByRole("button", { name: "Healing spells" }));
+    const panel = within(screen.getByRole("dialog"));
+    expect(panel.getByText(/Vampiric Blood ends before healing/)).toBeVisible();
+    expect(panel.getByRole("option", { name: "Myself · 60/60 HP" })).toBeInTheDocument();
+    await user.type(panel.getByLabelText("Healing · 2d8"), "2");
+    expect(panel.getByText("Restore 0 HP")).toBeVisible();
+    await user.click(panel.getByText(/Short Rest choices/));
+    expect(panel.getByText(/At maximum HP/)).toBeVisible();
+    expect(panel.getByRole("button", { name: /Add Death Knight d10 result/ })).toBeDisabled();
+  });
+
+  test("Life Bond lets the player pick an Artificer focus and sends that gear revision with the healing", async () => {
+    const user = userEvent.setup();
+    const paladin = knight(5);
+    const steed = paladin.calculated.spells.find(row => row.name === "Find Steed")!;
+    const mixed = step(paladin, { kind: "summon", type: "Fey", form: "Elk", feet: 5, unoccupied: true,
+      cast: { spellId: steed.id, sourceId: steed.sourceId, payment: { kind: "freeUse", poolId: steed.rights!.poolId! } } });
+    const classId = "artisan" as PcClassId;
+    const origin = { name: "Artificer", book: "EFA", catalogId: 210, choices: [] };
+    mixed.build.classes.push({ id: classId, origin, level: 1, hitDie: 8,
+      rules: { spellcasting: { ability: "int", progression: "half", roundUp: true, preparation: "prepared" } } });
+    mixed.build.spellSources.push({ id: "tools" as PcSpellSourceId, classId, origin, ability: "int",
+      spells: [{ name: "Cure Wounds", source: "XPHB", id: "cure" as PcSpellId, spellId: 22, level: 1, availability: "alwaysPrepared" }] });
+    const sheet = reprojectSheet(mixed, { currentHp: 12, revisions: { ...mixed.revisions, inventory: 8 } });
+    expect(sheet.calculated.spells.find(row => row.id === "cure")).toMatchObject({ prepared: true, eligible: true });
+    expect(sheet.play.paladin?.steed?.form).toBe("Elk");
+    const { recorder } = renderSheet(<PaladinActions />, { sheet });
+    await user.click(screen.getByRole("button", { name: "Healing spells" }));
+    const popup = within(screen.getByRole("dialog"));
+    const focus = popup.getByRole("combobox", { name: "Spellcasting focus in hand" });
+    await user.selectOptions(focus, "held:thieves' tools");
+    await user.type(popup.getByLabelText("Healing · 2d8"), "8");
+    await user.click(popup.getByRole("button", { name: /Cast Cure Wounds/ }));
+    expect(recorder.runs[0]).toMatchObject({ action: {
+      kind: "spellHeal", cast: { sourceId: "tools", spellId: "cure", artificer: { focus: "held:thieves' tools", revision: 8 } },
+    } });
   });
 
   test("healing checks the target, actual upcast and extra aura die. Prayer offers Hit Dice and blocks a second benefit", async () => {
