@@ -1047,6 +1047,23 @@
   min-width: 0;
 }
 
+/* Narrow splits need room for another row of editing commands. */
+@container note-pane (max-width: 525px) {
+  .readerHeader:has(> .editorCommands:not([hidden])) {
+    height: auto;
+    min-height: var(--panel-header-height);
+    padding-block: var(--spacing-xs);
+  }
+
+  .readerHeader:has(> .editorCommands:not([hidden])) > .readerHeaderLead {
+    max-width: 22%;
+  }
+
+  .editorCommands {
+    flex: 1 1 0;
+  }
+}
+
 .editorCommands[hidden] {
   display: none;
 }

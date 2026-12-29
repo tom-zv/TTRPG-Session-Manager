@@ -61,17 +61,17 @@ function CampaignSwitch() {
 async function openMix() {
   const saves = vault(mix);
   writeLastCampaign(1, 1);
-  renderWithProviders(<>{note()}<RouterProbe /><CampaignSwitch /></>, {
+  const { queryClient } = renderWithProviders(<>{note()}<RouterProbe /><CampaignSwitch /></>, {
     ...options, campaigns: [testCampaign({ name: "Red Keep" }), testCampaign({ id: 2, name: "Storm King" })],
   });
   await screen.findByRole("button", { name: "Red Keep" });
   await screen.findByRole("button", { name: "Arrival" });
-  return saves;
+  return { saves, queryClient };
 }
 
 test("checks each list independently without saving, playing or navigating and flags a campaign switch", async () => {
   const user = userEvent.setup();
-  const saves = await openMix();
+  const { saves } = await openMix();
   server.use(
     http.get(playlist, () => apiError(503, "Busy")),
     http.get("/api/audio/collections/ambience", () => json([
@@ -100,13 +100,18 @@ test("checks each list independently without saving, playing or navigating and f
 
 test("offline requests settle with all cues unchecked", async () => {
   const user = userEvent.setup();
-  await openMix();
+  const { queryClient } = await openMix();
   onlineManager.setOnline(false);
   server.use(http.get("/api/audio/collections/:type", () => HttpResponse.error()),
     http.get("/api/dnd5e/encounters/summaries", () => HttpResponse.error()));
-  await user.click(button("Check cues"));
-  await panel().findByText("4 not checked");
-  expect(panel().getAllByRole("button", { name: /Not checked/ })).toHaveLength(4);
+  try {
+    await user.click(button("Check cues"));
+    await panel().findByText("4 not checked");
+    expect(panel().getAllByRole("button", { name: /Not checked/ })).toHaveLength(4);
+  } finally {
+    // A regression that paused a query must not resume it in another test.
+    await queryClient.cancelQueries();
+  }
 });
 
 function Playback() {
@@ -137,7 +142,7 @@ test("a loaded playlist keeps its cached detail and playing track after a server
   expect(playlistModule.isPlaylistPlaying()).toBe(true);
 });
 
-test.each(["retry", "close", "switch notes", "replace session"])("ignores a late answer after %s", async action => {
+async function pendingCheck() {
   const user = userEvent.setup();
   vault(music);
   const held = Promise.withResolvers<void>();
@@ -152,26 +157,51 @@ test.each(["retry", "close", "switch notes", "replace session"])("ignores a late
   await user.click(await screen.findByRole("button", { name: "Check cues" }));
   await started.promise;
   expect(panel().getByRole("status")).toHaveTextContent("Checking 1 cue…");
-  if (action === "retry") {
-    await user.click(button("Check again"));
-    await panel().findByText("No problems found in 1 cue");
-  } else if (action === "close") {
-    await user.click(button("Close cue check"));
-    expect(button("Check cues")).toHaveFocus();
-  } else if (action === "switch notes") {
-    view.rerender(note("Other.md"));
-    await screen.findByRole("button", { name: "Arrival" });
-  } else localStorage.setItem("sessionToken", "replacement");
-  await act(async () => {
+  const release = () => act(async () => {
     const answered = Promise.withResolvers<void>();
-    server.events.once("response:mocked", () => answered.resolve());
-    held.resolve();
-    await answered.promise;
+    const onResponse = () => answered.resolve();
+    server.events.on("response:mocked", onResponse);
+    try {
+      held.resolve();
+      await answered.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+    } finally {
+      server.events.removeListener("response:mocked", onResponse);
+    }
   });
+  return { user, view, release };
+}
+
+test("a slow first answer cannot replace a successful retry", async () => {
+  const { user, release } = await pendingCheck();
+  await user.click(button("Check again"));
+  await panel().findByText("No problems found in 1 cue");
+  await release();
+  expect(panel().getByRole("status")).toHaveTextContent("No problems found in 1 cue");
+});
+
+test("closing a pending check returns focus and discards its answer", async () => {
+  const { user, release } = await pendingCheck();
+  await user.click(button("Close cue check"));
+  await release();
+  expect(button("Check cues")).toHaveFocus();
+  expect(screen.queryByRole("region", { name: "Cue check" })).toBeNull();
+});
+
+test("changing notes retires a pending check", async () => {
+  const { view, release } = await pendingCheck();
+  view.rerender(note("Other.md"));
+  await screen.findByRole("button", { name: "Arrival" });
+  await release();
+  expect(screen.queryByRole("region", { name: "Cue check" })).toBeNull();
+});
+
+test("a replacement sign-in sees no previous account data", async () => {
+  const { release } = await pendingCheck();
+  localStorage.setItem("sessionToken", "replacement");
+  await release();
+  await panel().findByText("Session changed. Reload the page.");
   expect(screen.queryByText(/Old private playlist/)).toBeNull();
-  if (action === "replace session") await panel().findByText("Session changed. Reload the page.");
-  else if (action === "retry") expect(panel().getByRole("status")).toHaveTextContent("No problems found in 1 cue");
-  else expect(screen.queryByRole("region", { name: "Cue check" })).toBeNull();
 });
 
 test("reveals reader and hidden shelf cues only in the chosen pane and returns focus on Escape", async () => {
