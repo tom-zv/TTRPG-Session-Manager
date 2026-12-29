@@ -812,14 +812,18 @@ describe("Choosing what Actions and Limited uses show", () => {
       const adopted = reprojectSheet(sheet, {
         inventory: [{ ...blade, itemId: 41 }], build: { ...sheet.build, attacks: [{ ...sheet.build.attacks[0], followsItem: 41 }] },
       });
-      const { recorder } = renderSheet(({ refresh }) => <><button onClick={() => void refresh()}>Watch</button><PlayTab layout="wide" /></>, {
+      // The sheet watch reads by itself. A press outside would close the form.
+      let watch = async () => {};
+      const { recorder } = renderSheet(({ refresh }) => { watch = refresh; return <PlayTab layout="wide" />; }, {
         sheet, refresh: () => adopted,
         saveBuild: () => ({ kind: "conflict", sheet: adopted, reason: "Changed elsewhere." }),
       });
       const form = await edit(user);
-      await user.click(after === "a refresh" ? screen.getByRole("button", { name: "Watch", hidden: true }) : form.getByRole("button", { name: "Save attack" }));
       const sent = after === "a refresh" ? 0 : 1;
-      await waitFor(() => expect(recorder.saves.length + recorder.refreshes).toBe(1));
+      if (sent) await user.click(form.getByRole("button", { name: "Save attack" }));
+      else await act(() => watch());
+      expect(recorder.saves.length + recorder.refreshes).toBe(1);
+      expect(screen.getByRole("form", { name: "Edit Rune Blade" })).toBeInTheDocument();
       await user.click(form.getByRole("button", { name: "Save attack" }));
       expect(form.getByRole("alert")).toHaveTextContent("open it again");
       expect(recorder.saves).toHaveLength(sent);
