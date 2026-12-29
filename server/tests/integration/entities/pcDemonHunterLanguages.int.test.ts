@@ -32,6 +32,17 @@ const languages = (choices: PcCatalogChoice[]) => {
   return choice.values.map(value => value.label);
 };
 
+async function expandLanguages(
+  app: Pick<Awaited<ReturnType<typeof pinnedWorld>>, "detail" | "edit">, id: number, edit: "extra language" | "extra slot",
+) {
+  const { choices } = (await app.detail(id)).authoring!;
+  const question = choices.find(choice => choice.key === "language-1");
+  if (question?.kind !== "proficiency") throw Error("Missing language question");
+  if (edit === "extra language") question.values.push({ category: "language", value: "language:vrykul", label: "Vrykul" });
+  else question.count = 3;
+  await app.edit(id, { choices });
+}
+
 async function world(standard: boolean) {
   const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["demonhunter", "WoW", "Demon Hunter|WoW"]) });
   const token = app.owner.token;
@@ -116,6 +127,22 @@ describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
     expect(changed.build.training.languages).toEqual([...app.one.build.training.languages, "Draenei", "Eredun"]);
     await app.refuse(app.request(changed, selected));
     expect((await app.undo(changed)).build.training.languages).toEqual(app.one.build.training.languages);
+  });
+
+  test.each(["feature rename", "extra language", "extra slot"] as const)("Update keeps exactly the held pair after a catalog edit (%s)", async edit => {
+    const app = await world(true);
+    const two = await app.save(app.level(app.one));
+    const selected = answer("Draenei", "Titan");
+    const taken = await app.save(app.request(two, selected));
+    if (edit === "feature rename") {
+      await app.edit(app.deft.id, { name: "Deft Explorer (table)" });
+    } else {
+      await expandLanguages(app, app.deft.id, edit);
+    }
+    const updated = await app.update(taken);
+    expect(app.feature(updated).choices).toEqual([selected]);
+    expect(updated.build.training.languages).toEqual([...app.one.build.training.languages, "Draenei", "Titan"]);
+    expect(updated.entity.languages).toEqual(updated.build.training.languages);
   });
 
   test("a saved older pair remains readable without Origin but neither language is newly available on retake", async () => {
@@ -212,10 +239,22 @@ describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
       acquire: [app.asks(sheet, deft, [selected], feature.id)] }, app.owner.token).expect(200);
     const taken = await app.read();
     expect(taken.build.training.languages).toEqual(["Common", "Draenei", "Titan"]);
-    await app.command({ kind: "refreshOrigin", originRef: "feature:" + feature.id,
-      expected: { build: taken.revisions.build } }).expect(200);
-    const updated = await app.read();
-    expect(updated.build.features.find(row => row.id === feature.id)?.choices).toEqual([selected]);
-    expect(updated.build.training.languages).toEqual(taken.build.training.languages);
+    const update = async (before: PcSheet) => {
+      await app.command({ kind: "refreshOrigin", originRef: "feature:" + feature.id,
+        expected: { build: before.revisions.build } }).expect(200);
+      const updated = await app.read();
+      expect(updated.build.features.find(row => row.id === feature.id)?.choices).toEqual([selected]);
+      expect(updated.build.training.languages).toEqual(taken.build.training.languages);
+      return updated;
+    };
+    const original = await update(taken);
+    await app.edit(deft.parent!.id, { name: "Ranger (table)" });
+    const renamed = await update(original);
+    await app.edit(deft.id, { name: "Deft Explorer (table)" });
+    const renamedFeature = await update(renamed);
+    await expandLanguages(app, deft.id, "extra language");
+    const expanded = await update(renamedFeature);
+    await expandLanguages(app, deft.id, "extra slot");
+    await update(expanded);
   });
 });

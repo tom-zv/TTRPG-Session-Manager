@@ -21,19 +21,20 @@ const originalWow = [...all,
   "Ogre", "Quilboar", "Shath'Yar", "Taur-ahe", "Thalassian",
 ];
 
+// Only the two printed Deft Explorer features have this level and language question.
+// A rename or extra capacity leaves held answers valid while every original key remains.
 function deftExplorerLanguages(choice: PcCatalogChoice, option: PcCatalogOptionDetail) {
-  if (option.origin === "homebrew" || option.kind !== "classFeature" || option.name !== "Deft Explorer" || option.level !== 2
-    || choice.kind !== "proficiency" || choice.key !== "language-1" || choice.count !== 2) return false;
+  if (option.origin === "homebrew" || option.kind !== "classFeature" || option.level !== 2
+    || choice.kind !== "proficiency" || choice.key !== "language-1" || choice.count < 2) return false;
   const { parent } = option;
   // WoW Hunter uses the XPHB Ranger feature.
   const ranger = option.source === "XPHB" && parent?.kind === "class" && parent.origin !== "homebrew"
-    && parent.source === "XPHB" && parent.name === "Ranger";
+    && parent.source === "XPHB";
   const demonHunter = option.source === "WoW" && demonHunterPrinting(parent);
   if (!ranger && !demonHunter) return false;
   const pool = demonHunter && option.origin === "edited" ? originalWow : all;
   const keys = new Set(choice.values.filter(value => value.category === "language").map(value => value.value));
-  return (option.origin === "imported" || choice.values.length === pool.length)
-    && pool.every(label => keys.has(language(label).value));
+  return pool.every(label => keys.has(language(label).value));
 }
 
 /** Update and text-edited features use the raw import, which omits some Warcraft languages. */
@@ -58,7 +59,8 @@ export function pcLanguageChoice(
   const saved = (context.persisted ?? storedAnswers(option, context)).find(answer => answer.key === choice.key)?.selections ?? [];
   if (option.origin === "edited") return pcHeldLanguageChoice(choice, option, saved);
   // WoW pp16–20. A direct add with "Its own class" omits the class ID, as does editing that feature later.
-  const explorer = option.source === "WoW" && deftExplorerLanguages(choice, option)
+  const explorer = option.source === "WoW" && option.name === "Deft Explorer" && choice.count === 2
+    && deftExplorerLanguages(choice, option)
     && (entry ?? owningClass(option, context))?.origin.catalogId === option.parent?.id;
   const warcraft = build.originLanguages && build.originLanguages.table !== "standard";
   // FTD p13 offers a language of choice. Both classes use the same PHB-parent feature.
