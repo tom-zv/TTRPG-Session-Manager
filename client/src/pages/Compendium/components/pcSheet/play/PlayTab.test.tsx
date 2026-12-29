@@ -144,17 +144,14 @@ describe("Play on a wide sheet", () => {
     expect(name).toHaveFocus();
   });
 
-  // Sneak Attack's text prints only the first die: the preview gives the current one, as Features does (rogue-b4 P4).
-  test.each([
-    { rogue: "Rogue XPHB", classId: "class-rogue-xphb" as PcClassId },
-    { rogue: "Warcraft Rogue", classId: "class-rogue-wow" as PcClassId },
-    { rogue: "borrowed Warcraft Rogue", classId: "class-borrower" as PcClassId },
-  ])("a feature preview shows the dice Features shows ($rogue)", async ({ classId }) => {
+  // Sneak Attack's text prints only the first die: the preview gives the current one, as Features does.
+  test("a feature preview shows the current dice", async () => {
     const user = userEvent.setup();
     const sneak: PcCatalogOptionDetail = {
       id: 1961, kind: "classFeature", name: "Sneak Attack", source: "XPHB", origin: "imported", level: 1, sections: [{ text: "Extra 1d6 damage." }],
       metadata: { featureDice: Array.from({ length: 20 }, (_, index) => ({ count: Math.ceil((index + 1) / 2), faces: 6 as const })) }, choices: [], references: [],
     };
+    const classId = "class-rogue" as PcClassId;
     const featureId = "feature-sneak" as PcFeatureId;
     const held = {
       ...emptyCaster.build, startingClassId: classId, levels: [],

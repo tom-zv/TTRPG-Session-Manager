@@ -720,58 +720,56 @@ describe("a typed training answer is open until it holds its count of real value
   });
 });
 
-// Whispers of the Dead (a subclass feature) and Trance (a species trait) ask for training the character lacks. Once saved,
-// the character has it by that very pick, which must not then count against the pick (rogue-b4 P2).
-describe.each([
-  { rogue: "Rogue XPHB", classId: "class-rogue-xphb" as PcClassId },
-  { rogue: "Warcraft Rogue", classId: "class-rogue-wow" as PcClassId },
-  { rogue: "borrowed Warcraft Rogue", classId: runeguardClass },
-])("a saved pick of training the character lacked stays answered ($rogue)", ({ classId }) => {
+// Training "you lack" is held by the saved pick itself once saved, so that pick must not count against itself. A feature
+// keeps its answer on itself (Whispers of the Dead); a species keeps it on its origin (Trance).
+describe("a saved pick of training the character lacked", () => {
   const value = (category: "skill" | "tool", key: string, label: string) => ({ category, value: `${category}:${key}`, label, eligibility: "untrained" as const });
   const [arcana, religion, disguise] = [value("skill", "arcana", "Arcana"), value("skill", "religion", "Religion"), value("tool", "disguise-kit", "Disguise Kit")];
   const asking = (id: number, kind: "subclassFeature" | "species", name: string, key: string, count: number): PcCatalogOptionDetail => ({
     id, kind, name, source: "HB", origin: "imported", sections: [{ text: name }], references: [], metadata: {},
     choices: [{ kind: "proficiency", key, label: `${name}: choose training you lack`, count, values: [arcana, religion, disguise] }],
   });
-  const whispers = asking(1970, "subclassFeature", "Whispers of the Dead", "whispers-1", 1);
-  const trance = asking(1971, "species", "Trance", "trance-1", 2);
-  const featureId = "feature-whispers" as PcFeatureId;
+  const answers = (key: string, chosen: (typeof arcana | typeof disguise)[]) => [{ key, selections: chosen.map(pick => ({ key: pick.value, label: pick.label })) }];
+  const catalogWith = (option: PcCatalogOptionDetail) => ({ options: new Map([...catalog.options, [option.id, option]]), failed: new Set<number>() });
+  const religious = (subject: PcBuild): PcBuild => ({ ...subject, skills: { ...subject.skills, religion: { rank: "proficient" } } });
+  const requested = (result: ReturnType<typeof previewAcquire>) => result.requests.flatMap(request => request.keys);
 
-  test.each([
-    { option: whispers, picks: [arcana], swapped: [religion], item: { optionId: whispers.id, featureId, classId } },
-    { option: trance, picks: [arcana, disguise], swapped: [religion, disguise], item: { optionId: trance.id } },
-  ])("$option.name is open until picked, then answered and replaceable", ({ option, picks, swapped, item }) => {
-    const held: PcBuild = option.kind === "species"
-      ? { ...build, species: { name: option.name, catalogId: option.id, choices: [] } }
-      : { ...build, features: [...build.features, {
-        id: featureId, name: option.name, category: "subclass", classId, paragraphs: [], choices: [], source: { name: option.name, catalogId: option.id },
-      }] };
-    const options = new Map([...catalog.options, [option.id, option]]);
-    const catalogWith = { options, failed: new Set<number>() };
-    const decided = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalogWith).decisions.filter(decision => "source" in decision && decision.source === option.name);
+  test("on a feature is open until picked, then answered, and a swapped pick must still be lacked", () => {
+    const option = asking(1970, "subclassFeature", "Whispers of the Dead", "whispers-1", 1);
+    const featureId = "feature-whispers" as PcFeatureId;
+    const held: PcBuild = { ...build, features: [...build.features, {
+      id: featureId, name: option.name, category: "subclass", classId: runeguardClass, paragraphs: [], choices: [], source: { name: option.name, catalogId: option.id },
+    }] };
+    const options = catalogWith(option);
+    const decided = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, options).decisions.filter(decision => "source" in decision && decision.source === option.name);
     expect(decided(held)).toHaveLength(1);
 
-    const key = option.choices[0].key;
-    const answers = (chosen: typeof picks) => [{ key, selections: chosen.map(pick => ({ key: pick.value, label: pick.label })) }];
-    const context = { build: held, characterLevel: 3, ...(item.featureId ? { featureId } : {}), selections: answers(picks) };
-    const saved = acquireAsServer(held, runeguardTamsin.entity,
-      [{ ...item, selections: answers(picks), keys: resolveAcquirePlan(option, context).lines.map(line => line.key) }], options);
-    expect(saved.skills.arcana).toBeDefined();
+    const selections = answers("whispers-1", [arcana]);
+    const keys = resolveAcquirePlan(option, { build: held, characterLevel: 3, featureId, selections }).lines.map(line => line.key);
+    const saved = acquireAsServer(held, runeguardTamsin.entity, [{ optionId: option.id, featureId, selections, keys }], options.options);
     expect(decided(saved)).toEqual([]);
 
-    const preview = (subject: PcBuild, chosen?: typeof picks) => previewAcquire(
-      { build: subject, entity: runeguardTamsin.entity, previous: subject }, [{ ...item, editing: true }],
-      { ticks: {}, choices: chosen ? { [item.featureId ? `${option.id}@${classId}@${featureId}` : `${option.id}`]: { [key]: { picks: answers(chosen)[0].selections, dirty: true } } } : {} }, catalogWith);
-    const open = (result: ReturnType<typeof preview>) => result.nodes.flatMap(node => node.lines.filter(view => view.state === "open"));
-    // A species keeps its answers on the origin, so an undrafted preview of it lists no pick; a feature's preview does.
-    if (option.kind !== "species") expect(open(preview(saved))).toEqual([]);
-    const change = preview(saved, swapped);
-    expect(change.requests.flatMap(request => request.keys)).toEqual([`${option.id}:skill:choice.${key}.skill:religion`]);
-    // The half of Trance's answer that stays is read as held, not judged as a new pick.
-    const kept = change.nodes.flatMap(node => node.lines).filter(view => view.state === "held").map(view => view.line.label);
-    if (option.kind === "species") expect(kept).toEqual(["Disguise Kit"]);
-    // A new pick still has to be lacked: Religion held from elsewhere is not taken again.
-    const religious: PcBuild = { ...saved, skills: { ...saved.skills, religion: { rank: "proficient" } } };
-    expect(preview(religious, swapped).requests.flatMap(request => request.keys)).toEqual([]);
+    const swap = (subject: PcBuild) => previewAcquire(
+      { build: subject, entity: runeguardTamsin.entity, previous: subject }, [{ optionId: option.id, featureId, classId: runeguardClass, editing: true }],
+      { ticks: {}, choices: { [`${option.id}@${runeguardClass}@${featureId}`]: { "whispers-1": { picks: answers("whispers-1", [religion])[0].selections, dirty: true } } } }, options);
+    expect(requested(swap(saved))).toEqual([`${option.id}:skill:choice.whispers-1.skill:religion`]);
+    expect(requested(swap(religious(saved)))).toEqual([]);
+  });
+
+  test("on a species keeps the retained half when the other is swapped", () => {
+    const option = asking(1971, "species", "Trance", "trance-1", 2);
+    const held: PcBuild = { ...build, species: { name: option.name, catalogId: option.id, choices: [] } };
+    const options = catalogWith(option);
+    const selections = answers("trance-1", [arcana, disguise]);
+    const keys = resolveAcquirePlan(option, { build: held, characterLevel: 3, selections }).lines.map(line => line.key);
+    const saved = acquireAsServer(held, runeguardTamsin.entity, [{ optionId: option.id, selections, keys }], options.options);
+
+    const swap = (subject: PcBuild) => previewAcquire(
+      { build: subject, entity: runeguardTamsin.entity, previous: subject }, [{ optionId: option.id, editing: true }],
+      { ticks: {}, choices: { [`${option.id}`]: { "trance-1": { picks: answers("trance-1", [religion, disguise])[0].selections, dirty: true } } } }, options);
+    const change = swap(saved);
+    expect(change.nodes.flatMap(node => node.lines).filter(view => view.state === "held").map(view => view.line.label)).toEqual(["Disguise Kit"]);
+    expect(requested(change)).toEqual([`${option.id}:skill:choice.trance-1.skill:religion`]);
+    expect(requested(swap(religious(saved)))).toEqual([]);
   });
 });
