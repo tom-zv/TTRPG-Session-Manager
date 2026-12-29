@@ -268,13 +268,14 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     return { app, feature, manual, both, save, kept };
   }
 
-  test('player Undo keeps a manual spell after a GM rename, feature Update and deletion of the granted cantrip', async () => {
+  test('player Undo keeps a manual spell after updating the feature name and source and deleting the granted cantrip', async () => {
     const { app, feature, manual, both, save, kept } = await withManualIllusion('XPHB');
     const name = 'Oath of the Three';
-    await app.edit(app.dread.id, { name });
+    const source = 'Our table';
+    await app.edit(app.dread.id, { name, source });
     await app.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: both.revisions.build } }).expect(200);
     const updated = await app.read();
-    expect(updated.build.features.find(row => row.id === feature.id)?.source.name).toBe(name);
+    expect(updated.build.features.find(row => row.id === feature.id)?.source).toMatchObject({ name, book: source });
     expect(updated.build.spellSources[0].spells).toEqual(both.build.spellSources[0].spells);
     updated.build.spellSources[0].spells = [manual];
     const edited = await save(updated);

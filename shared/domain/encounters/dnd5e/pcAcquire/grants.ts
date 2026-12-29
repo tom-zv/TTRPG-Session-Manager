@@ -170,10 +170,10 @@ export function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: reado
 // remove locally. Only the locked build can distinguish other grants from manual additions.
 export const protectedSpell = (spell: PcSpell) => spell.binding !== undefined || spell.freeUsePoolId?.startsWith(PC_SPELL_POOL);
 
-// Dread Allegiance never granted a whole list. Its saved answer survives a rename or
-// a hidden link. Leave hidden grants for the locked build to remove by their marks.
+// Dread Allegiance never granted a whole list. Its saved answer survives edits to the
+// name or source and a hidden link. The locked build removes hidden grants by their marks.
 export function pcHasLegacySpellList(feature: PcFeature): boolean {
-  const hasAllegianceAnswer = feature.source.book === "FRHoF" && feature.choices.some(choice => choice.key === "branch.dread-allegiance");
+  const hasAllegianceAnswer = feature.choices.some(choice => choice.key === "branch.dread-allegiance");
   return !hasAllegianceAnswer && !pcIsDreadAllegiance(feature) && !pcSpellMarks(feature.source).length;
 }
 
