@@ -1,4 +1,4 @@
-import type { PcBuild, PcFeature } from "../../../../DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcFeature } from "../../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { useWords } from "./source.js";
 
@@ -72,33 +72,47 @@ const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentenc
 const SAVE_TYPES = { fire: /\bfire\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i };
 
 /** Include separate riders even if the feature never names the spell or changes its damage roll. */
-export function saveDamageFeatures(build: PcBuild, type: keyof typeof SAVE_TYPES) {
-  const school = type === "necrotic" ? /\bnecromancy\b/i : /\bevocation\b/i;
-  const changes = named(build, sentence =>
-    (sparesOnSave(sentence) || changesDamageSpell(sentence, SAVE_TYPES[type], school)) && !keepsRange(sentence));
-  for (const { name } of build.features) {
+function damageRiders(build: PcBuild, type: keyof typeof SAVE_TYPES | "poison", changes: string[]) {
+  for (const { name, source } of build.features) {
     const storm = (type === "lightning" || type === "thunder") && /\b(?:Destructive Wrath|Heart of the Storm)\b/i.test(name);
     const push = type === "lightning" && /\bThunderbolt Strike\b/i.test(name);
-    const savant = (type === "fire" || type === "necrotic") && /\bAlchemical Savant\b/i.test(name);
-    if ((storm || push || savant) && !changes.includes(name)) changes.push(name);
+    const fire = type === "fire" && /\bHeart of Fire\b/i.test(name);
+    const ignoresResistance = type === "necrotic" && /\bInescapable Destruction\b/i.test(name);
+    const savant = (type === "fire" || type === "poison" || type === "necrotic" && source.book !== "EFA") && /\bAlchemical Savant\b/i.test(name);
+    if ((storm || push || fire || ignoresResistance || savant || /\bGrim Harvest\b/i.test(name)) && !changes.includes(name)) changes.push(name);
   }
   return changes;
 }
 
+export function saveDamageFeatures(build: PcBuild, type: keyof typeof SAVE_TYPES) {
+  const school = type === "necrotic" ? /\bnecromancy\b/i : /\bevocation\b/i;
+  return damageRiders(build, type, named(build, sentence =>
+    (sparesOnSave(sentence) || changesDamageSpell(sentence, SAVE_TYPES[type], school)) && !keepsRange(sentence)));
+}
+
 /** Features that change or add to the damage of a Necromancy spell attack that deals poison damage. */
-export const poisonAttackFeatures = (build: PcBuild) => named(build, sentence =>
-  (raisesAnyHit(sentence) || changesDamageSpell(sentence, /\bpoison\b/i, /\bnecromancy\b/i)) && !keepsRange(sentence));
+export const poisonAttackFeatures = (build: PcBuild) => damageRiders(build, "poison", named(build, sentence =>
+  (raisesAnyHit(sentence) || changesDamageSpell(sentence, /\bpoison\b/i, /\bnecromancy\b/i)) && !keepsRange(sentence)));
 
 /** Evasion, Avoidance and the like, in a stat block's words or a sheet's. */
 const changesHalf = (sentence: string) => /\bsav(?:e|es|ing throws?)\b/i.test(sentence)
   && /\bhalf(?: the| as much)? damage\b/i.test(sentence) && /\bno damage\b/i.test(sentence) && !/\bspells?\b/i.test(sentence);
-const EVASIVE = /^(?:leading )?evasion$|^avoidance$/i;
+const EVASION = /^(?:leading )?evasion$/i;
 
 /**
  * What a target has that changes the damage it takes from a save for half. A pass or a fail alone cannot say the result,
  * so such a target goes to the existing damage tools. For the GM only: a stat block's traits are private.
  */
-export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "traits">, build?: PcBuild): string[] {
-  const own = traits.filter(({ name, description }) => EVASIVE.test(name.trim()) || sentences(description).some(changesHalf)).map(({ name }) => name);
-  return [...new Set([...own, ...build ? [...build.features.filter(({ name }) => EVASIVE.test(name.trim())).map(({ name }) => name), ...named(build, changesHalf)] : []])];
+export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "traits">, ability: PcAbility, build?: PcBuild): string[] {
+  const applies = (name: string, paragraphs: string[]) => {
+    if (EVASION.test(name.trim())) return ability === "dex";
+    if (/^(?:spell )?avoidance$/i.test(name.trim())) return true;
+    return paragraphs.some(text => sentences(text).some(sentence => changesHalf(sentence)
+      && (ability === "dex" || !/\bdexterity\b/i.test(sentence))));
+  };
+  const own = traits.filter(({ name, description }) => applies(name, [description])).map(row => row.name);
+  for (const feature of build?.features ?? []) {
+    if (applies(feature.name, texts(feature))) own.push(feature.name);
+  }
+  return [...new Set(own)];
 }

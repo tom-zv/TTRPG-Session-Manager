@@ -84,6 +84,7 @@ describe("Healing Word from a sheet", () => {
     expect(cast.change.play?.paladin).toMatchObject({ slotCast: true, turn: { "bonus action": "Healing Word" } });
     expect(cast.change.play?.paladin?.turn?.action).toBeUndefined();
     sheet.play = cast.change.play!;
+    sheet.play.paladin!.turn!.action = "Attack";
     const before = structuredClone(sheet.play);
     expect(previewOf(review(sheet, draft(sheet, slot(1, true)))).use.sheet).toEqual({ kind: "alreadyMarked", poolId: "slot:1" });
     expect(sheet.play).toEqual(before);

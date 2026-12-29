@@ -45,3 +45,18 @@ describe("XPHB spell tag corrections", () => {
     expect(tags(record("Demiplane", 261, { conditionInflict: ["restrained"] }))).toEqual(["condition:restrained"]);
   });
 });
+
+test.each([
+  ["Commune", 251, 252], ["Elemental Weapon", 267, 268], ["Passwall", 304, 303],
+] as const)("%s uses its heading page for the pinned XPHB record", (name, page, printed) => {
+  expect(transform5eToolsSpell(record(name, page)).spell.page).toBe(printed);
+  expect(transform5eToolsSpell(record(name, page, { source: "PHB" })).spell.page).toBe(page);
+});
+
+test("Goodberry is cast on self in XPHB, with other ranges left as imported", () => {
+  const point = (type: string) => ({ type: "point", distance: { type } });
+  const berry = record("Goodberry", 280, { level: 1, range: point("touch") });
+  expect(transform5eToolsSpell(berry).spell).toMatchObject({ range_text: "Self", range_feet: null });
+  expect(transform5eToolsSpell({ ...berry, source: "PHB" }).spell.range_text).toBe("Touch");
+  expect(transform5eToolsSpell({ ...berry, range: point("sight") }).spell.range_text).toBe("Sight");
+});

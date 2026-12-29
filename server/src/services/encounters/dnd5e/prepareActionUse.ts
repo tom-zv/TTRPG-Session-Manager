@@ -10,7 +10,7 @@ import { damageRulingChoices } from "shared/domain/encounters/dnd5e/combat/damag
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { spellDefinition, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
@@ -52,14 +52,14 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
 
 /** Resolve damage only where the pass or fail and the listed defenses decide it alone. The GM reads this. */
 async function saveRecipients(
-  db: PoolConnection, outcomes: readonly UseOutcome[], defenses: NonNullable<UseActionRequest["saveDefenses"]>,
+  db: PoolConnection, ability: PcAbility, outcomes: readonly UseOutcome[], defenses: NonNullable<UseActionRequest["saveDefenses"]>,
 ) {
   const templates = [...new Set(outcomes.map(outcome => outcome.templateId))];
   const builds = await readPcBuilds(db, templates);
   for (const id of templates) {
     const row = await readEntity(db, id);
     if (!row) throw new Error("A target's stat block is no longer available.");
-    const traits = halfDamageTraits(dnd5eEntityDbToDomain(row), builds.get(id));
+    const traits = halfDamageTraits(dnd5eEntityDbToDomain(row), ability, builds.get(id));
     if (traits.length) {
       throw new Error(`${row.name} has ${traits.join(", ")}, which changes the damage after a save. Cast from the sheet and use Damage.`);
     }
@@ -198,7 +198,7 @@ export async function prepareActionUse(
   let prepared: Prepared = { record, lasting };
   if (resolution.kind === "save" && resolution.damage) {
     if (!viewer.isGm || !saveDefenses) throw new Error("The GM resolves this action.");
-    const hits = await saveRecipients(db, outcomes, saveDefenses);
+    const hits = await saveRecipients(db, resolution.ability, outcomes, saveDefenses);
     if (effect?.kind !== "damage") throw new Error("Missing damage outcome.");
     // One total for everyone. Each share is taken from it before that target's defenses.
     prepared.hit = {

@@ -767,8 +767,9 @@ test.skipIf(!pinned)("a level 2 Longstrider goes directly onto two allies withou
   const applied = await t.apps();
   expect(applied).toEqual([...earlier, expect.objectContaining({ source: LIN,
     recipients: [expect.objectContaining({ instanceId: LIN }), expect.objectContaining({ instanceId: ORIN })] })]);
-  const { duration } = buildPack([]).effects.find(entry => entry.key === "longstrider")!.preset;
-  expect(applied.at(-1)!.snapshot).toMatchObject({ name: "Longstrider", duration });
+  expect(applied.at(-1)!.snapshot).toMatchObject({
+    name: "Longstrider", duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" },
+  });
   expect(applied.at(-1)!.snapshot.concentration).toBeFalsy();
   expect([await t.left(1), await t.left(2)]).toEqual([4, 2]);
 
@@ -816,12 +817,12 @@ test.skipIf(!pinned)("Color Spray blinds only failed saves, without requiring da
   const t = await pinnedCast("Color Spray", 5);
   const use = await t.cast(1, [CAPTAIN, ORIN], marks([CAPTAIN, "fail"], [ORIN, "pass"]));
   expect(await t.apply(use, t.table)).toEqual({ success: true });
-  expect(await t.apps()).toMatchObject([{ snapshot: { name: "Color Spray", conditions: ["blinded"] }, recipients: [{ instanceId: CAPTAIN }] }]);
+  expect(await t.apps()).toMatchObject([{ snapshot: { name: "Color Spray", conditions: [{ name: "blinded" }] }, recipients: [{ instanceId: CAPTAIN }] }]);
 });
 
 test.skipIf(!pinned).each([["Inflict Wounds", 20], ["Thunderwave", 16]] as const)(
   "%s checks the rolled total and applies half on a Constitution save", async (name, max) => {
-    const t = await pinnedCast(name, 5);
+    const t = await pinnedCast(name, 5, { trait: [{ name: "Evasion", entries: ["Only applies to Dexterity saves."] }] });
     const attempt = async (damage: number) => {
       const use = await t.cast(1, [CAPTAIN], { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
       return t.apply({ ...use, saveDefenses: [{ targetId: CAPTAIN, status: "known", defenses: [] }] }, t.table);
@@ -830,3 +831,17 @@ test.skipIf(!pinned).each([["Inflict Wounds", 20], ["Thunderwave", 16]] as const
     expect(await attempt(max)).toEqual({ success: true });
     expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([30 - max / 2, 3]);
   });
+
+test.skipIf(!pinned)("Healing Word already marked at zero heals directly and Undo leaves the counter alone", async () => {
+  const t = await pinnedCast("Healing Word", 5);
+  await t.send(damage(ORIN, 6));
+  await t.spend(4);
+  const use = await t.cast(1, [ORIN], { kind: "heal", total: 5 });
+  if (use.intent.payment.kind !== "slot") throw new Error("Expected a slot");
+  use.intent.payment.marked = true;
+  const before = await t.hp(ORIN);
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect([await t.hp(ORIN), await t.left(1)]).toEqual([before + 5, 0]);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.hp(ORIN), await t.left(1)]).toEqual([before, 0]);
+});

@@ -84,7 +84,7 @@ export function SaveReview(props: ChoiceProps) {
   const rulings: number[] = [];
   let specialSave: string | undefined;
   const outcomeOf = (member: DnD5eEntity, index: number) => {
-    const traits = save?.damage ? halfDamageTraits(member) : [];
+    const traits = save?.damage ? halfDamageTraits(member, save.ability) : [];
     if (traits.length) {
       specialSave ??= `${name(member)} has ${traits.join(", ")}. Use the sheet and Damage to resolve this cast.`;
       return "Needs a ruling on the save";

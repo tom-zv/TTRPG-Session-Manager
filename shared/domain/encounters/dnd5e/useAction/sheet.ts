@@ -24,10 +24,9 @@ function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, ma
   if (pool.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
   if (command.kind === "cast" && play.paladin?.turn) {
     const turn = { ...play.paladin.turn };
-    const cast = sheet.calculated.spells.find(row => row.id === command.spellId && row.sourceId === command.sourceId);
-    for (const timing of ["action", "bonus action"] as const) {
-      if (cast && turn[timing] === cast.name) delete turn[timing];
-    }
+    // This is a rehearsal of a cast the player already made. A feature may have changed its timing.
+    delete turn.action;
+    delete turn["bonus action"];
     play.paladin = { ...play.paladin, turn, slotCast: false };
   }
   return previewPcSheetCommand({ ...sheet, play }, command);

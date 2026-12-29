@@ -80,9 +80,20 @@ const XPHB_TAG_CORRECTIONS = new Map<string, TagCorrection>([
   ["symbol", { page: 329, field: "savingThrow", from: ["constitution", "wisdom", "intelligence"], to: ["constitution", "wisdom"] }],
 ]);
 
-function correctTagFields(spell: FiveEToolsSpell): FiveEToolsSpell {
-  const correction = XPHB_TAG_CORRECTIONS.get(asString(spell.name)?.trim().toLowerCase() ?? "");
-  if (!correction || spell.source !== "XPHB" || spell.page !== correction.page) return spell;
+/** Correct the known XPHB rows before normalization. Keep other printings and upstream fixes intact. */
+function reviewedSpell(spell: FiveEToolsSpell): FiveEToolsSpell {
+  if (spell.source !== "XPHB") return spell;
+  const name = asString(spell.name)?.trim().toLowerCase() ?? "";
+  if (name === "commune" && spell.page === 251) return { ...spell, page: 252 };
+  if (name === "elemental weapon" && spell.page === 267) return { ...spell, page: 268 };
+  if (name === "passwall" && spell.page === 304) return { ...spell, page: 303 };
+  const { range } = spell;
+  if (name === "goodberry" && spell.page === 280 && isRecord(range) && range.type === "point"
+    && isRecord(range.distance) && range.distance.type === "touch") {
+    return { ...spell, range: { type: "point", distance: { type: "self" } } };
+  }
+  const correction = XPHB_TAG_CORRECTIONS.get(name);
+  if (!correction || spell.page !== correction.page) return spell;
   const values = asArray(spell[correction.field]);
   const pinned = values.length === correction.from.length && correction.from.every(value => values.includes(value));
   return pinned ? { ...spell, [correction.field]: correction.to } : spell;
@@ -153,10 +164,11 @@ export function spellOwnLists(spell: FiveEToolsSpell): string[] | undefined {
 
 // Throws when a required field (name, level, school) is missing or invalid.
 export function transform5eToolsSpell(
-  spell: FiveEToolsSpell,
+  input: FiveEToolsSpell,
   classLookup?: SpellClassLookup,
   replacements: Replacements = {},
 ): FiveEToolsSpellImportPayload {
+  const spell = reviewedSpell(input);
   const warnings: string[] = [];
   const rawName = asString(spell.name)?.trim();
   if (!rawName) throw new Error("Spell without a name.");
@@ -201,7 +213,7 @@ export function transform5eToolsSpell(
     higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings, replacements)) || null,
   };
 
-  return { spell: row, tags: buildSpellTags(correctTagFields(spell), row, classLookup, warnings), warnings };
+  return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };
 }
 
 function normalizeCastingTime(

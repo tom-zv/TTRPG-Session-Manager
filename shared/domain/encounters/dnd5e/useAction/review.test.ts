@@ -67,6 +67,10 @@ describe("Cure Wounds from a sheet", () => {
     sheet.play = cast.change.play;
     const before = structuredClone(sheet.play);
     expect(before.paladin).toMatchObject({ slotCast: true, turn: { action: "Cure Wounds" } });
+    // The cast can also have been quickened while another action was already recorded.
+    sheet.play.paladin!.turn = { action: "Attack", "bonus action": "Cure Wounds" };
+    expect(previewOf(reviewSheet(sheet, { ...intent, payment: slot(1, true) })).use.sheet.kind).toBe("alreadyMarked");
+    sheet.play = structuredClone(before);
     expect(reviewSheet(sheet, intent).ok).toBe(false);
     const preview = previewOf(reviewSheet(sheet, { ...intent, payment: slot(1, true) }));
     expect(preview.use.sheet).toEqual({ kind: "alreadyMarked", poolId: "slot:1" });
@@ -376,12 +380,15 @@ describe("Fireball", () => {
   });
 
   test("a target whose own trait changes the half is named, from a stat block or a sheet", () => {
-    const trait = (name: string, description: string) => halfDamageTraits({ traits: [{ name, description }] });
+    const trait = (name: string, description: string) => halfDamageTraits({ traits: [{ name, description }] }, "dex");
     expect(trait("Avoidance", "If the displacer beast is subjected to an effect that allows it to make a saving throw to take only half damage, it instead takes no damage if it succeeds on the saving throw and only half damage if it fails.")).toEqual(["Avoidance"]);
     expect(trait("Magic Resistance", "The mage has Advantage on saving throws against spells and other magical effects.")).toEqual([]);
     const { build } = mira({ build: draft => { draft.features.push(feature("ev", "Evasion", "")); } });
-    expect(halfDamageTraits({}, build)).toEqual(["Evasion"]);
-    expect(halfDamageTraits({}, mira().build)).toEqual([]);
+    expect(halfDamageTraits({}, "dex", build)).toEqual(["Evasion"]);
+    expect(halfDamageTraits({}, "dex", mira().build)).toEqual([]);
+    expect(halfDamageTraits({}, "con", build)).toEqual([]);
+    expect(halfDamageTraits({ traits: [{ name: "Evasion", description: "" }, { name: "Avoidance", description: "" }] }, "con"))
+      .toEqual(["Avoidance"]);
   });
 });
 
