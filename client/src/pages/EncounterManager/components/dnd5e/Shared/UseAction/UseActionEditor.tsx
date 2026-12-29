@@ -49,6 +49,7 @@ function Recover(props: EditorProps) {
       answer === "undone" ? "Saved, then undone. See Activity to redo it." :
       answer === "absent" ? "No saved action found. Review it before trying again." :
       answer === "failed" ? "Could not check the action. Reconnect and check again." :
+      targets.draft?.use?.retryId ? "Check whether the original action was saved before trying again." :
       "No reply. Check whether the action was saved before trying again."}</p>
     {answer === "saved" || answer === "undone" ?
       <Button onClick={() => { targets.cancel(); targets.showActivity?.(); }}>Activity</Button> :
@@ -132,12 +133,13 @@ export function UseActionEditor(props: EditorProps) {
   const actor = actors.find(member => member.instanceId === selected &&
     (!use?.actor || (use.actor.templateId === member.templateId && use.actor.controllerRevision === (member.controllerRevision ?? 0)))) ??
     (!use && actors.length === 1 ? actors[0] : undefined);
+  const reviewNeeded = !!(draft.failed || targets.missing.length || targets.outdated);
   useLayoutEffect(() => {
-    root.current?.focus({ preventScroll: true });
-  }, [use?.key, use?.picking, actor?.instanceId]);
+    if (!draft.pending) root.current?.focus({ preventScroll: true });
+  }, [use?.key, use?.picking, actor?.instanceId, draft.pending, reviewNeeded]);
   let body: ReactNode;
   if (draft.unconfirmed && use?.submitted) body = <Recover {...props} />;
-  else if (draft.failed || targets.missing.length || targets.outdated) body = <Panel {...props}>
+  else if (reviewNeeded) body = <Panel {...props}>
     <p role="status" className={s.line}>{targets.missing.length ? "A target left play." :
       draft.failed ? "Could not apply this action. Check the sheet and board." : "The board changed. Check the targets and timing."}</p>
     <Button onClick={targets.review}>{targets.missing.length ? "Remove unavailable" : "Review current board"}</Button>

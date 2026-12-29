@@ -51,7 +51,10 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
   const { targets } = board;
   const draft = targets?.draft;
   if (!targets) return null;
-  if (draft?.action === "use") return <UseActionEditor key={draft.opening} board={board} targets={targets} />;
+  if (draft?.action === "use") return <>
+    <UseActionEditor key={draft.opening} board={board} targets={targets} />
+    <HeldDraft board={board} />
+  </>;
   if (draft && (draft.action === "damage" || draft.action === "heal")) {
     return <PlayerHpForm key={draft.opening} controller={controller} board={board} targets={targets} titled={titled} />;
   }

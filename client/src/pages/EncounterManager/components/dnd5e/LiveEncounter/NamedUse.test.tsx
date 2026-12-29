@@ -195,6 +195,33 @@ test("a lost answer checks the private receipt before another Apply", async () =
   expect(requests()).toMatchObject([{ requestedEvents: [{ type: "useAction", values: { useId: lookedUp } }] }]);
 });
 
+test("a late original wins over an edited retry, which checks the same receipt again", async () => {
+  const user = await startUse("desktop");
+  answer = () => undefined;
+  const lookups: string[] = [];
+  server.use(http.get("/api/dnd5e/encounters/7/history/:runId/uses/:useId", ({ params }) => {
+    lookups.push(String(params.useId));
+    return json(lookups.length === 1 ? { saved: false } : { saved: true, isEffective: true, operationId: "op", version: 42 });
+  }));
+  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  const apply = async (total: string) => {
+    const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
+    const field = review.getByLabelText("Healing");
+    await user.clear(field);
+    await user.type(field, total);
+    await user.click(review.getByRole("button", { name: "Apply" }));
+    await user.click(await screen.findByRole("button", { name: "Check saved action" }));
+  };
+  await apply("6");
+  await user.click(await screen.findByRole("button", { name: "Review action" }));
+  answer = () => ({ success: false, error: "This action has changed. Start a new use." });
+  await apply("7");
+  await screen.findByText("Saved. See Activity for the result.");
+  expect(lookups).toEqual([lookups[0], lookups[0]]);
+  for (const request of requests()) expect(request.requestedEvents).toMatchObject([{ type: "useAction", values: { useId: lookups[0] } }]);
+  expect(requests()).toHaveLength(2);
+});
+
 test("switching slots resets an earlier mark and the roll, and a player can apply a marked slot at zero", async () => {
   const user = await startUse("desktop", { "slot:1": 4, "slot:2": 3, "slot:3": 3 });
   await user.click(await screen.findByRole("button", { name: /Cure Wounds.*Cleric/ }));
@@ -202,6 +229,10 @@ test("switching slots resets an earlier mark and the roll, and a player can appl
   await user.click(review.getByRole("button", { name: "Change targets" }));
   await user.click(screen.getByRole("button", { name: "Clear all" }));
   const pick = within(screen.getByRole("region", { name: "Cure Wounds action" }));
+  expect(pick.queryByText(/^(PC|Ally|Neutral)$/)).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(review.getByRole("button", { name: "Change targets" })).toBeVisible();
+  await user.click(review.getByRole("button", { name: "Change targets" }));
   await user.click(pick.getByRole("button", { name: new RegExp(pc.name) }));
   await user.click(pick.getByRole("button", { name: "Done" }));
   const prior = review.getByLabelText("I already used this slot");

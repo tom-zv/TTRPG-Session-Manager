@@ -355,7 +355,8 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       applied = await send(ids, versionFor(draft.seen));
     } catch { /* stays false */ }
     if (applied && currentDraft.current === pending) draft.onAccepted?.();
-    const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.());
+    // A retry can conflict with a late original. Look it up again before allowing another attempt.
+    const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.() || !!draft.use?.retryId);
     setDraft(value => value !== pending ? value : outcome ? { ...draft, ...(outcome.unconfirmed && use && { use: pending.use }), failed: true, sentTo: ids, ...outcome } : undefined);
   }
 
@@ -398,6 +399,10 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       return true;
     }
     if (draft.pending) return false;
+    if (draft.use?.picking && !force && !whole) {
+      change(({ use }) => ({ use: { ...use, picking: false } }));
+      return false;
+    }
     if (draft.was && !force && !whole) {
       dropRecipients();
       return false;

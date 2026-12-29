@@ -38,8 +38,8 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
   const target = picked.length === 1 ? picked[0] : undefined;
   const name = (row: DnD5eEntity) => memberLabel(row, isGm);
   const recipient = (row: DnD5eEntity): Recipient => ({
-    instanceId: row.instanceId, name: name(row), affiliation: row.affiliation ?? (row.role === "pc" ? "party" : "enemy"),
-    ...(!isGm && (row.identity?.disguised || !directBenefitTarget(row, row)) && { issue: "Choose a friendly target." }),
+    instanceId: row.instanceId, name: name(row),
+    ...(isGm && { affiliation: row.affiliation ?? (row.role === "pc" ? "party" : "enemy") }),
   });
   const needsDamage = weapon && (use.attack === "hit" || use.attack === "critical");
   const defenses = useDamagePreview(isGm && target && needsDamage ? {
@@ -75,8 +75,10 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
   const resolution = preview?.use.resolution;
   const parts = resolution?.kind === "attack" ? resolution.damage : [];
   const actorName = name(actor);
-  const issue = picked.map(recipient).find(person => person.issue)?.issue ??
-    (!weapon && target && board.hpDisplay(target) === "exact" && roster && deadForHealing(roster, target) ? "Choose a living creature." : undefined);
+  const issue = target && !isGm && (target.identity?.disguised || !directBenefitTarget(target, target))
+    ? "This target needs the GM. Choose another target or resolve it manually."
+    : !weapon && target && board.hpDisplay(target) === "exact" && roster && deadForHealing(roster, target)
+      ? "Choose a living creature." : undefined;
   let blocked = !targets.ready || !targets.actions ? "Waiting for the board." :
     !reviewed.ok ? reviewed.refusal.message :
     issue ?? (unavailable ? "Unavailable. If already marked on your sheet, check the box above." :
@@ -125,7 +127,7 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
       controllerRevision: actor.controllerRevision ?? 0, ...(needsDamage && facts && { defenses: facts }) };
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: intent.turn.runId, useId: request.useId });
   };
-  return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={entry.timing}
+  return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked." : "Touch · One creature within reach"}
     mode={picking ? "pick" : "prepare"} onBack={picking ? () => targets.editUse({ ...use, picking: false }) : back}
     onPark={!targets.held ? () => targets.dismiss(undefined, true) : undefined} onClose={leave}
@@ -144,7 +146,6 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
       change: prior => targets.editUse({ ...use, prior }) }}
     timing={coverage?.status === "assisted" ? coverage.byHand.join(" ") :
       weapon ? undefined : "For extra healing from other effects or items, use Heal instead."}
-    alert={draft.blocked ? "Both drafts have changes. Finish or cancel one before leaving." : undefined}
     submit={picking ? "Done" : draft.pending ? "Applying…" : "Apply"}
     blocked={picking ? undefined : blocked} onSubmit={apply} />;
 }

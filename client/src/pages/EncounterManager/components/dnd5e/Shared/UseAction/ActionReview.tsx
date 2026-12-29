@@ -12,7 +12,7 @@ type Id = DnD5eEntityState["instanceId"];
 export type Mark = "Pass" | "Fail" | "Hit" | "Miss" | "Critical";
 export type Recipient = Pick<DnD5eEntityDetails, "name"> & {
   instanceId: Id;
-  affiliation: Affiliation;
+  affiliation?: Affiliation;
   detail?: string;
   outcome?: string;
   mark?: Mark;
@@ -65,7 +65,7 @@ function Target({ target: t, review: p }: { target: Recipient; review: ReviewPro
   const buttons = p.onMark && p.marks;
   const selected = p.targets.some(row => t.instanceId === row.instanceId);
   const name = <span className={s.name}><strong>{t.name}</strong>
-    {t.affiliation !== "enemy" && <small>{t.affiliation === "party" ? "PC" : t.affiliation === "ally" ? "Ally" : "Neutral"}</small>}</span>;
+    {t.affiliation && t.affiliation !== "enemy" && <small>{t.affiliation === "party" ? "PC" : t.affiliation === "ally" ? "Ally" : "Neutral"}</small>}</span>;
   if (p.mode === "pick") return <button type="button" aria-pressed={selected} className={s.choice}
     onClick={() => p.onPick?.(t.instanceId)}>
     <span className={s.box}>{selected && <FiCheck />}</span>
