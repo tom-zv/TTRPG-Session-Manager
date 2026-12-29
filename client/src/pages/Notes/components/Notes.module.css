@@ -651,7 +651,7 @@
   }
 }
 
-.documentBody [data-revealed] {
+.documentArea [data-revealed] {
   border-radius: var(--radius-sm);
   animation: revealPassage 1.6s ease-out;
 }

@@ -1,0 +1,50 @@
+.panel {
+  flex: none;
+  max-height: 33%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--note-line);
+  background: var(--note-chrome);
+  font-size: var(--fs-sm);
+}
+
+.bar,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  background: var(--note-chrome);
+}
+
+.bar > :first-child {
+  margin-right: auto;
+}
+
+.row {
+  width: 100%;
+  border-top: 1px solid var(--note-line);
+  border-radius: 0;
+  background: var(--note-page);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.messages {
+  display: grid;
+  flex: 1 1 18rem;
+  min-width: 0;
+}

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Component, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject, type SetStateAction } from "react";
 import {
   FiAlertTriangle,
+  FiCheckSquare,
   FiClock,
   FiEdit2,
   FiInbox,
@@ -29,9 +30,11 @@ import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { NotesApiError } from "../api/notesApi.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote, useNoteTree, useReloadNote } from "../api/query/useNoteQueries.js";
+import { useCueCheck } from "../hooks/useCueCheck.js";
 import { useCuePlacement } from "../hooks/useCuePlacement.js";
 import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
+import type { CueRow } from "../services/cueCheck.js";
 import type { CueTarget, RenderedNote } from "../services/cueTargets.js";
 import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
 import { movedLine } from "../services/movedPassage.js";
@@ -53,6 +56,7 @@ import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js"
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { CreateLinkedNote } from "./CreateLinkedNote.js";
 import { canLinkPhrase, CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
+import { CueCheck } from "./CueCheck.js";
 import { CueShelf } from "./CueShelf.js";
 import { NoteEditor } from "./NoteEditor/NoteEditor.js";
 import { HistoryDialog, type ShownText } from "./NoteHistory/HistoryDialog.js";
@@ -498,6 +502,13 @@ export function NoteView({
     onIntentDone?.(token);
   };
 
+  const revealLine = (body: HTMLElement, line: number) => {
+    const found = findShownBlock(body, line);
+    if (!found) return;
+    holdLanding(() => findShownBlock(body, line)?.scrollIntoView({ block: "center" }));
+    markRevealed(found);
+  };
+
   // After the reader position is restored, so a reveal wins over the remembered scroll.
   useLayoutEffect(() => {
     const pendingIntent = pendingIntentFor("reveal");
@@ -506,15 +517,7 @@ export function NoteView({
     if (currentEdit || note.isError) return finishIntent(pendingIntent.token);
     // Wait for the current file, since the hit's line comes from the saved text.
     if (!note.data || note.isFetching || !bodyRef.current) return;
-    const body = bodyRef.current;
-    const found = findShownBlock(body, pendingIntent.line);
-    if (found) {
-      holdLanding(() => {
-        const at = findShownBlock(body, pendingIntent.line);
-        if (at) at.scrollIntoView({ block: "center" });
-      });
-      markRevealed(found);
-    }
+    revealLine(bodyRef.current, pendingIntent.line);
     finishIntent(pendingIntent.token);
   });
 
@@ -651,6 +654,24 @@ export function NoteView({
     return edit?.path === path ? edit : null;
   };
   const shownText = shownTextOf(currentEdit);
+  const check = useCueCheck(editable && isActive ? path : null, shownText?.content);
+  const checkButton = useRef<HTMLButtonElement | null>(null);
+  const checkNow = (button?: HTMLButtonElement) => {
+    if (button) checkButton.current = button;
+    const shown = shownTextOf(latestEdit());
+    if (shown) void check.start(shown.content);
+  };
+  const [shelfTarget, setShelfTarget] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (!shelfTarget) return;
+    const target = readerRef.current?.querySelector<HTMLElement>(`[data-cue-range="${shelfTarget}"]`);
+    if (target) {
+      target.scrollIntoView({ block: "nearest" });
+      markRevealed(target);
+    }
+    setShelfTarget(null);
+  }, [shelfTarget]);
+
   const historyBlocked = currentEdit?.restoreChecking
     ? "This draft is still being checked against the file on disk. Nothing can be restored until then."
     : hasRecovery && currentEdit && currentEdit.vaultId !== null && currentEdit.vaultId !== vaultId
@@ -844,6 +865,31 @@ export function NoteView({
   const actionCount = cues.length;
   const shelf = useMemo(() => cues.filter(cue => cue.form === "shelf"), [cues]);
   const shelfOpen = shelfChoice ?? shelf.length > 0;
+  const closeCheck = () => {
+    check.close();
+    // Edit and resizing can replace the original toolbar button.
+    const trigger = checkButton.current?.isConnected ? checkButton.current
+      : readerRef.current?.querySelector<HTMLButtonElement>('header button[aria-label="Check cues"], header button[aria-label="Note actions"]');
+    (trigger ?? titleRef.current)?.focus();
+  };
+  const revealCue = (row: CueRow) => {
+    const edit = latestEdit();
+    const shown = shownTextOf(edit);
+    if (!shown || !check.run) return;
+    const before = check.run.text;
+    const line = movedLine(before, shown.content, row.line);
+    if (edit) return showPassage(edit.place, { line });
+    if (row.form === "shelf") {
+      const cue = before === shown.content ? row : shelf.find(item => item.action.label === row.label
+        && shown.content.slice(0, item.range.start).split(/\r\n|\r|\n/).length === line);
+      if (cue) {
+        setShelfChoice(true);
+        setShelfTarget(`${cue.range.start}-${cue.range.end}`);
+        return;
+      }
+    }
+    if (bodyRef.current) revealLine(bodyRef.current, line);
+  };
   const phraseTarget = dialog && "phrase" in dialog ? dialog.phrase : null;
   const addingAtTop = dialog && "offset" in dialog && dialog.headingLabel === undefined;
   const dialogSubtitle = dialog && "offset" in dialog
@@ -926,6 +972,12 @@ export function NoteView({
       disabled: !isReading,
       onClick: () => setShelfChoice(!shelfOpen),
     }, {
+      label: "Check cues",
+      icon: <FiCheckSquare aria-hidden="true" />,
+      iconOnly: true,
+      disabled: !isReading,
+      onClick: checkNow,
+    }, {
       label: "History",
       icon: <FiClock aria-hidden="true" />,
       title: "Earlier versions of this note",
@@ -997,6 +1049,18 @@ export function NoteView({
         {/* The editor puts its commands here, where Edit was. */}
         <div ref={setCommandsSlot} className={styles.editorCommands} hidden={!currentEdit} />
       </header>
+
+      {editable && check.run && (
+        <CueCheck
+          count={check.run.count}
+          rows={check.run.rows}
+          error={check.run.error}
+          stale={check.stale}
+          onCheck={() => checkNow()}
+          onClose={closeCheck}
+          onReveal={revealCue}
+        />
+      )}
 
       {failure && (
         <div role="alert" className={styles.failureBanner}>
