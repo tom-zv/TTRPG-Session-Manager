@@ -333,15 +333,18 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         !historyId(useId) || !id(controllerRevision) || !parsed.ok || !historyId(parsed.value.turn.runId) ||
         (proposalRevision !== undefined && !id(proposalRevision))) return false;
       const { targets, rolls } = parsed.value;
-      // A save names what the GM saw for every target, in the order they are listed.
+      if (!targets.length || new Set(targets.map(target => target.instanceId)).size !== targets.length) return false;
       if (rolls.kind === "save") {
-        return defenses === undefined && id(saveDc) && targets.length > 0 &&
-          new Set(targets.map(target => target.instanceId)).size === targets.length &&
-          Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
+        if (defenses !== undefined || !id(saveDc)) return false;
+        // Only a damaging save needs the reviewed defenses of every target.
+        if (parsed.value.definition.key !== "xphb/fireball") return saveDefenses === undefined;
+        return Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
           targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
       }
-      return saveDefenses === undefined && saveDc === undefined && targets.length === 1 &&
-        (defenses === undefined || knownDefenseFacts(defenses, targets[0].instanceId));
+      if (saveDefenses !== undefined || saveDc !== undefined) return false;
+      if (rolls.kind === "buff") return defenses === undefined;
+      const hit = rolls.kind === "attack" && rolls.grade !== "miss";
+      return targets.length === 1 && (hit ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
     }
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":

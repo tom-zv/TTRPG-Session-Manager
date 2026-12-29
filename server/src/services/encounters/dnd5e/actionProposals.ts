@@ -49,11 +49,12 @@ function canPropose(state: DnD5eEncounterState, intent: UseIntent, profile: Enti
 }
 
 /** Preserve the GM's selection for a slot-only change. Damage always comes from the new submission. */
-function carryReview(previous: StoredProposal, intent: UseIntent, dc: number): ProposalReview | undefined {
+function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
   const old = previous.review;
-  if (!old || intent.rolls.kind !== "save") return;
+  if (!old || intent.rolls.kind === "heal") return;
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
-  const marks = dc === previous.dc ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
+  if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
+  const marks = dc === previous.dc && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
     target.instanceId === instanceId && old.targets.some(row => sameJson(row, target)))) : [];
   return { targets, rolls: { ...intent.rolls, marks } };
 }
@@ -64,9 +65,9 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (viewer.isGm || (previous && (previous.status !== "returned" || previous.requesterId !== viewer.userId ||
       !sameSource(previous.intent, intent))) ||
       (!previous && await actionModel.findUse(run, useId, db))) throw changed();
-  if (intent.definition.key !== "xphb/fireball" || intent.source.kind !== "pcSpell" || intent.rolls.kind !== "save" ||
-      intent.rolls.damage === undefined || intent.rolls.marks.length || intent.turn.runId !== run.runId) {
-    throw new ValidationError("Send the Fireball damage total. The GM records saves.");
+  if (intent.source.kind !== "pcSpell" || intent.rolls.kind === "heal" || intent.turn.runId !== run.runId ||
+      (intent.rolls.kind === "save" && intent.rolls.marks.length)) {
+    throw new ValidationError("Send the action without saving throw results. The GM records saves.");
   }
   const id = intent.actor.templateId;
   const [profile] = await getCombatProfiles([id], db);
@@ -80,8 +81,8 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const { use, issues } = result.preview;
   const problem = issues.find(issue => issue.code !== "unanswered" || issue.instanceId === undefined);
   if (problem) throw new HttpError(409, problem.message);
-  if (!use.applies || use.resolution.kind !== "save" || !use.castLevel) throw unavailable();
-  const dc = use.resolution.dc;
+  if (!use.applies || use.resolution.kind === "heal" || !use.castLevel) throw unavailable();
+  const dc = use.resolution.kind === "save" ? use.resolution.dc : undefined;
   const review = previous && carryReview(previous, intent, dc);
   return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,
     status: "pending", dc, castLevel: use.castLevel, ...(review && { review }) };
@@ -93,10 +94,10 @@ export type IncomingProposal = Exclude<ProposalCommand, { kind: "return" }> |
 
 function returnReview(original: UseIntent, input: Record<string, unknown>): ProposalReview {
   const parsed = parseUseIntent({ ...original, targets: input.targets, rolls: input.rolls });
-  if (!parsed.ok || parsed.value.rolls.kind !== "save") throw new ValidationError("Check the review.");
+  if (!parsed.ok || parsed.value.rolls.kind === "heal" || parsed.value.rolls.kind !== original.rolls.kind) throw new ValidationError("Check the review.");
   const { targets, rolls } = parsed.value;
   const ids = new Set(targets.map(row => row.instanceId));
-  if (ids.size !== targets.length || rolls.marks.some(row => !ids.delete(row.instanceId))) {
+  if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId)))) {
     throw new ValidationError("Check the save marks.");
   }
   return { targets, rolls };
@@ -141,7 +142,8 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   const row = await proposals.find(db, run, request.useId);
   if (!row && proposalRevision === undefined) return;
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
-      !sameSource(row.intent, intent) || !sameJson(row.intent.payment, intent.payment) || row.dc !== request.saveDc) throw changed();
+      !sameSource(row.intent, intent) || !sameJson(row.intent.payment, intent.payment) ||
+      !sameJson(row.intent.replaces, intent.replaces) || row.dc !== request.saveDc) throw changed();
   const { requesterId } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();

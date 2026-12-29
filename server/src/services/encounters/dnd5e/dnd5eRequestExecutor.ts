@@ -36,6 +36,7 @@ import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import { approveProposal } from "./actionProposals.js";
+import type { ActionEffect } from "./actionEffects.js";
 import { assertNoSurvivalChoice, prepareActionUse } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
@@ -227,6 +228,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     reversal?: Extract<Awaited<ReturnType<typeof prepareReversal>>, { ok: true }>;
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
+    private afterHit?: ActionEffect;
     private reviewer?: UserDB;
     /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     actionUse?: NewAction["actionUse"];
@@ -448,7 +450,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 this.reviewer = user;
                 this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
                     { userId: user.id, isGm: this.isGm }, this.campaign, prepared.hit);
-                if (action.values.saveDefenses) await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
+                if (action.values.intent.source.kind === "pcSpell") await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
+                this.afterHit = prepared.lasting;
+            } else if (prepared.lasting) {
+                // The initial save can end the caster's own new concentration immediately.
+                const { change, context } = prepared.lasting;
+                const board = rosterState(this.state);
+                const prior = normalizeEffects(board);
+                const next = changeEffects(prior, board, change, context);
+                if (!next) throw new Error("Review the current effect and its timing.");
+                this.effect = effectReplay(prior, next, change) ?? undefined;
             }
         }
         if (sheetUse) {
@@ -803,10 +814,29 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {
-            if (this.reviewedDamage) return this.applyReviewedDamage();
-            if (this.actionUse?.attack === "miss") return [];
-            if (!this.sheetEvents?.length) throw new Error("Missing action outcome.");
-            return this.sheetEvents.flatMap(event => this.applyRequested(event));
+            if (!this.actionUse) throw new Error("Missing action outcome.");
+            if (this.reviewedDamage) {
+                const applied = this.applyReviewedDamage();
+                const rider = this.afterHit;
+                if (rider?.change.type === "apply") {
+                    // Damage can bury the recipient or allocate other effects. A hit still
+                    // delivers its rider even when a defense prevented all the damage.
+                    const targets = rider.change.targets.filter(({ instanceId }) => !this.findEntity(instanceId).inGrave);
+                    if (targets.length) {
+                        const change = { ...rider.change, targets };
+                        this.effect = this.resolveEffect(change, rider.context);
+                        applied.push(...this.applyBoardStep({ type: "effect", values: change }));
+                    }
+                }
+                return applied;
+            }
+            if (this.effect) {
+                const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
+                this.applyEvent(replay);
+                return [replay];
+            }
+            // A miss or successful saves can leave only a slot and an Activity entry.
+            return this.sheetEvents?.flatMap(event => this.applyRequested(event)) ?? [];
         }
         if (requested.type === "reviewDamage") return this.applyReviewedDamage();
         if (requested.type === "roster" && this.prep) {

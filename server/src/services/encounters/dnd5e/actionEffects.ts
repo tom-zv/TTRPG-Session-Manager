@@ -1,0 +1,79 @@
+import type { PoolConnection } from "mysql2/promise";
+import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { UsePreview } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { fetchEffects, lockCatalogEffect, type EffectViewer } from "src/api/compendium/effects/effectModel.js";
+import { buildPack as spells } from "src/imports/5etools/encounterEffects/spells.js";
+import { buildPack as monsters } from "src/imports/5etools/encounterEffects/monsters.js";
+
+type Apply = Extract<EffectChange, { type: "apply" }>;
+export type ActionEffect = {
+  change: Apply | Extract<EffectChange, { type: "endConcentration" }>;
+  context?: EffectContext;
+};
+
+// Use the same reviewed records as the Effect Library installer. A spell or creature can
+// be imported on its own, before the group has installed any effect packs.
+const reviewed = new Map<string, EffectPreset>();
+function corePreset(key: string) {
+  if (!reviewed.has(key)) {
+    const pack = key.startsWith("core/spells/") ? spells([]) : monsters([]);
+    const entry = pack.effects.find(row => `core/${pack.family}/${row.key}` === key);
+    if (!entry) throw new Error("No reviewed effect for this action.");
+    reviewed.set(key, entry.preset);
+  }
+  return reviewed.get(key)!;
+}
+
+// Display edits can follow the action. The snapshot never carries catalog links,
+// source descriptions or private reference text out to the board.
+function rules({ conditions, concentration, duration, endsWhen, saves, reminders, damageTiming, variants }: EffectPreset) {
+  return { conditions, concentration, duration, endsWhen, saves, reminders, damageTiming, variants };
+}
+
+async function actionPreset(db: PoolConnection, viewer: EffectViewer, key: string): Promise<Pick<Apply, "preset" | "origin">> {
+  const core = corePreset(key);
+  const id = await lockCatalogEffect(db, key);
+  const [row] = id === undefined ? [] : await fetchEffects(db, viewer, id);
+  if (id !== undefined && (!row?.official || !sameJson(rules(row.preset), rules(core)))) {
+    throw new Error("The reviewed effect changed or is unavailable. Use the sheet and Effect to resolve this action.");
+  }
+  const { name, category, glyph, tint } = row?.preset ?? core;
+  return {
+    preset: { name, category, glyph, tint, ...rules(core) },
+    ...(row && { origin: { id: row.id, revision: row.revision } }),
+  };
+}
+
+/** Resolve the initial gate once. A repeat save belongs to the frozen application, never to the hit. */
+export async function prepareActionEffect(db: PoolConnection, viewer: EffectViewer, preview: UsePreview,
+  templates: ReadonlyMap<number, DnD5eEntityDetails>): Promise<ActionEffect | undefined> {
+  const { lasting, intent, use: { resolution } } = preview;
+  const source = intent.actor.instanceId;
+  const targets: Apply["targets"] = [];
+  if (lasting) for (const { instanceId, templateId } of lasting.recipients) {
+    const immunities = templates.get(templateId)?.conditionImmunities ?? [];
+    const suppress = lasting.conditions.filter(condition => {
+      const matching = immunities.filter(row => row.conditionName.toLowerCase() === condition);
+      if (matching.some(row => !row.conditionNote?.trim())) return true;
+      if (matching.length) throw new Error("A conditional immunity needs a ruling. Use the manual tools for this action.");
+      return false;
+    });
+    // The crawler's paralysis depends on poison. Immunity to paralysis alone leaves the poison in place.
+    if (suppress.includes("poisoned") || (suppress.length && suppress.length === lasting.conditions.length)) continue;
+    targets.push({ instanceId, ...(suppress.length && { overrides: { suppress } }) });
+  }
+  if (!lasting || !targets.length) {
+    // Starting a concentration spell breaks the earlier hold even if every target saves.
+    if (intent.replaces) return { change: { type: "endConcentration", instanceId: source } };
+    return;
+  }
+  const preset = await actionPreset(db, viewer, lasting.preset);
+  return {
+    change: { type: "apply", source, targets, ...preset,
+      ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
+    ...(resolution.kind === "save" && { context: { sourceDC: resolution.dc } }),
+  };
+}

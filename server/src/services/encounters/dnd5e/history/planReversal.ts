@@ -82,8 +82,8 @@ function fullyPrevented({ reviewedDamage, appliedEvents, changes, writeKeys }: A
 
 function boundary(action: ActionRecord) {
   if (fullyPrevented(action)) return false;
-  // A miss, or a blast nobody took damage from. Its sheet change is reversed with it.
-  if (action.actionUse && (action.actionUse.attack || action.reviewedDamage) && !action.appliedEvents.length && !action.changes.length) return false;
+  // A miss, immunity or successful saves may leave just the original use and its sheet change.
+  if (action.actionUse && !action.appliedEvents.length && !action.changes.length) return false;
   return !action.appliedEvents.length || !action.writeKeys.length ||
     action.appliedEvents.some(event => !reversible.has(event.type)) ||
     action.changes.some(change => change.scope === "board" && ("phase" in change.before || "phase" in change.after));
@@ -120,13 +120,15 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   };
 
   if (action.actionUse) {
-    const { actor, targets: [target] } = action.actionUse.request.intent;
+    const { actor, targets } = action.actionUse.request.intent;
     const caster = entity(actor.instanceId);
-    const recipient = entity(target.instanceId);
     if (action.actionUse.attack || !caster || caster.templateId !== actor.templateId ||
-        caster.inGrave || caster.inReserve || caster.hidden || !controls(actor.instanceId) ||
-        !recipient || recipient.templateId !== target.templateId ||
-        !directBenefitTarget(recipient, profile(target.instanceId))) return false;
+        caster.inGrave || caster.inReserve || caster.hidden || !controls(actor.instanceId)) return false;
+    for (const target of targets) {
+      const recipient = entity(target.instanceId);
+      if (!recipient || recipient.templateId !== target.templateId ||
+          !directBenefitTarget(recipient, profile(target.instanceId))) return false;
+    }
   }
   if (action.reviewedDamage) {
     // Recipients that took nothing have no event below, and an amount-only event cannot check its source.

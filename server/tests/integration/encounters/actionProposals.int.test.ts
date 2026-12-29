@@ -49,8 +49,8 @@ async function battle() {
   const controllerRevision = (await getCombatProfiles([t.lin]))[0].controllerRevision;
   const useId = crypto.randomUUID();
   const send = { kind: "send", useId, revision: 0, controllerRevision, intent } satisfies ProposalCommand;
-  const review: ProposalReview = { targets: [ally, hidden], rolls: { kind: "save", damage: 13,
-    marks: [{ instanceId: ORIN, mark: "pass" }, { instanceId: CAPTAIN, mark: "fail" }] } };
+  const review = { targets: [ally, hidden], rolls: { kind: "save", damage: 13,
+    marks: [{ instanceId: ORIN, mark: "pass" }, { instanceId: CAPTAIN, mark: "fail" }] } } satisfies ProposalReview;
   const approval: UseActionRequest = { useId, controllerRevision, proposalRevision: 1, saveDc: spell.dc,
     intent: { ...intent, ...review }, saveDefenses: review.targets.map(row => ({ status: "known", targetId: row.instanceId, defenses: [] })) };
   const base = `/api/dnd5e/encounters/${encounterId}/history/${runId}`;

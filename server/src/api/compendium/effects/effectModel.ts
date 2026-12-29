@@ -102,6 +102,14 @@ export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, ids
   return rows;
 }
 
+/** A hidden or deleted installation still owns its key. Never fall back to a built-in over it. */
+export async function lockCatalogEffect(db: PoolConnection, key: string): Promise<number | undefined> {
+  const [rows] = await db.execute<(RowDataPacket & { id: number })[]>(
+    "SELECT id FROM dnd5e.effects WHERE import_key = ? FOR UPDATE", [key],
+  );
+  return rows[0]?.id;
+}
+
 export async function lockEffect(db: PoolConnection, id: number) {
   await db.execute("SELECT id FROM dnd5e.effects WHERE id = ? FOR UPDATE", [id]);
 }

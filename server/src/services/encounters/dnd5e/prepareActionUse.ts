@@ -1,3 +1,5 @@
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { prepareActionEffect, type ActionEffect } from "./actionEffects.js";
 import type { ApprovedProposal } from "./actionProposals.js";
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -28,7 +30,7 @@ import { readMasteries } from "./monkMastery.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
-type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse } & (
+type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
   | { heal: Extract<DnD5eEncounterEvent, { type: "heal" }> }
   | { hit?: DamageRequest }
 );
@@ -80,6 +82,25 @@ export async function assertNoSurvivalChoice(db: PoolConnection, viewer: PcSheet
   })) throw new Error("A target can choose to stay above 0 HP. Cast from the sheet and use Damage.");
 }
 
+/** One printed weapon or spell attack. The rider on a hit is independent of the HP change. */
+function attackOutcome(state: DnD5eEncounterState, request: UseActionRequest, outcome: UseOutcome) {
+  const { defenses, intent: { actor, targets: [target], turn: { runId } } } = request;
+  const { result: attack, effect } = outcome;
+  if (attack === "miss" && !defenses) return { attack, hit: undefined } as const;
+  if ((attack !== "critical" && attack !== "hit") || !defenses || effect.kind !== "damage" ||
+    (attack === "critical" && defenses.criticalProtection)) throw new Error("Review the hit and target defenses.");
+  const { portions, share } = effect;
+  if (damageRulingChoices({ targetId: target.instanceId, mode: "rolled", portions, share, defenses: defenses.defenses }).size) {
+    throw new Error("A target's defense needs a ruling. Use Damage.");
+  }
+  const hit: DamageRequest = {
+    encounterId: state.id, runId, source: actor, actionSource: { kind: "combatant", instanceId: actor.instanceId }, mode: "rolled",
+    expression: String(portions.reduce((sum, part) => sum + part.amount, 0)), portions,
+    recipients: [{ recipient: target, facts: defenses, share }],
+  };
+  return { attack, hit } as const;
+}
+
 /**
  * Only the locked copy and exact grant decide what to mark. Never accept a client HP or sheet command.
  * `viewer` judges the targets and the route. For an approved submission the sheet and its records are
@@ -90,7 +111,7 @@ export async function prepareActionUse(
   authority: PcEncounterAuthority, viewer: PcSheetViewer, request: UseActionRequest, approval?: ApprovedProposal,
 ): Promise<Prepared> {
   const requestedBy = approval?.requesterId;
-  const { intent, defenses, saveDefenses, saveDc } = request;
+  const { intent, saveDefenses, saveDc } = request;
   const { actor, targets, turn: { runId } } = intent;
   const find = ({ instanceId, templateId }: UseMember) =>
     state.entityStates.find(row => row.instanceId === instanceId && row.templateId === templateId);
@@ -106,12 +127,27 @@ export async function prepareActionUse(
   const [target] = targets;
   const roster = rosterState(state);
   const board = actionBoardFacts(roster, runId, viewer.isGm, member, recipients, id => profiles.get(id));
+  const templates = new Map<number, DnD5eEntityDetails>();
+  if (viewer.isGm && (intent.definition.key === "xphb/hold-person" || intent.definition.key === "xphb/ray-of-sickness" ||
+      intent.definition.key === "xmm/carrion-crawler/paralyzing-tentacles")) {
+    for (const participant of board.participants) {
+      const id = participant.templateId;
+      if (!templates.has(id)) {
+        const row = await readEntity(db, id);
+        if (!row) throw new Error("A target's stat block is no longer available.");
+        templates.set(id, dnd5eEntityDbToDomain(row));
+      }
+      participant.creatureType = templates.get(id)?.creatureType;
+    }
+  }
   const resolve = (subject: UseSubject) => {
     const result = reviewUse(intent, subject, board);
     if (!result.ok) throw new Error(result.refusal.message);
     const problem = useCommitIssue(result.preview);
     if (problem) throw new Error(result.preview.issues[0]?.message ?? problem.message);
     if (result.preview.route !== "direct") throw new Error("The GM resolves this action.");
+    const { resolution } = result.preview.use;
+    if (resolution.kind === "save" && saveDc !== resolution.dc) throw new Error(`The save DC is ${resolution.dc}. Check the saves against it.`);
     return result.preview;
   };
   if (pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0, conditions: board.actor.conditions })) {
@@ -122,22 +158,16 @@ export async function prepareActionUse(
     if (!viewer.isGm) throw new Error("The GM resolves attacks.");
     const row = await readEntity(db, actor.templateId);
     if (!row) throw new Error("This stat block is no longer available.");
-    const { use, outcomes: [outcome] } = resolve({ kind: "creature", creature: dnd5eEntityDbToDomain(row) });
-    const { result: attack, effect } = outcome;
-    if (attack !== "miss" && attack !== "critical" && attack !== "hit") throw new Error("Review the attack.");
-    const record = { request, label: use.name, attack, ...(requestedBy !== undefined && { requestedBy }) } satisfies NonNullable<NewAction["actionUse"]>;
-    if (attack === "miss" && !defenses) return { record };
-    if (!defenses || effect.kind !== "damage" || (attack === "critical" && defenses.criticalProtection)) {
-      throw new Error("Review the hit and target defenses.");
+    const preview = resolve({ kind: "creature", creature: dnd5eEntityDbToDomain(row) });
+    const record = { request, label: preview.use.name };
+    if (preview.use.resolution.kind === "save") {
+      return { record, lasting: await prepareActionEffect(db, viewer, preview, templates) };
     }
-    return { record, hit: {
-      encounterId: state.id, runId, source: actor, actionSource: source, mode: "rolled",
-      expression: String(effect.portions.reduce((sum, part) => sum + part.amount, 0)), portions: effect.portions,
-      recipients: [{ recipient: target, facts: defenses, share: effect.share }],
-    } };
+    const { attack, hit } = attackOutcome(state, request, preview.outcomes[0]);
+    return { record: { ...record, attack }, hit };
   }
 
-  if (defenses || !authority.isBound(actor.templateId, actor.instanceId)) throw new Error("Use the character's active, bound copy.");
+  if (!authority.isBound(actor.templateId, actor.instanceId)) throw new Error("Use the character's active, bound copy.");
   if (intent.rolls.kind === "heal" && recipients.some(row => deadForHealing(roster, row))) throw new Error("Review the target before healing.");
   const before = authority.commandRow(member);
   let resolved: UsePreview | undefined;
@@ -155,30 +185,40 @@ export async function prepareActionUse(
   if (!resolved) throw new Error("Missing action outcome.");
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
   const effect = outcomes[0]?.effect;
-  let outcome: { heal: Extract<DnD5eEncounterEvent, { type: "heal" }> } | { hit: DamageRequest };
-  if (resolution.kind === "save") {
+  const record: NonNullable<NewAction["actionUse"]> = {
+    request, label: castLevel ? `${label} · level ${castLevel} slot` : label, ...(requestedBy !== undefined && { requestedBy }),
+  };
+  const lasting = await prepareActionEffect(db, owner, resolved, templates);
+  let prepared: Prepared = { record, lasting };
+  if (resolution.kind === "save" && resolution.damage) {
     if (!viewer.isGm || !saveDefenses) throw new Error("The GM resolves this action.");
-    if (saveDc !== resolution.dc) throw new Error(`The save DC is ${resolution.dc}. Check the saves against it.`);
     const hits = await saveRecipients(db, outcomes, saveDefenses);
     if (effect?.kind !== "damage") throw new Error("Missing damage outcome.");
     // One total for everyone. Each share is taken from it before that target's defenses.
-    outcome = { hit: {
+    prepared.hit = {
       encounterId: state.id, runId, source: actor, actionSource: source, mode: "rolled",
       expression: String(effect.portions.reduce((sum, part) => sum + part.amount, 0)), portions: effect.portions, recipients: hits,
-    } };
-  } else if (effect?.kind === "heal") {
-    outcome = { heal: { type: "heal", values: { source, amount: effect.amount, targetId: target.instanceId } } };
-  } else throw new Error("Missing healing outcome.");
-  const spell = intent.source.kind === "pcSpell";
-  const record = { request, label: castLevel ? `${label} · level ${castLevel} slot` : label, ...(requestedBy !== undefined && { requestedBy }) };
-  if (sheet.kind === "alreadyMarked") return { record: { ...record, alreadyMarked: true }, ...outcome };
+    };
+  } else if (resolution.kind === "attack") {
+    const { attack, hit } = attackOutcome(state, request, outcomes[0]);
+    record.attack = attack;
+    prepared.hit = hit;
+  } else if (resolution.kind === "heal") {
+    if (effect?.kind !== "heal") throw new Error("Missing healing outcome.");
+    prepared = { record, heal: { type: "heal", values: { source, amount: effect.amount, targetId: target.instanceId } } };
+  }
+  if (sheet.kind === "alreadyMarked") {
+    record.alreadyMarked = true;
+    return prepared;
+  }
 
+  const spell = intent.source.kind === "pcSpell";
   const { row, input } = result;
   const { pools, costs, monk } = reactionPayment(result);
   if (!costs.length || result.inventory) throw new Error("Use the manual tools for this sheet change.");
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };
-  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { hits: "hit" in outcome });
-  return { record, ...outcome, sheetUse };
+  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { hits: "hit" in prepared && !!prepared.hit });
+  return { ...prepared, sheetUse };
 }
