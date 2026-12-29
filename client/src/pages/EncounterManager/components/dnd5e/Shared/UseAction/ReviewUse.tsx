@@ -112,6 +112,9 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
     if (attack !== use.attack) targets.editUse({ ...use, attack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
+  const attackDice = resolution?.kind === "attack" ? "1d20+" + resolution.bonus : undefined;
+  const changeAttack = (attackTotal: string) =>
+    targets.editUse({ ...use, attackTotal, attack: undefined, otherTotals: undefined }, "");
   const pick = (id: number) => targets.toggle(id);
   const picking = use.picking;
   const coverage = preview?.use.coverage;
@@ -129,7 +132,9 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
     targets={picked.map(member => ({ ...recipient(member), outcome, mark: use.attack ? marks[use.attack] : undefined }))}
     roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={pick}
     onEditTargets={self ? undefined : () => targets.editUse({ ...use, picking: true })}
-    marks={weapon ? ["Hit", "Miss", "Critical"] : undefined} onMark={weapon ? (_, answer) => mark(answer) : undefined}
+    attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,
+      roll: () => changeAttack(String(rollDice(attackDice).total)) } : undefined}
+    marks={weapon && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={weapon ? (_, answer) => mark(answer) : undefined}
     amount={fields[0]} extraAmounts={fields.slice(1)}
     resource={pool && `${pool.current} of ${pool.capacity} left`}
     levels={slot ? payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` })) : undefined}

@@ -21,6 +21,7 @@ export interface ActionDraft {
   retryId?: string;
   prior?: boolean;
   attack?: "hit" | "critical" | "miss";
+  attackTotal?: string;
   picking?: boolean;
   /** Enough to check an uncertain reply without retaining the sheet or private defenses. */
   submitted?: { runId: string; useId: string };
@@ -204,6 +205,9 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
   const { damage, again, ...rest } = joins ? { ...latest, ...single.was, single: undefined } : { ...latest, single };
   return singleTarget({
     ...rest, dirty: true, ...selection,
+    // The grade and damage belong to the creature attacked, even for a single-target action.
+    ...(rest.use?.attack && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+      { input: "", use: { ...rest.use, attack: undefined, attackTotal: undefined, otherTotals: undefined } }),
     ...(rest.action === "effect" && { listed: joined(joined(rest.listed, rest.ids), selection.ids) }),
     people: new Map([...people ?? [], ...eligible]), again: again?.filter(id => selection.ids.includes(id)), damage,
     // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.

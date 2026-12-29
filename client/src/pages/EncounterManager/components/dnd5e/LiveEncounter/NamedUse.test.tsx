@@ -7,7 +7,7 @@ import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
-import { mira, WIND_USES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { creature, mira, WIND_USES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { NERIS_IDS, nerisVoss } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
@@ -44,6 +44,7 @@ let commands: PcSheetCommand[];
 let member: Partial<ReturnType<typeof entity>>;
 let version: number;
 let runId: string | null;
+let acting: number;
 /** What the server says to the next use. `undefined` is no answer. */
 let answer: () => unknown;
 
@@ -54,6 +55,7 @@ beforeEach(() => {
   member = {};
   version = 41;
   runId = null;
+  acting = 1;
   answer = () => ({ success: true });
   server.use(
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
@@ -77,7 +79,7 @@ beforeEach(() => {
     }),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(2, {
-    id: 7, version, currentTurn: runId ? 0 : 1, initiativeOrder: [PC, GOBLIN], nextInstanceId: 5,
+    id: 7, version, currentTurn: acting, initiativeOrder: [PC, GOBLIN], nextInstanceId: 5,
     entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, ...member }), entity({ instanceId: GOBLIN, templateId: goblin.templateId })],
   }) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
@@ -105,6 +107,7 @@ async function open(host: Host) {
 }
 async function startUse(host: Host, spent = {}) {
   runId = "11111111-1111-4111-8111-111111111111";
+  acting = 0;
   const { user, area } = await open(host);
   const button = area.getByRole("button", { name: "Use" });
   await waitFor(() => expect(button).toBeEnabled());
@@ -128,6 +131,38 @@ describe.each(HOSTS)("use an action from the quick sheet on %s", host => {
     } }] });
     expect(commands).toEqual([]);
   });
+});
+
+test("a GM can resolve a printed attack on the selection and a miss sends no damage", async () => {
+  runId = "11111111-1111-4111-8111-111111111111";
+  const block = creature([["Longsword", "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage."]],
+    { name: goblin.name, templateId: goblin.templateId });
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, { ...goblin, ...block }] })));
+  const { user } = await open("gm");
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("button", { name: pc.name }));
+  await user.keyboard("{/Control}");
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Use" }));
+  await user.click(await screen.findByRole("button", { name: /Longsword.*action/i }));
+  const review = within(await screen.findByRole("region", { name: "Longsword action" }));
+  const apply = review.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  await user.click(review.getByRole("button", { name: "Roll" }));
+  expect(review.getByLabelText("Attack total")).not.toHaveDisplayValue("");
+  await user.click(review.getByRole("button", { name: "Miss" }));
+  await user.click(review.getByRole("button", { name: /^Remove / }));
+  expect(apply).toBeDisabled();
+  await user.click(review.getByRole("button", { name: "Change targets" }));
+  await user.click(review.getByRole("button", { name: new RegExp(pc.name) }));
+  await user.click(review.getByRole("button", { name: "Done" }));
+  expect(apply).toBeDisabled();
+  await user.click(review.getByRole("button", { name: "Miss" }));
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { intent: {
+    actor: { instanceId: GOBLIN }, targets: [{ instanceId: PC }], rolls: { kind: "attack", grade: "miss" },
+  } } }]);
 });
 
 test("canceling a rolled draft leaves the sheet and board alone", async () => {
