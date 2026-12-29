@@ -230,3 +230,29 @@ test.each([["XPHB", "WoW"], ["WoW", "XPHB"]])("a %s Rogue can choose a custom Ro
   expect(options).toHaveLength(1);
   expect(options[0]).toHaveTextContent("Optional");
 });
+
+test.each([["XPHB", "Barbarian", "Shaman", "WoW"], ["WoW", "Shaman", "Barbarian", "XPHB"]])(
+  "a %s %s can choose a custom class but not %s from %s", async (held, name, otherName, other) => {
+    const user = userEvent.setup();
+    const base = realSheet("humanBard");
+    const id = "barbarian" as PcClassId;
+    const option = (catalogId: number, label: string, source: string, origin: "imported" | "homebrew" = "imported") =>
+      catalogOption({ id: catalogId, kind: "class", name: label, source, origin, edition: "2024" });
+    const first = option(980, name, held);
+    const origin = held === "WoW" ? { name, applied: ["effect.barbarian=WoW"] } : pcBuildOrigin(first);
+    const build: PcBuild = {
+      ...base.build, startingClassId: id, features: [], pools: [], spellSources: [],
+      classes: [{ id, origin, level: 1, hitDie: 12 }],
+      levels: [{ level: 1, classId: id, spells: [], hp: { method: "max", value: 12 } }],
+    };
+    const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+    const catalog = createFakeCatalog({ options: [first, option(981, otherName, other), option(982, otherName, "Optional", "homebrew")] });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+    await user.click(await stop.findByRole("button", { name: "Take this level in another class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    const options = await picker.findAllByRole("option", { name: /^(Barbarian|Shaman)\b/ });
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("Optional");
+  });

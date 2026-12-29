@@ -289,6 +289,18 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
     expect((await made.unchanged()).after.build.classes).toMatchObject([{ origin: { catalogId: rogue.id }, subclass: { catalogId: knife.id } }]);
   });
 
+  test.each(['XPHB', 'WoW'])('a Shaman keeps the %s Barbarian book\'s Elements by ID and gets Totems, not Primal Knowledge', async book => {
+    const made = await world(pinnedClasses(['barbarian', 'XPHB', 'Elements|WoW'], ['shaman', 'WoW', 'Elements|WoW']));
+    const [shaman, barbarian] = [await made.classOption('Shaman', 'WoW'), await made.classOption('Barbarian', 'XPHB')];
+    const parent = book === 'WoW' ? shaman : barbarian;
+    const elements = await made.subclassOf('Path of the Elements', parent, 'WoW');
+    await made.takeClasses([[ID, shaman, 3]]);
+    await made.takeSubclass(ID, elements);
+    const { after } = await made.unchanged();
+    expect(after.build.classes).toMatchObject([{ origin: { catalogId: shaman.id }, subclass: { catalogId: elements.id } }]);
+    expect(featuresOf(after, ID).filter(name => /Totem|Primal Knowledge/.test(name))).toEqual(['Totems']);
+  });
+
   test('a Warrior takes Eldritch Knight and casts from its list with third-caster slots', async () => {
     const made = await world(pinnedClasses(['warrior', 'WoW'], ['fighter', 'XPHB', 'Eldritch Knight|XPHB'], ['wizard', 'XPHB']));
     const [warrior, fighter] = [await made.classOption('Warrior', 'WoW'), await made.classOption('Fighter', 'XPHB')];
