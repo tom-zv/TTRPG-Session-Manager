@@ -58,6 +58,7 @@ import { monkVitals, reconcileMonk, retireMonkEffects } from "./pcMonk/state.js"
 import { availableBrewPools } from "./pcMonk/brewing.js";
 import { monkAttacks, monkSpellDcs, monkView } from "./pcMonk/projection.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
+import { withOneBeastSpell } from "./pcBeastSpell.js";
 import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -889,7 +890,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   const { entity, context } = input;
   const build = input.build ?? initialPcBuild(entity);
   const items = [...(input.inventory ?? [])];
-  const play = wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items);
+  const play = withOneBeastSpell(wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items), input.ranger?.beasts);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
     ...privatePaladinHp(build, play, entity.hp, input.currentHp),

@@ -1,4 +1,4 @@
-import type { BeastProperty, PetFamily } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
+import type { PetFamily } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import type { PcClassId, PcFeatureId, PcOriginRef, PcPoolId } from "./types.js";
 
 export const BEAST_FORMS = ["land", "sea", "sky"] as const;
@@ -17,11 +17,13 @@ export interface PrimalBeastGrant {
     specialized?: true;
     /** The weapon masteries the character holds, any of which can pay for the beast's. */
     masteries: WeaponMasteryPick[];
+    /** Counters an earlier Build granted for the beast's spell. Each is the same single use as `beastSpellSpent`. */
+    spellPools?: PcPoolId[];
   };
 }
 
-/** One answered weapon mastery: its owner, award, place in the answer and weapon. */
-export interface WeaponMasteryPick { ref: PcOriginRef; key: string; at: number; weapon: string; label: string }
+/** One answered weapon mastery: its owner, award and weapon. */
+export interface WeaponMasteryPick { ref: PcOriginRef; key: string; weapon: string; label: string }
 
 /** The weapon mastery to give up for the beast's, or none at all. The beast's family decides the property. */
 export type BeastMasteryAnswer = Pick<WeaponMasteryPick, "ref" | "key" | "weapon"> | "none";
@@ -32,7 +34,8 @@ export interface BeastMastery {
   featureId: PcFeatureId;
   /** A Long Rest was completed without a beast. The next summon may still answer. */
   open?: true;
-  given?: Omit<WeaponMasteryPick, "label"> & { property: BeastProperty };
+  /** The weapon of that one award, and the pet family it was given up for. No other weapon pays, and no other family uses it. */
+  given?: Omit<WeaponMasteryPick, "label"> & { family: PetFamily };
 }
 
 /** The present body. Its maximum HP, AC, attack, DC and dice are worked out from the Ranger on each read. */

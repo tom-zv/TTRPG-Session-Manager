@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import type { BeastMastery, PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
-import type { PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { companion, petHunter } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PlayTab } from "../play/PlayTab.js";
@@ -17,7 +17,7 @@ beforeEach(() => {
 
 const ids = { classId: "ranger" as PcClassId, featureId: companion };
 const longbow = { ref: `class:${ids.classId}` as const, key: "weapon-mastery-1", weapon: "weapon:longbow" };
-const slow: BeastMastery = { ...ids, given: { ...longbow, at: 0, property: "Slow" } };
+const slow: BeastMastery = { ...ids, given: { ...longbow, family: "wolf" } };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const pick = (name: string | RegExp) => screen.getByRole("combobox", { name });
 
@@ -124,18 +124,87 @@ test("the Long Rest gives up a mastery for the present beast without replacing i
   expect(recorder.runs[0]).not.toHaveProperty("rest.beast.replace");
 });
 
-test("the Long Rest replaces a beast by family, and an untouched mastery stays given up", async () => {
+test("a Long Rest that brings another family waits for a mastery for it, or none", async () => {
   const { user, recorder, changes } = rest(hunter({ beast: {}, play: { beastMastery: slow, beastSpellSpent: true } }));
   await user.click(screen.getByRole("checkbox", { name: /Summon a new beast/ }));
   expect(button("Finish long rest")).toBeDisabled();
   await user.selectOptions(pick("Pet family"), "bat");
-  expect(pick(/Weapon mastery to give up for Vex/)).toHaveDisplayValue("No change · Longbow stays given up");
+  expect(button("Finish long rest")).toBeDisabled();
+  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Longbow");
   expect(changes()).toHaveTextContent(/Bat · Beast of the Sky arrives/);
+  expect(changes()).toHaveTextContent(/Vex, in place of your Longbow mastery/);
   expect(changes()).toHaveTextContent(/Beast’s spell.*Ready again/);
+  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Give up none");
   await user.click(button("Finish long rest"));
-  expect(recorder.runs[0]).toMatchObject({ rest: { beast: { stamp: 5, replace: "slashing", family: "bat" } } });
+  expect(recorder.runs[0]).toMatchObject({ rest: { beast: { stamp: 5, replace: "slashing", family: "bat", mastery: "none" } } });
+});
+
+test("a Long Rest that brings the same family keeps an untouched mastery", async () => {
+  const { user, recorder } = rest(hunter({ beast: {}, play: { beastMastery: slow } }));
+  await user.click(screen.getByRole("checkbox", { name: /Summon a new beast/ }));
+  await user.selectOptions(pick("Pet family"), "wolf");
+  await user.selectOptions(pick("Strike damage"), "piercing");
+  expect(pick(/Weapon mastery to give up for Slow/)).toHaveDisplayValue("No change · Longbow stays given up");
+  await user.click(button("Finish long rest"));
+  expect(recorder.runs[0]).toMatchObject({ rest: { beast: { stamp: 5, replace: "piercing", family: "wolf" } } });
   expect(recorder.runs[0]).not.toHaveProperty("rest.beast.mastery");
 });
+
+/** The first summon with Longbow picked, before another window's change arrives. */
+async function watchedSummon(change: (sheet: PcSheet) => PcSheet) {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(adapter => <><PlayTab layout="compact" variant="full" /><button onClick={() => void adapter.refresh()}>Watch</button></>, {
+    sheet: hunter(), refresh: current => ({ ...change(hunter()), revisions: { ...current.revisions, build: current.revisions.build + 1 } }),
+  });
+  await user.click(button(/^Primal Companion/));
+  await user.selectOptions(pick("Pet family"), "bat");
+  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Longbow");
+  expect(button("Summon")).toBeEnabled();
+  screen.getByText("Watch").click();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/changed/);
+  expect(button("Summon")).toBeDisabled();
+  await user.click(button("Summon"));
+  expect(recorder.runs).toHaveLength(0);
+  return { user, recorder };
+}
+const withoutLongbow = (sheet: PcSheet) => {
+  const { masteries } = sheet.ranger!.beasts![0].warcraft!;
+  masteries.splice(0, 1);
+  return sheet;
+};
+
+test("a mastery that another window took away stops the summon until the player picks none", async () => {
+  const { user, recorder } = await watchedSummon(withoutLongbow);
+  await user.click(button("Give up none"));
+  await user.click(button("Summon"));
+  expect(recorder.runs[0]).toMatchObject({ action: { type: "summon", family: "bat" } });
+  expect(recorder.runs[0]).not.toHaveProperty("action.mastery.weapon");
+});
+
+test("a mastery that another window took away stops the summon until the player chooses again", async () => {
+  const { user, recorder } = await watchedSummon(withoutLongbow);
+  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Shortsword");
+  await user.click(button("Summon"));
+  expect(recorder.runs[0]).toMatchObject({ action: { mastery: { weapon: "weapon:shortsword" } } });
+});
+
+test("a Primal Companion that was given anew stops a summon prepared for the earlier one", async () => {
+  const { recorder } = await watchedSummon(sheet => {
+    sheet.ranger!.beasts![0].featureId = "later" as PcFeatureId;
+    return sheet;
+  });
+  expect(button("Summon")).toBeDisabled();
+  expect(recorder.runs).toHaveLength(0);
+});
+
+test.each([["bear", /Both HP maximums are/], ["wolf", /regain HP equal to/], ["fox", /speeds are 10 ft. higher/]] as const)(
+  "a %s out of range shows no active benefit", async (family, text) => {
+    const { user } = await open(hunter({ beast: { family } }));
+    expect(screen.getByText(text)).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: /within 60 ft/ }));
+    expect(await screen.findByText("Out of range")).toBeVisible();
+    expect(screen.queryByText(text)).toBeNull();
+  });
 
 test("a mastery chosen for another body stops the Long Rest until it is reviewed", async () => {
   const user = userEvent.setup();

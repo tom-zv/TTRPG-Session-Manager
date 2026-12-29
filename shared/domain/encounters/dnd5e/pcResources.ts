@@ -70,7 +70,8 @@ import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
-import { activeDeath, planPrimalBeast, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
+import { isBeastSpellPool, withBeastSpellReady, withOneBeastSpell } from "./pcBeastSpell.js";
+import { activeDeath, BEAST_SPELL_IN_COMBAT, planPrimalBeast, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
 import { setPoolSpent, setSpentCount } from "./pcPoolCounts.js";
@@ -228,6 +229,11 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   if (!pool) return conflict("resource", "The pool is unavailable.", "play");
   // Nothing is counted while the uses have no limit: a payment succeeds and the stored count stays.
   if (pool.unlimited) return { change: {} };
+  const beastSpell = isBeastSpellPool(sheet, poolId);
+  if (beastSpell) {
+    if (sheet.context.authority.kind !== "persistent") return conflict("liveAuthority", BEAST_SPELL_IN_COMBAT, "play");
+    if (kind === "spendPool" && sheet.play.beastSpellSpent) return conflict("resource", "Your beast’s spell is used until you finish a Long Rest.", "play");
+  }
   let count: number;
   switch (kind) {
     case "spendPool":
@@ -246,7 +252,9 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   if (count === pool.spent) return { change: {} };
   const spent = { ...sheet.play.spent };
   setPoolSpent(spent, pool, count);
-  return { change: { play: { ...sheet.play, spent } } };
+  const play = { ...sheet.play, spent };
+  if (!beastSpell) return { change: { play } };
+  return { change: { play: count ? withOneBeastSpell(play, sheet.ranger?.beasts) : withBeastSpellReady(play, sheet.ranger?.beasts) } };
 }
 
 function tradeUse(sheet: PcSheet, payerId: PcPoolId, poolId: PcPoolId, amount: number, repeat = false): Plan {
@@ -592,6 +600,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   if (typeof druidResult === "string") return conflict("resource", druidResult, "play");
   const beastIssue = restPrimalBeast(sheet, rested, benefits);
   if (beastIssue) return beastIssue;
+  if (long) for (const { warcraft } of sheet.ranger?.beasts ?? []) warcraft?.spellPools?.forEach(id => delete spent[id]);
   // Let departing forms remove their own temporary HP before offering the Blood rune.
   let tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
   const reduceExhaustion = long ? !build.rest?.keepExhaustion : sheet.ranger?.shortRest

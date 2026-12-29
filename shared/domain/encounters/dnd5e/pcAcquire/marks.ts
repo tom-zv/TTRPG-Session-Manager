@@ -89,6 +89,8 @@ export const PC_OWN_MARK = "own.";
 /** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
  * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
 export const PC_AWARD_MARK = "award.";
+/** A linked copy of a companion feature that no owner awarded (`settleBeastAwards`). */
+export const PC_COPY_MARK = "copy.";
 
 /**
  * A package pick Another feat set aside, on the background: `aside.<choice key>=<catalog ID>` (17-R1–R3). Only the server
@@ -152,7 +154,7 @@ export const pcTurnedDownOf = (mark: string): string | undefined => mark.startsW
 export const isPcUnsentMark = (mark: string): boolean => isPcLeftOut(mark) || mark.startsWith(PC_TURNED_DOWN_MARK);
 
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
+  || mark.startsWith(PC_AWARD_MARK) || mark === PC_COPY_MARK || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK)
   || isPcUnsentMark(mark) || mark.startsWith(PC_IMPROVEMENT_MARK);

@@ -13,7 +13,7 @@ import { Check, Entry, fits, NumberField, Pick } from "../artificer/Controls.js"
 import { CommandNote } from "../CommandNote.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { useCommand } from "../useCommand.js";
-import { FamilyChoice, MasteryChoice, MasteryNote, petReady, petSelection, Specialization, type PetDraft } from "./PetFamily.js";
+import { FamilyChoice, lostMastery, MasteryChoice, MasteryNote, petReady, petSelection, Specialization, type PetDraft } from "./PetFamily.js";
 import styles from "../artificer/Workshop.module.css";
 import play from "./PrimalCompanion.module.css";
 
@@ -90,7 +90,11 @@ function FormChoice({ grant, openFeature, children }: { grant: PrimalBeastGrant;
 function Summon({ desk, grant, openFeature }: { desk: Desk; grant: PrimalBeastGrant; openFeature?: OpenFeature }) {
   const { sheet, context } = usePcSheetAdapter();
   const [picked, pick] = useState<BeastDamage>();
-  const [pet, choosePet] = useState<PetDraft>({});
+  const [pet, setPet] = useState<PetDraft>({});
+  const choosePet = (next: PetDraft) => setPet({ ...next, featureId: grant.featureId });
+  const open = !!beastMastery(sheet)?.open;
+  // Another window can take the picked mastery, close its choice or give the feature anew. The player then decides again.
+  const outdated = (!!pet.featureId && pet.featureId !== grant.featureId) || lostMastery(grant, pet) || (!!pet.mastery && !open);
   const form = grant.warcraft ? pet.family && PET_FAMILIES[pet.family].form : grant.form;
   if (!form && !grant.warcraft) return <FormChoice grant={grant} openFeature={openFeature}>
     Choose the beast’s form first: Land, Sea or Sky. The choice belongs to Primal Companion, gained at Ranger level 3 in Build.
@@ -103,12 +107,16 @@ function Summon({ desk, grant, openFeature }: { desk: Desk; grant: PrimalBeastGr
     <p>{grant.warcraft ? "Choose its pet family and appearance." : "Choose what animal it looks like."} It appears in an empty space within 5 ft.</p>
     {grant.warcraft && <FamilyChoice grant={grant} value={pet} change={choosePet} />}
     {form && !onlyDamage(form) && <Pick<BeastDamage> label="Strike damage" choices={damageChoices(form)} value={picked} change={pick} />}
-    {pet.family && beastMastery(sheet)?.open && <MasteryChoice grant={grant} family={pet.family} value={pet} change={choosePet} />}
+    {pet.family && open && <MasteryChoice grant={grant} family={pet.family} value={pet} change={choosePet} />}
+    {outdated && <>
+      <p role="alert">Your character has changed since you made this choice. Choose the weapon mastery again, or give up none.</p>
+      <div className={styles.line}><Button size="sm" onClick={() => choosePet({ ...pet, mastery: open ? "none" : undefined })}>Give up none</Button></div>
+    </>}
     {bound && <p className={styles.hint}>Summon it on your sheet after this encounter.</p>}
     {down && <p className={styles.hint}>You can summon it once you have at least 1 HP.</p>}
     <div className={styles.line}>
-      <Button variant="primary" disabled={desk.locked || bound || down || !damage || !petReady(grant, pet)}
-        onClick={() => damage && void desk.run({ type: "summon", damage, ...petSelection(grant, pet) }, `${name} summoned.`)}>Summon</Button>
+      <Button variant="primary" disabled={desk.locked || bound || down || !damage || outdated || !petReady(grant, pet)}
+        onClick={() => damage && !outdated && void desk.run({ type: "summon", damage, ...petSelection(grant, pet) }, `${name} summoned.`)}>Summon</Button>
     </div>
   </Entry>;
 }

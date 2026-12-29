@@ -331,8 +331,6 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": { [`Choose an option ${REST}`]: nothing("Escape the Horde", "Multiattack Defense") },
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
-  "classFeature:pet specialization|ranger|xphb|6|wow": { "Choose your beast's specialization (changes with the beast)":
-    Object.fromEntries(["Cunning", "Ferocity", "Tenacity"].map(name => [name, [`uses of beast-${name.toLowerCase()}: fixed, all on long`]])) },
   "feat:elemental adept|xphb": { "Choose a damage type": nothing(...ELEMENTS) },
   "feat:elemental adept|phb": { "Choose a damage type": nothing(...ELEMENTS) },
   "classFeature:favored enemy|ranger|phb|1|phb": { "Choose a favored enemy": ENEMIES },
@@ -415,7 +413,7 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices } as never)).toMatchObject({ ok: true });
   });
 
-  describe.each([["every printing", true, 35, 4, 9], ["the default selection", false, 23, 3, 9]] as const)("choices found only in the text, %s", (_name, reprinted, asked, picked, species) => {
+  describe.each([["every printing", true, 34, 4, 9], ["the default selection", false, 22, 3, 9]] as const)("choices found only in the text, %s", (_name, reprinted, asked, picked, species) => {
     const selected = existsSync(data) ? new Map((reprinted ? pinnedRows() : pinnedRows(createSourceFilter())).map(row => [row.key, row])) : new Map<string, PcCatalogImportRow>();
 
     test("each asks its question, and each answer gives its own benefit alone", () => {
@@ -975,9 +973,6 @@ const expectValid = (row: PcCatalogImportRow) => expect(validatePcCatalogOption(
   kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
 } as never)).toMatchObject({ ok: true });
 
-const BEAST = ["Freedom of Movement [beast-cunning]: 1, long, cunning", "Haste [beast-ferocity]: 1, long, ferocity",
-  "Stoneskin [beast-tenacity]: 1, long, tenacity"].map(line => `Beast's ${line}`);
-
 describe.skipIf(!existsSync(data))("the armor models' weapons and speed, from the pinned records", () => {
   const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
   const EFA = (name: string) => `subclassFeature:${name}|artificer|efa|armorer|efa|3|efa`;
@@ -1077,7 +1072,8 @@ describe.skipIf(!existsSync(data))("counters and free casts, from the pinned rec
     ["subclassFeature:misty wanderer|ranger|xphb|fey wanderer|xphb|15|xphb", ["misty step@15: wis long"]],
     ["subclassFeature:dispelling recovery|cleric|xphb|arcana|au|6|au", ["dispel magic@6: 1 short"]],
     ["subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge", ["Ethereal Step [ethereal-step]: 1, short,long"]],
-    ["classFeature:pet specialization|ranger|xphb|6|wow", BEAST],
+    // The present beast's family decides, and the sheet keeps its one use with the beast.
+    ["classFeature:pet specialization|ranger|xphb|6|wow", []],
     ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow",
       ["Mystic Brew [mystic-brew]: 1, short,long", "Refreshing Dip Dice [refreshing-dip]: classLevel x0.5, manual"]],
     ["feat:arathi heritage|wow", ["Lethargy Resilience (back after 1d4 Long Rests) [lethargy-resilience]: 1, manual"]],

@@ -140,7 +140,7 @@ describe("Paladin Attack", () => {
   test("a mastery given up for a Hunter's beast is gone from the Paladin's own attacks", () => {
     const pc = step(armed(knight(5), "Battleaxe", "Warhammer"), next);
     const [{ id: classId }] = pc.build.classes;
-    const given = { ref: `class:${classId}` as const, key: "weapon-mastery-1", at: 0, weapon: "weapon:battleaxe", property: "Slow" as const };
+    const given = { ref: `class:${classId}` as const, key: "weapon-mastery-1", weapon: "weapon:battleaxe", family: "wolf" as const };
     const shared = { ...pc, play: { ...pc.play, beastMastery: { classId, featureId: "companion" as PcFeatureId, given } } };
     expect(plan(shared, attack("battleaxe", { mastery: { kind: "Topple", saved: false } })).ok).toBe(false);
     expect(plan(shared, attack("warhammer", { mastery: { kind: "Push", feet: 10, largeOrSmaller: true } })).ok).toBe(true);

@@ -1,13 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type { PcAcquireRequest, PcClassId, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAcquireRequest, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { asiFeatId } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { activeSpecialization, beastMastery, primalBeastCasting, primalBeastStats, primalCompanion } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
+import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
@@ -26,12 +30,25 @@ const whip = ["weapon:whip", "Whip"] as const;
 const long = { kind: "long", completed: true } as const;
 const short = { kind: "short", completed: true } as const;
 
-async function catalog(wider: boolean, extra: Parameters<typeof pinnedClasses> = []) {
+const SPECIALIZATIONS = [["cunning", "Cunning", "Freedom of Movement"], ["ferocity", "Ferocity", "Haste"], ["tenacity", "Tenacity", "Stoneskin"]] as const;
+/** Pet Specialization as imports gave it while Build asked for the specialization, with a counter for each spell. */
+const asked = {
+  groups: [{ id: "pet-specialization", label: "Choose your beast's specialization (changes with the beast)",
+    alternatives: SPECIALIZATIONS.map(([id, label]) => ({ id, label })) }],
+  resources: SPECIALIZATIONS.map(([id, , spell]) => ({ key: `beast-${id}`, label: `Beast's ${spell}`, capacity: { kind: "fixed" as const, amount: 1 },
+    recovery: [{ on: "long" as const, kind: "all" as const }], branch: { groupId: "pet-specialization", alternativeId: id } })),
+};
+const PET_SPECIALIZATION = "classFeature:pet specialization|ranger|xphb|6|wow";
+
+const pinnedFeat = (name: string) => (JSON.parse(readFileSync(join(pinnedData, "feats.json"), "utf8")) as { feat: { name: string; source: string }[] }).feat
+  .find(row => row.name === name && row.source === "XPHB")!;
+
+async function catalog({ wider = true, extra = [], feats = [], earlier = false }: Path) {
   const classFile = pinnedClasses(["ranger", "XPHB", "Beast Master|XPHB", "Hunter|XPHB", ...(wider ? ["Beast Master|PHB"] : [])],
     ["ranger", "PHB", "Beast Master|PHB"], ["hunter", "WoW", "Beast Master|WoW", "Hunter|WoW"], ...extra);
   // The weapons a mastery award offers come from the item file.
   const { baseitem: baseItems } = JSON.parse(readFileSync(join(pinnedData, "items-base.json"), "utf8")) as { baseitem: object[] };
-  if (wider) return pinnedWorld({ throughLevel: TOP, classFile, baseItems });
+  if (wider) return pinnedWorld({ throughLevel: TOP, classFile, baseItems, feats: feats.map(pinnedFeat) }, earlier ? { [PET_SPECIALIZATION]: { metadata: asked } } : {});
   // The default sources drop the reprinted books after the converter has resolved every copy.
   const app = await pinnedWorld({});
   const plan = buildPcCatalogImportPlan({
@@ -39,15 +56,17 @@ async function catalog(wider: boolean, extra: Parameters<typeof pinnedClasses> =
     backgrounds: { background: [] }, itemsBase: { baseitem: baseItems }, items: { item: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
   }, createSourceFilter());
   plan.rows = plan.rows.filter(row => (row.kind !== "classFeature" && row.kind !== "subclassFeature") || (row.level ?? 0) <= TOP);
+  if (earlier) plan.rows.find(row => row.key === PET_SPECIALIZATION)!.content.metadata = asked;
   const { failed } = await import5eToolsPcCatalog(plan, { revision: "pinned", mode: "upsert", continueOnError: false });
   expect(failed).toEqual([]);
   return app;
 }
 
-interface Path { wider?: boolean; klass?: "Hunter" | "Ranger"; subclass?: string; book?: string; level?: number; extra?: Parameters<typeof pinnedClasses> }
+interface Path { wider?: boolean; klass?: "Hunter" | "Ranger"; subclass?: string; book?: string; level?: number; extra?: Parameters<typeof pinnedClasses>; feats?: string[]; earlier?: boolean }
 /** Beast Mastery is the Hunter's own Beast Master. Survival borrows the revised Ranger's. */
-async function world({ wider = true, klass: name = "Hunter", subclass = "Beast Master", book = "WoW", level = 3, extra }: Path = {}) {
-  const app = await catalog(wider, extra);
+async function world(path: Path = {}) {
+  const { klass: name = "Hunter", subclass = "Beast Master", book = "WoW", level = 3 } = path;
+  const app = await catalog(path);
   const options = await app.previewOptions();
   const klass = options.find(row => row.kind === "class" && row.name === name && row.source === (name === "Hunter" ? "WoW" : "XPHB"))!;
   const master = options.find(row => row.kind === "subclass" && row.name === subclass && row.source === book
@@ -56,21 +75,48 @@ async function world({ wider = true, klass: name = "Hunter", subclass = "Beast M
   const award = klass.choices.find(isPcMasteryChoice)!.key;
   const { changedAcquisitions, previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
     changedAcquisitions(previous: PcSheet["build"], next: PcSheet["build"]): object[];
-    previewAcquire(base: object, items: object[], answers: object, catalog: object): { requests: PcAcquireRequest[] };
+    previewAcquire(base: object, items: object[], answers: object, catalog: object): { requests: PcAcquireRequest[]; nodes: { id: string; option: { name: string } }[] };
   };
-  const advance = async (to: number) => {
-    const sheet = await app.read();
-    const { build, expectedRevision } = app.levelTo(sheet, klass, to);
-    const levels = build.levels.map((row, i) => sheet.build.levels?.[i] ?? row);
-    if (to >= 3) build.classes[0].subclass ??= pcBuildOrigin(master);
-    if (!sheet.build.classes.length) build.classes[0].origin = pcBuildOrigin(klass);
+  /** Saves a new level as the Build dialog does, with an answer for the option that asks it. */
+  const store = async (sheet: PcSheet, build: PcSheet["build"], answer?: { of: string; choice: PcFeatureChoice }) => {
+    const preview = (choices: object) => previewAcquire({ build, entity: sheet.entity, previous: sheet.build }, changedAcquisitions(sheet.build, build),
+      { ticks: {}, choices }, { options: new Map(options.map(option => [option.id, option])), failed: new Set() });
+    const node = answer && preview({}).nodes.find(row => row.option.name === answer.of);
     // The form question stays unanswered: a family decides the form.
-    const { requests: acquire } = previewAcquire({ build, entity: sheet.entity, previous: sheet.build }, changedAcquisitions(sheet.build, build),
-      { ticks: {}, choices: {} }, { options: new Map(options.map(option => [option.id, option])), failed: new Set() });
-    const response = await app.save({ build: { ...build, levels }, acquire, expectedRevision });
+    const { requests: acquire } = preview(node ? { [node.id]: { [answer.choice.key]: { picks: answer.choice.selections, dirty: true } } } : {});
+    const response = await app.save({ build, acquire, expectedRevision: sheet.revisions.build });
     if (response.status !== 200) throw new Error(JSON.stringify(response.body.details ?? response.body.message));
     return app.read();
   };
+  const advance = async (to: number, answer?: Parameters<typeof store>[2]) => {
+    const sheet = await app.read();
+    const { build } = app.levelTo(sheet, klass, to);
+    const levels = build.levels.map((row, i) => sheet.build.levels?.[i] ?? row);
+    if (to >= 3) build.classes[0].subclass ??= pcBuildOrigin(master);
+    if (!sheet.build.classes.length) build.classes[0].origin = pcBuildOrigin(klass);
+    return store(sheet, { ...build, levels }, answer);
+  };
+  /** The next level in any class, new or held. */
+  const levelIn = async (option: PcCatalogOptionDetail) => {
+    const sheet = await app.read();
+    const build = structuredClone(sheet.build);
+    let entry = build.classes.find(row => row.origin.catalogId === option.id);
+    if (!entry) build.classes.push(entry = { id: "second" as PcClassId, level: 0, hitDie: 10, origin: pcBuildOrigin(option) });
+    entry.level += 1;
+    if (option === klass && entry.level === 3) entry.subclass = pcBuildOrigin(master);
+    (build.levels ??= []).push({ level: build.levels.length + 1, classId: entry.id, spells: [] });
+    return store(sheet, build);
+  };
+  /** A feat in place of the improvement that the level just reached gave. */
+  const take = async (feat: PcCatalogOptionDetail, selections: PcFeatureChoice[]) => {
+    const sheet = await app.read();
+    const level = sheet.build.levels!.length;
+    const id = asiFeatId(level) as PcFeatureId;
+    const row: PcFeature = { id, name: feat.name, source: { name: feat.name, catalogId: feat.id }, category: "feat", paragraphs: [], choices: [], acquiredAtLevel: level };
+    const build = { ...sheet.build, features: [...sheet.build.features, row] };
+    return app.saved([app.asks({ ...sheet, build }, feat, selections, id)], { build });
+  };
+  const learn = (feat: PcCatalogOptionDetail, weapon: readonly [string, string]) => take(feat, [picks("ability-1", ["str", "STR"]), picks(feat.choices.find(isPcMasteryChoice)!.key, [...weapon])]);
   const post = async (body: object) => app.command({ ...body, expected: (await app.read()).revisions });
   const run = async (body: object) => {
     const response = await post(body);
@@ -98,7 +144,7 @@ async function world({ wider = true, klass: name = "Hunter", subclass = "Beast M
   await advance(1);
   await weapons(longbow, shortsword);
   for (let next = 2; next <= level; next++) await advance(next);
-  return { ...app, options, klass, master, companion, award, advance, run, refuse, rebuild, weapons, give,
+  return { ...app, options, klass, master, companion, award, advance, levelIn, take, learn, run, refuse, rebuild, weapons, give,
     act: (action: object) => run({ kind: "primalBeast", action }), refuseAct: (action: object, status?: number) => refuse({ kind: "primalBeast", action }, status),
     rest: (rest: object) => run({ kind: "rest", rest }), refuseRest: (rest: object, status?: number) => refuse({ kind: "rest", rest }, status) };
 }
@@ -170,7 +216,7 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     await app.refuseAct({ type: "summon", damage: "slashing", family: "wolf", mastery: { ...app.give("weapon:longbow"), property: "Push" } }, 400);
     const first = await app.act({ type: "summon", damage: "slashing", family: "wolf", mastery: app.give("weapon:longbow") });
     const stamp = stampOf(first);
-    expect(beastMastery(first)).toMatchObject({ active: true, pick: { label: "Longbow" }, given: { property: "Slow" } });
+    expect(beastMastery(first)).toMatchObject({ active: true, pick: { label: "Longbow" }, property: "Slow", given: { family: "wolf" } });
     // The weapon stays answered, so no other award can take it, and the build itself did not change.
     expect(first.build.classes[0].origin.choices?.find(row => row.key === app.award)?.selections).toHaveLength(2);
     for (const rest of [short, { kind: "long", completed: false }]) {
@@ -181,22 +227,32 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     await app.edit(app.klass.id, { description: "Tracks with a pet." });
     const updated = await app.run({ kind: "refreshOrigin", originRef: `class:${ID}` });
     expect({ beast: beast(updated), mastery: updated.play.beastMastery }).toEqual({ beast: beast(first), mastery: first.play.beastMastery });
-    // Changing the answer in Build moves the cost to the weapon now in its place.
-    expect(beastMastery(await app.weapons(whip, shortsword))).toMatchObject({ active: true, pick: { label: "Whip" } });
-    expect(beastMastery(await app.weapons())).toMatchObject({ active: false, given: { property: "Slow" } });
+    // The commitment is this weapon in this award. Another weapon in its place does not pay, and choosing it again does.
+    for (const chosen of [[whip, shortsword], []]) {
+      const idle = beastMastery(await app.weapons(...chosen));
+      expect(idle).toMatchObject({ active: false, given: { weapon: "weapon:longbow" } });
+      expect(idle?.pick).toBeUndefined();
+    }
     expect(beastMastery(await app.weapons(longbow, shortsword))).toMatchObject({ active: true, pick: { label: "Longbow" } });
+    // A beast of the same family keeps it. Another family needs an answer, whatever its property.
+    const same = await app.rest({ ...long, beast: { stamp, replace: "piercing", family: "wolf" } });
+    expect(beastMastery(same)).toMatchObject({ active: true, pick: { label: "Longbow" } });
+    const replace = { stamp: stampOf(same), replace: "slashing", family: "bear" };
+    expect(await app.refuseRest({ ...long, beast: replace })).toMatch(/Choose one to give up for the Bear, or none/);
+    const swapped = await app.rest({ ...long, beast: { ...replace, mastery: app.give("weapon:longbow") } });
+    expect(beastMastery(swapped)).toMatchObject({ active: true, property: "Push", pick: { label: "Longbow" }, given: { family: "bear" } });
     // Two open rest windows: the second names a body that is gone.
-    const swapped = await app.rest({ ...long, beast: { stamp, replace: "slashing", family: "bear" } });
-    expect(beastMastery(swapped)).toMatchObject({ active: false, pick: { label: "Longbow" }, given: { property: "Slow" } });
     await app.refuseRest({ ...long, beast: { stamp, mastery: app.give("weapon:shortsword") } });
     const now = stampOf(swapped);
     const pushed = { kind: "rest", rest: { ...long, beast: { stamp: now, mastery: app.give("weapon:shortsword") } }, expected: swapped.revisions };
     await app.weapons(shortsword, longbow);
     await app.command(pushed).expect(409);
-    expect(beastMastery(await app.run({ ...pushed, expected: undefined }))).toMatchObject({ active: true, pick: { label: "Shortsword" }, given: { property: "Push" } });
+    expect(beastMastery(await app.run({ ...pushed, expected: undefined }))).toMatchObject({ active: true, pick: { label: "Shortsword" }, given: { family: "bear" } });
     expect(beastMastery(await app.rest({ ...long, beast: { stamp: now, mastery: "none" } }))?.given).toBeUndefined();
+    const plain = await app.rest({ ...long, beast: { stamp: now, replace: "slashing", family: "wolf", mastery: "none" } });
+    expect(beastMastery(plain)).toMatchObject({ active: false });
     // Losing the feature ends the commitment, and gaining it again asks again.
-    await app.rest({ ...long, beast: { stamp: now, mastery: app.give("weapon:longbow") } });
+    await app.rest({ ...long, beast: { stamp: stampOf(plain), mastery: app.give("weapon:longbow") } });
     const lost = await app.undo(3, app.options);
     expect({ beast: lost.play.primalBeast, mastery: lost.play.beastMastery }).toEqual({ beast: undefined, mastery: undefined });
     expect(beastMastery(await app.advance(3))).toMatchObject({ open: true, active: false });
@@ -262,5 +318,151 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     expect(await app.refuseAct({ type: "spell", stamp })).toMatch(/encounter/);
     await app.refuseRest({ ...long, beast: { stamp, replace: "slashing", family: "wolf" } });
     expect(beast(await app.act({ type: "damage", stamp, amount: 4 }))).toMatchObject({ family: "fox", hp: 31 });
+  }, 60_000);
+
+  test.each([false, true])("a character who answered the older question has one spell use in the counter and the beast (wider %s)", async wider => {
+    const app = await world({ wider, level: 5, earlier: true });
+    const answer = picks("branch.pet-specialization", ["cunning", "Cunning"]);
+    const six = await app.advance(6, { of: "Pet Specialization", choice: answer });
+    const special = six.build.features.find(row => row.name === "Pet Specialization")!;
+    expect(special.choices).toMatchObject([{ selections: [{ key: "cunning" }] }]);
+    expect(special.source.applied).toContain(`award.subclass:${ID}`);
+    const counter = six.build.pools.find(row => row.resourceKey === "beast-cunning")!;
+    const left = (sheet: PcSheet) => ({ counter: sheet.calculated.pools.find(row => row.id === counter.id)?.current, beast: sheet.play.beastSpellSpent ? 0 : 1 });
+    const spend = { kind: "spendPool", poolId: counter.id, amount: 1 };
+    // The family decides: a Bear has Tenacity, whatever Build says.
+    const summoned = await app.act({ type: "summon", damage: "slashing", family: "bear" });
+    expect(strength(summoned).max).toBe(41);
+    const cast = { type: "spell", stamp: stampOf(summoned) };
+    expect(left(await app.act(cast))).toEqual({ counter: 0, beast: 0 });
+    await app.refuse(spend);
+    expect(left(await app.rest(short))).toEqual({ counter: 0, beast: 0 });
+    expect(left(await app.rest(long))).toEqual({ counter: 1, beast: 1 });
+    expect(left(await app.run(spend))).toEqual({ counter: 0, beast: 0 });
+    await app.refuseAct(cast);
+    await app.refuse(spend);
+    expect(left(await app.rest(long))).toEqual({ counter: 1, beast: 1 });
+    // A use that only the counter recorded, before the two were one.
+    await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET play = JSON_REMOVE(JSON_SET(play, '$.spent', CAST(? AS JSON)), '$.beastSpellSpent') WHERE entity_id = ?",
+      [JSON.stringify({ [counter.id]: 1 }), app.id]);
+    expect(left(await app.read())).toEqual({ counter: 0, beast: 0 });
+    await app.refuseAct(cast);
+    // The counter goes with its level. The use stays spent.
+    const five = await app.undo(6, app.options);
+    expect({ pool: five.build.pools.some(row => row.resourceKey?.startsWith("beast-")), spent: five.play.beastSpellSpent }).toEqual({ pool: false, spent: true });
+    const again = await app.advance(6, { of: "Pet Specialization", choice: answer });
+    const back = again.build.pools.find(row => row.resourceKey === "beast-cunning")!;
+    expect(again.calculated.pools.find(row => row.id === back.id)?.current).toBe(0);
+    await app.refuseAct(cast);
+    await app.rest(long);
+    // Bound to an encounter, neither record is spent from the sheet.
+    await wizardEncounter(app);
+    expect(await app.refuse({ ...spend, poolId: back.id })).toMatch(/encounter/);
+  }, 90_000);
+
+  test.each([false, true])("a new Hunter is not asked for a specialization and gets no counter (wider %s)", async wider => {
+    const app = await world({ wider, level: 6 });
+    const { build } = await app.read();
+    const { choices, metadata } = app.options.find(row => row.name === "Pet Specialization")!;
+    expect({ choices, groups: metadata.groups, resources: metadata.resources }).toEqual({ choices: [] });
+    expect(build.features.find(row => row.name === "Pet Specialization")?.choices).toEqual([]);
+    expect(build.pools.filter(row => /^Beast/.test(row.label))).toEqual([]);
+  }, 60_000);
+
+  test("the commitment follows its feat to another level and ends with it", async () => {
+    const app = await world({ level: 4, extra: [["fighter", "XPHB"]], feats: ["Weapon Master"] });
+    const [fighter, feat] = ["Fighter", "Weapon Master"].map(name => app.options.find(row => row.name === name)!);
+    await app.learn(feat, whip);
+    const key = feat.choices.find(isPcMasteryChoice)!.key;
+    await app.act({ type: "summon", damage: "slashing", family: "wolf", mastery: { ref: `feature:${asiFeatId(4)}`, key, weapon: whip[0] } });
+    await app.advance(5);
+    await app.levelIn(fighter);
+    const moved = await app.change({ kind: "class", level: 2, toClassId: "second" as PcClassId }, app.options);
+    expect(moved.build.features.filter(row => row.category === "feat").map(row => row.id)).toEqual([asiFeatId(5)]);
+    expect(beastMastery(moved)).toMatchObject({ active: true, pick: { label: "Whip" }, given: { ref: `feature:${asiFeatId(5)}` } });
+    // Hunter 3 has no improvement, so the feat goes. The beast stays.
+    const lost = await app.change({ kind: "class", level: 3, toClassId: "second" as PcClassId }, app.options);
+    expect(beast(lost)).toMatchObject({ family: "wolf" });
+    expect(beastMastery(lost)).toMatchObject({ active: false });
+    expect(beastMastery(lost)?.given).toBeUndefined();
+  }, 90_000);
+
+  test("another feat that takes the old ID does not pay for the beast", async () => {
+    const app = await world({ level: 1, extra: [["fighter", "XPHB"]], feats: ["Weapon Master", "Tough"] });
+    const [fighter, feat, tough] = ["Fighter", "Weapon Master", "Tough"].map(name => app.options.find(row => row.name === name)!);
+    // Hunter 4 on level 7 and Fighter 4 on level 8, each with its feat.
+    for (const option of [fighter, fighter, fighter, app.klass, app.klass, app.klass]) await app.levelIn(option);
+    await app.learn(feat, whip);
+    const key = feat.choices.find(isPcMasteryChoice)!.key;
+    await app.act({ type: "summon", damage: "slashing", family: "wolf", mastery: { ref: `feature:${asiFeatId(7)}`, key, weapon: whip[0] } });
+    await app.levelIn(fighter);
+    await app.take(tough, []);
+    await app.levelIn(app.klass);
+    // Level 7 becomes Fighter 4: Tough moves to it, and Weapon Master to level 9.
+    const moved = await app.change({ kind: "class", level: 7, toClassId: "second" as PcClassId }, app.options);
+    expect(Object.fromEntries(moved.build.features.filter(row => row.category === "feat").map(row => [row.name, row.id])))
+      .toEqual({ "Weapon Master": asiFeatId(9), Tough: asiFeatId(7) });
+    expect(beastMastery(moved)).toMatchObject({ active: true, pick: { label: "Whip" }, given: { ref: `feature:${asiFeatId(9)}` } });
+  }, 90_000);
+
+  /** Withdraws the award of a feature and leaves a copy of it, added in the same save or in an earlier one. */
+  const leaveCopy = async (app: Awaited<ReturnType<typeof world>>, name: string, saves: "together" | "apart") => {
+    const id = `copy-${name}` as PcFeatureId;
+    const copy = (build: PcSheet["build"]) => {
+      // The client may send any mark. The server keeps its own.
+      build.features.push({ ...structuredClone(build.features.find(row => row.name === name)!), id });
+    };
+    const drop = (build: PcSheet["build"]) => { build.features = build.features.filter(row => row.name !== name || row.id === id); };
+    if (saves === "apart") await app.rebuild(copy);
+    const left = await app.rebuild(build => {
+      if (saves === "together") copy(build);
+      drop(build);
+    });
+    expect(left.build.features.filter(row => row.name === name).map(row => row.id)).toEqual([id]);
+    return left;
+  };
+
+  test.each([["Hunter", "WoW", "apart", { family: "bear" }], ["Hunter", "WoW", "together", { family: "bear" }], ["Ranger", "XPHB", "apart", {}], ["Ranger", "XPHB", "together", {}]] as const)(
+    "a copy of Primal Companion never stands in for the withdrawn award (%s of %s, saves %s)", async (klass, book, saves, pet) => {
+      const app = await world({ klass, book, level: 6 });
+      const answered = await app.rebuild(build => {
+        build.features.find(row => row.source.catalogId === app.companion.id)!.choices = [picks("branch.primal-companion", ["beast-of-the-land", "Beast of the Land"])];
+      });
+      // The subclass's own feature gives it, so the award leads there through that feature.
+      expect(answered.build.features.find(row => row.source.catalogId === app.companion.id)!.source.applied).toEqual([expect.stringMatching(/^award\.feature:/)]);
+      await app.act({ type: "summon", damage: "slashing", ...pet });
+      const none = await leaveCopy(app, "Primal Companion", saves);
+      expect({ beasts: none.ranger?.beasts, beast: none.play.primalBeast, mastery: none.play.beastMastery }).toEqual({});
+      expect((await app.unchanged()).after.ranger?.beasts).toBeUndefined();
+      await app.refuseAct({ type: "summon", damage: "slashing", ...pet });
+    }, 90_000);
+
+  test.each(["apart", "together"] as const)("a copy of Pet Specialization specializes nothing once the award is gone (saves %s)", async saves => {
+    const app = await world({ level: 6 });
+    const summoned = await app.act({ type: "summon", damage: "slashing", family: "bear" });
+    expect({ hp: beast(summoned)?.hp, max: strength(summoned).max }).toEqual({ hp: 41, max: 41 });
+    const plain = await leaveCopy(app, "Pet Specialization", saves);
+    expect({ hp: beast(plain)?.hp, max: strength(plain).max }).toEqual({ hp: 35, max: 35 });
+    await app.refuseAct({ type: "spell", stamp: stampOf(plain) });
+  }, 90_000);
+
+  test("an older save without award marks keeps its beast and its specialization", async () => {
+    const app = await world({ level: 6 });
+    const summoned = await app.act({ type: "summon", damage: "slashing", family: "bear" });
+    const { build, revisions } = summoned;
+    const unmarked = { ...build, features: build.features.map(row => ({ ...row, source: { ...row.source, applied: row.source.applied?.filter(mark => !mark.startsWith("award.")) } })) };
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, unmarked, revisions.build + 1));
+    expect(strength(await app.read()).max).toBe(41);
+    const { after } = await app.unchanged();
+    expect({ beast: beast(after), max: strength(after).max }).toEqual({ beast: beast(summoned), max: 41 });
+    expect((await app.act({ type: "spell", stamp: stampOf(after) })).play.beastSpellSpent).toBe(true);
+  }, 60_000);
+
+  test("a lowered maximum takes the stored HP above it for good", async () => {
+    const app = await world({ level: 6 });
+    expect(beast(await app.act({ type: "summon", damage: "slashing", family: "bear" }))?.hp).toBe(41);
+    expect(beast(await app.undo(6, app.options))?.hp).toBe(30);
+    const again = await app.advance(6);
+    expect({ hp: beast(again)?.hp, max: strength(again).max }).toEqual({ hp: 30, max: 41 });
   }, 60_000);
 });

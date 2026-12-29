@@ -65,6 +65,9 @@ export const PET_FAMILIES = {
   wolf: pet("Wolf", "land", "ferocity", "Slow"),
 };
 export type PetFamily = keyof typeof PET_FAMILIES;
+/** A Serpent of the land and one of the sea are the same family. */
+export const sameFamily = (one: PetFamily | undefined, other: PetFamily | undefined) =>
+  !!one && !!other && PET_FAMILIES[one].name === PET_FAMILIES[other].name;
 export const PET_FAMILY_IDS = Object.keys(PET_FAMILIES) as PetFamily[];
 
 /** What each specialization gives (WoW 35). The beast casts its spell without components, on itself and its Ranger. */

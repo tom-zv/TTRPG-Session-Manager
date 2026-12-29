@@ -567,15 +567,6 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
     ask("defensive-tactics", "Choose an option (can change after a Short or Long Rest)", ["Escape the Horde", "Multiattack Defense"]),
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
-  // Each benefit holds only near the beast, so it stays text.
-  // WoW p. 35: the beast casts its specialization's spell once per Long Rest.
-  "classFeature:pet specialization|ranger|xphb|6|wow": {
-    ...ask("pet-specialization", "Choose your beast's specialization (changes with the beast)", ["Cunning", "Ferocity", "Tenacity"]),
-    uses: ([["cunning", "Freedom of Movement"], ["ferocity", "Haste"], ["tenacity", "Stoneskin"]] as const).map(([alternativeId, spell]) => ({
-      key: `beast-${alternativeId}`, label: `Beast's ${spell}`, capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
-      branch: { groupId: "pet-specialization", alternativeId },
-    })),
-  },
   "feat:elemental adept|xphb": ELEMENTAL_ADEPT,
   "feat:elemental adept|phb": ELEMENTAL_ADEPT,
   "classFeature:favored enemy|ranger|phb|1|phb": { saved: [FAVORED_ENEMY], picks: [ENEMY_LANGUAGE] },

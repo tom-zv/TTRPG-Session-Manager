@@ -54,7 +54,7 @@ function owners(build: PcBuild): Owner[] {
 /** Every mastery answer marked on the build, read without the catalog. */
 export function pcHeldMasteries(build: PcBuild): WeaponMasteryPick[] {
   return owners(build).flatMap(({ ref, origin, answers }) => answers.filter(answer => isPcMasteryAnswer(origin, answer.key))
-    .flatMap(({ key, selections }) => selections.map((pick, at) => ({ ref, key, at, weapon: pick.key, label: pick.label }))));
+    .flatMap(({ key, selections }) => selections.map(pick => ({ ref, key, weapon: pick.key, label: pick.label }))));
 }
 
 /** Whether the build still has the owner an award belongs to, answered or not. */

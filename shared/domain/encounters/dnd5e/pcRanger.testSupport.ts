@@ -30,7 +30,8 @@ export function petHunter(level = 6, survival = false): PcSheet {
     choices: [{ key: "weapon-mastery-1", selections: [{ key: "weapon:longbow", label: "Longbow" }, { key: "weapon:shortsword", label: "Shortsword" }] }] });
   if (!survival) entry.subclass!.catalogId = printed.beastMastery;
   if (!survival && level >= 6) build.features.push({ id: "pets" as PcFeatureId, classId: entry.id, level: 6, name: "Pet Specialization", category: "class",
-    poolIds: [], paragraphs: [], choices: [], source: { catalogId: printed.petSpecialization, name: "Pet Specialization" } });
+    poolIds: [], paragraphs: [], choices: [],
+    source: { catalogId: printed.petSpecialization, name: "Pet Specialization", applied: [PC_AWARD_MARK + "subclass:" + entry.id] } });
   return rebuilt(base, build);
 }
 /** The sheet after its build changed, with the grants the server would read from it. */

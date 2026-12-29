@@ -1,7 +1,8 @@
 import type { PcBuild, PcClass, PcSheet, PcSpell, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import { same } from "./pcAcquire/origins.js";
-import { primalBeastGrants, type BeastPrintings } from "./pcRangerBeast.js";
+import type { BeastPrintings } from "./pcBeastAwards.js";
+import { primalBeastGrants } from "./pcRangerBeast.js";
 import { PC_SPELL_MARK, pcSpellMarks, type PcGrantSpell } from "./pcSpellGrants.js";
 
 // A rename repairs the local spelling and the catalog suggestion, but an earlier award keeps

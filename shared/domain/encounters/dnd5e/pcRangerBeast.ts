@@ -1,11 +1,12 @@
 import type { BeastDamage, BeastFamilyChoice, BeastForm, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcConflictReason, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
-import { answerMastery, masteryState, settleBeastMastery, spentMastery } from "./pcBeastMastery.js";
+import { beastBranch, beastFeature, type BeastPrintings } from "./pcBeastAwards.js";
+import { answerMastery, followBeastMastery, masteryState, needsMasteryAnswer, settleBeastMastery, spentMastery } from "./pcBeastMastery.js";
+import { linkedBeastPools, withOneBeastSpell } from "./pcBeastSpell.js";
 import { pcSpellItemBonuses } from "./pcCastingItems.js";
 import { pcIncapacitated } from "./pcConditions.js";
 import { pcHeldMasteries } from "./pcMastery.js";
-import { PET_FAMILIES, SPECIALIZATIONS, type BeastSpecialization } from "./pcPetFamilies.js";
+import { PET_FAMILIES, sameFamily, SPECIALIZATIONS, type BeastSpecialization } from "./pcPetFamilies.js";
 import type { PcCommandResult } from "./pcResources.js";
 import { hasPcConditionExpired, pcGrantedEffects } from "./pcSheet.js";
 
@@ -43,32 +44,25 @@ export const mayHoldPrimalBeast = (build: PcBuild) => build.classes.some(({ id, 
   && origin.catalogId !== undefined && subclass?.catalogId !== undefined
   && build.features.some(row => row.classId === id && row.source.catalogId !== undefined));
 
-export interface BeastPrintings { ranger?: number; hunter?: number; beastMaster?: number; companion?: number; beastMastery?: number; petSpecialization?: number }
-
 /** Only the revised feature, reached through the revised subclass of a revised Ranger, or through either Beast Master of a
  * Warcraft Hunter. Its catalog IDs are read from the printed keys, so a namesake, another printing or a subclass on loan to
  * another class never matches. */
 export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): PrimalBeastGrant[] {
-  const { ranger, hunter, beastMaster, companion, beastMastery, petSpecialization } = printed;
+  const { companion, petSpecialization } = printed;
   if (!companion) return [];
-  return build.classes.flatMap(({ id, level, origin, subclass }): PrimalBeastGrant[] => {
-    const parent = origin.catalogId;
-    const branch = subclass?.catalogId;
-    if (level < 3 || !parent || !branch) return [];
-    const warcraft = parent === hunter;
-    // Survival is the revised subclass borrowed by a Hunter. Beast Mastery is the Hunter's own copy.
-    const direct = warcraft && branch === beastMastery;
-    if (!direct && (branch !== beastMaster || (parent !== ranger && !warcraft))) return [];
-    const held = build.features.filter(row => row.classId === id && row.source.catalogId === companion);
-    // A second copy added by hand never displaces the one the subclass gave.
-    const feature = held.find(row => row.source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK))) ?? held[0];
+  return build.classes.flatMap((entry): PrimalBeastGrant[] => {
+    const { id, level } = entry;
+    const branch = beastBranch(entry, printed);
+    const feature = branch && beastFeature(build, id, companion);
     if (!feature) return [];
+    const { warcraft, direct } = branch;
     const answer = feature.choices.find(choice => isBeastFormChoice(choice.key))?.selections[0]?.key;
     const form = answer === undefined ? undefined : FORMS[answer];
-    const specialized = direct && level >= 6 && petSpecialization !== undefined
-      && build.features.some(row => row.classId === id && row.source.catalogId === petSpecialization);
-    return [{ classId: id, featureId: feature.id, ...(form && { form }),
-      ...(warcraft && { warcraft: { ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build) } }) }];
+    const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization);
+    const spellPools = direct ? linkedBeastPools(build, petSpecialization) : [];
+    return [{ classId: id, featureId: feature.id, ...(form && { form }), ...(warcraft && { warcraft: {
+      ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build), ...(spellPools.length && { spellPools }),
+    } }) }];
   });
 }
 
@@ -91,21 +85,39 @@ export const petFamily = (grant: PrimalBeastGrant, beast?: PrimalBeast) => grant
 export const activeSpecialization = (grant: PrimalBeastGrant, beast?: PrimalBeast): BeastSpecialization | undefined =>
   grant.warcraft?.specialized && !beast?.apart ? petFamily(grant, beast)?.specialization : undefined;
 
-/** The mastery a Hunter gave up, the weapon that pays for it now, and whether the present beast has its property. */
+/** The mastery a Hunter gave up, the weapon that pays for it now, the property of the family it was given up for, and
+ * whether the present beast is of that family and gains it. */
 export function beastMastery(sheet: Pick<PcSheet, "ranger" | "play" | "build">) {
   const companion = primalCompanion(sheet);
   if (!companion?.grant.warcraft) return undefined;
   const { grant, beast } = companion;
   const { open = false, given } = masteryState(sheet.play, grant);
   const pick = spentMastery(given, companion.grant.warcraft.masteries);
-  return { open, given, pick, active: !!pick && !!beast?.hp && petFamily(grant, beast)?.mastery === given?.property };
+  return { open, given, pick, property: given && PET_FAMILIES[given.family].mastery, active: !!pick && !!beast?.hp && sameFamily(beast.family, given?.family) };
 }
 
-/** A body and a mastery given up for it end with the feature that gave them. Retaking the feature brings a new one. */
+/** A body and a mastery given up for it end with the feature that gave them. Retaking the feature brings a new one. A body
+ * that stays loses the HP above a lowered maximum for good. */
 export function settlePrimalBeast(play: PcPlayState, grants: readonly PrimalBeastGrant[] = [], build?: PcBuild): PcPlayState {
   const beast = play.primalBeast;
-  const kept = beast && !grants.some(grant => holds(grant, beast)) ? withoutPrimalBeast(play) : play;
-  return build ? settleBeastMastery(kept, grants, build) : kept;
+  const grant = beast && grants.find(row => holds(row, beast));
+  let kept = beast && !grant ? withoutPrimalBeast(play) : play;
+  if (!build) return kept;
+  const level = grant && build.classes.find(entry => entry.id === grant.classId)?.level;
+  const max = level && beastMax(grant, beast, level);
+  if (max && beast.hp > max) kept = { ...kept, primalBeast: { ...beast, hp: max } };
+  return settleBeastMastery(kept, grants, build);
+}
+
+/** Play as a build save leaves it: `moved` is the stored build with its feats under the IDs that the save gives them. */
+export function settleRangerPlay(
+  play: PcPlayState, { stored, moved, build }: { stored: PcBuild | null; moved: PcBuild | null; build: PcBuild }, printed: BeastPrintings | undefined,
+): PcPlayState {
+  const before = stored && printed ? primalBeastGrants(stored, printed) : [];
+  const grants = printed ? primalBeastGrants(build, printed) : [];
+  // A use counted by a counter that goes with this save stays used.
+  const spent = withOneBeastSpell(withOneBeastSpell(play, before), grants);
+  return settlePrimalBeast(followBeastMastery(spent, stored, moved, build), grants, build);
 }
 
 export function withoutPrimalBeast(play: PcPlayState): PcPlayState {
@@ -237,7 +249,7 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       if (!hp) return refuse("The beast has fallen.");
       if (beast.apart) return refuse("The beast must be within 60 feet of you.");
       if (sheet.play.beastSpellSpent) return refuse(`The beast can cast ${SPECIALIZATIONS[pet.specialization].spell} again when you finish a Long Rest.`, "resource");
-      return { change: { play: { ...sheet.play, beastSpellSpent: true } } };
+      return { change: { play: withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beasts) } };
     }
   }
   if (!hp) return refuse("The beast has fallen. Revive it, or replace it when you finish a Long Rest.");
@@ -273,6 +285,10 @@ export function restPrimalBeast(sheet: PcSheet, rested: PcPlayState, rest: Compl
   if (grant.warcraft) {
     // Time has passed, so the choice that came with the feature is over. A Long Rest without a beast leaves it to the next one.
     const choice = rest.kind === "long" ? rest.beast : undefined;
+    const given = masteryState(sheet.play, grant).given;
+    if (given && choice?.replace && choice.family && needsMasteryAnswer(given, choice.family, choice.mastery)) {
+      return refuse(`The mastery you gave up was for a ${PET_FAMILIES[given.family].name}. Choose one to give up for the ${PET_FAMILIES[choice.family].name}, or none.`);
+    }
     const mastery = answerMastery(sheet.play, grant, choice?.mastery, choice?.replace ? choice.family : beast?.family);
     if (typeof mastery === "string") return refuse(mastery);
     if (mastery) rested.beastMastery = { ...mastery, ...(rest.kind === "long" && !beast && { open: true as const }) };

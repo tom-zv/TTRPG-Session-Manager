@@ -79,7 +79,8 @@ import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.j
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
-import { settlePrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
@@ -421,6 +422,8 @@ async function storeBuild(
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
   const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
+  const printed = (held && await rangerPrintings(connection, held)) ?? await rangerPrintings(connection, resolved);
+  if (printed) resolved = settleBeastAwards(held, resolved, printed);
   const workshop = await reconcileArtificerBuild(connection, locked, pcWithoutLostArmorFormula(held, resolved), confirmed.effect?.play);
   const settledArmor = workshop.build;
   locked = { ...locked, inventory: workshop.inventory };
@@ -450,7 +453,7 @@ async function storeBuild(
 
   const lockedPlay = workshop.original;
   const leveled = paladinAfterLevel(locked.row.build, build, workshop.play);
-  const beastHeld = leveled.primalBeast || leveled.beastMastery ? settlePrimalBeast(leveled, (await rangerGrants(connection, build))?.beasts, build) : leveled;
+  const beastHeld = settleRangerPlay(leveled, { stored: locked.row.build, moved: held, build }, printed);
   const reconciled = reconcilePcPlayState(build, afterShamanRemoval(build, beastHeld), carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.

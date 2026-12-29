@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BeastDamage, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPlayState, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { needsMasteryAnswer } from "shared/domain/encounters/dnd5e/pcBeastMastery.js";
 import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { activeSpecialization, BEASTS, beastMastery, beastMax, petFamily, primalBeastCasting, primalBeastStats, primalCompanion } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
@@ -22,7 +23,8 @@ export function primalBeastRest(sheet: PcSheet, draft: PrimalBeastDraft | undefi
   const grant = primalCompanion(sheet)?.grant;
   const form = nextForm(grant, pet);
   const type = form && (onlyDamage(form) ?? damageChoices(form).find(([id]) => id === damage)?.[0]);
-  const summons = !!replace && !!type && !!grant && petReady(grant, pet);
+  const summons = !!replace && !!type && !!grant && petReady(grant, pet)
+    && !needsMasteryAnswer(beastMastery(sheet)?.given, pet.family, pet.mastery);
   const choice = grant ? petSelection(grant, pet, summons) : {};
   return {
     short: hitDice.length ? { stamp, hitDice } : undefined,
@@ -72,8 +74,8 @@ export function primalBeastRestChanges(sheet: PcSheet, play: PcPlayState) {
 function masteryChanges(sheet: PcSheet, play: PcPlayState) {
   const before = beastMastery(sheet);
   const after = beastMastery({ ...sheet, play });
-  if (after?.given?.property === before?.given?.property && after?.pick?.weapon === before?.pick?.weapon) return [];
-  return [{ label: "Beast’s weapon mastery", ends: after?.given ? `${after.given.property}, in place of your ${after.pick?.label} mastery` : "Given up no more. Your own mastery works again" }];
+  if (after?.given?.family === before?.given?.family && after?.pick?.weapon === before?.pick?.weapon) return [];
+  return [{ label: "Beast’s weapon mastery", ends: after?.given ? `${after.property}, in place of your ${after.pick?.label} mastery` : "Given up no more. Your own mastery works again" }];
 }
 
 export function PrimalBeastRest({ kind, value, change, after }: {
@@ -131,6 +133,6 @@ export function PrimalBeastRest({ kind, value, change, after }: {
     {draft.replace && grant.warcraft && <FamilyChoice grant={grant} value={pet} change={setPet} />}
     {form && draft.replace && !onlyDamage(form) && <Pick<BeastDamage> label="Strike damage" choices={damageChoices(form)} value={draft.damage}
       change={damage => change({ ...draft, damage })} />}
-    {grant.warcraft && (!draft.replace || pet.family) && <MasteryChoice grant={grant} family={draft.replace ? pet.family : beast.family} value={pet} change={setPet} />}
+    {grant.warcraft && (!draft.replace || pet.family) && <MasteryChoice grant={grant} family={draft.replace ? pet.family : beast.family} value={pet} change={setPet} asks={draft.replace} />}
   </fieldset>;
 }
