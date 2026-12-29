@@ -152,7 +152,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
   // A weapon put away shows no number, so it can lose a mark but not take it.
   const { pactWeapon, dedicatedWeapon } = sheet.calculated;
   const pactMarkable = pactWeapon && canBePactWeapon(attack) && (sheet.build.pactWeaponId === attack.id
-    || (pactWeapon.hexOffered ? pactWeapon.hexOffered.includes(attack.id) : isPcAttackAtHand(attack.id, sheet.inventory.items)));
+    || (pactWeapon.hexOffered ? pactWeapon.hexOffered.includes(attack.id) : isPcAttackAtHand(attack, sheet.inventory.items)));
   const dedicatable = dedicatedWeapon && (sheet.build.dedicatedWeaponId === attack.id || dedicatedWeapon.offered.includes(attack.id));
   const facts = [
     ["Roll", rollText(attack)],

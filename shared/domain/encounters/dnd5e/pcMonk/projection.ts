@@ -5,6 +5,8 @@ import { pcMonk } from "./grants.js";
 import { kenseiRows, sharpenable } from "./kensei.js";
 import { monkState, type MonkVitals } from "./state.js";
 import { isPcUnarmedStrike, pcMartialArtsDieAt } from "../pcUnarmedRules.js";
+import { pcAttackRow } from "../pcAttackCount.js";
+import { pcDrawnWeapon, type PcItemWielder } from "../pcItemEffects.js";
 import { isMelee, pcWeaponHas } from "../pcWeaponRules.js";
 import { pcIncapacitated } from "../pcConditions.js";
 
@@ -36,19 +38,22 @@ function attackBonus(attack: PcAttack, bonus: number): PcAttack {
 
 /** Apply temporary benefits after choosing the stored item attack. Nothing here changes the player's copy. */
 export function monkAttacks(
-  build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], modifiers: PcItemModifier[], attacks: PcAttack[], suggested = false,
+  build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], modifiers: PcItemModifier[], wielder: PcItemWielder, attacks: PcAttack[], suggested = false,
 ): PcAttack[] {
   const monk = pcMonk(build);
   if (!monk) return attacks;
   const gear = monkEquipment(items);
   const { effects } = monkState(monk, play);
   const sharpen = effects.find(effect => effect.key === "sharpen");
-  const kensei = sharpen ? kenseiRows(monk, items).find(row => row.rowId === sharpen.rowId && sharpenable(row, modifiers)) : undefined;
+  const kensei = sharpen && kenseiRows(monk, items, false).find(row => row.rowId === sharpen.rowId);
   const maul = effects.find(effect => effect.key === "maul");
   const tattoo = maul && gear.active.some(({ row }) => row.rowId === maul.rowId);
   const held = attacks.map(attack => {
     const strike = isPcUnarmedStrike(attack.id);
-    const blade = kensei && attack.id === `item:${kensei.rowId}`;
+    const drawn = pcDrawnWeapon(build, items, attack, wielder);
+    const row = pcAttackRow(attack, drawn?.rows ?? items);
+    const weapon = row?.equipped ? row : undefined;
+    const blade = weapon && weapon.rowId === kensei?.rowId && sharpenable(weapon, drawn?.modifiers ?? modifiers);
     const bite = attack.id === "unarmed:vampiricBite";
     const bonus = strike ? gear.strike : blade ? sharpen?.amount ?? 0 : bite ? gear.insignia : 0;
     const changed = attackBonus(attack, bonus);
@@ -58,7 +63,7 @@ export function monkAttacks(
       return { ...changed, range: "15 ft", damage: tattoo ? [...damage, { type: "force", dice: { count: 1, sides: 6 } }] : damage };
     }
     if (!tattoo) return changed;
-    const melee = items.find(row => attack.id === `item:${row.rowId}` && row.equipped && isMelee(row));
+    const melee = weapon && isMelee(weapon) ? weapon : undefined;
     if (!strike && !bite && !melee) return changed;
     const thrown = melee && pcWeaponHas(melee, "thrown");
     return {

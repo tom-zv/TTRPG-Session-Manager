@@ -42,6 +42,7 @@ import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/e
 import { pcConstitutionGain, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcWithFollowedAttacks } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { isPaladinChoice } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
 import { bloodReserve } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { paladinAfterLevel, restoreStyleCantrips } from "shared/domain/encounters/dnd5e/pcPaladin/styleCantrips.js";
@@ -177,6 +178,13 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (locked.row.buildRevision >= PC_LIMITS.revision) {
       throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "build");
     }
+    const followed = pcWithFollowedAttacks(locked.row.build, save.build);
+    if (followed.unclear !== undefined) {
+      const { name } = save.build.attacks[followed.unclear];
+      throw new ValidationError("Invalid character build.", [{ path: `build.attacks.${followed.unclear}.followsItem`,
+        message: `${name} now takes its bonuses from the sheet. Reopen it and make the change again.` }]);
+    }
+    save = { ...save, build: followed.build };
     refuseUnavailableLevel(viewer, locked, save.build);
     if (locked.context.authority.kind !== "persistent" && locked.row.build && pcTotalLevel(save.build) < pcTotalLevel(locked.row.build)) {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Undo this level after the encounter.", "play");

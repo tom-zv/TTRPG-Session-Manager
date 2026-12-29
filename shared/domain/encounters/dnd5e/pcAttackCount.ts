@@ -1,4 +1,4 @@
-import type { PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcBuild, PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 
 /**
@@ -52,9 +52,19 @@ export function pcAttackCounts(build: Pick<PcBuild, "classes" | "features">): { 
 export const canBePactWeapon = ({ timing, roll }: Pick<PcAttack, "timing" | "roll">): boolean =>
   timing === "action" && (roll.kind === "attack" || roll.kind === "manual");
 
+type AttackSource = Pick<PcAttack, "id" | "followsItem">;
+type AttackRow = Pick<PcInventoryRow, "rowId" | "equipped" | "itemId" | "rules">;
+
+/**
+ * The carried row an attack was added from. A row linked to another item since is not the one a marked attack follows. That is
+ * told from a row with readable rules alone: without them a player does not see the link, and must read the sheet the GM does.
+ */
+export const pcAttackRow = <Row extends AttackRow>({ id, followsItem }: AttackSource, rows: readonly Row[]): Row | undefined =>
+  rows.find(row => `item:${row.rowId}` === id && (followsItem === undefined || !row.rules || row.itemId === followsItem));
+
 /** Whether the item an attack was added from (`item:<row>`) is equipped. An attack of no item is always at hand. */
-export const isPcAttackAtHand = (id: PcAttackId, items: readonly Pick<PcInventoryRow, "rowId" | "equipped">[]): boolean =>
-  !id.startsWith("item:") || items.some(row => `item:${row.rowId}` === id && row.equipped);
+export const isPcAttackAtHand = (attack: AttackSource, items: readonly AttackRow[]): boolean =>
+  !attack.id.startsWith("item:") || !!pcAttackRow(attack, items)?.equipped;
 
 /**
  * What the sheet says about attacks per action. The saved pact weapon (`build.pactWeaponId`) is named only while a feature
@@ -62,11 +72,11 @@ export const isPcAttackAtHand = (id: PcAttackId, items: readonly Pick<PcInventor
  * (`item:<row>`) is still equipped.
  */
 export function pcAttacksPerAction(
-  build: PcBuild, items: readonly Pick<PcInventoryRow, "rowId" | "equipped">[], pactRule = false,
+  build: PcBuild, items: readonly AttackRow[], pactRule = false,
 ): Pick<PcCalculatedSheet, "attacksPerAction" | "pactWeapon"> {
   const { attacks, pact } = pcAttackCounts(build);
   if (pact === undefined && !pactRule) return { attacksPerAction: attacks };
   const id = build.pactWeaponId;
-  const held = build.attacks.some(attack => attack.id === id && canBePactWeapon(attack) && isPcAttackAtHand(attack.id, items));
+  const held = build.attacks.some(attack => attack.id === id && canBePactWeapon(attack) && isPcAttackAtHand(attack, items));
   return { attacksPerAction: attacks, pactWeapon: { ...(pact ? { attacks: pact } : {}), ...(held ? { attackId: id } : {}) } };
 }

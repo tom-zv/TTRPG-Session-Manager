@@ -33,6 +33,8 @@ export const PC_WEAPON_RULES = [
   "dedicatedWeapon",
 ] as const;
 export type PcWeaponRule = typeof PC_WEAPON_RULES[number];
+/** The rules that add a number to a weapon's own attack. An attack added from Gear stores none of them. */
+export const PC_WEAPON_BONUS_RULES: ReadonlySet<PcWeaponRule> = new Set(["archery", "dueling", "thrownWeapon", "auraOfHate"]);
 export const isPcWeaponRule = (id: string): id is PcWeaponRule => PC_WEAPON_RULES.some(rule => rule === id);
 
 /** A property by name, with or without its detail: "Thrown", "Two-Handed (unless mounted)". */

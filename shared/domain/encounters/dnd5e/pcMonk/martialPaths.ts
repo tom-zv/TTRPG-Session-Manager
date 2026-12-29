@@ -1,4 +1,6 @@
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { pcAttackRow } from "../pcAttackCount.js";
+import { pcDrawnWeapon, pcItemWielder } from "../pcItemEffects.js";
 import { pcWeaponHas } from "../pcWeaponRules.js";
 import { kenseiRows, sharpenable } from "./kensei.js";
 import { dice, halfDamage, option, signed, usedThisTurn, type MonkKit, type MonkPick } from "./kit.js";
@@ -38,7 +40,13 @@ export function addKensei(kit: MonkKit) {
       use: use => use.effect("deft", "Deft Strike used", "start", { locked: true }),
     }),
   ]);
-  const offered = kenseiRows(kit, sheet.inventory.items, false).filter(row => sharpenable(row, sheet.calculated.itemModifiers));
+  const { build, inventory: { items } } = sheet;
+  const offered = kenseiRows(kit, items, false).filter(row => {
+    // A stowed weapon whose attack follows it is judged as it is once drawn, as that attack is.
+    const attack = build.attacks.find(entry => pcAttackRow(entry, [row]));
+    const drawn = attack && pcDrawnWeapon(build, items, attack, pcItemWielder(build, sheet.entity.alignment));
+    return sharpenable(row, drawn?.modifiers ?? sheet.calculated.itemModifiers);
+  });
   add("sharpen", "Subclass", "Sharpen the Blade", "Bonus action", [1, 2, 3].map(amount =>
     option(String(amount), `+${amount} to attack and damage`, "Touch one Kensei weapon for a 1 minute bonus. Sharpening again ends the previous bonus.", {
       focus: amount, pick: choose(offered),

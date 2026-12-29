@@ -22,7 +22,7 @@ async function world(revisedMonk = false) {
       requiresAttunement: false, aliases: [], details: { weaponCategory: 'martial', damage: { type: 'slashing', dice }, properties: [] }, placement: { campaignIds: null, hidden: false } }).expect(201);
     await made.replaceInventory([{ name: 'Blade', quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
     const sheet = await read();
-    const [attack] = sheet.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, stored, ...entry }) => stored ?? entry);
+    const [{ stored: attack }] = sheet.calculated.suggestedAttacks;
     return { id: attack.id, sheet: await made.saved([], { build: { ...sheet.build, attacks: [attack] } }) };
   };
   /** Saves a change of the build as the character's own player, and reads the sheet again. */

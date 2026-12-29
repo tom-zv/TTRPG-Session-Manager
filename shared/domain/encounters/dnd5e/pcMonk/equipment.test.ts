@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcBuild, PcFeature, PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { option } from "../pcAcquire/fixtures.testSupport.js";
 import { pcWithOptionMarks } from "../pcAcquire/marks.js";
+import { pcItemPickMark } from "../pcItemPicks.js";
 import { pcMonk } from "./grants.js";
 import { kenseiIssue, otherKenseiPicks } from "./kensei.js";
 import { attempt, feature, focusId, held, marked, rest, sheetOf, use } from "./monk.testSupport.js";
@@ -13,7 +14,7 @@ const weapon = (name: string, dice: string, weaponCategory: "simple" | "martial"
 const handCrossbow = weapon("Hand Crossbow", "1d6", "martial", true, ["Light"]);
 const spear = weapon("Spear", "1d6", "simple", false, ["Thrown"]);
 const bow = weapon("Longbow", "1d8", "martial", true, ["Heavy", "Two-Handed"]);
-const sword = weapon("Longsword", "1d8", "martial", false);
+const sword: PcInventoryRow = { ...weapon("Longsword", "1d8", "martial", false), itemId: 11 };
 const net: PcInventoryRow = { rowId: "net", name: "Net", quantity: 1, equipped: true, rules: { category: "ranged weapon" } };
 const shield: PcInventoryRow = { ...net, name: "Shield", rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } };
 const pick = (key: string, type: string) => ({ key: `kensei-${key}`, selections: [{ key: `weapon:${type}`, label: type }] });
@@ -102,8 +103,8 @@ describe("Martial Arts and equipped gear", () => {
   test("Dedicated Weapon marks an eligible attack when a rest finishes, including an interrupted long rest with short-rest benefits", () => {
     const build = held(11, undefined, [feature("dedicated", { source: marked("dedicated", "effect.weapon=dedicatedWeapon") })]);
     build.training.weapons.push("Longsword", "Longbow");
-    const weaponAttack = calculated(build, sword).suggestedAttacks[0].stored!;
-    const heavyAttack = calculated(build, bow).suggestedAttacks[0].stored!;
+    const weaponAttack = calculated(build, sword).suggestedAttacks[0].stored;
+    const heavyAttack = calculated(build, bow).suggestedAttacks[0].stored;
     const sheet = sheetOf({ ...build, attacks: [weaponAttack, heavyAttack] }, { inventory: [sword] });
     expect(sheet.calculated.attacks[0].damageValues[0].expression).toBe("1d8-1");
     expect(() => rest(sheet, { kind: "short", completed: true, dedicatedWeaponId: heavyAttack.id })).toThrow("eligible weapon");
@@ -135,7 +136,7 @@ describe("Martial Arts and equipped gear", () => {
 
   test("adding a suggested attack keeps its own dice and ability, then recalculates as gear and level change", () => {
     const build = held(5);
-    const added = calculated(build, spear).suggestedAttacks[0].stored!;
+    const added = calculated(build, spear).suggestedAttacks[0].stored;
     expect(added).toMatchObject({ roll: { ability: "str" }, damage: [{ dice: { sides: 6 } }] });
     const attack = (build: PcBuild, ...others: PcInventoryRow[]) =>
       calculated({ ...build, attacks: [added] }, spear, ...others).attacks[0].damageValues[0].expression;
@@ -160,8 +161,43 @@ describe("Kensei", () => {
     const swap = use(sharp, "sharpen", "1", { choices: [bow.rowId] });
     expect(swap.calculated.suggestedAttacks.map(row => row.rollValue)).toEqual([10, 11, 11]);
     expect(swap.play.spent[focusId]).toBe(4);
+    // The added attack holds none of it, and keeps showing it while the blade is put away.
+    const added = { ...build, attacks: [sharp.calculated.suggestedAttacks[0].stored] };
+    for (const equipped of [true, false]) {
+      expect(sheetOf(added, { play: sharp.play, inventory: [{ ...sword, equipped }] }).calculated.attacks[0].rollValue).toBe(13);
+    }
+    expect(sheetOf(added, { inventory: [sword] }).calculated.attacks[0].rollValue).toBe(10);
     expect(sheetOf(build, { play: sharp.play, inventory: [{ ...enchanted, rowId: sword.rowId }] })
       .calculated.suggestedAttacks[0].rollValue).toBe(11);
+  });
+
+  test("a stowed weapon that follows its item reads in every benefit as it does when equipped, and takes Sharpen only where the drawn one would", () => {
+    const infusion: PcFeature = {
+      id: "infusion" as PcFeature["id"], name: "Enhanced Weapon", category: "class", choices: [], paragraphs: [], itemRowId: sword.rowId,
+      source: { name: "Enhanced Weapon", catalogId: 7, applied: [pcItemPickMark({ bond: "infusion", items: ["weapon"], bonus: { to: "weapon", amount: 1 } })] },
+    };
+    const plain = held(17, "kensei", [chosen, "sharpen"]);
+    const infused = { ...plain, features: [...plain.features, infusion] };
+    const attack = sheetOf(plain, { inventory: [sword] }).calculated.suggestedAttacks[0].stored;
+    const line = (build: PcBuild, play: PcSheet["play"], equipped: boolean, copy: PcAttack = attack) => {
+      const [shown] = sheetOf({ ...build, attacks: [copy] }, { play, inventory: [{ ...sword, equipped }, tattoo] }).calculated.attacks;
+      return [shown.rollValue, shown.damageValues, shown.range];
+    };
+    const { play: sharp } = use(sheetOf({ ...plain, attacks: [attack] }, { inventory: [{ ...sword, equipped: false }, tattoo] }), "sharpen", "3", { choices: [sword.rowId] });
+    const { play: both } = use(sheetOf(plain, { play: sharp, inventory: [sword, tattoo] }), "maul-tattoo", "maul");
+    for (const build of [plain, infused]) for (const play of [sharp, both]) {
+      expect(line(build, play, false)).toEqual(line(build, play, true));
+    }
+    expect(line(plain, both, false)).toEqual([13, [{ type: "piercing", expression: "1d12+7" }, { type: "force", expression: "1d6" }], "15 ft"]);
+    expect(line(infused, sharp, false)[0]).toBe(11);
+    const offered = (build: PcBuild, equipped: boolean) => attempt(sheetOf({ ...build, attacks: [attack] }, { inventory: [{ ...sword, equipped }] }), "sharpen", "3", { choices: [sword.rowId] }).ok;
+    expect([offered(plain, false), offered(infused, false), offered(infused, true)]).toEqual([true, false, false]);
+    // A copy that does not follow gets nothing while it is put away, as before.
+    const copy = { ...attack, followsItem: undefined };
+    expect(line(infused, both, false, copy)).toEqual([5, [{ type: "piercing", expression: "1d8-1" }], undefined]);
+    // The benefits of the row do not reach the attack of an item that is no longer linked.
+    const other = sheetOf({ ...plain, attacks: [attack] }, { play: both, inventory: [{ ...sword, itemId: 12 }, tattoo] }).calculated.attacks[0];
+    expect([other.rollValue, other.damageValues.length]).toEqual([5, 1]);
   });
 
   test("Parry needs a held melee type, Shot a ranged attack, Accuracy any Monk weapon", () => {
@@ -195,7 +231,7 @@ describe("Kensei", () => {
     const blowgun = weapon("Blowgun", "1", "martial", true, ["Loading"]);
     const attack = calculated(build, blowgun).suggestedAttacks[0];
     expect(attack.damageValues[0].expression).toBe("1d8+4");
-    expect(calculated({ ...build, attacks: [attack.stored!] }, blowgun).attacks[0].damageValues[0].expression).toBe("1d8+4");
+    expect(calculated({ ...build, attacks: [attack.stored] }, blowgun).attacks[0].damageValues[0].expression).toBe("1d8+4");
   });
 
   test("other selected types are excluded, and a repeated answer is rejected through the server's check", () => {
