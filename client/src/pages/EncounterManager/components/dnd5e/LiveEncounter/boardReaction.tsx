@@ -6,6 +6,7 @@ import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { canBeQuarry, holdsMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -13,7 +14,7 @@ import type { PcMarkBoard, PcReactionDesk } from "src/pages/Compendium/component
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import type { MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
-import { memberLabel } from "../Shared/Effects/useEffectPicker.js";
+import { memberLabel, shownEffectName } from "../Shared/Effects/useEffectPicker.js";
 import type { UseAnswer } from "./useNamedUses.js";
 
 /** The board's part of a sheet's reactions. The sheet adds whether it is bound to this copy. */
@@ -28,11 +29,11 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
 };
 
 /** What ends with this concentration. A player is never told about a creature they do not see. */
-function heldNames(effects: EffectsState, held: HeldConcentration, seen: readonly DnD5eEntity[], gm: boolean) {
+function heldNames(effects: EffectsState, held: HeldConcentration, seen: DnD5eEntity[], viewer: EncounterViewer) {
   const names = held.applications.map(({ id, recipients }) => {
     const app = effects.applications.find(row => row.id === id)!;
     const on = app.recipients.filter(row => recipients.includes(row.id)).map(row => seen.find(member => member.instanceId === row.instanceId));
-    return on.every(member => member !== undefined) ? `${app.snapshot.name} on ${on.map(member => memberLabel(member, gm)).join(", ")}` : undefined;
+    return on.every(member => member !== undefined) ? `${shownEffectName(viewer, seen, app)} on ${on.map(member => memberLabel(member, viewer.isGm)).join(", ")}` : undefined;
   });
   return !held.manual && names.every(name => name !== undefined) ? names.join(" and ") : "your current concentration";
 }
@@ -63,7 +64,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     hunt: {
       quarries: mayMark ? controller.orderedEntities.filter(member => canBeQuarry(member, id))
         .map(member => ({ id: member.instanceId, name: memberLabel(member, controller.isGm) })) : [],
-      held, ends: effects && held && heldNames(effects, held, controller.visibleEntities, controller.isGm),
+      held, ends: effects && held && heldNames(effects, held, controller.visibleEntities, controller.viewer),
       marked: !!held && holdsMark(effects, held),
     },
     mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}

@@ -53,6 +53,23 @@ test("a sheet away from the board points to the encounter instead of paying for 
   expect(recorder.runs).toEqual([]);
 });
 
+test("a concealed character's sheet pays only for a quarry off the board, and says no more than that", async () => {
+  const user = userEvent.setup();
+  const base = rangerFixture(1);
+  const sheet = reprojectSheet(base, { ranger: base.ranger, context: { ...base.context, authority: { kind: "other-scope" } } });
+  const { sourceId, id: spellId } = sheet.calculated.spells[0];
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet: { ...sheet, huntersMarks: [{ sourceId, spellId, printing: "revised" }] } });
+  await user.click(button("Cast Hunter's Mark"));
+  const popup = within(screen.getByRole("dialog", { name: "Cast Hunter's Mark" }));
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ })); // Nothing is said about the quarry yet.
+  expect(recorder.runs).toEqual([]);
+  const quarry = popup.getByRole("combobox", { name: /Quarry/ });
+  expect(within(quarry).getAllByRole("option").map(option => option.textContent)).toEqual(["Choose", "Not on the board"]);
+  await user.selectOptions(quarry, "Not on the board");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast", noQuarry: true })]);
+});
+
 test("Tireless previews the rest and rolled amount, and waits for an explicit temporary HP choice", async () => {
   const user = userEvent.setup();
   const base = rangerFixture();

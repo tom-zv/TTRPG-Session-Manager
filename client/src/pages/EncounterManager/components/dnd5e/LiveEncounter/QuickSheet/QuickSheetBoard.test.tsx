@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
-import { rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
@@ -309,6 +308,74 @@ describe("Hunter's Mark on the board", () => {
     expect(values).not.toHaveProperty("quarryId");
   });
 
+  test("a pick made before the sheet's own focus or the creature changed is dropped, not kept in hiding", async () => {
+    const base = rangerFixture(5);
+    const monk = monkBuild(5, "shadow", ["darkness"]);
+    base.build.classes.push(...monk.classes);
+    base.build.features.push(...monk.features);
+    base.build.pools.push(...monk.pools);
+    liveRanger();
+    const { huntersMarks } = served;
+    const calm = { ...reprojectSheet(base, { entity: neris, ranger: base.ranger, context: liveContext() }), huntersMarks };
+    served = calm;
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Hunter's Mark");
+    const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
+    await user.selectOptions(quarry, "Goblin");
+    // Someone else who runs this character starts Darkness.
+    const dark = (rounds: number, play: number) => ({ ...reprojectSheet(calm, {
+      play: { ...calm.play, monk: { classId: monk.classes[0].id, effects: [{ grant: "darkness", featureId: monk.features.find(row => row.id.startsWith("darkness"))!.id,
+        key: "darkness", label: "Darkness · Concentration", duration: "tenMinutes", rounds, castAt: 9 }] } },
+      revisions: { ...calm.revisions, play } }), huntersMarks });
+    served = dark(100, calm.revisions.play + 1);
+    await sheetSignal("sheet");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Concentration changed. Choose again. Nothing was spent.");
+    expect(dialog.getByText("Ends Darkness.")).toBeVisible();
+    expect(quarry).toHaveValue("");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await user.selectOptions(quarry, "Goblin");
+    expect(dialog.queryByRole("alert")).toBeNull();
+    // A passing round changes nothing that was agreed to.
+    const reads = sheetReads.length;
+    served = dark(99, calm.revisions.play + 2);
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
+    expect(quarry).toHaveValue("1");
+    deliver(operation(5, [{ type: "setHidden", values: { targetId: 1, hidden: true } }]));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("That creature is no longer available.");
+    deliver(operation(6, [{ type: "setHidden", values: { targetId: 1, hidden: false } }]));
+    expect(await within(quarry).findByRole("option", { name: "Goblin" })).toBeInTheDocument();
+    expect(quarry).toHaveValue("");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    expect(asked()).toEqual([]);
+    await user.selectOptions(quarry, "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+  });
+
+  test.each([["a player", player, "Ends Hex on Ember."], ["the GM", gm, "Ends Goblin — Hex on Ember."]] as const)(
+    "%s reads what ends without a creature that only the GM knows", async (_who, viewer, ends) => {
+      liveRanger();
+      // The GM moved a creature's effect to Neris, then hid that creature.
+      joinState.effects = effectsOf({ ...markedBy(7, 2, "Goblin — Hex", false), formerSources: [3] });
+      joinState.entityStates[0].isConcentrating = true;
+      const user = userEvent.setup();
+      if (viewer.isGm) {
+        renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });
+        await screen.findByText("Next: Ember");
+        await user.click(row("Neris Voss"));
+      } else {
+        await openPlayerBoard();
+        await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+      }
+      const dialog = await castDialog(user, "Hunter's Mark");
+      await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
+      expect(dialog.getByText(ends)).toBeVisible();
+    });
+
   test("a refused cast says why, and one without an answer is never sent again", async () => {
     liveRanger();
     const user = userEvent.setup();
@@ -325,6 +392,9 @@ describe("Hunter's Mark on the board", () => {
     await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
     expect(await screen.findByText(/No answer came for the cast/)).toBeVisible();
+    // Whether it was paid is unknown until the board has been read, so nothing here may say that it was not.
+    deliver(operation(5, [{ type: "moveToGrave", values: { targetId: 1 } }]));
+    expect(screen.queryByText(/Nothing was spent/)).toBeNull();
     await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
     expect(asked()).toHaveLength(2);
   });
