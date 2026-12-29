@@ -53,5 +53,8 @@ export function pcFollowedPackages(option: PcCatalogOptionDetail, build: Pick<Pc
   }));
 }
 
+/** Later features that may need this answer during the same level-up. */
+export const pcFollowerIds = (option: Follower) => mentioned(option, 1);
+
 /** The held features whose picks may follow this option's answer. */
-export const pcFollowers = (option: Follower, build: Pick<PcBuild, "features">, classId?: PcClassId): PcFeature[] => heldAs(build, mentioned(option, 1), classId);
+export const pcFollowers = (option: Follower, build: Pick<PcBuild, "features">, classId?: PcClassId): PcFeature[] => heldAs(build, pcFollowerIds(option), classId);

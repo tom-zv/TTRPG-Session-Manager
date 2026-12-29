@@ -23,7 +23,7 @@ import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.
 import { pcAddedScaling } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
-import { pcFollowedPackages, pcFollowedPicks, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
+import { pcFollowedPackages, pcFollowedPicks, pcFollowerIds, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { pcDisplacedFeatures, pcGivenUpCopies, pcPickedSpeedOwnerIds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import type { PcChange } from "shared/DTO/pcSheets/changePlan.js";
@@ -62,6 +62,8 @@ export type AcquireItem = {
    * casting ability that none of the several it can follow has is asked.
    */
   following?: boolean;
+  /** A saved answer that differs from the inferred pick stays until its replacement is ticked. */
+  repair?: PcAcquireLine;
   /**
    * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer. The
    * chooser starts from them.
@@ -466,7 +468,9 @@ function planAcquire(
       else missingDefaults.add(choice.key);
     }
     // A pick that follows another feature's saved answer is made by it, for a feature taken now or when that answer moves.
-    const followed = fresh || item.following ? pcFollowedPicks(option, build, feature?.classId ?? classId) : new Map<string, never>();
+    const repairId = item.repair && `${id}|${item.repair.key}`;
+    const repair = repairId && answers.ticks[repairId];
+    const followed = fresh || item.following || repair ? pcFollowedPicks(option, build, feature?.classId ?? classId) : new Map<string, never>();
     for (const [key, target] of followed) {
       const held = feature?.choices.find(answer => answer.key === key)?.selections[0];
       if (held?.catalogId === target.id) delete typed[key];
@@ -721,6 +725,7 @@ function planAcquire(
       },
     };
     nodes.push(node);
+    if (item.repair && repairId && !repair) lines.push({ id: repairId, line: item.repair, state: "add", ticked: false });
     // A counter that follows an answered ability counts the score this save leaves, so it is read once every line is applied.
     if (option.metadata.poolRules?.some(rule => typeof rule.uses === "object")) for (const view of lines) {
       if (view.state === "add" && view.line.apply?.kind === "pool") settledLater.push(() => { view.detail = capacityText(view.line, option, owningClassId, planned); });
@@ -771,13 +776,18 @@ function planAcquire(
     // A subclass's lines take the class features it replaces.
     if (option.kind === "subclass") node.removes = gone();
   };
-  for (const item of items) {
+  // Answer a held source before the level grants a follower. Its nested visit then takes
+  // the correct pick once, even when the player drafted a different answer there first.
+  const answeredHere = (item: AcquireItem) => item.featureId && Object.values(answers.choices[acquireItemId(item)] ?? {}).some(draft => draft.dirty && !draft.fallback);
+  const sources = new Set(items.filter(item => {
+    const option = answeredHere(item) && catalog.options.get(item.optionId);
+    return option && pcFollowerIds(option).size > 0;
+  }));
+  for (const item of [...sources, ...items.filter(item => !sources.has(item))]) {
     visit(item, acquireItemId(item), 0);
-    // Build answers an open held feature without opening the Features editor.
-    const answeredHere = item.featureId && Object.values(answers.choices[acquireItemId(item)] ?? {}).some(draft => draft.dirty && !draft.fallback);
-    const option = item.editing || answeredHere ? catalog.options.get(item.optionId) : undefined;
+    const option = item.editing || sources.has(item) ? catalog.options.get(item.optionId) : undefined;
     if (!option || !nodes.some(node => node.id === acquireItemId(item) && node.given.length > 0)) continue;
-    for (const { id: featureId, classId, source } of pcFollowers(option, build, build.features.find(entry => entry.id === item.featureId)?.classId ?? item.classId)) {
+    for (const { id: featureId, classId, source } of pcFollowers(option, start, start.features.find(entry => entry.id === item.featureId)?.classId ?? item.classId)) {
       const follower: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true };
       visit(follower, acquireItemId(follower), 0);
     }

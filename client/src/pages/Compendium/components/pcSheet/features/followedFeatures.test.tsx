@@ -12,7 +12,7 @@ import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { openDecisions } from "../build/buildStatus.js";
-import { acquireItemId, NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
+import { acquireItemId, changedAcquisitions, NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 import { useFeatureEditing } from "./FeatureEditing.js";
 
 beforeEach(() => {
@@ -69,6 +69,21 @@ test("answering an open Aura in Build takes the held Soul's new pick and resista
   expect(openAt(saved, soul.name)).toEqual([]);
 });
 
+test.each([false, true])("answering Aura while gaining Soul at 6 takes one matching pick (conflicting Soul first: %s)", conflicting => {
+  const build = { ...base, features: taken().features.filter(feature => feature.name === aura.name).map(feature => ({ ...feature, choices: [] })) };
+  const previous = { ...build, classes: build.classes.map(entry => ({ ...entry, level: 5 })), levels: build.levels!.slice(0, 5) };
+  const items = changedAcquisitions(previous, build);
+  const question = items.find(entry => entry.optionId === aura.id)!;
+  const answer = (target: PcCatalogOptionDetail) => ({ storm: { picks: [{ key: String(target.id), label: target.name, catalogId: target.id }], dirty: true } });
+  const choices = { ...(conflicting ? { [node(soul)]: answer(desert6) } : {}), [acquireItemId(question)]: answer(tundra3) };
+  const { nodes, requests } = previewAcquire({ build, previous, entity: emptyCaster.entity }, items, { ticks: {}, choices }, catalog);
+  expect(requests.flatMap(request => request.featureId ?? [])).toEqual([question.featureId]);
+  expect(nodes.filter(entry => entry.option.id === soul.id).map(entry => entry.choices)).toEqual([[]]);
+  expect(requests.filter(request => request.optionId === soul.id)).toHaveLength(1);
+  const saved = acquireAsServer(build, emptyCaster.entity, requests, options, previous);
+  expect(environments(saved)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);
+});
+
 test("the open Soul line on an already mismatched sheet can be saved at level 6", () => {
   const held = taken();
   const build = { ...held, features: held.features.map(feature => feature.name === aura.name
@@ -76,7 +91,13 @@ test("the open Soul line on an already mismatched sheet can be saved at level 6"
     : feature.source.catalogId === desert3.id ? { ...feature, name: tundra3.name, source: pcBuildOrigin(tundra3) } : feature) };
   const items = openAt(build, soul.name);
   expect(items).toHaveLength(1);
-  const { requests } = previewAcquire({ build, previous: build, entity: emptyCaster.entity }, items, NO_ANSWERS, catalog);
+  const preview = (ticks: AcquireAnswers["ticks"]) => previewAcquire({ build, previous: build, entity: emptyCaster.entity }, items, { ...NO_ANSWERS, ticks }, catalog);
+  const untouched = preview({});
+  const line = untouched.nodes[0].lines.find(view => view.line.apply?.kind === "feature" && view.line.apply.optionId === tundra6.id)!;
+  expect.soft(untouched.requests).toEqual([]);
+  expect.soft(line.ticked).toBe(false);
+  expect.soft(preview({ [line.id]: false }).requests).toEqual([]);
+  const { requests } = preview({ [line.id]: true });
   expect(requests.map(request => request.optionId)).toEqual([soul.id, tundra6.id]);
   const saved = acquireAsServer(build, emptyCaster.entity, requests, options);
   expect(environments(saved)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);

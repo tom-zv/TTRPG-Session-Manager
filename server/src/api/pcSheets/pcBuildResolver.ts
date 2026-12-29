@@ -2547,12 +2547,7 @@ export class BuildResolver {
     }
     resolved = withStoredSpells(resolved, stored);
     // A class feature's pick goes with that feature and with its answer. The text it links is not needed to know so.
-    if (stored) {
-      resolved = await this.withoutClearedFollowers(stored, resolved);
-      const repackaged = await this.repackaged(stored, resolved);
-      const lost = pcLostFeaturePicks(stored, resolved, repackaged);
-      if (lost.length) resolved = pcWithoutLostFeaturePicks(stored, resolved, new Map([...repackaged, ...await this.heirOptions(resolved, lost)]));
-    }
+    if (stored) resolved = await this.releaseLostPicks(stored, resolved);
     // A feature acquired for a choice no longer answers it once that origin goes or links another option.
     const kept = (ref: NonNullable<PcFeature["from"]>["ref"]) => {
       const now = pcOriginAt(resolved, ref)?.catalogId;
@@ -2576,7 +2571,17 @@ export class BuildResolver {
     if (!stored) return linked;
     const deleted = pcDeletedSharedFeats(stored, linked);
     const opened = pcWithoutDeletedFeatPicks(pcWithoutLostPicks(stored, linked), deleted, deleted.length ? await this.heirOptions(linked, deleted) : new Map());
-    return this.withoutLostPackages(stored, opened);
+    // Removing a picked feature reopens its parent's choice above, just like clearing it directly.
+    const settled = await this.withoutLostPackages(stored, opened);
+    const followed = await this.withoutClearedFollowers(stored, settled);
+    return followed === settled ? settled : this.releaseLostPicks(settled, followed);
+  }
+
+  private async releaseLostPicks(stored: PcBuild, build: PcBuild): Promise<PcBuild> {
+    const repackaged = await this.repackaged(stored, build);
+    const lost = pcLostFeaturePicks(stored, build, repackaged);
+    if (!lost.length) return build;
+    return pcWithoutLostFeaturePicks(stored, build, new Map([...repackaged, ...await this.heirOptions(build, lost)]));
   }
 
   /** `stored` and `next` with a feat held once under the owner that still gives it (`pcWithHandedOverFeats`), hidden or not. */

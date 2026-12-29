@@ -314,25 +314,32 @@ vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 
 describe.skipIf(!existsSync(pinnedData))('Storm Herald and its borrowed path', () => {
   test.each([['Barbarian', 'XPHB', 6], ['Shaman', 'WoW', 14]] as const)('%s reopens the matching benefits until Storm Aura is answered again', async (name, book, to) => {
-    const { named, options, level, featureOf, take } = await classWorld(() => pinnedClasses(
+    const { named, options, level, levelTo, featureOf, take, saved } = await classWorld(() => pinnedClasses(
       ['barbarian', 'PHB', 'Storm Herald|XGE'], ['barbarian', 'XPHB', 'Storm Herald|XGE'], ['shaman', 'WoW']));
     const parent = await named('class', 'Barbarian', 'XPHB');
     const path = [...options.values()].find(option => option.kind === 'subclass' && option.parent?.id === parent.id && option.source === 'XGE')!;
-    const sheet = await level(await named('class', name, book), to, path);
+    const klass = await named('class', name, book);
+    const sheet = await level(klass, to - 1, path);
     const owner = featureOf(sheet, 'Storm Aura');
     const aura = options.get(owner.source.catalogId!)!;
     const choice = aura.choices[0];
-    const edit = (label?: string) => {
+    const answer = (label?: string) => {
       const target = 'options' in choice && choice.options.find(entry => entry.name === label);
-      return take([{ option: aura, featureId: owner.id, editChoices: true }],
-        [[aura, target ? [picks(choice.key, ['new-1', target.name, { catalogId: target.id }])] : []]]);
+      return target ? [picks(choice.key, ['new-1', target.name, { catalogId: target.id }])] : [];
     };
+    const edit = (label?: string) => take([{ option: aura, featureId: owner.id, editChoices: true }], [[aura, answer(label)]]);
     const benefits = (saved: PcSheet) => [
       ['Storm Soul', ...to === 14 ? ['Raging Storm'] : []].flatMap(feature => featureOf(saved, feature).choices.flatMap(answer => answer.selections.map(pick => pick.label))),
       resisted(saved), saved.entity.speeds.swim,
     ];
-    expect(benefits(await edit('Sea'))).toEqual([to === 14 ? ['Sea', 'Sea'] : ['Sea'], ['lightning'], 30]);
+    const gained = await take([{ option: klass }, { option: path }, { option: aura, featureId: owner.id }],
+      [[aura, answer('Sea')]], () => levelTo(sheet, klass, to).build);
+    expect(benefits(gained)).toEqual([to === 14 ? ['Sea', 'Sea'] : ['Sea'], ['lightning'], 30]);
     expect(benefits(await edit())).toEqual([[], [], undefined]);
+    const { build } = await edit('Sea');
+    const removed = await saved([], { build: { ...build, features: build.features.filter(feature => feature.from?.ref !== `feature:${owner.id}`) } });
+    expect(featureOf(removed, 'Storm Aura').choices).toEqual([]);
+    expect(benefits(removed)).toEqual([[], [], undefined]);
     expect(benefits(await edit('Tundra'))).toEqual([to === 14 ? ['Tundra', 'Tundra'] : ['Tundra'], ['cold'], undefined]);
   });
 });
