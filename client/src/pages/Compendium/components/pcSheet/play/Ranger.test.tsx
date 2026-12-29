@@ -40,6 +40,19 @@ test.each(["full", "quick"] as const)("%s Play sends the chosen payment and keep
     payment: variant === "quick" ? { kind: "freeUse", poolId: favored } : { kind: "slot", poolId: "slot:1" } })]);
 });
 
+test("a sheet away from the board points to the encounter instead of paying for a mark", async () => {
+  const user = userEvent.setup();
+  const base = rangerFixture(1);
+  const sheet = reprojectSheet(base, { ranger: base.ranger, context: boundNeris.context });
+  const { sourceId, id: spellId } = sheet.calculated.spells[0];
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet: { ...sheet, huntersMarks: [{ sourceId, spellId, printing: "revised" }] } });
+  await user.click(button("Cast Hunter's Mark"));
+  const popup = within(screen.getByRole("dialog", { name: "Cast Hunter's Mark" }));
+  expect(popup.getByText("Open this character’s sheet on the encounter board to cast Hunter's Mark.")).toBeVisible();
+  expect(popup.queryByRole("button", { name: /Favored Enemy|slot/ })).toBeNull();
+  expect(recorder.runs).toEqual([]);
+});
+
 test("Tireless previews the rest and rolled amount, and waits for an explicit temporary HP choice", async () => {
   const user = userEvent.setup();
   const base = rangerFixture();
