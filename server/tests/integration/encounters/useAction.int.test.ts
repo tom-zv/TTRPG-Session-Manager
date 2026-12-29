@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature, crawler, TENTACLES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
@@ -684,4 +684,121 @@ test("a worn immunity to Poisoned blocks both parts of Tentacles, preserving con
   }, []), LIN, CAPTAIN);
   expect(await t.apply({ ...request, saveDc: 12 }, t.table)).toEqual({ success: true });
   expect((await t.stored()).effects?.applications).toMatchObject([{ source: LIN, snapshot: { name: "Ward" } }]);
+});
+
+/** A Cleric of this level with a wisdom of 10, holding the pinned printing of one spell. */
+async function pinnedCaster(name: string, level: number) {
+  const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string; level: number }[] };
+  const record = spell.find(entry => entry.name === name)!;
+  const { results: [{ spellId }] } = await import5eToolsSpells([record]);
+  if (!spellId) throw new Error("Spell import failed: " + name);
+  return ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
+    startingClassId: "cleric", levels: Array.from({ length: level }, (_, index) => ({ level: index + 1, classId: "cleric", spells: [] })),
+    classes: [{ id: "cleric", origin: { name: "Cleric" }, level, hitDie: 8, spellcasting: "full" }],
+    spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis",
+      spells: [{ id: "pinned", name, source: "XPHB", level: record.level, spellId, availability: "alwaysPrepared" }] }],
+  } });
+}
+
+async function pinnedCast(name: string, level: number, monster: object = {}) {
+  const t = await table(await pinnedCaster(name, level), LIN, monster);
+  const definition = SPELL_DEFINITIONS.find(entry => entry.name === name)!;
+  const cast = async (slot: number, targets: number[], rolls: UseActionRequest["intent"]["rolls"]): Promise<UseActionRequest> => {
+    const [spell] = (await t.sheet()).calculated.spells;
+    const request = t.draft({
+      version: 1, definition: { key: definition.key, revision: definition.revision }, fingerprint: definition.text,
+      source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+      payment: { kind: "slot", poolId: `slot:${slot}` as PcPoolId, marked: false }, rolls,
+    } as UseActionRequest["intent"]);
+    request.intent.targets = targets.map(t.copy);
+    return rolls.kind === "save" ? { ...request, saveDc: spell.dc } : request;
+  };
+  const left = async (slot: number) => (await t.sheet()).calculated.pools.find(pool => pool.id === `slot:${slot}`)!.current;
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  /** A concentration the caster already holds on the board. */
+  const ward = async () => {
+    await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+      preset: { name: "Ward", concentration: true } } });
+    return { held: heldConcentration((await t.stored()).effects!, LIN), apps: await apps() };
+  };
+  return { ...t, cast, left, apps, ward };
+}
+
+const marks = (...entries: [number, "pass" | "fail"][]): UseActionRequest["intent"]["rolls"] =>
+  ({ kind: "save", marks: entries.map(([instanceId, mark]) => ({ instanceId, mark })) });
+
+test.skipIf(!pinned)("Bane holds only those who failed, adds no condition, and Undo and Redo move it with its slot", async () => {
+  const t = await pinnedCast("Bane", 5);
+  const use = await t.cast(1, [CAPTAIN, ORIN, LIN], marks([CAPTAIN, "fail"], [ORIN, "pass"], [LIN, "fail"]));
+  const before = await t.stored();
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect(await t.apply({ ...use, saveDc: use.saveDc! + 1 }, t.table)).toMatchObject({ success: false });
+  expect(await t.stored()).toEqual(before);
+  expect(await t.left(1)).toBe(4);
+
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toMatchObject([{ source: LIN, snapshot: { name: "Bane", concentration: true },
+    recipients: [{ instanceId: CAPTAIN }, { instanceId: LIN }] }]);
+  expect(applied[0].snapshot.conditions ?? []).toEqual([]);
+  expect((await t.stored()).entityStates.map(row => row.conditions)).toEqual(before.entityStates.map(row => row.conditions));
+  expect(await t.left(1)).toBe(3);
+
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect([await t.apps(), await t.left(1)]).toEqual([[], 4]);
+  await t.reverse(operationId, true);
+  expect([await t.apps(), await t.left(1)]).toEqual([applied, 3]);
+});
+
+test.skipIf(!pinned)("a level 2 Longstrider goes directly onto two allies without touching a held concentration", async () => {
+  const t = await pinnedCast("Longstrider", 5);
+  const { apps: earlier } = await t.ward();
+  const tooMany = await t.cast(1, [LIN, ORIN], { kind: "buff" });
+  expect(await t.apply(tooMany)).toMatchObject({ success: false });
+  const use = await t.cast(2, [LIN, ORIN], { kind: "buff" });
+  const failure = vi.spyOn(actionModel, "append").mockRejectedValueOnce(new Error("append failed"));
+  try {
+    expect(await t.apply(use)).toEqual({ success: false, error: "append failed" });
+  } finally { failure.mockRestore(); }
+  expect([await t.apps(), await t.left(2)]).toEqual([earlier, 3]);
+
+  expect(await t.apply(use)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toEqual([...earlier, expect.objectContaining({ source: LIN,
+    recipients: [expect.objectContaining({ instanceId: LIN }), expect.objectContaining({ instanceId: ORIN })] })]);
+  const { duration } = buildPack([]).effects.find(entry => entry.key === "longstrider")!.preset;
+  expect(applied.at(-1)!.snapshot).toMatchObject({ name: "Longstrider", duration });
+  expect(applied.at(-1)!.snapshot.concentration).toBeFalsy();
+  expect([await t.left(1), await t.left(2)]).toEqual([4, 2]);
+
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left(2)]).toEqual([earlier, 3]);
+});
+
+test.skipIf(!pinned).each([
+  ["paralyzes a Beast that fails", [], true],
+  ["leaves a Beast immune to Paralyzed free", ["paralyzed"], false],
+] as const)("a level 5 Hold Monster %s, ending the earlier concentration either way", async (_, conditionImmune, held) => {
+  const t = await pinnedCast("Hold Monster", 9, { type: "beast", conditionImmune });
+  const ward = await t.ward();
+  const use = await t.cast(5, [CAPTAIN], marks([CAPTAIN, "fail"]));
+  use.intent.replaces = ward.held;
+  const failure = vi.spyOn(actionModel, "append").mockRejectedValueOnce(new Error("append failed"));
+  try {
+    expect(await t.apply(use, t.table)).toEqual({ success: false, error: "append failed" });
+  } finally { failure.mockRestore(); }
+  expect([await t.apps(), await t.left(5)]).toEqual([ward.apps, 1]);
+
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toMatchObject(held ? [{ source: LIN, recipients: [{ instanceId: CAPTAIN }],
+    snapshot: { name: "Hold Monster", concentration: true, conditions: [{ name: "paralyzed" }] } }] : []);
+  expect(await t.left(5)).toBe(0);
+
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect([await t.apps(), await t.left(5)]).toEqual([ward.apps, 1]);
+  await t.reverse(operationId, true);
+  expect([await t.apps(), await t.left(5)]).toEqual([applied, 0]);
 });
