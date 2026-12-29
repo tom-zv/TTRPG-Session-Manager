@@ -128,7 +128,7 @@ describe.skipIf(!existsSync(pinnedData))("Barbarian and Shaman printings", () =>
     const sheet = await app.saved(added.acquire, { build: added.build });
     expect(sheet.build.training.armor).toEqual(["Shield"]);
     expect(sheet.build.training.weapons).toEqual(["Martial"]);
-    expect(sheet.build.savingThrows).toEqual(custom.build.savingThrows);
+    expect(sheet.build.saves).toEqual(custom.build.saves);
     expect(sheet.build.skills).toEqual(custom.build.skills);
     // The questions the new class asks: its two masteries, and no skills or tools.
     expect(pcAcquireChoices(option, { build: sheet.build, classId: other, characterLevel: 2 }))
