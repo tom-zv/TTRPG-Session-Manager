@@ -16,7 +16,8 @@ interface SlotDice {
 type SpellResolution =
   | { kind: "heal"; dice: SlotDice; plus: "castingModifier" }
   | { kind: "attack"; damageType: string; dice: SlotDice; lasting?: UseLasting }
-  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SlotDice; onPass: "half" | "zero" }; lasting?: UseLasting };
+  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SlotDice; onPass: "half" | "zero" }; lasting?: UseLasting }
+  | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
   revision: number;
@@ -35,12 +36,17 @@ export interface SpellDefinition extends Reviewed {
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "fire";
+  checks?: "healing" | "fire" | "poison";
 }
 
-const PREVIEW = "Apply the results with the existing tools.";
-
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
+  {
+    // PHB 2024 p. 247
+    key: "xphb/bless", revision: 1, name: "Bless", book: "XPHB", level: 1, text: "0v1k69fqzql", timing: "action", applies: true,
+    byHand: ["Each target adds 1d4 to its attack rolls and saving throws."],
+    targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/bless", conditions: [], concentration: true } },
+  },
   {
     // PHB 2024 p. 259
     key: "xphb/cure-wounds", revision: 1, name: "Cure Wounds", book: "XPHB", level: 1, text: "1diala2qtks", timing: "action", applies: true,
@@ -56,20 +62,18 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   },
   {
     // PHB 2024 p. 286
-    key: "xphb/hold-person", revision: 1, name: "Hold Person", book: "XPHB", level: 2, text: "0zirh3vxw67", timing: "action", applies: false,
-    byHand: [PREVIEW],
+    key: "xphb/hold-person", revision: 1, name: "Hold Person", book: "XPHB", level: 2, text: "0zirh3vxw67", timing: "action", applies: true,
     targeting: { who: "humanoid", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "humanoid"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-person", conditions: ["paralyzed"], concentration: true } },
   },
   {
     // PHB 2024 p. 311. The revised spell has no save after the hit.
-    key: "xphb/ray-of-sickness", revision: 1, name: "Ray of Sickness", book: "XPHB", level: 1, text: "18fm4f8hxmz", timing: "action", applies: false,
-    byHand: [PREVIEW],
+    key: "xphb/ray-of-sickness", revision: 1, name: "Ray of Sickness", book: "XPHB", level: 1, text: "18fm4f8hxmz", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
     resolution: {
       kind: "attack", damageType: "poison", dice: { sides: 8, count: 2, perLevel: 1 },
       lasting: { preset: "core/spells/ray-of-sickness", conditions: ["poisoned"], concentration: false },
-    },
+    }, checks: "poison",
   },
 ];
 
@@ -85,6 +89,6 @@ export const PRINTED_ATTACK = { key: "xmm/printed-attack", revision: 1, book: "X
 /** MM 2024 p. 66 with the official correction: Constitution, not the first printing's Dexterity. */
 export const PARALYZING_TENTACLES = {
   key: "xmm/carrion-crawler/paralyzing-tentacles", revision: 1, creature: "Carrion Crawler", name: "Paralyzing Tentacles", book: "XMM",
-  text: "1puhveeew4h", timing: "action", applies: false, byHand: [PREVIEW], ability: "con", dc: 12,
+  text: "1puhveeew4h", timing: "action", applies: true, ability: "con", dc: 12,
   lasting: { preset: "core/monsters/carrion-crawler-paralyzing-tentacles", conditions: ["poisoned", "paralyzed"], concentration: false } as UseLasting,
 } as const satisfies Reviewed & { key: UseDefinitionKey } & Record<string, unknown>;

@@ -11,6 +11,11 @@ import type { UseActor, UseBoard, UseIntent, UseParticipant, UsePayment, UseRoll
 
 // The revised wording as the import writes it (SRD 5.2), rule links included where it writes them.
 const spells = {
+  bless: {
+    id: 105, name: "Bless", level: 1, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "You bless up to three creatures within range. Whenever a target makes an attack roll or a saving throw before the spell ends, the target adds 1d4 to the attack roll or save.",
+    higherLevels: "You can target one additional creature for each spell slot level above 1.",
+  },
   cure: {
     id: 101, name: "Cure Wounds", level: 1, range: "Touch", duration: "Instantaneous", concentration: false,
     description: "A creature you touch regains a number of {@rule Hit Points|XPHB|term} equal to 2d8 plus your spellcasting ability modifier.",
@@ -83,7 +88,7 @@ export function mira({ build: change, spent = {}, commands = ["cast", "spendPool
   build.classes.push(klass("Cleric", 12, 5, "full"), klass("Wizard", 13, 1, "full"), fighter);
   build.spellSources.push(
     { id: CLERIC, origin: { name: "Cleric" }, classId: "cleric" as PcClass["id"], ability: "wis",
-      spells: [sheetSpell("cure", "cure"), sheetSpell("fireball", "fireball"), sheetSpell("hold", "hold"), sheetSpell("ray", "ray")] },
+      spells: [sheetSpell("cure", "cure"), sheetSpell("fireball", "fireball"), sheetSpell("hold", "hold"), sheetSpell("ray", "ray"), sheetSpell("bless", "bless")] },
     { id: WIZARD, origin: { name: "Wizard" }, classId: "wizard" as PcClass["id"], ability: "int", spells: [sheetSpell("cure", "cure-2")] },
   );
   build.features.push({

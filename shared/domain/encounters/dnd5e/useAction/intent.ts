@@ -1,5 +1,6 @@
 import type { PcFeatureId, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { WriteIssue, WriteValidation } from "../../../writeValidation.js";
+import type { HeldConcentration } from "../combat/applications.js";
 import type { SlotId } from "../combat/rosterTypes.js";
 import { isPlainObject } from "../../settings.js";
 import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseSource } from "./types.js";
@@ -7,6 +8,7 @@ import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseS
 const MAX_TARGETS = 200;
 const MAX_TEXT = 256;
 const MAX_PARTS = 8;
+const MAX_HELD = 100;
 
 /**
  * Read a use from a request. Only its shape is judged here: whether the grant, payment, targets and totals are allowed is
@@ -78,7 +80,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     return { kind, poolId: text(poolId, "payment.poolId") as PcPoolId, marked: marked === true };
   };
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "save"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "save", "buff"]);
     switch (kind) {
       case "heal": {
         const { total } = object(raw, "rolls", ["kind", "total"]);
@@ -101,10 +103,24 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
             return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
           }) };
       }
+      case "buff":
+        object(raw, "rolls", ["kind"]);
+        return { kind };
     }
   };
+  const readHeld = (raw: unknown): HeldConcentration => {
+    const { source, manual, applications } = object(raw, "replaces", ["source", "manual", "applications"]);
+    if (typeof manual !== "boolean") fail("replaces.manual", "Must be true or false.");
+    return {
+      source: whole(source, "replaces.source"), manual: manual === true,
+      applications: list(applications, "replaces.applications", MAX_HELD, (entry, path) => {
+        const { id, recipients } = object(entry, path, ["id", "recipients"]);
+        return { id: whole(id, `${path}.id`), recipients: list(recipients, `${path}.recipients`, MAX_TARGETS, whole) };
+      }),
+    };
+  };
 
-  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls"]);
+  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls", "replaces"]);
   if (input.version !== 1) fail("version", "Must be 1.");
   const definition = object(input.definition, "definition", ["key", "revision"]);
   const turn = object(input.turn, "turn", ["runId", "turnGeneration", "slotId"]);
@@ -119,6 +135,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     turn: { runId: text(turn.runId, "turn.runId"), turnGeneration: whole(turn.turnGeneration, "turn.turnGeneration"), slotId: text(turn.slotId, "turn.slotId") as SlotId },
     targets: list(input.targets, "targets", MAX_TARGETS, member),
     rolls: readRolls(input.rolls),
+    ...(input.replaces !== undefined && { replaces: readHeld(input.replaces) }),
   };
   return issues.length ? { ok: false, issues } : { ok: true, value: intent };
 }

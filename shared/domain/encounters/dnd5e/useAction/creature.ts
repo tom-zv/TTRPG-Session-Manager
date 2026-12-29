@@ -73,7 +73,7 @@ export function bindCreatureUse(creature: UseCreature, source: CreatureSource): 
     if (fingerprint !== reviewed.text) return refused("edited", "This action does not read as the corrected printing does.");
     return { ok: true, use: {
       ...common, definition: { key: reviewed.key, revision: reviewed.revision }, applies: reviewed.applies,
-      coverage: { status: "assisted", byHand: [...reviewed.byHand] },
+      coverage: { status: "automated" },
       targeting: { who: "creature", max: 1, facts: ["range", "sight"] },
       resolution: { kind: "save", ability: reviewed.ability, dc: reviewed.dc, lasting: reviewed.lasting },
     } };

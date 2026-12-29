@@ -40,21 +40,36 @@ export const healingFeatures = (build: PcBuild) => named(build, sentence => chan
 export const secondWindFeatures = (build: PcBuild, wind: PcFeature) =>
   named(build, sentence => /\bwhen(?:ever)? you (?:use|activate) your Second Wind\b/i.test(sentence), wind);
 
-const OTHER_TYPE = /\b(?:acid|bludgeoning|cold|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\b/i;
+const TYPES = /\b(?:acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\b/i;
+const SCHOOLS = /\b(?:abjuration|conjuration|divination|enchantment|evocation|illusion|necromancy|transmutation)\b/i;
 const CHANGES = /\b(?:add|bonus|additional|extra|increases?|maximum damage|treat|ignores?|replace|change)\b/i;
 
-function changesFireSpell(sentence: string) {
-  if (!/\bdamage\b/i.test(sentence) || OTHER_TYPE.test(sentence) && !/\bfire\b/i.test(sentence)) return false;
-  // Sculpt Spells and Careful Spell: a chosen creature that saves takes nothing.
-  if (/\bspells?\b/i.test(sentence) && /\btakes? no damage\b/i.test(sentence)) return true;
+/** Whether it changes what a spell of this damage type and school deals. Naming only other types or schools leaves it alone. */
+function changesDamageSpell(sentence: string, type: RegExp, school: RegExp) {
+  if (!/\bdamage\b/i.test(sentence) || TYPES.test(sentence) && !type.test(sentence) || SCHOOLS.test(sentence) && !school.test(sentence)) return false;
   if (/\byou\b[^.]*\bspells?\b|\bspells?\b[^.]*\byou\b|\bspell's damage\b/i.test(sentence) && CHANGES.test(sentence)) return true;
+  // Alchemical Savant and Poisoner.
+  if (/\bdamage roll that deals\b/i.test(sentence) && CHANGES.test(sentence)) return true;
   // Elemental Adept's second half, and Hexblade's Curse, which raises any damage roll.
   return /\btreat any 1\b/i.test(sentence)
     || /\bbonus to (?:your )?damage rolls?\b/i.test(sentence) && !/\b(?:weapons?|attacks?|melee|ranged|strength)\b/i.test(sentence);
 }
 
+/** Sculpt Spells and Careful Spell: a chosen creature that saves takes nothing. */
+const sparesOnSave = (sentence: string) => /\bspells?\b/i.test(sentence) && /\btakes? no damage\b/i.test(sentence);
+
+/** Genie's Wrath and the like add to any attack that hits, a spell's included and whatever the added type. */
+const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentence) && /\battack\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
+  && /\b(?:add|bonus|additional|extra)\b/i.test(sentence.replace(/\bproficiency bonus\b/gi, " "))
+  && !/\b(?:weapons?|unarmed|melee|strength|superiority|wild shape)\b/i.test(sentence);
+
 /** Features that change the damage of a fire spell, its type, or what a successful save against it leaves. */
-export const fireSpellFeatures = (build: PcBuild) => named(build, sentence => changesFireSpell(sentence) && !keepsRange(sentence));
+export const fireSpellFeatures = (build: PcBuild) => named(build, sentence =>
+  (sparesOnSave(sentence) || changesDamageSpell(sentence, /\bfire\b/i, /\bevocation\b/i)) && !keepsRange(sentence));
+
+/** Features that change or add to the damage of a Necromancy spell attack that deals poison damage. */
+export const poisonAttackFeatures = (build: PcBuild) => named(build, sentence =>
+  (raisesAnyHit(sentence) || changesDamageSpell(sentence, /\bpoison\b/i, /\bnecromancy\b/i)) && !keepsRange(sentence));
 
 /** Evasion, Avoidance and the like, in a stat block's words or a sheet's. */
 const changesHalf = (sentence: string) => /\bsav(?:e|es|ing throws?)\b/i.test(sentence)

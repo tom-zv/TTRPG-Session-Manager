@@ -1,4 +1,5 @@
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
+import { sameConcentration, type HeldConcentration } from "../combat/applications.js";
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
@@ -109,6 +110,18 @@ function checkTargets(targets: readonly UseMember[], board: UseBoard, { targetin
   });
 }
 
+const lastingOf = ({ resolution }: BoundUse) => resolution.kind === "heal" ? undefined : resolution.lasting;
+const holds = (held: HeldConcentration | undefined): held is HeldConcentration => !!held && (held.manual || held.applications.length > 0);
+
+/** Casting ends the earlier concentration, whoever saves. The person agrees to exactly what is held now, never to a later hold. */
+function checkConcentration({ replaces }: UseIntent, { held }: UseBoard, use: BoundUse, issues: Issues) {
+  const needed = !!lastingOf(use)?.concentration && holds(held);
+  if (needed && !replaces) issues.ask("Confirm that this ends what the actor concentrates on now.", {}, "concentration");
+  else if (replaces && !(needed && sameConcentration(replaces, held))) {
+    issues.block("concentration", needed ? "What the actor concentrates on has changed. Confirm again." : "This ends no concentration. Review it again.");
+  }
+}
+
 /** The total when it is one of the roll's. */
 function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Issues, what: string, part?: number): number | undefined {
   const more = part === undefined ? {} : { part };
@@ -130,6 +143,9 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
   if (resolution.kind === "heal" && rolls.kind === "heal") {
     const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
     return { rolls, outcomes: total === undefined ? [] : targets.map(target => ({ ...member(target), effect: { kind: "heal", amount: total }, affected: false })) };
+  }
+  if (resolution.kind === "buff" && rolls.kind === "buff") {
+    return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "none" }, affected: true })) };
   }
   if (resolution.kind === "attack" && rolls.kind === "attack") {
     const { grade, damage } = rolls;
@@ -195,12 +211,12 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
   return none;
 }
 
-/** A player applies healing for its own side alone. Anything else, or a side the board does not say, goes to the GM. */
+/** A player applies healing or a buff for its own side alone. Anything else, or a side the board does not say, goes to the GM. */
 function routeOf(use: BoundUse, board: UseBoard, chosen: readonly UseMember[], targets: readonly UseParticipant[]): UsePreview["route"] {
   if (board.seat === "gm") return "direct";
   const friendly = targets.length === chosen.length && targets.every(target => sameMember(target, board.actor)
     || target.affiliation === "party" || target.affiliation === "ally");
-  return use.resolution.kind === "heal" && friendly ? "direct" : "gm";
+  return (use.resolution.kind === "heal" || use.resolution.kind === "buff") && friendly ? "direct" : "gm";
 }
 
 /**
@@ -216,9 +232,10 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   checkTiming(intent, subject, board, use, issues);
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
+  checkConcentration(intent, board, use, issues);
   const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
-  const lasting = use.resolution.kind === "heal" ? undefined : use.resolution.lasting;
+  const lasting = lastingOf(use);
   const recipients = outcomes.filter(outcome => outcome.affected).map(member);
   return { ok: true, preview: {
     status, issues: [...issues.wrong, ...issues.missing], route: routeOf(use, board, chosen, targets), use, outcomes,

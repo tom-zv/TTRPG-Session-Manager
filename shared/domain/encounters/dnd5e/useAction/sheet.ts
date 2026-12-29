@@ -1,8 +1,9 @@
 import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { fireSpellFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
+import { fireSpellFeatures, healingFeatures, poisonAttackFeatures, secondWindFeatures } from "./modifiers.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -90,12 +91,18 @@ function spellResolution({ resolution, level }: SpellDefinition, spell: PcSpellV
         ...(damage && { damage: { damageType: damage.damageType, roll: roll(damage.dice), onPass: damage.onPass } }),
       };
     }
+    case "buff": return { kind: "buff", lasting: resolution.lasting };
   }
 }
 
-function spellChanges(sheet: PcSheet, { checks, name }: SpellDefinition): UseRefusal | null {
+function spellChanges(sheet: PcSheet, { checks, name, resolution }: SpellDefinition): UseRefusal | null {
+  // Agreement on the board covers only what the board holds, so a class's own tracking would end unasked.
+  const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
+  if (held) {
+    return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
+  }
   if (!checks) return null;
-  const changes = checks === "healing" ? healingFeatures(sheet.build) : fireSpellFeatures(sheet.build);
+  const changes = { healing: healingFeatures, fire: fireSpellFeatures, poison: poisonAttackFeatures }[checks](sheet.build);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);

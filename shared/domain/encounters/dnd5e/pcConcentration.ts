@@ -3,7 +3,7 @@ import type { PcCommandResult } from "./pcResources.js";
 import { chosenCasting, itemCastSpell, pcCastTiming, replacesConcentration, scrollCastingTime, tomeCastingTime, walkerSpell, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
 import { druidCalls } from "./pcDruid/calls.js";
 import { druidConcentration, endDruidConcentration } from "./pcDruid/concentration.js";
-import { endMonkConcentration, monkConcentrationWarning } from "./pcMonk/concentration.js";
+import { endMonkConcentration, monkConcentrationWarning, monkSpellName } from "./pcMonk/concentration.js";
 import { monkConcentration } from "./pcMonk/state.js";
 import { heldWizardConcentration, wizardCastingTime } from "./pcWizard/cast.js";
 import { wizardState, withWizard } from "./pcWizard/state.js";
@@ -11,10 +11,20 @@ import { isWizard, wizardFeature } from "./pcWizard/features.js";
 
 type Plan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "revisions">;
 
+function paladinDruidOrWizard(sheet: PcSheet) {
+  const call = sheet.play.druid?.call;
+  return sheet.play.paladin?.spells?.find(row => row.focus)?.name ?? (call ? druidCalls[call.kind].name : heldWizardConcentration(sheet));
+}
+
+/** What a class keeps on the sheet itself. The board's own hold need not include it. */
+export function sheetConcentration(sheet: PcSheet): string | undefined {
+  const monk = sheet.play.monk?.effects.find(monkConcentration);
+  return paladinDruidOrWizard(sheet) ?? (sheet.play.druid?.shape?.form === "guardian" ? "Polymorph" : monk && monkSpellName(monk));
+}
+
 /** Show the owner of the concentration the next casting would replace. */
 export function concentrationWarning(sheet: PcSheet) {
-  const call = sheet.play.druid?.call;
-  const held = sheet.play.paladin?.spells?.find(row => row.focus)?.name ?? (call ? druidCalls[call.kind].name : heldWizardConcentration(sheet));
+  const held = paladinDruidOrWizard(sheet);
   if (held) return "Ends " + held;
   const board = sheet.context.authority.kind === "live" && sheet.context.authority.combat.isConcentrating;
   return monkConcentrationWarning(sheet) ?? (board ? "End the previous concentration effect on the combat board" : undefined);

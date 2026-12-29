@@ -2,6 +2,11 @@ import { describe, expect, test } from "vitest";
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
 import { PALADIN_MARK } from "../pcPaladin/traits.js";
 import { applyPcSheetCommand } from "../pcResources.js";
+import { changeEffects, heldConcentration, type HeldConcentration } from "../combat/applications.js";
+import { normalizeEffects } from "../combat/legacyConditions.js";
+import { normalizeRoster } from "../combat/roster.js";
+import { state } from "../testSupport.js";
+import { actionBoardFacts } from "../useActionRequest.js";
 import { creatureUseEntries, pcUseEntries } from "./entries.js";
 import { parseUseIntent } from "./intent.js";
 import { halfDamageTraits } from "./modifiers.js";
@@ -24,7 +29,7 @@ const other = participant(4);
 
 const record = (key: Parameters<typeof spellRecord>[0]): UseEvidence => ({ from: "record", spell: spellRecord(key) });
 const evidenceOf = (intent: UseIntent): UseEvidence => intent.source.kind === "pcFeature" ? { from: "record", option: windRecord() }
-  : record(intent.source.kind === "pcSpell" && intent.source.spellId in { fireball: 1, hold: 1, ray: 1 } ? intent.source.spellId as unknown as "ray" : "cure");
+  : record(intent.source.kind === "pcSpell" && intent.source.spellId in { bless: 1, fireball: 1, hold: 1, ray: 1 } ? intent.source.spellId as unknown as "ray" : "cure");
 
 const reviewSheet = (sheet: PcSheet, intent: UseIntent, on = board("player", [ally, enemy, other]), evidence = evidenceOf(intent)) =>
   reviewUse(intent, { kind: "pc", sheet, evidence }, on);
@@ -337,13 +342,65 @@ describe("Fireball", () => {
   });
 });
 
-describe("uses that only preview", () => {
+describe("uses that leave a lasting effect", () => {
   test("Hold Person takes one more Humanoid for each slot level and affects only those who fail", () => {
     const sheet = mira();
     const marks = [{ instanceId: 3, mark: "pass" }, { instanceId: 4, mark: "fail" }] as const;
     const cast = (level: number) => previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("hold"), slot(level), { kind: "save", marks: [...marks] }, [enemy, other])));
     expect(cast(2)).toMatchObject({ status: "blocked", issues: [{ code: "tooManyTargets" }] });
     expect(cast(3)).toMatchObject({ status: "ready", lasting: { preset: "core/spells/hold-person", concentration: true, recipients: [{ instanceId: 4 }] } });
+    expect(useCommitIssue(cast(3))).toMatchObject({ code: "gmOnly" });
+    const intent = sheetIntent(sheet, spell("hold"), slot(3), { kind: "save", marks: [...marks] }, [enemy, other]);
+    expect(useCommitIssue(previewOf(reviewSheet(sheet, intent, board("gm", [enemy, other]))))).toBeNull();
+  });
+
+  test("Bless takes three and one more for each slot level, and everyone chosen gets it", () => {
+    const sheet = mira();
+    const friends = [2, 3, 4, 5].map(id => participant(id, { affiliation: "party" }));
+    const cast = (level: number) => previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("bless"), slot(level), { kind: "buff" }, friends), board("player", friends)));
+    expect(cast(1)).toMatchObject({ status: "blocked", issues: [{ code: "tooManyTargets" }] });
+    const preview = cast(2);
+    expect(preview).toMatchObject({
+      status: "ready", route: "direct", use: { castLevel: 2, coverage: { status: "assisted", byHand: [expect.stringContaining("1d4")] } },
+      lasting: { preset: "core/spells/bless", conditions: [], concentration: true, recipients: friends.map(({ instanceId }) => ({ instanceId })) },
+    });
+    expect(preview.outcomes.map(({ effect }) => effect.kind)).toEqual(["none", "none", "none", "none"]);
+    expect(useCommitIssue(preview)).toBeNull();
+  });
+
+  test("one enemy among the blessed sends the whole action to the GM", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("bless"), slot(1), { kind: "buff" }, [ally, enemy])));
+    expect(preview).toMatchObject({ status: "ready", route: "gm" });
+    expect(useCommitIssue(preview)).toMatchObject({ code: "gmOnly" });
+  });
+
+  test("Ray of Sickness that misses deals nothing, leaves nothing and still pays the slot", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("ray"), slot(1), { kind: "attack", grade: "miss" }, [enemy]), board("gm", [enemy])));
+    expect(preview).toMatchObject({ status: "ready", lasting: null, outcomes: [{ effect: { kind: "none" }, affected: false }], use: { sheet: { kind: "command" } } });
+    expect(useCommitIssue(preview)).toBeNull();
+  });
+
+  const ray = (name: string, text: string) => pcUseEntries(mira({ build: build => { build.features.push(feature("more", name, text)); } }))
+    .find(entry => entry.key === `spell:${CLERIC}:ray`)!.coverage.status;
+
+  test.each([
+    ["Poisoner", "When you make a damage roll that deals Poison damage, it ignores Resistance to Poison damage."],
+    ["Elemental Affinity", "When you cast a spell that deals damage of that type, you can add your Charisma modifier to one damage roll of that spell."],
+    ["Genie's Wrath", "Once during each of your turns when you hit with an attack roll, you can deal extra damage to the target equal to your proficiency bonus."],
+    ["Pull of Death", "Once per turn, when you deal damage to a creature that's missing any Hit Points by casting a spell or by hitting with an attack roll, that creature takes an extra 1d4 Necrotic damage."],
+  ])("%s changes Ray of Sickness, so it goes to the existing tools", (name, text) => {
+    expect(ray(name, text)).toBe("manual");
+  });
+
+  test.each([
+    ["Radiant Strikes", "When you hit a target with an attack roll using a Melee weapon, the target takes an extra 1d8 Radiant damage."],
+    ["Riposte", "If you hit, add the Superiority Die to the attack's damage."],
+    ["Empowered Evocation", "Whenever you cast a Wizard spell from the Evocation school, you can add your Intelligence modifier to one damage roll of that spell."],
+    ["Sculpt Spells", "The chosen creatures automatically succeed on their saving throws against the spell, and they take no damage if they would normally take half damage on a successful save."],
+  ])("%s leaves Ray of Sickness alone", (name, text) => {
+    expect(ray(name, text)).toBe("automated");
   });
 
   test("everyone saving leaves no lasting effect and still pays the slot", () => {
@@ -381,6 +438,75 @@ describe("uses that only preview", () => {
     expect(creatureUseEntries(crawler(TENTACLES.replace("Constitution", "Dexterity")))).toMatchObject([{ coverage: { status: "manual", reason: { code: "edited" } } }]);
     // The Chuul's namesake has its own rules.
     expect(creatureUseEntries(crawler(TENTACLES, { name: "Chuul" }))).toMatchObject([{ coverage: { status: "manual", reason: { code: "unsupported" } } }]);
+  });
+});
+
+describe("replacing concentration", () => {
+  const sheet = mira();
+  const held: HeldConcentration = { source: PC.instanceId, manual: false, applications: [{ id: 4, recipients: [8, 9] }] };
+  const hold = sheetIntent(sheet, spell("hold"), slot(2), { kind: "save", marks: [{ instanceId: 3, mark: "pass" }] }, [enemy]);
+  const bless = sheetIntent(sheet, spell("bless"), slot(1), { kind: "buff" }, [ally]);
+  const review = (intent: UseIntent, now?: HeldConcentration) => previewOf(reviewSheet(sheet, intent, board("gm", [ally, enemy], { held: now })));
+
+  test.each([["Hold Person, even when everyone saves", hold], ["Bless", bless]])("%s waits for agreement to exactly what is held", (_, intent) => {
+    expect(review(intent, held)).toMatchObject({ status: "incomplete", issues: [{ code: "concentration" }] });
+    const agreed = review({ ...intent, replaces: { ...held, applications: [{ id: 4, recipients: [9, 8] }] } }, held);
+    expect(agreed).toMatchObject({ status: "ready", intent: { replaces: { applications: [{ id: 4 }] } } });
+    expect(useCommitIssue(agreed)).toBeNull();
+    expect(review(intent, { source: 1, manual: true, applications: [] }).status).toBe("incomplete");
+    expect(review(intent, { source: 1, manual: false, applications: [] }).status).toBe("ready");
+  });
+
+  test.each<[string, HeldConcentration | undefined]>([
+    ["another effect", { ...held, applications: [{ id: 5, recipients: [8, 9] }] }],
+    ["fewer recipients", { ...held, applications: [{ id: 4, recipients: [8] }] }],
+    ["manual tracking beside it", { ...held, manual: true }],
+    ["nothing", { source: 1, manual: false, applications: [] }],
+    ["nothing the board reports", undefined],
+  ])("agreement does not carry over to %s", (_, now) => {
+    const preview = review({ ...bless, replaces: held }, now);
+    expect(preview).toMatchObject({ status: "blocked", issues: [{ code: "concentration" }] });
+    expect(useCommitIssue(preview)).not.toBeNull();
+  });
+
+  test("a use without concentration asks for none and cannot end any", () => {
+    const ray = sheetIntent(sheet, spell("ray"), slot(1), { kind: "attack", grade: "miss" }, [enemy]);
+    expect(review(ray, held).status).toBe("ready");
+    expect(review({ ...ray, replaces: held }, held)).toMatchObject({ status: "blocked", issues: [{ code: "concentration" }] });
+  });
+
+  test.each<[string, (tracked: PcSheet) => void]>([
+    ["a Druid's call", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], call: { kind: "beast", choice: 0, rank: 2, attack: 5, dc: 13, modifier: 3, proficiency: 2 } }; }],
+    ["a Druid's Polymorph", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], shape: { form: "guardian", hours: 1, worn: [] } }; }],
+    ["a Paladin's focus", tracked => { tracked.play.paladin = { owner: "paladin" as never, turn: {}, spells: [{ name: "Spirit Shroud", detail: "", focus: true } as never] }; }],
+    ["a Wizard's Alter Self", tracked => { tracked.play.wizards = [{ classId: "wizard" as never, alteration: "aquatic" as never }]; }],
+    ["a Monk's Darkness", tracked => { tracked.play.monk = { effects: [{ key: "darkness", label: "Darkness · Concentration", duration: "tenMinutes" } as never] } as never; }],
+  ])("%s kept on the sheet leaves it to the table, an earlier mark included", (_, track) => {
+    const tracked = mira();
+    track(tracked);
+    for (const intent of [hold, bless]) {
+      for (const marked of [false, true]) {
+        const payment = { ...intent.payment, marked } as UsePayment;
+        expect(reviewSheet(tracked, { ...intent, payment })).toMatchObject({ ok: false, refusal: { code: "modified" } });
+      }
+    }
+    const offers = pcUseEntries(tracked);
+    const status = (id: string) => offers.find(entry => entry.key === `spell:${CLERIC}:${id}`)?.coverage.status;
+    expect([status("hold"), status("bless"), status("ray")]).toEqual(["manual", "manual", "automated"]);
+  });
+});
+
+describe("what the board gives each seat", () => {
+  test("the actor's own hold, and a creature's type for the GM alone", () => {
+    const roster = normalizeRoster(state(3));
+    const applied = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: { name: "Hold", concentration: true } })!;
+    const [actor] = roster.entityStates;
+    const facts = (gm: boolean) => actionBoardFacts({ ...roster, effects: applied }, "run", gm, actor, roster.entityStates,
+      id => ({ name: `${id}`, role: "creature", creatureType: id === 101 ? "beast" : null }));
+    expect(facts(false).held).toEqual(heldConcentration(applied, 0));
+    expect(facts(false).held?.applications).toHaveLength(1);
+    expect(facts(true).participants.map(({ creatureType }) => creatureType)).toEqual([undefined, "beast", undefined]);
+    expect(facts(false).participants.some(entry => "creatureType" in entry)).toBe(false);
   });
 });
 
@@ -429,16 +555,18 @@ describe("what is offered", () => {
   });
 
   test("an unreviewed spell is listed with the reason it is left to the table", () => {
-    const sheet = mira({ build: build => { build.spellSources[0].spells.push(sheetSpell("cure", "bless", { name: "Bless", magic: undefined })); } });
-    expect(pcUseEntries(sheet).find(entry => entry.name === "Bless")).toMatchObject({ coverage: { status: "manual", reason: { code: "unsupported" } }, payments: [] });
+    const sheet = mira({ build: build => { build.spellSources[0].spells.push(sheetSpell("cure", "bane", { name: "Bane", magic: undefined })); } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Bane")).toMatchObject({ coverage: { status: "manual", reason: { code: "unsupported" } }, payments: [] });
   });
 });
 
 describe("a use read from a request", () => {
   const intent = sheetIntent(mira(), spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] }, [enemy]);
 
+  const replaces: HeldConcentration = { source: 1, manual: false, applications: [{ id: 4, recipients: [8] }] };
+
   test("comes back as it was sent", () => {
-    for (const sent of [intent, sheetIntent(mira(), wind, use(true), { kind: "heal", total: 9 }),
+    for (const sent of [intent, { ...sheetIntent(mira(), spell("bless"), slot(1), { kind: "buff" }, [ally]), replaces }, sheetIntent(mira(), wind, use(true), { kind: "heal", total: 9 }),
       creatureIntent(crawler(), { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [null, 3] } }, [enemy])]) {
       expect(parseUseIntent(JSON.parse(JSON.stringify(sent)))).toEqual({ ok: true, value: sent });
     }
@@ -450,6 +578,12 @@ describe("a use read from a request", () => {
     ["a mark that is neither pass nor fail", { ...intent, rolls: { kind: "save", marks: [{ instanceId: 3, mark: "yes" }] } }, "rolls.marks.0.mark"],
     ["a fractional total", { ...intent, rolls: { ...intent.rolls, damage: 2.5 } }, "rolls.damage"],
     ["a target without a template", { ...intent, targets: [{ instanceId: 3 }] }, "targets.0.templateId"],
+    ["a buff with a result", { ...intent, rolls: { kind: "buff", total: 4 } }, "rolls.total"],
+    ["agreement to end what no combatant holds", { ...intent, replaces: { ...replaces, source: "manual" } }, "replaces.source"],
+    ["agreement without the manual flag", { ...intent, replaces: { source: 1, applications: [] } }, "replaces.manual"],
+    ["agreement with a recipient that is no number", { ...intent, replaces: { ...replaces, applications: [{ id: 4, recipients: ["8"] }] } }, "replaces.applications.0.recipients.0"],
+    ["agreement with a field of its own", { ...intent, replaces: { ...replaces, all: true } }, "replaces.all"],
+    ["an empty agreement", { ...intent, replaces: null }, "replaces"],
   ])("%s is refused", (_, sent, path) => {
     const result = parseUseIntent(sent);
     expect(result.ok ? [] : result.issues.map(issue => issue.path)).toContain(path);

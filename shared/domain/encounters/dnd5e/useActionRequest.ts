@@ -38,7 +38,7 @@ export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
-  members: readonly DnD5eEntityState[], profileOf: (id: number) => IdentityProfile | undefined,
+  members: readonly DnD5eEntityState[], profileOf: (id: number) => IdentityProfile & { creatureType?: string | null } | undefined,
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
@@ -47,10 +47,14 @@ export function actionBoardFacts(
     turn: turnToken(board, runId),
     ownTurn: currentSlot(board)?.memberIds.includes(actor.instanceId) ?? false,
     actor: { ...actor, conditions: [...actor.conditions ?? [], ...[...effects.badges.keys()].map(name => ({ name }))] },
-    participants: members.filter(row => gm || !row.hidden).map(row => ({
-      instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
-      affiliation: directBenefitTarget(row, profileOf(row.templateId)) ? "ally" : row.affiliation,
-    })),
+    participants: members.filter(row => gm || !row.hidden).map(row => {
+      const profile = profileOf(row.templateId);
+      return {
+        instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
+        affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
+        ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
+      };
+    }),
     held: heldConcentration(state, actor.instanceId),
   };
 }
