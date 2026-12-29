@@ -48,7 +48,7 @@ import {
 import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcDoubledSkills, pcGrantedPackages, pcInitiateAbilities, pcWithUpgradeRanks, substitutePrimary } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTrainingClaims, type PcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
-import { pcLanguageChoice } from "shared/domain/encounters/dnd5e/pcAcquire/languages.js";
+import { pcHeldLanguageChoice, pcLanguageChoice } from "shared/domain/encounters/dnd5e/pcAcquire/languages.js";
 import {
   pcDisplacedFeatures, pcGivenUpCopies, pcGoneFeatures, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
@@ -1113,6 +1113,8 @@ export class BuildResolver {
    */
   private async heldDefinition(definition: PcCatalogChoice, option: PcCatalogOptionDetail, picks: readonly PcFeatureChoiceSelection[]): Promise<PcCatalogChoice> {
     switch (definition.kind) {
+      case "proficiency":
+        return pcHeldLanguageChoice(definition, option, picks);
       case "feat":
       case "optionalFeature":
         return { ...definition, filter: { families: definition.filter.families } };

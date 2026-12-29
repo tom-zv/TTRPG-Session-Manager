@@ -4,7 +4,7 @@ import type { PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog
 import { azerothLanguages, azerothRare, languageRolls, RARE_LANGUAGES, STANDARD_LANGUAGES } from "../pcLanguages.js";
 import { classId, held } from "../pcMonk/monk.testSupport.js";
 import { pcTrainingKey } from "../pcTraining.js";
-import { acquire, option } from "./fixtures.testSupport.js";
+import { acquire, classOf, option, withClass } from "./fixtures.testSupport.js";
 import { pcAcquireChoices } from "./choices.js";
 
 const language = (label: string): PcCatalogValue => ({ label, category: "language", value: "language:" + pcTrainingKey(label) });
@@ -60,5 +60,43 @@ describe("Origin languages", () => {
     changed.features.at(-1)!.choices = selections;
     expect(offers(changed)).toContain("Shath'Yar");
     expect(offers(changed)).not.toContain("Deep Speech");
+  });
+});
+
+describe("Demon Hunter Deft Explorer", () => {
+  const hero = option(800, "class", "Demon Hunter", { origin: "imported", source: "WoW" });
+  const pool = [...STANDARD_LANGUAGES["2024"], ...RARE_LANGUAGES["2024"], "Moonkin", "Quilboar"];
+  const question = { kind: "proficiency" as const, key: "language-1", label: "Choose 2 languages", count: 2, values: pool.map(language) };
+  const explorer = option(801, "classFeature", "Deft Explorer", {
+    origin: "imported", source: "WoW", parent: hero, level: 2, choices: [question],
+  });
+  const character = (parent = hero) => withClass(classOf({
+    level: 2, origin: { catalogId: parent.id, name: parent.name, book: parent.source, choices: [] },
+  }));
+  const choices = (build: PcBuild, patch: Partial<PcCatalogOptionDetail> = {}) =>
+    pcAcquireChoices({ ...explorer, ...patch }, { build, characterLevel: 2, classId: build.classes[0].id });
+
+  test.each([undefined, "standard", "alliance", "horde", "unaffiliated"] as const)("offers both Warcraft tables with Origin %s", table => {
+    const build = character();
+    if (table) build.originLanguages = { table, learned: [] };
+    expect(choices(build)).toEqual([{ ...question, values: [...azerothLanguages.unaffiliated, ...azerothRare].map(language) }]);
+    build.training.languages.push("Primordial", "Deep Speech");
+    const [offered] = choices(build);
+    if (offered.kind !== "proficiency") throw Error("no languages");
+    expect(offered.values.map(value => value.label)).toEqual([...azerothLanguages.unaffiliated, ...azerothRare]
+      .filter(label => label !== "Kalimag" && label !== "Shath'Yar"));
+  });
+
+  test("other printings, owners, named lists and edited choices keep their own offers", () => {
+    const build = character();
+    for (const parent of [
+      { ...hero, name: "Ranger", source: "XPHB" }, { ...hero, name: "Hunter" }, { ...hero, name: "Death Knight" },
+      { ...hero, origin: "homebrew" as const }, { ...hero, origin: "edited" as const },
+    ]) expect(choices(character(parent), { parent })).toEqual([question]);
+    expect(choices(character({ ...hero, id: 802 }))).toEqual([question]);
+    for (const patch of [{ name: "Other feature" }, { level: 3 }, { source: "XPHB" },
+      { origin: "edited" as const }, { origin: "homebrew" as const }]) expect(choices(build, patch)).toEqual([question]);
+    const named = { ...question, values: ["Eredun", "Nathrezim", "Moonkin"].map(language) };
+    expect(choices(build, { choices: [named] })).toEqual([named]);
   });
 });
