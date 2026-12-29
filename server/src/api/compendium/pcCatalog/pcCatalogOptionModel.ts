@@ -3,7 +3,8 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { pcSpellKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
-import { spellKey } from "shared/domain/dnd5e/spell.js";
+import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
+import { formerSpellName } from "src/imports/5etools/convert/spell-references.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
@@ -170,6 +171,7 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   position: number | null;
   target_unavailable: number;
   inherited_fey_spells: number | null;
+  ranger_grants: number | null;
   printed_spells: PcCatalogMetadata["spellSuggestions"] | null;
   deft_explorer: NonNullable<PcCatalogOptionDetail["deftExplorer"]> | null;
   target: PcCatalogIdentityRow & { repeatable: true | null } | null;
@@ -418,27 +420,36 @@ function pairLabelsFor(
   }) };
 }
 
-/** Rename repair changes live names. Match the original printing within its spell group even
- * when the GM has also edited the list. The acquisition plan numbers repeated offers in order. */
+/** Resolve the current reference, including a GM replacement, to the spelling used by its import.
+ * A deleted printing can identify a held award only. Visibility and new grants still use findGrantSpellIds. */
 async function withPrintedGrantKeys(executor: SqlExecutor, metadata: PcCatalogMetadata, row: DetailRow): Promise<PcCatalogMetadata> {
-  const printed = row.printed_spells;
   const suggestions = metadata.spellSuggestions;
-  if (!printed || !suggestions || isDeepStrictEqual(printed, suggestions)) return metadata;
-  const keys = [...new Set(printed.flatMap(spell => spell.spellGrant ? [spellKey(spell.name, spell.source)] : []))];
-  if (!keys.length) return metadata;
+  if (!row.ranger_grants || !suggestions) return metadata;
+  const grants = suggestions.filter(spell => spell.spellGrant);
+  if (!grants.length) return metadata;
 
-  const [spells] = await executor.execute<(RowDataPacket & { import_key: string; name: string; source: string })[]>(
-    `SELECT import_key, name, source FROM dnd5e.spells WHERE deleted_at IS NULL AND import_key IN (${keys.map(() => "?").join(", ")})`, keys,
+  const names = grants.map(spell => spell.name.trim());
+  const params = names.map(() => "?").join(", ");
+  const [rows] = await executor.execute<(RowDataPacket & {
+    name: string; source: string; import_key: string | null; deleted: number; aliases: string[] | null;
+  })[]>(
+    `SELECT s.name, s.source, s.import_key, s.deleted_at IS NOT NULL AS deleted,
+       (SELECT JSON_ARRAYAGG(tag) FROM dnd5e.spell_tags WHERE spell_id = s.id AND tag_type = 'alias') AS aliases
+     FROM dnd5e.spells s
+     WHERE s.name IN (${params}) OR s.import_key IN (${params})
+       OR s.id IN (SELECT spell_id FROM dnd5e.spell_tags WHERE tag_type = 'alias' AND tag IN (${params}))
+     ORDER BY s.id`,
+    [...names, ...grants.map(spell => spellKey(spell.name, spell.source)), ...names],
   );
-  const originals = new Map(spells.map(spell => [spellKey(spell.name, spell.source), spell.import_key]));
+  const spells = rows.map(spell => ({ ...spell, aliases: spell.aliases ?? [], formerly: formerSpellName(spell) }));
+  const live = buildSpellLookup(spells.filter(spell => !spell.deleted));
+  const deleted = buildSpellLookup(spells.filter(spell => spell.deleted));
   return { ...metadata, spellSuggestions: suggestions.map(current => {
-    const group = current.spellGrant?.groupId;
-    const key = spellKey(current.name, current.source);
-    const imported = originals.get(key);
-    if (!group || !imported || imported === key) return current;
-    const original = printed.find(spell => spell.spellGrant?.groupId === group && spellKey(spell.name, spell.source) === imported);
-    if (!original) return current;
-    return { ...current, printedGrantKey: pcSpellKey(group, original.name.toLowerCase(), original.source.toLowerCase()) };
+    if (!current.spellGrant) return current;
+    const spell = resolveSpell(live, current) ?? resolveSpell(deleted, current);
+    if (!spell?.import_key || spell.import_key === spellKey(current.name, current.source)) return current;
+    const original = spell.formerly ?? spell;
+    return { ...current, printedGrantKey: pcSpellKey(current.spellGrant.groupId, original.name.toLowerCase(), original.source.toLowerCase()) };
   }) };
 }
 
@@ -457,7 +468,9 @@ export async function readPcCatalogOption(
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           (o.locally_edited AND o.import_key = 'subclass:fey wanderer|ranger|xphb|tce'
             AND t.import_key = 'class:ranger|xphb') AS inherited_fey_spells,
-          CASE WHEN o.kind IN ('subclass', 'subclassFeature') AND o.import_key LIKE '%|ranger|%'
+          (o.kind IN ('subclass', 'subclassFeature')
+            AND SUBSTRING_INDEX(SUBSTRING_INDEX(o.import_key, '|', 2), '|', -1) = 'ranger') AS ranger_grants,
+          CASE WHEN o.import_key = 'subclass:fey wanderer|ranger|xphb|tce'
             THEN o.official->'$.content.metadata.spellSuggestions' END AS printed_spells,
           CASE
             WHEN o.import_key = 'classFeature:deft explorer|demon hunter|wow|2|wow' AND t.import_key = 'class:demon hunter|wow' THEN 'demonHunter'

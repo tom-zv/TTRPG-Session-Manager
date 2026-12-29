@@ -20,9 +20,8 @@ export function mistyWandererGrant(
     || !subclass.references.some(ref =>
       ref.relation === "progression" && ref.option.id === feature.id && ref.level !== undefined && ref.level <= reached)) return false;
 
-  if (feature.id === printed.revisedMisty) {
-    return subclass.id === printed.revised && subclass.parent.id === printed.ranger && feature.parent?.id === subclass.id;
-  }
+  // A native feature follows its own subclass when the GM changes the class it belongs to.
+  if (feature.id === printed.revisedMisty) return feature.parent?.id === subclass.id;
   if (feature.id !== printed.misty || feature.parent?.id !== printed.original) return false;
   return subclass.id === printed.original && subclass.parent.id === printed.legacy
     || subclass.id === printed.inherited && subclass.parent.id === printed.ranger;
