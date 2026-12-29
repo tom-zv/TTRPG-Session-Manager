@@ -24,6 +24,7 @@ export class DnD5eEventProcessor {
     if (event.type === "useDruid") throw new Error("A Druid action must be resolved by the server");
     if (event.type === "addParty") throw new Error("Add party must be expanded by the server");
     if (event.type === "history") throw new Error("History must be expanded by the server");
+    if (event.type === "useAction") throw new Error("Action uses must be resolved by the server");
     if (event.type === "reviewDamage") throw new Error("Reviewed damage must be expanded by the server");
     if (event.type === "roster") throw new Error("Roster requests must be expanded by the server");
     if (event.type === "rosterChange") return replayRosterChange(encounter, event.values);

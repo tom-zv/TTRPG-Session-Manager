@@ -135,6 +135,15 @@ async function findAction(run: ActionRun, operationId: string, db: SqlExecutor):
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
+/** Serialized with append by the campaign row lock. Keep operation IDs server-generated. */
+async function findUse(run: ActionRun, useId: string, db: SqlExecutor): Promise<ActionRecord | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `${SELECT_RUN} AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.actionUse.request.useId')) = ?`,
+    [run.encounterId, run.runId, useId],
+  );
+  return rows[0] ? toRecord(rows[0]) : null;
+}
+
 export interface ActionCursor extends ActionRun {
   beforeVersion?: number;
 }
@@ -179,4 +188,4 @@ async function canRestoreTemplates(
   return rows.length === ids.size;
 }
 
-export default { currentRun, currentStartVersion, listCompletions, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };
+export default { currentRun, currentStartVersion, listCompletions, ensureRun, resetRun, append, findAction, findUse, listPage, listAfter, canRestoreTemplates };

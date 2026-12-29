@@ -43,6 +43,7 @@ interface Comparison {
 /** Everyone an action was recorded for, with or without a result. Never who only made it. */
 export function recipientsOf(action: ActionRecord): Set<number> {
   const recipients = new Set(action.reviewedDamage?.outcomes.map(result => result.targetId));
+  if (action.actionUse) recipients.add(action.actionUse.request.intent.targets[0].instanceId);
   for (const event of action.appliedEvents) {
     if (isEntityEvent(event)) recipients.add(event.values.targetId);
     if (event.type === "removeEntity") recipients.add(event.values.instanceId);

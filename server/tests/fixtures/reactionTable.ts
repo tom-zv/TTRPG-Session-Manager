@@ -30,7 +30,10 @@ export const dice: ReactionPayment = { kind: "pool", poolId: "dice" as PcPoolId 
  * Parry and Riposte share, one free Rebuke, an at-will Ward, Sidestep without a cost, Gambit with a choice of two counters
  * and Action Surge, which is no reaction. Shield has its casting time from the catalog alone.
  */
-export async function reactionTable() {
+export async function reactionTable(setup?: {
+  character: (sheet: PcSheet) => object;
+  captain: number;
+}) {
   const http = createHttpAgent();
   const [gm, mira, sam] = [await createGm(), await createPlayer(), await createPlayer()];
   const campaign = await createCampaign(gm.user, { members: [mira.user, sam.user] });
@@ -39,7 +42,7 @@ export async function reactionTable() {
     name, size: "medium", hp: 20, ac: 12, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
   const lin = await character("Lin", mira), orin = await character("Orin", sam);
-  const captain = ((await asToken(http.post("/api/dnd5e/entities"), gm.token).send({
+  const captain = setup?.captain ?? ((await asToken(http.post("/api/dnd5e/entities"), gm.token).send({
     data: { role: "creature", name: "Captain", hp: 30 }, placement: { campaignIds: null, hidden: false },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
   await asToken(http.post("/api/dnd5e/spells"), gm.token).send({
@@ -68,7 +71,10 @@ export async function reactionTable() {
   const details = { castingTime: "1 reaction", range: "Self", components: "V", duration: "1 round", paragraphs: [] };
   const spell = (id: string, name: string, patch: object = {}) =>
     ({ id, name, source: "IRONVALE", level: 1, availability: "alwaysPrepared", details, ...patch });
-  await save(build => ({
+  if (setup) {
+    const answer = await asToken(http.put(path("/build")), gm.token).send(setup.character(await sheet()));
+    expect(answer.status, answer.text).toBe(200);
+  } else await save(build => ({
     startingClassId: "wizard", levels: [{ level: 1, classId: "wizard", spells: [] }],
     classes: [{ id: "wizard", origin: { name: "Wizard" }, level: 1, hitDie: 6, spellcasting: "full" }],
     features: [...build.features, feature("parry", "Parry", { poolIds: ["dice"] }), feature("riposte", "Riposte", { poolIds: ["dice"] }),

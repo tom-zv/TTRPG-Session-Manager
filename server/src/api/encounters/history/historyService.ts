@@ -143,9 +143,17 @@ function reminderOf(command: ScheduleCommand, { changes }: ActionRecord, schedul
 
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
-function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule): string | null {
+function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
+  if (action.actionUse) {
+    const { label, attack, alreadyMarked } = action.actionUse;
+    if (gm || own) {
+      labels.add(label);
+      if (alreadyMarked) labels.add("Already marked on sheet");
+      if (attack) labels.add(({ hit: "Hit", critical: "Critical hit", miss: "Miss" })[attack]);
+    } else if (attack) labels.add("Attack");
+  }
   let added = 0;
   const outcomes = action.reviewedDamage?.outcomes;
   if (outcomes) {
@@ -260,7 +268,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
-    const summary = describe(action, viewer.isGm, exact, schedule);
+    const summary = describe(action, viewer.isGm, exact, schedule, action.actorUserId === viewer.userId);
     if (!summary) continue;
     // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
@@ -276,7 +284,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
-      ...(action.sheetUse && { use: action.sheetUse.use }),
+      ...(action.sheetUse && !action.actionUse && { use: action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
       affected: action.participants.filter(row => affected.has(row.instanceId))
         .map(row => ({ instanceId: row.instanceId, name: nameOf(row) })),
@@ -303,8 +311,12 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   };
   const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools }) => {
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
-    const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
-      sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
+    const owners = new Map(targets.flatMap(({ sheetUse, actionUse, appliedEvents }): [number, number][] => {
+      if (!sheetUse) return [];
+      if (actionUse) return [[sheetUse.entityId, actionUse.request.intent.actor.instanceId]];
+      return appliedEvents.flatMap((event): [number, number][] =>
+        event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : []);
+    }));
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.paladin ?? []) owners.set(change.entityId, change.instanceId);
@@ -456,4 +468,18 @@ async function getAction(scope: Scope, operationId: string): Promise<HistoryActi
   };
 }
 
-export default { getHistory, previewGroup, getAction };
+async function getUseReceipt(scope: Scope, runId: string, useId: string): Promise<import("shared/DTO/encounterHistory.js").ActionUseReceipt> {
+  const { encounterId, user } = scope;
+  return encounterRequestQueue.enqueue(encounterId, async () => {
+    await campaignOf(scope);
+    const access = await readAccess(corePool, encounterId, user.id);
+    assertAccess(scope, access, access?.phase);
+    if (access.runId !== runId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    const action = await actionModel.findUse({ encounterId, runId }, useId, corePool);
+    if (!action || action.actorUserId !== user.id) return { saved: false };
+    const { operationId, version, isEffective } = action;
+    return { saved: true, operationId, version, isEffective };
+  });
+}
+
+export default { getHistory, previewGroup, getAction, getUseReceipt };

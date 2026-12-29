@@ -1,0 +1,44 @@
+import { publicIdentityOf, type IdentityProfile } from "./publicIdentity.js";
+import type { DnD5eEntityState } from "./entity.js";
+import type { UseIntent, UseBoard } from "./useAction/types.js";
+import { currentSlot, turnToken } from "./combat/turnSlots.js";
+import type { RosterState } from "./combat/rosterTypes.js";
+import { projectEffects } from "./combat/applications.js";
+import { normalizeEffects } from "./combat/legacyConditions.js";
+import type { RecipientDefenses } from "./combat/damageDefenses.js";
+
+/** Private single-target use. The transport request ID changes on retry, the use ID does not. */
+export interface UseActionRequest {
+  useId: string;
+  controllerRevision: number;
+  intent: UseIntent;
+  /** Only the GM's weapon hit needs a defense review. No final-amount overrides. */
+  defenses?: Extract<RecipientDefenses, { status: "known" }>;
+}
+
+/** A legacy PC may have the default enemy placement. An explicit choice of side wins. */
+export function directBenefitTarget(target: DnD5eEntityState, profile: IdentityProfile | undefined): boolean {
+  if (!profile || target.hidden || target.inGrave || target.inReserve || publicIdentityOf(target, profile).disguised) return false;
+  const { role } = profile;
+  return target.affiliation === "party" || target.affiliation === "ally" ||
+    (role === "pc" && target.affiliationSource !== "explicit" &&
+      (target.affiliation === undefined || target.affiliation === "enemy"));
+}
+
+/** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
+export function actionBoardFacts(
+  board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
+  members: readonly DnD5eEntityState[], profileOf: (id: number) => IdentityProfile | undefined,
+): UseBoard {
+  const effects = projectEffects(normalizeEffects(board), actor.instanceId);
+  return {
+    seat: gm ? "gm" : "player",
+    turn: turnToken(board, runId),
+    ownTurn: currentSlot(board)?.memberIds.includes(actor.instanceId) ?? false,
+    actor: { ...actor, conditions: [...actor.conditions ?? [], ...[...effects.badges.keys()].map(name => ({ name }))] },
+    participants: members.filter(row => gm || !row.hidden).map(row => ({
+      instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
+      affiliation: directBenefitTarget(row, profileOf(row.templateId)) ? "ally" : row.affiliation,
+    })),
+  };
+}

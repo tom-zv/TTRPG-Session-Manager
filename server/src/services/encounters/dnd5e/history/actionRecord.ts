@@ -106,7 +106,14 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reversal?: ActionReversal;
   /** Absent on amount-only hits and every other action. */
   reviewedDamage?: ReviewedDamage;
-  /** Only on a named reaction. */
+  /** Private original intent. The public replay contains its board consequences only. */
+  actionUse?: {
+    request: import("shared/domain/encounters/dnd5e/useActionRequest.js").UseActionRequest;
+    label: string;
+    alreadyMarked?: boolean;
+    attack?: "hit" | "critical" | "miss";
+  };
+  /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;
   /** Private effects changed by this board action. Never added to the public replay. */
   paladin?: import("./paladinHistory.js").PaladinChange[];

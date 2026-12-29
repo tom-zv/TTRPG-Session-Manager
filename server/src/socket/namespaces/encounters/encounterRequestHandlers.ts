@@ -60,18 +60,18 @@ export const registerEncounterRequestHandlers = (namespace: Namespace, socket: S
         );
       }
 
-      const { operation, currentEncounterChangedIn, publishChanges } = await encounterRequestQueue.enqueue(request.encounterId, async () => {
+      const { operation, currentEncounterChangedIn, publishChanges, recovered } = await encounterRequestQueue.enqueue(request.encounterId, async () => {
         const encounterEngine = await encounterEngineManager.getOrLoadEngine(request.encounterId);
         const checkBeforeCommit = await preparePlayerCommit(socket.data.user, request.encounterId);
         encounterEngine.assertClientRequest?.(request);
         return encounterEngine.commit(request, socket.data.user, checkBeforeCommit);
       });
 
-      emitEncounterOperation(namespace, operation);
+      if (!recovered) emitEncounterOperation(namespace, operation);
       // After the commit and after the operation, so a watcher that re-reads finds the new board.
       if (currentEncounterChangedIn !== null) emitCurrentEncounterChanged(namespace, currentEncounterChangedIn);
       publishChanges?.();
-      callback?.({ success: true });
+      callback?.({ success: true, ...(recovered && { recovered: true }) });
     } catch (error) {
       if (error instanceof EncounterHandlerError) {
         emitEncounterError(socket, error.code, error.message, requestId);

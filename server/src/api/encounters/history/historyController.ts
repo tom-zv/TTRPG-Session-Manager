@@ -46,4 +46,11 @@ async function getAction(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { getHistory, previewGroup, getAction };
+async function getUseReceipt(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await historyService.getUseReceipt(scope(req), uuid(req.params.runId), uuid(req.params.useId)));
+  } catch (error) { next(error); }
+}
+
+export default { getHistory, previewGroup, getAction, getUseReceipt };

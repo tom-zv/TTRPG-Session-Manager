@@ -209,6 +209,11 @@ const DND5E_EVENT_AUTH_RULES = {
     (!context.effect || mayChangeEffects(context, context.effect))),
 
   // Only the actor. `prepareReviewedDamage` checks the source and every recipient, including those that take nothing.
+  useAction: (context, { values: { intent: { actor } } }) => {
+    const member = context.state.entityStates.find(row => row.instanceId === actor.instanceId);
+    return context.state.phase === "running" && !!member && member.templateId === actor.templateId &&
+      !member.inGrave && !member.inReserve && mayRunEntity(actingContext(context), member);
+  },
   reviewDamage: context => context.isGm || (context.state.phase === "running" &&
     hasControlledCombatant(actingContext(context), context.state.entityStates)),
   damage: adjustsHp,

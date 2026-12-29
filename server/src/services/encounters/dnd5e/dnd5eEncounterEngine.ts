@@ -2,6 +2,8 @@ import type { DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEv
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { BaseEncounterEngine } from "../encounterEngine.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -35,6 +37,26 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 throw new Error("Review this encounter and confirm the action separately.");
             }
         }
+    }
+
+    protected override recoveryFor(request: EncounterRequest, user: UserDB) {
+        const use = request.requestedEvents.find(event => event?.type === "useAction");
+        if (!use) return;
+        if (request.requestedEvents.length !== 1 || request.encounterId !== this.state.id) {
+            throw new Error("Use one action at a time.");
+        }
+        validateDnD5eEvent(use);
+        return async (db: SqlExecutor): Promise<EncounterOperation | undefined> => {
+            const run = await actionModel.currentRun(this.state.id, db);
+            if (!run || run.runId !== use.values.intent.turn.runId) throw new Error("Reopen this encounter before using an action.");
+            const saved = await actionModel.findUse(run, use.values.useId, db);
+            if (!saved) return;
+            if (saved.actorUserId !== user.id || !sameJson(saved.actionUse?.request, use.values)) {
+                throw new Error("This action has changed. Start a new use.");
+            }
+            const { encounterId, operationId, version, createdAt, appliedEvents, causedByRequestId } = saved;
+            return { encounterId, operationId, version, createdAt, appliedEvents, causedByRequestId };
+        };
     }
 
     static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number) {
@@ -96,6 +118,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 profilesByTemplateId: profiles,
                 damage: executor.reviewedDamage,
                 sheetUse: executor.paidReaction,
+                actionUse: executor.actionUse,
             });
             if (combatEvents.length) await this.combatEventStore.insertEvents(combatEvents.map(toEventRow), transaction);
             if (!store) return;

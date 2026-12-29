@@ -27,7 +27,7 @@ interface ActionContext {
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
   /** The accepted review behind this operation. Its hits are already among the applied events. */
   damage?: PreparedDamage;
-  /** The named reaction this operation paid for. */
+  actionUse?: NewAction["actionUse"];
   sheetUse?: SheetUse;
 }
 
@@ -522,7 +522,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const write = new Set<string>();
   const participants = new Map<number, ActionParticipant>();
   const combatEvents: DerivedCombatEvent[] = [];
-  const { recordedBy, profilesByTemplateId, damage, sheetUse } = context;
+  const { recordedBy, profilesByTemplateId, damage, sheetUse, actionUse } = context;
   let visibility = previous.settings.visibility;
   // An operation reaches the table at once. Name its members as they stood before it.
   const identitiesBefore = playerIdentities(previous, profilesByTemplateId);
@@ -597,6 +597,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const { recipient } of damage.history.recipients) observe(find(recipient.instanceId));
     if (damage.history.source) observe(find(damage.history.source.instanceId));
     if (!recordedBy.isGm) observeWitness();
+  }
+  if (actionUse) {
+    observe(find(actionUse.request.intent.targets[0].instanceId));
+    observe(find(actionUse.request.intent.actor.instanceId));
+    // Even a missed attack or healing at full HP is a recorded decision.
+    write.add(`use:${operation.operationId}`);
   }
   for (const event of operation.appliedEvents) {
     dependencies(event, state, read, write);
@@ -712,11 +718,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const end = operation.appliedEvents.some(event => event.type === "endCombat");
   const action: Omit<NewAction, "runId" | "pcAuthority"> = {
     ...operation, schemaVersion: 1, actorUserId: recordedBy.userId, source: recordedBy.isGm ? "gm" : "player",
-    kind: start ? "startCombat" : end ? "endCombat" : damage ? "damage" : operation.appliedEvents[0].type,
+    kind: start ? "startCombat" : end ? "endCombat" : actionUse ? "useAction" : damage ? "damage" : operation.appliedEvents[0].type,
     round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
     ...(occurrence?.id != null && { occurrence: { id: occurrence.id, slotId: occurrence.slot.id } }),
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],
     ...(combatEvents.length && { templates }),
+    ...(actionUse && { actionUse }),
     ...(sheetUse && { sheetUse }),
     ...(damage && { reviewedDamage: { command: damage.history, outcomes: damage.results } }),
   };

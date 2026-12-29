@@ -185,3 +185,8 @@ export interface HistoryAction {
   lastReversalId: string | null;
   input: RecordedInput | null;
 }
+
+/** The submitter can check a lost acknowledgement without opening private history. */
+export type ActionUseReceipt =
+  | { saved: false }
+  | { saved: true; operationId: string; version: number; isEffective: boolean };

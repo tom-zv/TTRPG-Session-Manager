@@ -74,6 +74,12 @@ function validDefenses(value: unknown): boolean {
   return true;
 }
 
+export function knownDefenseFacts(facts: unknown, targetId: number): boolean {
+  return fields(facts, ["targetId", "status", "defenses"], ["criticalProtection"]) && facts.status === "known"
+    && (!("criticalProtection" in facts) || facts.criticalProtection === "fungalBody")
+    && facts.targetId === targetId && validDefenses(facts.defenses);
+}
+
 function validRulings(value: unknown): boolean {
   if (!list(value)) return false;
   const types = new Set<string>();
@@ -97,9 +103,7 @@ function validChoice(value: Fields, mode: DamageRequest["mode"], targetId: numbe
       && (share !== "zero" || value.settledAmount === 0)
       && (!("expression" in value) || (text(value.expression) && parseAmount(value.expression, true) === value.settledAmount));
   }
-  if (mode === "settled" || !fields(facts, ["targetId", "status", "defenses"], ["criticalProtection"]) || facts.status !== "known"
-    || ("criticalProtection" in facts && facts.criticalProtection !== "fungalBody")
-    || facts.targetId !== targetId || !validDefenses(facts.defenses)) return false;
+  if (mode === "settled" || !knownDefenseFacts(facts, targetId)) return false;
   if ("mastery" in value) {
     const choice = value.mastery;
     if (!fields(choice, ["build", "play", "inventory", "threshold"], ["sentinel"]) || !id(choice.build) || !id(choice.play) ||

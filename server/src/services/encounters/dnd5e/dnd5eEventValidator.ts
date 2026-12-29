@@ -3,7 +3,8 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { isDamageRequest, knownDefenseFacts } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
@@ -324,6 +325,14 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     }
     case "schedule": return Object.keys(e).length === 2 && validSchedule(values);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
+    case "useAction": {
+      const { useId, controllerRevision, intent, defenses } = values;
+      const parsed = parseUseIntent(intent);
+      return Object.keys(e).length === 2 && Object.keys(values).length === 3 + Number(defenses !== undefined) &&
+        historyId(useId) && id(controllerRevision) && parsed.ok && historyId(parsed.value.turn.runId) &&
+        parsed.value.targets.length === 1 &&
+        (defenses === undefined || knownDefenseFacts(defenses, parsed.value.targets[0].instanceId));
+    }
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&

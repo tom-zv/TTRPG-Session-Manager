@@ -23,7 +23,7 @@ function valueOf(event: DnD5eEncounterEvent): Value | null {
  * The server's own consequences, such as a burial, follow anew from whatever is sent next.
  */
 export function recordedInput(action: ActionRecord): RecordedInput | null {
-  if (action.reversal) return null;
+  if (action.reversal || action.actionUse) return null;
   if (action.reviewedDamage) {
     // Reopening a hit never repeats consent to spend a character's Focus or exposes their revisions.
     const request = structuredClone(action.reviewedDamage.command);

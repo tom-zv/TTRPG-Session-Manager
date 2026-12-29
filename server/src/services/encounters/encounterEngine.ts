@@ -19,6 +19,8 @@ import { corePool, type SqlExecutor, withTransaction } from "src/db.js";
  */
 export type EncounterCommit = {
     operation: EncounterOperation;
+    /** An earlier commit was found in history. Acknowledge privately without broadcasting it again. */
+    recovered?: boolean;
     currentEncounterChangedIn: number | null;
     /** Called after the committed operation is broadcast. Empty on deduplicated requests. */
     publishChanges?: () => void;
@@ -67,7 +69,8 @@ export abstract class BaseEncounterEngine<
     }
 
     async commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit> {
-        const existingOperation = this.operationsByRequestId.get(request.requestId);
+        const recover = this.recoveryFor(request, user);
+        const existingOperation = !recover && this.operationsByRequestId.get(request.requestId);
         if (existingOperation) {
             if (checkBeforeCommit) await this.inTransaction(checkBeforeCommit);
             return { operation: existingOperation, currentEncounterChangedIn: null };
@@ -76,9 +79,11 @@ export abstract class BaseEncounterEngine<
         const previous = this.state;
         const draft = structuredClone(previous);
         const requestExecutor = this.createRequestExecutor(draft);
-        const result = await this.inTransaction(async transaction => {
+        const result = await this.inTransaction<EncounterCommit>(async transaction => {
             await this.beforeRequest(transaction, requestExecutor);
             await checkBeforeCommit?.(transaction);
+            const saved = await recover?.(transaction);
+            if (saved) return { operation: saved, currentEncounterChangedIn: null, recovered: true };
             const appliedEvents = await requestExecutor.applyRequest(request, user);
             draft.version = previous.version + 1;
             const operation: EncounterOperation = {
@@ -99,8 +104,9 @@ export abstract class BaseEncounterEngine<
             const currentEncounterChangedIn = await this.persistCurrentEncounterChange(transaction, previous, draft, requestExecutor);
             return { operation, currentEncounterChangedIn, publishChanges };
         });
+        if (result.recovered) return result;
         this.state = draft;
-        this.rememberOperation(request.requestId, result.operation);
+        if (!recover) this.rememberOperation(request.requestId, result.operation);
 
         if (draft.phase !== previous.phase) {
             try {
@@ -110,6 +116,13 @@ export abstract class BaseEncounterEngine<
             }
         }
         return result;
+    }
+
+    /** Commands with durable identities bypass the short-lived transport request cache. */
+    protected recoveryFor(
+        _request: EncounterRequest, _user: UserDB,
+    ): ((db: SqlExecutor) => Promise<EncounterOperation | undefined>) | undefined {
+        return undefined;
     }
 
     /** Prepare to replay against the same transaction that will store the result. */

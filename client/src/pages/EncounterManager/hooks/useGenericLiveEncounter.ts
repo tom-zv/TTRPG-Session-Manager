@@ -270,10 +270,16 @@ export function useGenericLiveEncounter<
         throw new Error(error);
       }
 
-      ledger?.accepted(requestId, { before, events });
+      if ("recovered" in ack && ack.recovered) {
+        // A retry matched an earlier commitment. No operation is coming for this transport ID.
+        ledger?.refused(requestId, false);
+        if (socketServiceRef.current === socketService) await rejoin();
+      } else {
+        ledger?.accepted(requestId, { before, events });
+      }
       setCommandError(null);
     },
-    [encounterId, queryClient, queryKeys]
+    [encounterId, queryClient, queryKeys, rejoin]
   );
 
   useEffect(() => {

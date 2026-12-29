@@ -65,16 +65,6 @@ export async function setup() {
     });
     return { option: await detail(option.id), charge, strike };
   };
-  /** The save a client sends after its preview: the class in the build and every ticked line. */
-  const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: number) => {
-    const held = sheet.build.classes.find(entry => entry.id === ID);
-    const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level, hitDie: 8 };
-    const build = { ...sheet.build, startingClassId: ID, classes: [entry],
-      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: ID, spells: [] })) };
-    const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: level }).lines
-      .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
-    return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: level, keys }] };
-  };
   const acquired = async (level = 3) => {
     const made = await runeguard();
     return { ...made, sheet: (await save(levelTo(await read(), made.option, level)).expect(200)).body as PcSheet };
@@ -93,3 +83,14 @@ export function catalogIds(value: unknown): unknown[] {
 
 /** The build's features but the entries that only show its species' and background's text. */
 export const gainedFeatures = (build: PcBuild): PcFeature[] => build.features.filter(feature => !isPcOriginText(build, feature));
+
+/** The save a client sends after its preview: the class in the build and every ticked line. */
+export const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: number) => {
+  const held = sheet.build.classes.find(entry => entry.id === ID);
+  const entry: PcClass = held ? { ...held, level } : { id: ID, origin: { name: option.name, catalogId: option.id, choices: [] }, level, hitDie: 8 };
+  const build = { ...sheet.build, startingClassId: ID, classes: [entry],
+    levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: ID, spells: [] })) };
+  const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: level }).lines
+    .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+  return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: level, keys }] };
+};

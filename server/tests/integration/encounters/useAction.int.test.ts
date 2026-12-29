@@ -1,0 +1,239 @@
+import { expect, test, vi } from "vitest";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
+import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
+import type { RowDataPacket } from "mysql2/promise";
+import { dnd5ePool } from "src/db.js";
+import { readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
+import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
+import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
+import { levelTo } from "../../support/pcAcquireSetup.js";
+import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { CAPTAIN, COPY, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
+import { damage, encounterRequest } from "../../fixtures/encounters.js";
+import { emitWithAck } from "../../support/socket.js";
+import { asToken } from "../../support/http.js";
+
+const sword = { name: "Longsword", actionType: "action",
+  description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." };
+
+async function healer() {
+  const record = spellRecord("cure");
+  const { results } = await import5eToolsSpells([{
+    name: record.name, source: record.source, level: 1, school: "A", time: [{ number: 1, unit: "action" }],
+    range: { type: "point", distance: { type: "touch" } }, components: { v: true, s: true }, duration: [{ type: "instant" }],
+    entries: [record.description], entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
+  }]);
+  const spellId = results[0].spellId;
+  if (!spellId) throw new Error("Spell import failed");
+  return ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
+    startingClassId: "cleric", levels: [{ level: 1, classId: "cleric", spells: [] }],
+    classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 1, hitDie: 8, spellcasting: "full" }],
+    spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis",
+      spells: [sheetSpell("cure", "cure", { spellId })] }],
+  } });
+}
+
+function cure(sheet: PcSheet, marked = false) {
+  const spell = sheet.calculated.spells[0];
+  return sheetIntent(sheet, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+    { kind: "slot", poolId: "slot:1", marked }, { kind: "heal", total: 7 });
+}
+
+async function table(character?: (sheet: PcSheet) => object, first = LIN) {
+  const imported = await import5eToolsEntities([{ name: "Captain", source: "XMM", hp: { average: 30, formula: "4d8 + 12" },
+    action: [{ name: sword.name, entries: [sword.description] }] }]);
+  const captain = imported.results[0].entityId;
+  if (!captain) throw new Error("Creature import failed");
+  const t = await reactionTable({ character: character ?? await healer(), captain });
+  if (first === LIN) await t.advance();
+  const player = await t.join(t.mira);
+  const { encounterId } = t;
+  const { runId } = JSON.parse(await t.historyText(t.gm)) as EncounterHistory;
+  const turn = turnToken(rosterState(await t.stored()), runId!)!;
+  const profiles = await getCombatProfiles([t.lin, t.captain]);
+  const copy = (instanceId: number) => ({ instanceId, templateId: [t.captain, t.lin, t.orin, t.lin][instanceId] });
+  const draft = (intent: UseActionRequest["intent"], target = ORIN, actor = LIN): UseActionRequest => ({
+    useId: crypto.randomUUID(), intent: { ...intent, turn, actor: copy(actor), targets: [copy(target)] },
+    controllerRevision: profiles.find(profile => profile.id === copy(actor).templateId)!.controllerRevision,
+  });
+  const apply = async (values: UseActionRequest, client = player, baseVersion?: number, extra: DnD5eEncounterEvent[] = []) =>
+    await emitWithAck(client.socket, "encounter:request", encounterRequest([{ type: "useAction", values }, ...extra],
+      { encounterId, baseVersion: baseVersion ?? (await t.stored()).version }));
+  const receipt = async ({ useId }: UseActionRequest, who = t.mira) =>
+    (await asToken(t.http.get(`/api/dnd5e/encounters/${encounterId}/history/${runId}/uses/${useId}`), who.token).expect(200)).body as unknown;
+  const entry = async (operationId: string, who = t.mira) => {
+    const row = (await t.entries(who, { mine: 0, undone: "show" })).find(item => item.operationId === operationId);
+    if (!row) throw new Error("Missing Activity entry");
+    return row;
+  };
+  const reverse = async (operationId: string, gm = false) => {
+    const { correction } = await entry(operationId, gm ? t.gm : t.mira);
+    if (!correction?.ok) throw new Error(JSON.stringify(correction));
+    expect(await t.correct(gm ? t.table : player, correction.preview)).toEqual({ success: true });
+  };
+  const hp = async (target: number) => (await t.stored()).entityStates.find(row => row.instanceId === target)!.currentHp;
+  const slots = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === "slot:1")!.current;
+  const spend = async (amount: number) => {
+    const command = { kind: "spendPool", poolId: "slot:1", amount } as const;
+    await t.command(command);
+  };
+  return { ...t, player, copy, draft, apply, receipt, entry, reverse, hp, slots, spend };
+}
+
+test("a capped heal, its slot and its private receipt survive reload, retry, Undo and Redo together", async () => {
+  const t = await table();
+  await t.send(damage(ORIN, 3));
+  const before = await t.hp(ORIN), version = (await t.stored()).version;
+  const use = t.draft(cure(await t.sheet()));
+  expect(await t.receipt(use)).toEqual({ saved: false });
+  expect(await t.apply(use)).toEqual({ success: true });
+  const operation = t.player.operations.at(-1)!;
+  const { operationId } = operation;
+  expect(operation.appliedEvents).toEqual([{ type: "heal", values: {
+    targetId: ORIN, source: { kind: "combatant", instanceId: LIN }, amount: 7,
+  } }]);
+  expect(await t.hp(ORIN)).toBe(before + 3);
+  expect(await t.slots()).toBe(1);
+  const saved = { saved: true, operationId, version: version + 1, isEffective: true };
+  expect(await t.receipt(use)).toEqual(saved);
+  expect(await t.receipt(use, t.sam)).toEqual({ saved: false });
+  expect(await t.receipt(use, t.gm)).toEqual({ saved: false });
+  const broadcasts = t.player.operations.length;
+  encounterEngineManager.discardEngine(t.encounterId);
+  expect(await t.apply(use, t.player, version)).toEqual({ success: true, recovered: true });
+  expect(await t.apply({ ...use, intent: { ...use.intent, targets: [use.intent.actor] } })).toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  expect(t.player.operations).toHaveLength(broadcasts);
+  expect((await t.stored()).version).toBe(version + 1);
+  expect((await t.entry(operationId)).summary).toContain("Cure Wounds");
+  await t.reverse(operationId);
+  expect(await t.hp(ORIN)).toBe(before);
+  expect(await t.slots()).toBe(2);
+  expect(await t.receipt(use)).toEqual({ ...saved, isEffective: false });
+  expect(await t.apply(use)).toEqual({ success: true, recovered: true });
+  expect(await t.hp(ORIN)).toBe(before);
+  expect(await t.slots()).toBe(2);
+  await t.reverse(operationId);
+  expect(await t.hp(ORIN)).toBe(before + 3);
+  expect(await t.slots()).toBe(1);
+});
+
+test("an earlier mark is trusted at zero and never restored, even on a full-HP target", async () => {
+  const t = await table();
+  await t.spend(2);
+  const use = t.draft(cure(await t.sheet(), true));
+  const before = await t.rawPlay();
+  expect(await t.apply(use)).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  expect((await t.entry(operationId)).summary).toContain("Already marked");
+  await t.reverse(operationId);
+  await t.reverse(operationId);
+  expect(await t.rawPlay()).toEqual(before);
+  expect(await t.slots()).toBe(0);
+});
+
+test("a failed append, a second copy, another controller and a depleted slot cannot deliver a heal", async () => {
+  const t = await table();
+  await t.send(damage(ORIN, 8));
+  const before = await t.stored(), sheet = await t.rawPlay(), use = t.draft(cure(await t.sheet()));
+  expect(await t.apply(use, await t.join(t.sam))).toMatchObject({ success: false });
+  expect(await t.apply({ ...use, intent: { ...use.intent, actor: t.copy(COPY) } })).toMatchObject({ success: false });
+  expect(await t.apply({ ...use, controllerRevision: use.controllerRevision + 1 })).toMatchObject({ success: false });
+  expect(await t.apply(use, t.player, before.version, [damage(ORIN, 2)])).toMatchObject({ success: false });
+  const failure = vi.spyOn(actionModel, "append").mockRejectedValueOnce(new Error("append failed"));
+  try {
+    expect(await t.apply(use)).toEqual({ success: false, error: "append failed" });
+  } finally { failure.mockRestore(); }
+  expect(await t.rawPlay()).toEqual(sheet);
+  expect(await t.receipt(use)).toEqual({ saved: false });
+  await t.spend(2);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect(await t.stored()).toEqual(before);
+});
+
+test("a later slot use blocks the whole correction", async () => {
+  const t = await table();
+  await t.send(damage(ORIN, 8));
+  expect(await t.apply(t.draft(cure(await t.sheet())))).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  await t.spend(1);
+  expect((await t.entry(operationId)).correction).toEqual({ ok: false, reason: "resource" });
+  expect(await t.slots()).toBe(0);
+});
+
+test("only a visible ally qualifies, and Activity keeps status-only HP private", async () => {
+  const t = await table();
+  const use = t.draft(cure(await t.sheet()), CAPTAIN);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  await t.send({ type: "roster", values: { expectedVersion: (await t.stored()).version,
+    command: { type: "edit", instanceId: CAPTAIN, affiliation: "ally" } } });
+  await t.send(damage(CAPTAIN, 2));
+  expect(await t.apply(use)).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  const entry = await t.entry(operationId);
+  expect(entry.results).toEqual([]);
+  expect(entry.summary).not.toContain("7");
+  expect((await t.entry(operationId, t.gm)).results).toHaveLength(1);
+});
+
+test("a GM's printed hit applies once and a miss still has its own reversible Activity row", async () => {
+  const t = await table(undefined, CAPTAIN);
+  const block = creature([[sword.name, sword.description]], { name: "Captain", templateId: t.captain });
+  const before = await t.hp(ORIN);
+  const attack = (grade: "hit" | "miss") => t.draft(creatureIntent(block, { kind: "attack", grade,
+    ...(grade === "hit" && { damage: { by: "rolled", totals: [7] } }) }, []), ORIN, CAPTAIN);
+  const hit = { ...attack("hit"), defenses: { status: "known" as const, targetId: ORIN, defenses: [] } };
+  expect(await t.apply(hit)).toMatchObject({ success: false });
+  expect(await t.apply(hit, t.table)).toEqual({ success: true });
+  expect(await t.hp(ORIN)).toBe(before - 7);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await t.hp(ORIN)).toBe(before);
+  expect(await t.apply(attack("miss"), t.table)).toEqual({ success: true });
+  const miss = t.table.operations.at(-1)!;
+  expect(miss.appliedEvents).toEqual([]);
+  expect((await t.entry(miss.operationId, t.gm)).summary).toContain("Miss");
+  await t.reverse(miss.operationId, true);
+  expect(await t.hp(ORIN)).toBe(before);
+});
+
+test("Second Wind uses the bound Fighter's own counter and HP in a single correction", async () => {
+  const plan = buildPcCatalogImportPlan({
+    classFiles: [{ file: "fighter.json", data: {
+      class: [{ name: "Fighter", source: "XPHB", hd: { number: 1, faces: 10 }, classFeatures: ["Second Wind|Fighter|XPHB|1"],
+        classTableGroups: [{ colLabels: ["Second Wind"], rows: Array.from({ length: 20 }, () => [2]) }] }],
+      classFeature: [{ name: "Second Wind", className: "Fighter", classSource: "XPHB", source: "XPHB", level: 1,
+        entries: windRecord().sections.map(section => section.text) }],
+    } }],
+    races: { race: [], subrace: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+  } as Parameters<typeof buildPcCatalogImportPlan>[0], createSourceFilter());
+  const result = await import5eToolsPcCatalog(plan, { revision: "printed", mode: "upsert", continueOnError: false });
+  expect(result.failed).toEqual([]);
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE name = 'Fighter' AND kind = 'class'");
+  const fighter = await readPcCatalogOption({ optionId: Number(rows[0].id), includeHidden: true, campaignId: null });
+  const t = await table(sheet => levelTo(sheet, fighter!, 1));
+  await t.send(damage(LIN, 6));
+  const sheet = await t.sheet();
+  const feature = sheet.build.features.find(entry => entry.name === "Second Wind")!;
+  const poolId = feature.poolIds![0];
+  const left = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === poolId)!.current;
+  const intent = sheetIntent(sheet, { kind: "pcFeature", featureId: feature.id },
+    { kind: "pool", poolId, marked: false }, { kind: "heal", total: 5 });
+  const before = await t.hp(LIN);
+  expect(await t.apply(t.draft(intent, ORIN))).toMatchObject({ success: false });
+  expect(await t.apply(t.draft(intent, LIN))).toEqual({ success: true });
+  expect(await t.hp(LIN)).toBe(before + 5);
+  expect(await left()).toBe(1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect(await t.hp(LIN)).toBe(before);
+  expect(await left()).toBe(2);
+});

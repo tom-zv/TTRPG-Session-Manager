@@ -32,7 +32,8 @@ import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
-import type { SheetUse } from "./history/actionRecord.js";
+import type { NewAction, SheetUse } from "./history/actionRecord.js";
+import { prepareActionUse } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -224,6 +225,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     reviewedDamage?: PreparedDamage;
     private reviewer?: UserDB;
     /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
+    actionUse?: NewAction["actionUse"];
     paidReaction?: SheetUse;
     private sheetEvents?: DnD5eEncounterEvent[];
     /** Takes the cost on the locked sheet. A test without a database replaces it. */
@@ -290,6 +292,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (replaces && !sameConcentration(replaces, this.concentrationToReplace(command))) {
                 throw new Error("Concentration changed. Choose again.");
             }
+        }
+        const action = events.find(event => event.type === "useAction");
+        if (action && (events.length !== 1 || this.state.phase !== "running" || !await this.unchangedSince(baseVersion))) {
+            throw new Error("Review one action on the current board.");
         }
         const review = events.find(event => event.type === "reviewDamage");
         if (review && events.length !== 1) throw new Error("Apply reviewed damage in a separate request");
@@ -393,7 +399,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // Player control and turn participants can depend on the evolving roster.
         const linked = !!this.state.roster?.groups.length || !!this.state.effects?.applications.length;
-        const needsRoster = !this.isGm || !!effect || roster.length > 0 || events.some(event =>
+        const needsRoster = !this.isGm || !!action || !!effect || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
             // Dexterity places a new score or a returning turn among everyone it ties with.
             event.type === "setInitiative" || event.type === "restoreFromGrave" ||
@@ -416,6 +422,26 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (action) {
+            this.authorizeEvent(action, user);
+            if (!this.transaction || !this.campaign?.active || !this.pcAuthority) throw new Error("No active encounter.");
+            if (action.values.intent.source.kind === "creatureAction" &&
+                (!this.isGm || !await this.canUseTemplates?.(new Set([action.values.intent.actor.templateId])))) {
+                throw new Error("Choose an available creature action.");
+            }
+            const prepared = await prepareActionUse(this.transaction as PoolConnection, this.state, this.profiles,
+                this.pcAuthority, { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id }, action.values);
+            this.actionUse = prepared.record;
+            if ("heal" in prepared) {
+                this.authorizeEvent(prepared.heal, user);
+                this.sheetEvents = [prepared.heal];
+                this.paidReaction = prepared.sheetUse;
+            } else if (prepared.hit) {
+                this.reviewer = user;
+                this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
+                    { userId: user.id, isGm: this.isGm }, this.campaign, prepared.hit);
+            }
+        }
         if (sheetUse) {
             this.authorizeEvent(sheetUse, user);
             const member = this.findEntity(sheetUse.values.targetId);
@@ -600,7 +626,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
         // Snapshot the roster once. Vitals can change in place during a hit.
-        const tracked = this.pcAuthority && requested.type !== "history" && requested.type !== "reviewDamage" ? rosterState(this.state) : undefined;
+        const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" &&
+            !(requested.type === "useAction" && this.reviewedDamage);
+        const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
         const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
         if (before) this.pcAuthority?.updateWizards(this.state, applied, before, (targetId, { effect, clearHp }) => {
@@ -621,7 +649,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         // Each reviewed hit already came through this method. Its settlement only records
         // the outcomes. Running this pass on the outer request would add a second save.
-        if (requested.type !== "history" && requested.type !== "reviewDamage") {
+        if (processConsequences) {
             if (before) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, before) ?? []) {
                 this.applyEvent(expired);
                 applied.push(expired);
@@ -752,6 +780,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return [event];
         }
         if (requested.type === "addParty") return this.addParty();
+        if (requested.type === "useAction") {
+            if (this.reviewedDamage) return this.applyReviewedDamage();
+            if (this.actionUse?.attack === "miss") return [];
+            if (!this.sheetEvents?.length) throw new Error("Missing action outcome.");
+            return this.sheetEvents.flatMap(event => this.applyRequested(event));
+        }
         if (requested.type === "reviewDamage") return this.applyReviewedDamage();
         if (requested.type === "roster" && this.prep) {
             // The base executor visits every intention. Consume the whole ordered

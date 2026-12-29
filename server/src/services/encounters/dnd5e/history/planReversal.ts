@@ -5,6 +5,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
+import { directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
@@ -81,6 +82,7 @@ function fullyPrevented({ reviewedDamage, appliedEvents, changes, writeKeys }: A
 
 function boundary(action: ActionRecord) {
   if (fullyPrevented(action)) return false;
+  if (action.actionUse?.attack && !action.appliedEvents.length && !action.changes.length) return false;
   return !action.appliedEvents.length || !action.writeKeys.length ||
     action.appliedEvents.some(event => !reversible.has(event.type)) ||
     action.changes.some(change => change.scope === "board" && ("phase" in change.before || "phase" in change.after));
@@ -116,6 +118,15 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     return current ? hpDisplayFor(viewer, current, before.settings) : "hidden";
   };
 
+  if (action.actionUse) {
+    const { actor, targets: [target] } = action.actionUse.request.intent;
+    const caster = entity(actor.instanceId);
+    const recipient = entity(target.instanceId);
+    if (action.actionUse.attack || !caster || caster.templateId !== actor.templateId ||
+        caster.inGrave || caster.inReserve || caster.hidden || !controls(actor.instanceId) ||
+        !recipient || recipient.templateId !== target.templateId ||
+        !directBenefitTarget(recipient, profile(target.instanceId))) return false;
+  }
   if (action.reviewedDamage) {
     // Recipients that took nothing have no event below, and an amount-only event cannot check its source.
     const { source, recipients } = action.reviewedDamage.command;
@@ -261,6 +272,9 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");
   const { pools, kept } = payments();
+  // A grouped correction must not separate a Use from its sheet change either.
+  if (targets.some(({ actionUse, sheetUse }) => actionUse && sheetUse?.pools.some(pool =>
+    kept.some(row => row.entityId === sheetUse.entityId && row.poolId === pool.poolId)))) return refuse("resource");
   const keptArtificer = workshop();
   const fieldPlan = armor();
   if (typeof fieldPlan === "string") return refuse(fieldPlan);

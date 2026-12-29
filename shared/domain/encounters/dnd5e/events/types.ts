@@ -81,6 +81,7 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'history', HistoryPreview>
   // Request only. Its private answers stay on the server; the hits it causes replay as `damage`.
   | GlobalEventBase<'reviewDamage', DamageRequest>
+  | GlobalEventBase<'useAction', import('../useActionRequest.js').UseActionRequest>
   | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
   // Replay only. Resolved applications include server-assigned identities and cascades.
   | GlobalEventBase<'effectChange', ApplicationReplay>
@@ -124,7 +125,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useWizard' | 'useDruid' | 'useArtificer' }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useWizard' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useWizard' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'useAction' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useWizard' && e.type !== 'useDruid' && e.type !== 'useArtificer';

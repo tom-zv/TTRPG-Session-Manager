@@ -47,6 +47,8 @@ router.get("/:id/roster-armor", encounterController.getRosterArmor);
 // ?undone=hide leaves out undone actions and the rows of their reversals, ?undone=show keeps them. Either adds
 // UndoneActions. Without it every row is listed.
 router.get("/:encounterId/history", historyController.getHistory);
+// GET /encounters/:encounterId/history/:runId/uses/:useId - ActionUseReceipt for the submitter only.
+router.get("/:encounterId/history/:runId/uses/:useId", historyController.getUseReceipt);
 // GET /encounters/:encounterId/history/:operationId - HistoryAction, also for an undone one (GM). 404 outside
 // the current run.
 router.get("/:encounterId/history/:operationId", requireGm, historyController.getAction);

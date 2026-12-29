@@ -1,4 +1,4 @@
-import type { EncounterHistory, HistoryAction, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { ActionUseReceipt, EncounterHistory, HistoryAction, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
 import { requestJson } from "src/api/request.js";
 import { EncounterApiError } from "../../encounterApi.js";
 
@@ -21,6 +21,14 @@ export function getHistory(encounterId: number, cursor: HistoryCursor | null, si
     "Could not load activity",
     { signal },
     async (response, message) => new EncounterApiError(message, response.status),
+  );
+}
+
+export function getUseReceipt(encounterId: number, runId: string, useId: string, signal?: AbortSignal) {
+  return requestJson<ActionUseReceipt>(
+    `/api/dnd5e/encounters/${encounterId}/history/${encodeURIComponent(runId)}/uses/${encodeURIComponent(useId)}`,
+    "Could not check whether the action was saved",
+    { signal },
   );
 }
 
