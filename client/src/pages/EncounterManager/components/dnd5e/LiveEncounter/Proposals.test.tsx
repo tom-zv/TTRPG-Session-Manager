@@ -401,10 +401,8 @@ test.each([["while warded", "Needs a ruling"], ["", "Immune"]])("the GM sees the
   await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
   expect(form.getByText(`Failed · ${result}`)).toBeVisible();
   const apply = form.getByRole("button", { name: "Apply" });
-  if (conditionNote) {
-    expect(form.getByText(/Possible immunity to Paralyzed · while warded/)).toBeVisible();
-    expect(apply).toBeDisabled();
-  } else expect(apply).toBeEnabled();
+  expect(form.getByText(conditionNote ? /Possible immunity to Paralyzed · while warded/ : /Immune to Paralyzed/)).toBeVisible();
+  expect(apply.hasAttribute("disabled")).toBe(!!conditionNote);
 });
 
 test("a player enters a Ray of Sickness hit with its damage and sends it", async () => {
@@ -431,7 +429,7 @@ test.each([["Hit", true], ["Miss", false]])("the GM settles a Ray of Sickness re
   expect(form.getByLabelText("poison damage")).toHaveDisplayValue("9");
   await user.click(form.getByRole("button", { name: grade }));
   if (hit) await user.click(form.getByRole("button", { name: grade }));
-  if (!hit) expect(form.queryByLabelText("poison damage")).toBeNull();
+  expect(!!form.queryByLabelText("poison damage")).toBe(hit);
   const apply = form.getByRole("button", { name: "Apply" });
   await waitFor(() => expect(apply).toBeEnabled());
   await user.click(apply);
