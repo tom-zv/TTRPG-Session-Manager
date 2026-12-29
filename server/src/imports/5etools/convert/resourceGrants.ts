@@ -349,7 +349,7 @@ const POOL_RULES: Readonly<Record<string, PcCatalogPoolRule[]>> = {
   "feat:spell subterfuge|au": [{ resourceKey: "spell-subterfuge", uses: { abilityOf: "ability-1" } }],
 };
 
-// Only the printed feature and subclass pairs below can exchange uses.
+// Only the printed feature and its subclass below, or class for the Shaman's totem, can exchange uses.
 const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
   "subclass:arcane archer|fighter|xphb|au": "archer",
   "subclassFeature:magical ammunition|fighter|xphb|arcane archer|au|7|au": "ammunition",
@@ -381,6 +381,13 @@ const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
   "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb": "superiority",
   "subclassFeature:know your enemy|fighter|xphb|battle master|xphb|7|xphb": "enemy",
   "subclassFeature:relentless|fighter|xphb|battle master|xphb|15|xphb": "relentless",
+  "class:shaman|wow": "shaman",
+  "classFeature:totems|barbarian|xphb|3|wow": "totem",
+  "subclass:berserker|barbarian|xphb|xphb": "berserker",
+  "subclass:berserker|shaman|wow|wow": "berserker",
+  "subclassFeature:intimidating presence|barbarian|xphb|berserker|xphb|14|xphb": "intimidating",
+  "subclass:zealot|barbarian|xphb|xphb": "zealot",
+  "subclassFeature:zealous presence|barbarian|xphb|zealot|xphb|10|xphb": "zealous",
 };
 
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */

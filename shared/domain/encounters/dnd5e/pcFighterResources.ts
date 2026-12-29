@@ -6,7 +6,8 @@ export const FIGHTER_USE_MARK = PC_EFFECT_MARK + "fighterUse=";
 
 export const FIGHTER_USES = ["archer", "ammunition", "master", "superiority", "enemy", "relentless",
   "psi", "psiTce", "psiDice", "psiDiceTce", "psiUse", "psiUseTce", "telekinesis", "telekinesisTce",
-  "soulknife", "soulknifeTce", "soulknifeDice", "soulknifeDiceTce", "soulknifeUse", "soulknifeUseTce"] as const;
+  "soulknife", "soulknifeTce", "soulknifeDice", "soulknifeDiceTce", "soulknifeUse", "soulknifeUseTce",
+  "shaman", "totem", "berserker", "intimidating", "zealot", "zealous"] as const;
 export type FighterUse = typeof FIGHTER_USES[number];
 
 export function fighterUseMarks(option: PcCatalogOptionDetail): string[] {
@@ -26,6 +27,13 @@ function counter(build: PcBuild, owner: PcClass, rule: FighterUse, key: string):
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** The class's own column, never a manual counter or another class's of the same name. */
+function classCounter(build: PcBuild, owner: PcClass, key: string): PcPoolDefinition | undefined {
+  const matches = build.pools.filter(pool => pool.resourceKey === key && pool.scaling?.classId === owner.id
+    && pool.source.catalogId !== undefined && pool.source.catalogId === owner.origin.catalogId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function pcRelentless(build: PcBuild, poolId: PcPoolId): boolean {
   return build.classes.some(owner => owner.level >= 15 && holds(owner.subclass, "master") && has(build, owner, "relentless")
     && counter(build, owner, "superiority", "superiority-dice")?.id === poolId);
@@ -39,6 +47,13 @@ export interface FighterExchange {
 }
 
 const psionicPowers = new Map<string, number>([["telekinetic-movement", 3], ["psi-powered-leap", 7], ["bulwark-of-force", 15]]);
+
+// WoW p. 58, XPHB pp. 54 and 57: one Rage, no action, restores the use for later. The Shaman's class grants its totem.
+const rageUses = new Map<string, { level: number; owner: FighterUse; use: FighterUse }>([
+  ["primal-knowledge-totem", { level: 3, owner: "shaman", use: "totem" }],
+  ["intimidating-presence", { level: 14, owner: "berserker", use: "intimidating" }],
+  ["zealous-presence", { level: 10, owner: "zealot", use: "zealous" }],
+]);
 
 function psiDice(build: PcBuild, owner: PcClass) {
   const tce = holds(owner.subclass, "psiTce");
@@ -83,15 +98,21 @@ export function pcFighterExchange(build: PcBuild, poolId: PcPoolId): FighterExch
   const owner = pool.scaling ? build.classes.find(entry => entry.id === pool.scaling?.classId) : telekinesisOwner(build, pool);
   if (!owner) return;
   if (owner.level >= 7 && holds(owner.subclass, "archer") && counter(build, owner, "ammunition", "magical-ammunition")?.id === poolId) {
-    const wind = build.pools.filter(entry => entry.resourceKey === "second-wind" && entry.scaling?.classId === owner.id
-      && entry.source.catalogId !== undefined && entry.source.catalogId === owner.origin.catalogId);
-    if (wind.length === 1) return { payerId: wind[0].id, amount: 1, cost: "Second Wind" };
+    const wind = classCounter(build, owner, "second-wind");
+    if (wind) return { payerId: wind.id, amount: 1, cost: "Second Wind" };
   }
   if (owner.level >= 7 && holds(owner.subclass, "master") && counter(build, owner, "enemy", "know-your-enemy")?.id === poolId) {
     const dice = counter(build, owner, "superiority", "superiority-dice");
     if (dice) return { payerId: dice.id, amount: 1, cost: "Superiority Die" };
   }
   const key = pool.resourceKey;
+  const rage = key && rageUses.get(key);
+  if (key && rage) {
+    const granted = rage.owner === "shaman" ? owner.origin : owner.subclass;
+    if (owner.level < rage.level || !holds(granted, rage.owner) || counter(build, owner, rage.use, key)?.id !== poolId) return;
+    const rages = classCounter(build, owner, "rages");
+    return rages && { payerId: rages.id, amount: 1, cost: "Rage" };
+  }
   if (key === "psychic-veil" || key === "rend-mind") {
     const tce = holds(owner.subclass, "soulknifeTce");
     if (!tce && !holds(owner.subclass, "soulknife")) return;

@@ -948,6 +948,42 @@ test.each([false, true])("Rend Mind shows its three-die price and submits only t
   expect(screen.getByRole("status", { name: "Rend Mind remaining" })).toHaveTextContent(tce ? "0 / 1" : "1 / 1");
 });
 
+test("a spent Totem can be restored for one Rage, and the free correction stays beside it", async () => {
+  const user = userEvent.setup();
+  const shaman = "shaman" as PcClassId;
+  const rages = "rages" as PcManualPoolId;
+  const totem = "totem" as PcManualPoolId;
+  const origin = { name: "Shaman", catalogId: 41, choices: [], applied: ["effect.fighterUse=shaman"] };
+  const totems = { name: "Totems", catalogId: 42, applied: ["effect.fighterUse=totem"] };
+  const at = (spent: Record<string, number>) => reprojectSheet(emptyCaster, {
+    build: { ...emptyCaster.build, startingClassId: shaman,
+      classes: [{ id: shaman, origin, level: 3, hitDie: 12 }],
+      features: [{ id: "totems" as PcFeatureId, name: totems.name, source: totems, category: "class", classId: shaman, poolIds: [totem], choices: [], paragraphs: [] }],
+      pools: [
+        { id: rages, label: "Rages", source: origin, resourceKey: "rages", capacity: 0, recovery: [], scaling: { kind: "fixed", amount: 3, classId: shaman } },
+        { id: totem, label: "Primal Knowledge Totem", source: totems, resourceKey: "primal-knowledge-totem", capacity: 0, recovery: [],
+          scaling: { kind: "fixed", amount: 1, classId: shaman } },
+      ],
+    },
+    context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands: ["exchangePool", "spendPool", "restorePool"] } },
+    play: { ...emptyCaster.play, spent },
+  });
+  const empty = renderSheet(<PlayTab layout="compact" />, { sheet: at({ [totem]: 1, [rages]: 3 }) });
+  expect(screen.getByRole("button", { name: "Restore for 1 Rage" })).toBeDisabled();
+  empty.unmount();
+
+  const sheet = at({ [totem]: 1 });
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet });
+  expect(screen.getByRole("button", { name: /^Restore one Primal Knowledge Totem use/ })).toBeEnabled();
+  const pay = screen.getByRole("button", { name: "Restore for 1 Rage" });
+  await user.click(pay);
+  const { build, play } = sheet.revisions;
+  expect(recorder.runs).toEqual([{ kind: "exchangePool", poolId: totem, payerId: rages, expected: { build, play } }]);
+  await waitFor(() => expect(screen.getByRole("status", { name: "Rages remaining" })).toHaveTextContent("2 / 3"));
+  expect(screen.getByRole("status", { name: "Primal Knowledge Totem remaining" })).toHaveTextContent("1 / 1");
+  expect(pay).toBeDisabled();
+});
+
 // catalog-resource-costs 04 (design §4.1, §4.5): Ambush, a held maneuver the player timed as a reaction, pays one die from
 // Combat Superiority's pool by its ID. One counter per pool, and a refused press is never sent again.
 describe("A maneuver paying Superiority Dice", () => {

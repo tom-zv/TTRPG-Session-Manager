@@ -1216,6 +1216,79 @@ test("Regain Psionic Die requires a single linked grant in both the preview and 
   expect(paid.ok && paid.change.play?.spent).toEqual({ [copy]: 1, [regain]: 1 });
 });
 
+describe("paying one Rage for a restored use", () => {
+  const shaman = "shaman" as PcClass["id"];
+  const barbarian = "barbarian" as PcClass["id"];
+  const totem = "totem" as PcManualPoolId;
+  const presence = "presence" as PcManualPoolId;
+  const rages = "rages" as PcManualPoolId;
+  const others = "others" as PcManualPoolId;
+  const mark = (...rules: string[]) => rules.map(rule => "effect.fighterUse=" + rule);
+  const pool = (id: PcManualPoolId, resourceKey: string, amount: number, classId: PcClass["id"], catalogId: number) => ({
+    id, label: resourceKey, resourceKey, capacity: 0, source: { name: resourceKey, catalogId }, recovery: [], scaling: { kind: "fixed" as const, amount, classId },
+  });
+  const feature = (id: PcManualPoolId, catalogId: number, rule: string): PcFeature => ({
+    id: `${id}-feature` as PcFeature["id"], name: id, category: "class", classId: shaman, poolIds: [id], choices: [], paragraphs: [],
+    source: { name: id, catalogId, applied: mark(rule) },
+  });
+  /** An older Shaman 14 with the Berserker's path who also holds a separate Barbarian, each with its own Rages. */
+  const pair: PcBuild = {
+    ...initialPcBuild(entity),
+    classes: [
+      { id: barbarian, level: 6, hitDie: 12, origin: { name: "Barbarian", catalogId: 50, choices: [] } },
+      { id: shaman, level: 14, hitDie: 12, origin: { name: "Shaman", catalogId: 60, choices: [], applied: mark("shaman") },
+        subclass: { name: "Path of the Berserker", catalogId: 61, choices: [], applied: mark("berserker") } },
+    ],
+    features: [feature(totem, 62, "totem"), feature(presence, 63, "intimidating")],
+    pools: [pool(others, "rages", 4, barbarian, 50), pool(rages, "rages", 5, shaman, 60),
+      pool(totem, "primal-knowledge-totem", 1, shaman, 62), pool(presence, "intimidating-presence", 1, shaman, 63)],
+  };
+  const pay = (from: PcBuild, poolId = totem, payerId = rages, spent: Record<string, number> = { [totem]: 1, [presence]: 1, [others]: 1 }) => {
+    const sheet = projection(["exchangePool"], { build: from, play: { ...initialPcPlayState(), spent } });
+    const command = { kind: "exchangePool", poolId, payerId, expected: sheet.revisions } as const;
+    const result = applyPcSheetCommand(sheet, command);
+    expect(previewPcSheetCommand(sheet, command)).toEqual(result);
+    return result;
+  };
+  const withPool = (id: PcManualPoolId, change: Partial<PcBuild["pools"][number]>): PcBuild =>
+    ({ ...pair, pools: pair.pools.map(row => row.id === id ? { ...row, ...change } : row) });
+  const shamanWith = (change: Partial<PcClass>): PcBuild =>
+    ({ ...pair, classes: pair.classes.map(row => row.id === shaman ? { ...row, ...change } : row) });
+
+  test("one Rage of the granting class restores the pressed use and changes nothing else in Play", () => {
+    const restored = pay(pair);
+    expect(restored.ok && restored.change).toEqual({ play: { ...initialPcPlayState(), spent: { [presence]: 1, [others]: 1, [rages]: 1 } } });
+    const last = pay(pair, presence, rages, { [presence]: 1, [rages]: 4 });
+    expect(last.ok && last.change.play?.spent).toEqual({ [rages]: 5 });
+  });
+
+  test.each<[string, PcBuild, PcManualPoolId?]>([
+    ["a Totem below Shaman 3", shamanWith({ level: 2 })],
+    ["Intimidating Presence below 14", shamanWith({ level: 13 }), presence],
+    ["a class that isn't the printed Shaman", shamanWith({ origin: { name: "Shaman", catalogId: 60, choices: [] } })],
+    ["another printing of the subclass", shamanWith({ subclass: { name: "Path of the Berserker", catalogId: 61, choices: [] } }), presence],
+    ["the Zealot's path", shamanWith({ subclass: { name: "Path of the Zealot", catalogId: 61, choices: [], applied: mark("zealot") } }), presence],
+    ["a feature of the same name from another book", { ...pair, features: [feature(totem, 62, "zealous")] }],
+    ["a feature that no longer owns the counter", { ...pair, features: [{ ...feature(totem, 62, "totem"), poolIds: [] }] }],
+    ["a feature moved to the other class", { ...pair, features: [{ ...feature(totem, 62, "totem"), classId: barbarian }] }],
+    ["a second copy of the target", { ...pair, features: [{ ...feature(totem, 62, "totem"), poolIds: [totem, "copy" as PcManualPoolId] }],
+      pools: [...pair.pools, pool("copy" as PcManualPoolId, "primal-knowledge-totem", 1, shaman, 62)] }],
+    ["two Rages counters on the class", { ...pair, pools: [...pair.pools, pool("copy" as PcManualPoolId, "rages", 5, shaman, 60)] }],
+    ["a manual Rages counter", withPool(rages, { scaling: undefined, capacity: 5 })],
+    ["a manual Totem counter", withPool(totem, { scaling: undefined, capacity: 1 })],
+    ["Rages of another source", withPool(rages, { source: { name: "Custom", catalogId: 99 } })],
+  ])("%s is not offered a payment", (_, from, poolId = totem) => {
+    expect(pay(from, poolId)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  test("the other class's Rages, a full use and empty Rages are refused", () => {
+    expect(pay(pair, totem, others)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    expect(pay(pair, totem, presence)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    expect(pay(pair, totem, rages, { [presence]: 1 })).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(pay(pair, totem, rages, { [totem]: 1, [rages]: 5 })).toMatchObject({ ok: false });
+  });
+});
+
 describe("spending a shared one-die pool", () => {
   const fighter: PcClass = { id: "f" as PcClass["id"], origin: { name: "Fighter", catalogId: 40, choices: [] }, level: 3, hitDie: 10 };
   const dice = "dice" as PcManualPoolId;

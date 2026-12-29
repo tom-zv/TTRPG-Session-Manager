@@ -26,11 +26,11 @@ const entity = {
 } as const;
 const classId = "fighter" as PcClassId;
 
-describe.skipIf(!existsSync(data))("Fighter resources from the pinned class files", () => {
+describe.skipIf(!existsSync(data))("resources and payments from the pinned class files", () => {
   let rows: PcCatalogImportRow[];
   beforeAll(() => {
     const plan = buildPcCatalogImportPlan({
-      classFiles: ["class-fighter.json", "class-warrior.json"].map(file => ({ file, data: JSON.parse(readFileSync(join(data, file), "utf8")) as unknown })),
+      classFiles: ["class-fighter.json", "class-warrior.json", "class-barbarian.json", "class-shaman.json"].map(file => ({ file, data: JSON.parse(readFileSync(join(data, file), "utf8")) as unknown })),
       races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     if (plan.invalid.length) throw new Error(JSON.stringify(plan.invalid));
@@ -108,6 +108,35 @@ describe.skipIf(!existsSync(data))("Fighter resources from the pinned class file
     const from = sheet(build, spent);
     return applyPcSheetCommand(from, { kind: "exchangePool", poolId, payerId, expected: from.revisions });
   };
+
+  test.each([
+    ["Shaman", "WoW", "Berserker", "PHB", "Totems", "WoW", "primal-knowledge-totem", 3],
+    ["Barbarian", "XPHB", "Berserker", "XPHB", "Intimidating Presence", "XPHB", "intimidating-presence", 14],
+    ["Shaman", "WoW", "Berserker", "XPHB", "Intimidating Presence", "XPHB", "intimidating-presence", 14],
+    ["Shaman", "WoW", "Berserker", "WoW", "Intimidating Presence", "XPHB", "intimidating-presence", 14],
+    ["Barbarian", "XPHB", "Zealot", "XPHB", "Zealous Presence", "XPHB", "zealous-presence", 10],
+    ["Shaman", "WoW", "Zealot", "XPHB", "Zealous Presence", "XPHB", "zealous-presence", 10],
+    ["Barbarian", "XPHB", "Zealot", "XPHB", "Totems", "WoW", "primal-knowledge-totem", 0],
+    ["Barbarian", "XPHB", "Zealot", "XGE", "Zealous Presence", "XGE", "zealous-presence", 0],
+    ["Barbarian", "XPHB", "Zealot", "XGE", "Zealous Presence", "XPHB", "zealous-presence", 0],
+    ["Barbarian", "XPHB", "Zealot", "XPHB", "Rage of the Gods", "XPHB", "rage-of-the-gods", 0],
+    ["Barbarian", "XPHB", "Zealot", "XPHB", "Warrior of the Gods", "XPHB", "warrior-of-the-gods", 0],
+  ] as const)("%s %s with %s (%s): one Rage restores %s (%s) only where it is printed", (name, book, path, printing, feature, from, key, level) => {
+    const owner = option(name, book, "class");
+    const rages = owner.metadata.resources!.find(resource => resource.key === "rages")!;
+    const payer = "rages" as PcManualPoolId;
+    const id = key as PcManualPoolId;
+    const at = (reached: number) => {
+      const build = held(reached, option(`Path of the ${path}`, printing, "subclass"), option(feature, from, feature === "Totems" ? "classFeature" : "subclassFeature"));
+      build.classes[0].origin = pcWithOptionMarks({ name: owner.name, catalogId: owner.id, choices: [] }, owner);
+      build.pools.push({ id: payer, label: rages.label, resourceKey: rages.key, source: { name: owner.name, catalogId: owner.id }, capacity: 0,
+        scaling: { ...rages.capacity, classId }, recovery: rages.recovery });
+      return build;
+    };
+    const paid = exchange(at(level || 20), id, { [id]: 1 }, payer);
+    expect(paid.ok && paid.change.play?.spent).toEqual(level > 0 && { [payer]: 1 });
+    expect(exchange(at(level ? level - 1 : 1), id, { [id]: 1 }, payer).ok).toBe(false);
+  });
 
   test("AU Magical Ammunition at 7 accepts only its own class's Second Wind", () => {
     const fighter = option("Fighter", "XPHB", "class");
