@@ -1,13 +1,14 @@
 import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { pcMasteryMark } from "./pcMastery.js";
 import { pcRangerGrants } from "./pcRanger.js";
 import { initialPcBuild, projectPcSheet } from "./pcSheet.js";
 import { pcSpellMark } from "./pcSpellGrants.js";
 
 export const favored = "favored" as PcManualPoolId;
 export const tireless = "tireless" as PcManualPoolId;
-export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31 };
+export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31, hunter: 2, beastMastery: 32, petSpecialization: 33 };
 
 export const companion = "companion" as PcFeatureId;
 /** The revised Beast Master's level 3 feature with its saved answer, as the import and the Build dialog leave it. */
@@ -19,6 +20,18 @@ export function beastMaster(sheet: PcSheet, form: string | undefined = "beast-of
     source: { catalogId: printed.companion, name: "Primal Companion", applied: [PC_AWARD_MARK + "class:" + entry.id] },
     choices: form ? [{ key: "branch.primal-companion", selections: [{ key: form, label: form }] }] : [] });
   return rebuilt(sheet, build);
+}
+/** A Warcraft Hunter with two answered weapon masteries: Beast Mastery, or Survival with the borrowed revised subclass. */
+export function petHunter(level = 6, survival = false): PcSheet {
+  const base = beastMaster(rangerFixture(level), "");
+  const build = structuredClone(base.build);
+  const [entry] = build.classes;
+  Object.assign(entry.origin, { catalogId: printed.hunter, name: "Hunter", applied: [...entry.origin.applied ?? [], pcMasteryMark("weapon-mastery-1")],
+    choices: [{ key: "weapon-mastery-1", selections: [{ key: "weapon:longbow", label: "Longbow" }, { key: "weapon:shortsword", label: "Shortsword" }] }] });
+  if (!survival) entry.subclass!.catalogId = printed.beastMastery;
+  if (!survival && level >= 6) build.features.push({ id: "pets" as PcFeatureId, classId: entry.id, level: 6, name: "Pet Specialization", category: "class",
+    poolIds: [], paragraphs: [], choices: [], source: { catalogId: printed.petSpecialization, name: "Pet Specialization" } });
+  return rebuilt(base, build);
 }
 /** The sheet after its build changed, with the grants the server would read from it. */
 export const rebuilt = (sheet: PcSheet, build: PcBuild, play = sheet.play) => projectPcSheet({ ...sheet, build, play, inventory: sheet.inventory.items,

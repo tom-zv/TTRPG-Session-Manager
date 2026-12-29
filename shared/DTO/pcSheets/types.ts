@@ -6,7 +6,7 @@ import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./war
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
-import type { PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
+import type { BeastMastery, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -612,6 +612,10 @@ export interface PcPlayState {
   paladin?: PaladinState;
   /** The Ranger's Primal Companion. Absent: no beast yet. */
   primalBeast?: PrimalBeast;
+  /** A Warcraft Hunter's weapon mastery given up for the beast's. Absent: not asked yet. */
+  beastMastery?: BeastMastery;
+  /** The beast's specialization spell is used until its Ranger completes a Long Rest. */
+  beastSpellSpent?: true;
   monk?: PcMonkPlay;
   xp: number;
   inspired: boolean;

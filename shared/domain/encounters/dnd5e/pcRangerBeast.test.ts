@@ -46,7 +46,6 @@ test.each([
 
 const strangers: Record<string, (build: PcSheet["build"]) => void> = {
   "level 2": build => { build.classes[0].level = 2; },
-  Hunter: build => { build.classes[0].origin.catalogId = 2; },
   "Demon Hunter": build => { build.classes[0].origin.catalogId = 3; },
   "another subclass": build => { build.classes[0].subclass!.catalogId = 40; },
   "typed subclass": build => { delete build.classes[0].subclass!.catalogId; },

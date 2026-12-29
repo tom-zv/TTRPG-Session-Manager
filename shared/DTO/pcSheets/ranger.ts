@@ -1,4 +1,5 @@
-import type { PcClassId, PcFeatureId, PcPoolId } from "./types.js";
+import type { BeastProperty, PetFamily } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
+import type { PcClassId, PcFeatureId, PcOriginRef, PcPoolId } from "./types.js";
 
 export const BEAST_FORMS = ["land", "sea", "sky"] as const;
 export type BeastForm = typeof BEAST_FORMS[number];
@@ -10,6 +11,28 @@ export interface PrimalBeastGrant {
   classId: PcClassId;
   featureId: PcFeatureId;
   form?: BeastForm;
+  /** A Warcraft Hunter: each beast belongs to a pet family, which decides its form in place of the saved answer. */
+  warcraft?: {
+    /** Beast Mastery's level 6 feature is held. Survival keeps Roving instead. */
+    specialized?: true;
+    /** The weapon masteries the character holds, any of which can pay for the beast's. */
+    masteries: WeaponMasteryPick[];
+  };
+}
+
+/** One answered weapon mastery: its owner, award, place in the answer and weapon. */
+export interface WeaponMasteryPick { ref: PcOriginRef; key: string; at: number; weapon: string; label: string }
+
+/** The weapon mastery to give up for the beast's, or none at all. The beast's family decides the property. */
+export type BeastMasteryAnswer = Pick<WeaponMasteryPick, "ref" | "key" | "weapon"> | "none";
+
+/** The Hunter's own commitment. It outlasts a body, and only a completed Long Rest changes it. */
+export interface BeastMastery {
+  classId: PcClassId;
+  featureId: PcFeatureId;
+  /** A Long Rest was completed without a beast. The next summon may still answer. */
+  open?: true;
+  given?: Omit<WeaponMasteryPick, "label"> & { property: BeastProperty };
 }
 
 /** The present body. Its maximum HP, AC, attack, DC and dice are worked out from the Ranger on each read. */
@@ -19,6 +42,10 @@ export interface PrimalBeast {
   /** The form it was summoned in. A later answer waits for the next body. */
   form: BeastForm;
   damage: BeastDamage;
+  /** Chosen at the summon by a Warcraft Hunter. Its form, specialization and mastery property are read from the table. */
+  family?: PetFamily;
+  /** The table says it is more than 60 feet from its Ranger. */
+  apart?: true;
   /** 0: fallen. The body waits for a paid return or a replacement. */
   hp: number;
   tempHp?: number;
@@ -29,15 +56,23 @@ export interface PrimalBeast {
   stamp: number;
 }
 
+/** `tamed`: the GM agrees that the Hunter can tame a family that needs a separate ability. */
+export interface BeastFamilyChoice { family?: PetFamily; tamed?: true }
+
 export type PrimalBeastAction =
-  | { type: "summon"; damage: BeastDamage }
+  | ({ type: "summon"; damage: BeastDamage; mastery?: BeastMasteryAnswer } & BeastFamilyChoice)
   | { type: "damage" | "heal" | "tempHp"; stamp: number; amount: number }
   /** Touch, a Magic action and a slot. The table confirms the hour. */
   | { type: "revive"; stamp: number; poolId: PcPoolId; withinHour: true }
   /** The table confirms the minute. */
   | { type: "return"; stamp: number; minutePassed: true }
+  /** The table decides whether both are within 60 feet of each other. */
+  | { type: "distance"; stamp: number; within: boolean }
+  /** The beast casts the spell of its specialization, once per Long Rest of its Ranger. */
+  | { type: "spell"; stamp: number }
   /** The Ranger died, not merely fell. The beast vanishes. */
   | { type: "ownerDied"; stamp: number };
 
 export interface PrimalBeastShortRest { stamp: number; hitDice: number[] }
-export interface PrimalBeastLongRest { stamp: number; replace: BeastDamage }
+/** A replacement, a changed mastery or both. */
+export interface PrimalBeastLongRest extends BeastFamilyChoice { stamp: number; replace?: BeastDamage; mastery?: BeastMasteryAnswer }

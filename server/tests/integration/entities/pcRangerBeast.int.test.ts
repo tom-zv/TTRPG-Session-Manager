@@ -199,7 +199,6 @@ describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player she
     const oldRanger = app.find("class", "Ranger", "PHB");
     const loan = (id: number, name: string) => (next: PcSheet["build"]) => { Object.assign(next.classes[0].origin, { catalogId: id, name }); };
     const wrong: [string, (next: PcSheet["build"]) => void][] = [
-      ["Hunter", loan(app.find("class", "Hunter", "WoW").id, "Hunter")],
       ["an old Demon Hunter loan", loan(app.find("class", "Demon Hunter", "WoW").id, "Demon Hunter")],
       ["the PHB Ranger", loan(oldRanger.id, "Ranger")],
       ["another subclass", next => { next.classes[0].subclass!.catalogId = app.find("subclass", "Hunter", "XPHB").id; }],

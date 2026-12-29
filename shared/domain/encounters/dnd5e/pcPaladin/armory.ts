@@ -1,6 +1,7 @@
 import type { PaladinAttack, PaladinMastery } from "shared/DTO/pcSheets/paladin.js";
 import type { PcAbility, PcCalculatedAttack, PcFeatureChoice, PcInventoryRow, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcGrantedEffects } from "../pcSheet.js";
+import { givenWeapon } from "../pcBeastMastery.js";
 import { isPcMasteryAnswer } from "../pcMastery.js";
 import { heldWeapons, pcWeaponUse } from "../pcWeaponRules.js";
 import type { Paladin } from "./traits.js";
@@ -134,6 +135,8 @@ export function attackWeapons(sheet: PcSheet, paladin: Paladin): AttackWeapon[] 
     ...build.classes.flatMap(entry => [...masteries(entry.origin), ...masteries(entry.subclass)]),
     ...build.features.flatMap(feature => masteries(feature.source, feature.choices)),
   ]);
+  const given = givenWeapon(sheet.play, build);
+  if (given) known.delete(given);
   const effects = pcGrantedEffects(build);
   const rules = effects.weaponRules ?? new Set();
   const rows = heldWeapons(inventory.items);

@@ -22,6 +22,7 @@ import {
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
 } from "./pcSheet.js";
 import { BEAST_DAMAGE, type PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
+import { PET_FAMILY_IDS } from "./pcPetFamilies.js";
 import { druidActionCheck } from "./pcDruid/validation.js";
 import { INNERVATE_SLOT } from "./pcDruid/rules.js";
 import { PC_DRUID_LANDS } from "shared/DTO/pcSheets/druid.js";
@@ -508,14 +509,19 @@ const shortRestSelection = {
 };
 const beastStamp = integer(1, PC_LIMITS.revision);
 const beastDamage = choices(...BEAST_DAMAGE);
+const beastFamily = { family: optional(choices(...PET_FAMILY_IDS)), tamed: optional(confirmed) };
+const masteryPick = object({ ref: (value, path) => originRef(value, path), key: id, weapon: label });
+const beastMastery = optional((value, path) => value === "none" ? undefined : masteryPick(value, path));
 /** Apart from the shared selection: Prayer of Healing uses that one for its Short Rest. */
 const beastShortRest = optional(object({ stamp: beastStamp, hitDice: list(integer(1, Math.max(...PC_HIT_DICE)), PC_LIMITS.level) }));
 const beastHp = (type: string, min: number) => object({ type: choices(type), stamp: beastStamp, amount: integer(min) });
 const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
-  summon: object({ type: choices("summon"), damage: beastDamage }),
+  summon: object({ type: choices("summon"), damage: beastDamage, ...beastFamily, mastery: beastMastery }),
   damage: beastHp("damage", 1), heal: beastHp("heal", 1), tempHp: beastHp("tempHp", 0),
   revive: object({ type: choices("revive"), stamp: beastStamp, poolId, withinHour: confirmed }),
   return: object({ type: choices("return"), stamp: beastStamp, minutePassed: confirmed }),
+  distance: object({ type: choices("distance"), stamp: beastStamp, within: flag }),
+  spell: object({ type: choices("spell"), stamp: beastStamp }),
   ownerDied: object({ type: choices("ownerDied"), stamp: beastStamp }),
 });
 const rest = taggedVariant<PcRest["kind"]>("kind", {
@@ -527,7 +533,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
     kind: choices("long"), completed: flag,
     ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), earthenSanctuary: optional(confirmed),
       paladinAwake: optional(confirmed), recoveries, ...monkRest,
-      beast: optional(object({ stamp: beastStamp, replace: beastDamage })),
+      beast: optional(object({ stamp: beastStamp, replace: optional(beastDamage), ...beastFamily, mastery: beastMastery })),
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object({ ...shortRestSelection, beast: beastShortRest })) }),
   }),

@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 import type { BeastDamage, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import {
-  BEASTS, BEAST_ELSEWHERE, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
+  activeSpecialization, BEASTS, BEAST_ELSEWHERE, beastMastery, beastMax, petFamily, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
 } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -12,6 +13,7 @@ import { Check, Entry, fits, NumberField, Pick } from "../artificer/Controls.js"
 import { CommandNote } from "../CommandNote.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { useCommand } from "../useCommand.js";
+import { FamilyChoice, MasteryChoice, MasteryNote, petReady, petSelection, Specialization, type PetDraft } from "./PetFamily.js";
 import styles from "../artificer/Workshop.module.css";
 import play from "./PrimalCompanion.module.css";
 
@@ -26,11 +28,11 @@ const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.sli
 export const onlyDamage = (form: keyof typeof BEASTS): BeastDamage | undefined => BEASTS[form].damage.length === 1 ? BEASTS[form].damage[0] : undefined;
 export const damageChoices = (form: keyof typeof BEASTS) => BEASTS[form].damage.map(type => [type, capitalized(type)] as const);
 
-function summary({ beast, level }: Companion) {
+function summary({ grant, beast, level }: Companion) {
   if (!beast) return "none yet";
   if (beast.returning) return "returning";
   if (!beast.hp) return "fallen";
-  const max = BEASTS[beast.form].hp * (level + 1);
+  const max = beastMax(grant, beast, level);
   return `${Math.min(beast.hp, max)}/${max} HP`;
 }
 
@@ -88,22 +90,25 @@ function FormChoice({ grant, openFeature, children }: { grant: PrimalBeastGrant;
 function Summon({ desk, grant, openFeature }: { desk: Desk; grant: PrimalBeastGrant; openFeature?: OpenFeature }) {
   const { sheet, context } = usePcSheetAdapter();
   const [picked, pick] = useState<BeastDamage>();
-  const { form } = grant;
-  if (!form) return <FormChoice grant={grant} openFeature={openFeature}>
+  const [pet, choosePet] = useState<PetDraft>({});
+  const form = grant.warcraft ? pet.family && PET_FAMILIES[pet.family].form : grant.form;
+  if (!form && !grant.warcraft) return <FormChoice grant={grant} openFeature={openFeature}>
     Choose the beast’s form first: Land, Sea or Sky. The choice belongs to Primal Companion, gained at Ranger level 3 in Build.
   </FormChoice>;
-  const { name } = BEASTS[form];
-  const damage = onlyDamage(form) ?? damageChoices(form).find(([type]) => type === picked)?.[0];
+  const name = form ? BEASTS[form].name : "New beast";
+  const damage = form && (onlyDamage(form) ?? damageChoices(form).find(([type]) => type === picked)?.[0]);
   const bound = isBound(context);
   const down = sheet.vitals.currentHp < 1;
   return <Entry title={name} meta="No cost">
-    <p>Choose what animal it looks like. It appears in an empty space within 5 ft.</p>
-    {!onlyDamage(form) && <Pick<BeastDamage> label="Strike damage" choices={damageChoices(form)} value={picked} change={pick} />}
+    <p>{grant.warcraft ? "Choose its pet family and appearance." : "Choose what animal it looks like."} It appears in an empty space within 5 ft.</p>
+    {grant.warcraft && <FamilyChoice grant={grant} value={pet} change={choosePet} />}
+    {form && !onlyDamage(form) && <Pick<BeastDamage> label="Strike damage" choices={damageChoices(form)} value={picked} change={pick} />}
+    {pet.family && beastMastery(sheet)?.open && <MasteryChoice grant={grant} family={pet.family} value={pet} change={choosePet} />}
     {bound && <p className={styles.hint}>Summon it on your sheet after this encounter.</p>}
     {down && <p className={styles.hint}>You can summon it once you have at least 1 HP.</p>}
     <div className={styles.line}>
-      <Button variant="primary" disabled={desk.locked || bound || down || !damage}
-        onClick={() => damage && void desk.run({ type: "summon", damage }, `${name} summoned.`)}>Summon</Button>
+      <Button variant="primary" disabled={desk.locked || bound || down || !damage || !petReady(grant, pet)}
+        onClick={() => damage && void desk.run({ type: "summon", damage, ...petSelection(grant, pet) }, `${name} summoned.`)}>Summon</Button>
     </div>
   </Entry>;
 }
@@ -112,10 +117,12 @@ interface BodyProps { desk: Desk; grant: PrimalBeastGrant; beast: PrimalBeast; l
 
 function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
   const { sheet } = usePcSheetAdapter();
-  const stats = primalBeastStats(beast.form, level, primalBeastCasting(sheet, grant));
+  const casting = primalBeastCasting(sheet, grant);
+  const stats = primalBeastStats(beast.form, level, casting, activeSpecialization(grant, beast));
+  const family = petFamily(grant, beast);
   const hp = Math.min(beast.hp, stats.max);
   return <>
-    <Entry title={stats.name} meta={`AC ${stats.ac} · ${hp}/${stats.max} HP${beast.tempHp ? ` + ${beast.tempHp} temp` : ""}`}>
+    <Entry title={family ? `${family.name} · ${stats.name}` : stats.name} meta={`AC ${stats.ac} · ${hp}/${stats.max} HP${beast.tempHp ? ` + ${beast.tempHp} temp` : ""}`}>
       <p>{stats.size} Beast · {stats.speed}</p>
       <p>Darkvision {stats.darkvision} ft. · Passive Perception 12 · Understands the languages you know</p>
       {hp ? <Health desk={desk} beast={beast} hp={hp} stats={stats} />
@@ -123,6 +130,7 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
       {sheet.vitals.currentHp < 1 && <OwnerDown desk={desk} beast={beast} />}
     </Entry>
     <Strike stats={stats} beast={beast} level={level} />
+    <Specialization grant={grant} beast={beast} level={level} wis={casting.wis} locked={desk.locked} run={desk.run} />
     <Entry title="In combat">
       <p>It acts on your turn. It moves and uses its reaction on its own, and takes only the Dodge action unless you command it.</p>
       <p>Command any action with your Bonus Action, or give up one attack of your Attack action for its Strike.
@@ -136,7 +144,7 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
     </Entry>
     <Entry title="Replacing it">
       <p>You can summon a different beast when you finish a Long Rest. Choose it in the Long Rest window. The present one then vanishes.</p>
-      {!grant.form ? <FormChoice grant={grant} openFeature={openFeature}>Choose the next beast’s form in Build before that rest.</FormChoice>
+      {grant.warcraft ? <p>The Long Rest window also changes the weapon mastery you give up for the beast’s.</p> : !grant.form ? <FormChoice grant={grant} openFeature={openFeature}>Choose the next beast’s form in Build before that rest.</FormChoice>
         : grant.form !== beast.form && <p>Your saved form is now {BEASTS[grant.form].name}. It arrives with the next replacement.</p>}
     </Entry>
   </>;
@@ -146,6 +154,7 @@ function Strike({ stats, beast, level }: { stats: Stats; beast: PrimalBeast; lev
   const type = capitalized(beast.damage);
   return <Entry title="Beast’s Strike" meta={`${formatModifier(stats.attack)} to hit · 5 ft.`}>
     <p>1d{stats.strike.die} {formatModifier(stats.strike.bonus)} {type}{level >= 7 && " or Force, your choice on each hit"}</p>
+    <MasteryNote />
     {beast.form === "land" && <p>Charge · After moving 20 ft. straight at the target, a hit adds 1d6 of the same type and knocks a Large or smaller creature Prone.</p>}
     {beast.form === "sea" && <>
       <p>A hit also Grapples the target. Escape DC {stats.dc}.</p>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PaladinAttack, PaladinStrike } from "shared/DTO/pcSheets/paladin.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { validatePcSheetCommand } from "../pcSheetValidation.js";
 import { armed, knight, plan, step } from "./fixtures.testSupport.js";
 import { attackWeapons } from "./armory.js";
@@ -135,6 +135,15 @@ describe("Paladin Attack", () => {
     expect(hit.play.paladin?.last?.lines).toContain("Topple · Constitution DC 14 · Prone");
     expect(step(hit, push).play.paladin?.last?.lines).toContain("Push · 10 ft. straight away from you");
     expect(plan(knight(5), topple).ok).toBe(false);
+  });
+
+  test("a mastery given up for a Hunter's beast is gone from the Paladin's own attacks", () => {
+    const pc = step(armed(knight(5), "Battleaxe", "Warhammer"), next);
+    const [{ id: classId }] = pc.build.classes;
+    const given = { ref: `class:${classId}` as const, key: "weapon-mastery-1", at: 0, weapon: "weapon:battleaxe", property: "Slow" as const };
+    const shared = { ...pc, play: { ...pc.play, beastMastery: { classId, featureId: "companion" as PcFeatureId, given } } };
+    expect(plan(shared, attack("battleaxe", { mastery: { kind: "Topple", saved: false } })).ok).toBe(false);
+    expect(plan(shared, attack("warhammer", { mastery: { kind: "Push", feet: 10, largeOrSmaller: true } })).ok).toBe(true);
   });
 
   test("Unarmed Fighting deals grapple damage to a single creature at the start of a turn", () => {

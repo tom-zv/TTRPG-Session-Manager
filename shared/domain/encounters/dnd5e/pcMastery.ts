@@ -1,4 +1,5 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { WeaponMasteryPick } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 
 // ─── Weapon Mastery (catalog-effects-gaps 06, design §5) ──────────────────────
@@ -49,6 +50,15 @@ function owners(build: PcBuild): Owner[] {
     ...build.features.map(feature => ({ ref: `feature:${feature.id}` as const, origin: feature.source, answers: feature.choices, level: total })),
   ];
 }
+
+/** Every mastery answer marked on the build, read without the catalog. */
+export function pcHeldMasteries(build: PcBuild): WeaponMasteryPick[] {
+  return owners(build).flatMap(({ ref, origin, answers }) => answers.filter(answer => isPcMasteryAnswer(origin, answer.key))
+    .flatMap(({ key, selections }) => selections.map((pick, at) => ({ ref, key, at, weapon: pick.key, label: pick.label }))));
+}
+
+/** Whether the build still has the owner an award belongs to, answered or not. */
+export const pcHoldsOwner = (build: PcBuild, ref: PcOriginRef) => owners(build).some(owner => owner.ref === ref);
 
 /** The catalog IDs of the owners whose answers could be mastery picks: what `pcMasteryPicks` and `pcMasteryIssue` read. */
 export function pcMasteryOwnerIds(build: PcBuild): number[] {

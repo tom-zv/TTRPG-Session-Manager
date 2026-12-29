@@ -450,7 +450,7 @@ async function storeBuild(
 
   const lockedPlay = workshop.original;
   const leveled = paladinAfterLevel(locked.row.build, build, workshop.play);
-  const beastHeld = leveled.primalBeast ? settlePrimalBeast(leveled, (await rangerGrants(connection, build))?.beasts) : leveled;
+  const beastHeld = leveled.primalBeast || leveled.beastMastery ? settlePrimalBeast(leveled, (await rangerGrants(connection, build))?.beasts, build) : leveled;
   const reconciled = reconcilePcPlayState(build, afterShamanRemoval(build, beastHeld), carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
