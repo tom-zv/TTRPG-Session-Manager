@@ -805,6 +805,25 @@ describe("Choosing what Actions and Limited uses show", () => {
       expect(build.attacks[0]).toMatchObject({ followsItem: sheet.build.attacks[0].followsItem, roll: { adjustment: 2 } });
       expect(reprojectSheet(sheet, { build }).calculated.attacks[0].rollValue).toBe(Number(sheet.calculated.attacks[0].rollValue) + 2);
     });
+
+    test.each(["a refresh", "a conflict"])("a form opened before Update attack ran elsewhere cannot undo it after %s", async after => {
+      const user = userEvent.setup();
+      const sheet = armed();
+      const adopted = reprojectSheet(sheet, {
+        inventory: [{ ...blade, itemId: 41 }], build: { ...sheet.build, attacks: [{ ...sheet.build.attacks[0], followsItem: 41 }] },
+      });
+      const { recorder } = renderSheet(({ refresh }) => <><button onClick={() => void refresh()}>Watch</button><PlayTab layout="wide" /></>, {
+        sheet, refresh: () => adopted,
+        saveBuild: () => ({ kind: "conflict", sheet: adopted, reason: "Changed elsewhere." }),
+      });
+      const form = await edit(user);
+      await user.click(after === "a refresh" ? screen.getByRole("button", { name: "Watch", hidden: true }) : form.getByRole("button", { name: "Save attack" }));
+      const sent = after === "a refresh" ? 0 : 1;
+      await waitFor(() => expect(recorder.saves.length + recorder.refreshes).toBe(1));
+      await user.click(form.getByRole("button", { name: "Save attack" }));
+      expect(form.getByRole("alert")).toHaveTextContent("open it again");
+      expect(recorder.saves).toHaveLength(sent);
+    });
   });
 
   test("a natural attack of a held feature is a line to read, without an editor, that the player can hide", async () => {

@@ -42,7 +42,7 @@ function sheetBonus(attack: PcAttack | undefined, shown: PcAttack | undefined): 
 
 /** Adds a weapon or other attack, or edits and removes one. Fields it does not show are kept. */
 export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () => void }) {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, latest } = usePcSheetAdapter();
   const { features } = sheet.build;
   const { command, localIssues, save } = useBuildSave();
   const ids = {
@@ -93,7 +93,10 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
   const submit = async () => {
     const problem = !name.trim() ? "Enter a name."
       : kind !== "manual" && !Number.isInteger(Number(bonus)) ? "The bonus must be a whole number."
-        : damage.trim() && !damageType.trim() ? "Enter the damage type." : undefined;
+        : damage.trim() && !damageType.trim() ? "Enter the damage type."
+          // Update attack elsewhere changed the numbers this form opened with. Saving them would undo it.
+          : attack && latest().build.attacks.some(entry => entry.id === attack.id && entry.followsItem !== attack.followsItem)
+            ? "This attack was brought up to its weapon while you were editing. Close this window and open it again." : undefined;
     setError(problem);
     if (problem) return;
     const next: PcAttack = {
