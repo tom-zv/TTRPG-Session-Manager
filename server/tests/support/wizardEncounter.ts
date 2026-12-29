@@ -46,5 +46,5 @@ export async function wizardEncounter(app: WizardTable, duplicate = false, attac
     if (!correction?.ok) throw new Error(JSON.stringify({ text: entry.summary, correction }));
     expect(await send([{ type: "history", values: correction.preview }], correction.preview.version, gm)).toEqual({ success: true });
   };
-  return { encounterId, owner, board, stored, apply, send, correct };
+  return { encounterId, connect: server.connect, owner, board, stored, apply, send, correct };
 }

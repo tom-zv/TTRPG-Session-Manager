@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import { rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -189,6 +191,144 @@ function liveGuardian() {
     },
   });
 }
+
+/** Neris as a Ranger with the free Hunter's Mark, on a board with someone hidden, in reserve and in the Grave. */
+function liveRanger() {
+  const base = rangerFixture(5);
+  const bless = { ...base.build.spellSources[0].spells[0], id: "bless" as PcSpellId, name: "Bless", spellId: undefined };
+  base.build.spellSources[0].spells.push(bless);
+  served = { ...reprojectSheet(base, { entity: neris, ranger: base.ranger, context: liveContext() }),
+    huntersMarks: [{ sourceId: "source" as PcSpellSourceId, spellId: "mark" as PcSpellId, printing: "revised" }] };
+  const other = (instanceId: number, displayName: string, more = {}) => entity({ instanceId, templateId: goblin.templateId, displayName, maxHp: 7, currentHp: 7, ...more });
+  joinState = fight([other(3, "Lurker", { hidden: true }), other(4, "Late", { inReserve: true }), other(5, "Fallen", { inGrave: true })]);
+  joinState.entityStates[0].isConcentrating = false;
+}
+/** What the server recorded for a mark by Neris. */
+const markedBy = (id: number, quarry: number, name = "Hunter's Mark", cast = true): EffectApplication => ({
+  id, revision: 1, source: 0, clock: null, recipients: [{ id: id + 1, instanceId: quarry, overrides: {} }],
+  ...(cast && { cast: { name: "huntersMark", printing: "revised" } }),
+  snapshot: { name, concentration: true, duration: { kind: "manual" }, sources: [], saves: [], conditions: [], suppress: [], implications: [] },
+});
+const effectsOf = (...applications: EffectApplication[]): EffectsState =>
+  ({ version: 1, nextId: 50, applications, pending: [], legacy: [], manualConcentration: [], fallenProne: [] });
+const marked = (version: number, ...applications: EffectApplication[]) => operation(version, [{ type: "effectChange", values: {
+  kind: "manual", affectedIds: [1], references: [0], nextId: 50, keys: { applications: [7, 9], legacy: [], pending: [], manualConcentration: [], fallenProne: [] },
+  resolved: { applications, legacy: [], pending: [], manualConcentration: [], fallenProne: [] } } }]);
+const castDialog = async (user: ReturnType<typeof userEvent.setup>, spell: string) => {
+  await user.click(await screen.findByRole("button", { name: `Cast ${spell}` }));
+  return within(screen.getByRole("dialog", { name: `Cast ${spell}` }));
+};
+const asked = () => socket().emitsOf("encounter:request");
+
+describe("Hunter's Mark on the board", () => {
+  test.each([390, 1440])("asks for a quarry the player can see before it takes a payment at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    liveRanger();
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    let dialog = await castDialog(user, "Hunter's Mark");
+    const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
+    expect(quarry).toHaveFocus();
+    expect(within(quarry).getAllByRole("option").map(option => option.textContent)).toEqual(["Choose a creature", "Goblin", "Ember", "Not on the board"]);
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ })); // Nobody is chosen yet.
+    await user.selectOptions(quarry, "Goblin");
+    await user.keyboard("{Escape}");
+    expect(asked()).toEqual([]);
+    dialog = await castDialog(user, "Hunter's Mark");
+    expect(dialog.getByRole("combobox", { name: /Quarry/ })).toHaveValue("");
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useMark", values: { targetId: 0, quarryId: 1,
+      command: { kind: "cast", sourceId: "source", spellId: "mark", payment: { kind: "freeUse" } } } }] });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Hunter's Mark" })).toBeNull());
+    expect(commands).toEqual([]);
+  });
+
+  test("a quarry off the board pays on the sheet alone", async () => {
+    liveRanger();
+    const user = userEvent.setup();
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json(served);
+    }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Hunter's Mark");
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Not on the board");
+    expect(dialog.getByText("Pays for the cast. The board shows no mark.")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: /Level 1 slot/ }));
+    await waitFor(() => expect(commands).toMatchObject([{ kind: "cast", noQuarry: true, payment: { kind: "slot" } }]));
+    expect(asked()).toEqual([]);
+  });
+
+  test("names what ends, and asks again when that or the quarry changed", async () => {
+    liveRanger();
+    joinState.effects = effectsOf(markedBy(7, 1, "Bane", false));
+    joinState.entityStates[0].isConcentrating = true;
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Hunter's Mark");
+    const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
+    await user.selectOptions(quarry, "Ember");
+    expect(dialog.getByText("Ends Bane on Goblin.")).toBeVisible();
+    deliver(marked(5, markedBy(9, 3, "Hex", false)));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Concentration changed. Choose again. Nothing was spent.");
+    // It is on someone the player does not see, so only that something ends is said.
+    expect(dialog.getByText("Ends your current concentration.")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    expect(asked()).toEqual([]);
+    await user.selectOptions(quarry, "Ember");
+    deliver(operation(6, [{ type: "moveToGrave", values: { targetId: 2 } }]));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("That creature is no longer available. Choose again. Nothing was spent.");
+    await user.selectOptions(quarry, "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 6, requestedEvents: [{ values: { quarryId: 1,
+      replaces: { source: 0, manual: false, applications: [{ id: 9, recipients: [10] }] } } }] });
+  });
+
+  test("another spell with concentration says that it ends the mark and does so on the board", async () => {
+    liveRanger();
+    joinState.effects = effectsOf(markedBy(7, 1));
+    joinState.entityStates[0].isConcentrating = true;
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Bless");
+    expect(dialog.queryByRole("combobox", { name: /Quarry/ })).toBeNull();
+    await user.click(dialog.getByRole("button", { name: /Level 1 slot · Ends Hunter's Mark on Goblin/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    const { values } = (asked()[0][0] as { requestedEvents: { values: object }[] }).requestedEvents[0];
+    expect(values).toMatchObject({ targetId: 0, command: { spellId: "bless" }, replaces: { applications: [{ id: 7 }] } });
+    expect(values).not.toHaveProperty("quarryId");
+  });
+
+  test("a refused cast says why, and one without an answer is never sent again", async () => {
+    liveRanger();
+    const user = userEvent.setup();
+    let answer: unknown = { success: false, error: "Concentration changed. Choose again." };
+    socket().autoAck("encounter:request", () => answer);
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Hunter's Mark");
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    expect(await dialog.findByText(/Concentration changed\. Choose again\./)).toBeVisible();
+    answer = undefined;
+    const joins = socket().emitsOf("encounter:join").length;
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    expect(await screen.findByText(/No answer came for the cast/)).toBeVisible();
+    await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+    expect(asked()).toHaveLength(2);
+  });
+});
 
 describe("encounter quick sheet", () => {
   test("the bound Wizard sees the live grant and ends Shape-Shifter through one versioned board request", async () => {

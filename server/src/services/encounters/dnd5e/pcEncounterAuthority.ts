@@ -345,14 +345,14 @@ export class PcEncounterAuthority {
    * very character. The class passes then go on from the paid sheet. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
-    use: { kind: "druid" | "wizard"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
+    use: { kind: "druid" | "wizard" | "mark"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
     { hits = false } = {},
   ) {
     const pc = this.pcs.get(entityId);
     if (!pc || !this.isBound(entityId, instanceId)) throw new Error("Missing bound character");
     const change = druidChange(entityId, instanceId, before, after, use.kind === "druid" ? use.pools : [], use.kind);
     if (change) this.druidChanges.push(change);
-    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" ? use.pools : [], use.kind);
+    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
     const paladin = after.play && paladinChange(entityId, instanceId, before, after.play, use.kind);
     if (paladin) this.paladinChanges.push(paladin);

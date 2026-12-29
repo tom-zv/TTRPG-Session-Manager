@@ -70,6 +70,8 @@ import {
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
 import { feySpellOwners } from "./pcRangerGrants.js";
+import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { huntersMarks } from "./pcRangerMarkModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { settlePrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
@@ -717,7 +719,7 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"] },
+  live?: { row: PcSheetRow; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
 ) {
   const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
   const stoneWrite = typeof command !== "function" && writesStone(command);
@@ -747,6 +749,10 @@ export async function commandOnLockedSheet(
   let { entity, row, currentHp } = locked;
   let inventory: DnD5eIdentifiedInventory | undefined;
   if (!chosen) return { locked, input, entity, row, currentHp, inventory, changed: false };
+  if (chosen.kind === "cast" && !chosen.noQuarry && !live?.markLive && input.context.authority.kind === "live"
+    && markCopy(await huntersMarks(connection, build), chosen)) {
+    throw await conflict(connection, locked, viewer, "liveAuthority", "Choose the quarry on My Sheet in the encounter, or say there that it is not on the board.");
+  }
 
   const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
   const itemRules = new Map(items.flatMap(row => {
@@ -852,7 +858,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

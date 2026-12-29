@@ -854,6 +854,8 @@ export interface PcSheet {
     shortRest: boolean;
     beasts?: PrimalBeastGrant[];
   };
+  /** On a live board only: the copies of an official Hunter's Mark. The encounter asks for their quarry. */
+  huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];
   wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
   /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
@@ -1064,7 +1066,7 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))

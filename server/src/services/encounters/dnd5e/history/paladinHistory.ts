@@ -24,7 +24,7 @@ export interface PaladinChange {
   instanceId: number;
   buildRevision: number;
   owner: PaladinState["owner"];
-  use?: "reaction" | "field" | "wizard" | "druid" | "sentinel";
+  use?: "reaction" | "field" | "wizard" | "mark" | "druid" | "sentinel";
   pools?: PoolFact[];
   before: Slice;
   after: Slice;

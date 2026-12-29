@@ -32,7 +32,7 @@ export interface HeldConcentration {
 }
 
 export type EffectChange =
-  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"];
+  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"];
       variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
       replaces?: HeldConcentration;
       targets: { instanceId: number; overrides?: EffectOverrides }[] }
@@ -418,7 +418,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   const available = (id: number) => board.entityStates.some(row => row.instanceId === id
     && !row.inGrave && (board.phase === "setup" || !row.inReserve));
   if (change.type === "apply") {
-    const { targets, source, origin, variantKey, overrides } = change;
+    const { targets, source, origin, cast, variantKey, overrides } = change;
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
@@ -426,7 +426,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!origin && typeof source === "number") base.value.endsWhen ??= conditionEndings(base.value.conditions);
     if (!base.value.endsWhen) delete base.value.endsWhen;
     const app: EffectApplication = {
-      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
+      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,

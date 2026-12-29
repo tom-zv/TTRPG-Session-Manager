@@ -9,6 +9,9 @@ import { requiresWizardBoard } from "shared/domain/encounters/dnd5e/pcWizard/liv
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
+import type { UseAnswer } from "../useNamedUses.js";
+import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { endsConcentration } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
 import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
@@ -271,8 +274,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined);
+  const { hunt, sendMark } = reaction ?? {};
   const { resolve } = useSpellResolver({
-    enabled: !!data && !!activeWizardForm(data.build, data.play) && data.calculated.spells.some(row => !row.details),
+    enabled: !!data && (!!hunt?.marked || !!activeWizardForm(data.build, data.play)) && data.calculated.spells.some(row => !row.details),
   });
   const { run: runSheet, refresh, latest } = sheet;
 
@@ -351,6 +355,16 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionUsed: reaction.spent } } },
     } : data;
     if (liveSheet !== data) liveSheet.calculated = calculatePcSheetPreview(liveSheet);
+    /** The sheet on screen may be an older one by now, so it is read again whatever the answer. */
+    const settle = async (send: () => Promise<UseAnswer>): Promise<PcCommandOutcome> => {
+      if (reaction?.locked || reaction?.barred) return PAUSED;
+      const answer = await send();
+      const read = await refresh().then(() => true, () => false);
+      const sheet = latest() ?? data;
+      if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
+      if (!read || answer.kind === "unanswered") return { kind: "failed", message: "Check Activity and the current sheet before trying again.", retryable: false };
+      return { kind: "ok", sheet };
+    };
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: liveSheet,
@@ -362,6 +376,10 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
+      markBoard: bound ? { quarries: [], ...hunt, ...(sendMark && {
+        cast: async (command, quarryId, replaces) =>
+          await held("cast") ?? settle(() => sendMark({ command, quarryId, ...(replaces && { replaces }) })),
+      }) } : undefined,
       wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
         if (!allowed(command.kind)) {
@@ -370,10 +388,15 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         const refusal = await held(command.kind);
         if (refusal) return refusal;
         let send;
-        if (requiresWizardBoard(liveSheet, command, { catalog: spell => resolve(catalogSpellRef(spell)) })) {
+        const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
+        const ending = command.kind === "cast" && endsConcentration(liveSheet, command, rules) ? command : undefined;
+        if (requiresWizardBoard(liveSheet, command, rules)) {
           const dispatch = reaction?.sendWizard;
           if (!bound || !dispatch) return PAUSED;
           send = () => dispatch(command);
+        // The board holds the mark, so it ends there together with the payment.
+        } else if (bound && sendMark && hunt?.marked && ending) {
+          send = () => sendMark({ command: ending, replaces: hunt.held });
         }
         if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
           const dispatch = reaction?.sendArtificer;
@@ -385,15 +408,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
           const dispatch = reaction.sendDruid;
           if (shapechangerNeedsBoard(data, command.action) || ("change" in plan && plan.change.druidVitals)) send = () => dispatch(command);
         }
-        if (send) {
-          if (reaction?.locked || reaction?.barred) return PAUSED;
-          const answer = await send();
-          const read = await refresh().then(() => true, () => false);
-          const sheet = latest() ?? data;
-          if (answer.kind === "refused") return { kind: "conflict", sheet, reason: answer.message, code: "eligibility" };
-          if (!read || answer.kind === "unanswered") return { kind: "failed", message: "Check Activity and the current sheet before trying again.", retryable: false };
-          return { kind: "ok", sheet };
-        }
+        if (send) return settle(send);
         // Read again after the sheet's own refreshes, right before the request leaves.
         return runSheet(command, () => refuse(instanceId, command.kind, pressedOn, stale));
       },

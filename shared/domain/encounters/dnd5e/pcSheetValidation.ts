@@ -580,7 +580,7 @@ const commandFields = {
   monk,
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
-  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), wizard: optional(wizard.cast),
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), noQuarry: optional(confirmed), wizard: optional(wizard.cast),
     clearcasting: optional(object({ at: integer(1, PC_LIMITS.revision), critical: confirmed })), potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
   primalBeast: { action: primalBeast },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },

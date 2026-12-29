@@ -27,7 +27,7 @@ export interface DruidChange {
   instanceId: number;
   buildRevision: number;
   /** Deliberate command. A reaction's payment already lives on sheetUse. */
-  use?: "druid" | "reaction" | "field" | "wizard";
+  use?: "druid" | "reaction" | "field" | "wizard" | "mark";
   removedGrant?: { index: number; cause: number; type: ActionRecord["appliedEvents"][number]["type"] };
   before: State;
   after: State;

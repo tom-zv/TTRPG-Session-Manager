@@ -5,9 +5,15 @@ import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
-import type { PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
+import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { canBeQuarry, holdsMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import type { PcMarkBoard, PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
+import type { MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
+import { memberLabel } from "../Shared/Effects/useEffectPicker.js";
 import type { UseAnswer } from "./useNamedUses.js";
 
 /** The board's part of a sheet's reactions. The sheet adds whether it is bound to this copy. */
@@ -16,8 +22,20 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   sendArtificer?: (command: PcArtificerCommand) => Promise<UseAnswer>;
   sendDruid?: (command: PcDruidCommand) => Promise<UseAnswer>;
   sendWizard?: (command: WizardLiveCommand) => Promise<UseAnswer>;
+  sendMark?: (request: MarkRequest) => Promise<UseAnswer>;
+  hunt: Omit<PcMarkBoard, "cast">;
   wizardVitals?: { tempHp: number; concentrating: boolean };
 };
+
+/** What ends with this concentration. A player is never told about a creature they do not see. */
+function heldNames(effects: EffectsState, held: HeldConcentration, seen: readonly DnD5eEntity[], gm: boolean) {
+  const names = held.applications.map(({ id, recipients }) => {
+    const app = effects.applications.find(row => row.id === id)!;
+    const on = app.recipients.filter(row => recipients.includes(row.id)).map(row => seen.find(member => member.instanceId === row.instanceId));
+    return on.every(member => member !== undefined) ? `${app.snapshot.name} on ${on.map(member => memberLabel(member, gm)).join(", ")}` : undefined;
+  });
+  return !held.manual && names.every(name => name !== undefined) ? names.join(" and ") : "your current concentration";
+}
 
 /** Named reactions of an open sheet. Undefined where the board marks none: outside a running fight and in reserve. */
 export function boardReaction(controller: LiveEncounterController, entity: DnD5eEntity): BoardReaction | undefined {
@@ -26,6 +44,9 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const id = entity.instanceId;
   const marking = targets?.reaction;
   const mayMark = actions && controller.canControlEntity(entity) && !entity.inGrave;
+  const effects = controller.board && normalizeEffects(controller.board);
+  const concentration = effects && heldConcentration(effects, id);
+  const held = concentration && (concentration.manual || concentration.applications.length) ? concentration : undefined;
   return {
     name: entity.displayName ?? entity.name,
     spent: !!entity.reactionUsed,
@@ -38,6 +59,13 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     sendDruid: command => uses.send(`${entity.displayName ?? entity.name}’s Druid action`, id, command, encounter.version),
     wizardVitals: { tempHp: entity.tempHp ?? 0, concentrating: !!entity.isConcentrating },
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
+    sendMark: mayMark ? request => uses.send("the cast", id, request, encounter.version) : undefined,
+    hunt: {
+      quarries: mayMark ? controller.orderedEntities.filter(member => canBeQuarry(member, id))
+        .map(member => ({ id: member.instanceId, name: memberLabel(member, controller.isGm) })) : [],
+      held, ends: effects && held && heldNames(effects, held, controller.visibleEntities, controller.isGm),
+      marked: !!held && holdsMark(effects, held),
+    },
     mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}
       onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}
       recovery={marking?.id === id && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />,

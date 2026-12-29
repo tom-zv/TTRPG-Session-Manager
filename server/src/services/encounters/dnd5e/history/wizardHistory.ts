@@ -30,7 +30,8 @@ export interface WizardChange {
   decisions: { classId: PcClassId; before: Status; after: Status }[];
   pools: PoolFact[];
   cast?: ReactionCast;
-  use?: "wizard" | "druid" | "reaction" | "field";
+  /** `mark`: the payment of a cast that marks a quarry, by a caster of any class. */
+  use?: "wizard" | "mark" | "druid" | "reaction" | "field";
   generated?: { index: number; cause: number; type: ActionRecord["appliedEvents"][number]["type"] }[];
 }
 
@@ -46,7 +47,7 @@ export function wizardChange(
     return sameJson(from, to) ? [] : [{ classId, before: from, after: to }];
   });
   const cast = use !== "reaction" && reactionCast(row.play ?? initialPcPlayState(), next, row.buildRevision);
-  if (decisions.length || pools.length || cast || use === "wizard") {
+  if (decisions.length || pools.length || cast || use === "wizard" || use === "mark") {
     return { entityId, instanceId, build: row.buildRevision, decisions, pools, ...(use && { use }), ...(cast && { cast }) };
   }
 }
@@ -85,7 +86,7 @@ export function wizardConsequence(action: ActionRecord, index: number) {
 
 /** A dropped book or expiring grant triggered by someone else's hit isn't a deliberate payment. */
 export function wizardPayments(action: Pick<ActionRecord, "wizard">) {
-  return action.wizard?.filter(row => row.use === "wizard" || row.pools.length) ?? [];
+  return action.wizard?.filter(row => row.use === "wizard" || row.use === "mark" || row.pools.length) ?? [];
 }
 
 export function wizardStand({ play, buildRevision: build }: Pick<PcSheetRow, "play" | "buildRevision">) {

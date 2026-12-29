@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
+import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -39,6 +40,20 @@ export type PcReactionDesk = {
   mark?: ReactNode;
 };
 
+type PcCast = Extract<PcSheetCommand, { kind: "cast" }>;
+
+export type PcMarkBoard = {
+  /** By the names this viewer knows them. Empty while the caster cannot act on the board. */
+  quarries: { id: number; name: string }[];
+  /** The concentration the caster holds now, and what this viewer may be told ends with it. */
+  held?: HeldConcentration;
+  ends?: string;
+  /** It is a mark that a cast put there. Any other cast that needs concentration ends it on the board too. */
+  marked?: boolean;
+  /** Pays for the cast and marks the quarry, or does neither. `held` is what the user saw ending. */
+  cast?(command: PcCast, quarryId: number, held?: HeldConcentration): Promise<PcCommandOutcome>;
+};
+
 /** The client-side seam every sheet host implements (surfaces U6). */
 export type PcSheetAdapter = {
   /** Canonical, viewer-projected sheet. Components never display anything else. */
@@ -58,6 +73,8 @@ export type PcSheetAdapter = {
   druidBoard?: boolean;
   /** Whether the bound copy can submit a joint spell and encounter change. */
   wizardBoard?: boolean;
+  /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */
+  markBoard?: PcMarkBoard;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */

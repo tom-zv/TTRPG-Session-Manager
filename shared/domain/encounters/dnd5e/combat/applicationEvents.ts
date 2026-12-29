@@ -3,7 +3,7 @@ import type { DnD5eEncounterState } from "../encounter.js";
 import { projectEffects, type EffectChange } from "./applications.js";
 import type { EffectsState, PendingEffect } from "./effectsState.js";
 
-type Apply = Omit<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" | "variantKey">;
+type Apply = Omit<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" | "cast" | "variantKey">;
 export type ManualEffect = Exclude<EffectChange, { type: "apply" }>
   | (Apply & { preset: Omit<EffectPreset, "sources" | "variants"> });
 

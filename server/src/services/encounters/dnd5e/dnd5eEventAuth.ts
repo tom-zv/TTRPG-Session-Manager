@@ -6,6 +6,7 @@ import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { type ActingContext, type HpDisplay, hasControlledCombatant, isInPlay, mayAdjustHp, mayRunEntity, maySetHpValues } from "shared/domain/encounters/dnd5e/view.js";
+import { canBeQuarry } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
 
 /**
@@ -229,6 +230,8 @@ const DND5E_EVENT_AUTH_RULES = {
   useDruid: marksReaction,
   useArtificer: marksReaction,
   useWizard: marksReaction,
+  useMark: (context, event) => marksReaction(context, event) && (event.values.quarryId === undefined
+    || context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId))),
   // Never requested: the validator turns it away. A player's Undo checks what they did against the board before it.
   namedReaction: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;

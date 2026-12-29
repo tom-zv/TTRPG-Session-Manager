@@ -8,6 +8,7 @@ import { isPcMissingLine, pcReviewLines, pcUntickedLines } from "shared/domain/e
 import { PALADIN_MARK } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -640,6 +641,46 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
       expect(paid.play.paladin?.turn).toEqual(turn ? { action: summon } : undefined);
       if (turn) await app.reject({ ...slot, feyMinute });
     }
+  }, 30_000);
+
+  test.each(["free", "slot"] as const)("a short Summon Fey paid with a %s keeps Hunter's Mark, and an ordinary one ends it", async payment => {
+    const app = await world("Ranger", "XPHB");
+    await app.advance(11);
+    const rows = parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, "spells/spells-xphb.json"), "utf8")));
+    const { results } = await import5eToolsSpells(rows.filter(row => row.name === "Hunter's Mark"));
+    const id = "mark" as PcSpellId;
+    const earned = await app.read();
+    const { slot, free } = summons(earned);
+    const held = structuredClone((await app.stored())!.build);
+    held.spellSources.find(row => row.id === slot.sourceId)!.spells.push({ id, name: "Hunter's Mark", level: 1, spellId: results[0].spellId!, availability: "alwaysPrepared" });
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, held, earned.revisions.build + 1));
+    const table = await wizardEncounter(app, true);
+    const marks = async () => (await table.stored()).effects!.applications;
+    expect(await table.send([{ type: "useMark", values: { targetId: 0, quarryId: 1, command: { kind: "cast", sourceId: slot.sourceId,
+      spellId: id, payment: { kind: "slot", poolId: "slot:1" as never }, expected: (await app.read()).revisions } } }])).toEqual({ success: true });
+    const before = { marks: await marks(), sheet: await app.read() };
+    expect(before.marks).toMatchObject([{ cast: { name: "huntersMark" }, recipients: [{ instanceId: 1 }], clock: { remaining: 600 } }]);
+    const cast = payment === "slot" ? slot : free();
+    const { poolId } = cast.payment;
+    const short = { ...cast, feyMinute: true, expected: before.sheet.revisions };
+    await app.command(short).expect(200);
+    await app.command(short).expect(409);
+    expect(await marks()).toEqual(before.marks);
+    expect((await app.read()).play.spent).toEqual({ ...before.sheet.play.spent, [poolId]: 1 });
+    // The board cannot be asked for the short casting, nor for an ordinary one that spares the mark.
+    const { revisions, play } = await app.read();
+    const command = { ...slot, expected: revisions } as never;
+    const replaces = heldConcentration((await table.stored()).effects!, 0);
+    for (const values of [{ command: { ...slot, feyMinute: true, expected: revisions } as never, replaces }, { command }]) {
+      expect(await table.send([{ type: "useMark", values: { targetId: 0, ...values } }])).toMatchObject({ success: false });
+    }
+    expect((await app.read()).play.spent).toEqual(play.spent);
+    expect(await table.send([{ type: "useMark", values: { targetId: 0, command, replaces } }])).toEqual({ success: true });
+    expect(await marks()).toEqual([]);
+    expect((await app.read()).play.spent["slot:3"]).toBe(payment === "slot" ? 2 : 1);
+    await table.correct();
+    expect(await marks()).toEqual(before.marks);
+    expect((await app.read()).play.spent).toEqual(play.spent);
   }, 30_000);
 
   test("a bound Ranger's short cast leaves the board's concentration and its link alone", async () => {

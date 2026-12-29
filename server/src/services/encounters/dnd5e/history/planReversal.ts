@@ -175,7 +175,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (preceding?.type !== "nextTurn") return false;
       } else {
         if (change.kind !== "manual" && change.kind !== "resolution") return false;
-        const paired = action.wizard?.some(row => row.use === "wizard" && change.affectedIds.includes(row.instanceId)
+        const paired = action.wizard?.some(row => (row.use === "wizard" || row.use === "mark") && change.affectedIds.includes(row.instanceId)
           && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
           && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setReactionUsed")
             && other.values.targetId === row.instanceId))

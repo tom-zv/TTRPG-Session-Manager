@@ -4,6 +4,7 @@ import { feySpellOwners } from "./pcRangerGrants.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
+import { huntersMarks } from "./pcRangerMarkModel.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
@@ -488,11 +489,13 @@ export async function project(
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
   const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
+  const marked = context.authority.kind === "live" ? await huntersMarks(connection, row.build) : undefined;
   const wizardBeasts = row.build && await wizardBeastChoices(connection, context.campaignId, row.build, sheet.play);
   const shown: PcSheet = {
     ...(druidCalls && { druidCalls }),
     ...(druidBeasts ? { druidBeasts } : {}),
     ...sheet,
+    ...(marked && { huntersMarks: marked }),
     ...(wizardBeasts && { wizardBeasts }),
     ...(scope.lineageFeatureId ? { lineageFeatureId: scope.lineageFeatureId } : {}),
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),

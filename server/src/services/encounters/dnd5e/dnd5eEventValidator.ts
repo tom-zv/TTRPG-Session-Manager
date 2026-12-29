@@ -372,6 +372,15 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId) && checked.ok && wizardBoardCommand(checked.value);
     }
+    case "useMark": {
+      const checked = validatePcSheetCommand(values.command);
+      const { quarryId, replaces } = values;
+      const fields = ["targetId", "command", "quarryId", "replaces"];
+      return Object.keys(e).length === 2 && Object.keys(values).every(key => fields.includes(key)) && rosterId(values.targetId)
+        && checked.ok && checked.value.kind === "cast" && !checked.value.feyMinute
+        && (quarryId === undefined ? replaces !== undefined : rosterId(quarryId) && !checked.value.noQuarry)
+        && validReplacement({ concentration: "replace", replaces });
+    }
     case "useArtificer": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)

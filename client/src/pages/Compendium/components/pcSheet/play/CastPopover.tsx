@@ -27,6 +27,7 @@ import { useArtificerCast } from "../artificer/Casting.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import { CommandNote } from "../CommandNote.js";
+import { useQuarry } from "./useQuarry.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
@@ -77,7 +78,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
 }
 
-type CastChoices = Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute">;
+type CastChoices = Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute" | "noQuarry">;
 
 /** Offer each payment the shared planner accepts for this projected spell. */
 export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId, rules?: PcCastRules, chosen?: CastChoices): PcCastChoice[] {
@@ -145,7 +146,7 @@ type CastPopoverProps = {
  * pool pays (design §4).
  */
 export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting, onClose }: CastPopoverProps) {
-  const { sheet, context, inGrave, owner, reactions, retired: tellRetired } = usePcSheetAdapter();
+  const { sheet, context, inGrave, owner, reactions, markBoard, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
   // A reaction of a running fight is paid, marked and recorded by the board. Any other cast stays the sheet's.
   const reaction = useNamedReaction((entry, from) => {
@@ -180,10 +181,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
       mounted.current = false;
     };
   }, []);
+  const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
+  const quarry = useQuarry(spell, sent || command.pending);
+  const quarryRef = quarry?.ref;
   // On opening, and whenever the list comes back in place of a review.
   useEffect(() => {
-    listRef.current?.querySelector("button")?.focus({ preventScroll: true });
-  }, [excepted, moved]);
+    (quarryRef?.current ?? listRef.current?.querySelector("button"))?.focus({ preventScroll: true });
+  }, [excepted, moved, quarryRef]);
 
   // An accepted send is not a canceled one: only a chooser that had not sent anything says so.
   const sending = useRef(false);
@@ -195,26 +199,26 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     if (!sending.current) tellRetired?.("Your unsent cast was canceled: this character can no longer pay.");
     onClose();
   }, [retired, onClose, tellRetired]);
-  const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   const artificer = useArtificerCast(sheet, spell);
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
   const wizardHeld = heldWizardConcentration(sheet);
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked
     || !!sheet.play.paladin?.turn || !!sheet.play.paladin?.spells?.some(row => row.focus));
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const growth = !desk && pcPlantGrowth(spell);
   // Fey Reinforcements offers its duration on the awarded copy alone.
   const reinforcements = !desk && spell.rangerGrant === "reinforcements";
-  const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }) };
+  const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }),
+    ...(quarry?.off && { noQuarry: true as const }) };
   const rules = chosenCasting(spell, chosen, { catalog });
   const options = pcCastChoices(sheet, sourceId, spellId, rules, chosen).filter(row => !clearcasting || row.payment.kind !== "ritual");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
   // Each payment names a Monk's, Wizard's or Druid's effect itself.
-  const ends = reinforcements && !feyMinute && !monkConcentrationWarning(sheet) && !wizardHeld && !sheet.play.druid?.call
+  const ends = reinforcements && !feyMinute && !monkConcentrationWarning(sheet) && !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked
     ? concentrationWarning(sheet) : undefined;
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
@@ -223,6 +227,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     spell.dc !== undefined ? `Save DC ${spell.dc}` : undefined,
     spell.attack !== undefined ? `Attack ${formatModifier(spell.attack)}` : undefined,
   ].filter(Boolean).join(" · ");
+
+  const unready = timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready);
 
   const finish = () => {
     if (!mounted.current) return;
@@ -248,16 +254,19 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   };
 
   const cast = async (choice: PcCastChoice, wizard?: WizardCasting) => {
-    if (blocked || timing || (cauldron && !cauldron.potionId)) return;
+    if (blocked || unready) return;
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
-    const outcome = await command.submit(
+    const request: Extract<PcSheetCommand, { kind: "cast" }> =
       { kind: "cast", sourceId, spellId, payment, ...chosen, ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
         ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
-        expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } },
+        expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } };
+    const mark = quarry?.cast;
+    const outcome = await command.submit(
+      mark ? () => mark(request) : request,
       {
-        describe: () => `Cast ${spell.name} using ${choice.label}.`,
+        describe: () => `Cast ${spell.name}${quarry?.name ? ` on ${quarry.name}` : ""} using ${choice.label}.`,
         current: next => {
           const pool = "poolId" in payment ? next.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
           return pool ? describeCounter(pool.label, pool) : undefined;
@@ -314,11 +323,12 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
           {plantGrowth === "enrichment" && <span>Concentrate for 8 hours, ending any previous Concentration. Pay when the casting is complete.</span>}
         </label>}
         {desk && <WarcraftReactionNotice sheet={sheet} spell={spell} />}
+        {quarry?.control}
         {artificer?.control}
         {cauldron?.control}
         <DruidCallChoice call={call} choice={druidChoice} choose={setDruidChoice} spell={spell} options={options} brief={rules?.brief} />
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
-        {blocked ? <p role="status" className={styles.empty}>{blocked}</p>
+        {blocked || quarry?.elsewhere ? <p role="status" className={styles.empty}>{blocked || quarry?.elsewhere}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
           : desk && asked ? <ReactionException name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
             onCancel={finish} onConfirm={() => void react(asked, true)} />
@@ -333,13 +343,14 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
                 key={paymentKey(option.payment)}
                 type="button"
                 className={styles.choice}
-                aria-disabled={command.locked || timing || desk?.locked || (cauldron && !cauldron.potionId) || undefined}
+                aria-disabled={command.locked || unready || desk?.locked || undefined}
                 // Enter held down on Cast must not go on to spend a slot.
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
                 <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, rules),
-                  wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld].filter(Boolean).join(" · ")}</span>{" "}
+                  wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld,
+                  markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}
