@@ -135,3 +135,22 @@ test("a simultaneous Withdraw and Apply settle the same revision once", async ()
   expect(await t.list(t.gm)).toEqual([]);
   expect(await t.receipt()).toMatchObject({ saved: apply.success });
 });
+
+test("a co-controller edit invalidates approval but the original controller can resend with the new grant", async () => {
+  const t = await battle();
+  const { post, send, review, useId, gm, sam, mira } = t;
+  await post(send).expect(200);
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/controllers`), gm.token)
+    .send({ userIds: [mira.user.id, sam.user.id] }).expect(200);
+  expect(await t.apply()).toMatchObject({ success: false });
+  expect(await t.list(sam)).toEqual([]);
+  await post({ kind: "return", useId, revision: 1, note: "Check the caster", review }, gm).expect(200);
+  const controllerRevision = (await getCombatProfiles([t.lin]))[0].controllerRevision;
+  const updated = { ...send, revision: 2, controllerRevision };
+  await post({ ...send, revision: 2 }).expect(409);
+  await post(updated, sam).expect(409);
+  await post(updated).expect(200);
+  expect(await t.list(gm)).toMatchObject([{ controllerRevision, revision: 3, review }]);
+  expect(await t.apply({ ...t.approval, controllerRevision, proposalRevision: 3 })).toEqual({ success: true });
+  expect(await t.slots()).toBe(2);
+});

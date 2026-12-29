@@ -62,7 +62,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   command: Extract<ProposalCommand, { kind: "send" }>, previous: StoredProposal | null): Promise<StoredProposal> {
   const { useId, controllerRevision, intent } = command;
   if (viewer.isGm || (previous && (previous.status !== "returned" || previous.requesterId !== viewer.userId ||
-      previous.controllerRevision !== controllerRevision || !sameSource(previous.intent, intent))) ||
+      !sameSource(previous.intent, intent))) ||
       (!previous && await actionModel.findUse(run, useId, db))) throw changed();
   if (intent.definition.key !== "xphb/fireball" || intent.source.kind !== "pcSpell" || intent.rolls.kind !== "save" ||
       intent.rolls.damage === undefined || intent.rolls.marks.length || intent.turn.runId !== run.runId) {
