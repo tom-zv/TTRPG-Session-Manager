@@ -475,13 +475,13 @@ describe("replacing concentration", () => {
     expect(review({ ...ray, replaces: held }, held)).toMatchObject({ status: "blocked", issues: [{ code: "concentration" }] });
   });
 
-  test.each<[string, (tracked: PcSheet) => void]>([
-    ["a Druid's call", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], call: { kind: "beast", choice: 0, rank: 2, attack: 5, dc: 13, modifier: 3, proficiency: 2 } }; }],
-    ["a Druid's Polymorph", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], shape: { form: "guardian", hours: 1, worn: [] } }; }],
-    ["a Paladin's focus", tracked => { tracked.play.paladin = { owner: "paladin" as never, turn: {}, spells: [{ name: "Spirit Shroud", detail: "", focus: true } as never] }; }],
-    ["a Wizard's Alter Self", tracked => { tracked.play.wizards = [{ classId: "wizard" as never, alteration: "aquatic" as never }]; }],
-    ["a Monk's Darkness", tracked => { tracked.play.monk = { effects: [{ key: "darkness", label: "Darkness · Concentration", duration: "tenMinutes" } as never] } as never; }],
-  ])("%s kept on the sheet leaves it to the table, an earlier mark included", (_, track) => {
+  test.each<[string, (tracked: PcSheet) => void, "manual" | "automated"]>([
+    ["a Druid's call", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], call: { kind: "beast", choice: 0, rank: 2, attack: 5, dc: 13, modifier: 3, proficiency: 2 } }; }, "automated"],
+    ["a Druid's Polymorph", tracked => { tracked.play.druid = { classId: "druid" as never, known: [], shape: { form: "guardian", hours: 1, worn: [] } }; }, "manual"],
+    ["a Paladin's focus", tracked => { tracked.play.paladin = { owner: "paladin" as never, turn: {}, spells: [{ name: "Spirit Shroud", detail: "", focus: true } as never] }; }, "automated"],
+    ["a Wizard's Alter Self", tracked => { tracked.play.wizards = [{ classId: "wizard" as never, alteration: "aquatic" as never }]; }, "automated"],
+    ["a Monk's Darkness", tracked => { tracked.play.monk = { effects: [{ key: "darkness", label: "Darkness · Concentration", duration: "tenMinutes" } as never] } as never; }, "automated"],
+  ])("%s kept on the sheet leaves it to the table, an earlier mark included", (_, track, rayStatus) => {
     const tracked = mira();
     track(tracked);
     for (const intent of [hold, bless]) {
@@ -492,7 +492,8 @@ describe("replacing concentration", () => {
     }
     const offers = pcUseEntries(tracked);
     const status = (id: string) => offers.find(entry => entry.key === `spell:${CLERIC}:${id}`)?.coverage.status;
-    expect([status("hold"), status("bless"), status("ray")]).toEqual(["manual", "manual", "automated"]);
+    // Guardian Polymorph blocks all casting. Other holds leave non-concentration spells available.
+    expect([status("hold"), status("bless"), status("ray")]).toEqual(["manual", "manual", rayStatus]);
   });
 });
 
