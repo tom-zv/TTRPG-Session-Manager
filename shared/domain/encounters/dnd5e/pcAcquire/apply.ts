@@ -9,7 +9,7 @@ import {
   pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickedLine, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
-import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, pcRetireChangedScionPick, selectedCastingChoice, spellLine, withRules } from "./casting.js";
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { clampScore, pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -74,7 +74,8 @@ export function applyAcquireLines(
     build = { ...build, features: replaceWhere(build.features, feature => feature.id === held.id, feature => ({ ...feature, classId })) };
   }
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
-  const castingChoice = selectedCastingChoice(option, selectedBranches(option, context));
+  const selected = selectedBranches(option, context);
+  const castingChoice = selectedCastingChoice(option, selected);
   const spellAnswers = [...selections, ...storedAnswers(option, context)];
 
   // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
@@ -329,13 +330,14 @@ export function applyAcquireLines(
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
   if (owner && option.metadata.spellGroups?.length) {
-    const displaced = pcDisplacedBranchKeys(option, selectedBranches(option, context));
+    const displaced = pcDisplacedBranchKeys(option, selected);
     const keep = (answer: PcFeatureChoice) => !displaced.has(answer.key);
     if (isPcBuildOriginRef(owner)) build = pcWithoutOriginAnswers(build, owner, displaced);
     else build = { ...build, features: replaceWhere(build.features, feature => `feature:${feature.id}` === owner,
       feature => ({ ...feature, choices: feature.choices.filter(keep) })) };
   }
   if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
+    build = pcRetireChangedScionPick(build, owner, selected);
     build = pcReconcileSpellGrants(context.build, build, { ref: owner, option });
   }
   // A subclass linked by this save takes the place of class features the class gave before it. One held already keeps

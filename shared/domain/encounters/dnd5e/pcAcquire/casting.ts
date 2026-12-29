@@ -461,16 +461,23 @@ export function pcRetireScionCantrip(build: PcBuild, id: PcSpellId): PcBuild {
   }) };
 }
 
+/** Between Updates the transferred pick still belongs to the old god. Preserve its edits before
+ * reconciliation drops that grant, even if the new cantrip was declined or is unavailable. */
+export function pcRetireChangedScionPick(build: PcBuild, owner: PcOriginRef, selected: ReadonlyMap<string, string>): PcBuild {
+  const god = selected.get("dread-allegiance");
+  if (!god) return build;
+  const pending = pcSpellMarks(pcOriginAt(build, owner)).find(mark => mark.line === SCION_LINE);
+  return pending && pending.branch !== pcSpellKey("branch.dread-allegiance", god) ? pcRetireScionCantrip(build, pending.id) : build;
+}
+
 /** Set the payment on a fresh local copy, both for a confirmed line and for explicit refresh. */
 export function bindSpell(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, spell: PcSpell, line: string, offer: PcGrantSpell, entry?: PcClass,
 ): PcBuild {
-  // Change can precede either Update. After just the subclass Update the old pick waits on the feature.
+  // Before either Update the old pick is still on the subclass.
   if (offer.branch?.groupId === "dread-allegiance") {
     const old = pcReleaseScionPick(build, owner, option);
     if (old) return pcRetireScionCantrip(old.next, old.id);
-    const pending = pcSpellMarks(pcOriginAt(build, owner)).find(mark => mark.line === SCION_LINE);
-    if (pending && pending.id !== spell.id) return pcRetireScionCantrip(build, pending.id);
   }
   const terms = offer.spellGrant?.terms;
   const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer);
