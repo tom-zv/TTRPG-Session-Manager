@@ -708,7 +708,7 @@ test("U on a group asks for the acting copy and leaves the selection and parked 
   const choices = within(screen.getByRole("region", { name: "Use a spell or ability" }));
   expect(choices.getByText(/No supported actions/)).toBeVisible();
   await user.click(choices.getByRole("button", { name: "Close" }));
-  expect(screen.getByText(/3 selected/)).toBeVisible();
+  expect(screen.getByRole("group", { name: "Board selection" })).toHaveTextContent("3 selected");
   await user.click(screen.getByRole("button", { name: /Resume.*heal/i }));
   expect(screen.getByLabelText("Target amount")).toHaveValue("5");
   expect(request()).toBeUndefined();
