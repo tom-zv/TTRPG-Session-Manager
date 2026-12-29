@@ -12,7 +12,9 @@ const PROJECT = /^ttrpg-(?:int|ui)-(\d+)-(\d+)$/;
 const START_LOCK = '/tmp/ttrpg-int-start.lock';
 
 const composeArgs = (project: string, args: string[]) => ['compose', '-p', project, '-f', 'docker-compose.test.yml', ...args];
-const composeOptions = { cwd: root, env: { ...process.env, TEST_DB_PORT: '0' } };
+// Rootless Docker can pick a port already used by an outgoing connection on the host.
+// Let Docker allocate each replica below the host's ephemeral range (32768 and up).
+const composeOptions = { cwd: root, env: { ...process.env, TEST_DB_PORT: '24000-24999' } };
 
 function availableMiB(): number {
   // MemAvailable counts reclaimable cache, unlike os.freemem().

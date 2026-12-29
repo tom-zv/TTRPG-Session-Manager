@@ -1,7 +1,7 @@
 name: ttrpg-tests
 
-# The shared server on :3307 (npm run test:db:up) and, scaled under another project name with
-# TEST_DB_PORT=0 for random free ports, one server per integration worker or browser session (support/testServers.ts).
+# The shared server uses :3307 (npm run test:db:up). For integration workers and browser sessions,
+# support/testServers.ts supplies a host port range and a separate project name per run.
 services:
   mysql:
     image: mysql:8.0
