@@ -536,7 +536,7 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
   });
 
   /** A Paladin beside the Ranger, with Consecration running and Divine Favor on the weapon. */
-  async function consecrated(app: Awaited<ReturnType<typeof world>>) {
+  async function consecrated(app: Awaited<ReturnType<typeof world>>, turn = false) {
     const { build, play, revisions } = await app.read();
     const owner = "paladin" as PcClassId;
     const held = structuredClone((await app.stored())!.build);
@@ -545,7 +545,7 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect(build.classes[0].id).toBe(ID);
     await withTransaction(dnd5ePool, async db => {
       await storePcBuild(db, app.id, held, revisions.build + 1);
-      await storePcPlay(db, app.id, { ...play, paladin: { owner, spells: [
+      await storePcPlay(db, app.id, { ...play, paladin: { owner, ...(turn && { turn: {} }), spells: [
         { name: "Consecration", detail: "Ground", rounds: 7, focus: true, saves: [12] }, { name: "Divine Favor", detail: "Weapon", rounds: 4 },
       ] } }, { play: revisions.play + 1, carry: 0 });
     });
@@ -618,6 +618,28 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     await app.hideSpell(summon, "XPHB");
     await consecrated(app);
     expect(effects(await app.run({ ...again, feyMinute: true }))).toEqual(["Consecration", "Divine Favor"]);
+  }, 30_000);
+
+  test.each([false, true])("the hidden slot copy keeps its saved casting time and concentration (Paladin turn open %s)", async turn => {
+    const app = await world("Ranger", "XPHB");
+    const earned = await app.advance(11);
+    const { slot } = summons(earned);
+    expect(spells(earned, summon).find(row => row.id === slot.spellId)?.binding).toBeUndefined();
+    const build = structuredClone(earned.build);
+    const mine = "mine" as PcSpellId;
+    const source = build.spellSources.find(row => row.id === slot.sourceId)!;
+    source.spells.push({ ...source.spells.find(row => row.id === slot.spellId)!, id: mine });
+    await app.save({ build, expectedRevision: earned.revisions.build }, app.owner.token).expect(200);
+    await app.hideSpell(summon, "XPHB");
+    for (const [feyMinute, kept] of [[true, ["Consecration", "Divine Favor"]], [undefined, ["Divine Favor"]]] as const) {
+      const ready = await consecrated(app, turn);
+      if (turn) await app.reject({ ...slot, spellId: mine }); // An unearned hidden copy still has no known casting time.
+      const paid = await app.run({ ...slot, feyMinute });
+      expect(effects(paid)).toEqual(kept);
+      expect(paid.play.spent["slot:3"]).toBe((ready.play.spent["slot:3"] ?? 0) + 1);
+      expect(paid.play.paladin?.turn).toEqual(turn ? { action: summon } : undefined);
+      if (turn) await app.reject({ ...slot, feyMinute });
+    }
   }, 30_000);
 
   test("a bound Ranger's short cast leaves the board's concentration and its link alone", async () => {

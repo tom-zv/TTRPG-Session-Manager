@@ -50,10 +50,12 @@ export async function paladinCastFacts(connection: PoolConnection, campaignId: n
   if (spell.spellId === undefined) return { paladinCastingTime: () => pcPlantGrowth(spell) ? pcPlantGrowthTime(growth) : spell.details?.castingTime };
   const row = await fetchSpellById(connection, spell.spellId, { isGm: false, campaignId });
   const printed = !!row?.spell.import_key && !row.spell.locally_edited && samePrinting(spell, row.spell);
+  // Fey Reinforcements covers the slot copy too, which has no payment binding of its own.
+  const held = !!spell.binding || spell.rangerGrant === "reinforcements";
   const useGrowth = (printed || !!spell.binding) && pcPlantGrowth(spell);
   return {
-    paladinCastingTime: () => useGrowth ? pcPlantGrowthTime(growth) : row?.spell.casting_time || (spell.binding ? spell.details?.castingTime : undefined),
-    paladinConcentration: row ? !!row.spell.concentration : !!spell.binding && !!spell.details?.concentration,
+    paladinCastingTime: () => useGrowth ? pcPlantGrowthTime(growth) : row?.spell.casting_time || (held ? spell.details?.castingTime : undefined),
+    paladinConcentration: row ? !!row.spell.concentration : held && !!spell.details?.concentration,
     ...(checkBook && { paladinPrintingAvailable: printed }),
   };
 }

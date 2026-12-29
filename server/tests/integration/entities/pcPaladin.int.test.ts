@@ -878,6 +878,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
       return { spellId: spell.id, sourceId: spell.sourceId, payment: { kind: 'slot', poolId: `slot:${spell.level}` } } as const;
     });
     const ready = await made.act(pc, { kind: 'turn', step: 'start' });
+    // Only Fey Reinforcements shortens a spell. The aura's own action must not swallow the claim and charge for it.
+    await made.command({ kind: 'cast', ...casts[0], feyMinute: true, expected: ready.revisions }).expect(409);
+    expect(await made.read()).toEqual(ready);
     const active = await made.change(ready, { kind: 'cast', ...casts[0] });
     expect(active.play.paladin?.turn).toEqual({ action: "Crusader's Mantle" });
     expect(active.play.paladin?.spells).toMatchObject([{ name: "Crusader's Mantle", rounds: 10, focus: true }]);

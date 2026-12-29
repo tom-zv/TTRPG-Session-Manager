@@ -37,6 +37,8 @@ export function castSpellAura(context: PaladinUse, cast: PaladinCast, swift?: bo
  * printings retain their own casting terms. Both routes use the same authoritative slot and action. */
 export function paladinAuraCommand(sheet: PcSheet, request: PcSheetCommand): PcSheetCommand {
   if (request.kind !== "cast" && request.kind !== "paladin") return request;
+  // A duration only Fey Reinforcements offers stays on the request, for the planner to refuse.
+  if (request.kind === "cast" && request.feyMinute) return request;
   const cast = request.kind === "cast" ? request
     : request.action.kind === "swift" && !request.action.devout ? request.action.cast : undefined;
   if (!cast || cast.plantGrowth || (cast.payment.kind !== "slot" && cast.payment.kind !== "freeUse")) return request;
