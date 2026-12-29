@@ -246,7 +246,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The class-feature line is taken out of the plan while the decision stands in for it; not a mark of its own.
   const answers = asi ? { ...state.answers, ticks: { ...state.answers.ticks, [asi.lineId]: false } } : state.answers;
   // What a pick made here gives is taken by default (p4d-R1): a new feat's or subclass's fixed ability increase.
-  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous, spells }, [...items, ...featItems], answers);
+  const { preview, refresh, readFailed } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous, spells, requireDetails: true }, [...items, ...featItems], answers);
   // A Compendium feature named like one the player typed waits for their word, on a tick row of its own.
   const twins = ready ? typedTwins(preview.nodes, previous) : [];
   // The held options, for the features taken with the origin (below).
@@ -350,8 +350,10 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     maximumChanges ? { label: "Max HP", was: String(sheet.entity.hp), now: String(maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ]);
 
+  const cannotConfirm = !ready || movedOn || command.locked || readFailed || preview.loading || lostHere.loading
+    || spellData.reading || blocked !== undefined || !!oathIssue;
   const submit = async () => {
-    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked || oathIssue) return;
+    if (cannotConfirm) return;
     const problems = [
       ...exchanges?.issues ?? [],
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
@@ -977,7 +979,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       after={(
         <>
           {ready && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => set({ answers })} disabled={command.locked} showHp={false} />}
-          {ready && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
+          {ready && readFailed && (
+            <div className={styles.error} role="alert">
+              Could not load all the benefits for this level from the Compendium.
+              <Button size="sm" variant="ghost" disabled={command.locked} onClick={refresh}>Retry</Button>
+            </div>
+          )}
+          {ready && !readFailed && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
           <RemovesNote names={preview.nodes.find(node => node.id === subclassRoot)?.removes}
             checks={preview.nodes.find(node => node.id === subclassRoot)?.checks} />
           {ready && !preview.loading && <SlotTablesNote tables={preview.tables} />}
@@ -999,7 +1007,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? oathIssue ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></>
+      hint={blocked ?? oathIssue ?? (readFailed ? "Retry loading this level before confirming." : !ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></>
         : oath.inProgress ? "Confirm saves this level and keeps the trial open at Paladin level 3." : "Confirm saves this level.")}
       hintId={blockedId}
       actions={(
@@ -1008,9 +1016,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined || !!oathIssue}
+            disabled={cannotConfirm}
             loading={command.pending}
-            aria-describedby={blocked || !ready ? blockedId : undefined}
+            aria-describedby={blocked || readFailed || !ready ? blockedId : undefined}
           >
             {`Confirm Level ${newLevel}`}
           </Button>

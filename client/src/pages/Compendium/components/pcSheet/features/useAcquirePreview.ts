@@ -14,6 +14,8 @@ export type AcquirePreviewBase = {
   cantrips?: readonly { id: number; name: string; source?: string }[];
   /** False where nothing draws a package question: a grant with a substitute is then left unanswered. */
   defaults?: boolean;
+  /** Level confirmation must wait for failed reads of grants it would take. */
+  requireDetails?: boolean;
   /** Features the campaign's players cannot see, which only a GM's records list, are left out: the server marks them. */
   withoutHidden?: boolean;
   /** `PcSheet.leftOutClassFeatures`; the hook takes the open sheet's. */
@@ -29,7 +31,7 @@ export type AcquirePreviewBase = {
 export function useAcquirePreview(
   catalog: PcCatalogAdapter | null, unstableBase: AcquirePreviewBase, unstableItems: readonly AcquireItem[], answers: AcquireAnswers,
   { takeIncreases = false }: { takeIncreases?: boolean } = {},
-): { preview: AcquirePreview; refresh: () => void } {
+): { preview: AcquirePreview; readFailed: boolean; refresh: () => void } {
   const { leftOutClassFeatures: leftOut, catalogStates: states } = useContext(PcSheetAdapterContext)?.sheet ?? {};
   const base = useStable({ ...unstableBase, ...(leftOut ? { leftOut } : {}), ...(states ? { states } : {}) });
   const items = useStable(unstableItems);
@@ -42,14 +44,19 @@ export function useAcquirePreview(
   const cantrips = (catalog?.useSpellSearch ?? noSpells)({ q: "", levels: [0], limit: 2_000 }, { enabled: starts }).data;
   const preview = useMemo(() => {
     const reading = { ...base, cantrips };
-    const first = previewAcquire(reading, items, answers, details);
+    // A failed feature marked unavailable drops out of the plan before it enters needed.
+    // Leave it unresolved so the current answers decide whether this grant is required.
+    const inputs = base.requireDetails && details.retryable?.size
+      ? { options: details.options, failed: new Set([...details.failed].filter(id => !details.retryable?.has(id))) }
+      : details;
+    const first = previewAcquire(reading, items, answers, inputs);
     if (!takeIncreases) return first;
     // In a change plan the old option's increases have already come off the scores.
     const increases = first.nodes.flatMap(node => node.lines.filter(view => view.state === "add"
       && !view.earlier && view.line.unticked === "abilityIncrease" && answers.ticks[view.id] === undefined));
     if (!increases.length) return first;
     const ticks = { ...answers.ticks, ...Object.fromEntries(increases.map(view => [view.id, true])) };
-    return previewAcquire(reading, items, { ...answers, ticks }, details);
+    return previewAcquire(reading, items, { ...answers, ticks }, inputs);
   }, [base, items, answers, details, takeIncreases, cantrips]);
   const missing = preview.needed.filter(id => !ids.includes(id));
   const missingKey = missing.join();
@@ -57,7 +64,12 @@ export function useAcquirePreview(
     if (missingKey === "") return;
     setFound(current => [...new Set([...current, ...missingKey.split(",").map(Number)])]);
   }, [missingKey]);
-  return { preview: { ...preview, loading: preview.loading || details.loading || missing.length > 0 }, refresh: details.refresh };
+  const readFailed = !!base.requireDetails && !details.loading && preview.needed.some(id => details.retryable?.has(id));
+  return {
+    preview: { ...preview, loading: preview.loading || details.loading || missing.length > 0 },
+    readFailed,
+    refresh: details.refresh,
+  };
 }
 
 const noSpells = () => ({ data: undefined });

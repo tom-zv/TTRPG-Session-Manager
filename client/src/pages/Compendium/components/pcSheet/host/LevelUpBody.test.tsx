@@ -1,18 +1,23 @@
 import { useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcSpellSourceId, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { server } from "src/test/msw/server.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { testCampaign, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { BuildChip } from "../build/BuildChip.js";
 import { BuildView } from "../build/BuildView.js";
 import { catalogOption, createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
 import { reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { acquireAsServer, realSheet } from "../testSupport/realShapes.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import { deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 
 beforeEach(() => {
   installLayoutApis();
@@ -256,3 +261,69 @@ test.each([["XPHB", "Barbarian", "Shaman", "WoW"], ["WoW", "Shaman", "Barbarian"
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("Optional");
   });
+
+test("a missing level grant blocks submission through repeated read failures and retries with the same HP draft", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const feature = catalogOption({ id: 201, kind: "classFeature", name: "Improved Strike", level: 2, source: "HB", origin: "homebrew" });
+  const caster = catalogOption({ ...warlock, choices: [], metadata: { hitDie: { count: 1, faces: 8 } },
+    references: [{ relation: "progression", option: feature, level: 2 }] });
+  const build: PcBuild = {
+    ...base.build, startingClassId: WARLOCK, features: [], pools: [], spellSources: [],
+    classes: [{ id: WARLOCK, origin: pcBuildOrigin(caster), level: 1, hitDie: 8 }],
+    levels: [{ level: 1, classId: WARLOCK, spells: [], hp: { method: "max", value: 8 } }],
+  };
+  const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+  const options = [caster, feature];
+  const { adapter } = createFakeCatalog({ options });
+  const campaign = testCampaign();
+  const viewer = { userId: 1, isGm: false, campaignId: campaign.id };
+  function Host() {
+    const { useDetails } = useCompendiumPcCatalog({ viewer, isCurrent: () => true });
+    return <PcCatalogAdapterContext.Provider value={{ ...adapter, useDetails }}><BuildHost /></PcCatalogAdapterContext.Provider>;
+  }
+  let retry = deferred<void>();
+  let recovering = false;
+  server.use(http.get("/api/dnd5e/pc-options/:id", async ({ params }) => {
+    if (Number(params.id) === caster.id) return json(caster);
+    if (Number(params.id) !== feature.id) return apiError(404, "Hidden");
+    await retry.promise;
+    return recovering ? json(feature) : apiError(503, "Read failed");
+  }));
+  const { recorder } = renderSheet(<Host />, { sheet, providers: { user: testUser({ isGm: false }), campaigns: [campaign] } });
+  await user.click(await screen.findByRole("button", { name: /^Level up\b/ }));
+  const form = await screen.findByRole("form", { name: "Level 2" });
+  const stop = within(form);
+  const confirm = stop.getByRole("button", { name: "Confirm Level 2" });
+  await user.click(stop.getByRole("button", { name: "Hit points" }));
+  await user.click(stop.getByRole("radio", { name: "Type a total" }));
+  const hp = stop.getByRole("spinbutton", { name: "Maximum hit points" });
+  await user.type(hp, "35");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    retry.resolve();
+    const again = await stop.findByRole("button", { name: "Retry" });
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    await user.type(hp, "{Enter}");
+    fireEvent.submit(form);
+    expect(recorder.saves).toHaveLength(0);
+    retry = deferred<void>();
+    await user.click(again);
+    await stop.findByText(/Reading the Compendium/);
+    expect(confirm).toBeDisabled();
+    fireEvent.submit(form);
+    expect(recorder.saves).toHaveLength(0);
+  }
+  recovering = true;
+  retry.resolve();
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(hp).toHaveValue(35);
+  expect(recorder.saves).toHaveLength(0);
+  await user.dblClick(confirm);
+  expect(recorder.saves).toHaveLength(1);
+  const [save] = recorder.saves;
+  expect(save.entity?.hp).toBe(35);
+  expect(save.build.classes[0].level).toBe(2);
+  const saved = acquireAsServer(save.build, sheet.entity, save.acquire ?? [], new Map(options.map(option => [option.id, option])));
+  expect(saved.features.filter(entry => entry.source.catalogId === feature.id)).toHaveLength(1);
+});

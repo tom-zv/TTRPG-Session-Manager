@@ -65,8 +65,10 @@ export type PcToolItem = { name: string; source: string };
  */
 export type PcCatalogDetails = {
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
-  /** Options that cannot be read: hidden, removed or outside the campaign. */
+  /** Options without usable data, including hidden and removed options. */
   failed: ReadonlySet<number>;
+  /** Failed reads that did not settle as hidden or removed. */
+  retryable?: ReadonlySet<number>;
   loading: boolean;
   /** Reads every option again, e.g. after the server refused a line. */
   refresh: () => void;
@@ -85,11 +87,15 @@ export function catalogDetailsFrom(
 ): PcCatalogDetails {
   const options = new Map<number, PcCatalogOptionDetail>();
   const failed = new Set<number>();
+  const retryable = new Set<number>();
   reads.forEach((read, index) => {
     if (read.data) options.set(ids[index], assignablePcCatalogDetail(read.data));
-    else if (read.status !== "pending") failed.add(ids[index]);
+    else if (read.status !== "pending") {
+      failed.add(ids[index]);
+      if (read.status === "error") retryable.add(ids[index]);
+    }
   });
-  return { options, failed, loading: reads.some(read => read.isFetching), refresh };
+  return { options, failed, retryable, loading: reads.some(read => read.isFetching), refresh };
 }
 
 /**
