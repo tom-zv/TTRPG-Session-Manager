@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { pcSpellKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
@@ -167,6 +168,7 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   derived_from_id: number | null;
   position: number | null;
   target_unavailable: number;
+  printed_spells: PcCatalogMetadata["spellSuggestions"] | null;
   deft_explorer: NonNullable<PcCatalogOptionDetail["deftExplorer"]> | null;
   target: PcCatalogIdentityRow & { repeatable: true | null } | null;
   /** GM reads: the target is out of the players' visibility in the read's campaign. */
@@ -414,6 +416,20 @@ function pairLabelsFor(
   }) };
 }
 
+/** Rename repair changes references in place on the live record only. On an unedited Ranger
+ * progression the same position still identifies the printed grant, even if its PHB suggestion
+ * originally awarded an XPHB copy. Send no other names or keys, and leave GM authoring untouched. */
+function withPrintedGrantKeys(metadata: PcCatalogMetadata, printed: DetailRow["printed_spells"]): PcCatalogMetadata {
+  if (!printed || printed.length !== metadata.spellSuggestions?.length) return metadata;
+  return { ...metadata, spellSuggestions: metadata.spellSuggestions.map((current, index) => {
+    const original = printed[index];
+    if (!original.spellGrant || original.spellGrant.groupId !== current.spellGrant?.groupId
+      || original.level !== current.level || original.mode !== current.mode
+      || (original.name === current.name && original.source === current.source)) return current;
+    return { ...current, printedGrantKey: pcSpellKey(original.spellGrant.groupId, original.name.toLowerCase(), original.source.toLowerCase()) };
+  }) };
+}
+
 export async function readPcCatalogOption(
   query: PcCatalogVisibility & { optionId: number },
   executor: SqlExecutor = dnd5ePool,
@@ -427,6 +443,8 @@ export async function readPcCatalogOption(
     `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
           o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
+          CASE WHEN o.locally_edited = 0 AND o.kind IN ('subclass', 'subclassFeature') AND o.import_key LIKE '%|ranger|%'
+            THEN o.official->'$.content.metadata.spellSuggestions' END AS printed_spells,
           CASE
             WHEN o.import_key = 'classFeature:deft explorer|demon hunter|wow|2|wow' AND t.import_key = 'class:demon hunter|wow' THEN 'demonHunter'
             WHEN o.import_key = 'classFeature:deft explorer|ranger|xphb|2|xphb' AND t.import_key = 'class:ranger|xphb' THEN 'ranger'
@@ -476,7 +494,7 @@ export async function readPcCatalogOption(
     page: row.page ?? undefined,
     sections: visibleSections(sections, unavailablePositions),
     prerequisiteText: visibleSections(prerequisites ?? [], unavailablePositions).map(section => section.text).join(" or ") || undefined,
-    metadata: pairLabelsFor(metadata, choices, unavailablePositions),
+    metadata: withPrintedGrantKeys(pairLabelsFor(metadata, choices, unavailablePositions), row.printed_spells),
     choices: choices.flatMap<PcCatalogChoice>(choice => {
       if (!("positions" in choice)) return [choice];
       const { positions, ...definition } = choice;

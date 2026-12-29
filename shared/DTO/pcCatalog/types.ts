@@ -264,6 +264,8 @@ interface PcCatalogEquipmentDisplay {
 
 /** A spell or Compendium item the option names, by name and source. */
 export interface PcCatalogSuggestion extends PcCatalogEquipmentDisplay {
+  /** Read only. The fixed grant's original key when a spell rename repaired this suggestion. */
+  printedGrantKey?: string;
   name: string;
   source: string;
   label?: string;

@@ -16,7 +16,6 @@ import { ID, setup } from './pcAcquireSetup.js';
 
 /** Upstream records, with the fields the importer reads, as the pinned 5etools data has them. */
 export interface PinnedRecords {
-  defaultSources?: boolean;
   feats?: object[];
   backgrounds?: object[];
   races?: object[];
@@ -69,7 +68,7 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
       classFiles: records.classFile ? [{ file: 'class/class-pinned.json', data: records.classFile }] : [], races: { race: records.races ?? [], subrace: records.subraces ?? [] },
       backgrounds: { background: records.backgrounds ?? [] }, itemsBase: { baseitem: records.baseItems ?? [] }, items: { item: [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
       ...(records.psionics ? { psionics: { psionic: records.psionics } } : {}),
-    }, createSourceFilter(records.defaultSources ? {} : { exclude: [], includeReprinted: true }));
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
     // Convert the full printing together, then skip SQL for future features. The importer keeps their links pending.
     const { throughLevel } = records;
     if (throughLevel !== undefined) {

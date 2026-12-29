@@ -406,7 +406,7 @@ describe("Casting", () => {
     }]);
   });
 
-  test.each([9, 11])("Summon Fey shows the components and concentration choices of its level %i grant", async level => {
+  const summonFeyDialog = async (level: 9 | 11) => {
     const user = userEvent.setup();
     const base = rangerFixture(level);
     const spell = base.build.spellSources[0].spells[0];
@@ -424,16 +424,22 @@ describe("Casting", () => {
     await user.click(screen.getByRole("button", { name: "Cast Summon Fey" }));
     const dialog = screen.getByRole("dialog", { name: "Cast Summon Fey" });
     expect(within(dialog).getByRole("button", { name: /Level 3 slot/ })).toBeEnabled();
-    if (level === 9) {
-      expect(dialog).toHaveTextContent("300 GP");
-      expect(dialog).toHaveTextContent("Concentration");
-      expect(dialog).not.toHaveTextContent("without Concentration");
-    } else {
-      expect(within(within(dialog).getByRole("group")).getByRole("button", { name: /Summon Fey/ })).toBeEnabled();
-      expect(dialog).not.toHaveTextContent("300 GP");
-      expect(dialog).toHaveTextContent("Verbal and somatic only");
-      expect(dialog).toHaveTextContent("Concentration for up to 1 hour, or 1 minute without Concentration");
-    }
+    return dialog;
+  };
+
+  test("Summon Fey still needs its costly material before Fey Reinforcements", async () => {
+    const dialog = await summonFeyDialog(9);
+    expect(dialog).toHaveTextContent("300 GP");
+    expect(dialog).toHaveTextContent("Concentration");
+    expect(dialog).not.toHaveTextContent("without Concentration");
+  });
+
+  test("Fey Reinforcements waives the material and offers the shorter duration for either payment", async () => {
+    const dialog = await summonFeyDialog(11);
+    expect(within(within(dialog).getByRole("group")).getByRole("button", { name: /Summon Fey/ })).toBeEnabled();
+    expect(dialog).not.toHaveTextContent("300 GP");
+    expect(dialog).toHaveTextContent("Verbal and somatic only");
+    expect(dialog).toHaveTextContent("Concentration for up to 1 hour, or 1 minute without Concentration");
   });
 
   test("concentration and material cost show before confirming", async () => {
