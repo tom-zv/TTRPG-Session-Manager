@@ -2,7 +2,7 @@ import { createContext, useContext, useId } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
-import { Button } from "src/components/Button/Button.js";
+import { Button } from "../../../../../components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import type { AnsweredChoice, StopKey } from "./buildStatus.js";
 import styles from "./stopLines.module.css";
