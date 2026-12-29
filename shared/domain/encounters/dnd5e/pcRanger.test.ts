@@ -3,6 +3,7 @@ import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSpellId
 import { druidFixture, use } from "./pcDruid/fixture.testSupport.js";
 import { pcRangerGrants } from "./pcRanger.js";
 import { favored, printed, rangerFixture, tireless } from "./pcRanger.testSupport.js";
+import { pcSpellMark } from "./pcSpellGrants.js";
 import { applyPcSheetCommand } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
 
@@ -16,7 +17,7 @@ function cast(sheet: PcSheet) {
     payment: { kind: "freeUse", poolId: favored }, expected: sheet.revisions });
 }
 
-test.each(["typed class", "PHB", "substitute", "renamed", "feat", "replaced", "sibling", "ambiguous", "detached"])(
+test.each(["typed class", "PHB", "substitute", "chosen", "branch", "feat", "replaced", "sibling", "ambiguous", "detached"])(
   "Favored Enemy ignores a %s copy even with an explicit pointer to the pool", change => {
     const sheet = rangerFixture();
     const { classes, pools, spellSources } = sheet.build;
@@ -26,9 +27,10 @@ test.each(["typed class", "PHB", "substitute", "renamed", "feat", "replaced", "s
     expect(cast(resolve(sheet)).ok).toBe(true);
     switch (change) {
       case "typed class": classes[0].origin = { name: "Ranger", book: "XPHB" }; break;
-      case "PHB": spell.source = "PHB"; break;
+      case "PHB": spell.source = "PHB"; spell.spellId = 12; break;
       case "substitute": spell.spellId = 17; break;
-      case "renamed": spell.name = "Hex"; break;
+      case "chosen": classes[0].origin.applied = [pcSpellMark(spell.id, "pick", 1, "classLevel", "choice")]; break;
+      case "branch": classes[0].origin.applied = [pcSpellMark(spell.id, "pick", 1, "classLevel", undefined, { groupId: "a", alternativeId: "b" })]; break;
       case "feat": source.featureId = "feat" as PcFeatureId; break;
       case "replaced": spell.id = "mine" as PcSpellId; break;
       case "sibling": source.classId = "hunter" as PcClassId; break;
@@ -39,6 +41,14 @@ test.each(["typed class", "PHB", "substitute", "renamed", "feat", "replaced", "s
     expect(next.calculated.spells[0].freeUsePoolId).toBeUndefined();
     expect(cast(next).ok).toBe(false);
   });
+
+test("a GM rename of the name and source leaves the printed spell eligible", () => {
+  const sheet = rangerFixture();
+  const spell = sheet.build.spellSources[0].spells[0];
+  spell.name = "Mark of the Hunt";
+  spell.source = "House";
+  expect(cast(resolve(sheet))).toMatchObject({ ok: true, change: { play: { spent: { [favored]: 1 } } } });
+});
 
 test("Tireless follows the class and its award even with overlapping old classes, once per qualifying rest", () => {
   const sheet = rangerFixture(10, 8);

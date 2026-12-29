@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { PcManualPoolId, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
@@ -13,19 +14,27 @@ import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 const mark = "Hunter's Mark";
+const renamed = "Mark of the Hunt";
 const pool = (sheet: PcSheet, label: string) => sheet.calculated.pools.find(row => row.label === label)!;
 const favored = (sheet: PcSheet) => pool(sheet, "Favored Enemy");
 const spell = (sheet: PcSheet) => sheet.calculated.spells.find(row => row.name === mark)!;
 const short = { kind: "short", completed: true } as const;
 const long = { kind: "long", completed: true } as const;
 
-async function world(name: string, throughLevel = 17, substitute = false) {
+async function world(name: string, throughLevel = 17, printing: "original" | "substitute" | "renamed" = "original") {
   const hero = name === "Demon Hunter";
   const app = await pinnedWorld({ throughLevel, classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"],
     ["demonhunter", "WoW", "Demon Hunter|WoW"]) });
   const rows = parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, "spells/spells-xphb.json"), "utf8")));
-  const markId = substitute ? await app.createSpell(mark, false, 1, false, "XPHB", ["Ranger"])
+  const markId = printing === "substitute" ? await app.createSpell(mark, false, 1, false, "XPHB", ["Ranger"])
     : (await import5eToolsSpells(rows.filter(row => row.name === mark))).results[0].spellId!;
+  const rename = async (name: string) => {
+    const path = `/api/dnd5e/spells/${markId}`;
+    const { spell } = (await asToken(app.http.get(path), app.gm.token).expect(200)).body as { spell: Spell };
+    const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, ...rest }: Spell): SpellInput => rest;
+    await asToken(app.http.put(path), app.gm.token).send({ ...asInput(spell), name }).expect(200);
+  };
+  if (printing === "renamed") await rename(renamed);
   if (hero) {
     for (const spell of ["Throw Glaive", "Fel Rush"]) await app.createSpell(spell, false, 1, false, "WoW", ["Ranger"]);
   }
@@ -55,9 +64,9 @@ async function world(name: string, throughLevel = 17, substitute = false) {
     return app.read();
   };
   const start = await advance(1);
-  const { id: spellId, sourceId } = spell(start);
+  const { id: spellId, sourceId } = start.calculated.spells.find(row => row.spellId === markId)!;
   const free = { kind: "cast", sourceId, spellId, payment: { kind: "freeUse", poolId: favored(start).id } } as const;
-  return { ...app, parent, start, options, run, advance, free, markId };
+  return { ...app, parent, start, options, run, advance, free, markId, rename };
 }
 
 describe.skipIf(!existsSync(pinnedData))("Ranger actions on a saved player sheet", () => {
@@ -145,8 +154,52 @@ describe.skipIf(!existsSync(pinnedData))("Ranger actions on a saved player sheet
     expect(recovered.play.exhaustion).toBe(2);
   });
 
+  test("an existing mark follows its GM rename and keeps its spent uses and local copy on Update", async () => {
+    const app = await world("Ranger", 1);
+    const { free, run, markId } = app;
+    await run(free);
+    await app.rename(renamed);
+    const held = await app.read();
+    expect(held.calculated.spells).toMatchObject([{ id: free.spellId, name: renamed, spellId: markId, freeUsePoolId: free.payment.poolId }]);
+    expect(previewPcSheetCommand(held, { ...free, expected: held.revisions }).ok).toBe(true);
+    // Levelling before the optional Update must not offer a second class award.
+    const current = await app.option("class", "Ranger");
+    expect(app.asks(held, current).keys.filter(key => key.includes(":spell:"))).toEqual([]);
+    const updated = await run({ kind: "refreshOrigin", originRef: "class:" + ID });
+    expect(updated.calculated.spells).toMatchObject([{ id: free.spellId, name: renamed, spellId: markId, freeUsePoolId: free.payment.poolId }]);
+    expect(favored(updated).current).toBe(1);
+    expect(favored(await run(free)).current).toBe(0);
+  });
+
+  test("a character created after a rename can pay while hidden, including after the GM restores the name", async () => {
+    const app = await world("Demon Hunter", 1, "renamed");
+    const { free, start, run, markId } = app;
+    expect(start.calculated.spells).toMatchObject([{ name: renamed, spellId: markId, freeUsePoolId: free.payment.poolId }]);
+    const build = structuredClone(start.build);
+    const id = "independent" as PcSpellId;
+    build.spellSources[0].spells.push({ id, name: renamed, source: "XPHB", spellId: markId, level: 1,
+      availability: "alwaysPrepared", freeUsePoolId: free.payment.poolId });
+    await app.save({ build, expectedRevision: start.revisions.build }, app.owner.token).expect(200);
+    await asToken(app.http.put(`/api/dnd5e/spells/${markId}/visibility`), app.gm.token).send({ scope: "library", hidden: true }).expect(200);
+    const hidden = await app.read();
+    expect(hidden.calculated.spells.map(row => row.spellId)).toEqual([undefined, undefined]);
+    expect(hidden.build.spellSources[0].spells.map(row => row.spellId)).toEqual([undefined, undefined]);
+    expect((await app.unchanged()).after).toEqual(hidden);
+    await app.command({ ...free, spellId: id, expected: hidden.revisions }).expect(409);
+    expect(favored(await run(free)).current).toBe(1);
+    await app.rename(mark);
+    const spent = await run(free);
+    expect(favored(spent).current).toBe(0);
+    const removed = structuredClone(spent.build);
+    removed.spellSources[0].spells = removed.spellSources[0].spells.filter(row => row.id === id);
+    await app.save({ build: removed, expectedRevision: spent.revisions.build }, app.owner.token).expect(200);
+    const remaining = await app.read();
+    expect(remaining.calculated.spells.map(row => row.spellId)).toEqual([undefined]);
+    expect(remaining.calculated.spells[0].freeUsePoolId).toBeUndefined();
+  });
+
   test("a homebrew spell under the printed name and book cannot take the printed payment", async () => {
-    const { start, free, read, command, markId } = await world("Ranger", 1, true);
+    const { start, free, read, command, markId } = await world("Ranger", 1, "substitute");
     expect(spell(start).spellId).toBe(markId);
     expect(spell(start).freeUsePoolId).toBeUndefined();
     await command({ ...free, expected: start.revisions }).expect(409);
@@ -154,7 +207,7 @@ describe.skipIf(!existsSync(pinnedData))("Ranger actions on a saved player sheet
   });
 
   test("an older manual payment survives Update", async () => {
-    const { id, start, run, free, command } = await world("Hunter", 1);
+    const { id, start, run, free, command, rename } = await world("Hunter", 1);
     const build = structuredClone(start.build);
     const manual = "house" as PcManualPoolId;
     build.pools.push({ id: manual, label: "House rule", source: { name: "House" }, recovery: [], capacity: 2 });
@@ -163,8 +216,9 @@ describe.skipIf(!existsSync(pinnedData))("Ranger actions on a saved player sheet
     // Ordinary saves can't redirect a granted copy. Start with a previously stored choice.
     await withTransaction(dnd5ePool, db => storePcBuild(db, id, build, start.revisions.build + 1));
     await run({ ...free, payment: { kind: "freeUse", poolId: manual } });
+    await rename(renamed);
     const updated = await run({ kind: "refreshOrigin", originRef: "class:" + ID });
-    expect(spell(updated).freeUsePoolId).toBe(manual);
+    expect(updated.calculated.spells).toMatchObject([{ id: free.spellId, name: renamed, freeUsePoolId: manual }]);
     expect(pool(updated, "House rule").current).toBe(1);
     expect(favored(updated).current).toBe(2);
     await command({ ...free, expected: updated.revisions }).expect(409);

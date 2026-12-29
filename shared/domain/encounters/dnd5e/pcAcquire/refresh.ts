@@ -2,7 +2,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks } from "../pcSpellGrants.js";
-import { favoredEnemyLine } from "../pcRanger.js";
+import { sameFavoredEnemyOffer } from "../pcRanger.js";
 import { pcHeldPoolRule, pcRenamedPoolRule } from "../pcPoolRules.js";
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
@@ -62,9 +62,9 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  */
 export function refreshPcOrigin(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[], heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
-  unlisted: readonly PcSpell[] = [],
+  unlisted: readonly PcSpell[] = [], ranger?: PcSheet["ranger"],
 ): PcBuild | undefined {
-  const refreshed = refreshedPcOrigin(build, ref, option, choices, heldFeats, unlisted);
+  const refreshed = refreshedPcOrigin(build, ref, option, choices, heldFeats, unlisted, ranger);
   // A refresh that drops the selected formula from its last owner clears the selection with it.
   return refreshed && pcWithoutLostArmorFormula(build, withRuleNames(build, refreshed, ref));
 }
@@ -133,7 +133,7 @@ function withScionCantrip(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpt
 
 function refreshedPcOrigin(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices: PcFeatureChoice[] | undefined, heldFeats: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
-  unlisted: readonly PcSpell[],
+  unlisted: readonly PcSpell[], ranger?: PcSheet["ranger"],
 ): PcBuild | undefined {
   const snapshot = refreshSnapshot(withScionCantrip(build, ref, option), ref, option, choices);
   if (!snapshot) return undefined;
@@ -170,9 +170,16 @@ function refreshedPcOrigin(
         return spell;
       }
       // Adopt a matching old cantrip under its new line without replacing its ID or the player's edits.
-      const line = mark.line === SCION_LINE
+      let line = mark.line === SCION_LINE
         ? [...offers].find(([, offer]) => offer.branch?.groupId === "dread-allegiance" && same(offer.name, spell.name))?.[0] ?? mark.line
         : mark.line;
+      // A GM rename updates both spell references, leaving the held award under its old key.
+      // Match the current suggestion only after the server identifies this exact printed copy.
+      const favored = option.kind === "class" && ranger?.marks.some(row => row.sourceId === source.id && row.spellId === spell.id);
+      if (favored && !offers.has(line)) {
+        const matches = [...offers].filter(([, offer]) => sameFavoredEnemyOffer(offer, spell));
+        if (matches.length === 1) line = matches[0][0];
+      }
       const offer = offers.get(line);
       if (!offer) {
         if (fromOthers || unlisted.some(({ id }) => id === spell.id)) retained.set(mark.mark, mark.mark);
@@ -184,7 +191,7 @@ function refreshedPcOrigin(
       const copy = { ...spell };
       // A pre-existing manual payment on the fixed mark still belongs to the player.
       const manual = spell.freeUsePoolId && !spell.freeUsePoolId.startsWith(PC_SPELL_POOL) && !spell.binding;
-      if (!manual || option.kind !== "class" || line !== favoredEnemyLine(option.id) || offer.spellGrant?.terms || offer.spellGrant?.daily) {
+      if (!manual || !favored || offer.spellGrant?.terms || offer.spellGrant?.daily) {
         delete copy.freeUsePoolId;
       }
       delete copy.withSlot;

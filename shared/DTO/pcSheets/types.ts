@@ -844,7 +844,7 @@ export interface PcSheet {
   /** Held Ranger benefits resolved before hiding catalog links. Only character-local IDs leave the server. */
   ranger?: {
     reserved: PcPoolId[];
-    marks: { sourceId: PcSpellSourceId; spellId: PcSpellId; poolId: PcPoolId }[];
+    marks: { sourceId: PcSpellSourceId; spellId: PcSpellId; poolId?: PcPoolId }[];
     tireless: PcPoolId[];
     shortRest: boolean;
   };

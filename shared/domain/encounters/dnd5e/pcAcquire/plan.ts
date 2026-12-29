@@ -4,6 +4,7 @@ import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, Pc
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
+import { hasFavoredEnemyOffer } from "../pcRanger.js";
 import { pcMayRepeat } from "../pcRepeats.js";
 import { pcWalkingMark } from "../pcSheet.js";
 import {
@@ -385,6 +386,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const present = spell.choice && spell.spellId !== undefined && isPcBookChoice(pcChoiceDefinition(option, spell.choice))
       ? pcBookChoiceOwns(marks, sources, spell.choice, spell.spellId)
       : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+      // A rename can precede Update. Don't award the same class spell twice on the next level.
+      || (option.kind === "class" && entry && hasFavoredEnemyOffer(build, entry, grant))
       // A school's named cantrip held from before its packages has another line: it is this one.
       || (grant.branch !== undefined && pcSubstitutePackages(option)?.named === grant.branch.alternativeId && pcGivenCopy(option, build, owner).length > 0)
       // A spellbook takes a spell only "if it is not there already" (PHB pp. 118-119).

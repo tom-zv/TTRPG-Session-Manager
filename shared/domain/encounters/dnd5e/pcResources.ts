@@ -924,7 +924,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return planSettleMaxHp(sheet);
     case "refreshOrigin": {
       const { refresh } = options;
-      const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices, refresh.heldFeats);
+      const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices, refresh.heldFeats, [], sheet.ranger);
       return build ? { change: { build } } : conflict("eligibility", "The Compendium option is not available for this update.", "build");
     }
   }

@@ -583,6 +583,7 @@ async function refreshOrigin(
     if (fitted && option && build && feature) fitted.choices = await resolver.withFollowedAbility(option, build, feature.id, fitted.choices);
     const dropped = fitted?.dropped ?? [];
     const outcome = applyPcSheetCommand(projectPcSheet({
+      ranger: build && kind === "class" ? await rangerGrants(connection, build) : undefined,
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
       revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
     }), command, option ? { refresh: { option, choices: fitted?.choices, heldFeats: build ? await resolver.heldFeats(option, build) : undefined } } : {});

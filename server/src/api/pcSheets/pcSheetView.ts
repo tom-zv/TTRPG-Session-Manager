@@ -1,4 +1,4 @@
-import { favoredEnemyPrintings, pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
+import { favoredEnemyPrintings, hasFixedClassSpell, pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
@@ -69,13 +69,21 @@ const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] => [
 ].flatMap(choice => choice.selections);
 
 /** A held Ranger award keeps working when its class or spell becomes private. Resolve on the original build only. */
-export async function rangerGrants(connection: PoolConnection, build: PcBuild) {
+async function rangerPrintings(connection: PoolConnection, build: PcBuild) {
   if (!build.pools.some(pool => pool.resourceKey === "favored-enemy" || pool.resourceKey === "tireless")
+    && !hasFixedClassSpell(build)
     && !build.features.some(feature => feature.level === 10 && feature.source.applied?.includes(PC_AWARD_MARK + "class:" + feature.classId))) return;
-  return pcRangerGrants(build, await readRangerPrintings(connection));
+  return readRangerPrintings(connection);
 }
 
-export async function linkScope(connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer): Promise<LinkScope> {
+export async function rangerGrants(connection: PoolConnection, build: PcBuild) {
+  const printed = await rangerPrintings(connection, build);
+  return printed && pcRangerGrants(build, printed);
+}
+
+export async function linkScope(
+  connection: PoolConnection, build: PcBuild | null, viewer: PcSheetViewer, marks?: ReadonlySet<number>,
+): Promise<LinkScope> {
   const options = new Map<number, PcFeatureCatalogEntry>();
   const spells = new Set<number>();
   if (!build) return { options, spells };
@@ -87,7 +95,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
     ...(build.background?.applied ?? []).flatMap(mark => pcAsideOf(mark)?.id ?? []),
     ...build.features.flatMap(feature => (feature.source.applied ?? []).flatMap(mark => pcSubclassMarkOf(mark) ?? [])),
   ])];
-  const spellIds = favoredEnemyPrintings(build);
+  const spellIds = new Set(marks);
   for (const selection of selections) if (selection.spellId !== undefined) spellIds.add(selection.spellId);
   for (const source of build.spellSources) {
     for (const spell of source.spells) {
@@ -329,7 +337,7 @@ interface RedactionScope extends LinkScope {
   vitalGroups: ReadonlyMap<number, string>;
 }
 
-function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
+function redactBuild(build: PcBuild, links: LinkScope, marks: ReadonlySet<number>): PcBuild {
   // Keep every copy's marks for previews that remove the first copy. Only the equality
   // of duplicate grants matters, so number them locally before stripping their links.
   const seen = new Set<number>();
@@ -345,7 +353,6 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     .filter(ref => build[ref]?.catalogId !== undefined && hidden(build[ref].catalogId)).map(ref => PC_AWARD_MARK + ref));
   // The local book copy is a second route to the same catalog link as its subclass answer.
   const awards = new Set(build.classes.flatMap(entry => pcSpellMarks(entry.subclass).filter(mark => mark.line === "book").map(mark => mark.id)));
-  const marks = favoredEnemyPrintings(build);
   return {
     ...build,
     ...(typeof build.paladinAtonement?.trial === "number" && !scope.options.has(build.paladinAtonement.trial)
@@ -405,11 +412,13 @@ export async function project(
       ...(attunement !== undefined ? { attunement } : {}),
     };
   });
-  const scope = await linkScope(connection, row.build, viewer);
+  const printed = row.build && await rangerPrintings(connection, row.build);
+  const marks = row.build && printed ? favoredEnemyPrintings(row.build, printed) : new Set<number>();
+  const scope = await linkScope(connection, row.build, viewer, marks);
   const sheet = projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
-    build: row.build && redactBuild(row.build, scope),
-    ranger: row.build ? await rangerGrants(connection, row.build) : undefined,
+    build: row.build && redactBuild(row.build, scope, marks),
+    ranger: row.build && printed ? pcRangerGrants(row.build, printed) : undefined,
     play: paladinView(playForSheet(row, context)),
     currentHp,
     inventory: await withWizardPages(connection, context.campaignId, items),

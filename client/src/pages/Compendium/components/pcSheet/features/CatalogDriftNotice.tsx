@@ -297,7 +297,7 @@ function reviewedUpdate(sheet: PcSheet, ref: PcOriginRef, option: PcCatalogOptio
   const slotFeats = option.metadata.featSpellSlot ? read : new Map<number, PcCatalogOptionDetail>();
   // A player's record says nothing of a granted spell the campaign cannot use: whether a held one stays only the save knows.
   const unlisted = option.authoring ? [] : pcUnlistedSpells(sheet.build, ref, option, slotFeats);
-  const updated = refreshPcOrigin(sheet.build, ref, option, undefined, slotFeats, unlisted);
+  const updated = refreshPcOrigin(sheet.build, ref, option, undefined, slotFeats, unlisted, sheet.ranger);
   if (!updated) return undefined;
   // An origin held from before its text was kept gets it with the update.
   const refreshed = ref === "species" || ref === "background"
