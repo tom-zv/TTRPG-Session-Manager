@@ -9,18 +9,23 @@ import { useWords } from "./source.js";
 
 /** Mentions and table rows only name spells. The reviewed spell keeps its name. */
 const plain = (text: string) => useWords(text.replace(/^\|.*$/gm, " ")
-  .replace(/\{@spell ([^|{}]*)[^{}]*\}/gi, (_, name: string) => /^cure wounds$/i.test(name.trim()) ? "Cure Wounds" : "§")
+  .replace(/\{@spell ([^|{}]*)[^{}]*\}/gi, (_, name: string) => /^(?:cure wounds|healing word)$/i.test(name.trim()) ? name.trim() : "§")
   .replace(/\bspell slots?\b|\bspell attacks?\b|\bMark of Healing\b/gi, " "));
 const sentences = (text: string) => plain(text).split(/(?<=[.!?])\s+/);
 
 const HEALS = /\b(?:restor(?:e|es|ed|ing)|regains?|heals?|healing)\b/i;
 const HEALED = /\bhit points\b|\bheals? (?:a|an|you|the|each|one)\b|\bhealing\b/i;
 
-const changesHealingSpell = (sentence: string) => HEALS.test(sentence) && HEALED.test(sentence)
-    && /\byour?\b/i.test(sentence) && /\bspells?\b/i.test(sentence)
-  || /\bhealing roll\b|\broll\b[^.]*\brestore hit points\b/i.test(sentence)
-  || /\bcast\b[^.]*\bAbjuration\b/i.test(sentence)
-  || /\bCure Wounds\b[^.]*\b(?:rolls?|dice|die|additional|extra)\b/i.test(sentence);
+/** The name alone says nothing about healing, so a feature that only grants the spell is not read as changing it. */
+const HEALING_WORD = /(?<!\bMass )\bHealing Word\b/gi;
+
+function changesHealingSpell(sentence: string) {
+  const rest = sentence.replace(HEALING_WORD, "§");
+  return HEALS.test(rest) && HEALED.test(rest) && /\byour?\b/i.test(rest) && /\bspells?\b/i.test(rest)
+    || /\bhealing roll\b|\broll\b[^.]*\brestore hit points\b/i.test(rest)
+    || /\bcast\b[^.]*\bAbjuration\b/i.test(rest)
+    || /\b(?:Cure Wounds|(?<!Mass )Healing Word)\b[^.]*\b(?:rolls?|dice|die|additional|extra)\b/i.test(sentence);
+}
 
 /** Rerolling a die leaves a total the same dice can give, which is what the table enters. */
 const keepsRange = (sentence: string) => /\breroll\b/i.test(sentence);

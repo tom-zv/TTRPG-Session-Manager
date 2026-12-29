@@ -21,6 +21,11 @@ const spells = {
     description: "A creature you touch regains a number of {@rule Hit Points|XPHB|term} equal to 2d8 plus your spellcasting ability modifier.",
     higherLevels: "The healing increases by 2d8 for each spell slot level above 1.",
   },
+  word: {
+    id: 108, name: "Healing Word", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "A creature of your choice that you can see within range regains {@rule Hit Points|XPHB|term} equal to 2d4 plus your spellcasting ability modifier.",
+    higherLevels: "The healing increases by 2d4 for each spell slot level above 1.",
+  },
   fireball: {
     id: 102, name: "Fireball", level: 3, range: "150 feet", duration: "Instantaneous", concentration: false,
     description: "A bright streak flashes from you to a point you choose within range and then blossoms with a low roar into a fiery explosion. Each creature in a 20-foot-radius Sphere centered on that point makes a Dexterity saving throw, taking 8d6 Fire damage on a failed save or half as much damage on a successful one.\n\nFlammable objects in the area that aren't being worn or carried start burning.",
@@ -50,7 +55,7 @@ const spells = {
 export type SpellKey = keyof typeof spells;
 
 export const spellRecord = (key: SpellKey, changes: Partial<UseSpellRecord> = {}): UseSpellRecord =>
-  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: "1 action", ...changes });
+  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: key === "word" ? "1 bonus action" : "1 action", ...changes });
 
 /** The sheet's copy of one spell, as adding it from the Compendium stores it. */
 export function sheetSpell(key: SpellKey, id: string, changes: Partial<PcSpell> = {}): PcSpell {

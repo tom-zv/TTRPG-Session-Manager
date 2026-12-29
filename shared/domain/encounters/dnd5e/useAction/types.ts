@@ -23,7 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/bless" | "xphb/burning-hands" | "xphb/cure-wounds" | "xphb/fireball" | "xphb/hold-person"
+  | "xphb/bless" | "xphb/burning-hands" | "xphb/cure-wounds" | "xphb/fireball" | "xphb/healing-word" | "xphb/hold-person"
   | "xphb/lightning-bolt" | "xphb/ray-of-sickness" | "xphb/second-wind"
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles";
 
