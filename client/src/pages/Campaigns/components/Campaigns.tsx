@@ -34,6 +34,7 @@ import { Invitations } from "./Invitations.js";
 import { LevelPartyDialog } from "./LevelPartyDialog.js";
 import { PartyController } from "./PartyController.js";
 import { ResetPasswordDialog } from "./ResetPasswordDialog.js";
+import { SheetCheck } from "./SheetCheck.js";
 import styles from "./Campaigns.module.css";
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
@@ -273,6 +274,7 @@ const CampaignCard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
       {restore.error && <p role="alert" className={styles.error}>{errorMessage(restore.error)}</p>}
       <Roster campaign={campaign} readOnly={readOnly} />
       <Party campaign={campaign} readOnly={readOnly} />
+      <SheetCheck campaign={campaign} />
       {menu.menu}
       {confirmingArchive && (
         <ArchiveDialog campaign={campaign} returnFocusRef={archiveRef} onClose={() => setConfirmingArchive(false)} />
