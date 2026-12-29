@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
@@ -156,6 +157,7 @@ function previewSource(feature: PcFeature): string | undefined {
 export function FeaturePreview({ feature, onOpenInFeatures }: FeaturePreviewProps) {
   const close = useCloseSheetPreview();
   const source = previewSource(feature);
+  const { sheet } = usePcSheetAdapter();
   return (
     <article className={`${styles.featurePreview} ${styles.featurePreviewCard}`} data-feature-preview>
       <header className={styles.featurePreviewHeader}>
@@ -163,6 +165,7 @@ export function FeaturePreview({ feature, onOpenInFeatures }: FeaturePreviewProp
         <span className={styles.featurePreviewMeta}>
           <span className={styles.featureCategory} data-category={feature.category}>{FEATURE_CATEGORY_LABELS[feature.category]}</span>
           {source && <span className={styles.muted}>{source}</span>}
+          {pcFeatureNumbers(feature, sheet.build, sheet.calculated).map(text => <strong key={text} className={styles.featureNumber}>{text}</strong>)}
         </span>
       </header>
       <FeatureDetail feature={feature} />

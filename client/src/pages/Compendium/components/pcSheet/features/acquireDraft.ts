@@ -199,6 +199,21 @@ const MAX_DEPTH = 6;
 /** The save's own refusal (`pcMasteryIssue`), shown before the save. */
 const MASTERY_TAKEN = "The character already has this weapon's mastery: choose another.";
 
+/**
+ * The option as the plan reads it over saved answers. Training the character "lacks" (Whispers of the Dead, Trance) is
+ * held by the saved pick itself once saved, so that pick no longer has to be lacked. Any other pick still does.
+ */
+function withSavedPicksHeld(option: PcCatalogOptionDetail, saved: readonly PcFeatureChoice[] | undefined): PcCatalogOptionDetail {
+  if (!saved?.length) return option;
+  return { ...option, choices: option.choices.map(choice => {
+    // A substitute has its own replay rule in the plan.
+    if (choice.kind !== "proficiency" || choice.substituteFor) return choice;
+    const picked = new Set(saved.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key));
+    return { ...choice, values: choice.values.map(value => picked.has(value.value) && value.eligibility === "untrained"
+      ? { ...value, eligibility: undefined } : value) };
+  }) };
+}
+
 /** A direct link gets its effects even when the option has no lines to request. Never refresh a held owner. */
 function previewLinks(build: PcBuild, stored: PcBuild, catalog: AcquireCatalog): PcBuild {
   const fresh = (origin: PcOrigin, previous?: PcOrigin) =>
@@ -583,7 +598,7 @@ function planAcquire(
     const ownLine = `${option.id}:feature:${option.id}`;
     const owningClassId = (featureId ? feature?.classId : undefined) ?? classId;
     const unseen = new Set(base.withoutHidden && depth > 0 ? option.references.flatMap(({ option: target }) => target.hidden ? [target.id] : []) : []);
-    const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine && (item.only?.includes(line.key) ?? true)
+    const lines = resolveAcquirePlan(withSavedPicksHeld(option, saved), context).lines.filter(line => line.key !== ownLine && (item.only?.includes(line.key) ?? true)
       && !(line.apply?.kind === "feature" && unseen.has(line.apply.optionId))).map((line): AcquireLineView => {
       const view = { id: `${id}|${line.key}`, line };
       const entry = build.classes.find(candidate => candidate.id === classId);

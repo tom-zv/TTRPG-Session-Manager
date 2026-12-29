@@ -16,6 +16,8 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { testCampaign, testUser } from "src/test/render.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
 import { PlayTab } from "./PlayTab.js";
 import { CatalogSpellPreviews } from "./SpellActionPreview.js";
 
@@ -140,6 +142,29 @@ describe("Play on a wide sheet", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Eldritch Invocations" })).not.toBeInTheDocument();
     expect(name).toHaveFocus();
+  });
+
+  // Sneak Attack's text prints only the first die: the preview gives the current one, as Features does (rogue-b4 P4).
+  test.each([
+    { rogue: "Rogue XPHB", classId: "class-rogue-xphb" as PcClassId },
+    { rogue: "Warcraft Rogue", classId: "class-rogue-wow" as PcClassId },
+    { rogue: "borrowed Warcraft Rogue", classId: "class-borrower" as PcClassId },
+  ])("a feature preview shows the dice Features shows ($rogue)", async ({ classId }) => {
+    const user = userEvent.setup();
+    const sneak: PcCatalogOptionDetail = {
+      id: 1961, kind: "classFeature", name: "Sneak Attack", source: "XPHB", origin: "imported", level: 1, sections: [{ text: "Extra 1d6 damage." }],
+      metadata: { featureDice: Array.from({ length: 20 }, (_, index) => ({ count: Math.ceil((index + 1) / 2), faces: 6 as const })) }, choices: [], references: [],
+    };
+    const featureId = "feature-sneak" as PcFeatureId;
+    const held = {
+      ...emptyCaster.build, startingClassId: classId, levels: [],
+      classes: [{ id: classId, origin: { name: "Rogue", choices: [] }, level: 5, hitDie: 8 as const }],
+      features: [{ id: featureId, name: sneak.name, category: "class" as const, classId, level: 1, source: { name: sneak.name, catalogId: sneak.id }, choices: [], paragraphs: ["Extra 1d6 damage."] }],
+    };
+    const build = acquireAsServer(held, emptyCaster.entity, [{ optionId: sneak.id, classId, featureId, keys: [`${sneak.id}:featureDice:dice`] }], new Map([[sneak.id, sneak]]));
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(emptyCaster, { build }) });
+    await user.click(within(region("Features")).getByRole("button", { name: "Sneak Attack" }));
+    expect(screen.getByRole("dialog", { name: "Sneak Attack" })).toHaveTextContent("3d6");
   });
 
   test("Open in Features switches to the feature in Features", async () => {
