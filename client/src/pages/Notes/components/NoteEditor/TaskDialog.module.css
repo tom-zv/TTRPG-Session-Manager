@@ -1,0 +1,33 @@
+.dialog.dialog {
+  width: min(34rem, calc(100vw - 2rem));
+}
+
+.body,
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.body select {
+  width: 100%;
+}
+
+.tasks {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.tasks label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}

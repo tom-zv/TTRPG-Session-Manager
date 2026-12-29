@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { FiBookOpen, FiChevronDown, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
+import { FiBookOpen, FiCheckSquare, FiChevronDown, FiColumns, FiGrid, FiImage, FiLayers, FiList, FiPlus } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./InsertMenu.module.css";
@@ -21,6 +21,8 @@ interface InsertMenuProps {
   onInsertReference: () => void;
   onInsertTable: () => void;
   onInsertTemplate: () => void;
+  tasksDisabledReason: string | null;
+  onCopyTasks: () => void;
   onInsertRecap: () => void;
   /** Returns focus to the editor text when closed after a pointer open. */
   focusText: () => void;
@@ -37,7 +39,7 @@ interface MenuItem {
 }
 
 /**
- * The editor's Insert menu: puts rounds, pictures and PDFs, references to the Compendium, tables, templates and recaps of
+ * The editor's Insert menu: puts rounds, pictures and PDFs, references to the Compendium, tables, templates, tasks and recaps of
  * fights behind one button at every width, following the TableMenu popover pattern.
  */
 export function InsertMenu({
@@ -54,6 +56,8 @@ export function InsertMenu({
   onInsertReference,
   onInsertTable,
   onInsertTemplate,
+  tasksDisabledReason,
+  onCopyTasks,
   onInsertRecap,
   focusText,
 }: InsertMenuProps) {
@@ -101,6 +105,13 @@ export function InsertMenu({
       icon: <FiLayers aria-hidden="true" />,
       disabledReason: insertTemplateDisabledReason,
       onActivate: onInsertTemplate,
+    },
+    {
+      key: "tasks",
+      label: "Copy open tasks…",
+      icon: <FiCheckSquare aria-hidden="true" />,
+      disabledReason: tasksDisabledReason,
+      onActivate: onCopyTasks,
     },
     {
       key: "recap",

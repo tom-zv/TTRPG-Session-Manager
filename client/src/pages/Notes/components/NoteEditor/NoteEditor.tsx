@@ -79,6 +79,7 @@ import { InsertMenu } from "./InsertMenu.js";
 import { SurfaceSlots, createSlots } from "./SurfaceSlots.js";
 import { TableMenu, TableToolbar } from "./TableToolbar.js";
 import { RecapDialog, type RecapPlace } from "./RecapDialog.js";
+import { TaskDialog } from "./TaskDialog.js";
 import { TemplateDialog } from "./TemplateDialog.js";
 import { VaultFilePicker, type PickedFile } from "./VaultFilePicker.js";
 import { loadedSurface, loadSurface } from "./surface/loadSurface.js";
@@ -299,13 +300,14 @@ export function NoteEditor({
   const [filePicker, setFilePicker] = useState<FileInsertion | null>(null);
   const [describing, setDescribing] = useState<Describing | null>(null);
   const [referring, setReferring] = useState<Referring | null>(null);
+  const [copyingTasks, setCopyingTasks] = useState<{ sessionId: symbol; source: string } | null>(null);
   const [recapping, setRecapping] = useState<RecapPlace & { sessionId: symbol } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   /** The question the GM is asked about this note's unsaved changes; it is void once another note or tab takes the editor. */
   const [asking, setAsking] = useState<{ kind: "reload" | "back"; sessionId: symbol; path: string } | null>(null);
   /** Something was started on the text as it is. Neither a newer file nor an autosave comes between. */
   const isHolding = isCovered || pasteSnapshot.state?.kind === "uploading" || asking !== null
-    || [insertion, command, creating, templateDialog, filePicker, describing, referring, recapping, conflict].some(open => open !== null);
+    || [insertion, command, creating, templateDialog, filePicker, describing, referring, copyingTasks, recapping, conflict].some(open => open !== null);
   // A pending write or a version from History can keep even the last saved text from following the file.
   const isUnsettled = session.autosaving || session.unanswered.length > 0 || isHistoryDraft(session);
   // A newer file read during a composition waits: the composed text belongs to the version it was typed in.
@@ -385,6 +387,7 @@ export function NoteEditor({
   }
   if (filePicker && !(listOwner && filePicker.sessionId === session.id && filePicker.source === draft)) setFilePicker(null);
   if (describing && !(listOwner && describing.sessionId === session.id && describing.source === draft)) setDescribing(null);
+  if (copyingTasks && !(listOwner && copyingTasks.sessionId === session.id && copyingTasks.source === draft)) setCopyingTasks(null);
   if (recapping && !(listOwner && recapping.sessionId === session.id && recapping.source === draft)) setRecapping(null);
   if (referring && !(listOwner && referring.sessionId === session.id && referring.source === draft)) setReferring(null);
 
@@ -959,7 +962,7 @@ export function NoteEditor({
     isCut: links.truncated,
     previewsOff: !isActive || disabled || composing || isCovered || completion !== null || command !== null || creating !== null
       || insertion !== null || conflict !== null || templateDialog !== null || filePicker !== null || describing !== null
-      || referring !== null || recapping !== null || question !== null,
+      || referring !== null || copyingTasks !== null || recapping !== null || question !== null,
     isActive,
     onOpenNewTab,
     onOpenBeside,
@@ -1268,7 +1271,7 @@ export function NoteEditor({
     return surface && !hasRecap(surface.source()) ? recapBlocked(surface) : null;
   };
 
-  const openRecapDialog = () => {
+  const openBlockDialog = (kind: "tasks" | "recap") => {
     const { surface } = place;
     if (!surface || isBusy() || surface.isComposing()) return;
     const source = surface.source();
@@ -1276,6 +1279,10 @@ export function NoteEditor({
     setInsertion(null);
     setCompletion(null);
     setCommand(null);
+    if (kind === "tasks") {
+      setCopyingTasks({ source, sessionId: session.id });
+      return;
+    }
     setRecapping({ source, offset: sourceOffset(source, surface.selection().end), blocked: recapBlocked(surface), sessionId: session.id });
   };
 
@@ -1538,7 +1545,9 @@ export function NoteEditor({
           onInsertReference={openReferencePicker}
           onInsertTable={insertNewTable}
           onInsertTemplate={openTemplateDialog}
-          onInsertRecap={openRecapDialog}
+          tasksDisabledReason={composing ? "Finish composing text first" : !vault ? "The list of notes is not loaded" : null}
+          onCopyTasks={() => openBlockDialog("tasks")}
+          onInsertRecap={() => openBlockDialog("recap")}
           focusText={focusText}
         />
         <Button
@@ -1906,6 +1915,24 @@ export function NoteEditor({
           returnFocusRef={textBox}
           onInsert={insertTemplateText}
           onClose={() => setTemplateDialog(null)}
+        />
+      )}
+      {copyingTasks && vault && (
+        <TaskDialog
+          path={path}
+          draft={copyingTasks.source}
+          vault={vault}
+          returnFocusRef={textBox}
+          onClose={() => setCopyingTasks(null)}
+          onCopy={next => {
+            const { surface } = place;
+            if (!surface || isBusy() || surface.isComposing()) return "The editor is busy";
+            if (surface.source() !== copyingTasks.source) return "The draft changed while the dialog was open";
+            setCopyingTasks(null);
+            updateSession(current => ({ ...current, unconfirmed: true }));
+            surface.editSource(next, textareaValue(next).length);
+            return null;
+          }}
         />
       )}
       {recapping && (
