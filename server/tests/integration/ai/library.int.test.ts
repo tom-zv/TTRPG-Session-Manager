@@ -49,6 +49,37 @@ const instructionsOf = async (what: "new" | "resume") => (await desk.scripted.lo
 const library = async (besides?: string) =>
   (await browser.get(`/api/ai/library${besides ? `?note=${encodeURIComponent(besides)}` : ""}`).expect(200)).body as AiLibraryDTO;
 
+test("preview selects the prompt’s profile and standing notes without starting a turn or exposing their text", async () => {
+  await note("Towns/Rules.md", "Hidden rules");
+  await profileNote("Town", "---\nfolders: [Towns]\n---\nLocal instructions");
+  await profileNote("Guide", "---\ncontextNotes: [Towns/Rules, Towns/Gone]\n---\nSecret instructions");
+  await promptNote("Inspect", "---\nprofile: Guide\n---\nsay: private template");
+  const beside = "Towns/Saltmere.md";
+  const request = { providerId: "claude", fixed: false, beside, command: "inspect" };
+  const url = "/api/ai/library/context";
+  const chatId = await newChat(browser);
+  const before = await readChat(browser, chatId);
+  const { body } = await browser.post(url, request).expect(200);
+  expect(body).toEqual({
+    profile: "Agent Client/Profiles/Guide.md", prompt: "Agent Client/Prompts/Inspect.md",
+    paths: ["Towns/Rules.md"], missing: ["Towns/Gone"],
+  });
+  expect((await browser.post(url, { ...request, profile: null }).expect(200)).body).toMatchObject({ profile: null, paths: [] });
+  expect((await browser.post(url, { ...request, fixed: true, profile: "Agent Client/Profiles/Town.md" }).expect(200)).body)
+    .toMatchObject({ profile: "Agent Client/Profiles/Town.md", paths: [] });
+  await browser.post(url, { ...request, beside: "../outside.md" }).expect(400);
+  expect(await desk.scripted.log("start")).toEqual([]);
+  expect(await prompts()).toEqual([]);
+  expect(await readChat(browser, chatId)).toEqual(before);
+
+  const chat = await ask(chatId, "/inspect", { beside });
+  expect(chat.profile?.path).toBe(body.profile);
+  expect((await lastPrompt()).texts).toEqual(["say: private template"]);
+  expect((await instructionsOf("new"))!.slice(1)).toEqual([
+    "Secret instructions", "Read these notes before you answer. They are standing context for this chat:\n- Towns/Rules.md",
+  ]);
+});
+
 describe("a prompt of the vault", () => {
   const saltmere = { path: "Towns/Saltmere.md", lines: { from: 1, to: 1 }, text: "# Saltmere" };
 
@@ -292,11 +323,12 @@ describe("the lock", () => {
       const as = (method: "get" | "post", url: string) => asToken(http[method](url), token).set("Origin", ORIGIN);
       refused.push((await as("get", "/api/ai/library")).status);
       refused.push((await as("post", "/api/ai/library/expand").send({ providerId: "claude", text: "/x" })).status);
+      refused.push((await as("post", "/api/ai/library/context").send({ providerId: "claude", fixed: false })).status);
       refused.push((await as("post", "/api/ai/library/starters")).status);
     }
     // Another GM's device does not open it for this one.
     refused.push((await asToken(http.get("/api/ai/library"), locked.token).set(browser.headers)).status);
-    expect(refused).toEqual(Array.from({ length: 10 }, () => 403));
+    expect(refused).toEqual(Array.from({ length: 13 }, () => 403));
   });
 
   test("keeps a locked browser from writing a profile, or moving one into place", async () => {

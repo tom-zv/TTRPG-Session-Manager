@@ -186,6 +186,7 @@ export const ChatPanel = ({ userId, area, lock, lockError, unlock, shown, onLock
             prompts={shown.library.prompts}
             commands={shown.library.commands}
             newChat={shown.library.newChat}
+            context={shown.context}
             draft={shown.draft}
             onDraft={shown.setDraft}
             pictures={shown.pictures}

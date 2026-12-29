@@ -57,7 +57,7 @@ function readFlag(value: unknown, field: string): true | undefined {
   return value || undefined;
 }
 
-function readWishes(body: unknown): Wishes {
+export function readWishes(body: unknown): Wishes {
   const prompt = read(body, "prompt");
   const profile = read(body, "profile");
   const beside = read(body, "beside");

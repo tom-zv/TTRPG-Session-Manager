@@ -4,7 +4,7 @@ import { http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AiChangesResultDTO, AiPromptDTO } from "shared/DTO/ai/chats.js";
-import type { AiExpandResultDTO, AiLibraryDTO } from "shared/DTO/ai/library.js";
+import type { AiContextRequestDTO, AiExpandResultDTO, AiLibraryDTO } from "shared/DTO/ai/library.js";
 import type { AiLockDTO } from "shared/DTO/ai/types.js";
 import type { AiChat, AiChatUpdate, AiNoteChange } from "shared/domain/ai/chat.js";
 import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
@@ -322,6 +322,42 @@ describe("what goes with a message", () => {
   };
   const offer = () => server.use(http.get("/api/ai/providers", () => json({ providers: [claude], favorites: [] })));
   const sentAlong = () => within(screen.getByRole("group", { name: "Sent with your message" }));
+
+  test("preview follows the draft and only sends available pins and the marked range on Send", async () => {
+    const requests: AiContextRequestDTO[] = [];
+    server.use(http.post("/api/ai/library/context", async ({ request }) => {
+      const body = await request.json() as AiContextRequestDTO;
+      requests.push(body);
+      return json({ profile: body.profile === null ? null : "Guide.md", paths: body.profile === null ? [] : ["Rules.md"], missing: [], prompt: null });
+    }));
+    library.profiles = [{ name: "Guide", path: "Guide.md", readOnly: false, problems: [] }];
+    library.matched = "Guide.md";
+    localStorage.setItem("ttrpg:ai:drafts:1:notes", JSON.stringify({ "+new": { text: "", pinned: ["Gone.md", "Towns/Brack.md"] } }));
+    const marked = { path: "Towns/Saltmere.md", lines: { from: 7, to: 9 }, text: "Private passage" };
+    const settle = vi.fn(async () => null);
+    const user = show({ ...notes, activeNote: marked, settle });
+    const select = await screen.findByRole("combobox", { name: "Profile" });
+    await user.type(await input(), "Private draft");
+    expect(requests).toEqual([]);
+    await user.click(screen.getByText("Preview context"));
+    const preview = await screen.findByRole("region", { name: "Message context" });
+    await within(preview).findByText(/Rules.md/);
+    expect(preview).toHaveTextContent("Pinned · Whole note · Towns/Brack.md");
+    expect(preview).toHaveTextContent("Open · Lines 7–9 · Towns/Saltmere.md");
+    expect(preview).toHaveTextContent("Omitted · Missing pin · Gone.md");
+    expect(JSON.stringify(requests)).not.toContain("Private");
+    await user.selectOptions(select, "None");
+    await within(preview).findByText("Profile · None");
+    expect(preview).not.toHaveTextContent("Rules.md");
+    await user.click(screen.getByRole("button", { name: "Unpin Brack" }));
+    expect(preview).not.toHaveTextContent("Brack.md");
+    expect(settle).not.toHaveBeenCalled();
+    expect(chats.has("new")).toBe(false);
+    expect(prompts).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(prompts).toMatchObject([{ text: "Private draft", activeNote: marked, profile: null }]));
+    expect(prompts[0]?.pinned).toBeUndefined();
+  });
 
   test("@ names a note and pins it, two of one name by path, and the marked lines go along", async () => {
     const marked = { path: "Towns/Saltmere.md", lines: { from: 7, to: 9 }, text: "The chain." };

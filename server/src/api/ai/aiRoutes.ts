@@ -27,6 +27,7 @@ router.post("/providers/:id/refresh", aiChatController.refreshProvider);
 router.put("/choice", aiChatController.chooseForNewChats);
 router.put("/favorites", aiChatController.setFavorites);
 router.get("/library", libraryController.getLibrary);
+router.post("/library/context", libraryController.getContext);
 router.post("/library/expand", libraryController.expandPrompt);
 router.post("/library/starters", libraryController.addStarters);
 router.get("/chats", aiChatController.getChats);

@@ -294,25 +294,24 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
     }
   }
 
-  const sendDraft = () => {
-    // A pinned note that is gone is not sent; the one being read is not sent twice.
-    const pinned = draft.pinned.filter(path => area.notePaths.includes(path));
-    const read = area.activeNote;
-    // A prompt is filled in with the note that goes along, so a pinned one is named too.
-    const typed = parseCommand(draft.text)?.command;
-    const isPrompt = library.prompts.some(({ command }) => command === typed);
-    const isSent = read !== null && !draft.activeNoteOff && (isPrompt || read.lines !== undefined || !pinned.includes(read.path));
-    const { newChat } = library;
-    return send(shownTab, draft.text, {
-      ...(isSent && { activeNote: read }), pinned,
-      ...(draft.prompt && { prompt: draft.prompt.path, ...(draft.prompt.readOnly && { readOnly: true }) }),
-      ...(newChat && {
-        ...(library.chosen !== undefined && { profile: library.chosen }),
-        ...(read && newChat.profiles.length > 0 && { beside: read.path }),
-        ...(draft.modelByHand && { modelByHand: true }),
-      }),
-    }, true);
+  // A pinned note that is gone is not sent; the one being read is not sent twice.
+  const pinned = draft.pinned.filter(path => area.notePaths.includes(path));
+  const read = area.activeNote;
+  // A prompt is filled in with the note that goes along, so a pinned one is named too.
+  const typed = parseCommand(draft.text)?.command;
+  const isPrompt = library.prompts.some(({ command }) => command === typed);
+  const isSent = read !== null && !draft.activeNoteOff && (isPrompt || read.lines !== undefined || !pinned.includes(read.path));
+  const { newChat } = library;
+  const along: SentAlong = {
+    ...(isSent && { activeNote: read }), pinned,
+    ...(draft.prompt && { prompt: draft.prompt.path, ...(draft.prompt.readOnly && { readOnly: true }) }),
+    ...(newChat && {
+      ...(library.chosen !== undefined && { profile: library.chosen }),
+      ...(read && newChat.profiles.length > 0 && { beside: read.path }),
+      ...(draft.modelByHand && { modelByHand: true }),
+    }),
   };
+  const sendDraft = () => send(shownTab, draft.text, along, true);
   const running = chat && runningAnswer(chat.messages);
   const last = chat?.messages.at(-1);
   const problem = problems[shownTab];
@@ -389,6 +388,16 @@ export function useChat({ userId, area, isOpen, isVisible, onLock, onRefused }: 
       }
       forget(id);
       return null;
+    },
+    context: {
+      along,
+      omitted: draft.pinned.filter(path => !pinned.includes(path)),
+      request: {
+        providerId: models.baseProviderId, fixed: !newChat,
+        profile: newChat ? along.profile : chat?.profile?.path ?? null,
+        prompt: along.prompt, command: along.prompt ? undefined : typed,
+        beside: along.beside ?? along.activeNote?.path, modelByHand: along.modelByHand || Boolean(chat?.next),
+      },
     },
     send: sendDraft,
     goOn: () => send(shownTab, GO_ON, lastAsked?.role === "user" && lastAsked.readOnly ? { readOnly: true } : {}, false),

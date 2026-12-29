@@ -38,3 +38,22 @@ export interface AiStartersDTO {
   added: string[];
   kept: string[];
 }
+
+/** POST /api/ai/library/context. Only the command is needed from the draft. */
+export interface AiContextRequestDTO {
+  providerId: string;
+  command?: string;
+  prompt?: string;
+  beside?: string;
+  /** For an existing conversation this is its fixed profile, including null for none. */
+  profile?: string | null;
+  fixed: boolean;
+  modelByHand?: boolean;
+}
+
+export interface AiContextDTO {
+  profile: string | null;
+  prompt: string | null;
+  paths: string[];
+  missing: string[];
+}

@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AiContextDTO, AiContextRequestDTO } from "shared/DTO/ai/library.js";
 import type { AiPromptDTO } from "shared/DTO/ai/chats.js";
 import { MAX_AI_PROMPT_LENGTH, type AiChatProfile, type AiModelChoice, type AiNoteContext, type AiUserMessage, type AiWantedModel } from "shared/domain/ai/chat.js";
 import {
@@ -8,7 +9,7 @@ import { findProviderNamed, hasProgram, isProviderId, providerName } from "src/a
 import { ValidationError } from "src/api/HttpErrors.js";
 import { readCatalog } from "../catalog/catalogStore.js";
 import { readLastChoice } from "../catalog/choiceService.js";
-import { profileInstructions, readLibrary, readNoteProfile } from "../library/libraryService.js";
+import { findContextNotes, profileInstructions, readLibrary, readNoteProfile } from "../library/libraryService.js";
 import { quoteSlashCommands } from "./handoff.js";
 import type { LiveChat } from "./liveChats.js";
 
@@ -77,41 +78,35 @@ export async function findTypedPrompt(prompts: readonly AiPrompt[], providerId: 
 /** Nothing was asked in it yet: the next message is its first. */
 export const isUnasked = ({ chat }: LiveChat): boolean => !chat.messages.some(({ role }) => role === "user");
 
-/** A `ValidationError` of this means that nothing is sent and the words stay with the writer. */
-export async function setUpMessage(live: LiveChat, sent: AiUserMessage, wishes: Wishes): Promise<MessageSetup> {
-  const { profile: fixed, next } = live.chat;
-  // Picked by hand, and waiting for this message.
-  let providerId = next?.providerId ?? live.chat.providerId;
-  const isFirst = isUnasked(live);
-  // Only a chat's first message can choose the agent and the model, and a pick by hand goes before both.
-  const isChoosing = isFirst && !wishes.modelByHand && !next;
+/** Resolve the same library entries for a preview and a send. Only sending expands the template. */
+async function selectContext(wishes: AiContextRequestDTO, text: string) {
+  const { providerId } = wishes;
+  const isFirst = !wishes.fixed;
+  const isChoosing = isFirst && !wishes.modelByHand;
   const { prompts, profiles } = await readLibrary();
 
   let profile: AiProfile | null = null;
-  if (!isFirst) profile = profiles.find(candidate => candidate.path === fixed?.path) ?? null;
+  if (!isFirst) profile = profiles.find(candidate => candidate.path === wishes.profile) ?? null;
   else if (typeof wishes.profile === "string") {
     profile = profiles.find(candidate => candidate.path === wishes.profile) ?? null;
     if (!profile) throw new ValidationError("The profile you chose is not in the vault any more. Choose another.");
   } else if (wishes.profile === undefined) {
-    const notePath = wishes.beside ?? sent.activeNote?.path;
+    const notePath = wishes.beside;
     profile = matchProfile(profiles, { notePath, noteProfile: notePath ? await readNoteProfile(notePath) : undefined });
   }
 
   let prompt: AiPrompt | undefined;
-  let words = sent.text;
-  let message = sent;
+  let input: string | undefined;
   if (wishes.prompt !== undefined) {
     prompt = prompts.find(candidate => candidate.path === wishes.prompt);
     if (!prompt) throw new ValidationError("The prompt of this message is not in the vault any more. Take it off to send the words as they are.");
-    message = { ...sent, prompt: { name: prompt.name, path: prompt.path, reviewed: true } };
   } else {
     // A command of the agent goes before a prompt of its name: the agent that answers when no prompt is used.
     const named = isChoosing && profile?.agent ? findProviderNamed(profile.agent) : null;
-    const typed = await findTypedPrompt(prompts, named && hasProgram(named) ? named.id : providerId, sent.text);
+    const typed = await findTypedPrompt(prompts, named && hasProgram(named) ? named.id : providerId, text);
     if (typed) {
       prompt = typed.prompt;
-      words = fillPrompt(prompt, typed.input, sent.activeNote);
-      message = { ...sent, prompt: { name: prompt.name, path: prompt.path } };
+      input = typed.input;
     }
   }
 
@@ -122,6 +117,30 @@ export async function setUpMessage(live: LiveChat, sent: AiUserMessage, wishes: 
     if (named) profile = named;
     else problems.push(`The profile “${prompt.profile}” that the prompt names is not there.`);
   }
+
+  return { profile, prompt, input, problems, isChoosing };
+}
+
+export async function previewContext(request: AiContextRequestDTO): Promise<AiContextDTO> {
+  const { profile, prompt } = await selectContext(request, request.command ? `/${request.command}` : "");
+  const notes = await findContextNotes(profile?.contextNotes ?? []);
+  return { profile: profile?.path ?? null, prompt: prompt?.path ?? null, ...notes };
+}
+
+/** A `ValidationError` of this means that nothing is sent and the words stay with the writer. */
+export async function setUpMessage(live: LiveChat, sent: AiUserMessage, wishes: Wishes): Promise<MessageSetup> {
+  const { profile: fixed, next } = live.chat;
+  // Picked by hand, and waiting for this message.
+  let providerId = next?.providerId ?? live.chat.providerId;
+  const isFirst = isUnasked(live);
+  const { profile, prompt, input, problems, isChoosing } = await selectContext({
+    providerId, fixed: !isFirst, profile: isFirst ? wishes.profile : fixed?.path,
+    beside: wishes.beside ?? sent.activeNote?.path, prompt: wishes.prompt, modelByHand: wishes.modelByHand || Boolean(next),
+  }, sent.text);
+  const words = prompt && input !== undefined ? fillPrompt(prompt, input, sent.activeNote) : sent.text;
+  const message = prompt
+    ? { ...sent, prompt: { name: prompt.name, path: prompt.path, ...(wishes.prompt !== undefined && { reviewed: true }) } }
+    : sent;
 
   const promptFrom = prompt && { ...prompt, from: `the prompt “${prompt.name}”` };
   const profileFrom = profile && { ...profile, from: `the profile “${profile.name}”` };

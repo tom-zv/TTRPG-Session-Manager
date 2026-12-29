@@ -2,7 +2,7 @@ import type {
   AiApprovalAnswerDTO, AiChangesRequestDTO, AiChoiceDTO, AiChangesResultDTO, AiChangeTextsDTO, AiChatsDTO, AiFavoritesDTO, AiLastChoiceDTO,
   AiNewChatDTO, AiPromptDTO, AiProvidersDTO, AiRefreshDTO, AiRenameDTO, AiStopDTO,
 } from "shared/DTO/ai/chats.js";
-import type { AiExpandDTO, AiExpandResultDTO, AiLibraryDTO, AiStartersDTO } from "shared/DTO/ai/library.js";
+import type { AiContextDTO, AiContextRequestDTO, AiExpandDTO, AiExpandResultDTO, AiLibraryDTO, AiStartersDTO } from "shared/DTO/ai/library.js";
 import type { AiDeviceDTO, AiDevicesDTO, AiLockDTO, AiUnlockRequestDTO } from "shared/DTO/ai/types.js";
 import type { AiAreaId, AiChatSnapshot, AiChatSummary, AiModelRef, AiPicture } from "shared/domain/ai/chat.js";
 import { readFailure, requestJson, send } from "src/api/request.js";
@@ -106,3 +106,6 @@ export const expandAiPrompt = (request: AiExpandDTO): Promise<AiExpandResultDTO>
 
 export const addAiStarterNotes = (): Promise<AiStartersDTO> =>
   requestJson(`${AI_URL}/library/starters`, "The notes could not be added", { method: "POST" }, toChatError);
+
+export const previewAiContext = (request: AiContextRequestDTO, signal: AbortSignal): Promise<AiContextDTO> =>
+  requestJson(`${AI_URL}/library/context`, "Could not preview the context", { method: "POST", body: JSON.stringify(request), signal }, toChatError);

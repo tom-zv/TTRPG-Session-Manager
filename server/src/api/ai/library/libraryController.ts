@@ -1,13 +1,13 @@
 import type { NextFunction, Request, Response } from "express";
-import type { AiExpandResultDTO, AiLibraryDTO, AiStartersDTO } from "shared/DTO/ai/library.js";
+import type { AiContextDTO, AiExpandResultDTO, AiLibraryDTO, AiStartersDTO } from "shared/DTO/ai/library.js";
 import { matchProfile } from "shared/domain/ai/library.js";
 import { validateNotePath } from "shared/domain/notes/vaultPath.js";
 import { MAX_AI_PROMPT_LENGTH } from "shared/domain/ai/chat.js";
 import { getArea } from "src/ai/areas/areas.js";
 import { isProviderId } from "src/ai/providers.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import { read, readActiveNote } from "../chats/aiChatController.js";
-import { fillPrompt, findTypedPrompt } from "../chats/messageSetup.js";
+import { read, readActiveNote, readWishes } from "../chats/aiChatController.js";
+import { fillPrompt, findTypedPrompt, previewContext } from "../chats/messageSetup.js";
 import { readLibrary, readNoteProfile } from "./libraryService.js";
 import { addStarterNotes } from "./starterService.js";
 
@@ -22,6 +22,22 @@ async function getLibrary(req: Request, res: Response<AiLibraryDTO>, next: NextF
       profiles: profiles.map(({ name, path, model, agent, readOnly, problems }) => ({ name, path, model, agent, readOnly, problems })),
       matched: matched?.path ?? null,
     });
+  } catch (err) { next(err); }
+}
+
+async function getContext(req: Request, res: Response<AiContextDTO>, next: NextFunction) {
+  try {
+    const providerId = read(req.body, "providerId");
+    const fixed = read(req.body, "fixed");
+    const command = read(req.body, "command");
+    if (typeof providerId !== "string" || !isProviderId(providerId)) throw new ValidationError("Unknown agent");
+    if (typeof fixed !== "boolean") throw new ValidationError("fixed must be true or false");
+    if (command !== undefined && (typeof command !== "string" || command.length > MAX_AI_PROMPT_LENGTH || /\s/.test(command))) {
+      throw new ValidationError("Invalid command");
+    }
+    const wishes = readWishes(req.body);
+    if (wishes.beside !== undefined) getArea("notes").describeContext({ path: wishes.beside }, []);
+    res.json(await previewContext({ providerId, fixed, command, ...wishes }));
   } catch (err) { next(err); }
 }
 
@@ -48,4 +64,4 @@ async function addStarters(_req: Request, res: Response<AiStartersDTO>, next: Ne
   } catch (err) { next(err); }
 }
 
-export default { getLibrary, expandPrompt, addStarters };
+export default { getLibrary, getContext, expandPrompt, addStarters };

@@ -12,7 +12,8 @@ import { ProfileRow } from "./ProfileRow.js";
 import type { NewChatSetup } from "./useLibrary.js";
 import { linksIn, noteName } from "./noteLinks.js";
 import { suggest } from "./suggest.js";
-import type { Draft } from "./useChat.js";
+import { ContextPreview } from "./ContextPreview.js";
+import type { Draft, ShownChat } from "./useChat.js";
 import type { AddedPicture } from "./usePictures.js";
 import styles from "./Composer.module.css";
 
@@ -32,6 +33,7 @@ interface ComposerProps {
   commands: AiCommand[];
   /** Null once the chat has a message. */
   newChat: NewChatSetup | null;
+  context: ShownChat["context"];
   draft: Draft;
   onDraft: (draft: Draft) => void;
   pictures: AddedPicture[];
@@ -52,7 +54,7 @@ interface ComposerProps {
 }
 
 export const Composer = ({
-  chat, area, providerName, models, prompts, commands, newChat, draft, onDraft, pictures, onAddPictures, onRemovePicture, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
+  chat, area, providerName, models, prompts, commands, newChat, context, draft, onDraft, pictures, onAddPictures, onRemovePicture, isBusy, canStop, isOffline, notice, onCloseNotice, onRetry, onSend, onStop, onAnswer, onCover,
 }: ComposerProps) => {
   const input = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
@@ -308,6 +310,7 @@ export const Composer = ({
             })}
           </div>
         )}
+        <ContextPreview context={context} pictures={pictures} />
         <div className={styles.field}>
           <textarea
             ref={input}

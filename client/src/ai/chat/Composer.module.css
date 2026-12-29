@@ -361,3 +361,26 @@
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
 }
+
+.preview {
+  margin: var(--spacing-xs) 0.625rem 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.preview summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.preview summary:hover {
+  color: var(--accent-text);
+}
+
+.sources {
+  max-height: min(10rem, 20vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-block: var(--spacing-xs);
+  line-height: 1.5;
+}
