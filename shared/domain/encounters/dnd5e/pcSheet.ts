@@ -890,7 +890,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   const { entity, context } = input;
   const build = input.build ?? initialPcBuild(entity);
   const items = [...(input.inventory ?? [])];
-  const play = withOneBeastSpell(wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items), input.ranger?.beasts);
+  const play = withOneBeastSpell(wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items), input.ranger?.beastSpellPools);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
     ...privatePaladinHp(build, play, entity.hp, input.currentHp),

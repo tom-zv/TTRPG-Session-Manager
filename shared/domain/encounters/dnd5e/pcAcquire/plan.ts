@@ -15,7 +15,7 @@ import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
   pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickDetail, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
+import { PC_AWARD_MARK, PC_COPY_MARK, pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers, pcUpgradeAnswers, type PcUpgradeAnswer } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered, pcSlotFeatSpells } from "./casting.js";
 import { pcReplacesClassFeature } from "./classReplacements.js";
@@ -133,7 +133,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   // A class or subclass plan counts its own class's copies, so another class's copy of a shared option
   // does not stand in for this one's. A copy without a class link counts for every class.
   const grantClass = isPcOriginKind(option.kind) ? entry?.id : held?.classId;
+  // One that a save marked as added by hand counts only for the owner that gave it.
   const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
+    && (!feature.source.applied?.includes(PC_COPY_MARK) || feature.source.applied.includes(PC_AWARD_MARK + owner))
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   // A repeatable feat a species or background prints is its own copy, as a feat picked for one is: the Human's Magic
   // Initiate does not stand in for the Acolyte's. A copy without a known source counts for either. Any other feat is held

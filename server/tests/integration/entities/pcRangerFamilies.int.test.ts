@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { asiFeatId } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
@@ -48,7 +49,11 @@ async function catalog({ wider = true, extra = [], feats = [], earlier = false }
     ["ranger", "PHB", "Beast Master|PHB"], ["hunter", "WoW", "Beast Master|WoW", "Hunter|WoW"], ...extra);
   // The weapons a mastery award offers come from the item file.
   const { baseitem: baseItems } = JSON.parse(readFileSync(join(pinnedData, "items-base.json"), "utf8")) as { baseitem: object[] };
-  if (wider) return pinnedWorld({ throughLevel: TOP, classFile, baseItems, feats: feats.map(pinnedFeat) }, earlier ? { [PET_SPECIALIZATION]: { metadata: asked } } : {});
+  if (wider) {
+    const records = { throughLevel: TOP, classFile, baseItems, feats: feats.map(pinnedFeat) };
+    const app = await pinnedWorld(records, earlier ? { [PET_SPECIALIZATION]: { metadata: asked } } : {});
+    return { ...app, reimport: () => app.load(records) };
+  }
   // The default sources drop the reprinted books after the converter has resolved every copy.
   const app = await pinnedWorld({});
   const plan = buildPcCatalogImportPlan({
@@ -59,7 +64,7 @@ async function catalog({ wider = true, extra = [], feats = [], earlier = false }
   if (earlier) plan.rows.find(row => row.key === PET_SPECIALIZATION)!.content.metadata = asked;
   const { failed } = await import5eToolsPcCatalog(plan, { revision: "pinned", mode: "upsert", continueOnError: false });
   expect(failed).toEqual([]);
-  return app;
+  return { ...app, reimport: () => Promise.reject(new Error("Only the wider catalog imports again.")) };
 }
 
 interface Path { wider?: boolean; klass?: "Hunter" | "Ranger"; subclass?: string; book?: string; level?: number; extra?: Parameters<typeof pinnedClasses>; feats?: string[]; earlier?: boolean }
@@ -88,12 +93,17 @@ async function world(path: Path = {}) {
     if (response.status !== 200) throw new Error(JSON.stringify(response.body.details ?? response.body.message));
     return app.read();
   };
-  const advance = async (to: number, answer?: Parameters<typeof store>[2]) => {
+  /** `bare`: the build alone, with no acquisition. */
+  const advance = async (to: number, answer?: Parameters<typeof store>[2], bare = false) => {
     const sheet = await app.read();
     const { build } = app.levelTo(sheet, klass, to);
     const levels = build.levels.map((row, i) => sheet.build.levels?.[i] ?? row);
     if (to >= 3) build.classes[0].subclass ??= pcBuildOrigin(master);
     if (!sheet.build.classes.length) build.classes[0].origin = pcBuildOrigin(klass);
+    if (bare) {
+      await app.save({ build: { ...build, levels }, expectedRevision: sheet.revisions.build }).expect(200);
+      return app.read();
+    }
     return store(sheet, { ...build, levels }, answer);
   };
   /** The next level in any class, new or held. */
@@ -465,4 +475,139 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     const again = await app.advance(6);
     expect({ hp: beast(again)?.hp, max: strength(again).max }).toEqual({ hp: 30, max: 41 });
   }, 60_000);
+
+  type App = Awaited<ReturnType<typeof world>>;
+  const rowOf = (sheet: PcSheet, id: number) => sheet.build.features.find(row => row.source.catalogId === id);
+  /** The subclass's level 3 feature, which gives Primal Companion. */
+  const headingOf = (app: App, sheet: PcSheet) => {
+    const mark = rowOf(sheet, app.companion.id)!.source.applied!.find(held => held.startsWith("award.feature:"))!;
+    const row = sheet.build.features.find(held => mark === `award.feature:${held.id}`)!;
+    return { row, option: app.options.find(option => option.id === row.source.catalogId)! };
+  };
+  const byHand = (option: PcCatalogOptionDetail, level: number, id: string): PcFeature => ({ id: id as PcFeatureId, name: option.name, classId: ID, level, category: "class",
+    source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [] });
+  /** A stored build as an earlier version of the app left it. */
+  const older = async (app: App, change: (build: PcSheet["build"]) => void) => {
+    const { build, revisions } = await app.read();
+    change(build);
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, build, revisions.build + 1));
+    return app.read();
+  };
+  const unaward = (feature: PcFeature) => { feature.source.applied = feature.source.applied?.filter(mark => !mark.startsWith("award.")); };
+  const PATHS = [["Hunter", "WoW"], ["Hunter", "XPHB"], ["Ranger", "XPHB"]] as const;
+
+  test("the older counter keeps the beast's spell apart from the encounter and through Undo while Primal Companion is gone", async () => {
+    const app = await world({ level: 5, earlier: true });
+    await app.advance(6, { of: "Pet Specialization", choice: picks("branch.pet-specialization", ["cunning", "Cunning"]) });
+    const alone = await app.rebuild(build => {
+      build.features = build.features.filter(row => row.source.catalogId !== app.companion.id);
+    });
+    expect(alone.ranger?.beasts).toBeUndefined();
+    const counter = alone.build.pools.find(row => row.resourceKey === "beast-cunning")!;
+    const left = (sheet: PcSheet) => sheet.calculated.pools.find(row => row.id === counter.id)?.current;
+    const spend = { kind: "spendPool", poolId: counter.id, amount: 1 };
+    const spent = await app.run(spend);
+    expect([left(spent), spent.play.beastSpellSpent]).toEqual([0, true]);
+    const rested = await app.rest(long);
+    expect([left(rested), rested.play.beastSpellSpent]).toEqual([1, undefined]);
+    await app.run(spend);
+    const five = await app.undo(6, app.options);
+    expect([left(five), five.play.beastSpellSpent]).toEqual([undefined, true]);
+    await app.rest(long);
+    await app.advance(6, { of: "Pet Specialization", choice: picks("branch.pet-specialization", ["cunning", "Cunning"]) });
+    // One made by hand under the same name stays its own.
+    expect((await app.rebuild(build => {
+      build.pools.push({ id: "mine", label: "Beast's Freedom of Movement", source: { name: "Mine" }, capacity: 1, recovery: [{ on: "long", kind: "all" }] } as unknown as (typeof build.pools)[number]);
+    })).ranger?.beasts).toBeUndefined();
+    await wizardEncounter(app);
+    const bound = (await app.read()).build.pools.find(row => row.resourceKey === "beast-cunning")!;
+    expect(await app.refuse({ ...spend, poolId: bound.id })).toMatch(/encounter/);
+    expect((await app.run({ ...spend, poolId: "mine" })).play.beastSpellSpent).toBeUndefined();
+  }, 90_000);
+
+  test("an Update of the new import keeps the older answer without an effect, and its spent use", async () => {
+    const app = await world({ level: 5, earlier: true });
+    const answer = picks("branch.pet-specialization", ["cunning", "Cunning"]);
+    const six = await app.advance(6, { of: "Pet Specialization", choice: answer });
+    const pets = six.build.features.find(row => row.name === "Pet Specialization")!;
+    await app.act({ type: "summon", damage: "slashing", family: "bear" });
+    await app.run({ kind: "spendPool", poolId: six.build.pools.find(row => row.resourceKey === "beast-cunning")!.id, amount: 1 });
+    await app.reimport();
+    const now = (await app.previewOptions()).find(row => row.id === pets.source.catalogId)!;
+    expect(now.metadata.groups).toBeUndefined();
+    const shown = refreshPcOrigin((await app.read()).build, `feature:${pets.id}`, now)!;
+    const updated = await app.run({ kind: "refreshOrigin", originRef: `feature:${pets.id}` });
+    const kept = (sheet: PcSheet) => ({ choices: rowOf(sheet, now.id)?.choices, pools: sheet.build.pools.filter(row => row.resourceKey?.startsWith("beast-")).length,
+      spent: sheet.play.beastSpellSpent, max: strength(sheet).max });
+    const expected = { choices: pets.choices, pools: 0, spent: true, max: 41 };
+    expect(kept(updated)).toEqual(expected);
+    expect(updated).not.toHaveProperty("refreshIssues");
+    expect(shown.features.find(row => row.id === pets.id)?.choices).toEqual(pets.choices);
+    expect(kept((await app.unchanged()).after)).toEqual(expected);
+    expect(kept(await app.rebuild(build => { build.story = { ...build.story, notes: "Tracks at night." }; }))).toEqual(expected);
+    const rested = await app.rest(long);
+    expect(rested.play.beastSpellSpent).toBeUndefined();
+  }, 90_000);
+
+  test.each(PATHS)("a heading added by hand gives no Primal Companion, also once it is gone (%s, Beast Master of %s)", async (klass, book) => {
+    const app = await world({ klass, book });
+    const { row, option } = headingOf(app, await app.read());
+    await app.rebuild(build => { build.features = build.features.filter(held => held.id !== row.id && held.source.catalogId !== app.companion.id); });
+    const manual = byHand(option, 3, "manual");
+    const held = await app.rebuild(build => { build.features.push(manual); });
+    expect(rowOf(held, app.companion.id)).toBeUndefined();
+    const child = await app.saved([app.asks(held, option, undefined, manual.id)]);
+    expect(rowOf(child, app.companion.id)).toBeDefined();
+    expect(child.ranger?.beasts).toBeUndefined();
+    const left = await app.rebuild(build => { build.features = build.features.filter(feature => feature.id !== manual.id); });
+    expect(rowOf(left, app.companion.id)).toBeDefined();
+    expect(left.ranger?.beasts).toBeUndefined();
+    expect((await app.unchanged()).after.ranger?.beasts).toBeUndefined();
+  }, 90_000);
+
+  test.each(PATHS)("an older heading without marks gives the companion that an Update adds, and it outlives that heading (%s, Beast Master of %s)", async (klass, book) => {
+    const app = await world({ klass, book });
+    const { row, option } = headingOf(app, await app.read());
+    const stored = await older(app, build => {
+      unaward(build.features.find(held => held.id === row.id)!);
+      build.features = build.features.filter(held => held.source.catalogId !== app.companion.id);
+    });
+    const { keys } = app.asks(stored, option, undefined, row.id);
+    expect(keys).toHaveLength(1);
+    const updated = await app.run({ kind: "refreshOrigin", originRef: `feature:${row.id}`, keys });
+    const given = rowOf(updated, app.companion.id)!;
+    expect(updated.ranger?.beasts).toMatchObject([{ featureId: given.id }]);
+    const left = await app.rebuild(build => { build.features = build.features.filter(held => held.id !== row.id); });
+    expect(left.ranger?.beasts).toMatchObject([{ featureId: given.id }]);
+    expect((await app.unchanged()).after.ranger?.beasts).toMatchObject([{ featureId: given.id }]);
+  }, 90_000);
+
+  test.each(PATHS)("a copy never becomes the Primal Companion of level 3, and the acquisition gives the award beside it (%s, Beast Master of %s)", async (klass, book) => {
+    const app = await world({ klass, book, level: 2 });
+    const copy = byHand(app.companion, 3, "copy");
+    await app.rebuild(build => { build.features.push(copy); });
+    const bare = await app.advance(3, undefined, true);
+    expect(bare.build.classes[0]).toMatchObject({ level: 3, subclass: { catalogId: app.master.id } });
+    expect(bare.ranger?.beasts).toBeUndefined();
+    await app.undo(3, app.options);
+    const three = await app.advance(3);
+    const [award, ...others] = three.build.features.filter(row => row.source.catalogId === app.companion.id && row.id !== copy.id);
+    expect(others).toEqual([]);
+    expect(three.ranger?.beasts).toMatchObject([{ featureId: award.id }]);
+  }, 90_000);
+
+  test("a copy never becomes Pet Specialization at level 6, and the acquisition gives the award beside it", async () => {
+    const app = await world({ level: 5 });
+    const pets = app.options.find(row => row.name === "Pet Specialization")!;
+    await app.rebuild(build => { build.features.push(byHand(pets, 6, "copy")); });
+    const special = (sheet: PcSheet) => sheet.ranger?.beasts?.[0].warcraft?.specialized;
+    expect(special(await app.advance(6, undefined, true))).toBeUndefined();
+    expect(special((await app.unchanged()).after)).toBeUndefined();
+    await app.undo(6, app.options);
+    expect(special(await app.advance(6))).toBe(true);
+    // Taken off by hand, and a copy added at the next level's save with that level's acquisition.
+    await app.rebuild(build => { build.features = build.features.filter(row => row.source.catalogId !== pets.id); });
+    await app.rebuild(build => { build.features.push(byHand(pets, 6, "again")); });
+    expect(special(await app.advance(7))).toBeUndefined();
+  }, 90_000);
 });

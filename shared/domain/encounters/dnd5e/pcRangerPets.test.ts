@@ -6,7 +6,7 @@ import { pcMasteryMark } from "./pcMastery.js";
 import { PET_FAMILIES, PET_FAMILY_IDS, type PetFamily } from "./pcPetFamilies.js";
 import { beastMaster, companion, petHunter, printed, rangerFixture, rebuilt } from "./pcRanger.testSupport.js";
 import { settleBeastAwards } from "./pcBeastAwards.js";
-import { activeSpecialization, beastMastery, beastMax, primalBeastCasting, primalBeastStats, primalCompanion, settlePrimalBeast } from "./pcRangerBeast.js";
+import { activeSpecialization, beastMastery, beastMax, primalBeastCasting, primalBeastStats, primalCompanion, settlePrimalBeast, settleRangerPlay } from "./pcRangerBeast.js";
 import { applyPcSheetCommand } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
 import { validatePcSheetCommand } from "./pcSheetValidation.js";
@@ -303,6 +303,38 @@ describe("the counter an earlier Build granted for the beast's spell", () => {
     expect(pool(bound, "spendPool")).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
     expect(cast(bound)).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
   });
+
+  /** The character as a save leaves it once `change` was made to its build. */
+  const saved = (sheet: PcSheet, change: (build: PcBuild) => void) => {
+    const build = structuredClone(sheet.build);
+    change(build);
+    return rebuilt(sheet, build, settleRangerPlay(sheet.play, { stored: sheet.build, moved: sheet.build, build }, printed));
+  };
+  const without = (...ids: number[]) => (build: PcBuild) => {
+    build.features = build.features.filter(row => !ids.includes(row.source.catalogId ?? 0));
+  };
+
+  test("is still the beast's use after Primal Companion was withdrawn", () => {
+    const alone = saved(answered(), without(printed.companion));
+    expect([alone.ranger?.beasts, left(alone)]).toEqual([undefined, 1]);
+    const authority = { kind: "live", encounterId: 1, instanceId: 2, vitals: alone.vitals, combat: { conditions: [] } } as unknown as PcSheet["context"]["authority"];
+    const bound = { ...alone, context: { ...alone.context, authority } };
+    expect(pool(bound, "spendPool")).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
+    expect(pool(bound, "spendPool", mine).ok).toBe(true);
+    const spent = after(alone, pool(alone, "spendPool"));
+    expect([left(spent), spent.play.beastSpellSpent]).toEqual([0, true]);
+    const napped = after(spent, sleep(spent, short));
+    expect([left(napped), napped.play.beastSpellSpent]).toEqual([0, true]);
+    const slept = after(spent, sleep(spent, plainLong));
+    expect([left(slept), slept.play.beastSpellSpent]).toEqual([1, undefined]);
+    // The counter goes with its feature. The use stays spent, also one that only the counter recorded.
+    const drop = (build: PcBuild) => {
+      without(printed.companion, printed.petSpecialization)(build);
+      build.pools = build.pools.filter(row => row.id !== haste);
+    };
+    expect(saved(spent, drop).play.beastSpellSpent).toBe(true);
+    expect(saved(rebuilt(alone, alone.build, { ...alone.play, spent: { [haste]: 1 } }), drop).play.beastSpellSpent).toBe(true);
+  });
 });
 
 describe("the award itself gives the feature", () => {
@@ -343,7 +375,7 @@ describe("the award itself gives the feature", () => {
     expect(grants(held, build)).toMatchObject([{ featureId: companion }]);
   });
 
-  test("a hand-added Pet Specialization specializes nothing once the award is gone, and reaching the level again earns it", () => {
+  test("a hand-added Pet Specialization specializes nothing once the award is gone, also when the level is reached again", () => {
     const held = petHunter(6);
     const specialized = (build: PcBuild) => !!grants(held, build)?.[0].warcraft?.specialized;
     const added = structuredClone(held.build);
@@ -356,7 +388,7 @@ describe("the award itself gives the feature", () => {
     const five = structuredClone(left);
     five.classes[0].level = 5;
     const six = settleBeastAwards(settleBeastAwards(left, five, printed), left, printed);
-    expect(specialized(six)).toBe(true);
+    expect(specialized(six)).toBe(false);
   });
 
   test("an award of another owner is not this class's", () => {

@@ -53,15 +53,14 @@ export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): Prim
   return build.classes.flatMap((entry): PrimalBeastGrant[] => {
     const { id, level } = entry;
     const branch = beastBranch(entry, printed);
-    const feature = branch && beastFeature(build, id, companion);
+    const feature = branch && beastFeature(build, id, companion, printed);
     if (!feature) return [];
     const { warcraft, direct } = branch;
     const answer = feature.choices.find(choice => isBeastFormChoice(choice.key))?.selections[0]?.key;
     const form = answer === undefined ? undefined : FORMS[answer];
-    const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization);
-    const spellPools = direct ? linkedBeastPools(build, petSpecialization) : [];
+    const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization, printed);
     return [{ classId: id, featureId: feature.id, ...(form && { form }), ...(warcraft && { warcraft: {
-      ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build), ...(spellPools.length && { spellPools }),
+      ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build),
     } }) }];
   });
 }
@@ -113,10 +112,10 @@ export function settlePrimalBeast(play: PcPlayState, grants: readonly PrimalBeas
 export function settleRangerPlay(
   play: PcPlayState, { stored, moved, build }: { stored: PcBuild | null; moved: PcBuild | null; build: PcBuild }, printed: BeastPrintings | undefined,
 ): PcPlayState {
-  const before = stored && printed ? primalBeastGrants(stored, printed) : [];
+  const pools = (held: PcBuild | null) => held ? linkedBeastPools(held, printed?.petSpecialization) : [];
   const grants = printed ? primalBeastGrants(build, printed) : [];
   // A use counted by a counter that goes with this save stays used.
-  const spent = withOneBeastSpell(withOneBeastSpell(play, before), grants);
+  const spent = withOneBeastSpell(withOneBeastSpell(play, pools(stored)), pools(build));
   return settlePrimalBeast(followBeastMastery(spent, stored, moved, build), grants, build);
 }
 
@@ -249,7 +248,7 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       if (!hp) return refuse("The beast has fallen.");
       if (beast.apart) return refuse("The beast must be within 60 feet of you.");
       if (sheet.play.beastSpellSpent) return refuse(`The beast can cast ${SPECIALIZATIONS[pet.specialization].spell} again when you finish a Long Rest.`, "resource");
-      return { change: { play: withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beasts) } };
+      return { change: { play: withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beastSpellPools) } };
     }
   }
   if (!hp) return refuse("The beast has fallen. Revive it, or replace it when you finish a Long Rest.");

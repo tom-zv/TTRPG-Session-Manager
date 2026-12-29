@@ -2,6 +2,7 @@ import type { PcBuild, PcClass, PcSheet, PcSpell, PcSpellView } from "shared/DTO
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import { same } from "./pcAcquire/origins.js";
 import type { BeastPrintings } from "./pcBeastAwards.js";
+import { linkedBeastPools } from "./pcBeastSpell.js";
 import { primalBeastGrants } from "./pcRangerBeast.js";
 import { PC_SPELL_MARK, pcSpellMarks, type PcGrantSpell } from "./pcSpellGrants.js";
 
@@ -79,7 +80,8 @@ export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcShee
     grants.marks.push({ sourceId, spellId: spell.id, ...(eligible && { poolId: pools[0].id }) });
   }
   const beasts = primalBeastGrants(build, printed);
-  if (beasts.length) return { ...grants, beasts };
+  const beastSpellPools = linkedBeastPools(build, printed.petSpecialization);
+  if (beasts.length || beastSpellPools.length) return { ...grants, ...(beasts.length && { beasts }), ...(beastSpellPools.length && { beastSpellPools }) };
   return grants.shortRest || grants.reserved.length || grants.marks.length ? grants : undefined;
 }
 

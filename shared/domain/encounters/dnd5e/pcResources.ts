@@ -254,7 +254,7 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   setPoolSpent(spent, pool, count);
   const play = { ...sheet.play, spent };
   if (!beastSpell) return { change: { play } };
-  return { change: { play: count ? withOneBeastSpell(play, sheet.ranger?.beasts) : withBeastSpellReady(play, sheet.ranger?.beasts) } };
+  return { change: { play: count ? withOneBeastSpell(play, sheet.ranger?.beastSpellPools) : withBeastSpellReady(play, sheet.ranger?.beastSpellPools) } };
 }
 
 function tradeUse(sheet: PcSheet, payerId: PcPoolId, poolId: PcPoolId, amount: number, repeat = false): Plan {
@@ -600,7 +600,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   if (typeof druidResult === "string") return conflict("resource", druidResult, "play");
   const beastIssue = restPrimalBeast(sheet, rested, benefits);
   if (beastIssue) return beastIssue;
-  if (long) for (const { warcraft } of sheet.ranger?.beasts ?? []) warcraft?.spellPools?.forEach(id => delete spent[id]);
+  if (long) for (const id of sheet.ranger?.beastSpellPools ?? []) delete spent[id];
   // Let departing forms remove their own temporary HP before offering the Blood rune.
   let tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
   const reduceExhaustion = long ? !build.rest?.keepExhaustion : sheet.ranger?.shortRest

@@ -91,7 +91,9 @@ function Summon({ desk, grant, openFeature }: { desk: Desk; grant: PrimalBeastGr
   const { sheet, context } = usePcSheetAdapter();
   const [picked, pick] = useState<BeastDamage>();
   const [pet, setPet] = useState<PetDraft>({});
-  const choosePet = (next: PetDraft) => setPet({ ...next, featureId: grant.featureId });
+  // Only an answer about the mastery is made for the feature as it is now. A family or taming keeps an earlier one's.
+  const choosePet = (next: PetDraft) => setPet({ ...next, featureId: pet.featureId ?? grant.featureId });
+  const chooseMastery = (next: PetDraft) => setPet({ ...next, featureId: grant.featureId });
   const open = !!beastMastery(sheet)?.open;
   // Another window can take the picked mastery, close its choice or give the feature anew. The player then decides again.
   const outdated = (!!pet.featureId && pet.featureId !== grant.featureId) || lostMastery(grant, pet) || (!!pet.mastery && !open);
@@ -107,10 +109,10 @@ function Summon({ desk, grant, openFeature }: { desk: Desk; grant: PrimalBeastGr
     <p>{grant.warcraft ? "Choose its pet family and appearance." : "Choose what animal it looks like."} It appears in an empty space within 5 ft.</p>
     {grant.warcraft && <FamilyChoice grant={grant} value={pet} change={choosePet} />}
     {form && !onlyDamage(form) && <Pick<BeastDamage> label="Strike damage" choices={damageChoices(form)} value={picked} change={pick} />}
-    {pet.family && open && <MasteryChoice grant={grant} family={pet.family} value={pet} change={choosePet} />}
+    {pet.family && open && <MasteryChoice grant={grant} family={pet.family} value={pet} change={chooseMastery} outdated={outdated} />}
     {outdated && <>
       <p role="alert">Your character has changed since you made this choice. Choose the weapon mastery again, or give up none.</p>
-      <div className={styles.line}><Button size="sm" onClick={() => choosePet({ ...pet, mastery: open ? "none" : undefined })}>Give up none</Button></div>
+      <div className={styles.line}><Button size="sm" onClick={() => chooseMastery({ ...pet, mastery: open ? "none" : undefined })}>Give up none</Button></div>
     </>}
     {bound && <p className={styles.hint}>Summon it on your sheet after this encounter.</p>}
     {down && <p className={styles.hint}>You can summon it once you have at least 1 HP.</p>}

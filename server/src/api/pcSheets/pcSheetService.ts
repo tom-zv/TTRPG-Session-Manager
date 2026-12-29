@@ -62,7 +62,7 @@ import {
   attachItemRules, newInventoryRowId, projectInventory, readInventory, storeLockedInventory,
 } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import {
-  readPcCurrentHp, readPcItemRules,
+  readPcCurrentHp, readPcItemRules, readRangerPrintings,
   readPcSheetRow, storePcBuild, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 import { clampPcCurrentHp, normalizePcBuildOverrides, pcStatBlockFields } from "./pcStatBlock.js";
@@ -80,7 +80,7 @@ import { huntersMarks } from "./pcRangerMarkModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
+import { addsLinkedFeature, settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
@@ -269,6 +269,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const constitution = unmoved ? heldScores.con : counted("con");
     state = await resolver.releasedSpeeds(stored, pcReconcileTraits(stored, state));
     picks.see(state.build);
+    // A copy added by hand is told apart first, so that these give the award itself.
+    const printed = save.acquire?.length ? await savedPrintings(connection, stored, state.build) : undefined;
+    if (printed) state = { ...state, build: settleBeastAwards(stored, state.build, printed) };
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
@@ -408,6 +411,11 @@ function savedCurrentHp(locked: LockedSheet, maximum: number | undefined, raised
   return clampPcCurrentHp(locked.currentHp, maximum);
 }
 
+/** The Ranger's printed features, for a save that holds one or adds a linked feature that could be a copy of one. */
+const savedPrintings = async (connection: PoolConnection, stored: PcBuild | null, build: PcBuild) =>
+  (stored && await rangerPrintings(connection, stored)) ?? await rangerPrintings(connection, build)
+    ?? (addsLinkedFeature(stored, build) ? await readRangerPrintings(connection) : undefined);
+
 /**
  * Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged.
  * `confirmed.unprepared`, the preparations a confirmed level change showed it would unprepare, must match the locked trim
@@ -422,7 +430,7 @@ async function storeBuild(
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
   const held = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, resolved);
-  const printed = (held && await rangerPrintings(connection, held)) ?? await rangerPrintings(connection, resolved);
+  const printed = await savedPrintings(connection, held, resolved);
   if (printed) resolved = settleBeastAwards(held, resolved, printed);
   const workshop = await reconcileArtificerBuild(connection, locked, pcWithoutLostArmorFormula(held, resolved), confirmed.effect?.play);
   const settledArmor = workshop.build;

@@ -866,6 +866,8 @@ export interface PcSheet {
     tireless: PcPoolId[];
     shortRest: boolean;
     beasts?: PrimalBeastGrant[];
+    /** Counters an earlier Build granted for the beast's spell. Each is the same single use as `play.beastSpellSpent`. */
+    beastSpellPools?: PcPoolId[];
   };
   /** While an encounter holds the character: the copies of an official Hunter's Mark. A cast has to say who the quarry is, or that they are off the board. */
   huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];

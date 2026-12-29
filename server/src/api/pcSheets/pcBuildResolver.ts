@@ -13,6 +13,7 @@ import { holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrinting
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { druidCircleIssue } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { readRangerPrintings } from "./pcSheetModel.js";
+import { OLD_SPECIALIZATION_CHOICE } from "shared/domain/encounters/dnd5e/pcBeastSpell.js";
 import { mistyWandererGrant } from "./pcRangerGrants.js";
 import { druidWalkerGrant } from "./pcDruidGrants.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
@@ -1218,6 +1219,11 @@ export class BuildResolver {
           // A label stored while the package's spell was not to be named is the option's own again once it can be.
           choices.push(choice.selections[0].label === PC_NAMED_SPELL_LABEL && picked.label !== PC_NAMED_SPELL_LABEL
             ? { ...choice, selections: [{ ...choice.selections[0], label: picked.label }] } : choice);
+          continue;
+        }
+        // The specialization an earlier Build asked for has no effect, and Update keeps it as it was.
+        if (!group && choice.key === OLD_SPECIALIZATION_CHOICE && (await readRangerPrintings(this.connection)).petSpecialization === detail.id) {
+          choices.push(choice);
           continue;
         }
         dropped.push(choice);

@@ -44,9 +44,10 @@ export function FamilyChoice({ grant, value, change }: { grant: PrimalBeastGrant
   </>;
 }
 
-/** One held weapon mastery for the beast's. `family`: of the beast that will be present. `asks`: a different family needs an answer. */
-export function MasteryChoice({ grant, family, value, change, asks }: {
-  grant: PrimalBeastGrant; family?: PetFamily; value: PetDraft; change(value: PetDraft): void; asks?: boolean;
+/** One held weapon mastery for the beast's. `family`: of the beast that will be present. `asks`: a different family needs an answer.
+ * `outdated`: the picked answer no longer counts, so none is shown and each can be picked anew. */
+export function MasteryChoice({ grant, family, value, change, asks, outdated }: {
+  grant: PrimalBeastGrant; family?: PetFamily; value: PetDraft; change(value: PetDraft): void; asks?: boolean; outdated?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
   const held = beastMastery(sheet);
@@ -54,10 +55,10 @@ export function MasteryChoice({ grant, family, value, change, asks }: {
   if (!held || (!masteries.length && !held.given)) return <p className={styles.hint}>You have no weapon mastery to give up for the beast’s.</p>;
   const { given } = held;
   const idle = needsMasteryAnswer(given, family);
-  const kept: [string, string][] = given && !(asks && idle)
+  const kept: [string, string][] = given && !outdated && !(asks && idle)
     ? [["", `No change · ${held.pick?.label ?? "a weapon"} stays given up${idle ? `, only for a ${PET_FAMILIES[given.family].name}` : ""}`]] : [];
-  const choices: [string, string][] = given ? [...kept, ["none", "Give up none"]] : [["", "Give up none"]];
-  const picked = value.mastery;
+  const choices: [string, string][] = given || outdated ? [...kept, ["none", "Give up none"]] : [["", "Give up none"]];
+  const picked = outdated ? undefined : value.mastery;
   return <>
     <Pick<string> label={`Weapon mastery to give up${family ? ` for ${PET_FAMILIES[family].mastery}` : ""}`} value={!picked || picked === "none" ? picked ?? "" : masteryKey(picked)}
       choices={[...choices, ...(family ? masteries.map(pick => [masteryKey(pick), pick.label] as [string, string]) : [])]}

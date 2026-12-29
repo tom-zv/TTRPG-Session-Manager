@@ -151,15 +151,15 @@ test("a Long Rest that brings the same family keeps an untouched mastery", async
 });
 
 /** The first summon with Longbow picked, before another window's change arrives. */
-async function watchedSummon(change: (sheet: PcSheet) => PcSheet) {
+async function watchedSummon(change: (sheet: PcSheet) => PcSheet, family: "bat" | "blood-beast" = "bat") {
   const user = userEvent.setup();
   const { recorder } = renderSheet(adapter => <><PlayTab layout="compact" variant="full" /><button onClick={() => void adapter.refresh()}>Watch</button></>, {
     sheet: hunter(), refresh: current => ({ ...change(hunter()), revisions: { ...current.revisions, build: current.revisions.build + 1 } }),
   });
   await user.click(button(/^Primal Companion/));
-  await user.selectOptions(pick("Pet family"), "bat");
-  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Longbow");
-  expect(button("Summon")).toBeEnabled();
+  await user.selectOptions(pick("Pet family"), family);
+  await user.selectOptions(pick(/Weapon mastery to give up/), "Longbow");
+  expect(button("Summon")).toHaveProperty("disabled", family !== "bat");
   screen.getByText("Watch").click();
   expect(await screen.findByRole("alert")).toHaveTextContent(/changed/);
   expect(button("Summon")).toBeDisabled();
@@ -167,6 +167,10 @@ async function watchedSummon(change: (sheet: PcSheet) => PcSheet) {
   expect(recorder.runs).toHaveLength(0);
   return { user, recorder };
 }
+const anew = (sheet: PcSheet) => {
+  sheet.ranger!.beasts![0].featureId = "later" as PcFeatureId;
+  return sheet;
+};
 const withoutLongbow = (sheet: PcSheet) => {
   const { masteries } = sheet.ranger!.beasts![0].warcraft!;
   masteries.splice(0, 1);
@@ -188,11 +192,34 @@ test("a mastery that another window took away stops the summon until the player 
   expect(recorder.runs[0]).toMatchObject({ action: { mastery: { weapon: "weapon:shortsword" } } });
 });
 
+test("taming or choosing a family never renews a mastery picked for an earlier Primal Companion", async () => {
+  const { user, recorder } = await watchedSummon(anew, "blood-beast");
+  const blocked = async () => {
+    expect(screen.getByRole("alert")).toHaveTextContent(/changed/);
+    expect(button("Summon")).toBeDisabled();
+    await user.click(button("Summon"));
+    expect(recorder.runs).toHaveLength(0);
+  };
+  await user.click(screen.getByRole("checkbox", { name: /confirmed this with my GM/ }));
+  await blocked();
+  await user.selectOptions(pick("Pet family"), "bat");
+  await blocked();
+  // The same weapon counts once it is picked for the present one.
+  await user.selectOptions(pick(/Weapon mastery to give up for Vex/), "Longbow");
+  await user.click(button("Summon"));
+  expect(recorder.runs).toMatchObject([{ action: { type: "summon", family: "bat", mastery: longbow } }]);
+});
+
+test("giving up none after a new Primal Companion lets the tamed beast come without the earlier mastery", async () => {
+  const { user, recorder } = await watchedSummon(anew, "blood-beast");
+  await user.click(screen.getByRole("checkbox", { name: /confirmed this with my GM/ }));
+  await user.click(button("Give up none"));
+  await user.click(button("Summon"));
+  expect(recorder.runs).toMatchObject([{ action: { type: "summon", family: "blood-beast", tamed: true, mastery: "none" } }]);
+});
+
 test("a Primal Companion that was given anew stops a summon prepared for the earlier one", async () => {
-  const { recorder } = await watchedSummon(sheet => {
-    sheet.ranger!.beasts![0].featureId = "later" as PcFeatureId;
-    return sheet;
-  });
+  const { recorder } = await watchedSummon(anew);
   expect(button("Summon")).toBeDisabled();
   expect(recorder.runs).toHaveLength(0);
 });

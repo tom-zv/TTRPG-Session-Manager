@@ -17,8 +17,6 @@ export interface PrimalBeastGrant {
     specialized?: true;
     /** The weapon masteries the character holds, any of which can pay for the beast's. */
     masteries: WeaponMasteryPick[];
-    /** Counters an earlier Build granted for the beast's spell. Each is the same single use as `beastSpellSpent`. */
-    spellPools?: PcPoolId[];
   };
 }
 

@@ -8,7 +8,7 @@ import { pcSpellMark } from "./pcSpellGrants.js";
 
 export const favored = "favored" as PcManualPoolId;
 export const tireless = "tireless" as PcManualPoolId;
-export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31, hunter: 2, beastMastery: 32, petSpecialization: 33 };
+export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31, hunter: 2, beastMastery: 32, petSpecialization: 33, heading: 34 };
 
 export const companion = "companion" as PcFeatureId;
 /** The revised Beast Master's level 3 feature with its saved answer, as the import and the Build dialog leave it. */
