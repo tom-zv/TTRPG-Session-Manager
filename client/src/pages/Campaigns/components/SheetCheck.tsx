@@ -18,14 +18,20 @@ type Saved =
 
 /**
  * What decides whether a player's sheet read answers: an active campaign, membership, the character
- * in its party, control of it, and the character not deleted (the sheet's inventory read refuses a
- * deleted one). The GM's Compendium list plays no part: prep also lists party characters outside it.
+ * in its party, control of it, and the character still available. Prep leaves one out when it was
+ * deleted, or left the party or stopped being a PC since the party read. The GM's Compendium list
+ * plays no part: prep also lists party characters outside it.
  */
 async function readSaved(campaignId: number, signal: AbortSignal): Promise<Saved> {
   const campaign = (await listCampaigns(signal)).find(each => each.id === campaignId);
   if (!campaign || campaign.archived) return { closed: true };
   const [members, party] = await Promise.all([listCampaignMembers(campaignId, signal), listCampaignParty(campaignId, signal)]);
-  // After the party, so a character added meanwhile is not taken for a deleted one.
+  // The party says who was on the roster when it was read. A roster that disagrees was read at another moment.
+  const roster = new Set(members.map(member => member.userId));
+  if (party.some(pc => pc.controllers.some(controller => controller.member !== roster.has(controller.userId)))) {
+    throw new Error("The roster changed during the check. Check again.");
+  }
+  // After the party, so a character added meanwhile is not taken for an unavailable one.
   const prep = await requestJson<EncounterPrep>(
     `/api/dnd5e/encounters/prep?campaignId=${campaignId}`, "Could not check the characters", { signal },
   );
@@ -80,7 +86,8 @@ function SheetCheckDialog({ campaign, returnFocusRef, onClose }: {
           : <SheetCheckResult {...saved} />)}
         <div className="dialog-buttons">
           <Button ref={close} onClick={onClose}>Close</Button>
-          <Button variant="primary" onClick={() => void check.refetch()}>Check again</Button>
+          {/* A first read still under way would be joined, not replaced, so it has to finish first. */}
+          <Button variant="primary" disabled={check.fetchStatus !== "idle"} onClick={() => void check.refetch()}>Check again</Button>
         </div>
       </div>
     </Dialog>
@@ -92,9 +99,14 @@ function SheetCheckResult({ members, party, kept }: Extract<Saved, { closed: fal
   // Characters no player on the roster runs, and controllers from outside it: neither shows under a player.
   const gaps = party.flatMap(pc => {
     const outside = pc.controllers.filter(controller => !roster.has(controller.userId));
-    const lines = outside.map(controller => `${pc.name}: ${controller.username} runs it but is not on the roster, so cannot open it here.`);
-    if (pc.controllers.length === 0) lines.push(`${pc.name}: no player runs it.`);
-    if (!kept.has(pc.entityId) && outside.length === pc.controllers.length) lines.push(`${pc.name}: deleted, so no player can open it.`);
+    const lines = outside.map(controller => ({
+      key: `${pc.entityId}-${controller.userId}`,
+      text: `${pc.name}: ${controller.username} runs it but is not on the roster, so cannot open it here.`,
+    }));
+    if (pc.controllers.length === 0) lines.push({ key: `${pc.entityId}-nobody`, text: `${pc.name}: no player runs it.` });
+    if (!kept.has(pc.entityId) && outside.length === pc.controllers.length) {
+      lines.push({ key: `${pc.entityId}-unavailable`, text: `${pc.name}: unavailable, so no player can open it.` });
+    }
     return lines;
   });
 
@@ -113,7 +125,7 @@ function SheetCheckResult({ members, party, kept }: Extract<Saved, { closed: fal
                       const others = pc.controllers.filter(controller => controller.userId !== member.userId);
                       return (
                         <li key={pc.entityId}>
-                          {pc.name}: {kept.has(pc.entityId) ? "can open" : "unavailable, the character was deleted"}
+                          {pc.name}: {kept.has(pc.entityId) ? "can open" : "unavailable"}
                           {others.length > 0 && ` (shared with ${others.map(controller => controller.username).join(", ")})`}
                         </li>
                       );
@@ -128,7 +140,7 @@ function SheetCheckResult({ members, party, kept }: Extract<Saved, { closed: fal
       {party.length === 0 && <p>No characters in this party.</p>}
       {gaps.length > 0 && (
         <ul className={styles.checkList} aria-label="Other characters and controllers">
-          {gaps.map(gap => <li key={gap}>{gap}</li>)}
+          {gaps.map(gap => <li key={gap.key}>{gap.text}</li>)}
         </ul>
       )}
       <p className={styles.hint}>From the saved roster, party and Played by. Nothing was changed. To correct something, use this card, then check again.</p>

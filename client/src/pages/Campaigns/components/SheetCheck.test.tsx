@@ -3,7 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { EncounterPrep } from "shared/DTO/encounterPrep.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -23,12 +23,12 @@ const pc = (entityId: number, name: string, ...userIds: number[]): CampaignParty
 let campaigns: CampaignDTO[];
 let roster: Record<number, number[]>;
 let party: Record<number, CampaignPartyMemberDTO[]>;
-let deleted: number[];
+let unlisted: number[];
 let writes: string[];
 
 const prepBody = (campaignId: number): EncounterPrep => ({
   campaignId,
-  templates: party[campaignId].filter(each => !deleted.includes(each.entityId)).map(each => ({
+  templates: party[campaignId].filter(each => !unlisted.includes(each.entityId)).map(each => ({
     templateId: each.entityId, name: each.name, role: "pc", partyMember: true, source: "homebrew", hp: 10, size: "medium",
     imported: false, locallyEdited: false, creatureType: null, featuredNpc: false, cr: null, hpFormula: null, dexterity: null, pcLevel: null,
   })),
@@ -45,7 +45,7 @@ beforeEach(() => {
     11: [pc(100, "Bram", 2), pc(101, "Aria"), pc(102, "Cora", 9), pc(103, "Dell", 2, 4), pc(104, "Elm", 2)],
     12: [pc(200, "Gale", 3)],
   };
-  deleted = [104];
+  unlisted = [104];
   writes = [];
   server.events.on("request:start", recordWrites);
   server.use(
@@ -93,7 +93,7 @@ function holdPrep() {
 }
 
 describe("the GM's check of player sheets", () => {
-  test("shows who can open what, with spectators, shared, deleted and unrostered gaps, and writes nothing", async () => {
+  test("shows who can open what, with spectators, shared, unavailable and unrostered gaps, and writes nothing", async () => {
     const user = userEvent.setup();
     render();
     const dialog = await openCheck(user);
@@ -102,13 +102,60 @@ describe("the GM's check of player sheets", () => {
 
     expect(row("bea")).toHaveTextContent("Bram: can open");
     expect(row("bea")).toHaveTextContent("Dell: can open (shared with cy)");
-    expect(row("bea")).toHaveTextContent("Elm: unavailable, the character was deleted");
+    expect(row("bea")).toHaveTextContent("Elm: unavailable");
     expect(row("cy")).toHaveTextContent("Dell: can open (shared with bea)");
     expect(row("watcher")).toHaveTextContent(/No character in this party.*spectator/);
     const gaps = dialog.getByRole("list", { name: "Other characters and controllers" });
     expect(gaps).toHaveTextContent("Aria: no player runs it.");
     expect(gaps).toHaveTextContent("Cora: outsider runs it but is not on the roster");
     expect(writes).toEqual([]);
+  });
+
+  test("calls a character prep leaves out unavailable without guessing why, one line for each of the same name", async () => {
+    const user = userEvent.setup();
+    const errors = vi.spyOn(console, "error");
+    party[11] = [pc(101, "Aria"), pc(106, "Aria")];
+    unlisted = [106];
+    render();
+    const dialog = await openCheck(user);
+    const gaps = await dialog.findByRole("list", { name: "Other characters and controllers" });
+
+    expect(within(gaps).getAllByRole("listitem").map(each => each.textContent)).toEqual([
+      "Aria: no player runs it.", "Aria: no player runs it.", "Aria: unavailable, so no player can open it.",
+    ]);
+    expect(dialog.queryByText(/deleted/)).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  test.each([
+    ["the party still counts a player the roster dropped", () => { roster[11] = [3, 4]; }],
+    ["the roster has a player the party did not count", () => {
+      party[11] = [{ entityId: 100, name: "Bram", controllers: [{ userId: 2, username: "bea", member: false }] }];
+    }],
+  ])("claims no access when %s", async (_, disagree) => {
+    const user = userEvent.setup();
+    disagree();
+    render();
+    const dialog = await openCheck(user);
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Not checked. The roster changed during the check.");
+    expect(dialog.queryByText(/can open/)).toBeNull();
+  });
+
+  test("offers Check again only once the first read has finished, then reads anew", async () => {
+    const user = userEvent.setup();
+    render();
+    const release = holdPrep();
+    const dialog = await openCheck(user);
+    const again = dialog.getByRole("button", { name: "Check again" });
+    expect(again).toBeDisabled();
+
+    party[11] = [...party[11], pc(105, "Fen", 3)];
+    release();
+    await waitFor(() => expect(again).toBeEnabled());
+    await user.click(again);
+    expect(await dialog.findByText(/Fen: can open/)).toBeInTheDocument();
   });
 
   test("reads again on Check again, on reopening and on return to the page", async () => {
@@ -121,13 +168,13 @@ describe("the GM's check of player sheets", () => {
     await user.click(dialog.getByRole("button", { name: "Check again" }));
     expect(await dialog.findByText(/Fen: can open/)).toBeInTheDocument();
 
-    deleted = [105];
+    unlisted = [105];
     await user.click(dialog.getAllByRole("button", { name: "Close" })[1]);
     dialog = await openCheck(user);
     expect(await dialog.findByText(/Fen: unavailable/)).toBeInTheDocument();
 
     act(() => navigate("/compendium"));
-    deleted = [];
+    unlisted = [];
     act(() => navigate("/campaigns"));
     expect(await dialog.findByText(/Fen: can open/)).toBeInTheDocument();
   });
@@ -166,7 +213,7 @@ describe("the GM's check of player sheets", () => {
     expect(dialog.queryByText(/Bram/)).toBeNull();
     await user.click(dialog.getAllByRole("button", { name: "Close" })[1]);
 
-    deleted = [100];
+    unlisted = [100];
     dialog = await openCheck(user);
     await waitFor(() => expect(dialog.getByText(/Bram: unavailable/)).toBeInTheDocument());
   });
