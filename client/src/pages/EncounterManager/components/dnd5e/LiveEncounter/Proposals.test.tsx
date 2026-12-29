@@ -93,7 +93,7 @@ beforeEach(() => {
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(3, {
     id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
-    entityStates: [{ ...entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33 }), controllerRevision: 2 },
+    entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33 }),
       entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 40, currentHp: 40 }),
       entity({ instanceId: ORC, templateId: orc.templateId, maxHp: 40, currentHp: 40, hidden: true })],
   }) }));
