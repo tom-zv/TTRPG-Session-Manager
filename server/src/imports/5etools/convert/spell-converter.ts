@@ -58,6 +58,36 @@ const AREA_SHAPES: Record<string, (size: string) => string> = {
 
 const FEET_PER_MILE = 5280;
 
+type TagField = "spellAttack" | "savingThrow" | "conditionInflict";
+
+interface TagCorrection {
+  page: number;
+  field: TagField;
+  /** The pinned record's values. Any other value is upstream's newer word and stays. */
+  from: readonly string[];
+  to: readonly string[];
+}
+
+// XPHB records whose tag fields disagree with the printed spell, by lowercase name. A tag names an effect
+// the spell can have, not one every casting has.
+const XPHB_TAG_CORRECTIONS = new Map<string, TagCorrection>([
+  ["conjure fey", { page: 255, field: "spellAttack", from: [], to: ["M"] }],
+  ["contact other plane", { page: 255, field: "conditionInflict", from: [], to: ["incapacitated"] }], // the caster
+  ["demiplane", { page: 261, field: "conditionInflict", from: [], to: ["prone"] }], // leaving, by choice
+  ["earthquake", { page: 267, field: "savingThrow", from: ["constitution", "dexterity"], to: ["dexterity"] }],
+  ["eyebite", { page: 270, field: "conditionInflict", from: ["frightened", "unconscious"], to: ["frightened", "unconscious", "poisoned"] }],
+  ["otiluke's freezing sphere", { page: 302, field: "conditionInflict", from: [], to: ["restrained"] }],
+  ["symbol", { page: 329, field: "savingThrow", from: ["constitution", "wisdom", "intelligence"], to: ["constitution", "wisdom"] }],
+]);
+
+function correctTagFields(spell: FiveEToolsSpell): FiveEToolsSpell {
+  const correction = XPHB_TAG_CORRECTIONS.get(asString(spell.name)?.trim().toLowerCase() ?? "");
+  if (!correction || spell.source !== "XPHB" || spell.page !== correction.page) return spell;
+  const values = asArray(spell[correction.field]);
+  const pinned = values.length === correction.from.length && correction.from.every(value => values.includes(value));
+  return pinned ? { ...spell, [correction.field]: correction.to } : spell;
+}
+
 export function parse5eToolsSpells(input: unknown): FiveEToolsSpell[] {
   if (Array.isArray(input)) return input.filter(isRecord);
   if (!isRecord(input)) throw new Error("5etools spell data must be a JSON object or array.");
@@ -171,7 +201,7 @@ export function transform5eToolsSpell(
     higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings, replacements)) || null,
   };
 
-  return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };
+  return { spell: row, tags: buildSpellTags(correctTagFields(spell), row, classLookup, warnings), warnings };
 }
 
 function normalizeCastingTime(
