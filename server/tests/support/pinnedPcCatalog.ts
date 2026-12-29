@@ -7,6 +7,7 @@ import type { PcChange } from 'shared/DTO/pcSheets/changePlan.js';
 import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import pcCatalogService from 'src/api/compendium/pcCatalog/pcCatalogService.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from 'src/imports/5etools/convert/pc-catalog-converter.js';
@@ -26,6 +27,8 @@ export interface PinnedRecords {
   psionics?: object[];
   /** One class file: `class`, `classFeature`, `subclass`, `subclassFeature`. */
   classFile?: Record<string, object[]>;
+  /** Highest class level reached by the scenario. Omit for a complete progression. */
+  throughLevel?: number;
 }
 
 /** The pinned 5etools files, from the importer's cache (CATALOG_CACHE, or server/.cache/5etools). Tests that read them skip without it. */
@@ -66,12 +69,23 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
       backgrounds: { background: records.backgrounds ?? [] }, itemsBase: { baseitem: records.baseItems ?? [] }, items: { item: [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
       ...(records.psionics ? { psionics: { psionic: records.psionics } } : {}),
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    // Convert the full printing together, then skip SQL for future features. The importer keeps their links pending.
+    const { throughLevel } = records;
+    if (throughLevel !== undefined) {
+      plan.rows = plan.rows.filter(row => (row.kind !== 'classFeature' && row.kind !== 'subclassFeature') || (row.level ?? 0) <= throughLevel);
+    }
     plan.rows = plan.rows.map(row => ({ ...row, content: { ...row.content, ...before[row.key] } }));
     if (plan.invalid.length) throw new Error(JSON.stringify(plan.invalid));
     const { failed } = await import5eToolsPcCatalog(plan, { revision: 'pinned', mode: 'upsert', continueOnError: false });
     if (failed.length) throw new Error(JSON.stringify(failed));
   };
   await load(first, earlier);
+  /** Load a GM preview from the imported options. Check campaign access once for the whole fixture. */
+  const previewOptions = async () => {
+    const scope = await pcCatalogService.viewerFor(made.gm.user, made.campaign.id);
+    const [rows] = await dnd5ePool.execute<(RowDataPacket & { id: number })[]>('SELECT id FROM dnd5e.pc_catalog_options');
+    return Promise.all(rows.map(({ id }) => pcCatalogService.getOption(scope, id)));
+  };
   const option = async (kind: PcCatalogKind, name: string, level?: number): Promise<PcCatalogOptionDetail> => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options WHERE kind = ? AND name = ?', [kind, name]);
     for (const { id } of rows as { id: number }[]) {
@@ -119,5 +133,5 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
   };
   /** Undoes the levels from this one as the change preview does. */
   const undo = (fromLevel: number, options: readonly PcCatalogOptionDetail[]) => change({ kind: 'removeLevels', fromLevel }, options);
-  return { ...made, change, undo, load, option, asks, send, saved, refused, unchanged };
+  return { ...made, change, undo, load, previewOptions, option, asks, send, saved, refused, unchanged };
 }

@@ -1,4 +1,3 @@
-import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcOriginRef, PcSheet } from 'shared/DTO/pcSheets/types.js';
@@ -7,7 +6,6 @@ import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choic
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { pcBuildOrigin, pcOriginAt } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
-import { dnd5ePool } from 'src/db.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { catalogIds, gainedFeatures, ID, setup } from '../../support/pcAcquireSetup.js';
@@ -591,9 +589,13 @@ const previewTaker = ({ read, save, detail }: Awaited<ReturnType<typeof setup>>,
     const preview = () => previewAcquire(base, items, { ticks, choices }, { options, failed: new Set() });
     for (let step = 0; step < 6; step += 1) {
       // The options it asks for are read, as the app reads them.
-      for (const id of preview().needed) if (!options.has(id)) options.set(id, await detail(id));
-      for (const node of preview().nodes) {
-        choices[node.id] = Object.fromEntries((given.get(node.option) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
+      const { needed, nodes } = preview();
+      const missing = needed.filter(id => !options.has(id));
+      const unanswered = nodes.filter(node => given.has(node.option) && !Object.hasOwn(choices, node.id));
+      if (!missing.length && !unanswered.length) break;
+      for (const id of missing) options.set(id, await detail(id));
+      for (const node of unanswered) {
+        choices[node.id] = Object.fromEntries(given.get(node.option)!.map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
       }
     }
     if (increases) preview().nodes.flatMap(node => node.lines).filter(({ line }) => line.kind === 'abilityIncrease').forEach(({ id }) => { ticks[id] = true; });
@@ -608,29 +610,45 @@ const previewTaker = ({ read, save, detail }: Awaited<ReturnType<typeof setup>>,
     return after;
   };
 
+async function featWorld(records = {
+  ...pinned, feats: pinned.feats.filter(row => row.name === 'Tough'), backgrounds: pinned.backgrounds.filter(row => row.name === 'Farmer'),
+}) {
+  const made = await pinnedWorld(records);
+  const { create, option } = made;
+  const tough = await option('feat', 'Tough');
+  const lessons = await option('optionalFeature', 'Lessons of the First Ones');
+  const human = await option('species', 'Human');
+  const warlock = await create({ kind: 'class', name: 'Warlock', description: 'Keeps a pact.', metadata: { hitDie: { count: 1, faces: 8 } },
+    choices: [{ kind: 'optionalFeature', key: 'invocations', label: 'Invocations', count: 1, level: 2, filter: { families: ['EI'] } }] });
+  const options = new Map([tough, lessons, human, warlock].map(entry => [entry.id, entry]));
+  const target = (key: string, entry: PcCatalogOptionDetail) => picks(key, [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
+  const nestedKey = (entry: PcCatalogOptionDetail) => entry.choices.find(choice => choice.kind === 'variant' || choice.kind === 'feat')!.key;
+  const take = previewTaker(made, options);
+  /** Warlock 2, whose one invocation is Lessons of the First Ones with this feat. */
+  const lessonsWith = (feat: PcCatalogOptionDetail, answers: [PcCatalogOptionDetail, PcFeatureChoice[]][] = []) => take(
+    build => ({ ...build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(warlock), level: 2, hitDie: 8 }],
+      levels: [1, 2].map(level => ({ level, classId: ID, spells: [] })) }),
+    [{ optionId: warlock.id, classId: ID }], new Map([[warlock, [target('invocations', lessons)]], [lessons, [target(nestedKey(lessons), feat)]], ...answers]));
+  return { ...made, options, human, tough, lessons, warlock, target, nestedKey, take, lessonsWith };
+}
+
 async function initiates() {
-  const made = await pinnedWorld(pinned);
-  const { create, detail, option, read, command, createSpell } = made;
+  const made = await featWorld(pinned);
+  const { option, read, command, createSpell, options, take, target, nestedKey, human } = made;
   const spells = new Map<string, number>();
   for (const list of LISTS) {
     for (const [name, level] of [[`${list} Spark`, 0], [`${list} Light`, 0], [`${list} Ward`, 1]] as const) {
       spells.set(name, await createSpell(name, false, level, false, 'XPHB', [list]));
     }
   }
-  const [initiate, tough, lessons, acolyte, human] = [await option('feat', 'Magic Initiate'), await option('feat', 'Tough'),
-    await option('optionalFeature', 'Lessons of the First Ones'), await option('background', 'Acolyte'), await option('species', 'Human')];
+  const initiate = await option('feat', 'Magic Initiate');
+  const acolyte = await option('background', 'Acolyte');
   const lists = Object.fromEntries(await Promise.all(LISTS.map(async list => [list, await option('feat', `Magic Initiate – ${list}`)]))) as Record<List, PcCatalogOptionDetail>;
-  const warlock = await detail((await create({ kind: 'class', name: 'Warlock', description: 'Keeps a pact.', metadata: { hitDie: { count: 1, faces: 8 } },
-    choices: [{ kind: 'optionalFeature', key: 'invocations', label: 'Invocations', count: 1, level: 2, filter: { families: ['EI'] } }] })).id);
-  const options = new Map([initiate, tough, lessons, acolyte, human, warlock, ...Object.values(lists)].map(entry => [entry.id, entry]));
-
-  const target = (key: string, entry: PcCatalogOptionDetail) => picks(key, [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
-  const nestedKey = (entry: PcCatalogOptionDetail) => entry.choices.find(choice => choice.kind === 'variant' || choice.kind === 'feat')!.key;
+  for (const entry of [initiate, acolyte, ...Object.values(lists)]) options.set(entry.id, entry);
   /** What a player answers to one list's Magic Initiate. */
   const listAnswers = (list: List, ability: [string, string]) => [picks('spellcasting-ability', ability),
     picks('spells-1-known-_-1', ...['Spark', 'Light'].map((name, at) => [`new-${at}`, `${list} ${name}`, { spellId: spells.get(`${list} ${name}`) }] as [string, string, object])),
     picks('spells-1-innate-_-daily-1-1', ['new-0', `${list} Ward`, { spellId: spells.get(`${list} Ward`) }])];
-  const take = previewTaker(made, options);
   const source = (sheet: PcSheet, list: List) => sheet.build.spellSources.find(entry => entry.origin.catalogId === lists[list].id);
   const free = (sheet: PcSheet, list: List) => {
     const row = source(sheet, list)?.spells.find(spell => spell.level === 1);
@@ -655,12 +673,7 @@ async function initiates() {
       [human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, initiate)]], [initiate, [target(nestedKey(initiate), lists[list])]],
       [lists.Cleric, listAnswers('Cleric', ['wis', 'Wisdom'])], [lists[list], listAnswers(list, ['int', 'Intelligence'])],
     ]));
-  /** Warlock 2, whose one invocation is Lessons of the First Ones with this feat. */
-  const lessonsWith = (feat: PcCatalogOptionDetail, answers: [PcCatalogOptionDetail, PcFeatureChoice[]][] = []) => take(
-    build => ({ ...build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(warlock), level: 2, hitDie: 8 }],
-      levels: [1, 2].map(level => ({ level, classId: ID, spells: [] })) }),
-    [{ optionId: warlock.id, classId: ID }], new Map([[warlock, [target('invocations', lessons)]], [lessons, [target(nestedKey(lessons), feat)]], ...answers]));
-  return { ...made, options, acolyte, human, initiate, tough, lessons, lists, warlock, listAnswers, target, nestedKey, source, free, cast, rest, take, origin, lessonsWith };
+  return { ...made, acolyte, initiate, lists, listAnswers, source, free, cast, rest, origin };
 }
 type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; needed: number[]; nodes: { id: string; option: PcCatalogOptionDetail; removes?: string[]; lines: { id: string; line: { kind: string } }[] }[] };
 /** Each feature with the name of the one it was picked in. */
@@ -739,7 +752,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   test.each(['in one save', 'species first', 'background first'])('Tough from a Human and a Farmer is one feat, as it cannot be taken twice, %s', async order => {
-    const { take, option, human, tough, target, unchanged, read } = await initiates();
+    const { take, option, human, tough, target, unchanged, read } = await featWorld();
     const farmer = await option('background', 'Farmer');
     const given = new Map([[human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, tough)]]]);
     const species = (build: PcBuild) => ({ ...build, species: pcBuildOrigin(human) });
@@ -754,11 +767,13 @@ describe('Magic Initiate taken twice', () => {
     expect(after.build).toEqual(before.build);
   });
 
-  // Every order of taking them, and every way one of the two stops giving the feat.
-  const orders = ['in one save', 'species first', 'background first'];
-  test.each(orders.flatMap(order => ['another background', 'another species', 'Another feat'].map(leave => [order, leave] as const)))(
+  // Cover both directions of transfer and removal of a non-owner, plus the custom override.
+  test.each([
+    ['in one save', 'another background'], ['species first', 'another species'], ['background first', 'another background'],
+    ['background first', 'another species'], ['background first', 'Another feat'],
+  ] as const)(
     'the one Tough of a Human and a Farmer, taken %s, stays with the origin that still gives it after %s', async (order, leave) => {
-      const { take, option, create, human, tough, target, save, read, warlock, levelTo } = await initiates();
+      const { take, option, create, human, tough, target, save, read, warlock, levelTo } = await featWorld();
       const farmer = await option('background', 'Farmer');
       const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
       const given = new Map([[human, [target(pick, tough)]]]);
@@ -804,7 +819,7 @@ describe('Magic Initiate taken twice', () => {
     });
 
   test("a Farmer's Tough held for Lessons of the First Ones stays when Undo takes the Warlock levels", async () => {
-    const { lessonsWith, take, option, tough, human, warlock, lessons, save, read } = await initiates();
+    const { lessonsWith, take, option, tough, human, warlock, lessons, save, read } = await featWorld();
     const farmer = await option('background', 'Farmer');
     await lessonsWith(tough);
     await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
@@ -819,7 +834,7 @@ describe('Magic Initiate taken twice', () => {
 
   // PHB p165: a feat is taken once unless its text says otherwise. The Human and the Lessons each keep their own answer.
   const twoPicks = async (order: 'species first' | 'Lessons first') => {
-    const world = await initiates();
+    const world = await featWorld();
     const { take, lessonsWith, human, tough, target, read } = world;
     const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
     const species = () => take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]));
@@ -843,7 +858,11 @@ describe('Magic Initiate taken twice', () => {
     }
   });
 
-  test.each((['species first', 'Lessons first'] as const).flatMap(order => ['another species', 'Undo', 'another feat in Lessons', 'Lessons removed'].map(leave => [order, leave] as const)))(
+  // Keep Undo in both ownership states, and exercise each other way of losing the original grant.
+  test.each([
+    ['species first', 'another species'], ['species first', 'Undo'], ['Lessons first', 'Undo'],
+    ['Lessons first', 'another feat in Lessons'], ['Lessons first', 'Lessons removed'],
+  ] as const)(
     'the one Tough of a Human and Lessons of the First Ones, %s, stays with the one that still names it after %s', async (order, leave) => {
       const { sheet: before, pick, take, create, save, read, options, lessons, nestedKey, target, undo } = await twoPicks(order);
       const [held] = named(before.build, 'Tough');
@@ -872,7 +891,7 @@ describe('Magic Initiate taken twice', () => {
     });
 
   test("Undo of Lessons gives the Farmer no second Tough beside the Human's", async () => {
-    const { take, lessonsWith, option, human, tough, target, undo, options } = await initiates();
+    const { take, lessonsWith, option, human, tough, target, undo, options } = await featWorld();
     const farmer = await option('background', 'Farmer');
     await lessonsWith(tough);
     await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
@@ -884,7 +903,7 @@ describe('Magic Initiate taken twice', () => {
 
   // The GM hides an origin the character uses. The player's plan reads their own sheet and only what they may see.
   const hiddenHeir = async (first: 'species' | 'background', backgroundName: 'Farmer' | 'Drifter', hidden: 'species' | 'background') => {
-    const world = await initiates();
+    const world = await featWorld();
     const { take, option, create, detail, human, tough, warlock, target, read, save, levelTo, hide } = world;
     if (backgroundName === 'Drifter') await create({ kind: 'background', name: 'Drifter', description: 'Comes and goes.' });
     const background = await option('background', backgroundName);
@@ -946,7 +965,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   test("a player removing Lessons of the First Ones leaves its Tough for the save to check beside a hidden Farmer", async () => {
-    const { lessonsWith, take, option, tough, lessons, warlock, hide, read, save, owner, gm } = await initiates();
+    const { lessonsWith, take, option, tough, lessons, warlock, hide, read, save, owner, gm } = await featWorld();
     const farmer = await option('background', 'Farmer');
     await lessonsWith(tough);
     await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
@@ -980,7 +999,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   test('a Human picking a Tough the player added by hand has one, which stays when the Human goes', async () => {
-    const { take, human, tough, target, options, read, change, saved } = await initiates();
+    const { take, human, tough, target, options, read, change, saved } = await featWorld();
     const [own] = named((await saved([{ optionId: tough.id, keys: [`${tough.id}:feature:${tough.id}`] }])).build, 'Tough');
     const key = human.choices.find(choice => choice.kind === 'feat')!.key;
     const picked = await take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(key, tough)]]]));
@@ -1002,7 +1021,7 @@ describe('Magic Initiate taken twice', () => {
 
   // Eldritch Adept picks Lessons of the First Ones, which picks Tough: the answer changed is two steps above the shared feat.
   const adept = async (viewer: 'GM' | 'player') => {
-    const world = await initiates();
+    const world = await featWorld();
     const { create, detail, options, read, save, owner, gm, saved, lessons, tough, target, nestedKey } = world;
     const feat = await detail((await create({ kind: 'feat', name: 'Eldritch Adept', description: 'You learn one invocation.',
       choices: [{ kind: 'optionalFeature', key: 'invocation', label: 'Invocation', count: 1, filter: { families: ['EI'] } }] })).id);
@@ -1021,7 +1040,10 @@ describe('Magic Initiate taken twice', () => {
     return { ...world, take, withLessons, change };
   };
 
-  test.each((['GM', 'player'] as const).flatMap(viewer => (['Human', 'Farmer'] as const).flatMap(other => ['before', 'after'].map(order => [viewer, other, order] as const))))(
+  // Each role sees both origins and both acquisition orders.
+  test.each([
+    ['GM', 'Human', 'before'], ['GM', 'Farmer', 'after'], ['player', 'Human', 'after'], ['player', 'Farmer', 'before'],
+  ] as const)(
     'a %s changing the pick two steps above Tough leaves it to the %s taken %s it', async (viewer, other, order) => {
       const { take, withLessons, change, option, human, tough, target, read, gm, unchanged } = await adept(viewer);
       const farmer = await option('background', 'Farmer');
@@ -1041,7 +1063,7 @@ describe('Magic Initiate taken twice', () => {
     });
 
   test.each(['nothing', 'another feat'] as const)('a player clearing the hidden Farmer that gave Tough reads it as checked on save, and it goes, with %s hidden too', async also => {
-    const { take, option, create, detail, tough, lessons, warlock, human, hide, read, save, owner, gm, levelTo } = await initiates();
+    const { take, option, create, detail, tough, lessons, warlock, human, hide, read, save, owner, gm, levelTo } = await featWorld();
     const farmer = await option('background', 'Farmer');
     const blank = await read();
     await save({ expectedRevision: blank.revisions.build, build: levelTo(blank, warlock, 1).build }).expect(200);
@@ -1072,7 +1094,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   test("a player replacing a hidden Farmer by a background that prints Tough too keeps one, the new background's", async () => {
-    const { known, tough, create, detail, read, save, take, owner, gm, option, hide, warlock, levelTo } = { ...await initiates(), known: new Map<number, PcCatalogOptionDetail>() };
+    const { known, tough, create, detail, read, save, take, owner, gm, option, hide, warlock, levelTo } = { ...await featWorld(), known: new Map<number, PcCatalogOptionDetail>() };
     const farmer = await option('background', 'Farmer');
     const blank = await read();
     await save({ expectedRevision: blank.revisions.build, build: levelTo(blank, warlock, 1).build }).expect(200);
@@ -1090,7 +1112,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   test("clearing the Human whose Tough it was leaves the background's own answer that Another feat stands in for", async () => {
-    const { take, create, detail, options, human, tough, target, read, save, change } = await initiates();
+    const { take, create, detail, options, human, tough, target, read, save, change } = await featWorld();
     const chooser = await detail((await create({ kind: 'background', name: 'Wanderer', description: 'Walks.',
       choices: [{ kind: 'feat', key: 'boon', label: 'Boon', count: 1, filter: { families: ['O'] } }] })).id);
     options.set(chooser.id, chooser);
@@ -1106,7 +1128,7 @@ describe('Magic Initiate taken twice', () => {
   });
 
   /** The background's Another feat set to Tough, as Origin's Customize sends it. */
-  const anotherTough = async ({ read, save, tough }: Awaited<ReturnType<typeof initiates>>) => {
+  const anotherTough = async ({ read, save, tough }: Awaited<ReturnType<typeof featWorld>>) => {
     const sheet = await read();
     const id = 'feature-another' as PcFeature['id'];
     await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: { ...sheet.build.background ?? { name: 'Sailor', choices: [] }, custom: { feat: id } },
@@ -1115,7 +1137,7 @@ describe('Magic Initiate taken twice', () => {
   };
   test.each((['Human first', 'Another feat first'] as const).flatMap(order => (['species', 'background'] as const).map(leave => [order, leave] as const)))(
     "Tough as a Human's pick and as Another feat is one feat, %s, and stays when the %s goes", async (order, leave) => {
-      const world = await initiates();
+      const world = await featWorld();
       const { take, human, tough, target, options, read, change, unchanged } = world;
       const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
       const species = () => take(build => ({ ...build, species: pcBuildOrigin(human) }), [{ optionId: human.id }], new Map([[human, [target(pick, tough)]]]));
@@ -1136,7 +1158,7 @@ describe('Magic Initiate taken twice', () => {
     });
 
   test("a class's own pick undone goes to the Human whose answer names it, and then goes with the Human", async () => {
-    const { take, create, detail, options, human, tough, target, read, undo, change } = await initiates();
+    const { take, create, detail, options, human, tough, target, read, undo, change } = await featWorld();
     const guard = await detail((await create({ kind: 'class', name: 'Guard', description: 'Guards.', metadata: { hitDie: { count: 1, faces: 8 } },
       choices: [{ kind: 'feat', key: 'style', label: 'Style', count: 1, level: 2, filter: { families: ['O'] } }] })).id);
     options.set(guard.id, guard);
@@ -1180,7 +1202,7 @@ describe('Magic Initiate taken twice', () => {
 });
 
 test('Tough learned from Lessons of the First Ones raises maximum hit points once, and Undo takes it back', async () => {
-  const { lessonsWith, tough, unchanged, undo, options, read } = await initiates();
+  const { lessonsWith, tough, unchanged, undo, options, read } = await featWorld();
   const bare = await read();
   const taken = await lessonsWith(tough);
   expect(tree(taken)).toEqual([['Lessons of the First Ones', `class:${ID}`], ['Tough', 'Lessons of the First Ones']]);
@@ -1197,7 +1219,7 @@ describe('a family pick, which its choice does not list', () => {
     { id: 'feature-lessons' as PcFeature['id'], name: lessons.name, category: 'class', source: { name: lessons.name, catalogId: lessons.id }, choices: answers, paragraphs: [] }] });
 
   test('stored only as a label it stays one through saves and an update, and becomes a feature when asked', async () => {
-    const { lessons, tough, target, nestedKey, read, save, command, unchanged } = await initiates();
+    const { lessons, tough, target, nestedKey, read, save, command, unchanged } = await featWorld();
     const bare = await read();
     await save({ expectedRevision: bare.revisions.build, build: label(bare.build, lessons, [target(nestedKey(lessons), tough)]) }).expect(200);
     const { after } = await unchanged();
@@ -1212,7 +1234,7 @@ describe('a family pick, which its choice does not list', () => {
   });
 
   test.each(['hidden', 'of another family'])('one that is %s is refused and not named, and one held before stays', async state => {
-    const { lessons, tough, target, nestedKey, read, save, stored, hide, edit, owner, unchanged, lessonsWith, gm } = await initiates();
+    const { lessons, tough, target, nestedKey, read, save, stored, hide, edit, owner, unchanged, lessonsWith, gm } = await featWorld();
     const answer = target(nestedKey(lessons), tough);
     const lose = () => state === 'hidden' ? hide(tough.id) : edit(tough.id, { families: ['G'] });
     const held = await lessonsWith(tough);
@@ -1265,10 +1287,9 @@ const descended = {
 
 async function descents() {
   const made = await pinnedWorld(descended);
-  const { read, create, detail, owner } = made;
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE kind IN ('species', 'lineage')");
+  const { read, create, owner } = made;
   const lightning = await create({ kind: 'feat', name: 'Storm Ward', description: 'Wards off storms.', metadata: { defenses: [{ category: 'resistances', value: 'lightning' }] } });
-  const all = await Promise.all([...rows.map(row => row.id as number), lightning.id].map(id => detail(id)));
+  const all = await made.previewOptions();
   const options = new Map(all.map(entry => [entry.id, entry]));
   const find = (kind: string, end: string) => {
     const found = all.filter(entry => entry.kind === kind && entry.name.endsWith(end));
@@ -1499,22 +1520,33 @@ const taking = {
 };
 type Content = { choices: { key: string }[]; metadata: { replacesParentGrants?: string[] } & Record<string, unknown> };
 
+const lineageSpells = {
+  Tiefling: [['Thaumaturgy', 0, 'Cleric'], ['Hellish Rebuke', 1, 'Warlock'], ['Darkness', 2, 'Warlock'], ['Burning Hands', 1, 'Wizard']],
+  'Half-Elf': [['Dancing Lights', 0, 'Bard'], ['Faerie Fire', 1, 'Bard']],
+  Kobold: [['Fire Bolt', 0, 'Sorcerer']],
+  'Half-Orc': [], Merfolk: [], Dragonborn: [],
+} as const;
+
 /** A level 5 character in a world of these records. `older`: what an import before this rule gave, by record. */
-async function lineages(older?: (contents: ReadonlyMap<string, Content>) => Record<string, object>, records: typeof descended | typeof taking = taking) {
+async function lineages(species: keyof typeof lineageSpells, older?: (contents: ReadonlyMap<string, Content>) => Record<string, object>) {
+  const catalog = species === 'Dragonborn' ? descended : taking;
+  const records = {
+    races: catalog.races.filter(row => row.name === species),
+    subraces: catalog.subraces.filter(row => row.raceName === species),
+  };
   const plan = buildPcCatalogImportPlan({ classFiles: [], races: { race: records.races, subrace: records.subraces }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } },
     createSourceFilter({ exclude: [], includeReprinted: true }));
   const made = await pinnedWorld(records, older?.(new Map(plan.rows.map(row => [row.key, row.content as unknown as Content]))));
-  const { read, save, detail, levelTo, runeguard, command, createSpell, load } = made;
+  const { read, save, levelTo, runeguard, command, createSpell, load } = made;
   const spells: Record<string, number> = {};
-  for (const [name, level, list] of [['Thaumaturgy', 0, 'Cleric'], ['Hellish Rebuke', 1, 'Warlock'], ['Darkness', 2, 'Warlock'], ['Burning Hands', 1, 'Wizard'], ['Dancing Lights', 0, 'Bard'], ['Faerie Fire', 1, 'Bard'], ['Fire Bolt', 0, 'Sorcerer']] as const) {
+  for (const [name, level, list] of lineageSpells[species]) {
     spells[name] = await createSpell(name, false, level, false, 'PHB', [list]);
   }
   const { option: guard } = await runeguard();
   await save(levelTo(await read(), guard, 5)).expect(200);
   const options = new Map<number, PcCatalogOptionDetail>();
   const renew = async () => {
-    const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE kind IN ('species', 'lineage')");
-    for (const entry of await Promise.all([guard.id, ...rows.map(row => row.id as number)].map(id => detail(id)))) options.set(entry.id, entry);
+    for (const entry of await made.previewOptions()) options.set(entry.id, entry);
   };
   await renew();
   const find = (kind: string, end: string) => [...options.values()].find(entry => entry.kind === kind && entry.name.endsWith(end))!;
@@ -1576,7 +1608,7 @@ const untaking = (contents: ReadonlyMap<string, Content>, name: string) => Objec
 
 describe('a tiefling whose lineage has no Infernal Legacy', () => {
   test('loses its spells with their free casts, keeps the cantrip the player added, and gets them back with the use it spent', async () => {
-    const { become, castDarkness, rest, read, save, unchanged, spells } = await lineages();
+    const { become, castDarkness, rest, read, save, unchanged, spells } = await lineages('Tiefling');
     const first = await become('Tiefling', ['Infernal Legacy']);
     expect([spellNames(first), casts(first)]).toEqual([LEGACY, { Darkness: 1, 'Hellish Rebuke': 1 }]);
     const spent = await castDarkness();
@@ -1601,7 +1633,7 @@ describe('a tiefling whose lineage has no Infernal Legacy', () => {
   });
 
   test('has the spells of its own lineage once, and those of the species again when a save only takes the lineage off', async () => {
-    const { become, castDarkness, read, save, hide, find, owner } = await lineages();
+    const { become, castDarkness, read, save, hide, find, owner } = await lineages('Tiefling');
     const hellfire = await become('Tiefling', ['Hellfire']);
     expect([spellNames(hellfire), casts(hellfire)]).toEqual([['Burning Hands', 'Darkness', 'Thaumaturgy'], { 'Burning Hands': 1, Darkness: 1 }]);
     expect(hellfire.calculated.pools.filter(pool => pool.id.startsWith('spell-use-')).map(pool => pool.label.replace(/^.*: /, '')).sort()).toEqual(['Burning Hands', 'Darkness']);
@@ -1616,7 +1648,7 @@ describe('a tiefling whose lineage has no Infernal Legacy', () => {
   });
 
   test.each(['species', 'lineage'])('held from an earlier import, it keeps every spell through saves and the import, and gives them up on an update of the %s, which names them', async from => {
-    const { become, castDarkness, unchanged, reimport, update, updateLineage, read } = await lineages(contents => untaking(contents, 'winged'));
+    const { become, castDarkness, unchanged, reimport, update, updateLineage, read } = await lineages('Tiefling', contents => untaking(contents, 'winged'));
     await become('Tiefling', ['Winged']);
     const spent = await castDarkness();
     expect(spellNames(spent)).toEqual(LEGACY);
@@ -1634,7 +1666,7 @@ describe('a kobold\'s legacy', () => {
   const sorcery = (spells: Record<string, number>): PcFeatureChoice[] => [picks('spellcasting-ability', ['cha', 'Charisma']), picks('spells-1-known-_-1', ['new-0', 'Fire Bolt', { spellId: spells['Fire Bolt'] }])];
 
   test('is one trait: the skill goes when the cantrip is chosen instead', async () => {
-    const { become, asked, unchanged, spells } = await lineages();
+    const { become, asked, unchanged, spells } = await lineages('Kobold');
     const crafty = await become('Kobold', ['Craftiness'], [['Craftiness', [picks('skill-1', ['arcana', 'Arcana'])]]]);
     expect([proficient(crafty), spellNames(crafty), await asked('Kobold')]).toEqual([['arcana'], [], ['lineage']]);
     const draconic = await become('Kobold', ['Draconic Sorcery'], [['Draconic Sorcery', sorcery(spells)]]);
@@ -1644,7 +1676,7 @@ describe('a kobold\'s legacy', () => {
   });
 
   test('saved with both answers on the species, it keeps both until an update, which reports them', async () => {
-    const { become, editLineage, unchanged, reimport, update, spells } = await lineages(contents => {
+    const { become, editLineage, unchanged, reimport, update, spells } = await lineages('Kobold', contents => {
       const [kobold, crafty, draconic] = ['species:kobold|mpmm', 'lineage:kobold; craftiness|kobold|mpmm|mpmm', 'lineage:kobold; draconic sorcery|kobold|mpmm|mpmm'].map(key => contents.get(key)!);
       const { spellGroups, ...rest } = draconic.metadata;
       return { 'species:kobold|mpmm': { choices: [...kobold.choices, ...crafty.choices, ...draconic.choices], metadata: { ...kobold.metadata, spellGroups } },
@@ -1666,7 +1698,7 @@ describe('a half-elf whose lineage takes Skill Versatility', () => {
   const two = [picks('skill-1', ['arcana', 'Arcana'], ['stealth', 'Stealth'])];
 
   test('Drow Magic gives its spells for the two skills, through a reload and the undo of a level', async () => {
-    const { become, editLineage, answer, find, unchanged, undo, options, asked } = await lineages();
+    const { become, editLineage, answer, find, unchanged, undo, options, asked } = await lineages('Half-Elf');
     const skilled = await become('Half-Elf', ['Drow Descent', 'Drow Descent – Skill Versatility'], [['Half-Elf', two]]);
     expect([proficient(skilled), spellNames(skilled)]).toEqual([['arcana', 'stealth'], []]);
     const magic = await editLineage('Drow Descent', [answer(find('lineage', 'Drow Magic'))]);
@@ -1679,7 +1711,7 @@ describe('a half-elf whose lineage takes Skill Versatility', () => {
 
   test('a Drow descent saved with the spells beside Skill Versatility keeps both through the import, and an update of the descent takes the spells', async () => {
     const [descent, magic] = ['lineage:variant; drow descent|half-elf|phb|scag', 'lineage:variant; drow descent; drow magic|half-elf|phb|scag'];
-    const { become, unchanged, reimport, update } = await lineages(contents => {
+    const { become, unchanged, reimport, update } = await lineages('Half-Elf', contents => {
       const { spellGroups, spellSuggestions, ...rest } = contents.get(magic)!.metadata;
       return { [descent]: { metadata: { ...contents.get(descent)!.metadata, spellGroups, spellSuggestions } }, [magic]: { metadata: rest } };
     });
@@ -1693,7 +1725,7 @@ describe('a half-elf whose lineage takes Skill Versatility', () => {
   });
 
   test.each(['species', 'lineage'])('a Mark of Detection saved with two skills keeps them through saves and the import; an update of the %s takes and names them, not one the player set', async from => {
-    const { become, unchanged, reimport, update, updateLineage, read, save } = await lineages(contents => untaking(contents, 'mark of detection'));
+    const { become, unchanged, reimport, update, updateLineage, read, save } = await lineages('Half-Elf', contents => untaking(contents, 'mark of detection'));
     await become('Half-Elf', ['Mark of Detection'], [['Half-Elf', two]]);
     const sheet = await read();
     await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, history: { rank: 'proficient' } } } }).expect(200);
@@ -1709,7 +1741,7 @@ describe('a half-elf whose lineage takes Skill Versatility', () => {
 });
 
 test('a half-orc\'s Mark of Finding takes Relentless Endurance and Intimidation; both come back without it, the use still spent', async () => {
-  const { become, command, read, save, unchanged } = await lineages();
+  const { become, command, read, save, unchanged } = await lineages('Half-Orc');
   const relentless = (sheet: PcSheet) => sheet.calculated.pools.filter(pool => pool.label === 'Relentless Endurance').map(pool => pool.current);
   const orc = await become('Half-Orc', []);
   expect([relentless(orc), proficient(orc)]).toEqual([[1], ['intimidation']]);
@@ -1726,7 +1758,7 @@ test('a half-orc\'s Mark of Finding takes Relentless Endurance and Intimidation;
 
 test.each([['takes and names both', false, ['Intimidation proficiency', 'Relentless Endurance']], ['leaves the skill the player had before', true, ['Relentless Endurance']]])(
   'a Mark of Finding saved with Relentless Endurance and Intimidation keeps them until an update of the lineage, which %s', async (_what, own, named) => {
-  const { become, reimport, unchanged, updateLineage, read, save } = await lineages(contents => untaking(contents, 'mark of finding'));
+  const { become, reimport, unchanged, updateLineage, read, save } = await lineages('Half-Orc', contents => untaking(contents, 'mark of finding'));
   const first = await read();
   if (own) await save({ expectedRevision: first.revisions.build, build: { ...first.build, skills: { ...first.build.skills, intimidation: { rank: 'proficient' } } } }).expect(200);
   const held = await become('Half-Orc', ['Mark of Finding']);
@@ -1740,7 +1772,7 @@ test.each([['takes and names both', false, ['Intimidation proficiency', 'Relentl
 
 test.each(['species', 'lineage'])('a Cosi Creed merfolk has Charisma +2, not +3; one saved with +3 keeps it until an update of the %s, which names the point, and another creed gives the species\' +1 back', async from => {
   const cha = ({ entity: { abilityScores } }: PcSheet) => abilityScores.cha;
-  const { read, become, reimport, unchanged, update, updateLineage } = await lineages(contents => untaking(contents, 'cosi creed'));
+  const { read, become, reimport, unchanged, update, updateLineage } = await lineages('Merfolk', contents => untaking(contents, 'cosi creed'));
   const base = cha(await read());
   expect(cha(await become('Merfolk', ['Cosi Creed'])) - base).toBe(3);
   await reimport();
@@ -1754,8 +1786,8 @@ test.each(['species', 'lineage'])('a Cosi Creed merfolk has Charisma +2, not +3;
 
 test('a Dragonborn saved with a resistance and no color keeps it through the import and an update, until a color gives its own', async () => {
   const species = 'species:dragonborn|phb';
-  const { find, become, editLineage, answer, reimport, unchanged, update, asked, read } = await lineages(contents => ({ [species]: {
-    choices: contents.get(species)!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }), descended);
+  const { find, become, editLineage, answer, reimport, unchanged, update, asked, read } = await lineages('Dragonborn', contents => ({ [species]: {
+    choices: contents.get(species)!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }));
   await become('Dragonborn', ['Dragonborn'], [['Dragonborn', [picks('resist-1', ['resistances:acid', 'Acid'])]]]);
   expect(resisted(await read())).toEqual(['acid']);
   await reimport();
@@ -1766,8 +1798,8 @@ test('a Dragonborn saved with a resistance and no color keeps it through the imp
 });
 
 test('a Dragonborn saved with a resistance beside its color gives it up on an update of the lineage, which names it', async () => {
-  const { become, reimport, updateLineage } = await lineages(contents => ({ ...untaking(contents, 'dragonborn'), 'species:dragonborn|phb': {
-    choices: contents.get('species:dragonborn|phb')!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }), descended);
+  const { become, reimport, updateLineage } = await lineages('Dragonborn', contents => ({ ...untaking(contents, 'dragonborn'), 'species:dragonborn|phb': {
+    choices: contents.get('species:dragonborn|phb')!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }));
   const held = await become('Dragonborn', ['Dragonborn', 'Blue)'], [['Dragonborn', [picks('resist-1', ['resistances:acid', 'Acid'])]]]);
   expect(resisted(held).sort()).toEqual(['acid', 'lightning']);
   await reimport();

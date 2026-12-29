@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RowDataPacket } from 'mysql2/promise';
-import { beforeAll, describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcConditionId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -40,7 +39,7 @@ type FeatureId = PcSheet['build']['features'][number]['id'];
 type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
 
 const PLANS = 'classFeature:replicate magic item|artificer|efa|2|efa';
-const records = () => ({ classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA']) });
+const records = (...subclasses: string[]) => ({ classFile: pinnedClasses(['artificer', 'EFA', ...subclasses]) });
 
 /** The answer to a plan's question. `named`: an open row, with the item typed for it. */
 const plan = (slot: number | 'armor', id: string, named?: string): PcFeatureChoice[] =>
@@ -51,25 +50,31 @@ function pinnedItems() {
   type Record = { name: string; source: string; inherits?: { source: string } };
   const rows = (file: string, key: string) => (JSON.parse(readFileSync(join(pinnedData, file), 'utf8')) as { [k: string]: Record[] })[key];
   const names = ['Alchemy Jug', 'Bag of Holding', 'Clockwork Amulet', 'Cloak of Billowing', 'Broom of Flying', 'Wand of Secrets',
-    'Potion of Healing', 'Potion of Growth', 'Potion of Flying', '+1 Wand of the War Mage', 'Wand of Magic Detection', 'Spell-Refueling Ring', "Harkon's Bite", '+1 All-Purpose Tool', '+1 Wraps of Unarmed Power', 'Manifold Tool', 'Mind Sharpener', 'Repulsion Shield'];
+    'Potion of Healing', 'Potion of Growth', 'Potion of Flying', '+1 Wand of the War Mage', "Harkon's Bite", '+1 All-Purpose Tool', '+1 Wraps of Unarmed Power', 'Repulsion Shield'];
   return buildItemImportPlan({
     items: { item: rows('items.json', 'item').filter(row => (['XDMG', 'EFA', 'RHW', 'TCE'].includes(row.source) && names.includes(row.name)) || (row.source === 'XPHB' && ['Shovel', 'Torch'].includes(row.name))) },
     base: { itemProperty: rows('items-base.json', 'itemProperty'),
-      baseitem: rows('items-base.json', 'baseitem').filter(row => row.source === 'XPHB' && ['Leather Armor', 'Dagger'].includes(row.name)) },
+      baseitem: rows('items-base.json', 'baseitem').filter(row => row.source === 'XPHB' && row.name === 'Leather Armor') },
     variants: { magicvariant: rows('magicvariants.json', 'magicvariant').filter(row => row.inherits?.source === 'XDMG' && row.name === 'Cast-Off Armor') },
   });
 }
 let planItems: ReturnType<typeof pinnedItems>;
 
-/** `items`: the names of the only items a case uses. */
-async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earlier?: Parameters<typeof pinnedWorld>[1], items?: string[]) {
-  const made = await pinnedWorld(first, earlier);
-  const wanted = items ? { ...planItems, records: planItems.records.filter(({ name }) => items.includes(name)) } : planItems;
+async function importItems(items: string[]) {
+  planItems ??= pinnedItems();
+  const wanted = { ...planItems, records: planItems.records.filter(({ name }) => items.includes(name)) };
+  expect(wanted.records.map(row => row.name)).toEqual(expect.arrayContaining(items));
   expect(await import5eToolsItems(wanted, { revision: 'pinned' })).toMatchObject({ failed: 0, inserted: wanted.records.length });
+}
+
+const startingItems = ['Clockwork Amulet', 'Cloak of Billowing', 'Alchemy Jug', 'Bag of Holding'];
+
+async function world(throughLevel: number, items: string[] = [], first: Parameters<typeof pinnedWorld>[0] = records(), earlier?: Parameters<typeof pinnedWorld>[1]) {
+  const made = await pinnedWorld({ ...first, throughLevel }, earlier);
+  if (items.length) await importItems(items);
   const options = new Map<number, PcCatalogOptionDetail>();
   const readAll = async () => {
-    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
-    await Promise.all((rows as { id: number }[]).map(async ({ id }) => options.set(id, await made.detail(id))));
+    for (const option of await made.previewOptions()) options.set(option.id, option);
   };
   await readAll();
   /** `kind`: for a name that two options have, as a subclass and the feature that introduces it do. */
@@ -120,6 +125,7 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
   };
   /** `more`: other levels the same save takes. */
   const level = async (klass: PcCatalogOptionDetail, to: number, answers: Answers = [], subclass?: PcCatalogOptionDetail, more = (build: PcBuild) => build) => {
+    if (to > throughLevel) throw new Error(`Missing class features above level ${throughLevel}.`);
     const request = made.levelTo(await made.read(), klass, to);
     const classes = request.build.classes.map(entry => subclass && !entry.subclass
       ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
@@ -166,14 +172,8 @@ const START = {
 const TEN = { ...START, 'item-plan-5': 'Armor +1', 'item-plan-6': "Uncommon Wondrous Item that isn't cursed", 'item-plan-6-uncommon-item': 'Broom of Flying' };
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('item plans', () => {
-  // Read once, outside the first case's time: the item files and the client's preview.
-  beforeAll(async () => {
-    planItems = pinnedItems();
-    await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`);
-  });
-
   test('are learned at 2, 6 and 10, and dropped with the level that brought them', async () => {
-    const { named, level, take, known, open, offers, featureOf, undo, options, unchanged, gear } = await world();
+    const { named, level, take, known, open, offers, featureOf, undo, options, unchanged, gear } = await world(10, [...startingItems, 'Broom of Flying']);
     const [artificer, feature] = [named('Artificer'), named('Replicate Magic Item')];
     // A plan is a recipe: nothing else on the character moves with it.
     const bare = await level(artificer, 2);
@@ -197,7 +197,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('are exchanged once per class level, and restored when that level is undone', async () => {
-    const { named, level, edit, known, open, undo, options, save, read, owner } = await world();
+    const { named, level, edit, known, open, undo, options, save, read, owner } = await world(10, [...startingItems, 'Broom of Flying', 'Wand of Secrets']);
     const [artificer, feature] = [named('Artificer'), named('Replicate Magic Item')];
     await level(artificer, 9, [[feature, [...FOUR, ...plan(5, 'armor-1')]]]);
     let sheet = await level(artificer, 10, [[feature, plan(6, 'uncommon-item', 'Broom of Flying')]]);
@@ -224,7 +224,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('crafting debits the purse once, rechecks visibility during work, and delivers to Gear', async () => {
-    const { named, level, act, read, http, id, campaign, owner, gm, command } = await world();
+    const { named, level, act, read, http, id, campaign, owner, gm, command } = await world(1, ['Shovel', 'Torch']);
     let sheet = await level(named('Artificer'), 1);
     await command({ kind: 'addCoin', coin: 'gp', amount: 16, expected: { play: sheet.revisions.play } }).expect(200);
     sheet = await read();
@@ -252,7 +252,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('only visible eligible plans become individual items. Charge, drain and plan replacement settle the same copies after reload', async () => {
-    const { named, level, edit, list, act, rest, read, command, gm, http } = await world();
+    const { named, level, edit, list, act, rest, read, command, gm, http } = await world(6, ['Wand of Secrets', '+1 Wand of the War Mage', 'Bag of Holding', 'Clockwork Amulet', 'Potion of Healing', "Harkon's Bite", 'Alchemy Jug']);
     const feature = named('Replicate Magic Item');
     const answers = [...plan(1, 'wand-of-secrets'), ...plan(2, 'wand-of-the-war-mage-1'), ...plan(3, 'bag-of-holding'), ...plan(4, 'common-item', 'Clockwork Amulet')];
     let sheet = await level(named('Artificer'), 6, [[feature, answers]]);
@@ -293,7 +293,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('only the held Repulsion Shield spends a charge and a depleted copy recovers at dawn', async () => {
-    const { named, level, act, list, read, replaceInventory, command } = await world();
+    const { named, level, act, list, read, replaceInventory, command } = await world(1, ['Repulsion Shield']);
     await level(named('Artificer'), 1);
     const shield = (await list()).items.find(item => item.plans.includes('repulsion-shield'))!;
     expect(shield).toBeDefined();
@@ -324,7 +324,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   test('attuned All-Purpose Tool borrows only from visible, published class lists and casts through the Artificer', async () => {
     const first = records();
     first.classFile.class.push({ name: 'Warlock', source: 'XPHB', edition: 'one' });
-    const { named, level, list, act, rest, command, replaceInventory, read, save, hide, http, owner, gm, campaign } = await world(first);
+    const { named, level, list, act, rest, command, replaceInventory, read, save, hide, http, owner, gm, campaign } = await world(1, ['+1 All-Purpose Tool'], first);
     const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
     const { results } = await import5eToolsSpells(spells.filter(spell => spell.name === 'Eldritch Blast'), { listLookup: () => ['class:warlock|xphb'] });
     expect(results).toHaveLength(1);
@@ -375,7 +375,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('an ordinary Wizard cauldron spends its slot, tracks vials across rests and clears only its stock on a successful recast', async () => {
-    const made = await world({ classFile: pinnedClasses(['wizard', 'XPHB']) });
+    const made = await world(13, ['Potion of Healing', 'Potion of Growth', 'Potion of Flying', 'Alchemy Jug'], { classFile: pinnedClasses(['wizard', 'XPHB']) });
     const { named, level, read, rest, save, command, http, owner, gm, campaign, replaceInventory } = made;
     const name = "Tasha's Bubbling Cauldron";
     const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
@@ -440,7 +440,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('stores an unprepared action spell once, keeps spent uses through a rest and exchanges only an ordinary cantrip', async () => {
-    const { named, level, list, act, rest, read, save, replaceInventory, onList, createSpell, command } = await world();
+    const { named, level, list, act, rest, read, save, replaceInventory, onList, createSpell, command } = await world(11);
     const klass = named('Artificer');
     const names = ['Fire Bolt', 'Acid Splash', 'Web', 'Sanctuary', 'Revivify'];
     const spells = (JSON.parse(readFileSync(join(pinnedData, 'spells/spells-xphb.json'), 'utf8')) as { spell: { name: string }[] }).spell;
@@ -494,7 +494,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('are known once each, an open row once for each item named, and only from the tables of the level', async () => {
-    const { named, level, edit, known, preview, featureOf, read } = await world();
+    const { named, level, edit, known, preview, featureOf, read } = await world(2, startingItems);
     const feature = named('Replicate Magic Item');
     const sheet = await level(named('Artificer'), 2, [[feature, FOUR]]);
     for (const [answers, message] of [
@@ -512,7 +512,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('a Wondrous Item answer cannot repeat a named plan using the catalog spelling of its bonus', async () => {
-    const { named, level, edit, read } = await world();
+    const { named, level, edit, read } = await world(10, ['+1 Wraps of Unarmed Power']);
     const feature = named('Replicate Magic Item');
     const artificer = named('Artificer');
     await level(artificer, 2, [[feature, plan(1, 'wraps-of-unarmed-power-1')]]);
@@ -522,7 +522,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('an old duplicate of a named plan can be saved unchanged and repaired without dropping either answer', async () => {
-    const { id, named, level, edit, save, read } = await world();
+    const { id, named, level, edit, save, read } = await world(10, ['+1 Wraps of Unarmed Power', 'Broom of Flying']);
     const feature = named('Replicate Magic Item');
     const artificer = named('Artificer');
     const sheet = await level(artificer, 10, [[feature, plan(1, 'wraps-of-unarmed-power-1')]]);
@@ -540,7 +540,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('a plan cleared in Edit choices frees its item for another plan in the same save', async () => {
-    const { named, level, preview, save, read, known, featureOf } = await world();
+    const { named, level, preview, save, read, known, featureOf } = await world(2, startingItems);
     const feature = named('Replicate Magic Item');
     const sheet = await level(named('Artificer'), 2, [[feature, FOUR]]);
     const moved = plan(1, 'bag-of-holding');
@@ -556,7 +556,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('a Dreadnaught chooses its attack ability, gains reach and loses it again when doffed', async () => {
-    const { named, level, read, act, owner, http, campaign, replaceInventory } = await world();
+    const { named, level, read, act, owner, http, campaign, replaceInventory } = await world(15, ['Leather Armor'], records('Armorer|EFA'));
     const model = named('Armor Model', 'subclassFeature');
     await level(named('Artificer'), 15, [[model, [picks('armor-model', ['new-0', 'Dreadnaught',
       { catalogId: named('Dreadnaught', 'subclassFeature').id }])]]], named('Armorer', 'subclass'));
@@ -647,8 +647,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   async function guardianBoard({ moon = false, opening = "field", rank = 12 }: {
     moon?: boolean; opening?: "field" | "other" | "none"; rank?: 12 | 15;
   } = {}) {
-    const made = await world(moon
-      ? { classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA'], ['druid', 'XPHB', 'Moon|XPHB']) } : records(), undefined, ['Leather Armor']);
+    const made = await world(rank, ['Leather Armor'], moon
+      ? { classFile: pinnedClasses(['artificer', 'EFA', 'Armorer|EFA'], ['druid', 'XPHB', 'Moon|XPHB']) } : records('Armorer|EFA'));
     const { named, level, read, command, act, owner, http, campaign, replaceInventory } = made;
     const model = named('Armor Model', 'subclassFeature');
     const druid = (build: PcBuild): PcBuild => {
@@ -723,7 +723,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('live workshop separates the held shield, restores the original stack and protects a later charge edit', async () => {
-    const made = await world();
+    const made = await world(1, ['Repulsion Shield']);
     const { named, level, read, list, replaceInventory, command } = made;
     await level(named('Artificer'), 1);
     const shield = (await list()).items.find(item => item.plans.includes('repulsion-shield'))!;
@@ -775,7 +775,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
 
   test.each(['Artillerist', 'Reanimator'])('live workshop takes and restores the %s companion with the reaction and any healing', async name => {
     const reanimator = name === 'Reanimator';
-    const made = await world({ classFile: pinnedClasses(['artificer', 'EFA', reanimator ? 'Reanimator|RHW' : 'Artillerist|EFA']) });
+    const made = await world(15, [], records(reanimator ? 'Reanimator|RHW' : 'Artillerist|EFA'));
     const { named, level, act, read, command } = made;
     const sheet = await level(named('Artificer'), 15, [], named(name, 'subclass'));
     const create: Extract<ArtificerAction, { type: 'createCompanion' }> = reanimator
@@ -1143,7 +1143,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('a Reanimator uses the installed modifications until losing level 9, with no stale or unearned triggers', async () => {
-    const { named, level, act, options, undo } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Reanimator|RHW']) });
+    const { named, level, act, options, undo } = await world(9, startingItems, records('Reanimator|RHW'));
     const [artificer, reanimator, plans] = [named('Artificer'), named('Reanimator', 'subclass'), named('Replicate Magic Item')];
     await level(artificer, 2, [[plans, FOUR]]);
     const before = await level(artificer, 9, [[plans, plan(5, 'shield-1')]], reanimator);
@@ -1168,7 +1168,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('undoing Battle Smith removes its defender and allows an initial defender again on retaking level 3', async () => {
-    const { named, level, act, options, undo } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Battle Smith|EFA']) });
+    const { named, level, act, options, undo } = await world(3, startingItems, records('Battle Smith|EFA'));
     const [artificer, smith] = [named('Artificer'), named('Battle Smith', 'subclass')];
     const make = { type: 'createCompanion', kind: 'defender', tools: true } as const;
     await level(artificer, 2, [[named('Replicate Magic Item'), FOUR]]);
@@ -1184,7 +1184,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('Flash on a persistent sheet requires the ability to react and spends only after that condition clears', async () => {
-    const { named, level, act, command, read } = await world();
+    const { named, level, act, command, read } = await world(7, startingItems);
     const initial = await level(named('Artificer'), 7, [[named('Replicate Magic Item'), FOUR]]);
     const flash = { type: 'flash', target: 'You', roll: 8 } as const;
     await command({ kind: 'setConditions', conditions: [{ id: 'held' as PcConditionId, name: 'Paralyzed' }],
@@ -1199,7 +1199,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('Arcane Jolt validates the owned recipient and saves the defender HP with its one paid use', async () => {
-    const { named, level, act } = await world({ classFile: pinnedClasses(['artificer', 'EFA', 'Battle Smith|EFA']) });
+    const { named, level, act } = await world(9, startingItems, records('Battle Smith|EFA'));
     const sheet = await level(named('Artificer'), 9, [[named('Replicate Magic Item'), FOUR]], named('Battle Smith', 'subclass'));
     const made = await act(sheet, { type: 'createCompanion', kind: 'defender', tools: true });
     const hurt = await act(made, { type: 'companion', index: 0, operation: 'damage', amount: 8 });
@@ -1212,7 +1212,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('come with one more Armor plan at Armorer 9, which goes with that level', async () => {
-    const { named, level, take, known, featureOf, offers, undo, options } = await world();
+    const { named, level, take, known, featureOf, offers, undo, options } = await world(9, [...startingItems, 'Cast-Off Armor', 'Leather Armor', 'Cast-Off Leather Armor'], records('Armorer|EFA'));
     const [artificer, armorer, feature, improved] = [named('Artificer'), named('Armorer', 'subclass'), named('Replicate Magic Item'), named('Improved Armorer')];
     await level(artificer, 2, [[feature, FOUR]]);
     let sheet = await level(artificer, 9, [[feature, plan(5, 'shield-1')], [improved, plan('armor', 'common-item', 'Cast-Off Armor')]], armorer);
@@ -1226,7 +1226,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('count Artificer levels: at Artificer 6 and Fighter 4 there is no sixth plan and no level 10 table', async () => {
-    const { named, level, save, read, edit, open, offers } = await world();
+    const { named, level, save, read, edit, open, offers } = await world(6, startingItems);
     const feature = named('Replicate Magic Item');
     let sheet = await level(named('Artificer'), 6, [[feature, FOUR]]);
     const other = 'other' as PcClassId;
@@ -1241,11 +1241,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   });
 
   test('are asked of an Artificer from before the import after Update, who loses nothing', async () => {
-    const { named, level, load, readAll, command, read, open, featureOf } = await world(records(), { [PLANS]: { choices: [], metadata: {} } });
+    const { named, level, load, readAll, command, read, open, featureOf } = await world(6, [], records(), { [PLANS]: { choices: [], metadata: {} } });
     let sheet = await level(named('Artificer'), 6);
     const held = sheet.build.features.map(({ id, name }) => [id, name]);
     expect(open(sheet, 'Replicate Magic Item')).toEqual([]);
-    await load(records());
+    await load({ ...records(), throughLevel: 6 });
     await readAll();
     await command({ kind: 'refreshOrigin', originRef: `feature:${featureOf(sheet, 'Replicate Magic Item').id}`, expected: { build: sheet.revisions.build } }).expect(200);
     sheet = await read();
@@ -1257,7 +1257,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
 describe.skipIf(!existsSync(join(pinnedData, 'optionalfeatures.json')))('the 2014 Replicate Magic Item infusion', () => {
   test('names one item for each time it is learned, by the Artificer level, or a common one typed in', async () => {
     const all = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] }).optionalfeature;
-    const { named, level, edit, offers, options, known } = await world({ classFile: pinnedClasses(['artificer', 'TCE']),
+    const { named, level, edit, offers, options, known } = await world(2, ['Clockwork Amulet'], { classFile: pinnedClasses(['artificer', 'TCE']),
       optionalFeatures: all.filter(({ name, source }) => name === 'Replicate Magic Item' && source === 'TCE') });
     const infusion = named('Replicate Magic Item');
     const artificer = named('Artificer');
@@ -1279,7 +1279,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'optionalfeatures.json')))('the 201
 
   test('is learned twice in one question, each copy with its own item, and each goes alone', async () => {
     const all = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] }).optionalfeature;
-    const made = await world({ classFile: pinnedClasses(['artificer', 'TCE']),
+    const made = await world(2, ['Bag of Holding', 'Alchemy Jug'], { classFile: pinnedClasses(['artificer', 'TCE']),
       optionalFeatures: all.filter(({ name, source }) => ['Replicate Magic Item', 'Enhanced Defense'].includes(name) && source === 'TCE') });
     const { named, level, take, save, read, unchanged, undo, options } = made;
     const [artificer, infusion, defense] = [named('Artificer'), named('Replicate Magic Item'), named('Enhanced Defense')];
@@ -1325,7 +1325,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'optionalfeatures.json')))('the 201
 
   test('both copies taken in one save and removed from Features leave the pick of the other', async () => {
     const all = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] }).optionalfeature;
-    const { named, level, save, read, undo, options, command } = await world({ classFile: pinnedClasses(['artificer', 'TCE']),
+    const { named, level, save, read, undo, options, command } = await world(2, ['Bag of Holding', 'Alchemy Jug'], { classFile: pinnedClasses(['artificer', 'TCE']),
       optionalFeatures: all.filter(({ name, source }) => name === 'Replicate Magic Item' && source === 'TCE') });
     const [artificer, infusion] = [named('Artificer'), named('Replicate Magic Item')];
     const question = artificer.choices.find(choice => choice.kind === 'optionalFeature' && choice.filter.families.includes('AI'))!;

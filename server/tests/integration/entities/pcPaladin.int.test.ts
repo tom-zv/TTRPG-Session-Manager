@@ -40,11 +40,8 @@ type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcB
 
 const pinned = (file: string): unknown => JSON.parse(readFileSync(join(pinnedData, file), 'utf8'));
 
-async function learnable() {
+async function learnable(...names: string[]) {
   const lookup = pinned('generated/gendata-spell-source-lookup.json');
-  const names = ['Bless', 'Cure Wounds', 'Command', 'Detect Magic', 'Shield', 'Aid', 'Light', 'Guidance', 'Fire Bolt', 'Sacred Flame', 'Resistance', 'Mage Hand',
-    'Thunderwave', 'Alarm', 'Charm Person', 'Healing Word', 'Prayer of Healing', 'Aura of Vitality', 'Mass Healing Word', 'Mass Cure Wounds', 'Plant Growth',
-    "Crusader's Mantle", 'Aura of Life', 'Aura of Purity', 'Circle of Power', 'Lesser Restoration', 'Greater Restoration'];
   const spells = parse5eToolsSpells(pinned('spells/spells-xphb.json')).filter(row => names.includes(String(row.name)));
   const summary = await import5eToolsSpells(spells, { classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup) });
   expect(summary.inserted).toBe(names.length);
@@ -64,14 +61,15 @@ async function warcraftSpells() {
 }
 
 // Save the actual Build preview from a pinned printing. The two spell rows are separate, as on a server import.
-async function world(oath = 'Devotion|XPHB', training = false) {
+async function world(throughLevel: number, oath = 'Devotion|XPHB', training = false) {
   const ebon = oath === 'Ebon Blade|WoW';
   const file = ebon ? pinnedClasses(['paladin', 'XPHB', 'Devotion|XPHB'], ['deathknight', 'WoW', oath])
     : oath === 'Oathbreaker|DMG'
     ? pinnedClasses(['paladin', 'XPHB', oath, 'Devotion|XPHB', 'Ancients|XPHB', 'Devotion|PHB'], ['paladin', 'PHB', oath, 'Devotion|PHB'])
     : /\|(DMG|XGE|TCE|SCAG)$/.test(oath)
     ? pinnedClasses(['paladin', 'XPHB', oath], ['paladin', 'PHB', oath]) : pinnedClasses(['paladin', 'XPHB', oath]);
-  const made = await pinnedWorld({ classFile: file, ...(training ? {
+  const records = { classFile: file, throughLevel };
+  const made = await pinnedWorld({ ...records, ...(training ? {
     feats: (pinned('feats.json') as { feat: { name: string }[] }).feat.filter(feat =>
       ['Blessed Warrior', 'Arcane Warrior', 'Great Weapon Fighting', 'Interception', 'Protection'].includes(feat.name)),
     baseItems: (pinned('items-base.json') as { baseitem: object[] }).baseitem,
@@ -80,22 +78,22 @@ async function world(oath = 'Devotion|XPHB', training = false) {
   await made.createSpell('Find Steed', false, 2, false, 'XPHB', ['Paladin']);
   if (ebon) {
     const lookup = pinned('generated/gendata-spell-source-lookup.json');
-    const names = ['Rune Strike', 'Death Grip', 'Death and Decay', 'Summon Undead', 'Freedom of Movement', 'Circle of Power',
-      'Vampiric Blood', 'Spiritual Weapon', 'Leeching Strike', "Evard's Black Tentacles", 'Bonestorm',
-      'Chains of Ice', 'Frostscythe', 'Remorseless Winter', 'Ice Storm', 'Cone of Cold',
-      'Scourge Strike', 'Ray of Enfeeblement', 'Bestow Curse', 'Blight', 'Contagion', 'Cure Wounds', 'Bless'];
+    const names = ['Rune Strike', 'Death Grip', 'Death and Decay', 'Vampiric Blood', 'Spiritual Weapon', 'Chains of Ice',
+      'Frostscythe', 'Scourge Strike', 'Ray of Enfeeblement', 'Cure Wounds', 'Bless'];
+    if (throughLevel > 5) names.push('Summon Undead', 'Freedom of Movement', 'Circle of Power', 'Leeching Strike',
+      "Evard's Black Tentacles", 'Bonestorm', 'Remorseless Winter', 'Ice Storm', 'Cone of Cold', 'Bestow Curse', 'Blight', 'Contagion');
     const spells = ['spells/spells-wow.json', 'spells/spells-xphb.json'].flatMap(path =>
       parse5eToolsSpells(pinned(path)).filter(row => names.includes(String(row.name))));
     const summary = await import5eToolsSpells(spells, { classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup) });
     if (summary.inserted !== names.length) throw new Error("Incomplete pinned Ebon Blade spell list.");
   }
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
-  const details = await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)));
+  const details = await made.previewOptions();
   const options = new Map(details.map(entry => [entry.id, entry]));
   const main = details.find(entry => entry.kind === 'class' && entry.metadata.paladin === (ebon ? 'deathKnight' : 'paladin'))!;
   const subclass = details.find(entry => entry.kind === 'subclass' && (ebon ? entry.metadata.paladin === 'ebon' : entry.metadata.paladin))!;
   const oathDraft = (sheet: PcSheet, level: number, replacement?: PcCatalogOptionDetail, alignment = sheet.build.story.alignment) => {
+    if (level > throughLevel) throw new Error(`Missing class features above level ${throughLevel}.`);
     const held = sheet.build.classes[0];
     const planned = held?.subclass ? resolveChangePlan(sheet, { kind: 'subclass', classId: ID,
       ...(replacement && { to: pcBuildOrigin(replacement) }) }, options) : undefined;
@@ -111,6 +109,7 @@ async function world(oath = 'Devotion|XPHB', training = false) {
     return { expectedRevision: sheet.revisions.build, build, ...(planned && { entity: planned.entity }), acquire: requests };
   };
   const levelTo = async (level: number, picks: PcSpell[] = [], cantrips?: { label: string; spellId: number }[], rule = 'blessed') => {
+    if (level > throughLevel) throw new Error(`Missing class features above level ${throughLevel}.`);
     const sheet = await made.read();
     const entry = sheet.build.classes[0] ?? { id: ID, origin: pcBuildOrigin(main), hitDie: main.metadata.hitDie?.faces ?? 8 as const };
     const build: PcBuild = { ...sheet.build, startingClassId: ID,
@@ -159,7 +158,7 @@ async function world(oath = 'Devotion|XPHB', training = false) {
     if (result.status !== 200) throw new Error(`${result.status} ${JSON.stringify(result.body).slice(0, 500)}`);
     return made.read();
   };
-  return { ...made, levelTo, details, main, subclass, act, change, oathDraft, classFile: file };
+  return { ...made, levelTo, details, main, subclass, act, change, oathDraft, records };
 }
 
 const remaining = (sheet: PcSheet, key: string) =>
@@ -173,7 +172,7 @@ const prepare = (sheet: PcSheet, id: string, prepared = true) => ({
 });
 
 async function addWizard(made: Awaited<ReturnType<typeof world>>, sheet: PcSheet, detect: number, shield?: number) {
-  await made.load({ classFile: pinnedClasses(['wizard', 'XPHB']) });
+  await made.load({ throughLevel: 1, classFile: pinnedClasses(['wizard', 'XPHB']) });
   const wizard = await made.option('class', 'Wizard');
   const classId = 'wizard' as PcClassId;
   const build: PcBuild = { ...sheet.build, classes: [...sheet.build.classes,
@@ -214,7 +213,7 @@ async function carryDevout(made: Awaited<ReturnType<typeof world>>) {
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024 Paladin', () => {
   test('a former Paladin’s pending trial survives taking and advancing a Death Knight without displacing the fixed oath', async () => {
-    const made = await world('Ebon Blade|WoW');
+    const made = await world(4, 'Ebon Blade|WoW');
     const blank = await made.read();
     const devotion = made.details.find(row => row.metadata.paladin === 'devotion')!;
     const history = { classId: ID, trial: devotion.id, deity: 'Tyr' };
@@ -229,7 +228,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test.each([1, 3])('the Death Knight starts at %i with a fixed oath and earns the revised and replacement links at their levels', async start => {
-    const made = await world('Ebon Blade|WoW');
+    const made = await world(20, 'Ebon Blade|WoW');
     const blank = await made.read();
     await made.save(made.oathDraft(blank, start)).expect(400);
     const request = made.oathDraft(blank, start, made.subclass);
@@ -292,7 +291,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 40_000);
 
   test('new oaths check actual Paladin level and printing. A new Oathbreaker needs approval and an exact evil alignment, Undo stays a correction', async () => {
-    const made = await world('Oathbreaker|DMG');
+    const made = await world(3, 'Oathbreaker|DMG');
     const blank = await made.read();
     const broken = made.details.find(row => row.metadata.paladin === 'oathbreaker')!;
     const older = made.details.find(row => row.metadata.paladin === 'supersededOath')!;
@@ -328,7 +327,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a fall replaces just the old oath. Atonement removes its grants until the agreed trial is completed and a second fall cannot atone', async () => {
-    const made = await world('Oathbreaker|DMG');
+    const made = await world(7, 'Oathbreaker|DMG');
     for (const [name, book] of [['Shield of Faith', 'XPHB'], ['Hellish Rebuke', 'PHB'], ['Inflict Wounds', 'PHB']]) {
       await made.createSpell(name, false, 1, false, book, ['Paladin']);
     }
@@ -384,7 +383,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('a trial entered by mistake requires a confirmed correction back to an evil Oathbreaker', async () => {
-    const made = await world('Oathbreaker|DMG');
+    const made = await world(3, 'Oathbreaker|DMG');
     const broken = made.details.find(row => row.metadata.paladin === 'oathbreaker')!;
     const devotion = made.details.find(row => row.kind === 'subclass' && row.metadata.paladin === 'devotion')!;
     const fall = { kind: 'fall', approved: true };
@@ -405,7 +404,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('hidden and deleted trial oaths stay private. Leveling keeps the trial pending and an approved replacement earns nothing early', async () => {
-    const made = await world('Oathbreaker|DMG');
+    const made = await world(8, 'Oathbreaker|DMG');
     const broken = made.details.find(row => row.metadata.paladin === 'oathbreaker')!;
     const devotion = made.details.find(row => row.kind === 'subclass' && row.metadata.paladin === 'devotion')!;
     const ancients = made.details.find(row => row.kind === 'subclass' && row.metadata.paladin === 'ancients')!;
@@ -441,11 +440,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('a pre-update Paladin must meet the same requirements for a new Oathbreaker before and after accepting the class Update', async () => {
-    const made = await world('Oathbreaker|DMG');
+    const made = await world(3, 'Oathbreaker|DMG');
     const broken = made.details.find(row => row.metadata.paladin === 'oathbreaker')!;
     const metadata = { ...made.main.metadata };
     delete metadata.paladin;
-    const records = { classFile: made.classFile };
+    const { records } = made;
     await made.load(records, { 'class:paladin|xphb': { metadata } });
     await made.save(made.oathDraft(await made.read(), 3, undefined, 'Neutral Evil')).expect(200);
     const old = await made.read();
@@ -466,8 +465,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('updating a held Paladin, oath and individual grants retains earlier costs and the same spell rights through Undo', async () => {
-    const made = await world();
-    const records = { classFile: made.classFile };
+    const made = await world(7);
+    const { records } = made;
     const [keys] = await dnd5ePool.execute<(RowDataPacket & { id: number; import_key: string })[]>(
       'SELECT id, import_key FROM dnd5e.pc_catalog_options');
     const importKeys = new Map(keys.map(row => [row.id, row.import_key]));
@@ -511,7 +510,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 30_000);
 
   test('a renamed equipped weapon uses the held mastery, its printed dice and the shared Attack action. Hidden or changed gear cannot replay it', async () => {
-    const made = await world('Devotion|XPHB', true);
+    const made = await world(2, 'Devotion|XPHB', true);
     const two = await made.levelTo(2, [], [], 'greatWeapon');
     expect(paladinOf(two.build)?.traits.greatWeapon?.name).toBe('Great Weapon Fighting');
     const bases = (pinned('items-base.json') as { baseitem: Record<string, unknown>[] }).baseitem
@@ -540,7 +539,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20000);
 
   test('the worn attuned Amulet pays once until dawn, even when the character puts it away', async () => {
-    const made = await world();
+    const made = await world(3);
     const pc = await made.levelTo(3);
     const { attuned, wear, hide, devout, rowId } = await carryDevout(made);
     const smite = (sheet: PcSheet) => sheet.calculated.spells.find(row => row.name.toLowerCase() === 'divine smite')!;
@@ -573,8 +572,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a Long Rest exchanges one ordinary spell and two masteries, with safe retries and independent new level capacity', async () => {
-    const made = await world('Devotion|XPHB', true);
-    const id = await learnable();
+    const made = await world(2, 'Devotion|XPHB', true);
+    const id = await learnable('Bless', 'Cure Wounds', 'Command', 'Detect Magic', 'Shield', 'Aid');
     const first = await made.levelTo(1, [picked('Bless', id('Bless')), picked('Cure Wounds', id('Cure Wounds'))]);
     const one = await made.change(first, prepare(first, 'bless'));
     const full = await made.change(one, prepare(one, 'cure-wounds'));
@@ -627,8 +626,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('one level save reuses the exchanged-out spell, rejects stale choices and survives a lost reply and Undo', async () => {
-    const made = await world();
-    const id = await learnable();
+    const made = await world(2);
+    const id = await learnable('Bless', 'Cure Wounds', 'Command');
     const first = await made.levelTo(1, [picked('Bless', id('Bless')), picked('Cure Wounds', id('Cure Wounds'))]);
     const one = await made.change(first, prepare(first, 'bless'));
     const ready = await made.change(await made.change(one, prepare(one, 'cure-wounds')), rest('long'));
@@ -651,8 +650,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Blessed Warrior exchanges only a granted cantrip after a Paladin level and Undo restores that position', async () => {
-    const made = await world('Devotion|XPHB', true);
-    const id = await learnable();
+    const made = await world(3, 'Devotion|XPHB', true);
+    const id = await learnable('Light', 'Guidance', 'Sacred Flame', 'Fire Bolt', 'Bless', 'Resistance', 'Detect Magic');
     await made.levelTo(1);
     const two = await made.levelTo(2, [], ['Light', 'Guidance'].map(label => ({ label, spellId: id(label) })));
     const light = two.calculated.spells.find(row => row.spellId === id('Light'))!;
@@ -685,8 +684,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Arcane Warrior can replace a Wizard cantrip on a Wizard level, keeping the ability chosen with the style', async () => {
-    const made = await world('Devotion|XPHB', true);
-    const id = await learnable();
+    const made = await world(2, 'Devotion|XPHB', true);
+    const id = await learnable('Light', 'Fire Bolt', 'Detect Magic', 'Guidance', 'Mage Hand');
     await made.levelTo(1);
     const names = ['Light', 'Fire Bolt'];
     const two = await made.levelTo(2, [], names.map(label => ({ label, spellId: id(label) })), 'arcane');
@@ -703,8 +702,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a Paladin and Wizard prepare independent copies of Detect Magic', async () => {
-    const made = await world('Devotion|XPHB', true);
-    const id = await learnable();
+    const made = await world(1, 'Devotion|XPHB', true);
+    const id = await learnable('Bless', 'Detect Magic', 'Shield');
     const one = await made.levelTo(1, [picked('Bless', id('Bless'))]);
     const selected = await made.change(one, prepare(one, 'bless'));
     const mixed = await addWizard(made, selected, id('Detect Magic'), id('Shield'));
@@ -722,10 +721,10 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Artificer Cure Wounds through Life Bond checks the chosen focus and inventory before spending once', async () => {
-    const made = await world();
-    const id = await learnable();
+    const made = await world(5);
+    const id = await learnable('Cure Wounds');
     const base = await made.levelTo(5);
-    await made.load({ classFile: pinnedClasses(['artificer', 'EFA']) });
+    await made.load({ throughLevel: 1, classFile: pinnedClasses(['artificer', 'EFA']) });
     const artisan = await made.option('class', 'Artificer');
     const classId = 'artisan' as PcClassId;
     const origin = pcBuildOrigin(artisan);
@@ -771,8 +770,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test.each([false, true])('Greater Restoration breaks the cursed Grimoire without undoing the cost, surviving page %s', async other => {
-    const made = await world('Holy|WoW');
-    const id = await learnable();
+    const made = await world(17, 'Holy|WoW');
+    const id = await learnable('Detect Magic', 'Shield', 'Thunderwave', 'Alarm', 'Charm Person', 'Greater Restoration');
     await addWizard(made, await made.levelTo(17), id('Detect Magic'), id('Shield'));
     const wizard = await made.option('class', 'Wizard');
     for (const name of ['Thunderwave', 'Alarm', 'Charm Person']) await made.onList(id(name), wizard.id);
@@ -812,8 +811,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('Holy Restoration removes one tracked instance, checks the carried value and pays for a cursed bond atomically', async () => {
-    const made = await world('Holy|WoW');
-    await learnable();
+    const made = await world(19, 'Holy|WoW');
+    await learnable('Lesser Restoration', 'Greater Restoration');
     const holy = await made.levelTo(17);
     const cast = (name: string) => {
       const row = holy.calculated.spells.find(spell => spell.name === name)!;
@@ -867,9 +866,10 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Paladin spell emanations share one focus and one price across ordinary cast, panel and Swift Spells', async () => {
-    const made = await world('Ancients|XPHB');
-    const id = await learnable();
-    const picks = ["Crusader's Mantle", 'Aura of Life', 'Aura of Purity', 'Circle of Power']
+    const made = await world(20, 'Ancients|XPHB');
+    const names = ["Crusader's Mantle", 'Aura of Life', 'Aura of Purity', 'Circle of Power'];
+    const id = await learnable(...names);
+    const picks = names
       .map((name, index) => ({ ...picked(name, id(name), `aura-${index}`), level: [3, 4, 4, 5][index] }));
     let pc = await made.levelTo(20, picks);
     for (const spell of picks) pc = await made.change(pc, prepare(pc, spell.id));
@@ -902,8 +902,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Plant Growth uses the selected duration and only the action can become a bonus action', async () => {
-    const made = await world('Ancients|XPHB');
-    const id = await learnable();
+    const made = await world(20, 'Ancients|XPHB');
+    const id = await learnable('Aura of Vitality', 'Plant Growth');
     const vitality = { ...picked('Aura of Vitality', id('Aura of Vitality')), level: 3 };
     const base = await made.levelTo(20, [vitality]);
     const ready = await made.change(base, prepare(base, vitality.id));
@@ -924,8 +924,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Plant Growth mode is unavailable if the ordinary spell leaves the visible catalog before payment', async () => {
-    const made = await world();
-    const id = await learnable();
+    const made = await world(9);
+    const id = await learnable('Plant Growth');
     const spellId = id('Plant Growth');
     await made.onList(spellId, made.main.id);
     const spell = { ...picked('Plant Growth', spellId), level: 3 };
@@ -943,8 +943,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('ordinary casts check the visible printing and share timing with the class controls. A hidden time stays private', async () => {
-    const made = await world();
-    const id = await learnable();
+    const made = await world(2);
+    const id = await learnable('Bless');
     const bless = { ...picked('Bless', id('Bless')), details: {
       castingTime: '1 reaction', range: '30 feet', duration: '1 minute', components: 'V', paragraphs: [],
     } };
@@ -974,7 +974,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a player-linked lookalike keeps ordinary casting but cannot produce an official Paladin effect', async () => {
-    const made = await world();
+    const made = await world(5);
     const typed = await made.createSpell('Consecration', false, 2, false, 'WoW', ['Paladin']);
     await made.onList(typed, made.main.id);
     const pick = { ...picked('Consecration', typed), level: 2, source: 'WoW' };
@@ -990,7 +990,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a published Warcraft effect works while visible and cannot be started from a stale link', async () => {
-    const made = await world();
+    const made = await world(5);
     const imported = await warcraftSpells();
     const pick = imported('Consecration');
     const pc = await made.levelTo(5, [pick]);
@@ -1009,7 +1009,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test.each(['Guided Prayer', 'Divine Shield'])('a Warcraft %s is paid once, has a private result and replays without changing board vitals', async name => {
-    const made = await world('Holy|WoW');
+    const made = await world(13, 'Holy|WoW');
     const { owner, gm, campaign, id, http } = made;
     const imported = await warcraftSpells();
     const spell = imported(name);
@@ -1066,7 +1066,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('an extra turn before the normal turn preserves the opening round and counts only older effects in round two', async () => {
-    const made = await world();
+    const made = await world(5);
     const { gm, campaign, id, http } = made;
     const tracking = await made.act(await made.levelTo(5), { kind: 'turn', step: 'start' });
     const active = await made.act(tracking, { kind: 'sense' });
@@ -1121,7 +1121,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('a retained Divine Shield still owns its roll, effect and board reaction. Redo and Rewind respect access, exact casts and later attacks', async () => {
-    const made = await world('Holy|WoW');
+    const made = await world(19, 'Holy|WoW');
     const { owner, gm, campaign, id, http } = made;
     const shield = (await warcraftSpells())('Divine Shield');
     const base = await made.levelTo(19, [shield]);
@@ -1229,7 +1229,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 35_000);
 
   test('a bound Holy Paladin takes one turn in a group. A second copy, manual Start and history cannot tick the shield', async () => {
-    const made = await world('Holy|WoW');
+    const made = await world(17, 'Holy|WoW');
     const { owner, gm, campaign, id, http } = made;
     const shield = (await warcraftSpells())('Divine Shield');
     const base = await made.levelTo(17, [shield]);
@@ -1321,7 +1321,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('the locked board distinguishes own and enemy turns. Undo and Redo move the mark, slot and its allowance together', async () => {
-    const made = await world('Redemption|XGE');
+    const made = await world(9, 'Redemption|XGE');
     const { owner, gm, campaign, id, http } = made;
     await made.createSpell('Counterspell', false, 3, false, 'PHB', ['Wizard'], 'reaction');
     await made.createSpell('Sleep', false, 1, false, 'PHB', ['Wizard']);
@@ -1398,7 +1398,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 25_000);
 
   test('Death Knight temporary maximum, paid healing, saves and excess HP survive reload only with the same spell', async () => {
-    const made = await world('Ebon Blade|WoW');
+    const made = await world(5, 'Ebon Blade|WoW');
     const ready = await made.change(await made.levelTo(5), rest('long'));
     const base = ready.entity.hp;
     const marked = await made.act(ready, { kind: 'inscribe', weapon: 'weapon:maul', rune: 'Blood', held: true });
@@ -1430,7 +1430,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   async function bloodEncounter() {
-    const made = await world('Ebon Blade|WoW');
+    const made = await world(5, 'Ebon Blade|WoW');
     const { gm, campaign, id } = made;
     const ready = await made.change(await made.levelTo(5), rest('long'));
     const base = ready.entity.hp;
@@ -1573,7 +1573,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 35_000);
 
   test('Death Knight Blood mastery pairs direct HP loss with its named reaction, pool and player correction', async () => {
-    const made = await world('Ebon Blade|WoW');
+    const made = await world(15, 'Ebon Blade|WoW');
     const { owner, gm, campaign, id, http } = made;
     const ready = await made.change(await made.levelTo(15), rest('long'));
     const charged = await made.act(ready, { kind: 'inscribe', weapon: 'weapon:maul', rune: 'Blood', held: true });
@@ -1621,7 +1621,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 30_000);
 
   test.each(['class', 'amulet'])('the live board pays for Rebuke the Violent with the %s, rejects a separate reaction and undoes payment', async payer => {
-    const made = await world('Redemption|XGE');
+    const made = await world(3, 'Redemption|XGE');
     const { owner, gm, campaign, id, http } = made;
     await made.levelTo(3);
     const item = payer === 'amulet' && await carryDevout(made);
@@ -1662,7 +1662,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('Elder Champion checks the casting time in the catalog, charges a slot and drops its effect on undo', async () => {
-    const made = await world('Ancients|XPHB');
+    const made = await world(20, 'Ancients|XPHB');
     await made.createSpell('Speak with Animals', false, 1, true, 'XPHB', ['Druid']);
     const twenty = await made.levelTo(20);
     const swift = (name: string) => {
@@ -1687,7 +1687,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('a legacy Crown on the revised class resolves saves independently and drops its challenge when stunned', async () => {
-    const made = await world('Crown|SCAG');
+    const made = await world(4, 'Crown|SCAG');
     const four = await made.levelTo(4);
     const challenge = { kind: 'group', rule: 'challenge', confirmed: true,
       targets: [{ name: 'First', feet: 30 }, { name: 'Next', feet: 10 }] } satisfies PaladinAction;
@@ -1709,7 +1709,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test.each(['Glory|XPHB', 'Noble Genies|FRHoF'])('%s charges its Channel rider and free cast atomically', async oath => {
-    const made = await world(oath);
+    const made = await world(11, oath);
     const pc = await made.levelTo(11);
     const smite = pc.calculated.spells.find(spell => spell.name.toLowerCase() === 'divine smite')!;
     const cast = { spellId: smite.id, sourceId: smite.sourceId, payment: { kind: 'freeUse', poolId: smite.rights!.poolId! } } as const;
@@ -1729,7 +1729,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('Glory needs the decision before replacing existing temporary HP, even with a smaller amount', async () => {
-    const made = await world('Glory|XPHB');
+    const made = await world(11, 'Glory|XPHB');
     const pc = await made.change(await made.levelTo(11), { kind: 'setTempHp', hp: 21 });
     const smite = pc.calculated.spells.find(spell => spell.name.toLowerCase() === 'divine smite')!;
     const share = { name: 'Me', feet: 0, hp: 13, self: true };
@@ -1745,7 +1745,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('a hidden option keeps its effect on its owner without exposing a catalog ID. A custom copy cannot acquire that mark', async () => {
-    const made = await world();
+    const made = await world(3);
     const pc = await made.levelTo(3);
     const sense = paladinOf(pc.build)!.traits.sense!;
     await made.hide(sense.source.catalogId!, true).expect(200);
@@ -1765,8 +1765,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('a sustained spell queues a save after damage and the next visible concentration cast breaks it without tracking turns', async () => {
-    const made = await world();
-    const id = await learnable();
+    const made = await world(9);
+    const id = await learnable('Aura of Vitality', 'Bless');
     const vitality = { ...picked('Aura of Vitality', id('Aura of Vitality')), level: 3 };
     const nine = await made.levelTo(9, [vitality, picked('Bless', id('Bless'))]);
     const first = await made.change(nine, prepare(nine, vitality.id));
@@ -1785,8 +1785,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('imported Holy healing spells apply the real cap, visible dice, Beacon, Hit Dice and recovery in one revision', async () => {
-    const made = await world('Holy|WoW');
-    const spells = await learnable();
+    const made = await world(9, 'Holy|WoW');
+    const spells = await learnable('Healing Word', 'Prayer of Healing');
     const early = await made.levelTo(9);
     const hurt = await made.change(early, { kind: 'setHp', hp: 1 });
     const active = await made.act(hurt, { kind: 'beacon', ally: { name: 'Sister', feet: 35 } });
@@ -1824,7 +1824,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('one write charges for each condition and the HP restored, with no partial spend, stale replay or invented cost', async () => {
-    const made = await world();
+    const made = await world(14);
     const first = await made.levelTo(1);
     const marked = await made.change(first, { kind: 'setConditions', conditions: [
       { id: 'v', name: 'poisoned' }, { id: 'b', name: 'Blinded' }, { id: 'x', name: 'Restrained' },
@@ -1851,7 +1851,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('the aura follows current conditions and does not stack with a chosen Paladin. One Channel returns on a short rest', async () => {
-    const made = await world();
+    const made = await world(11);
     const pc = await made.levelTo(11);
     const save = pc.calculated.saves.dex;
     expect(save.grantedBy).toContainEqual({ source: 'Aura of Protection', amount: 1 });
@@ -1873,7 +1873,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   });
 
   test('the tracked Celestial receives healing and only its two counters can be corrected without recasting', async () => {
-    const made = await world();
+    const made = await world(5);
     const pc = await made.levelTo(5);
     const steed = pc.calculated.spells.find(entry => entry.name.toLowerCase() === 'find steed')!;
     const free = steed.rights!.poolId!;
@@ -1906,7 +1906,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
   }, 20_000);
 
   test('a player gains independent free casts, keeps the spent one across levels and loses the steed grant on undo', async () => {
-    const made = await world();
+    const made = await world(20);
     const one = await made.levelTo(1);
     expect(Object.keys(paladinOf(one.build)!.traits).sort()).toEqual(['casting', 'hands', 'mastery']);
     expect(one.build.classes[0].hitDie).toBe(10);
