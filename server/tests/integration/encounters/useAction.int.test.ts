@@ -15,7 +15,6 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import type { RowDataPacket } from "mysql2/promise";
-import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import { savePreset } from "src/api/compendium/effects/effectModel.js";
