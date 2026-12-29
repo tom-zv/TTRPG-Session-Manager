@@ -7,13 +7,18 @@ import { projectEffects } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
 
-/** Private single-target use. The transport request ID changes on retry, the use ID does not. */
+/** Private action use. The transport request ID changes on retry, the use ID does not. */
 export interface UseActionRequest {
   useId: string;
   controllerRevision: number;
   intent: UseIntent;
   /** Only the GM's weapon hit needs a defense review. No final-amount overrides. */
   defenses?: Extract<RecipientDefenses, { status: "known" }>;
+  /** In target order. Required for a GM resolving Fireball. */
+  saveDefenses?: Extract<RecipientDefenses, { status: "known" }>[];
+  saveDc?: number;
+  /** GM approval of a particular pending player submission. */
+  proposalRevision?: number;
 }
 
 /** A legacy PC may have the default enemy placement. An explicit choice of side wins. */

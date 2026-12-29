@@ -12,6 +12,7 @@ export enum EncounterSocketEvents {
     REACTIONS_CHANGED = 'encounter:reactionsChanged',
     /** Reread visible armor on the joined board. No sheet or instance identifiers. */
     ARMOR_CHANGED = 'encounter:armorChanged',
+    PROPOSALS_CHANGED = "encounter:proposalsChanged",
 }
 
 export enum PcSheetSocketEvents {
