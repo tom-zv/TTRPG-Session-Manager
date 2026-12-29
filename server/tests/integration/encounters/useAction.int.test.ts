@@ -10,6 +10,7 @@ import { PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/dom
 import { spellRecordText, optionRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
@@ -302,6 +303,43 @@ test("a GM's printed hit applies once and a miss still has its own reversible Ac
   expect((await t.entry(miss.operationId, t.gm)).summary).toContain("Miss");
   await t.reverse(miss.operationId, true);
   expect(await t.hp(ORIN)).toBe(before);
+});
+
+test.skipIf(!pinned)("a reviewed hit and a reviewed spell's own effect end a live Hunter's Mark, and their Undo restores it", async () => {
+  const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
+  const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(entry => entry.name === "Hunter's Mark"));
+  const heals = await healer();
+  const t = await table(sheet => {
+    const { build, expectedRevision } = heals(sheet);
+    const [source] = build.spellSources;
+    return { expectedRevision, build: { ...build, spellSources: [{ ...source,
+      spells: [...source.spells, { id: "mark", name: "Hunter's Mark", level: 1, spellId, availability: "alwaysPrepared" }] }] } };
+  }, CAPTAIN);
+  const send = async (event: DnD5eEncounterEvent) => await emitWithAck(t.player.socket, "encounter:request",
+    encounterRequest([event], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }));
+  const applications = async () => (await t.stored()).effects!.applications;
+  expect(await send({ type: "useMark", values: { targetId: LIN, quarryId: ORIN, command: { kind: "cast", sourceId: "cleric" as never,
+    spellId: "mark" as never, payment: { kind: "slot", poolId: "slot:1" as never }, expected: (await t.sheet()).revisions } } })).toEqual({ success: true });
+  const marks = await applications();
+  expect(marks).toMatchObject([{ cast: { name: "huntersMark" }, recipients: [{ instanceId: ORIN }] }]);
+  const left = await t.slots();
+
+  await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 5 } });
+  const block = creature([[sword.name, sword.description]], { name: "Captain", templateId: t.captain });
+  const hit = { ...t.draft(creatureIntent(block, { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } }, []), LIN, CAPTAIN),
+    defenses: { status: "known" as const, targetId: LIN, defenses: [] } };
+  expect(await t.apply(hit, t.table)).toEqual({ success: true });
+  expect(await applications()).toEqual([]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect([await applications(), await t.slots()]).toEqual([marks, left]);
+
+  // Hold Person is reviewed but still applied with the effect tool.
+  const held = heldConcentration((await t.stored()).effects!, LIN);
+  expect(await send({ type: "effect", values: { type: "apply", source: LIN, preset: { name: "Hold Person", concentration: true },
+    concentration: "replace", replaces: held, targets: [{ instanceId: ORIN }] } })).toEqual({ success: true });
+  expect(await applications()).toMatchObject([{ snapshot: { name: "Hold Person" } }]);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await applications(), await t.slots()]).toEqual([marks, left]);
 });
 
 test("Second Wind uses the bound Fighter's own counter and HP in a single correction", async () => {
