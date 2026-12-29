@@ -394,11 +394,11 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     const current = await catalog();
     const check = (sheet: PcSheet) => {
       const held = spells(sheet, rename ? "Veil of Leaves" : name);
-      const payment = held.find(row => row.rights?.poolId)?.rights?.poolId;
-      expect(sheet.calculated.pools.find(row => row.id === payment)?.current).toBe(0);
+      const paid = held.find(row => row.rights?.poolId)!;
+      expect(sheet.calculated.pools.find(row => row.id === paid.rights?.poolId)?.current).toBe(0);
       expect(held.map(row => [row.id, row.rights?.poolId])).toEqual(copies.map(row => [row.id, row.rights?.poolId]));
-      expect(held[0].details?.range).toBe(grant.details?.range);
-      expect(held[0].spellId).toBe(availability === "hidden" ? undefined : grant.spellId);
+      expect(paid.details?.range).toBe(grant.details?.range);
+      expect(paid.spellId).toBe(availability === "visible" ? grant.spellId : undefined);
     };
     check(await app.advance(12, current));
     check(await updateSubclass(app));
