@@ -49,7 +49,7 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
   return { from: "record", option };
 }
 
-/** Fire damage is worked out only where the pass or fail and the listed defenses decide it alone. The GM reads this. */
+/** Resolve damage only where the pass or fail and the listed defenses decide it alone. The GM reads this. */
 async function saveRecipients(
   db: PoolConnection, outcomes: readonly UseOutcome[], defenses: NonNullable<UseActionRequest["saveDefenses"]>,
 ) {

@@ -26,6 +26,16 @@ const spells = {
     description: "A bright streak flashes from you to a point you choose within range and then blossoms with a low roar into a fiery explosion. Each creature in a 20-foot-radius Sphere centered on that point makes a Dexterity saving throw, taking 8d6 Fire damage on a failed save or half as much damage on a successful one.\n\nFlammable objects in the area that aren't being worn or carried start burning.",
     higherLevels: "The damage increases by 1d6 for each spell slot level above 3.",
   },
+  hands: {
+    id: 106, name: "Burning Hands", level: 1, range: "Self (15-foot cone)", duration: "Instantaneous", concentration: false,
+    description: "A thin sheet of flames shoots forth from you. Each creature in a 15-foot Cone makes a Dexterity saving throw, taking 3d6 Fire damage on a failed save or half as much damage on a successful one.\n\nFlammable objects in the Cone that aren't being worn or carried start burning.",
+    higherLevels: "The damage increases by 1d6 for each spell slot level above 1.",
+  },
+  bolt: {
+    id: 107, name: "Lightning Bolt", level: 3, range: "Self (100-foot line)", duration: "Instantaneous", concentration: false,
+    description: "A stroke of lightning forming a 100-foot-long, 5-foot-wide Line blasts out from you in a direction you choose. Each creature in the Line makes a Dexterity saving throw, taking 8d6 Lightning damage on a failed save or half as much damage on a successful one.",
+    higherLevels: "The damage increases by 1d6 for each spell slot level above 3.",
+  },
   hold: {
     id: 103, name: "Hold Person", level: 2, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
     description: "Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Paralyzed|XPHB} condition for the duration. At the end of each of its turns, the target repeats the save, ending the spell on itself on a success.",

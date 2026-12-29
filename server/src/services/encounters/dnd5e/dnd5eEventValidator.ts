@@ -3,6 +3,7 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
+import { SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest, knownDefenseFacts } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -337,7 +338,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       if (rolls.kind === "save") {
         if (defenses !== undefined || !id(saveDc)) return false;
         // Only a damaging save needs the reviewed defenses of every target.
-        if (parsed.value.definition.key !== "xphb/fireball") return saveDefenses === undefined;
+        const resolution = SPELL_DEFINITIONS.find(spell => spell.key === parsed.value.definition.key)?.resolution;
+        if (resolution?.kind !== "save" || !resolution.damage) return saveDefenses === undefined;
         return Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
           targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
       }

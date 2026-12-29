@@ -36,8 +36,18 @@ export interface SpellDefinition extends Reviewed {
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "fire" | "poison";
+  checks?: "healing" | "fire" | "lightning" | "poison";
 }
+
+/** One shared roll, an extra d6 per slot level, and the same element for damage and caster feature checks. */
+function evocationArea(damageType: "fire" | "lightning", count: number): Pick<SpellDefinition, "resolution" | "checks"> {
+  return {
+    resolution: { kind: "save", ability: "dex", damage: { damageType, dice: { sides: 6, count, perLevel: 1 }, onPass: "half" } },
+    checks: damageType,
+  };
+}
+
+const IGNITION = "Flammable objects that nobody wears or carries start burning.";
 
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
@@ -48,6 +58,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/bless", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 248
+    key: "xphb/burning-hands", revision: 1, name: "Burning Hands", book: "XPHB", level: 1, text: "04v7jm35ku5", timing: "action", applies: true,
+    byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin.", IGNITION],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    ...evocationArea("fire", 3),
+  },
+  {
     // PHB 2024 p. 259
     key: "xphb/cure-wounds", revision: 1, name: "Cure Wounds", book: "XPHB", level: 1, text: "1diala2qtks", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
@@ -56,15 +73,22 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 p. 274
     key: "xphb/fireball", revision: 1, name: "Fireball", book: "XPHB", level: 3, text: "1lmehwqb0lo", timing: "action", applies: true,
-    byHand: ["Flammable objects that nobody wears or carries start burning."],
+    byHand: [IGNITION],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
-    resolution: { kind: "save", ability: "dex", damage: { damageType: "fire", dice: { sides: 6, count: 8, perLevel: 1 }, onPass: "half" } }, checks: "fire",
+    ...evocationArea("fire", 8),
   },
   {
     // PHB 2024 p. 286
     key: "xphb/hold-person", revision: 1, name: "Hold Person", book: "XPHB", level: 2, text: "0zirh3vxw67", timing: "action", applies: true,
     targeting: { who: "humanoid", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "humanoid"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-person", conditions: ["paralyzed"], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 292
+    key: "xphb/lightning-bolt", revision: 1, name: "Lightning Bolt", book: "XPHB", level: 3, text: "02i1c0xnojq", timing: "action", applies: true,
+    byHand: ["Line from the caster, 100 feet long and 5 feet wide. The caster chooses whether to include the origin."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    ...evocationArea("lightning", 8),
   },
   {
     // PHB 2024 p. 311. The revised spell has no save after the hit.

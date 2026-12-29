@@ -63,9 +63,9 @@ const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentenc
   && /\b(?:add|bonus|additional|extra)\b/i.test(sentence.replace(/\bproficiency bonus\b/gi, " "))
   && !/\b(?:weapons?|unarmed|melee|strength|superiority|wild shape)\b/i.test(sentence);
 
-/** Features that change the damage of a fire spell, its type, or what a successful save against it leaves. */
-export const fireSpellFeatures = (build: PcBuild) => named(build, sentence =>
-  (sparesOnSave(sentence) || changesDamageSpell(sentence, /\bfire\b/i, /\bevocation\b/i)) && !keepsRange(sentence));
+/** Features that change the damage of an area Evocation spell, its type, or what a successful save against it leaves. */
+export const evocationFeatures = (build: PcBuild, type: "fire" | "lightning") => named(build, sentence =>
+  (sparesOnSave(sentence) || changesDamageSpell(sentence, type === "fire" ? /\bfire\b/i : /\blightning\b/i, /\bevocation\b/i)) && !keepsRange(sentence));
 
 /** Features that change or add to the damage of a Necromancy spell attack that deals poison damage. */
 export const poisonAttackFeatures = (build: PcBuild) => named(build, sentence =>

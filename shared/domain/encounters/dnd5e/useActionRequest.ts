@@ -14,7 +14,7 @@ export interface UseActionRequest {
   intent: UseIntent;
   /** A GM's single weapon hit. No final-amount overrides. */
   defenses?: Extract<RecipientDefenses, { status: "known" }>;
-  /** In target order. Required for a GM resolving Fireball. */
+  /** In target order. Required for a damaging save. */
   saveDefenses?: Extract<RecipientDefenses, { status: "known" }>[];
   saveDc?: number;
   /** GM approval of a particular pending player submission. */

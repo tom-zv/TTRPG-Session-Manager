@@ -3,7 +3,7 @@ import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { fireSpellFeatures, healingFeatures, poisonAttackFeatures, secondWindFeatures } from "./modifiers.js";
+import { evocationFeatures, healingFeatures, poisonAttackFeatures, secondWindFeatures } from "./modifiers.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -102,7 +102,9 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution }: SpellDefinit
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
   }
   if (!checks) return null;
-  const changes = { healing: healingFeatures, fire: fireSpellFeatures, poison: poisonAttackFeatures }[checks](sheet.build);
+  const changes = checks === "healing" ? healingFeatures(sheet.build)
+    : checks === "poison" ? poisonAttackFeatures(sheet.build)
+    : evocationFeatures(sheet.build, checks);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);

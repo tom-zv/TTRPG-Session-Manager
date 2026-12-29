@@ -96,12 +96,15 @@ function cure(sheet: PcSheet, marked = false) {
 }
 
 /** A level 5 Cleric with a wisdom of 10, so a save DC of 11 and two level 3 slots. */
-async function blaster(keys: ("fireball" | "bless" | "hold" | "ray")[] = ["fireball"]) {
+async function blaster(keys: ("fireball" | "hands" | "bolt" | "bless" | "hold" | "ray")[] = ["fireball"]) {
   const { results } = await import5eToolsSpells(keys.map(key => {
     const record = spellRecord(key);
     return {
       name: record.name, source: record.source, level: record.level, school: "V", time: [{ number: 1, unit: "action" }],
-      range: { type: "point", distance: { type: "feet", amount: parseInt(record.range, 10) } }, components: { v: true, s: true },
+      range: key === "bolt" ? { type: "line", distance: { type: "feet", amount: 100 } }
+        : key === "hands" ? { type: "cone", distance: { type: "feet", amount: 15 } }
+        : { type: "point", distance: { type: "feet", amount: parseInt(record.range, 10) } },
+      components: { v: true, s: true },
       duration: record.concentration ? [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }] : [{ type: "instant" }],
       entries: record.description.split("\n\n").map(upstream),
       entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
@@ -158,7 +161,7 @@ async function table(character?: (sheet: PcSheet) => object, first = LIN, monste
     const command = { kind: "spendPool", poolId: "slot:1", amount } as const;
     await t.command(command);
   };
-  /** The GM's review of one Fireball: who failed, who passed, and the defenses they were shown. */
+  /** The GM's review of one area spell: who failed, who passed, and the defenses they were shown. */
   const blast = async (damage: number, marks: [target: number, mark: "pass" | "fail"][], { level = 3, marked = false } = {}): Promise<UseActionRequest> => {
     const sheet = await t.sheet();
     const [spell] = sheet.calculated.spells;
@@ -413,6 +416,20 @@ test("a Fireball that catches its own caster is one credited action, and Undo an
   expect(await standing()).toEqual(before);
   await t.reverse(operationId, true);
   expect(await standing()).toEqual(after);
+});
+
+test.each([
+  ["bolt", 7], ["hands", 14],
+] as const)("%s checks each defense and applies lightning resistance only to lightning", async (key, hpLost) => {
+  const t = await table(await blaster([key]), LIN, { resist: ["lightning"] });
+  const use = await t.blast(29, [[CAPTAIN, "pass"], [ORIN, "fail"]]);
+  const [captain, orin] = use.saveDefenses!;
+  captain.defenses.push({ kind: "resistance", damageType: "lightning" });
+  expect(await t.apply({ ...use, saveDefenses: undefined }, t.table)).toMatchObject({ success: false });
+  expect(await t.apply({ ...use, saveDefenses: [orin, captain] }, t.table)).toMatchObject({ success: false });
+  expect([await t.hp(CAPTAIN), await t.third()]).toEqual([30, 2]);
+  expect(await t.apply({ ...use, saveDefenses: [captain, orin] }, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await t.third()]).toEqual([30 - hpLost, 0, 1]);
 });
 
 test("everyone saving still spends the slot, and a slot marked earlier stays as it was", async () => {

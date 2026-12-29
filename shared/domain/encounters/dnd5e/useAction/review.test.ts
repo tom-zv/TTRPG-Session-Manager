@@ -283,6 +283,38 @@ describe("a creature's printed attack", () => {
   });
 });
 
+describe("areas originating at the caster", () => {
+  const caster = (modifier?: string) => mira({ build: build => {
+    build.classes[0].level = 7;
+    build.spellSources[0].spells.push(sheetSpell("hands", "hands"), sheetSpell("bolt", "bolt"));
+    if (modifier) build.features.push(feature("more", "Affinity", modifier));
+  } });
+
+  test.each([
+    ["hands", 1, "3d6", "fire"], ["hands", 2, "4d6", "fire"],
+    ["bolt", 3, "8d6", "lightning"], ["bolt", 4, "9d6", "lightning"],
+  ] as const)("%s uses the chosen level %i slot and one roll for the area", (key, level, dice, damageType) => {
+    const sheet = caster();
+    const intent = sheetIntent(sheet, spell(key), slot(level),
+      { kind: "save", damage: 15, marks: [{ instanceId: 3, mark: "pass" }, { instanceId: 4, mark: "fail" }] }, [enemy, other]);
+    const review = reviewSheet(sheet, intent, board("gm", [enemy, other]), record(key));
+    expect(previewOf(review)).toMatchObject({
+      status: "ready", use: { castLevel: level, resolution: { ability: "dex", damage: { roll: { text: dice } } } },
+      outcomes: [{ effect: { share: "half", portions: [{ amount: 15, damageType }] } }, { effect: { share: "full" } }],
+    });
+  });
+
+  test("a Lightning modifier leaves fire alone, and vice versa", () => {
+    const offers = (type: string) => {
+      const sheet = caster(`When you cast a spell that deals ${type} damage, you can add your Charisma modifier to the damage roll.`);
+      const entries = pcUseEntries(sheet);
+      return ["hands", "bolt"].map(id => entries.find(entry => entry.key === `spell:${CLERIC}:${id}`)!.coverage.status);
+    };
+    expect(offers("Lightning")).toEqual(["assisted", "manual"]);
+    expect(offers("Fire")).toEqual(["manual", "assisted"]);
+  });
+});
+
 describe("Fireball", () => {
   const draft = (sheet: PcSheet, level = 3, damage = 29) => sheetIntent(sheet, spell("fireball"), slot(level),
     { kind: "save", damage, marks: [{ instanceId: 3, mark: "fail" }, { instanceId: 4, mark: "pass" }] }, [other, enemy]);
