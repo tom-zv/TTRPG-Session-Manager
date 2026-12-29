@@ -3,7 +3,6 @@ import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcFeature, PcFeatureId, PcInventoryRow, PcInventoryRowId, PcItemModifier, PcOrigin,
 } from "shared/DTO/pcSheets/types.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
-import { pcAttackRow } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { pcEffectIdentity } from "./pcVitals.js";
 
@@ -199,8 +198,7 @@ export function pcItemPickView(build: PcBuild, rows: readonly PcInventoryRow[], 
   const doubled = chosen && !counts && fits(chosen, pick) && isInUse(chosen, pick);
   const notes = !chosen ? [] : [
     ...!fits(chosen, pick) ? ["This item is not of a kind it works on, so it adds nothing."] : [],
-    ...!isInUse(chosen, pick) ? [bonus?.to === "weapon" && build.attacks.some(entry => entry.followsItem !== undefined && pcAttackRow(entry, [chosen]))
-      ? "Equip the item in Gear to use it. Its attack already shows the bonus." : "Equip the item in Gear. It adds nothing until then."] : [],
+    ...!isInUse(chosen, pick) ? ["Equip the item in Gear. It adds nothing until then."] : [],
     ...doubled ? ["Another copy of this feature already counts on this item."] : [],
     ...bonus?.to === "weapon" && !chosen.rules?.weapon && !build.attacks.some(entry => entry.id === `item:${chosen.rowId}`)
       ? ["The sheet has no attack made from this item. Add the bonus to the attack you typed."] : [],

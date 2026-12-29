@@ -1581,7 +1581,7 @@ describe('speed and Armor Class follow held features and worn gear through the i
     expect(gearAttacks(await saved([asks(await read(), await option('feat', 'Gunner'))]))).toEqual(['Pistol +4 1d10+2', 'Longbow +2 1d8+2']);
   });
 
-  test('an attack copied by a client from before attacks followed their item keeps its number, and gets the new one when it is copied again', async () => {
+  test('an attack added before the feature keeps its number, and gets the new one when it is removed and added again', async () => {
     const { wear, option, saved, asks, read, save } = await world({
       feats: [{ name: 'Archery', source: 'XPHB', category: 'FS', entries: ['You gain a +2 bonus to attack rolls you make with Ranged weapons.'] }],
     }, { dex: 14 });
@@ -1589,8 +1589,8 @@ describe('speed and Armor Class follow held features and worn gear through the i
       const sheet = await read();
       return (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, attacks } }).expect(200)).body as PcSheet;
     };
-    /** What the "Add attack" of such a client wrote: the suggestion itself without its calculated fields. */
-    const suggestion = ({ calculated: { suggestedAttacks: [{ rollValue: _roll, damageValues: _damage, rowId: _row, stored: _stored, ...attack }] } }: PcSheet) => attack;
+    /** What "Add attack" writes: the suggestion without its calculated fields. */
+    const suggestion = ({ calculated: { suggestedAttacks: [{ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }] } }: PcSheet) => attack;
     await add([suggestion(await wear('longbow'))]);
     const styled = await saved([asks(await read(), await option('feat', 'Archery'))]);
     expect([styled.calculated.attacks[0].rollValue, styled.calculated.suggestedAttacks[0].rollValue]).toEqual([4, 6]);

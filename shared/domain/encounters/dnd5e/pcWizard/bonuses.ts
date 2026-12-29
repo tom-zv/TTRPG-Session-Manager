@@ -84,7 +84,7 @@ export function wizardBonuses(
       calculated.attacks = calculated.attacks.map(attack => bladework(attack, modifiers));
       calculated.suggestedAttacks = calculated.suggestedAttacks.map(attack => {
         const improved = bladework(attack, modifiers);
-        return improved;
+        return improved === attack ? attack : { ...improved, stored: attack.stored ?? attack };
       });
     }
     const distance = (singing ? 10 : 0) + (density === "light" ? 10 : density === "heavy" ? -10 : 0);

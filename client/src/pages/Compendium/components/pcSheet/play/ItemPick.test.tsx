@@ -70,7 +70,7 @@ test("Add attack stores the attack without the infusion, which the sheet keeps a
   await user.click(screen.getByRole("button", { name: "Add attack: Longsword" }));
   await waitFor(() => expect(recorder.saves).toHaveLength(1));
   const { build } = recorder.saves[0];
-  const stored = plain.calculated.suggestedAttacks.map(attack => attack.stored);
+  const stored = plain.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }) => attack);
   expect(build.attacks).toEqual(stored);
   const total = (sheet: typeof plain) => sheet.calculated.attacks.find(attack => attack.id === "item:r-blade")!.rollValue;
   expect(total(reprojectSheet(sheetWith([weapon]), { build }))).toBe(Number(plain.calculated.suggestedAttacks[0].rollValue) + 1);

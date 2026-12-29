@@ -114,7 +114,7 @@ describe.skipIf(!existsSync(pinnedData))('the item an infusion or rune is on', (
     const infused = await made.pick('Enhanced Weapon', made.rows[0].rowId);
     const [suggested] = infused.calculated.suggestedAttacks;
     expect([suggested.rollValue, suggested.damageValues[0].expression]).toEqual([Number(plain.rollValue) + 1, '1d8']);
-    const sheet = await made.saved([], { build: { ...infused.build, attacks: [suggested.stored] } });
+    const sheet = await made.saved([], { build: { ...infused.build, attacks: [suggested.stored!] } });
     const line = (from: PcSheet) => from.calculated.attacks.filter(({ id }) => id === suggested.id).map(({ rollValue }) => rollValue);
     expect(line(sheet)).toEqual([suggested.rollValue]);
     const cleared = await made.pick('Enhanced Weapon');

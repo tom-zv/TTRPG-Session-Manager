@@ -119,7 +119,7 @@ async function world(...[book, ...classes]: Parameters<typeof records>) {
     }
     await made.replaceInventory(items);
     const equipped = await made.read();
-    const attacks = equipped.calculated.suggestedAttacks.map(({ stored }) => stored);
+    const attacks = equipped.calculated.suggestedAttacks.map(({ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }) => attack);
     const sheet = await change(equipped, build => ({ ...build, attacks }));
     return { sheet, ids: attacks.map(attack => attack.id) };
   };
