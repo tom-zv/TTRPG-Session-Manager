@@ -125,7 +125,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
         restore(held.effect);
         targets.resume();
       }}>Resume {draftName(held, targets.members)}{held.left?.length ? " · Review targets" : ""}</button>}
-      {!selected.length && !draft && gm && running && <div className={styles.hint}>Ctrl / ⌘ or Space to select · Shift for range · Alt-click next source · D Damage · H Heal · E Effect</div>}
+      {!selected.length && !draft && gm && running && <div className={styles.hint}>Ctrl / ⌘ or Space to select · Shift for range · Alt-click next source · D Damage · H Heal · U Use · E Effect</div>}
       {draft && gm && running && <div className={styles.reserved} aria-hidden="true" />}
       {selected.length > 0 && <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
         <SelectionMenu targets={targets} running={running} />
@@ -135,7 +135,9 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
             {titles[action]}
             <KeyHint keys={[action === "damage" ? "D" : "H"]} variant="button" />
           </button>)}
-        {board && running && <button type="button" onClick={() => board.start("use")}>Use</button>}
+        {board && running && <button type="button" aria-keyshortcuts="u" onClick={() => board.start("use")}>
+          Use<KeyHint keys={["U"]} variant="button" />
+        </button>}
         {board && <button type="button" onClick={() => board.open()} aria-label="Conditions & effects" aria-keyshortcuts="e">
           Effect<KeyHint keys={["E"]} variant="button" />
         </button>}
@@ -146,7 +148,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
   );
 }
 
-/** "3 selected ▾": the count opens everything else the selection can do, so the bar itself stays Damage, Heal, Effect and Clear. */
+/** "3 selected ▾": the count opens everything else the selection can do, so the bar itself stays Damage, Heal, Use, Effect and Clear. */
 function SelectionMenu({ targets, running }: { targets: CombatTargets; running: boolean }) {
   const { ids } = targets;
   const pick = (found: DnD5eEntity[]) => () => targets.replace(found.map(member => member.instanceId));

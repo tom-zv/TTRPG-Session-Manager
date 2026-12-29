@@ -75,7 +75,7 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="d" onClick={() => board.start("damage", id, onAccepted)}>Damage</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="h" onClick={() => board.start("heal", id, onAccepted)}>Heal</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="e" onClick={() => onEffect(id)}>Effect</button>
-      <button type="button" className="btn btn-secondary" onClick={() => board.start("use", id, onAccepted)}>Use</button>
+      <button type="button" className="btn btn-secondary" aria-keyshortcuts="u" onClick={() => board.start("use", id, onAccepted)}>Use</button>
       <div className={styles.personal}>
         <button type="button" aria-pressed={targets.ids.includes(id)}
           onClick={once(() => {

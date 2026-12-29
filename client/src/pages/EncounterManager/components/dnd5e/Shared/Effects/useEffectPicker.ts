@@ -177,7 +177,8 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
       member.instanceId === request.instanceId && member.templateId === request.templateId);
     if (closed || !matches || !selection || selection.phase !== "running" || !actor || actor.inGrave ||
       !selection.members.some(member => member.instanceId === actor.instanceId) || !controlsEntity(controller.viewer, actor)) {
-      noteRetired("This character can no longer act in this encounter.");
+      noteRetired(controller.connectionLost ? "Connection lost. Reopen the action after reconnecting."
+        : "This character can no longer act in this encounter.");
       return;
     }
     const { instanceId, templateId, controllerRevision = 0 } = actor;
