@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcAcquireChoices } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
-import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcBuildOrigin, pcCatalogOrigin, pcCatalogParagraphs } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { azerothLanguages, azerothRare } from "shared/domain/encounters/dnd5e/pcLanguages.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -15,6 +15,13 @@ import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pin
 const client = "../../../../client/src/pages/Compendium/components/pcSheet";
 vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
 vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
+
+const clientPreview = () => import(/* @vite-ignore */ `${client}/features/acquireDraft.js`) as Promise<{
+  previewAcquire: (base: object, items: object[], answers: object, catalog: object) => {
+    loading: boolean; invalid: boolean; requests: PcAcquireRequest[];
+    nodes: { id: string; reached: PcCatalogChoice[]; given: PcFeatureChoice[]; option: { id: number }; choices: PcCatalogChoice[] }[];
+  };
+}>;
 
 const warcraft = [...azerothLanguages.unaffiliated, ...azerothRare];
 const answer = (...labels: string[]) => picks("language-1", ...labels.map((label): [string, string] => ["language:" + pcTrainingKey(label), label]));
@@ -73,14 +80,10 @@ async function world(standard: boolean) {
   return { ...app, hero, direct, deft, options, one, level, feature, save, refuse, update, undo, request };
 }
 
-describe.skipIf(!existsSync(pinnedData))("Demon Hunter languages", () => {
+describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
   test("a player with standard Origin can take two Warcraft languages from the level preview and keep them through Update", async () => {
     const app = await world(true);
-    const { previewAcquire } = await import(/* @vite-ignore */ `${client}/features/acquireDraft.js`) as {
-      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => {
-        loading: boolean; invalid: boolean; requests: PcAcquireRequest[];
-        nodes: { id: string; option: { id: number }; choices: PcCatalogChoice[] }[];
-      } };
+    const { previewAcquire } = await clientPreview();
     const { build, expectedRevision } = app.level(app.one);
     const items = [app.hero, app.direct].map(row => ({ optionId: row.id, classId: ID }));
     const preview = (choices: object) => previewAcquire({ build, entity: app.one.entity, previous: app.one.build },
@@ -95,10 +98,24 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter languages", () => {
     expect(two.build.training.languages).toEqual(learned);
     expect(two.entity.languages).toEqual(learned);
     expect(app.feature(two).choices).toEqual([selected]);
-    const updated = await app.update(two);
+    const original = await app.update(two);
+    expect(app.feature(original).choices).toEqual([selected]);
+    await app.edit(app.deft.id, { sections: [{ text: "Clarified description." }] });
+    const updated = await app.update(original);
     expect(app.feature(updated).choices).toEqual([selected]);
     expect(updated.build.training.languages).toEqual(learned);
-    expect((await app.undo(updated)).build.training.languages).toEqual(app.one.build.training.languages);
+    const current = await app.detail(app.deft.id, app.owner.token);
+    const held = app.feature(updated);
+    const offered = pcAcquireChoices(current, { build: updated.build, characterLevel: 2, featureId: held.id });
+    expect(languages(offered)).toContain("Draenei");
+    expect(languages(offered)).not.toContain("Vrykul");
+    const mixed = answer("Draenei", "Eredun");
+    const changed = await app.save({ expectedRevision: updated.revisions.build, build: updated.build,
+      acquire: [app.asks(updated, current, [mixed], held.id)] });
+    expect(app.feature(changed).choices).toEqual([mixed]);
+    expect(changed.build.training.languages).toEqual([...app.one.build.training.languages, "Draenei", "Eredun"]);
+    await app.refuse(app.request(changed, selected));
+    expect((await app.undo(changed)).build.training.languages).toEqual(app.one.build.training.languages);
   });
 
   test("a saved older pair remains readable without Origin but neither language is newly available on retake", async () => {
@@ -141,5 +158,64 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter languages", () => {
     const restricted = await app.read();
     expect(app.feature(restricted).choices).toEqual([answer("Titan")]);
     expect(restricted.build.training.languages).toEqual(["Titan"]);
+  });
+
+  test("Its own class accepts the player preview on a Compendium add and Edit choices without a class ID", async () => {
+    const app = await world(false);
+    const two = await app.save(app.level(app.one));
+    const removed = await app.save({ expectedRevision: two.revisions.build,
+      build: { ...two.build, features: two.build.features.filter(row => row.id !== app.feature(two).id) } });
+    const { previewAcquire } = await clientPreview();
+    const feature: PcFeature = { id: "new-deft" as PcFeature["id"], name: app.deft.name, source: pcCatalogOrigin(app.deft),
+      category: "class", level: 2, choices: [], paragraphs: pcCatalogParagraphs(app.deft) };
+    const choose = async (sheet: PcSheet, adding: boolean, selected: PcFeatureChoice) => {
+      const build = adding ? { ...sheet.build, features: [...sheet.build.features, feature] } : sheet.build;
+      const base = { build, entity: sheet.entity, ...adding ? { stored: sheet.build } : { previous: sheet.build } };
+      const item = { optionId: app.deft.id, featureId: feature.id, ...adding ? { answered: true } : { editing: true } };
+      const preview = (choices: object) => previewAcquire(base, [item], { choices, ticks: {} }, { options: app.options, failed: new Set() });
+      const [node] = preview({}).nodes;
+      expect(languages(node.reached)).toEqual(warcraft);
+      const result = preview({ [node.id]: { [selected.key]: { dirty: true, picks: selected.selections } } });
+      expect([result.loading, result.invalid]).toEqual([false, false]);
+      expect(result.requests[0].classId).toBeUndefined();
+      const features = build.features.map(row => row.id === feature.id ? { ...row, choices: result.nodes[0].given } : row);
+      return app.save({ expectedRevision: sheet.revisions.build, build: { ...build, features }, acquire: result.requests });
+    };
+    const added = await choose(removed, true, answer("Draenei", "Titan"));
+    expect(added.build.training.languages).toEqual(["Draenei", "Titan"]);
+    expect(app.feature(added).classId).toBeUndefined();
+    const changed = await choose(added, false, answer("Draenei", "Vrykul"));
+    expect(changed.build.training.languages).toEqual(["Draenei", "Vrykul"]);
+    expect(app.feature(await app.update(changed)).choices).toEqual([answer("Draenei", "Vrykul")]);
+  });
+
+  test.each(["Ranger", "Hunter"])("%s keeps the Origin list and its Warcraft picks on Update", async name => {
+    const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"]) });
+    const klass = await app.option("class", name);
+    const deft = await app.option("classFeature", "Deft Explorer", 2);
+    const blank = await app.read();
+    await app.command({ kind: "grantLevel", level: 2, expected: { play: blank.revisions.play } }, app.gm.token).expect(200);
+    await app.save(app.levelTo(await app.read(), klass, 1), app.owner.token).expect(200);
+    const next = app.levelTo(await app.read(), klass, 2);
+    const offered = () => languages(pcAcquireChoices(deft, { build: next.build, characterLevel: 2, classId: ID }));
+    expect(offered()).not.toContain("Titan");
+    next.build.originLanguages = { table: "standard", learned: ["Common"] };
+    expect(offered()).not.toContain("Titan");
+    next.build.originLanguages = { table: "alliance", learned: ["Common"] };
+    next.build.training.languages = ["Common"];
+    expect(offered()).toEqual(warcraft);
+    await app.save(next, app.owner.token).expect(200);
+    const sheet = await app.read();
+    const feature = sheet.build.features.find(row => row.source.catalogId === deft.id)!;
+    const selected = answer("Draenei", "Titan");
+    await app.save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [app.asks(sheet, deft, [selected], feature.id)] }, app.owner.token).expect(200);
+    const taken = await app.read();
+    expect(taken.build.training.languages).toEqual(["Common", "Draenei", "Titan"]);
+    await app.command({ kind: "refreshOrigin", originRef: "feature:" + feature.id,
+      expected: { build: taken.revisions.build } }).expect(200);
+    const updated = await app.read();
+    expect(updated.build.features.find(row => row.id === feature.id)?.choices).toEqual([selected]);
+    expect(updated.build.training.languages).toEqual(taken.build.training.languages);
   });
 });

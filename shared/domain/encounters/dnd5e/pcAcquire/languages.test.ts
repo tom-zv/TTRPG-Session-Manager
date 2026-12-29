@@ -99,4 +99,16 @@ describe("Demon Hunter Deft Explorer", () => {
     const named = { ...question, values: ["Eredun", "Nathrezim", "Moonkin"].map(language) };
     expect(choices(build, { choices: [named] })).toEqual([named]);
   });
+
+  test("an explicit different class takes precedence over the Demon Hunter parent", () => {
+    const build = character();
+    build.classes.push(classOf({ id: classId }));
+    expect(pcAcquireChoices(explorer, { build, classId, characterLevel: 5 })).toEqual([question]);
+  });
+
+  test("an edited list with all the standard entries but only some Warcraft names stays restricted", () => {
+    const edited = { ...explorer, origin: "edited" as const };
+    const persisted = [{ key: question.key, selections: [{ key: "language:titan", label: "Titan" }] }];
+    expect(pcAcquireChoices(edited, { build: character(), characterLevel: 2, persisted })).toEqual([question]);
+  });
 });
