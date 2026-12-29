@@ -2,6 +2,7 @@ import type { PoolConnection } from "mysql2/promise";
 import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { conditionOutcome } from "shared/domain/encounters/dnd5e/useAction/conditionOutcome.js";
 import type { UsePreview } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { fetchEffects, lockCatalogEffect, type EffectViewer } from "src/api/compendium/effects/effectModel.js";
@@ -56,14 +57,9 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
   if (lasting) for (const { instanceId } of lasting.recipients) {
     const immunities = byRecipient?.get(instanceId);
     if (lasting.conditions.length && !immunities) throw new Error("Check the target's condition immunities.");
-    const suppress = lasting.conditions.filter(condition => {
-      const matching = (immunities ?? []).filter(row => row.value.toLowerCase() === condition);
-      if (matching.some(row => !row.note?.trim())) return true;
-      if (matching.length) throw new Error("A conditional immunity needs a ruling. Use the manual tools for this action.");
-      return false;
-    });
-    // The crawler's paralysis depends on poison. Immunity to paralysis alone leaves the poison in place.
-    if (suppress.includes("poisoned") || (suppress.length && suppress.length === lasting.conditions.length)) continue;
+    const { suppress, active, ruling } = conditionOutcome(lasting.conditions, immunities ?? []);
+    if (ruling) throw new Error("A conditional immunity needs a ruling. Use the manual tools for this action.");
+    if (lasting.conditions.length && !active.length) continue;
     targets.push({ instanceId, ...(suppress.length && { overrides: { suppress } }) });
   }
   if (!lasting || !targets.length) {

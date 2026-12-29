@@ -9,9 +9,9 @@ import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
-import { actionKind, conditionList, lastingNote, tableFacts } from "./actionKinds.js";
+import { actionKind, lastingNote, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
-import { conditionImmunity } from "./conditionImmunity.js";
+import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
@@ -107,8 +107,11 @@ export function ReviewUse(props: ChoiceProps) {
       const hit = resolveDamage({ ...effect, mode: "rolled", targetId: facts.targetId, defenses: facts.defenses });
       if (hit.status === "pending" || weapon && row?.masteryOffer) blocked ??= "This hit needs a ruling. Use Damage to resolve it.";
       else if (use.attack === "critical" && facts.criticalProtection) blocked ??= "Review critical hit protection.";
-      else outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", conditions.length && conditionList(conditions)]
-        .filter(Boolean).join(" · ");
+      else {
+        const condition = target && conditions.length ? conditionPreview(target, conditions) : undefined;
+        if (condition?.ruling) blocked ??= "A conditional immunity needs a ruling. Resolve this action manually.";
+        outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", condition?.label].filter(Boolean).join(" · ");
+      }
     }
   } else if (attacking && use.attack === "miss") outcome = "Miss · no damage";
   const affected = new Set(buff ? preview?.lasting?.recipients.map(entry => entry.instanceId) : []);

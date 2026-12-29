@@ -339,14 +339,13 @@ test.each([
 });
 
 test("the GM applies Hold Person with the submitted consent, a DC and no damage or defenses", async () => {
-  joined(true, { ...goblin, conditionImmunities: [{ conditionName: "paralyzed", conditionNote: "while warded" }] });
+  joined(true);
   proposals = [lasting("hold", { kind: "save", marks: [] }, "slot:2", 2, { replaces: HELD })];
   const user = open("gm");
   await user.click(await screen.findByRole("button", { name: /pending/i }));
   await user.click(await screen.findByRole("button", { name: /Review · .*Hold Person/ }));
   const form = within(await screen.findByRole("region", { name: "Hold Person action" }));
   expect(form.getByRole("checkbox", { name: /to cast Hold Person/ })).toBeDisabled();
-  expect(form.getByText(/Possible immunity to Paralyzed · while warded/)).toBeVisible();
   await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
   expect(form.getByText("Failed · Paralyzed")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Apply" }));
@@ -354,6 +353,22 @@ test("the GM applies Hold Person with the submitted consent, a DC and no damage 
   const [{ values }] = requests()[0].requestedEvents as Extract<DnD5eEncounterEvent, { type: "useAction" }>[];
   expect(values).toMatchObject({ saveDc: proposals[0].dc, proposalRevision: 1, intent: { replaces: HELD } });
   expect(values).not.toHaveProperty("saveDefenses");
+});
+
+test.each([["while warded", "Needs a ruling"], ["", "Immune"]])("the GM sees the effect of immunity %s before applying Hold Person", async (conditionNote, result) => {
+  joined(false, { ...goblin, conditionImmunities: [{ conditionName: "paralyzed", conditionNote }] });
+  proposals = [lasting("hold", { kind: "save", marks: [] }, "slot:2", 2)];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Hold Person/ }));
+  const form = within(await screen.findByRole("region", { name: "Hold Person action" }));
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
+  expect(form.getByText(`Failed · ${result}`)).toBeVisible();
+  const apply = form.getByRole("button", { name: "Apply" });
+  if (conditionNote) {
+    expect(form.getByText(/Possible immunity to Paralyzed · while warded/)).toBeVisible();
+    expect(apply).toBeDisabled();
+  } else expect(apply).toBeEnabled();
 });
 
 test("a player enters a Ray of Sickness hit with its damage and sends it", async () => {

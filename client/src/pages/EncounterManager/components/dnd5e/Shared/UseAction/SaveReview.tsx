@@ -12,9 +12,9 @@ import { parseAmount } from "../amount.js";
 import { rollDice, rollDie } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { conditionList, lastingNote, tableFacts } from "./actionKinds.js";
+import { lastingNote, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
-import { conditionImmunity } from "./conditionImmunity.js";
+import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { useHandoff } from "./useHandoff.js";
 
@@ -91,7 +91,12 @@ export function SaveReview(props: ChoiceProps) {
     }
     const outcome = preview?.outcomes.find(row => row.instanceId === member.instanceId);
     if (!outcome) return undefined;
-    if (!save?.damage) return outcome.affected ? `Failed · ${conditionList(conditions)}` : "Saved · unaffected";
+    if (!save?.damage) {
+      if (!outcome.affected) return "Saved · unaffected";
+      const { label, ruling } = conditionPreview(member, conditions);
+      if (ruling) specialSave ??= `${name(member)} has a conditional immunity. Resolve this action manually.`;
+      return `Failed · ${label}`;
+    }
     if (outcome.effect.kind !== "damage") return "Saved · no damage";
     const known = facts[index];
     if (!known) return undefined;
@@ -178,8 +183,6 @@ export function SaveReview(props: ChoiceProps) {
   // What a request chose is the player's to change, not the GM's.
   const locked = isGm && !!proposal;
   const max = preview?.use.targeting.max;
-  const affected = isGm && preview?.lasting ? `${conditionList(conditions)}: ${preview.lasting.recipients
-    .flatMap(({ instanceId }) => picked.filter(row => row.instanceId === instanceId).map(name)).join(", ")}` : undefined;
   const who = preview?.use.targeting.who === "humanoid" ? "Humanoid" : "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${save.damage?.onPass === "half" ? " · Half on a save" : ""}` : "Saving throw",
@@ -201,7 +204,7 @@ export function SaveReview(props: ChoiceProps) {
     consent={consent?.consent}
     check={save && `${save.ability.toUpperCase()} save · DC ${save.dc}`}
     timing={[preview?.use.coverage.status === "assisted" && preview.use.coverage.byHand.join(" "), definition && lastingNote(definition.key),
-      preview && tableFacts(preview.use.targeting.facts), affected].filter(Boolean).join(" ") || undefined}
+      preview && tableFacts(preview.use.targeting.facts)].filter(Boolean).join(" ") || undefined}
     alert={handoff.alert ?? (dcChanged && !returning ? `The save DC was ${proposal.dc} when this was sent.` : undefined)}
     reason={picking || returning || isGm ? undefined : use.prior ? "The GM records every save. Your slot is already marked."
       : "The GM records every save. Your slot stays available until it is applied."} />;
