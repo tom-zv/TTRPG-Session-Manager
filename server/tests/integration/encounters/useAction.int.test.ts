@@ -5,7 +5,7 @@ import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature, crawler, TENTACLES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { spellRecordText, optionRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
@@ -15,7 +15,12 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import type { RowDataPacket } from "mysql2/promise";
-import { dnd5ePool } from "src/db.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { savePreset } from "src/api/compendium/effects/effectModel.js";
+import { buildPack } from "src/imports/5etools/encounterEffects/spells.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import { readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -30,7 +35,7 @@ import { getCombatProfiles, readEntity } from "src/api/compendium/entities/dnd5e
 import actionModel from "src/api/encounters/history/actionModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, COPY, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
-import { damage, encounterRequest } from "../../fixtures/encounters.js";
+import { damage, encounterRequest, turnRequest } from "../../fixtures/encounters.js";
 import { emitWithAck } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
 
@@ -92,21 +97,27 @@ function cure(sheet: PcSheet, marked = false) {
 }
 
 /** A level 5 Cleric with a wisdom of 10, so a save DC of 11 and two level 3 slots. */
-async function blaster() {
-  const record = spellRecord("fireball");
-  const { results } = await import5eToolsSpells([{
-    name: record.name, source: record.source, level: 3, school: "V", time: [{ number: 1, unit: "action" }],
-    range: { type: "point", distance: { type: "feet", amount: 150 } }, components: { v: true, s: true, m: "a ball of bat guano" },
-    duration: [{ type: "instant" }], entries: record.description.split("\n\n"),
-    entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
-  }]);
-  const spellId = results[0].spellId;
-  if (!spellId) throw new Error("Spell import failed");
+async function blaster(keys: ("fireball" | "bless" | "hold" | "ray")[] = ["fireball"]) {
+  const { results } = await import5eToolsSpells(keys.map(key => {
+    const record = spellRecord(key);
+    return {
+      name: record.name, source: record.source, level: record.level, school: "V", time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: parseInt(record.range, 10) } }, components: { v: true, s: true },
+      duration: record.concentration ? [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }] : [{ type: "instant" }],
+      entries: record.description.split("\n\n").map(upstream),
+      entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
+    };
+  }));
+  const known = keys.map(key => {
+    const spellId = results.find(result => result.name === spellRecord(key).name)?.spellId;
+    if (!spellId) throw new Error("Spell import failed: " + key);
+    return sheetSpell(key, key, { spellId, magic: undefined });
+  });
   return ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
     startingClassId: "cleric", levels: [1, 2, 3, 4, 5].map(level => ({ level, classId: "cleric", spells: [] })),
     classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 5, hitDie: 8, spellcasting: "full" }],
     spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis",
-      spells: [sheetSpell("fireball", "fireball", { spellId, magic: undefined })] }],
+      spells: known }],
   } });
 }
 
@@ -454,4 +465,167 @@ test("a player, another DC, a missing answer, a wrong total and an Evasion leave
   expect(await t.stored()).toEqual(before);
   expect(await t.rawPlay()).toEqual(sheet);
   expect(await t.apply(good, t.table)).toEqual({ success: true });
+});
+
+async function magicTable(monster: object = {}) {
+  const t = await table(await blaster(["bless", "hold", "ray"]), LIN, { type: "humanoid", ...monster });
+  const cast = async (key: "bless" | "hold" | "ray", level: number, targets: number[], rolls: UseActionRequest["intent"]["rolls"]) => {
+    const sheet = await t.sheet();
+    const spell = sheet.calculated.spells.find(row => row.id === key)!;
+    const request = t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+      { kind: "slot", poolId: `slot:${level}`, marked: false }, rolls));
+    request.intent.targets = targets.map(t.copy);
+    if (key === "hold") request.saveDc = spell.dc;
+    return request;
+  };
+  const bless = () => cast("bless", 1, [LIN, ORIN], { kind: "buff" });
+  const hold = (marks: [number, "pass" | "fail"][]) => cast("hold", 3, marks.map(([id]) => id), {
+    kind: "save", marks: marks.map(([instanceId, mark]) => ({ instanceId, mark })),
+  });
+  const ray = async (targetId = CAPTAIN, total = 9): Promise<UseActionRequest> => {
+    const request = await cast("ray", 1, [targetId], { kind: "attack", grade: total > 16 ? "critical" : "hit",
+      damage: { by: "rolled", totals: [total] } });
+    return { ...request, defenses: { status: "known", targetId, defenses: [] } };
+  };
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  return { ...t, bless, hold, ray, apps };
+}
+
+test("Bless applies directly. A reviewed Hold Person ends that exact concentration even when everybody saves", async () => {
+  const t = await magicTable();
+  const bless = await t.bless();
+  expect(await t.apply(bless)).toEqual({ success: true });
+  expect(await t.slots()).toBe(3);
+  const [ward] = await t.apps();
+  expect(ward.recipients.map(r => r.instanceId)).toEqual([LIN, ORIN]);
+  const use = await t.hold([[CAPTAIN, "pass"], [ORIN, "pass"]]);
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  expect(await t.third()).toBe(2);
+  expect(await t.apps()).toEqual([ward]);
+  use.intent.replaces = heldConcentration((await t.stored()).effects!, LIN);
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision,
+    intent: { ...intent, targets: [t.copy(CAPTAIN)], rolls: { kind: "save", marks: [] } } }).expect(200);
+  expect(await t.apps()).toEqual([ward]);
+  expect(await t.apply({ ...use, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toEqual([]);
+  expect(await t.third()).toBe(1);
+  const operation = t.table.operations.at(-1)!.operationId;
+  await t.reverse(operation, true);
+  expect(await t.third()).toBe(2);
+  expect(await t.apps()).toEqual([ward]);
+  await t.reverse(operation, true);
+  expect(await t.apps()).toEqual([]);
+  expect(await t.third()).toBe(1);
+});
+
+test("only the failed Humanoid is held and its successful repeat save ends the effect", async () => {
+  const t = await magicTable();
+  const use = await t.hold([[CAPTAIN, "pass"], [ORIN, "fail"]]);
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect((await t.apps())[0].recipients.map(r => r.instanceId)).toEqual([ORIN]);
+  await t.advance();
+  const board = await t.stored();
+  const due = pendingForTurn(rosterState(board));
+  expect(due).toMatchObject([{ instanceId: ORIN, reason: "repeat" }]);
+  const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([t.orin]);
+  const { values } = turnRequest(board, use.intent.turn.runId, [{ controllerUserIds, controllerRevision }]);
+  await t.send({ type: "advanceTurn", values: { ...values, pendingIds: [String(due[0].id)],
+    resolutions: [{ pendingId: due[0].id, revision: due[0].revision, outcome: "success" }] } });
+  expect(await t.apps()).toEqual([]);
+  expect(await t.third()).toBe(1);
+});
+
+test("a known Beast cannot be included even by the GM", async () => {
+  const t = await magicTable({ type: "beast" });
+  expect(await t.apply(await t.hold([[CAPTAIN, "fail"]]), t.table)).toMatchObject({ success: false });
+  expect(await t.third()).toBe(2);
+  expect(await t.apps()).toEqual([]);
+});
+
+test("Ray of Sickness can poison even when its damage is prevented, until the end of the caster's next turn", async () => {
+  const t = await magicTable({ immune: ["poison"] });
+  const ray = await t.ray();
+  ray.defenses!.defenses = [{ kind: "immunity", damageType: "poison" }];
+  expect(await t.apply(ray, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect(await t.slots()).toBe(3);
+  for (let i = 0; i < 4; ++i) await t.advance();
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }] }]);
+  await t.advance();
+  expect(await t.apps()).toEqual([]);
+});
+
+test("immunity to Poisoned suppresses only the condition. A miss still uses the chosen spell slot", async () => {
+  const t = await magicTable({ conditionImmune: ["poisoned"] });
+  expect(await t.apply(await t.ray(), t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(21);
+  expect(await t.apps()).toEqual([]);
+  const miss = await t.ray();
+  delete miss.defenses;
+  miss.intent.rolls = { kind: "attack", grade: "miss" };
+  expect(await t.apply(miss, t.table)).toEqual({ success: true });
+  expect(await t.slots()).toBe(2);
+  expect(await t.hp(CAPTAIN)).toBe(21);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await t.slots()).toBe(3);
+});
+
+test("a lethal Ray does not leave a new condition on a buried target", async () => {
+  const t = await magicTable();
+  expect(await t.apply(await t.ray(CAPTAIN, 32), t.table)).toEqual({ success: true });
+  expect((await t.stored()).entityStates[CAPTAIN]).toMatchObject({ currentHp: 0, inGrave: true });
+  expect(await t.apps()).toEqual([]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect(await t.slots()).toBe(4);
+});
+
+test("a caster hit by their own Ray takes one hit and keeps both the condition and the concentration check", async () => {
+  const t = await magicTable();
+  expect(await t.apply(await t.bless())).toEqual({ success: true });
+  const hp = await t.hp(LIN);
+  expect(await t.apply(await t.ray(LIN), t.table)).toEqual({ success: true });
+  expect(await t.hp(LIN)).toBe(hp - 9);
+  expect(await t.apps()).toHaveLength(2);
+  expect((await t.stored()).effects?.pending).toMatchObject([{ reason: "concentration", instanceId: LIN }]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await t.apps()).toHaveLength(1);
+  expect(await t.hp(LIN)).toBe(hp);
+  expect(await t.slots()).toBe(3);
+  expect((await t.stored()).effects?.pending).toEqual([]);
+});
+
+test("a preset edit cannot rewrite a recorded hit or silently change the next one", async () => {
+  const t = await magicTable();
+  const { preset } = buildPack([]).effects.find(entry => entry.key === "ray-of-sickness")!;
+  const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "core/spells/ray-of-sickness", importRevision: "test", preset,
+  }));
+  expect(await t.apply(await t.ray(), t.table)).toEqual({ success: true });
+  const [original] = await t.apps();
+  expect(original.preset?.id).toBe(id);
+  const operation = t.table.operations.at(-1)!.operationId;
+  await t.reverse(operation, true);
+  await withTransaction(dnd5ePool, db => savePreset(db, id, { ...preset, conditions: [{ name: "frightened" }] }, true));
+  await t.reverse(operation, true);
+  expect(await t.apps()).toEqual([original]);
+  expect(await t.hp(CAPTAIN)).toBe(21);
+  expect(await t.apply(await t.ray(), t.table)).toMatchObject({ success: false });
+  expect(await t.hp(CAPTAIN)).toBe(21);
+  expect(await t.slots()).toBe(3);
+});
+
+test("Paralyzing Tentacles checks Constitution and binds the paralysis to the poison", async () => {
+  const t = await table(undefined, CAPTAIN, { name: "Carrion Crawler", action: [{ name: "Paralyzing Tentacles", entries: [TENTACLES] }] });
+  const request = t.draft(creatureIntent(crawler(TENTACLES, { templateId: t.captain }), {
+    kind: "save", marks: [{ instanceId: LIN, mark: "fail" }],
+  }, []), LIN, CAPTAIN);
+  expect(await t.apply({ ...request, saveDc: 12 }, t.table)).toEqual({ success: true });
+  expect((await t.stored()).effects?.applications).toMatchObject([{
+    source: CAPTAIN, recipients: [{ instanceId: LIN }], snapshot: {
+      conditions: [{ name: "poisoned" }, { name: "paralyzed" }], saves: [{ ability: "con" }],
+    },
+  }]);
 });
