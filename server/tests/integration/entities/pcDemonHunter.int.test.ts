@@ -35,11 +35,11 @@ async function world() {
     await app.command({ kind: "grantLevel", level: n, expected: { play: (await app.read()).revisions.play } }, app.gm.token).expect(200);
     return app.read();
   };
-  const refuse = async (save: object) => {
+  const refuse = async (save: object, reason?: string) => {
     const before = await app.read();
     const response = await app.save(save, app.owner.token).expect(400);
     expect(await app.read()).toEqual(before);
-    return JSON.stringify(response.body);
+    if (reason && !JSON.stringify(response.body).includes(reason)) throw new Error(JSON.stringify(response.body));
   };
   const undoLevel = async (fromLevel: number) => {
     const sheet = await app.read();
@@ -75,19 +75,24 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     const direct = pcBuildOrigin(app.direct);
     const start = (subclass?: PcBuildOrigin) => ({ ...app.level(sheet, 1, subclass), ...approved });
     const other = await app.create({ kind: "subclass", name: "Demon Hunter", description: "Copy.", parentId: app.hero.id });
+    const ranger = await app.option("class", "Ranger");
+    const mismatch = app.levelTo(sheet, ranger, 1);
+    mismatch.build.classes[0].subclass = direct;
+    await app.refuse(mismatch);
     await app.refuse(start());
     await app.refuse(start({ name: "Demon Hunter", applied: ["effect.ranger=Demon Hunter"] }));
     await app.refuse(start(pcBuildOrigin(other)));
     await app.refuse(start({ ...pcBuildOrigin(app.loan), name: "Demon Hunter" }));
     await app.refuse(start({ ...direct, catalogRevision: 999 }));
     const missing = app.level(sheet, 1, direct);
-    expect(await app.refuse(missing)).toContain("DM permission");
+    await app.refuse(missing, "DM permission");
     await app.refuse({ ...missing, earlyDemonHunter: "yes" });
     await app.refuse({ ...missing, paladinOath: { kind: "earlyHero", approved: true } });
     await app.hide(app.direct.id);
     await app.refuse(start(direct));
     await app.hide(app.direct.id, false);
     const fresh = pcBuildOrigin(await app.detail(app.direct.id));
+    await app.refuse({ ...start(fresh), paladinOath: { kind: "earlyHero", approved: true } });
     await app.save(start(fresh), app.owner.token).expect(200);
     const one = await app.read();
     expect(one.build.classes[0]).toMatchObject({ level: 1, subclass: { catalogId: app.direct.id } });
@@ -117,7 +122,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
       const blank = await app.read();
       const attempt = app.level(blank, 1, pcBuildOrigin(app.direct));
       attempt.build.advancement = "xp";
-      expect(await app.refuse(attempt)).toContain("DM permission");
+      await app.refuse(attempt, "DM permission");
       await app.saved([], { build: { ...blank.build, advancement: "xp" } });
     }
     const advance = async (n: number, column?: string) => {
@@ -137,7 +142,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
       const save = { expectedRevision, build, acquire, ...n === 1 && start === "permission" && approved };
       if (n < 3) {
         const forged = { optionId: app.direct.id, classId: ID, keys: [], selections: [picks(branch, ["spells-named-havoc", "Havoc"])] };
-        expect(await app.refuse({ ...save, acquire: [...acquire, forged] })).toContain("level 3");
+        await app.refuse({ ...save, acquire: [...acquire, forged] }, "level 3");
       }
       const response = await app.save(save, app.owner.token);
       if (response.status !== 200) throw new Error(JSON.stringify(response.body));
@@ -170,8 +175,14 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     const updated = (await app.unchanged()).after;
     expect(spells(updated)).toEqual(spells(third));
     expect(updated.build.classes[0].subclass?.choices).toEqual(third.build.classes[0].subclass?.choices);
-    const undone = await app.undoLevel(3);
+    if (start === "grant") await app.hide(app.direct.id);
+    const lowered = await app.undoLevel(3);
+    expect(lowered.build.classes[0].subclass?.catalogId).toBe(start === "grant" ? undefined : app.direct.id);
+    if (start === "grant") await app.hide(app.direct.id, false);
+    const undone = await app.read();
     beforeThree(undone);
+    await app.command({ kind: "refreshOrigin", originRef: `subclass:${ID}`, expected: { build: undone.revisions.build } }).expect(200);
+    beforeThree(await app.read());
     await app.command({ ...claim, expected: undone.revisions }).expect(409);
     const retaken = await advance(3, start === "xp" ? "Devourer" : "Vengeance");
     expect(spells(retaken)).toEqual(["hunter's mark", "throw glaive", start === "xp" ? "consume soul" : "infernal strike"].sort());

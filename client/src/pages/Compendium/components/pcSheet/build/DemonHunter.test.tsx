@@ -1,0 +1,108 @@
+import { screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import type { PcClassId } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { renderSheet } from "../testSupport/renderSheet.js";
+import { BuildView } from "./BuildView.js";
+
+const hero = catalogOption({ id: 31, kind: "class", origin: "imported", name: "Demon Hunter", source: "WoW",
+  metadata: { hitDie: { count: 1, faces: 10 }, subclassEntryLevel: 3 } });
+const direct = catalogOption({ id: 32, kind: "subclass", parent: hero, origin: "imported", name: "Demon Hunter",
+  source: "WoW", level: 3, metadata: {
+    groups: [{ id: "spell-package", label: "Spell package", alternatives: [
+      { id: "havoc", label: "Havoc", textOnly: true }, { id: "vengeance", label: "Vengeance", textOnly: true },
+    ] }],
+  } });
+const button = (name: string) => screen.findByRole("button", { name });
+let nextId = 88600;
+const blank = () => reprojectSheet(newPc, { entity: { ...newPc.entity, templateId: ++nextId } });
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+async function start(available: number, mode: "ready" | "missing" | "stale" = "ready") {
+  const user = userEvent.setup();
+  const sheet = withGrantedLevel(blank(), available);
+  const catalog = createFakeCatalog({ options: [hero, { ...direct, id: 29, origin: "homebrew" },
+    { ...direct, id: 30, name: "Demon Hunter Copy" }, ...(mode === "missing" ? [] : [direct])] });
+  if (mode === "stale") {
+    const search = catalog.adapter.useSearch;
+    let stale = true;
+    catalog.adapter.useSearch = (query, settings) => {
+      const result = search(query, settings);
+      if (!stale || query.parentId !== hero.id || !result.data) return result;
+      return { ...result, data: { ...result.data, rows: [{ ...direct, parent: { ...hero, id: 900 } }] },
+        retry: () => {
+          stale = false;
+          catalog.update(rows => rows);
+        } };
+    };
+  }
+  const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+    <BuildView onClose={() => {}} layout="wide" />
+  </PcCatalogAdapterContext.Provider>, { sheet });
+  await user.click(await button("Level 1"));
+  await user.click(await button("Choose a class…"));
+  await user.click(await screen.findByRole("option", { name: /^Demon Hunter\b/ }));
+  await user.click(await button("Select Demon Hunter"));
+  return { user, recorder };
+}
+
+test.each([2, 3])("with %i levels available Build confirms only the fixed subclass at level 1", async available => {
+  const { user, recorder } = await start(available);
+  const confirm = await button("Confirm Level 1");
+  expect(screen.getByText("Demon Hunter · fixed")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Spell package" })).toBeNull();
+  const approve = screen.queryByRole("checkbox", { name: /My DM approved/ });
+  if (available < 3) {
+    expect(confirm).toBeDisabled();
+    await user.click(approve!);
+  } else expect(approve).toBeNull();
+  await user.click(confirm);
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  const [save] = recorder.saves;
+  expect(save.earlyDemonHunter).toBe(available < 3 ? true : undefined);
+  expect(save.paladinOath).toBeUndefined();
+  expect(save.build.classes).toMatchObject([{ level: 1, subclass: { catalogId: direct.id, choices: [] } }]);
+});
+
+test("Build blocks a missing direct printing even with a similarly named import and a homebrew child", async () => {
+  await start(3, "missing");
+  expect(await button("Confirm Level 1")).toBeDisabled();
+  expect(await button("Retry subclass")).toBeEnabled();
+});
+
+test("a stale search under a different parent blocks confirmation until Retry finds the direct link", async () => {
+  const { user, recorder } = await start(3, "stale");
+  expect(await button("Confirm Level 1")).toBeDisabled();
+  await user.click(await button("Retry subclass"));
+  expect(await button("Confirm Level 1")).toBeEnabled();
+  expect(recorder.saves).toEqual([]);
+});
+
+test("a held Demon Hunter shows the fixed choice at 1 and asks for its spell column only at 3", async () => {
+  const user = userEvent.setup();
+  const sheet = blank();
+  const id = "hero" as PcClassId;
+  const held = reprojectSheet(sheet, { build: { ...sheet.build, startingClassId: id, classes: [{
+    id, level: 2, hitDie: 10, origin: pcBuildOrigin(hero), subclass: pcBuildOrigin(direct),
+  }], levels: [1, 2].map(level => ({ classId: id, level, spells: [] })) } });
+  const catalog = createFakeCatalog({ options: [hero, direct] });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+    <BuildView onClose={() => {}} layout="wide" />
+  </PcCatalogAdapterContext.Provider>, { sheet: withGrantedLevel(held, 3) });
+  await user.click(await button("Level 1"));
+  expect(await button("Subclass")).toHaveAccessibleDescription(/Demon Hunter/);
+  expect(screen.queryByRole("button", { name: "Change subclass…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Spell package" })).toBeNull();
+  await user.click(await button("Level 3"));
+  expect(await button("Spell package")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Subclass" })).toBeNull();
+});

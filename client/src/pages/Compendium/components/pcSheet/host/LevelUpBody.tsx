@@ -2,15 +2,15 @@ import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { pcConstitutionGain, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
 import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcAvailableLevel, pcCoveredLevels, pcOwesRoll, pcTotalLevel, pcWithFirstMaximum } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
-import { classPrintings } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
-import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
+import { classPrintings, demonHunterPrinting, holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
+import { directDemonHunter, pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -57,7 +57,7 @@ export type LevelUpState = {
   /** The class that gains the level. */
   classId?: PcClassId;
   /** A class added at level 1: from the catalog, or typed by the player. */
-  newClass?: { id: PcClassId; origin: PcBuildOrigin; hitDie?: PcClass["hitDie"]; deathKnight?: true; approved?: boolean };
+  newClass?: { id: PcClassId; origin: PcBuildOrigin; hitDie?: PcClass["hitDie"]; hero?: "deathKnight" | "demonHunter"; approved?: boolean };
   /** A subclass chosen at this level. */
   subclass?: PcBuildOrigin;
   answers: AcquireAnswers;
@@ -128,7 +128,7 @@ const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: bo
 function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
-    const added: PcClass = { id, origin, ...(state.newClass.deathKnight && { subclass: state.subclass }), level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
+    const added: PcClass = { id, origin, ...(state.newClass.hero && { subclass: state.subclass }), level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
     // The first class is the starting class (a stale id on a build without classes is replaced).
     const startingClassId = build.classes.length === 0 ? id : build.startingClassId ?? build.classes[0].id;
     return { ...build, classes: [...build.classes, added], startingClassId };
@@ -193,21 +193,30 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const firstLevel = total === 0;
   const chosen = state.newClass ? undefined : previous.classes.find(entry => entry.id === state.classId);
   const oath = usePaladinOath(sheet, chosen?.id, state.subclass, chosen && chosen.level + 1);
-  // WoW p11. The choice is fixed now. Runeforging and the oath spells still arrive at Paladin 3.
-  const hero = state.newClass?.deathKnight;
+  // Both heroes commit at creation. Their level 3 benefits still follow class progression.
+  const hero = state.newClass?.hero;
   const early = hero && pcAvailableLevel(previous, sheet.play) < 3;
-  const options = catalog?.useSearch({ kind: "subclass", parentId: state.newClass?.origin.catalogId,
-    q: "Oath of the Ebon Blade", match: "name", source: "WoW", limit: 10 }, { enabled: !!hero });
-  const locked = hero && options?.data?.rows.find(row => row.origin === "imported" && row.name === "Oath of the Ebon Blade");
+  const heroId = state.newClass?.origin.catalogId;
+  const fixedName = hero === "demonHunter" ? "Demon Hunter" : "Oath of the Ebon Blade";
+  const options = catalog?.useSearch({ kind: "subclass", parentId: heroId,
+    q: fixedName, match: "name", source: "WoW", origin: "imported", limit: 10 }, { enabled: !!hero });
+  const matches = (row: PcCatalogOptionSummary) => !row.placement?.hidden && (hero === "demonHunter"
+    ? directDemonHunter(row, heroId)
+    : row.kind === "subclass" && row.origin === "imported" && row.source === "WoW" && row.name === fixedName && row.parent?.id === heroId);
+  const locked = hero && options?.status === "ready" && options.data?.rows.find(matches);
   const fixed = catalog?.useDetails(locked ? [locked.id] : []);
-  const ebon = locked && fixed?.options.get(locked.id);
-  const oathIssue = !hero ? oath.issue : !ebon || ebon.metadata.paladin !== "ebon" || ebon.placement?.hidden
-    ? options?.status === "loading" || fixed?.loading ? "Reading the Death Knight oath…" : "The Oath of the Ebon Blade is unavailable."
+  const detail = locked && fixed?.options.get(locked.id);
+  const reading = options?.status === "loading" || fixed?.loading;
+  const fixedSubclass = detail && detail.id === locked.id && matches(detail)
+    && (hero === "demonHunter" || detail.metadata.paladin === "ebon") ? detail : undefined;
+  const retrySubclass = () => { options?.retry(); fixed?.refresh(); };
+  const heroIssue = !hero ? undefined : reading || !fixedSubclass
+    ? reading ? "Reading the fixed subclass…" : `The ${fixedName} subclass is unavailable.`
     : early && !state.newClass?.approved ? "Confirm DM permission to start below level 3." : undefined;
-  const heroIssue = hero ? oathIssue : undefined;
+  const oathIssue = hero ? heroIssue : oath.issue;
   const ready = state.newClass !== undefined || chosen !== undefined;
   const leveled = ready ? Object.values(state.outside ?? {}).reduce((build, entry) => addFeature(build, entry.feature), levelledBuild(previous,
-    ebon ? { ...state, subclass: pcBuildOrigin(ebon) } : state)) : previous;
+    fixedSubclass ? { ...state, subclass: pcBuildOrigin(fixedSubclass) } : state)) : previous;
   // A class that is not in the Compendium gives nothing by itself: the player names what the level gives (design §5, J4 case 3).
   const manualClass = ready && (state.newClass ? state.newClass.origin.catalogId === undefined : chosen?.origin.catalogId === undefined);
   const manualClassId = state.newClass?.id ?? chosen?.id;
@@ -258,12 +267,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // (a progression row that grants it, or its entry level); otherwise the lowest level among its subclasses.
   const parentId = chosen?.subclass === undefined ? chosen?.origin.catalogId : undefined;
   const classDetail = (catalog?.useDetails ?? noDetails)(parentId === undefined ? [] : [parentId]).options.get(parentId ?? -1);
+  const legacyHero = chosen && !chosen.subclass && holdsDemonHunter(chosen, classDetail);
   const declared = classDetail && pcSubclassLevel(classDetail.references, classDetail.metadata.subclassEntryLevel);
   const subclasses = catalog?.useSearch({ kind: "subclass", parentId, limit: 100 }, { enabled: parentId !== undefined && declared === undefined });
   const lowestRow = subclasses?.data?.rows.reduce<number | undefined>((low, row) =>
     row.level === undefined ? low : Math.min(low ?? row.level, row.level), undefined);
   const subclassAt = declared ?? lowestRow;
-  const offersSubclass = chosen !== undefined && chosen.subclass === undefined
+  const offersSubclass = chosen !== undefined && chosen.subclass === undefined && (!legacyHero || parentId !== undefined)
     && (state.showSubclass === true || parentId === undefined || (subclassAt !== undefined && chosen.level + 1 >= subclassAt));
   const openChoices = preview.nodes.flatMap(node => node.choices.map(choice => ({ node, choice })));
   /** Each open choice with its decision key (§3.8), when the plan has an open line for it. */
@@ -392,7 +402,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const recorded = firstLevel ? pcWithFirstMaximum(levelled, keepMaximum) : levelled;
     const preparing = spellsToPrepare(spellAsk, spellsTaken);
     const change: PcBuildSave = {
-      ...(early && state.newClass?.approved && { paladinOath: { kind: "earlyHero" as const, approved: true as const } }),
+      ...(early && state.newClass?.approved && (hero === "demonHunter"
+        ? { earlyDemonHunter: true as const } : { paladinOath: { kind: "earlyHero" as const, approved: true as const } })),
       expectedRevision: sheet.revisions.build,
       ...(spellAsk && preparing.length > 0 ? {
         levelPreparation: { classId: spellAsk.classId, spellIds: preparing, expectedPlay: sheet.revisions.play },
@@ -413,6 +424,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     });
     if (outcome?.kind === "ok") {
       onDone();
+    } else if (outcome?.kind === "invalid" && hero && outcome.issues.some(issue => issue.path.includes(".subclass"))) {
+      retrySubclass();
     } else if (outcome?.kind === "invalid" && outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
       setRefused(refusedLines(preview, outcome.issues));
       refresh();
@@ -437,7 +450,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const pickClass = (option: PcCatalogOptionDetail) => {
     const held = previous.classes.find(entry => entry.origin.catalogId === option.id);
     if (!held) takeNewClass({ id: newLocalId("class") as PcClassId, origin: pcBuildOrigin(option), hitDie: option.metadata.hitDie?.faces,
-      ...option.origin === "imported" && option.metadata.paladin === "deathKnight" && { deathKnight: true as const } });
+      hero: demonHunterPrinting(option) ? "demonHunter"
+        : option.origin === "imported" && option.metadata.paladin === "deathKnight" ? "deathKnight" : undefined });
     else if (state.newClass && held.id === state.classId) undoNewClass();
     else if ((state.newClass || held.id !== state.classId) && held.level < PC_LIMITS.level) takeHeldClass(held.id);
     closePicker();
@@ -523,7 +537,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           closePicker();
         } else pickClass(option);
       }}
-      onCustom={outsidePicker || picker === "feat" ? undefined : name => {
+      onCustom={outsidePicker || picker === "feat" || (picker === "subclass" && legacyHero) ? undefined : name => {
         if (picker === "subclass") set({ subclass: { name } });
         else takeNewClass({ id: newLocalId("class") as PcClassId, origin: { name } });
         closePicker();
@@ -659,8 +673,11 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
                 <span>{state.newClass.origin.name} 1{firstLevel ? "" : " (new class)"}</span>
               </label>
               {hero && <div>
-                <strong>Oath of the Ebon Blade · fixed</strong>
-                <p>Undead Paladin. Death Coil replaces Lay on Hands. Runeforging starts at Paladin 3.</p>
+                <strong>{fixedName} · fixed</strong>
+                <p>{hero === "demonHunter"
+                  ? "At Demon Hunter 3, choose Devourer, Havoc or Vengeance for your spells. Track Soul Fragments by hand."
+                  : "Undead Paladin. Death Coil replaces Lay on Hands. Runeforging starts at Paladin 3."}</p>
+                {!fixedSubclass && !reading && <Button size="sm" onClick={retrySubclass}>Retry subclass</Button>}
                 {early && <label className={styles.choice}><input type="checkbox" checked={!!state.newClass.approved}
                   onChange={event => set({ newClass: { ...state.newClass!, approved: event.target.checked } })} />
                   My DM approved starting this hero class below level 3.</label>}
@@ -690,7 +707,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
             <p className={styles.muted}>Choose the class this character starts in.</p>
           )}
         </fieldset>
-        {chosen && chosen.subclass === undefined && !offersSubclass && catalog && (
+        {chosen && chosen.subclass === undefined && !legacyHero && !offersSubclass && catalog && (
           <div className={styles.multiclass}>
             <Button size="sm" variant="ghost" onClick={() => set({ showSubclass: true })}>Show all subclasses</Button>
             <span className={styles.muted}>Offers the subclass decision before {chosen.origin.name} reaches it.</span>

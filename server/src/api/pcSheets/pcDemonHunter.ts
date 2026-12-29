@@ -22,7 +22,9 @@ export async function checkDemonHunter(
     if (!added && !changed) continue;
     const path = `build.classes.${index}.subclass`;
     const option = id === undefined ? null : await resolver.option(id);
-    if (!parent || !(holdsDemonHunter(entry) || (!added && holdsDemonHunter(entry, await resolver.ownedDetail(parent))))) {
+    // A fresh link has the server's printing mark. Older characters may still need a catalog lookup.
+    const hero = parent && (holdsDemonHunter(entry) || (!added && holdsDemonHunter(entry, await resolver.ownedDetail(parent))));
+    if (!hero) {
       if (option && demonHunterSubclass(option)) refuse(path, "Choose the Demon Hunter class for this subclass.");
       continue;
     }

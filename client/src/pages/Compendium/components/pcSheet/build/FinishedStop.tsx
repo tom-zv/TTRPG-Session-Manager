@@ -2,6 +2,7 @@ import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js
 import { VitalsPreview } from "./VitalsPreview.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { needsOathApproval } from "shared/domain/encounters/dnd5e/pcPaladin/oath.js";
+import { holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { deathKnight, paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { usePaladinOath } from "../features/PaladinOath.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
@@ -157,6 +158,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const record = sheet.build.levels?.find(entry => entry.level === stop.level);
   const entry = record && sheet.build.classes.find(candidate => candidate.id === record.classId);
   const classLevel = status.classLevels[key];
+  const parent = entry && status.subclassAt[entry.id] === classLevel ? entry.origin.catalogId : undefined;
+  const printing = (catalog?.useDetails ?? noDetails)(parent ? [parent] : []).options.get(parent ?? -1);
+  const demonHunter = entry && holdsDemonHunter(entry, printing);
   const bound = isBound(context);
 
   const [changing, setChanging] = useState<ChangeTarget>();
@@ -530,7 +534,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       label: "Subclass",
       state: "done",
       answer: entry.subclass.name,
-      actions: catalog && changes && !deathKnight(entry) && (
+      actions: catalog && changes && !deathKnight(entry) && !demonHunter && (
         <Button size="sm" aria-label="Change subclass…" onClick={() => change({ kind: "subclass", classId: entry.id })}>Change…</Button>
       ),
     });
@@ -569,7 +573,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           }
           setPicker(null);
         }}
-        onCustom={trial ? undefined : name => {
+        onCustom={trial || demonHunter ? undefined : name => {
           choose({ name });
           setPicker(null);
         }}

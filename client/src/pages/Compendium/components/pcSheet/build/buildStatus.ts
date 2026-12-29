@@ -9,7 +9,8 @@ import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquir
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcKeptFirstMaximum, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
+import { holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
+import { directDemonHunter, pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 import type { Pick as ChoicePick } from "../features/choosers/draft.js";
@@ -479,7 +480,9 @@ export function openDecisions(
       if (!catalog.failed.has(parentId)) loading = true;
       continue;
     }
-    const arrives = pcSubclassLevel(detail.references, detail.metadata.subclassEntryLevel);
+    const subclass = entry.subclass?.catalogId && catalog.options.get(entry.subclass.catalogId);
+    const fixed = holdsDemonHunter(entry, detail) && (!subclass || directDemonHunter(subclass, parentId));
+    const arrives = fixed ? 1 : pcSubclassLevel(detail.references, detail.metadata.subclassEntryLevel);
     if (arrives === undefined) continue;
     subclassAt[entry.id] = arrives;
     if (!entry.subclass && entry.level >= arrives) {
