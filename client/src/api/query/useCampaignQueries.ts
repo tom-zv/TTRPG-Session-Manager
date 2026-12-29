@@ -71,8 +71,42 @@ export function encounterListFilters(campaignId: number): QueryFilters {
   };
 }
 
+/** A campaign's selection is in doubt while the latest request to read it again has no successful answer. */
+interface Selection {
+  asked: number;
+  answered: number;
+  /** Work waiting for the answer, by the encounter it is for. */
+  waiting: Map<number, () => void>;
+}
+const selections = new WeakMap<QueryClient, Map<number, Selection>>();
+
+function selectionOf(queryClient: QueryClient, campaignId: number): Selection {
+  let campaigns = selections.get(queryClient);
+  if (!campaigns) selections.set(queryClient, campaigns = new Map());
+  let selection = campaigns.get(campaignId);
+  if (!selection) campaigns.set(campaignId, selection = { asked: 0, answered: 0, waiting: new Map() });
+  return selection;
+}
+
+/** The selection may have changed. Only a read that starts from now on settles it. */
+export function doubtCurrentEncounter(queryClient: QueryClient, campaignId: number): void {
+  selectionOf(queryClient, campaignId).asked += 1;
+}
+
+/**
+ * Runs `then` at once, or while the selection is in doubt, after a read confirms that `encounterId` is still selected.
+ * A failed read keeps it waiting. Another answer drops it. One call waits for each encounter.
+ */
+export function onceStillSelected(queryClient: QueryClient, campaignId: number, encounterId: number, then: () => void): void {
+  const selection = selectionOf(queryClient, campaignId);
+  if (selection.answered === selection.asked) then();
+  else selection.waiting.set(encounterId, then);
+}
+
 /** Reads both again. Resolves when both have answered or failed. */
 export function refreshEncounterLists(queryClient: QueryClient, campaignId: number): Promise<void> {
+  // Said at once: the read itself starts only after the cancel.
+  doubtCurrentEncounter(queryClient, campaignId);
   return readAgain(queryClient, encounterListFilters(campaignId));
 }
 
@@ -153,8 +187,17 @@ export function useCurrentEncounter(campaignId: number | null) {
   const userId = currentUser?.id;
   // The token authorizes this request and must stay out of the shared cache key.
   const queryFn = async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    const selection = selectionOf(client, campaignId!);
+    const asked = selection.asked;
     try {
-      return await getCurrentEncounter(campaignId!, sessionToken!, signal);
+      const encounter = await getCurrentEncounter(campaignId!, sessionToken!, signal);
+      if (!signal.aborted && asked === selection.asked) {
+        selection.answered = asked;
+        const then = encounter && selection.waiting.get(encounter.id);
+        selection.waiting.clear();
+        then?.();
+      }
+      return encounter;
     } catch (error) {
       followLostCampaign(client, userId, error, signal);
       throw error;

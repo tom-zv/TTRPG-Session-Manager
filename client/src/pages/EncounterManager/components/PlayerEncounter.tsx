@@ -8,6 +8,7 @@ import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
 import { isFreshRead, useCurrentEncounter, useEncounterHistory } from "src/api/query/useCampaignQueries.js";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { PlayerCurrentBoard } from "../api/dnd5e/encounters/query/useReactions.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { QUICK_SHEET_PARAM } from "./dnd5e/LiveEncounter/QuickSheet/useQuickSheetRoute.js";
 import { CampaignStatsView } from "./Stats/CampaignStatsView.js";
@@ -116,15 +117,16 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
 
   // Keyed by encounter: a new start replaces the session, so packets of the old board are dropped.
   return (
-    <LiveEncounter
-      key={encounter.id}
-      system={encounter.system}
-      campaignId={campaign.id}
-      encounterId={encounter.id}
-      isGm={false}
-      selection={{ status: "selected", encounter, phase: null }}
-      playerBoard={{ details: encounter }}
-    />
+    <PlayerCurrentBoard key={encounter.id} value={{ campaignId: campaign.id, encounterId: encounter.id }}>
+      <LiveEncounter
+        system={encounter.system}
+        campaignId={campaign.id}
+        encounterId={encounter.id}
+        isGm={false}
+        selection={{ status: "selected", encounter, phase: null }}
+        playerBoard={{ details: encounter }}
+      />
+    </PlayerCurrentBoard>
   );
 };
 

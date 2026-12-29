@@ -463,6 +463,165 @@ describe("player board", () => {
   });
 });
 
+describe("a board signal while the campaign's selection is being read", () => {
+  /** Every reaction and Activity read, refused as the server refuses a player for a fight that is not selected. */
+  let reads: string[];
+  let held: ((status?: number) => void)[];
+  let historyStatus: number | undefined;
+
+  const socket = () => fakeSocket("/encounter");
+  /** A round trip: a read sent before it has reached the server when it answers. */
+  const roundTrip = () => act(async () => { await fetch("/api/campaigns/joinable"); });
+  const read = (kind: string, id: number) => {
+    reads.push(`${kind} ${id}`);
+    return current[ashes.id]?.id === id ? undefined : apiError(404, "Encounter not found");
+  };
+  const readOf = (id: number) => reads.filter(entry => entry.endsWith(` ${id}`)).sort();
+  /** A Start as the server tells it: the selection first, then the sheets it wrote, in one task. */
+  const start = () => act(() => {
+    socket().serverEmit("campaign:currentEncounterChanged", { campaignId: ashes.id });
+    socket().serverEmit("encounter:reactionsChanged");
+  });
+  const reactionsSignal = () => act(() => socket().serverEmit("encounter:reactionsChanged"));
+
+  async function openFight() {
+    reads = [];
+    held = [];
+    historyStatus = undefined;
+    current[ashes.id] = ambush;
+    server.use(
+      http.get("/api/dnd5e/encounters/:id/reactions", ({ params }) => read("reactions", Number(params.id)) ?? json({ characters: [] })),
+      http.get("/api/dnd5e/encounters/:id/history", ({ params }) => {
+        const id = Number(params.id);
+        const refused = read("history", id) ?? (historyStatus ? apiError(historyStatus, "Activity is down") : undefined);
+        return refused ?? json({ encounterId: id, version: states[id].version, phase: states[id].phase, runId: fightRun, entries: [], nextCursor: null });
+      }),
+      // After the handlers above, for its damage preview alone.
+      ...previews(),
+    );
+    const view = renderShell(`/encounter-manager/${ashes.id}`);
+    await waitFor(() => expect(readOf(ambush.id)).toEqual(["history 101", "reactions 101"]));
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    reads = [];
+    return { user: userEvent.setup(), ...view };
+  }
+  const browse = (user: ReturnType<typeof userEvent.setup>) => user.click(navBar().getByRole("link", { name: "Compendium" }));
+  /** From now on each read of the selection waits for the test. Its answer is the selection when it was asked. */
+  const holdSelection = () => server.use(http.get("/api/campaigns/:id/current-encounter", async () => {
+    const encounter = current[ashes.id];
+    const status = await new Promise<number | undefined>(resolve => { held.push(resolve); });
+    return status ? apiError(status, "Selection is down") : json({ encounter });
+  }));
+  const asked = (count: number) => waitFor(() => expect(held).toHaveLength(count));
+
+  test("a replaced fight is not read again, and the new board reads its own", async () => {
+    const { user } = await openFight();
+    await browse(user);
+    holdSelection();
+    current[ashes.id] = bridge;
+    start();
+    await asked(1);
+    reactionsSignal();
+    await roundTrip();
+    expect(reads).toEqual([]);
+
+    held[0]();
+    await waitFor(() => expect(readOf(bridge.id)).toEqual(["history 102", "reactions 102"]));
+    await roundTrip();
+    expect(readOf(ambush.id)).toEqual([]);
+  });
+
+  test("an unchanged selection refreshes the board once after the latest read, and keeps what was typed", async () => {
+    installMatchMedia(1440);
+    const { user } = await openFight();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("12");
+    await browse(user);
+    reads = [];
+    holdSelection();
+    start();
+    await asked(1);
+    start();
+    await asked(2);
+    // The first answer was superseded by the second Start.
+    held[0]();
+    await roundTrip();
+    expect(reads).toEqual([]);
+
+    held[1]();
+    await waitFor(() => expect(readOf(ambush.id)).toEqual(["history 101", "reactions 101"]));
+    await roundTrip();
+    expect(reads).toHaveLength(2);
+    await user.click(navBar().getByRole("link", { name: "Encounter" }));
+    expect(encounterPage().getByLabelText("Amount agreed at the table")).toHaveValue("12");
+  });
+
+  test.each(["the same", "another"])("a failed read of the selection keeps the refresh until a later one names %s fight", async (which) => {
+    const { user, queryClient } = await openFight();
+    await browse(user);
+    holdSelection();
+    start();
+    await asked(1);
+    held[0](500);
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    reactionsSignal();
+    await roundTrip();
+    expect(reads).toEqual([]);
+
+    current[ashes.id] = which === "the same" ? ambush : bridge;
+    await signal(ashes.id);
+    await asked(2);
+    held[1]();
+    const survivor = current[ashes.id]!.id;
+    await waitFor(() => expect(readOf(survivor)).toEqual([`history ${survivor}`, `reactions ${survivor}`]));
+    await roundTrip();
+    expect(readOf(survivor)).toHaveLength(2);
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a fight replaced while disconnected is not read again before the watch answers", async () => {
+    const { user } = await openFight();
+    await browse(user);
+    socket().autoAck("encounter:join", (payload) => {
+      const { encounterId } = payload as { encounterId: number };
+      return current[ashes.id]?.id === encounterId
+        ? { success: true, encounterState: structuredClone(states[encounterId]) }
+        : { success: false, error: "Encounter not found" };
+    });
+    socket().holdAcks("campaign:watch");
+    holdSelection();
+    act(() => socket().serverDisconnect());
+    current[ashes.id] = bridge;
+    act(() => socket().serverConnect());
+    reactionsSignal();
+    await roundTrip();
+    expect(readOf(ambush.id)).toEqual([]);
+
+    server.use(http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: current[ashes.id] })));
+    held.forEach(release => release());
+    act(() => socket().ack("campaign:watch", { success: true }));
+    await waitFor(() => expect(readOf(bridge.id)).toEqual(["history 102", "reactions 102"]));
+    expect(readOf(ambush.id)).toEqual([]);
+  });
+
+  test("a failed read of the surviving board still shows in Activity", async () => {
+    installMatchMedia(1440);
+    const { user } = await openFight();
+    await user.click(encounterPage().getByRole("button", { name: "Activity" }));
+    await screen.findByText("No activity yet.");
+    reads = [];
+    historyStatus = 404;
+    holdSelection();
+    start();
+    await asked(1);
+    held[0]();
+    expect(await screen.findByText(/Activity unavailable|Activity could not be read again/)).toBeVisible();
+    expect(readOf(ambush.id)).toContain("history 101");
+  });
+});
+
 describe("player actions and history", () => {
   type Request = { encounterId: number; requestedEvents: { type: string; values: Record<string, unknown> }[] };
   const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as Request);

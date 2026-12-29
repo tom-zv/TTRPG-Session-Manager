@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EncounterReactions, PcReaction } from "shared/DTO/pcSheets/reactions.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { USER_KEYS } from "src/api/query/keys.js";
 import { inSession } from "src/api/campaignsApi.js";
-import { isFreshRead } from "src/api/query/useCampaignQueries.js";
+import { doubtCurrentEncounter, isFreshRead, onceStillSelected } from "src/api/query/useCampaignQueries.js";
 import { requestJson } from "src/api/request.js";
 import { preferenceSession } from "src/api/userPreferencesApi.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -14,6 +14,12 @@ import { ENCOUNTER_KEYS } from "./keys.js";
 import { refreshRosterArmor } from "./useRosterArmor.js";
 
 export type ReactionBoard = { campaignId: number; encounterId: number };
+
+/**
+ * A player's current board, which they may read only while the campaign selects it. Null on a GM's board and on a
+ * past fight.
+ */
+export const PlayerCurrentBoard = createContext<ReactionBoard | null>(null);
 
 const LOST_ACCESS = [401, 403, 404];
 
@@ -54,10 +60,14 @@ export function usePcReactions(board: ReactionBoard, entityId: number): { reacti
 /**
  * Keeps the named reactions of the mounted board in step with its socket. The board's own join asks for them again,
  * and so does a session that was checked again, as a read refused before that check would otherwise stay empty.
+ * A signal on a player's current board waits while the selection is being read, as the fight may have been replaced.
  */
 export function ReactionUpdates() {
   const client = useQueryClient();
   const { currentUser } = useAuth();
+  const current = useContext(PlayerCurrentBoard);
+  const campaignId = current?.campaignId;
+  const encounterId = current?.encounterId;
   const checked = useRef(currentUser);
   useEffect(() => {
     if (checked.current === currentUser) return;
@@ -71,12 +81,18 @@ export function ReactionUpdates() {
     const socket = getSocket("/encounter");
     const armor = () => void refreshRosterArmor(client);
     const queryKey = ENCOUNTER_KEYS.reactions();
-    const changed = () => {
+    const refresh = () => {
       void client.invalidateQueries({ queryKey });
       // Whether a paid use can be taken back depends on the sheet, which changes without a new version of the board.
       void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.all, predicate: query => ENCOUNTER_KEYS.isActivity(query.queryKey) });
     };
+    const changed = () => {
+      if (campaignId === undefined || encounterId === undefined) refresh();
+      else onceStillSelected(client, campaignId, encounterId, refresh);
+    };
     const lost = () => {
+      // A replacement may go unheard until the campaign watch answers again.
+      if (campaignId !== undefined) doubtCurrentEncounter(client, campaignId);
       void client.cancelQueries({ queryKey });
       void client.invalidateQueries({ queryKey, refetchType: "none" });
     };
@@ -88,6 +104,6 @@ export function ReactionUpdates() {
       socket.off(EncounterSocketEvents.ARMOR_CHANGED, armor);
       socket.off("disconnect", lost);
     };
-  }, [client]);
+  }, [client, campaignId, encounterId]);
   return null;
 }
