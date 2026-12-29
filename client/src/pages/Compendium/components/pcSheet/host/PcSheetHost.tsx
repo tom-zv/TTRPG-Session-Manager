@@ -119,7 +119,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   });
   const transfer = useContext(SheetActionContext);
   const binding = context?.authority;
-  const launch = transfer && visible && !building && binding?.kind === "live" && context.capabilities.liveActions
+  const launch = transfer && visible && !building && binding?.kind === "live" && context?.capabilities.liveActions
     && context.campaignId === scope.viewer.campaignId ? (entry?: UseEntry) => {
       const open = () => transfer.open({
         campaignId: context.campaignId, encounterId: binding.encounterId,
