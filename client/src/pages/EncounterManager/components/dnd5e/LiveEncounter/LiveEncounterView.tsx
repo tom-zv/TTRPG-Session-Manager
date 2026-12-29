@@ -719,7 +719,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
                             : gmBoard && selectedEntity
                             ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity}
                               onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined}
-                              onUse={targets && isRunning ? entry => effectBoard.openUse({
+                              onUse={targets && isRunning && !selectedEntity.inGrave && !selectedEntity.inReserve ? entry => effectBoard.openUse({
                                 // The copy that is read acts, on turn or not, and a queued next source stays queued.
                                 use: { actor: { instanceId: selectedEntity.instanceId, templateId: selectedEntity.templateId,
                                   controllerRevision: selectedEntity.controllerRevision ?? 0 }, key: entry.key, fingerprint: entry.fingerprint },

@@ -96,11 +96,12 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
     const pc = member.role === "pc";
     const mark = use.marks?.[instanceId];
     const bonus = member.saves?.[save?.ability ?? "dex"] ?? (member.abilityScores && scoreModifier(member.abilityScores[save?.ability ?? "dex"]));
+    const detail = pc ? mark ? "Player’s save" : "Ask the player for the save" : bonus !== undefined ? `Save ${signed(Number(bonus))}` : undefined;
     return {
       instanceId, name: name(member),
       ...(isGm && { affiliation: member.affiliation ?? (pc ? "party" : "enemy") }),
       ...(isGm ? {
-        detail: member.hidden ? "GM only" : pc ? mark ? "Player’s save" : "Ask the player for the save" : bonus !== undefined ? `Save ${signed(Number(bonus))}` : undefined,
+        detail: member.hidden ? ["GM only", detail].filter(Boolean).join(" · ") : detail,
         noRoll: pc || bonus === undefined,
         mark: mark && shown[mark], rolled: use.rolled?.[instanceId],
         outcome: index === undefined ? undefined : outcomeOf(member, index),

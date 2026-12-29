@@ -5,6 +5,8 @@ import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js
 import { preferenceSession } from "src/api/userPreferencesApi.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { getSocket } from "src/services/SocketService/socket.js";
+import { EncounterApiError } from "../../../encounterApi.js";
+import { getUseReceipt } from "../historyApi.js";
 import { getProposals, postProposal } from "../proposalsApi.js";
 import { ENCOUNTER_KEYS } from "./keys.js";
 
@@ -53,10 +55,16 @@ export function useSendProposal(board: ProposalBoard) {
       await client.invalidateQueries({ queryKey: key });
       return { ok: true };
     } catch (error) {
+      // A refusal is final. A newer revision may already belong to a different decision.
+      if (error instanceof EncounterApiError && error.status >= 400 && error.status < 500) {
+        await client.invalidateQueries({ queryKey: key });
+        return { ok: false, message: error.message };
+      }
       try {
         const list = await client.fetchQuery({ queryKey: key, queryFn: ({ signal }) => getProposals(encounterId, runId, signal), staleTime: 0 });
         const now = list.proposals.find(row => row.useId === command.useId);
-        const landed = command.kind === "withdraw" ? command.revision > 0 && !now
+        // Both Apply and Withdraw remove the request. Only Apply leaves a receipt.
+        const landed = command.kind === "withdraw" ? !now && !(await getUseReceipt(encounterId, runId, command.useId)).saved
           : !!now && now.revision > command.revision && now.status === (command.kind === "send" ? "pending" : "returned");
         if (landed) return { ok: true };
       } catch { /* The first failure is what is said. */ }

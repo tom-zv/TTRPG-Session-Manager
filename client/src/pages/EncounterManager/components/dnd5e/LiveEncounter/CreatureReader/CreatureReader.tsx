@@ -116,12 +116,12 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
 
   // In the order of the stat block's own actions.
   const uses = onUse ? creatureUseEntries(entity) : [];
-  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description) => {
+  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description, index) => {
     const numbered = numberedAction(name, description, emphasize, (number, text) => {
       if (number.kind === "attack") onRoll?.(name, number.bonus);
       else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
     });
-    const entry = uses[entity.actions?.findIndex(action => action.name === name && action.description === description) ?? -1];
+    const entry = uses[index];
     if (!entry?.applies) return numbered;
     return { ...numbered ?? { text: description }, control: <button type="button" className={styles.use}
       aria-label={`Use ${entry.name}`} onClick={event => { if (event.detail < 2) onUse!(entry); }}>Use</button> };

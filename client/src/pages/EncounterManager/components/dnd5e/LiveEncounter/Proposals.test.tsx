@@ -62,6 +62,7 @@ beforeEach(() => {
     http.get("/api/dnd5e/encounters/7", () => json({ encounter })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: 41, phase: "running", runId: RUN, entries: [], nextCursor: null })),
+    http.get("/api/dnd5e/encounters/7/history/:runId/uses/:useId", () => json({ saved: false })),
     http.get("/api/dnd5e/encounters/7/history/:runId/proposals", () => json({ proposals })),
     http.post("/api/dnd5e/encounters/7/history/:runId/proposals", async ({ request }) => {
       if (request.headers.get("Authorization") !== "Bearer test-session-token") return new Response(null, { status: 401 });
@@ -154,6 +155,24 @@ test("a player sends Fireball from a phone's sheet, waits without spending anyth
   await user.click(await screen.findByRole("button", { name: "Withdraw" }));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Fireball request" })).toBeNull());
   expect(commands[1]).toEqual({ kind: "withdraw", useId: commands[0].useId, revision: 1 });
+});
+
+test.each(["conflict", "lost reply"])("Apply wins a race with Withdraw (%s) and the player sees the result", async failure => {
+  const row = proposal();
+  proposals = [row];
+  server.use(
+    http.post("/api/dnd5e/encounters/7/history/:runId/proposals", () => {
+      proposals = [];
+      return failure === "conflict" ? new Response(null, { status: 409 }) : Response.error();
+    }),
+    http.get(`/api/dnd5e/encounters/7/history/${RUN}/uses/${row.useId}`, () =>
+      json({ saved: true, operationId: "fireball", version: 42, isEffective: true })),
+  );
+  const user = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "View Fireball" }));
+  await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+  expect(await screen.findByText(/· Applied/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
 });
 
 test("the GM records saves, adds a hidden target and applies the request once with its frozen control revision", async () => {

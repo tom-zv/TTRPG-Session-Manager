@@ -146,7 +146,7 @@ const DecorateText = createContext<TextDecorator | undefined>(undefined);
  * Rewrites one action before its text is split, with the decorator that reads the rewriting back.
  * Null leaves the action to the sections' own decorator.
  */
-export type ActionAnnotator = (name: string, description: string) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
+export type ActionAnnotator = (name: string, description: string, index: number) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
 const AnnotateAction = createContext<ActionAnnotator | undefined>(undefined);
 
 export function EntrySections({ entity, sections, decorate, annotate }: EntitySectionProps & {
@@ -277,15 +277,15 @@ const EntryRenderer: React.FC<EntryRendererProps> = ({ entry }) => {
     return <SpellcastingEntry spellcasting={entry.spellcasting} />;
   }
 
-  if (entry.kind === "action") return <ActionEntry name={entry.name} description={entry.description} />;
+  if (entry.kind === "action") return <ActionEntry index={entry.source.index} name={entry.name} description={entry.description} />;
   return <TextEntry name={entry.name} description={entry.description} />;
 };
 
-const ActionEntry = ({ name, description }: { name: string; description: string }) => {
+const ActionEntry = ({ name, description, index }: { name: string; description: string; index: number }) => {
   const annotate = useContext(AnnotateAction);
   const decorate = useContext(DecorateText);
   if (!annotate) return <TextEntry name={name} description={description} />;
-  const annotated = annotate(name, description);
+  const annotated = annotate(name, description, index);
   return <DecorateText.Provider value={annotated?.decorate ?? decorate}>
     <TextEntry name={name} description={annotated?.text ?? description} control={annotated?.control} />
   </DecorateText.Provider>;

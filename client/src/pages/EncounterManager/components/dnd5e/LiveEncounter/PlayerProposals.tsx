@@ -22,7 +22,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
   const own = proposals.filter(({ intent }) => controller.visibleEntities.some(member =>
     member.instanceId === intent.actor.instanceId && controlsEntity(controller.viewer, member)));
   const [viewing, setViewing] = useState<string>();
-  const { applied, dismiss, withdrawn } = useApplied(where, own, fresh);
+  const { applied, dismiss } = useApplied(where, own, fresh);
   const viewed = own.find(row => row.useId === viewing && row.status === "pending");
   if (viewing && fresh && !viewed) setViewing(undefined);
   const { targets } = board;
@@ -45,7 +45,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
       <Button size="sm" variant="ghost" onClick={() => { dismiss(row.useId); controller.showActivity(); }}>Activity</Button>
       <Button size="sm" variant="ghost" onClick={() => dismiss(row.useId)}>Dismiss</Button>
     </div>)}
-    {viewed && <Waiting proposal={viewed} where={where} members={controller.visibleEntities} withdrawn={withdrawn} close={() => setViewing(undefined)} />}
+    {viewed && <Waiting proposal={viewed} where={where} members={controller.visibleEntities} close={() => setViewing(undefined)} />}
   </div>;
 }
 
@@ -66,7 +66,7 @@ function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[]
       if (open.has(useId)) continue;
       seen.current.delete(useId);
       void getUseReceipt(encounterId, runId, useId).then(receipt => {
-        if (receipt.saved && run.current === runId) setApplied(rows => [...rows, row]);
+        if (receipt.saved && receipt.isEffective && run.current === runId) setApplied(rows => [...rows, row]);
       }, () => {});
     }
     for (const row of own) seen.current.set(row.useId, row);
@@ -74,12 +74,11 @@ function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[]
   return {
     applied,
     dismiss: (useId: string) => setApplied(rows => rows.filter(row => row.useId !== useId)),
-    withdrawn: (useId: string) => { seen.current.delete(useId); },
   };
 }
 
-function Waiting({ proposal, where, members, withdrawn, close }: {
-  proposal: ActionProposal; where: ProposalBoard; members: DnD5eEntity[]; withdrawn: (useId: string) => void; close: () => void;
+function Waiting({ proposal, where, members, close }: {
+  proposal: ActionProposal; where: ProposalBoard; members: DnD5eEntity[]; close: () => void;
 }) {
   const send = useSendProposal(where);
   const [busy, setBusy] = useState(false);
@@ -97,13 +96,13 @@ function Waiting({ proposal, where, members, withdrawn, close }: {
     const answer = await send({ kind: "withdraw", useId: proposal.useId, revision: proposal.revision });
     setBusy(false);
     if (!answer.ok) return setProblem(answer.message);
-    withdrawn(proposal.useId);
     close();
   };
   return <Dialog isOpen title={action} hideHeader className={styles.dialog} onClose={close}>
     <ActionReview actor={name(intent.actor.instanceId)} action={action} icon={<FiZap />} source="Sent to the GM" subtitle={proposalLine(proposal)}
       mode="waiting" targets={intent.targets.map(target => ({ instanceId: target.instanceId, name: name(target.instanceId) }))}
-      alert={problem} reason="Your slot stays available until the GM applies it." submit={busy ? "Withdrawing…" : "Withdraw"}
+      alert={problem} reason={intent.payment.kind === "slot" && intent.payment.marked
+        ? "Your slot is already marked." : "Your slot stays available until the GM applies it."} submit={busy ? "Withdrawing…" : "Withdraw"}
       blocked={busy ? "Withdrawing…" : undefined} onSubmit={() => void withdraw()} onClose={close} />
   </Dialog>;
 }
