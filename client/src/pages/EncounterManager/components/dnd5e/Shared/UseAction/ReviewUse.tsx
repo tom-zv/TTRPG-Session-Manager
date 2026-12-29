@@ -149,6 +149,11 @@ export function ReviewUse(props: ChoiceProps) {
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
     !weapon && kind !== "heal" && facing].filter(Boolean).join(" ");
+  // Keep the phone drawer steady when the concentration warning clears. Otherwise
+  // the previous-slot checkbox can slide under a second tap on the confirmation.
+  const slotHint = !isGm && buff && consent.consent && pool?.castLevel
+    ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
+    : undefined;
   const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : buff ? `Up to ${max ?? "several"} creatures` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
@@ -171,6 +176,6 @@ export function ReviewUse(props: ChoiceProps) {
     consent={consent.consent}
     timing={notes || (weapon || kind !== "heal" ? undefined : "For extra healing from other effects or items, use Heal instead.")}
     alert={handoff.alert}
-    reason={picking || returning || !sending ? undefined : use.prior ? "The GM applies this. Your slot is already marked."
+    reason={picking || returning ? undefined : !sending ? slotHint : use.prior ? "The GM applies this. Your slot is already marked."
       : "The GM applies this. Your slot stays available until then."} />;
 }

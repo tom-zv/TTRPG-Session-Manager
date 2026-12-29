@@ -460,10 +460,13 @@ test("a player applies Bless to their own side directly, after confirming the co
   const apply = form.getByRole("button", { name: "Apply" });
   expect(apply).toBeDisabled();
   await user.click(form.getByRole("checkbox", { name: /to cast Bless/ }));
+  expect(form.getByText("Apply uses a level 1 slot.")).toBeVisible();
+  await user.click(form.getByRole("checkbox", { name: "I already used this slot" }));
+  expect(form.getByText("Already marked on your sheet.")).toBeVisible();
   await user.click(apply);
   await waitFor(() => expect(requests()).toHaveLength(1));
   expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction",
-    values: { intent: { replaces: HELD, rolls: { kind: "buff" }, targets: [{ instanceId: PC }] } } }]);
+    values: { intent: { replaces: HELD, payment: { marked: true }, rolls: { kind: "buff" }, targets: [{ instanceId: PC }] } } }]);
   expect(commands).toEqual([]);
 });
 
