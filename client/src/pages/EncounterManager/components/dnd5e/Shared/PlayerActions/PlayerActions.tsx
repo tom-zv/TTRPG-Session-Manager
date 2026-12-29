@@ -1,3 +1,4 @@
+import { UseActionEditor } from "../UseAction/UseActionEditor.js";
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -39,7 +40,7 @@ type Props = {
 
 /** The drafts this component owns. A host keeps its drawer for the whole of one. */
 export const isPlayerDraft = (action: string | undefined) =>
-  action === "damage" || action === "heal" || action === "setTempHp" || action === "setCurrentHp";
+  action === "use" || action === "damage" || action === "heal" || action === "setTempHp" || action === "setCurrentHp";
 
 /**
  * A player's ordinary Damage, Heal and Effect for the combatant they chose or everyone they selected, one explicit
@@ -50,6 +51,7 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
   const { targets } = board;
   const draft = targets?.draft;
   if (!targets) return null;
+  if (draft?.action === "use") return <UseActionEditor key={draft.opening} board={board} targets={targets} />;
   if (draft && (draft.action === "damage" || draft.action === "heal")) {
     return <PlayerHpForm key={draft.opening} controller={controller} board={board} targets={targets} titled={titled} />;
   }
@@ -70,6 +72,7 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="d" onClick={() => board.start("damage", id, onAccepted)}>Damage</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="h" onClick={() => board.start("heal", id, onAccepted)}>Heal</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="e" onClick={() => onEffect(id)}>Effect</button>
+      <button type="button" className="btn btn-secondary" onClick={() => board.start("use", id, onAccepted)}>Use</button>
       <div className={styles.personal}>
         <button type="button" aria-pressed={targets.ids.includes(id)}
           onClick={once(() => {

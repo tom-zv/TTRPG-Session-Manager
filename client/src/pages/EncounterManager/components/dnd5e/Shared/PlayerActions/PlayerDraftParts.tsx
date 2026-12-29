@@ -12,7 +12,7 @@ import styles from "./PlayerActions.module.css";
 
 const label = (member: DnD5eEntity) => memberLabel(member, false);
 const titles: Partial<Record<string, string>> = {
-  damage: "Damage", heal: "Heal", setTempHp: "Temporary HP", setCurrentHp: "Set current HP", effect: "Effect",
+  damage: "Damage", heal: "Heal", setTempHp: "Temporary HP", setCurrentHp: "Set current HP", effect: "Effect", use: "Use",
 };
 type Draft = NonNullable<CombatTargets["draft"]>;
 
@@ -64,6 +64,7 @@ export function PlayerBar({ board, onResume, onClear }: { board: Board; onResume
         onClick={once(() => targets.select(!selecting))}>{selected.length} selected<small>{selecting ? "Done" : "Edit"}</small></button>
       {(["damage", "heal", "effect"] as const).map(action => <button key={action} type="button" data-action aria-keyshortcuts={action[0]}
         onClick={once(() => board.start(action))}>{titles[action]}</button>)}
+      <button type="button" data-action onClick={once(() => board.start("use"))}>Use</button>
       <button type="button" className={styles.clear} onClick={once(() => {
         targets.cancel();
         onClear?.();

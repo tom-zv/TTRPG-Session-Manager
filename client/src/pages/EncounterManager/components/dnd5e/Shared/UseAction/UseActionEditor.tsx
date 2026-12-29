@@ -1,0 +1,156 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FiZap } from "react-icons/fi";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { creatureUseEntries, pcUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
+import type { UseEntry, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
+import { useSheetWatch } from "src/pages/Compendium/components/pcSheet/host/useSheetWatch.js";
+import { Button } from "src/components/Button/Button.js";
+import { getUseReceipt } from "../../../../api/dnd5e/encounters/historyApi.js";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
+import { ReviewUse } from "./ReviewUse.js";
+import s from "./ActionReview.module.css";
+
+export interface EditorProps {
+  board: Board;
+  targets: CombatTargets;
+}
+
+type ActorProps = EditorProps & { actor: DnD5eEntity };
+export type ChoiceProps = ActorProps & { subject: UseSubject; entry: UseEntry };
+
+const copyOf = ({ instanceId, templateId }: UseMember) => ({ instanceId, templateId });
+
+function Panel({ targets, children }: EditorProps & { children: ReactNode }) {
+  return <section className={s.surface} aria-label="Use a spell or ability">
+    <header className={s.head}><FiZap /><h2>Use a spell or ability</h2></header>
+    <div className={s.scroll}>{children}</div>
+    <footer className={s.foot}><Button variant="ghost" onClick={targets.cancel}>Close</Button></footer>
+  </section>;
+}
+
+function Recover(props: EditorProps) {
+  const { board, targets } = props;
+  const sent = targets.draft!.use!.submitted!;
+  const [answer, setAnswer] = useState<"saved" | "undone" | "absent" | "checking" | "failed">();
+  async function check() {
+    setAnswer("checking");
+    try {
+      const result = await getUseReceipt(board.encounterId, sent.runId, sent.useId);
+      setAnswer(!result.saved ? "absent" : result.isEffective ? "saved" : "undone");
+      if (!targets.checked) targets.reread();
+    } catch { setAnswer("failed"); }
+  }
+  return <Panel {...props}>
+    <p role="status" className={s.line}>{answer === "saved" ? "Saved. See Activity for the result." :
+      answer === "undone" ? "Saved, then undone. See Activity to redo it." :
+      answer === "absent" ? "No saved action found. Review it before trying again." :
+      answer === "failed" ? "Could not check the action. Reconnect and check again." :
+      "No reply. Check whether the action was saved before trying again."}</p>
+    {answer === "saved" || answer === "undone" ?
+      <Button onClick={() => { targets.cancel(); targets.showActivity?.(); }}>Activity</Button> :
+      answer === "absent" && targets.checked ? <Button onClick={targets.review}>Review action</Button> :
+        <Button disabled={answer === "checking"} onClick={() => void check()}>Check saved action</Button>}
+  </Panel>;
+}
+
+function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
+  const { actor, targets, board } = props;
+  const { use } = targets.draft!;
+  const [search, setSearch] = useState("");
+  const entries = subject.kind === "pc" ? pcUseEntries(subject.sheet) : creatureUseEntries(subject.creature);
+  const options = entries.filter(entry => entry.applies && entry.definition && entry.fingerprint);
+  const selected = options.find(entry => entry.key === use?.key && entry.fingerprint === use.fingerprint);
+  if (selected) return <ReviewUse {...props} entry={selected} subject={subject} />;
+  const name = memberLabel(actor, board.viewer.isGm);
+  const choose = (entry: UseEntry) => {
+    const pool = entry.payments.find(option => option.available) ?? entry.payments[0];
+    targets.editUse({
+      retryId: use?.retryId, actor: { ...copyOf(actor), controllerRevision: actor.controllerRevision ?? 0 },
+      key: entry.key, fingerprint: entry.fingerprint, poolId: pool?.payment.poolId,
+    }, "");
+    if (entry.definition?.key === "xphb/second-wind") targets.replace([actor.instanceId]);
+  };
+  const query = search.trim().toLowerCase();
+  const filtered = entries.filter(entry => entry.name.toLowerCase().includes(query));
+  return <Panel {...props}>
+    <div className={s.heading}><strong>{name}</strong>
+      <Button variant="ghost" onClick={() => targets.editUse({ retryId: use?.retryId }, "")}>Change actor</Button>
+    </div>
+    {use?.key && <p role="alert" className={s.warn}>The action changed. Choose it again.</p>}
+    {entries.length > 4 && <div className={s.line}><input type="search" aria-label="Search actions" placeholder="Search actions"
+      value={search} onChange={event => setSearch(event.target.value)} /></div>}
+    {filtered.filter(entry => options.includes(entry)).map(entry => <button key={entry.key} type="button" className={s.choice}
+      onClick={() => choose(entry)}><span className={s.identity}><strong>{entry.name}</strong>
+        <span>{entry.timing}{entry.source.kind === "pcSpell" && subject.kind === "pc" &&
+          " · " + spellSource(subject.sheet, entry.source.sourceId)}</span></span></button>)}
+    {!options.length && <p className={s.line}>No supported actions for this combatant. Use the sheet or the board’s manual tools.</p>}
+    {filtered.some(entry => !options.includes(entry)) && <details open={!!query} className={s.line}>
+      <summary>Resolve manually</summary>
+      {filtered.filter(entry => !options.includes(entry)).map(entry => <p className={s.line} key={entry.key}>
+        <strong>{entry.name}</strong> · {entry.coverage.status === "manual" ? entry.coverage.reason.message : "Use the existing tools for this action."}
+      </p>)}
+    </details>}
+    {!filtered.length && query && <p className={s.line}>No matching action.</p>}
+  </Panel>;
+}
+
+function spellSource(sheet: Extract<UseSubject, { kind: "pc" }>["sheet"], id: string) {
+  return sheet.build.spellSources.find(source => source.id === id)?.origin.name ?? "Spell";
+}
+
+function SheetChoices(props: ActorProps) {
+  const { actor, board, targets } = props;
+  const sheet = usePcSheet(board.viewer, actor.templateId);
+  const watch = useSheetWatch(board.viewer, actor.templateId, board.viewer.isGm ? "gm" : "owner");
+  const binding = sheet.data?.context.authority;
+  if (!watch.ready || !sheet.data || sheet.isError || binding?.kind !== "live" ||
+    binding.instanceId !== actor.instanceId || binding.encounterId !== board.encounterId) {
+    const retry = sheet.isError || watch.error;
+    return <Panel {...props}>
+      <p className={s.line} role="status">{retry ? "Could not refresh the character sheet." :
+        sheet.data === null || watch.ready ? "Use the copy linked to the character sheet." : "Checking the character sheet…"}</p>
+      {retry && <Button onClick={watch.restart}>Retry</Button>}
+      <Button variant="ghost" onClick={() => targets.editUse({ retryId: targets.draft?.use?.retryId }, "")}>Change actor</Button>
+    </Panel>;
+  }
+  return <Choices {...props} subject={{ kind: "pc", sheet: sheet.data, evidence: { from: "sheet" } }} />;
+}
+
+export function UseActionEditor(props: EditorProps) {
+  const { targets, board } = props;
+  const draft = targets.draft!;
+  const root = useRef<HTMLDivElement>(null);
+  const { use, source } = draft;
+  const gm = board.viewer.isGm;
+  const actors = targets.members.filter(member => !member.inGrave && !member.inReserve &&
+    (gm || (member.role === "pc" && !member.hidden && controlsEntity(board.viewer, member))));
+  const selected = use ? use.actor?.instanceId : source?.kind === "combatant" ? source.instanceId : undefined;
+  const actor = actors.find(member => member.instanceId === selected &&
+    (!use?.actor || (use.actor.templateId === member.templateId && use.actor.controllerRevision === (member.controllerRevision ?? 0)))) ??
+    (!use && actors.length === 1 ? actors[0] : undefined);
+  useLayoutEffect(() => {
+    root.current?.focus({ preventScroll: true });
+  }, [use?.key, use?.picking, actor?.instanceId]);
+  let body: ReactNode;
+  if (draft.unconfirmed && use?.submitted) body = <Recover {...props} />;
+  else if (draft.failed || targets.missing.length || targets.outdated) body = <Panel {...props}>
+    <p role="status" className={s.line}>{targets.missing.length ? "A target left play." :
+      draft.failed ? "Could not apply this action. Check the sheet and board." : "The board changed. Check the targets and timing."}</p>
+    <Button onClick={targets.review}>{targets.missing.length ? "Remove unavailable" : "Review current board"}</Button>
+  </Panel>;
+  else if (!actor) body = <Panel {...props}>
+    <p className={s.line}>{actors.length ? "Who is acting?" : "No available combatants."}</p>
+    {actors.map(member => <button key={member.instanceId} className={s.choice} type="button"
+      onClick={() => targets.editUse({ retryId: use?.retryId, actor: { ...copyOf(member), controllerRevision: member.controllerRevision ?? 0 } }, "")}>
+      {memberLabel(member, gm)}</button>)}
+  </Panel>;
+  else if (actor.role === "pc") body = <SheetChoices key={actor.instanceId} {...props} actor={actor} />;
+  else body = <Choices {...props} actor={actor} subject={{ kind: "creature", creature: actor }} />;
+  return <div className={s.editor} tabIndex={-1} ref={root} inert={!!draft.pending} aria-busy={!!draft.pending}>
+    {body}
+  </div>;
+}

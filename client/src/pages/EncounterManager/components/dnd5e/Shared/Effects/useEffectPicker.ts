@@ -156,6 +156,17 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   const targets = selection && encounter?.settings.automation.immunityWarnings === false
     ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
     : selection;
+  // Phone sheets unmount before the board drawer takes over. Keep only a copy reference
+  // until the board is back and can check this viewer's control again.
+  const [fromSheet, setFromSheet] = useState<{ scope: string; instanceId: number; templateId: number }>();
+  useEffect(() => {
+    if (!fromSheet || covered) return;
+    setFromSheet(undefined);
+    const actor = targets?.members.find(member => member.instanceId === fromSheet.instanceId && member.templateId === fromSheet.templateId);
+    if (actor && fromSheet.scope === targets?.scope && controlsEntity(controller.viewer, actor)) {
+      targets.begin("use", undefined, "", targets.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
+    }
+  }, [fromSheet, covered, controller.viewer, targets]);
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
   if (editor.pick?.suggestion && !editor.pick.moved && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });
@@ -169,9 +180,10 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     targets.begin("effect", row);
   };
   /** A player's Damage, Heal or Effect: for `row`, or for everyone selected. */
-  const start = (action: "damage" | "heal" | "effect", row?: number, onAccepted?: () => void) => {
+  const start = (action: "damage" | "heal" | "effect" | "use", row?: number, onAccepted?: () => void) => {
     if (!targets) return;
     if (action === "effect") return open(row);
+    if (action === "use") return targets.begin("use", row, "", targets.seen, onAccepted, isGm ? undefined : actionSource);
     const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
     targets.begin(action, row, "", targets.seen, onAccepted,
       startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
@@ -219,6 +231,14 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   return {
     /** One viewer on one run of one board. */
     scope: controller.boardScope,
+    encounterId: controller.encounterId,
+    hpDisplay: controller.hpDisplayForEntity,
+    roster: controller.board,
+    openSheetUse: (entity: DnD5eEntity) => !targets || targets.draft || targets.phase !== "running" ||
+      entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : () => {
+      setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId });
+      if (!controller.restored) controller.sheetRoute.close();
+    },
     managing,
     /** Open everything on one combatant, at the condition or effect that was pressed. With `app` its overflow is open. */
     manage: (instanceId: number, trigger: HTMLElement, first?: string, app?: number) =>

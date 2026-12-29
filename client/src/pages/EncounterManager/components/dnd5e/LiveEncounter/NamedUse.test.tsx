@@ -7,6 +7,7 @@ import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { mira, WIND_USES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { NERIS_IDS, nerisVoss } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
@@ -42,6 +43,7 @@ let sheet: PcSheet;
 let commands: PcSheetCommand[];
 let member: Partial<ReturnType<typeof entity>>;
 let version: number;
+let runId: string | null;
 /** What the server says to the next use. `undefined` is no answer. */
 let answer: () => unknown;
 
@@ -51,12 +53,13 @@ beforeEach(() => {
   commands = [];
   member = {};
   version = 41;
+  runId = null;
   answer = () => ({ success: true });
   server.use(
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/7", () => json({ encounter })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
-    http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version, phase: "running", runId: null, entries: [], nextCursor: null })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version, phase: "running", runId, entries: [], nextCursor: null })),
     http.get("/api/dnd5e/encounters/7/reactions", () => json({ ...summaryOf(sheet) })),
     http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
     http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
@@ -74,7 +77,7 @@ beforeEach(() => {
     }),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(2, {
-    id: 7, version, currentTurn: 1, initiativeOrder: [PC, GOBLIN], nextInstanceId: 5,
+    id: 7, version, currentTurn: runId ? 0 : 1, initiativeOrder: [PC, GOBLIN], nextInstanceId: 5,
     entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, ...member }), entity({ instanceId: GOBLIN, templateId: goblin.templateId })],
   }) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
@@ -100,6 +103,93 @@ async function open(host: Host) {
   await within(area).findByRole("button", { name: "Fire Bolt" });
   return { user, area: within(area) };
 }
+async function startUse(host: Host, spent = {}) {
+  runId = "11111111-1111-4111-8111-111111111111";
+  const { user, area } = await open(host);
+  const button = area.getByRole("button", { name: "Use" });
+  await waitFor(() => expect(button).toBeEnabled());
+  sheet = { ...boundTo(mira({ spent, instanceId: PC })), entity: pc };
+  await user.click(button);
+  return user;
+}
+
+describe.each(HOSTS)("use an action from the quick sheet on %s", host => {
+  test("Second Wind targets its owner and sends the use with the entered healing", async () => {
+    const user = await startUse(host);
+    await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+    const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
+    await user.type(review.getByLabelText("Healing"), "6");
+    expect(requests()).toHaveLength(0);
+    await user.click(review.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0]).toMatchObject({ baseVersion: 41, requestedEvents: [{ type: "useAction", values: {
+      intent: { turn: { runId }, targets: [{ instanceId: PC, templateId: pc.templateId }],
+        payment: { kind: "pool", poolId: WIND_USES, marked: false }, rolls: { kind: "heal", total: 6 } },
+    } }] });
+    expect(commands).toEqual([]);
+  });
+});
+
+test("canceling a rolled draft leaves the sheet and board alone", async () => {
+  const user = await startUse("phone");
+  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
+  await user.click(review.getByRole("button", { name: /Roll/ }));
+  expect(review.getByLabelText("Healing")).not.toHaveDisplayValue("");
+  await user.click(review.getByRole("button", { name: "Close action" }));
+  expect(screen.queryByRole("region", { name: "Second Wind action" })).toBeNull();
+  expect(requests()).toHaveLength(0);
+  expect(commands).toEqual([]);
+});
+
+test("a lost answer checks the private receipt before another Apply", async () => {
+  const user = await startUse("desktop");
+  answer = () => undefined;
+  let lookedUp: string | undefined;
+  server.use(http.get("/api/dnd5e/encounters/7/history/:runId/uses/:useId", ({ params }) => {
+    lookedUp = String(params.useId);
+    return json({ saved: true, isEffective: true, operationId: "op", version: 42 });
+  }));
+  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
+  await user.type(review.getByLabelText("Healing"), "6");
+  await user.click(review.getByRole("button", { name: "Apply" }));
+  await user.click(await screen.findByRole("button", { name: "Check saved action" }));
+  await screen.findByText("Saved. See Activity for the result.");
+  expect(lookedUp).toBeTruthy();
+  expect(requests()).toMatchObject([{ requestedEvents: [{ type: "useAction", values: { useId: lookedUp } }] }]);
+});
+
+test("switching slots resets an earlier mark and the roll, and a player can apply a marked slot at zero", async () => {
+  const user = await startUse("desktop", { "slot:1": 4, "slot:2": 3, "slot:3": 3 });
+  await user.click(await screen.findByRole("button", { name: /Cure Wounds.*Cleric/ }));
+  const review = within(await screen.findByRole("region", { name: "Cure Wounds action" }));
+  await user.click(review.getByRole("button", { name: "Change targets" }));
+  await user.click(screen.getByRole("button", { name: "Clear all" }));
+  const pick = within(screen.getByRole("region", { name: "Cure Wounds action" }));
+  await user.click(pick.getByRole("button", { name: new RegExp(pc.name) }));
+  await user.click(pick.getByRole("button", { name: "Done" }));
+  const prior = review.getByLabelText("I already used this slot");
+  const amount = review.getByLabelText("Healing");
+  const apply = review.getByRole("button", { name: "Apply" });
+  await user.click(prior);
+  await user.type(amount, "9");
+  expect(apply).toBeEnabled();
+  await user.selectOptions(review.getByLabelText("Spell slot"), "1");
+  expect(prior).not.toBeChecked();
+  expect(amount).toHaveDisplayValue("");
+  expect(review.getByText("4d8+3")).toBeVisible();
+  await user.type(amount, "12");
+  expect(apply).toBeDisabled();
+  await user.click(prior);
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0]).toMatchObject({ requestedEvents: [{ type: "useAction", values: { intent: {
+    payment: { kind: "slot", poolId: "slot:2", marked: true }, rolls: { kind: "heal", total: 12 },
+  } } }] });
+  expect(commands).toEqual([]);
+});
+
 const riposte = { name: /^Use Riposte/ };
 
 describe.each(HOSTS)("a named reaction on the sheet of the %s", host => {

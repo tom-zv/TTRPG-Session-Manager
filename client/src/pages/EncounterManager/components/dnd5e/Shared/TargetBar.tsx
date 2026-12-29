@@ -9,6 +9,7 @@ import { HpEditor, preventRepeatedEnter, targetCount, targetName, type HpAction 
 import { MemberShortcuts, memberSets } from "./MemberShortcuts.js";
 import { EffectBoard, pickedName } from "./Effects/useEffectPicker.js";
 import { HeldDraft } from "./PlayerActions/PlayerDraftParts.js";
+import { UseActionEditor } from "./UseAction/UseActionEditor.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
 import { ActionMenu, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
@@ -32,7 +33,7 @@ const titles = {
   damage: "Damage", heal: "Heal", setTempHp: "Temp HP", group: "Create group",
   split: "Split out", hide: "Hide", reveal: "Reveal",
 };
-const draftTitles = { ...titles, correctTempHp: "Temp HP correction", setCurrentHp: "Correction", effect: "Effect" };
+const draftTitles = { ...titles, correctTempHp: "Temp HP correction", setCurrentHp: "Correction", effect: "Effect", use: "Use" };
 
 /** What a draft is, inside a line of text: "temp HP correction". */
 export function draftKind(draft: CombatTargets["draft"]) {
@@ -93,6 +94,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
     onClick={() => targets.dismiss(effect, true)}>Set aside</button>;
   const form = board && draft?.action === "effect" ? <StatusPicker key={draft.opening} board={board} targets={targets} aside={setAside} />
     : !draft || !gm || draft.action === "effect" ? null
+    : draft.action === "use" ? board && <UseActionEditor key={draft.opening} board={board} targets={targets} />
     : isHpAction(draft.action) ? <HpEditor key={draft.opening} targets={targets} action={draft.action} aside={setAside} cancel={cancel} />
     : <RosterEditor targets={targets} action={draft.action} />;
   const overlay = <div className={styles.overlay} ref={editor} onKeyDown={event => {
@@ -133,6 +135,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
             {titles[action]}
             <KeyHint keys={[action === "damage" ? "D" : "H"]} variant="button" />
           </button>)}
+        {board && running && <button type="button" onClick={() => board.start("use")}>Use</button>}
         {board && <button type="button" onClick={() => board.open()} aria-label="Conditions & effects" aria-keyshortcuts="e">
           Effect<KeyHint keys={["E"]} variant="button" />
         </button>}

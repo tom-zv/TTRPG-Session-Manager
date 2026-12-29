@@ -207,6 +207,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
 type SheetPlace = Map<number, { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> }>;
 
 type SheetProps = ViewProps & {
+  onUse?: () => void;
   place: RefObject<SheetPlace>;
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;
@@ -216,7 +217,7 @@ type SheetProps = ViewProps & {
   onAccessLost: (instanceId: number) => void;
 };
 
-function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLost, panel: { entity, openable } }: SheetProps) {
+function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onAccessLost, panel: { entity, openable } }: SheetProps) {
   const { campaignId, encounterId, sheetRoute } = controller;
   const root = useRef<HTMLElement>(null);
   // Copies of one template share this mounted sheet (one watch), but each instance keeps its own tab and focus.
@@ -306,7 +307,10 @@ function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLo
             <PcSheetAdapterContext.Provider value={binding.adapter}>
               <CatalogSpellPreviews>
                 <PcSheetFrame
-                  headerAction={<span ref={onEndSlot} className={styles.endSlot} />}
+                  headerAction={<>
+                    {onUse && <button type="button" className="btn btn-secondary" disabled={!binding.ready} onClick={onUse}>Use</button>}
+                    <span ref={onEndSlot} className={styles.endSlot} />
+                  </>}
                   footer={<Link className={styles.fullSheet} aria-label="Open in Compendium"
                     to={`/compendium?entity=${entity.templateId}&tab=play&view=mine`}>Open in Compendium <span aria-hidden="true">↗</span></Link>}
                   variant="quick"
@@ -405,7 +409,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
           <MobileBoard controller={controller} board={effectBoard} />
         </div>
-        {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen}
+        {panel && viewer && <CombatSheet onUse={effectBoard.openSheetUse(panel.entity)} place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen}
           onEndSlot={setEndSlot} onAccessLost={sheetLoss.refused} />}
         <SheetLossNotice loss={sheetLoss.loss} reading={!!panel} onDismiss={() => { sheetLoss.dismiss(); controller.headingRef.current?.focus(); }} />
         <div className={styles.noticeAnchor}>

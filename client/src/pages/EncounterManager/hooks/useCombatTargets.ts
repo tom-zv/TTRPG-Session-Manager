@@ -249,7 +249,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     arriving.current = true;
     if (board.selecting) setBoard({ ...board, selecting: false });
     // Exact HP credits nobody, so it leaves the queued source for the next ordinary action.
-    const ordinary = gm && ["damage", "heal", "effect", "setTempHp"].includes(action);
+    const ordinary = gm && (["damage", "heal", "effect", "setTempHp"].includes(action) || (action === "use" && !initialSource));
     if (ordinary) nominate(undefined);
     // A player's forms open filled with the balance as it is, which is no work. An amount the GM brought along is.
     setDraft({ opening: ++openings.current, action, input, dirty: !!gm && !!input, onAccepted, turn, turnName: gm?.turnName, nominated: !!ordinary && !!nomination,
@@ -344,9 +344,10 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const versionFor = (opened: BoardSeen) => opened.play === seen.play ? seen.version : opened.version;
 
   // A late acknowledgement must never close a newer draft on another board.
-  async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>) {
+  async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>,
+    use?: NonNullable<Draft["use"]>["submitted"]) {
     if (paused || !members || !draft || draft.pending || draft.failed || draft.was || missing.length || !ids.length || ids.length > 500) return;
-    const pending = { ...draft, pending: true };
+    const pending = { ...draft, pending: true, ...(use && { use: { ...draft.use, submitted: use } }) };
     setDraft(pending);
     // A sender that throws leaves the draft to review, like one that answers false.
     let applied = false;
@@ -355,7 +356,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     } catch { /* stays false */ }
     if (applied && currentDraft.current === pending) draft.onAccepted?.();
     const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.());
-    setDraft(value => value !== pending ? value : outcome ? { ...draft, failed: true, sentTo: ids, ...outcome } : undefined);
+    setDraft(value => value !== pending ? value : outcome ? { ...draft, ...(outcome.unconfirmed && use && { use: pending.use }), failed: true, sentTo: ids, ...outcome } : undefined);
   }
 
   /**
@@ -491,6 +492,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, beginPrinted, submit,
+    editUse: (use: Draft["use"], input?: string) => change(() => ({
+      use, dirty: true, blocked: false, ...(input !== undefined && { input }),
+    }), "all"),
     /** A new amount starts over: only a recipient who was left out stays out. */
     enter: (input: string) => change(({ choices = {}, ids, left = [] }) => ({
       dirty: true, blocked: false, input, typed: hpNow(), lapsed: undefined, again: undefined,
@@ -583,7 +587,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       if (!draft || draft.pending) return;
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
-      setDraft(singleTarget({ ...draft, failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
+      setDraft(singleTarget({ ...draft,
+        ...(draft.use?.submitted && { use: { ...draft.use, retryId: draft.use.submitted.useId, submitted: undefined } }),
+        failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
         // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
         ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),
         was: draft.was && { ...draft.was, left: undefined } }));

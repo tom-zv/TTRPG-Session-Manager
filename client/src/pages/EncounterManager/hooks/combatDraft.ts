@@ -10,7 +10,21 @@ import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.
 import type { PrintedDraft } from "../components/dnd5e/Shared/printedDamage.js";
 import type { Vitals, VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
 
-type Action = "damage" | "heal" | "setTempHp" | "correctTempHp" | "setCurrentHp" | "group" | "split" | "hide" | "reveal" | "effect";
+type Action = "damage" | "heal" | "setTempHp" | "correctTempHp" | "setCurrentHp" | "group" | "split" | "hide" | "reveal" | "effect" | "use";
+
+export interface ActionDraft {
+  actor?: { instanceId: number; templateId: number; controllerRevision: number };
+  key?: string;
+  fingerprint?: string;
+  poolId?: import("shared/DTO/pcSheets/types.js").PcPoolId;
+  otherTotals?: string[];
+  retryId?: string;
+  prior?: boolean;
+  attack?: "hit" | "critical" | "miss";
+  picking?: boolean;
+  /** Enough to check an uncertain reply without retaining the sheet or private defenses. */
+  submitted?: { runId: string; useId: string };
+}
 export type Selection = { ids: number[]; anchor?: number };
 /** An adjustment's way back: the edits, who was left out of a heal, and whose amount was still asked for. */
 export type Before = DamageEdits & { choices?: VitalsChoices; again?: number[] };
@@ -45,6 +59,7 @@ export type Draft = Selection & {
   /** Who left the board while it was open or set aside. A return never chooses them again: only `review` clears this. */
   left?: number[];
   action: Action;
+  use?: ActionDraft;
   seen: BoardSeen;
   input: string;
   /** The creature action it was opened from, as it read then, with its amounts by damage type. */
@@ -258,7 +273,8 @@ export function retireDraft(draft: Draft | undefined): Draft | undefined {
     || draft.damage?.answers?.[id]?.hit.facts.status === "known" && draft.damage.answers[id].finalAmount !== undefined);
   const again = joined(draft.again, lost);
   const before = draft.before && entered({ ...draft.before, choices: skips(draft.before.choices) });
-  const kept: Draft = { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
+  const use = draft.use?.submitted && (Object.keys(draft.use).length === 1 ? draft.use : { submitted: draft.use.submitted });
+  const kept: Draft = { action, use, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
     dirty: true, failed: true, unconfirmed: true, again, damage: entered(draft.damage), choices: skips(draft.choices),
     before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,
     effect: draft.effect && withoutSuggestion(draft.effect) };

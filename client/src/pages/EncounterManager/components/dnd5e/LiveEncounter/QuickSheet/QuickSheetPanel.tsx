@@ -69,6 +69,7 @@ export type QuickSheetPanelProps = {
   admitted: boolean;
   /** A player's board is out of date: commands wait, the watch stays. */
   paused?: boolean;
+  onUse?: () => void;
   onClose: () => void;
 };
 
@@ -83,7 +84,7 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, admitted, paused, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, admitted, paused, onUse, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
@@ -239,8 +240,11 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>
             ) : undefined}
-            headerAction={places ? compendiumLink : playerPlaces || openable.length === 1 ?
+            headerAction={<>
+              {onUse && <Button size="sm" disabled={!binding.ready || boardOffline} onClick={onUse}>Use</Button>}
+              {places ? compendiumLink : playerPlaces || openable.length === 1 ?
               <button type="button" className={styles.boardLink} aria-label={`Board: close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
+            </>}
             notice={notice}
             unavailable={unavailableView}
             footer={playerPlaces ? <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.playerFullSheet} aria-label="Open in Compendium">

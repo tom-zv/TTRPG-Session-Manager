@@ -359,6 +359,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       unsentCanceled={!!controller.retiredNote}
       admitted={controller.sheetAdmitted}
       paused={isPlayerBoard && controller.outOfDate}
+      onUse={effectBoard.openSheetUse(openQuickSheetPanel.entity)}
       onClose={sheetRoute.close}
     />
   );
