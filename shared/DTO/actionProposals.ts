@@ -4,7 +4,7 @@ export type SaveAnswers = Extract<UseRolls, { kind: "save" }>;
 
 export interface ProposalReview {
   targets: UseMember[];
-  rolls: SaveAnswers;
+  rolls: Exclude<UseRolls, { kind: "heal" }>;
 }
 
 /** Each transition replaces this revision. Only GM reads include the private review. */
@@ -14,7 +14,8 @@ export interface ActionProposal {
   status: "pending" | "returned";
   controllerRevision: number;
   intent: UseIntent;
-  dc: number;
+  /** Only a saving throw has a DC. */
+  dc?: number;
   castLevel: number;
   note?: string;
   review?: ProposalReview;
