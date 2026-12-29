@@ -119,7 +119,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   });
   const transfer = useContext(SheetActionContext);
   const binding = context?.authority;
-  const useInEncounter = transfer && visible && !building && binding?.kind === "live" && context.capabilities.liveActions
+  const launch = transfer && visible && !building && binding?.kind === "live" && context.capabilities.liveActions
     && context.campaignId === scope.viewer.campaignId ? (entry?: UseEntry) => {
       const open = () => transfer.open({
         campaignId: context.campaignId, encounterId: binding.encounterId,
@@ -130,7 +130,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
       else open();
     } : undefined;
   const adapter: PcSheetAdapter | undefined = sheet && context ? {
-    sheet, context, role: viewerRole, useInEncounter, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
+    sheet, context, role: viewerRole, useInEncounter: launch, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
   } : undefined;
 
   // A Retry that goes away while it has focus hands it on: to a Retry still offered, or to what the read brought.
@@ -191,7 +191,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                         onTabChange(next, focus);
                       }}
                       headerAction={<>
-                        {useInEncounter && <Button size="sm" onClick={() => useInEncounter()}>Use in encounter</Button>}
+                        {launch && <Button size="sm" onClick={() => launch()}>Use in encounter</Button>}
                         {inParty && <Badge tone="success">Party</Badge>}
                         <BuildChip ref={chip} onOpen={onBuildOpen && (() => { opener.current = "chip"; onBuildOpen(); })} />
                         {headerAction}
