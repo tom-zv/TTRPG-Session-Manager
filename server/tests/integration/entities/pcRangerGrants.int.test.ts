@@ -670,6 +670,8 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     // The board cannot be asked for the short casting, nor for an ordinary one that spares the mark.
     const { revisions, play } = await app.read();
     const command = { ...slot, expected: revisions } as never;
+    // Nor does a sheet away from the board pay for the ordinary one and leave the mark up.
+    for (const away of [slot, free()]) await app.reject(away);
     const replaces = heldConcentration((await table.stored()).effects!, 0);
     for (const values of [{ command: { ...slot, feyMinute: true, expected: revisions } as never, replaces }, { command }]) {
       expect(await table.send([{ type: "useMark", values: { targetId: 0, ...values } }])).toMatchObject({ success: false });

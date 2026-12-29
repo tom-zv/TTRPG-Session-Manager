@@ -20,6 +20,27 @@ export function concentrationWarning(sheet: PcSheet) {
   return monkConcentrationWarning(sheet) ?? (board ? "End the previous concentration effect on the combat board" : undefined);
 }
 
+/** Whether this cast would end the caster's concentration. */
+export function endsConcentration(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules) {
+  if (command.kind !== "cast") return false;
+  const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
+  return !!spell && replacesConcentration(wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules)));
+}
+
+/** Which concentration the sheet itself holds, to compare with later. Passing rounds and pending saves do not change it. */
+export function sheetFocus({ play }: PcSheet) {
+  const paladin = play.paladin?.spells?.find(row => row.focus);
+  const druid = play.druid && druidConcentration(play.druid);
+  const monk = play.monk?.effects.find(monkConcentration);
+  return JSON.stringify([
+    paladin && [paladin.name, paladin.revision],
+    druid && ("form" in druid ? [druid.form, druid.guardianAt] : [druid.kind, druid.at]),
+    monk && [monk.key, monk.castAt],
+    play.wizards?.map(({ classId, form, alteration, density, horizon, concentrating }) => [classId, form?.at, alteration, density, horizon, concentrating])
+      .filter(row => row.slice(1).some(value => value !== undefined)),
+  ]);
+}
+
 /** Dedicated actions have already verified their grant, focus, spell, and price.
  * XPHB p81: Wild Companion takes one Magic action. Mending (p297) still takes a minute. */
 export function commandCastingTime(

@@ -11,7 +11,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
 import type { UseAnswer } from "../useNamedUses.js";
 import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { endsConcentration } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
 import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";

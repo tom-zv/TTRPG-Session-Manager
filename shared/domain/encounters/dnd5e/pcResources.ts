@@ -33,7 +33,7 @@ import { unavailable } from "./pcWizard/state.js";
 import { wizardAction } from "./pcWizard/actions.js";
 import { pcResolveSpellRecall } from "./pcSpellRecall.js";
 import { commandCastingTime, settleConcentration } from "./pcConcentration.js";
-import { itemCastSpell, type PcCastRules } from "./pcCastingTime.js";
+import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
 import { inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { interruptWizardEffects, wizardBloodied } from "./pcWizard/bonuses.js";
@@ -205,6 +205,8 @@ export type PcCommandResult =
     rest?: PcRestOutcome;
     cast?: PcCastOutcome;
     conversion?: PcConversionOutcome;
+    /** Only on a cast that replaces concentration, by its verified printing, payment and choices. */
+    takesConcentration?: true;
   };
 
 type Success = Extract<PcCommandResult, { ok: true }>;
@@ -1083,6 +1085,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     }
   }
   settleConcentration(resolved, command, result, timing);
+  if (result.cast && timing && replacesConcentration(timing)) result.takesConcentration = true;
   if (command.kind === "cast" && resolved.context.authority.kind === "live") {
     const denied = boardWarcraftReaction(resolved, result, options, !!projected);
     if (denied) return denied;

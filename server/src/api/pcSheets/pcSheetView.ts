@@ -489,7 +489,7 @@ export async function project(
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
   const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
-  const marked = context.authority.kind === "live" ? await huntersMarks(connection, row.build) : undefined;
+  const marked = context.authority.kind !== "persistent" ? await huntersMarks(connection, row.build) : undefined;
   const wizardBeasts = row.build && await wizardBeastChoices(connection, context.campaignId, row.build, sheet.play);
   const shown: PcSheet = {
     ...(druidCalls && { druidCalls }),

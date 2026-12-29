@@ -3,6 +3,7 @@ import type { WizardCasting, WizardState } from "shared/DTO/pcSheets/wizard.js";
 import type { PcCastOutcome, PcCommandOptions } from "../pcResources.js";
 import { applyDamage } from "../entity.js";
 import { itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "../pcCastingTime.js";
+import { markCopy } from "../pcRangerMark.js";
 import { canCastTransmuted } from "./shape.js";
 import { conjuredCreature } from "./summons.js";
 import { expireVolumeTriggers, volumeTrigger } from "./volumePowers.js";
@@ -120,7 +121,10 @@ export function wizardCastingTime(
   const fastRitual = !!entry && payment.kind === "ritual" && spell.sourceId === wizardSource(sheet.build, entry)?.id
     && !!wizardFeature(sheet.build, entry, "awakened") && !!wizardPool(sheet, entry, "awakened")?.current;
   const castLevel = slotRank(sheet, payment) ?? spell.level;
-  return pcCastTiming(spell, { payment, castLevel }, { ...rules, fastRitual });
+  // An official Hunter's Mark is known by its import, also when this viewer cannot read the printing.
+  const mark = markCopy(sheet.huntersMarks, { sourceId: spell.sourceId, spellId: spell.id });
+  return pcCastTiming(spell, { payment, castLevel }, { ...rules, fastRitual,
+    ...(mark && { printed: { castingTime: "1 bonus action", concentration: true } }) });
 }
 
 /** XGE p60. An item or another class can still supply a cantrip during Arcane Deflection. */

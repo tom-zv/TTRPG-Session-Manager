@@ -70,7 +70,11 @@ import {
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
 import { feySpellOwners } from "./pcRangerGrants.js";
-import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { holdsMark, markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
@@ -749,9 +753,16 @@ export async function commandOnLockedSheet(
   let { entity, row, currentHp } = locked;
   let inventory: DnD5eIdentifiedInventory | undefined;
   if (!chosen) return { locked, input, entity, row, currentHp, inventory, changed: false };
-  if (chosen.kind === "cast" && !chosen.noQuarry && !live?.markLive && input.context.authority.kind === "live"
-    && markCopy(await huntersMarks(connection, build), chosen)) {
-    throw await conflict(connection, locked, viewer, "liveAuthority", "Choose the quarry on My Sheet in the encounter, or say there that it is not on the board.");
+  const { authority } = input.context;
+  if (chosen.kind === "cast") {
+    // Known by its import. The planner needs it for a copy whose printing this viewer cannot read.
+    const marks = await huntersMarks(connection, build);
+    if (marks) input.huntersMarks = marks;
+    if (!chosen.noQuarry && !live?.markLive && authority.kind !== "persistent" && markCopy(marks, chosen)) {
+      throw await conflict(connection, locked, viewer, "liveAuthority", authority.kind === "live"
+        ? "Choose the quarry on My Sheet in the encounter, or say there that it is not on the board."
+        : "Say first that the quarry is not on the board.");
+    }
   }
 
   const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
@@ -790,6 +801,16 @@ export async function commandOnLockedSheet(
     ...(typeof command === "function" ? { reaction: true } : {}),
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
+  // A mark ends on its board in one operation with the payment. Paid from anywhere else, it would run on.
+  if (outcome.takesConcentration && chosen.kind === "cast" && typeof command !== "function" && !live && authority.kind !== "persistent") {
+    const bound = await readLivePc(connection, entityId, locked.row);
+    const effects = bound && normalizeEffects(rosterState(bound.snapshot));
+    if (effects && holdsMark(effects, heldConcentration(effects, bound.instance.instanceId))) {
+      throw await conflict(connection, locked, viewer, "liveAuthority", authority.kind === "live"
+        ? "This would end Hunter's Mark. Cast it from My Sheet in the encounter."
+        : "Another concentration has to end first. Ask the GM.");
+    }
+  }
 
   const { change } = outcome;
   if (change.play && await repeatedPreparation(connection, input, change.play)) {
@@ -858,7 +879,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

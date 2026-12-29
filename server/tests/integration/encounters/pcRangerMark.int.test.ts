@@ -30,6 +30,14 @@ const pool = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(row => 
 const spent = (sheet: PcSheet) => sheet.calculated.pools.filter(row => row.spent).map(row => [row.label, row.spent]);
 const slot = (rank: number) => ({ kind: "slot", poolId: `slot:${rank}` }) as Cast["payment"];
 
+/** A Shadow Monk's Darkness is a focus that the sheet keeps to itself. */
+const darken = (build: PcBuild) => {
+  const monk = heldMonk(5, "shadow", ["darkness"]);
+  build.classes.push(...monk.classes);
+  build.features.push(...monk.features);
+  build.pools.push(...monk.pools);
+};
+
 type HeldSpell = Partial<Omit<PcSpell, "id">> & { id: string; name: string };
 const holdSpells = (build: PcBuild, ...spells: HeldSpell[]) => build.spellSources[0].spells.push(
   ...spells.map(spell => ({ level: 1, availability: "alwaysPrepared", ...spell, id: spell.id as PcSpellId }) as PcSpell));
@@ -244,12 +252,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
 
   test("a focus kept on the sheet ends with the cast and returns with its Undo", async () => {
     const app = await hunt({ level: 5 });
-    await rebuild(app.id, build => {
-      const monk = heldMonk(5, "shadow", ["darkness"]);
-      build.classes.push(...monk.classes);
-      build.features.push(...monk.features);
-      build.pools.push(...monk.pools);
-    });
+    await rebuild(app.id, darken);
     const t = await app.table();
     await app.command({ kind: "monk", action: "darkness", option: "cast", expected: (await app.read()).revisions }).expect(200);
     const focus = (await app.read()).play.monk?.effects;
@@ -400,5 +403,120 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     expect(JSON.stringify(seen)).not.toMatch(/useMark|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:/);
     const { text } = await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), other.token).query({ mine: 0, undone: "show" }).expect(200);
     expect(text).not.toMatch(/Favored|poolId|spellId|slot:/);
+  });
+
+  test("a player's cast never ends an effect on someone they cannot act on, also one tied to the old mark", async () => {
+    const app = await hunt();
+    const t = await app.table();
+    const refusal = /GM has to end the current concentration first/;
+    const effect = (values: object) => t.board.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: t.ogre }], ...values } as never });
+    const hide = (hidden: boolean) => t.board.send({ type: "setHidden", values: { targetId: t.ogre, hidden } });
+    await effect({ preset: { name: "Bane", concentration: true } });
+    await hide(true);
+    await t.refused(async () => t.cast(await t.free()), refusal);
+    await hide(false);
+    expect(await t.cast(await t.free(), t.ogre)).toEqual({ success: true });
+    // It ends with the mark and stands on the same creature. Only the mark itself may go unseen.
+    await effect({ preset: { name: "Cowed", endsWhen: ["sourceConcentrationEnds"] } });
+    await hide(true);
+    const spentBefore = spent(await app.read());
+    await t.refused(async () => t.cast(await t.paying(1)), refusal);
+    await t.refused(async () => t.cast({ ...await t.paying(1), noQuarry: true }, null), refusal);
+    expect(spent(await app.read())).toEqual(spentBefore);
+    const tied = (await t.marks()).find(row => row.snapshot.name === "Cowed")!;
+    await t.board.send({ type: "effect", values: { type: "remove", applicationId: tied.id, revision: tied.revision } as never });
+    expect(await t.cast(await t.paying(1))).toEqual({ success: true });
+    expect(await t.marks()).toMatchObject([applied(t.goblin)]);
+  });
+
+  test("away from My Sheet nothing pays for new concentration while the mark stands, also when the mark came back meanwhile", async () => {
+    const app = await hunt({ second: true });
+    await app.hold({ id: "bless", name: "Bless", spellId: app.printing("Bless", "XPHB") }, { id: "typed", name: "Quiet word" });
+    const t = await app.table();
+    expect(await t.cast(await t.free())).toEqual({ success: true });
+    const stays = async (command: Cast) => {
+      const before = [await app.read(), await t.stored()];
+      expect((await app.command(command).expect(409)).body).toMatchObject({ reason: "liveAuthority", message: expect.stringMatching(/My Sheet/) as string });
+      expect([await app.read(), await t.stored()]).toEqual(before);
+    };
+    await stays(await t.paying(1, "Bless"));
+    await stays({ ...await t.paying(1), noQuarry: true });
+    await stays({ ...await t.free(), noQuarry: true });
+    await app.command(await t.paying(1, "Quiet word")).expect(200);
+    expect(await t.marks()).toMatchObject([applied(t.goblin)]);
+    // The GM ends it, so this request is a fair one when the player makes it. Then the GM takes that back.
+    await t.board.send({ type: "effect", values: { type: "endConcentration", instanceId: 0 } });
+    const made = { ...await t.paying(2), noQuarry: true as const };
+    await t.correct(true);
+    await stays(made);
+    await t.board.send({ type: "effect", values: { type: "endConcentration", instanceId: 0 } });
+    await app.command(made).expect(200);
+    expect(await t.marks()).toEqual([]);
+  });
+
+  test("a concealed caster still has to say that the quarry is off the board, and learns nothing about the fight", async () => {
+    const app = await hunt();
+    const t = await app.table();
+    const conceal = (hidden: boolean) => t.board.send({ type: "setHidden", values: { targetId: 0, hidden } });
+    const refusal = async (command: Cast) => {
+      const before = await app.read();
+      const { body, text } = await app.command(command).expect(409);
+      expect(body).toMatchObject({ reason: "liveAuthority" });
+      expect(text).not.toMatch(/Spell school|instanceId|encounterId|Goblin|Ogre/);
+      expect(await app.read()).toEqual(before);
+    };
+    await conceal(true);
+    const sheet = await app.read();
+    expect(sheet.context.authority).toEqual({ kind: "other-scope" });
+    expect(sheet.huntersMarks).toMatchObject([{ printing: "revised" }]);
+    await refusal(await t.free());
+    await app.command({ ...await t.free(), noQuarry: true }).expect(200);
+    await conceal(false);
+    expect(await t.cast(await t.paying(1))).toEqual({ success: true });
+    await conceal(true);
+    await refusal({ ...await t.paying(2), noQuarry: true });
+    expect(await t.marks()).toMatchObject([applied(t.goblin)]);
+  });
+
+  test("a copy whose printing the player cannot read still ends the sheet's own focus, on the board and off it", async () => {
+    const app = await hunt({ level: 5 });
+    await rebuild(app.id, build => {
+      darken(build);
+      holdSpells(build, { id: "older", name: "My quarry", spellId: app.printing(mark, "PHB") });
+    });
+    await asToken(app.http.put(`/api/dnd5e/spells/${app.printing(mark, "PHB")}/visibility?campaignId=${app.campaign.id}`), app.gm.token)
+      .send({ scope: "campaign", hidden: true }).expect(200);
+    const focus = async () => (await app.read()).play.monk?.effects ?? [];
+    const darkness = async () => {
+      await app.command({ kind: "monk", action: "darkness", option: "cast", expected: (await app.read()).revisions }).expect(200);
+      expect(await focus()).toMatchObject([{ key: "darkness" }]);
+    };
+    const copy = async (): Promise<Cast> => {
+      const { calculated, revisions } = await app.read();
+      const spell = calculated.spells.find(row => row.id === "older")!;
+      expect(spell.details).toBeUndefined();
+      return { kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: slot(1), expected: revisions };
+    };
+    await darkness();
+    await app.command(await copy()).expect(200);
+    expect(await focus()).toEqual([]);
+    const t = await app.table();
+    await darkness();
+    const held = await focus();
+    expect(await t.cast(await copy())).toEqual({ success: true });
+    expect([await focus(), await t.marks()]).toMatchObject([[], [applied(t.goblin, 60, "older")]]);
+    await t.correct();
+    expect([await focus(), await t.marks()]).toEqual([held, []]);
+  });
+
+  test("a request without a quarry ends the mark only for new concentration, and a mark off the board says so", async () => {
+    const app = await hunt();
+    await app.hold({ id: "typed", name: "Quiet word" });
+    const t = await app.table();
+    expect(await t.cast(await t.free())).toEqual({ success: true });
+    await t.refused(async () => t.cast(await t.paying(1, "Quiet word"), null));
+    await t.refused(async () => t.cast(await t.paying(1), null));
+    expect(await t.cast({ ...await t.paying(1), noQuarry: true }, null)).toEqual({ success: true });
+    expect(await t.marks()).toEqual([]);
   });
 });

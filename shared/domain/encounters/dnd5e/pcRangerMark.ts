@@ -1,10 +1,8 @@
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import type { PcBuild, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { HeldConcentration } from "./combat/applications.js";
 import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
 import type { DnD5eEntityState } from "./entity.js";
-import { chosenCasting, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
-import { wizardCastingTime } from "./pcWizard/cast.js";
 import { isInPlay } from "./view.js";
 
 export type MarkPrinting = NonNullable<EffectApplication["cast"]>["printing"];
@@ -29,11 +27,17 @@ export const canBeQuarry = (member: Pick<DnD5eEntityState, "instanceId" | "hidde
 export const holdsMark = (effects: EffectsState | undefined, held: HeldConcentration) =>
   !!effects?.applications.some(app => app.cast?.name === "huntersMark" && held.applications.some(row => row.id === app.id));
 
-/** Whether this cast would end the caster's concentration. */
-export function endsConcentration(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules) {
-  if (command.kind !== "cast") return false;
-  const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
-  return !!spell && replacesConcentration(wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules)));
+/** The effects without this caster's marks on creatures out of play. A new cast may end those unseen.
+ * Everything else that goes with them keeps its place, also what stands on the same creature. */
+export function withoutLostMarks(effects: EffectsState, casterId: number, members: readonly DnD5eEntityState[]): EffectsState {
+  const lost = new Set(effects.applications.filter(app => app.cast?.name === "huntersMark" && app.source === casterId)
+    .flatMap(app => app.recipients).filter(row => !members.some(member => member.instanceId === row.instanceId && isInPlay(member))).map(row => row.id));
+  if (!lost.size) return effects;
+  return {
+    ...effects,
+    applications: effects.applications.map(app => ({ ...app, recipients: app.recipients.filter(row => !lost.has(row.id)) })).filter(app => app.recipients.length),
+    pending: effects.pending.filter(row => row.recipientId === null || !lost.has(row.recipientId)),
+  };
 }
 
 const reminders = {

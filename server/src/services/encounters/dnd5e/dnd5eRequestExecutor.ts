@@ -2,7 +2,7 @@ import { lifecycleReview } from "./lifecycle.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
-import { effectAnchors, effectSlice, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { effectAnchors, effectSlice, replaceEffects, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
     changeEffects, heldConcentration, sameConcentration, type EffectChange,
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -28,7 +28,7 @@ import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
-import { holdsMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { holdsMark, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { payForMark } from "src/api/pcSheets/pcRangerUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
@@ -41,6 +41,7 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
+import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
 import { onlyPrivateSince } from "./history/privateWork.js";
 import { prepareReversal } from "./history/commitReversal.js";
 import { rosterBefore } from "./history/boardAt.js";
@@ -476,8 +477,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 ? await payForMark(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
             if ("effect" in paid && paid.effect) this.effect = this.resolveEffect(paid.effect);
-            // `useMark` checked the caster and the quarry. The mark it ends may be on a creature that has died or been hidden since.
-            if (sheetUse.type !== "useMark") for (const event of paid.events) this.authorizeEvent(event, user);
+            if (sheetUse.type === "useMark") this.authorizeMark(paid.events, sheetUse.values.targetId, user);
+            else for (const event of paid.events) this.authorizeEvent(event, user);
             if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
             this.sheetEvents = paid.events;
@@ -967,6 +968,27 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             ? effects.applications.find(app => app.id === command.applicationId) : undefined;
         const source = ("source" in command ? command.source : undefined) ?? edited?.source ?? "manual";
         return heldConcentration(effects, source, edited?.id);
+    }
+
+    /** As any other replacement, except that the caster's own mark may be on a creature that has died or been hidden since. */
+    private authorizeMark(events: DnD5eEncounterEvent[], casterId: number, user: UserDB) {
+        const { effect } = this;
+        if (this.isGm || !effect || effect.kind === "exhaustion") return;
+        const board = rosterState(this.state);
+        const effects = normalizeEffects(board);
+        const next = replaceEffects(effects, effect.keys, effect.resolved, effect.nextId);
+        const judged = effectReplay(withoutLostMarks(effects, casterId, board.entityStates), next);
+        if (!judged) return;
+        try {
+            this.effect = judged;
+            for (const event of events) this.authorizeEvent(event, user);
+        } catch (error) {
+            if (!(error instanceof EncounterAuthorizationError)) throw error;
+            // The quarry was checked before, so this is about what ends. Why is for the GM alone.
+            throw new Error("The GM has to end the current concentration first.", { cause: error });
+        } finally {
+            this.effect = effect;
+        }
     }
 
     private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {

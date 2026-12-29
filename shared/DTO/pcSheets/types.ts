@@ -854,7 +854,7 @@ export interface PcSheet {
     shortRest: boolean;
     beasts?: PrimalBeastGrant[];
   };
-  /** On a live board only: the copies of an official Hunter's Mark. The encounter asks for their quarry. */
+  /** While an encounter holds the character: the copies of an official Hunter's Mark. A cast has to say who the quarry is, or that they are off the board. */
   huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];
   wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
