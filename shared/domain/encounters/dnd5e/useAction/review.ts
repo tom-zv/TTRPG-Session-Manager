@@ -228,8 +228,9 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
 }
 
 /** What still keeps a ready preview from being applied. The server asks it last, before any write. */
-export function useCommitIssue({ status, use }: UsePreview): UseRefusal | null {
+export function useCommitIssue({ status, use, route }: UsePreview): UseRefusal | null {
   if (!use.applies) return refuse("previewOnly", "This use can only be previewed for now. Apply it with the existing tools.");
+  if (route !== "direct") return refuse("gmOnly", "The GM applies this action.");
   if (use.checkedBy !== "record") return refuse("unverified", "The Compendium entry behind this was not checked.");
   return status === "ready" ? null : refuse("changed", "This use needs another look before it is applied.");
 }

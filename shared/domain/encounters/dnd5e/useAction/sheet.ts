@@ -21,9 +21,9 @@ const UNREAD = "The Compendium entry behind this is not available.";
  * as it stood with that use still there.
  */
 function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, marked: boolean) {
-  if (!marked || !pool.spent) return previewPcSheetCommand(sheet, command);
+  if (!marked || !pool.spent || !pool.capacity) return previewPcSheetCommand(sheet, command);
   const spent = { ...sheet.play.spent };
-  setPoolSpent(spent, pool, pool.spent - 1);
+  setPoolSpent(spent, pool, Math.min(pool.spent, pool.capacity) - 1);
   return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent } }, command);
 }
 
@@ -51,8 +51,8 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   const copy = spellCopyText(spell);
   if (copy !== undefined && copy !== definition.text || spell.level !== definition.level) return refused("edited", EDITED);
   if (evidence.from === "sheet") {
-    // The server gives this mark to an official, unedited spell only.
-    if (copy === undefined || !spell.magic) return refused("unverified", "This copy does not say which printing it came from. Add the spell from the Compendium again.");
+    // Ordinary linked list picks have no school metadata. Apply still requires the original record.
+    if (copy === undefined) return refused("unverified", "This copy does not say which printing it came from. Add the spell from the Compendium again.");
   } else {
     const record = "spell" in evidence ? evidence.spell : null;
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
@@ -214,7 +214,7 @@ export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, 
     const changes = healingChanges(sheet, definition);
     if (changes) return changes;
     const payments = slotOptions(sheet, spell);
-    if (!payments.length) return refuse("resource", "No spell slot can pay for this spell now.");
+    if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");
     return {
       definition: { key: definition.key, revision: definition.revision }, fingerprint, timing: definition.timing,
       coverage: coverage(definition.byHand ?? []), applies: definition.applies, payments,

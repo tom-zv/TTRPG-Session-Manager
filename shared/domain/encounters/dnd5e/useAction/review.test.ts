@@ -52,8 +52,17 @@ describe("Cure Wounds from a sheet", () => {
     expect(previewOf(reviewSheet(sheet, intent)).use.resolution).toEqual({ kind: "heal", roll: { text: "2d8+1", min: 3, max: 17 } });
   });
 
-  test("a last slot already marked still heals, and leaves the counter alone", () => {
-    const sheet = mira({ spent: { "slot:3": 3 } });
+  test("an ordinary linked spell-list pick can be drafted, but the original record and correct seat are required", () => {
+    const sheet = mira({ build: build => { delete build.spellSources[0].spells[0].magic; } });
+    const intent = sheetIntent(sheet, cure, slot(1), { kind: "heal", total: 7 }, [ally]);
+    expect(useCommitIssue(previewOf(reviewSheet(sheet, intent, undefined, { from: "sheet" })))).toMatchObject({ code: "unverified" });
+    expect(useCommitIssue(previewOf(reviewSheet(sheet, intent)))).toBeNull();
+    const hostile = { ...intent, targets: [{ instanceId: enemy.instanceId, templateId: enemy.templateId }] };
+    expect(useCommitIssue(previewOf(reviewSheet(sheet, hostile)))).toMatchObject({ code: "gmOnly" });
+  });
+
+  test.each([3, 4])("an already marked slot still heals at zero remaining (%i marked), leaving the counter alone", spent => {
+    const sheet = mira({ spent: { "slot:3": spent } });
     const draft = (marked: boolean) => ({ ...sheetIntent(sheet, cure, slot(3, marked), { kind: "heal", total: 30 }, [ally]) });
     expect(reviewSheet(sheet, draft(false))).toMatchObject({ ok: false, refusal: { code: "resource" } });
     expect(previewOf(reviewSheet(sheet, draft(true)))).toMatchObject({
