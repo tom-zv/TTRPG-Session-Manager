@@ -130,3 +130,42 @@ describe.skipIf(!existsSync(pinnedData))('the fixed spells of older circles and 
     expect(spells(await app.level())).toMatchObject([{ spellId: old }]);
   });
 });
+
+const rangerGrants = new Map([
+  ['Gloom Stalker|XGE', ['Disguise Self', 'Rope Trick', 'Fear', 'Greater Invisibility', 'Seeming']],
+  ['Horizon Walker|XGE', ['Protection from Evil and Good', 'Misty Step', 'Haste', 'Banishment', 'Teleportation Circle']],
+  ['Monster Slayer|XGE', ['Protection from Evil and Good', 'Zone of Truth', 'Magic Circle', 'Banishment', 'Hold Monster']],
+  ['Swarmkeeper|TCE', ['Mage Hand', 'Faerie Fire', 'Web', 'Gaseous Form', 'Arcane Eye', 'Insect Plague']],
+  ['Drakewarden|FTD', ['Thaumaturgy']],
+]);
+
+test.skipIf(!existsSync(pinnedData)).each([true, false])(
+  'Ranger and Hunter take the revised spells of older subclasses (default sources %s)', async defaultSources => {
+    const app = await pinnedWorld({ defaultSources, classFile: pinnedClasses(
+      ['ranger', 'PHB', ...rangerGrants.keys()], ['ranger', 'XPHB', ...rangerGrants.keys()], ['hunter', 'WoW'],
+    ) });
+    const names = new Set([...rangerGrants.values()].flat());
+    for (const book of defaultSources ? ['xphb'] : ['phb', 'xphb']) {
+      const raw = JSON.parse(readFileSync(join(pinnedData, 'spells/spells-' + book + '.json'), 'utf8')) as { spell: FiveEToolsSpell[] };
+      const { results } = await import5eToolsSpells(raw.spell.filter(spell => names.has(spell.name)));
+      expect(results.filter(row => row.status === 'inserted')).toHaveLength(names.size);
+    }
+    const options = await app.previewOptions();
+    const empty = await app.read();
+    for (const name of ['Ranger', 'Hunter']) {
+      const klass = options.find(row => row.kind === 'class' && row.name === name && row.source !== 'PHB')!;
+      for (const [key, expected] of rangerGrants) {
+        const option = options.find(row => row.kind === 'subclass' && row.parent?.source === 'XPHB' && row.name + '|' + row.source === key)!;
+        const projected = await app.detail(option.id, app.owner.token);
+        const start = app.levelTo(empty, klass, 2);
+        const lower = await app.saved(start.acquire, { build: start.build });
+        const { build, acquire } = app.levelTo(lower, klass, 17);
+        build.classes[0].subclass = pcBuildOrigin(option);
+        const learned = await app.saved([...acquire, app.asks({ ...lower, build }, projected)], { build });
+        expect(spells(learned).map(row => row.name + '|' + row.source).sort(), name + '/' + key)
+          .toEqual(expected.map(spell => spell + '|XPHB').sort());
+        await app.saved([], { build: empty.build });
+      }
+    }
+  }, 60_000,
+);

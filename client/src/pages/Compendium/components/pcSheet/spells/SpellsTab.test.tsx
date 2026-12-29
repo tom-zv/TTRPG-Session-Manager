@@ -4,6 +4,7 @@ import { useState } from "react";
 import { actionEntries } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { SPELL_RECALL_MARK } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
+import { favored, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { auraKnight, growth, restorer } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { predictSheet } from "../predictSheet.js";
@@ -403,6 +404,36 @@ describe("Casting", () => {
       kind: "cast", sourceId: NERIS_IDS.wizardSource, spellId: NERIS_IDS.fireBolt, payment: { kind: "atWill" },
       expected: { build: nerisVoss.revisions.build, play: nerisVoss.revisions.play },
     }]);
+  });
+
+  test.each([9, 11])("Summon Fey shows the components and concentration choices of its level %i grant", async level => {
+    const user = userEvent.setup();
+    const base = rangerFixture(level);
+    const spell = base.build.spellSources[0].spells[0];
+    spell.name = "Summon Fey";
+    spell.level = 3;
+    spell.details = { castingTime: "1 action", range: "90 feet", duration: "1 hour", concentration: true,
+      components: "V, S, M", materialCost: "worth 300 GP", paragraphs: [] };
+    if (level === 11) {
+      base.build.pools[0].label = "Summon Fey";
+      spell.freeUsePoolId = favored;
+    }
+    const sheet = reprojectSheet(base);
+    if (level === 11) sheet.calculated.spells[0].rangerGrant = "reinforcements";
+    renderSpells(sheet);
+    await user.click(screen.getByRole("button", { name: "Cast Summon Fey" }));
+    const dialog = screen.getByRole("dialog", { name: "Cast Summon Fey" });
+    expect(within(dialog).getByRole("button", { name: /Level 3 slot/ })).toBeEnabled();
+    if (level === 9) {
+      expect(dialog).toHaveTextContent("300 GP");
+      expect(dialog).toHaveTextContent("Concentration");
+      expect(dialog).not.toHaveTextContent("without Concentration");
+    } else {
+      expect(within(within(dialog).getByRole("group")).getByRole("button", { name: /Summon Fey/ })).toBeEnabled();
+      expect(dialog).not.toHaveTextContent("300 GP");
+      expect(dialog).toHaveTextContent("Verbal and somatic only");
+      expect(dialog).toHaveTextContent("Concentration for up to 1 hour, or 1 minute without Concentration");
+    }
   });
 
   test("concentration and material cost show before confirming", async () => {

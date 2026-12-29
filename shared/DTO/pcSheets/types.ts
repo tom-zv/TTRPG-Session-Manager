@@ -664,6 +664,8 @@ export interface PcSpellView extends PcSpell {
   paladinCastOnly?: true;
   /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
   toolHours?: number;
+  /** Casting guidance on the actual Fey Wanderer awards only. */
+  rangerGrant?: "reinforcements" | "wanderer";
   druidGrant?: "circle" | "companion" | "dreams";
   starMapStowed?: true;
   potentSpellcasting?: number;

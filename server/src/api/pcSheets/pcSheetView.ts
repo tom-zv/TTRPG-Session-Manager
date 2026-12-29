@@ -1,4 +1,5 @@
 import { favoredEnemyPrintings, hasFixedClassSpell, pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
+import { feySpellOwners } from "./pcRangerGrants.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
@@ -72,6 +73,7 @@ const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] => [
 async function rangerPrintings(connection: PoolConnection, build: PcBuild) {
   if (!build.pools.some(pool => pool.resourceKey === "favored-enemy" || pool.resourceKey === "tireless")
     && !hasFixedClassSpell(build)
+    && !build.classes.some(entry => entry.level >= 11 && pcSpellMarks(entry.subclass).some(mark => mark.level === 11))
     && !build.features.some(feature => feature.level === 10 && feature.source.applied?.includes(PC_AWARD_MARK + "class:" + feature.classId))) return;
   return readRangerPrintings(connection);
 }
@@ -479,6 +481,7 @@ export async function project(
   await paladinSpellViews(connection, viewer.campaignId, sheet);
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
+  if (row.build && printed) feySpellOwners(row.build, sheet.calculated.spells, printed);
   if (row.build) druidSpellOwners(row.build, sheet.calculated.spells, sheet.play);
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);

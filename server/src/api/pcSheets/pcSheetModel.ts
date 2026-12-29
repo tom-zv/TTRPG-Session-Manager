@@ -370,10 +370,14 @@ export async function readRangerPrintings(db: SqlExecutor) {
     misty: "subclassFeature:misty wanderer|ranger|phb|fey wanderer|tce|15|tce",
     revisedMisty: "subclassFeature:misty wanderer|ranger|xphb|fey wanderer|xphb|15|xphb",
   };
-  const spells = { mark: "hunter's mark|xphb", summon: "summon fey|xphb", olderSummon: "summon fey|tce" };
+  const spells = {
+    mark: "hunter's mark|xphb", summon: "summon fey|xphb", olderSummon: "summon fey|tce",
+    step: "misty step|xphb", olderStep: "misty step|phb",
+  };
   const [rows] = await db.execute<(RowDataPacket & { id: number; import_key: string })[]>(
-    `SELECT id, import_key FROM dnd5e.pc_catalog_options WHERE import_key IN (${Object.keys(options).map(() => "?").join(",")})
-     UNION ALL SELECT id, import_key FROM dnd5e.spells WHERE import_key IN (?, ?, ?)`,
+    `SELECT id, import_key FROM dnd5e.pc_catalog_options
+      WHERE import_key IN (${Object.keys(options).map(() => "?").join(", ")}) AND kind = SUBSTRING_INDEX(import_key, ':', 1)
+     UNION ALL SELECT id, import_key FROM dnd5e.spells WHERE import_key IN (${Object.keys(spells).map(() => "?").join(", ")})`,
     [...Object.values(options), ...Object.values(spells)],
   );
   const byKey = new Map(rows.map(row => [row.import_key, row.id]));
@@ -385,5 +389,6 @@ export async function readRangerPrintings(db: SqlExecutor) {
     original: id("original"), inherited: id("inherited"), revised: id("revised"),
     misty: id("misty"), revisedMisty: id("revisedMisty"),
     summon: byKey.get(spells.summon), olderSummon: byKey.get(spells.olderSummon),
+    step: byKey.get(spells.step), olderStep: byKey.get(spells.olderStep),
   };
 }

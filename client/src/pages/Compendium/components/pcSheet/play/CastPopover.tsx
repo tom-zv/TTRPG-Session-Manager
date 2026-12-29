@@ -206,6 +206,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
+  const reinforcements = spell.rangerGrant === "reinforcements";
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
@@ -273,7 +274,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
         <header className={styles.header}>
           <div className={styles.title}>
             <strong><SpellActionName spell={spell} preferSide>{spell.name}</SpellActionName></strong>
-            {castingFacts?.concentration && <MicroBadge tone="info">Concentration</MicroBadge>}
+            {castingFacts?.concentration && !reinforcements && <MicroBadge tone="info">Concentration</MicroBadge>}
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
@@ -283,7 +284,12 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
             choice.payment.kind === "slot" && (poolOf(choice)?.slotLevel ?? 5) <= 4) &&
             <p>Spell Recall · Keep a level 1–4 slot if the d4 matches the slot level. Other costs still apply.</p>}
           {owner && <p>Charges {owner}.</p>}
-          {details?.materialCost && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
+          {reinforcements && <>
+            <p>Fey Reinforcements · Verbal and somatic only. No material component.</p>
+            <p>Choose at casting time · Concentration for up to 1 hour, or 1 minute without Concentration.</p>
+          </>}
+          {spell.rangerGrant === "wanderer" && <p>Misty Wanderer · Verbal only.</p>}
+          {details?.materialCost && !reinforcements && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
         {growth && <label className={styles.growth}>
           Casting time
