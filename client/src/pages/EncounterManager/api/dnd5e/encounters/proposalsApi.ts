@@ -18,5 +18,5 @@ export async function getProposals(encounterId: number, runId: string, signal?: 
 
 export function postProposal(encounterId: number, runId: string, command: ProposalCommand) {
   return requestJson<ProposalList>(url(encounterId, runId), "Could not update the pending action",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) }, encounterError);
+    { method: "POST", body: JSON.stringify(command) }, encounterError);
 }

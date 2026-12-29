@@ -63,6 +63,7 @@ beforeEach(() => {
     http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: 41, phase: "running", runId: RUN, entries: [], nextCursor: null })),
     http.get("/api/dnd5e/encounters/7/history/:runId/proposals", () => json({ proposals })),
     http.post("/api/dnd5e/encounters/7/history/:runId/proposals", async ({ request }) => {
+      if (request.headers.get("Authorization") !== "Bearer test-session-token") return new Response(null, { status: 401 });
       const command = await request.json() as ProposalCommand;
       commands.push(command);
       proposals = command.kind === "withdraw" ? []
