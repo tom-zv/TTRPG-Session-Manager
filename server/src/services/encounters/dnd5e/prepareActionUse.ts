@@ -63,7 +63,7 @@ async function saveRecipients(
     const facts = defenses[index];
     if (effect.kind !== "damage" || facts?.targetId !== instanceId) throw new Error("Review the saves and target defenses.");
     const { portions, share } = effect;
-    if (damageRulingChoices({ mode: "rolled", portions, share, defenses: facts.defenses }).size) {
+    if (damageRulingChoices({ targetId: instanceId, mode: "rolled", portions, share, defenses: facts.defenses }).size) {
       throw new Error("A target's defense needs a ruling. Cast from the sheet and use Damage.");
     }
     return { recipient: { instanceId, templateId }, facts, share };
@@ -72,7 +72,7 @@ async function saveRecipients(
 
 /** Staying up at 0 HP is that player's choice, which this request cannot carry. */
 export async function assertNoSurvivalChoice(db: PoolConnection, viewer: PcSheetViewer, { history, hits }: PreparedDamage) {
-  const offers = await readMasteries(db, viewer, history.encounterId, history.recipients);
+  const offers = await readMasteries(db, viewer, history.encounterId, [...history.recipients]);
   if (hits.some(hit => {
     const offered = offers.get(hit.targetId);
     return offered && preventsZero(offered.offer, hit.amount);

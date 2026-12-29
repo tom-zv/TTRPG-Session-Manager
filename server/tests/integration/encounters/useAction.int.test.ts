@@ -341,7 +341,7 @@ test("a Fireball that catches its own caster is one credited action, and Undo an
   const row = await readPcSheetRow(dnd5ePool, t.lin);
   const call = { at: 1, kind: "beast", choice: 0, rank: 2, attack: 5, dc: 13, modifier: 3, proficiency: 3 } as const;
   const revision = row.playRevision + 1;
-  await storePcPlay(dnd5ePool, t.lin, { ...row.play!, druid: { ...row.play?.druid, call } }, { play: revision, carry: row.carryRevision });
+  await storePcPlay(dnd5ePool, t.lin, { ...row.play!, druid: { classId: "cleric" as import("shared/DTO/pcSheets/types.js").PcClassId, known: [], call } }, { play: revision, carry: row.carryRevision });
   const checks = async () => (await readPcSheetRow(dnd5ePool, t.lin)).play?.druid?.call?.concentrationSaves;
   const standing = async () => [await t.hp(CAPTAIN), await t.hp(LIN), await t.hp(ORIN), await t.third(), await checks()];
   const before = await standing();
