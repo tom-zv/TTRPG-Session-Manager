@@ -156,10 +156,11 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     };
     expect(await t.cast(await copy("older", 3))).toEqual({ success: true });
     expect(await t.marks()).toMatchObject([applied(t.goblin, 480, "older")]);
-    for (const id of ["namesake", "typed"]) {
+    // The typed one reads its rules from the catalog by name, so it takes concentration. The namesake is instantaneous.
+    for (const [id, status] of [["namesake", 200], ["typed", 409]] as const) {
       await t.refused(async () => t.cast(await copy(id)), "Only Hunter's Mark takes a quarry.");
       const { version } = await t.stored();
-      await app.command(await copy(id)).expect(200);
+      await app.command(await copy(id)).expect(status);
       expect((await t.stored()).version).toBe(version);
     }
   });
