@@ -1,7 +1,6 @@
 import type { PcPlayState, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { WizardLiveCommand, WizardState } from "shared/DTO/pcSheets/wizard.js";
-import { replacesConcentration, type PcCastRules } from "../pcCastingTime.js";
-import { pcPlantGrowth } from "../pcPlantGrowth.js";
+import { chosenCasting, replacesConcentration, type PcCastRules } from "../pcCastingTime.js";
 import { wizardCastingTime } from "./cast.js";
 import { activeWizardForm } from "./shape.js";
 import { withWizard, type WizardSuccess } from "./state.js";
@@ -23,8 +22,7 @@ export function requiresWizardBoard(sheet: PcSheet, command: PcSheetCommand, rul
   if (command.kind !== "cast" || command.wizard?.shape || command.clearcasting) return true;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
   return !!(spell && activeWizardForm(sheet.build, sheet.play) && replacesConcentration(
-    wizardCastingTime(sheet, spell, command.payment, command.wizard,
-      command.plantGrowth === "enrichment" && pcPlantGrowth(spell) ? { ...rules, longCast: true } : rules),
+    wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules)),
   ));
 }
 

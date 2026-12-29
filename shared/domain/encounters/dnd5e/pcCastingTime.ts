@@ -1,5 +1,6 @@
-import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell } from "shared/DTO/pcSheets/types.js";
+import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardScroll } from "shared/DTO/pcSheets/wizard.js";
+import { pcPlantGrowth } from "./pcPlantGrowth.js";
 import type { PcCastingLookup, PcCastingRef } from "./pcPlayEntries.js";
 import type { PcCastOutcome } from "./pcResources.js";
 
@@ -11,6 +12,17 @@ export interface PcCastRules {
   longCast?: boolean;
   /** A verified use of Awakened Spellbook (TCE p79) removes the extra ten minutes only. */
   fastRitual?: boolean;
+  /** Only a verified choice of a duration without Concentration, e.g. Fey Reinforcements. */
+  brief?: boolean;
+}
+
+/** The timing a cast's own options choose, each only on a spell that offers it. */
+export function chosenCasting(
+  spell: PcSpellView, { plantGrowth, feyMinute }: Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute">, rules?: PcCastRules,
+): PcCastRules | undefined {
+  if (plantGrowth === "enrichment" && pcPlantGrowth(spell)) return { ...rules, longCast: true };
+  if (feyMinute && spell.rangerGrant === "reinforcements") return { ...rules, brief: true };
+  return rules;
 }
 
 /** Use the exact paid row when one item offers two printings or prices for the same spell. */
@@ -33,14 +45,14 @@ type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" 
 /** XPHB pp236, 246, 295, 363. Separate concentrating during a long casting from
  * maintaining the finished spell. An action from Pact of the Chain replaces the hour. */
 export function pcCastTiming(
-  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, printed }: PcCastRules = {},
+  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, brief, printed }: PcCastRules = {},
 ): PcCastTiming {
   const details = printed ?? spell.details ?? catalog?.(spell);
   const first = details?.castingTime?.split(/\s+or\s+/i, 1)[0];
   const chain = payment.kind === "atWill" && spell.binding?.kind === "chain";
   const printedLong = first ? /^\s*(?:[1-9]\d*\s+)?(?:minutes?|hours?)\b/i.test(first)
     : spell.magic?.castingUnit === "minute" || spell.magic?.castingUnit === "hour";
-  let sustained = !!details?.concentration;
+  let sustained = !brief && !!details?.concentration;
   if (payment.kind === "slot" && spell.spellId && spell.level === 3 && (spell.source === "XPHB" || spell.source === "PHB")) {
     if (spell.name === "Bestow Curse" && castLevel >= 5) sustained = false;
     if (spell.name === "Major Image" && castLevel >= (spell.source === "XPHB" ? 4 : 6)) sustained = false;

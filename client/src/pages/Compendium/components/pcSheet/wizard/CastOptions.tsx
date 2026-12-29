@@ -19,6 +19,8 @@ import styles from "./Wizard.module.css";
 
 type Props = {
   sheet: PcSheet; spell: PcSpellView; choices: PcCastChoice[]; locked: boolean;
+  /** The dialog's choice of a duration without Concentration. */
+  brief?: boolean;
   cast: (choice: PcCastChoice, options?: WizardCasting) => Promise<void>;
 };
 
@@ -69,7 +71,7 @@ function SpellNotes({ sheet, entry, spell, choices }: Pick<Props, "sheet" | "spe
 
 type Offered = ReturnType<typeof wizardCastChoices> & { choice: PcCastChoice };
 
-function Configure({ sheet, spell, entry, offer, locked, cast }: Pick<Props, "sheet" | "spell" | "locked" | "cast"> & { entry: PcClass; offer: Offered }) {
+function Configure({ sheet, spell, entry, offer, brief, locked, cast }: Pick<Props, "sheet" | "spell" | "brief" | "locked" | "cast"> & { entry: PcClass; offer: Offered }) {
   const { options, rank, restore, types, choice } = offer;
   const [draft, update] = useState<WizardCasting>({ classId: entry.id });
   const [name, setName] = useState("");
@@ -77,7 +79,7 @@ function Configure({ sheet, spell, entry, offer, locked, cast }: Pick<Props, "sh
   const selected = types.findIndex(row => row.type === draft.replaceDamage?.type && row.spell === draft.replaceDamage?.spell);
   const repeated = state.overchannel ?? 0;
   const catalog = useCatalogCasting();
-  const timing = wizardCastingTime(sheet, spell, choice.payment, draft, { catalog });
+  const timing = wizardCastingTime(sheet, spell, choice.payment, draft, { catalog, brief });
   const warning = concentrationWarning(sheet);
   const chosen = (Object.keys(switches) as Switch[]).filter(key => options[key]);
   const pool = (key: Switch) => key in castCounter ? wizardPool(sheet, entry, castCounter[key as keyof typeof castCounter]) : undefined;
@@ -125,7 +127,7 @@ function Configure({ sheet, spell, entry, offer, locked, cast }: Pick<Props, "sh
 
 const keyOf = ({ choice: { payment } }: Offered) => "poolId" in payment ? payment.kind + payment.poolId : payment.kind;
 
-function Options({ sheet, entry, spell, choices, locked, cast }: Props & { entry: PcClass }) {
+function Options({ sheet, entry, spell, choices, brief, locked, cast }: Props & { entry: PcClass }) {
   const [key, setKey] = useState("");
   const offers = choices.flatMap(choice => {
     const found = wizardCastChoices(sheet, entry, spell, choice.payment);
@@ -141,7 +143,7 @@ function Options({ sheet, entry, spell, choices, locked, cast }: Props & { entry
           {offers.map(row => <option key={keyOf(row)} value={keyOf(row)}>{row.choice.label} {row.choice.remaining}</option>)}
         </select>
       </label>
-      <Configure key={keyOf(selected) + ":" + sheet.vitals.tempHp} sheet={sheet} spell={spell} entry={entry} offer={selected} locked={locked} cast={cast} />
+      <Configure key={keyOf(selected) + ":" + sheet.vitals.tempHp} sheet={sheet} spell={spell} entry={entry} offer={selected} brief={brief} locked={locked} cast={cast} />
     </div>
   </details>;
 }

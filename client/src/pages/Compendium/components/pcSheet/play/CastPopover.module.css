@@ -29,7 +29,7 @@
   font-size: var(--fs-md);
 }
 
-.growth {
+.mode {
   display: grid;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
@@ -37,7 +37,7 @@
   font-size: var(--fs-sm);
 }
 
-.growth select {
+.mode select {
   min-width: 0;
   min-height: var(--control-h-lg);
   color: var(--text-primary);

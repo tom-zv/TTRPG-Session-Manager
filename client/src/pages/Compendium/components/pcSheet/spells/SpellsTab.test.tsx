@@ -431,7 +431,7 @@ describe("Casting", () => {
     const dialog = await summonFeyDialog(9);
     expect(dialog).toHaveTextContent("300 GP");
     expect(dialog).toHaveTextContent("Concentration");
-    expect(dialog).not.toHaveTextContent("without Concentration");
+    expect(within(dialog).queryByRole("combobox", { name: /Duration/ })).toBeNull();
   });
 
   test("Fey Reinforcements waives the material and offers the shorter duration for either payment", async () => {
@@ -439,7 +439,8 @@ describe("Casting", () => {
     expect(within(within(dialog).getByRole("group")).getByRole("button", { name: /Summon Fey/ })).toBeEnabled();
     expect(dialog).not.toHaveTextContent("300 GP");
     expect(dialog).toHaveTextContent("Verbal and somatic only");
-    expect(dialog).toHaveTextContent("Concentration for up to 1 hour, or 1 minute without Concentration");
+    const duration = within(dialog).getByRole("combobox", { name: /Duration/ });
+    expect(within(duration).getAllByRole("option").map(option => option.textContent)).toEqual(["Up to 1 hour, concentration", "1 minute, no concentration"]);
   });
 
   test("concentration and material cost show before confirming", async () => {

@@ -69,7 +69,9 @@ import {
   canRead, contextFor, inventoryViewer, lockSheet, notFound, viewerFor,
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
-import { conflict, playForSheet, project, rangerGrants, rejected } from "./pcSheetView.js";
+import { feySpellOwners } from "./pcRangerGrants.js";
+import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
+import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
@@ -727,13 +729,16 @@ export async function commandOnLockedSheet(
   const asOf = Date.now();
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
+  const { build } = locked.row;
+  const printed = build && await rangerPrintings(connection, build);
   const input = projectPcSheet({
-    ranger: locked.row.build ? await rangerGrants(connection, locked.row.build) : undefined,
+    ranger: build && printed ? pcRangerGrants(build, printed) : undefined,
     entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: playForSheet(locked.row, locked.context), currentHp: locked.currentHp,
     inventory: await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, items, inventoryViewer(viewer))),
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
     context: locked.context, asOf,
   });
+  if (build && printed) feySpellOwners(build, input.calculated.spells, printed);
   // A named reaction can need the same lookup twice, to admit the reaction and to settle the spell.
   let catalog = typeof command === "function" && untimedSpells(input).length ? await readCastingCatalog(connection, viewer) : undefined;
   const chosen = typeof command === "function" ? await command(input, catalog) : command;
@@ -766,9 +771,11 @@ export async function commandOnLockedSheet(
     catalog ??= await readCastingCatalog(connection, viewer);
   }
   const monkCasting = style ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), catalog } : { catalog };
+  const rangerGrant = chosen.kind === "cast"
+    ? input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId)?.rangerGrant : undefined;
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
-    ...facts, paladinBoardTurn: live?.paladinBoardTurn,
+    ...facts, rangerGrant, paladinBoardTurn: live?.paladinBoardTurn,
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, artificerLive: live?.artificerLive,
     druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,

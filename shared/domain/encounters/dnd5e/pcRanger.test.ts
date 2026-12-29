@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
-import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSheetCommand, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { druidFixture, use } from "./pcDruid/fixture.testSupport.js";
 import { pcRangerGrants } from "./pcRanger.js";
 import { favored, printed, rangerFixture, tireless } from "./pcRanger.testSupport.js";
 import { pcSpellMark } from "./pcSpellGrants.js";
-import { applyPcSheetCommand } from "./pcResources.js";
+import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandOptions } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
+import { validatePcSheetCommand } from "./pcSheetValidation.js";
 
 function resolve(sheet: PcSheet) {
   return projectPcSheet({ ...sheet, inventory: [], ranger: pcRangerGrants(sheet.build, printed) });
@@ -110,4 +111,51 @@ test("Wild Shape still blocks a free mark without touching its payment", () => {
   sheet.play = druid.play;
   expect(cast(resolve(sheet))).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
   expect(sheet.play.spent[favored]).toBeUndefined();
+});
+
+/** The mark's row stands in for an awarded Summon Fey, beside every kind of concentration a sheet tracks. */
+function summoner(source: "XPHB" | "TCE" = "XPHB") {
+  const sheet = rangerFixture(11);
+  const spell = sheet.build.spellSources[0].spells[0];
+  Object.assign(spell, { name: "Summon Fey", source, level: 3,
+    details: { ...spell.details!, castingTime: "1 action", concentration: true } });
+  sheet.play.paladin = { owner: "knight" as PcClassId, spells: [
+    { name: "Consecration", detail: "Ground", rounds: 7, focus: true, saves: [12], boardLink: 4 }, { name: "Divine Favor", detail: "Weapon", rounds: 4 },
+  ] };
+  const pc = resolve(sheet);
+  const { id, sourceId } = pc.calculated.spells[0];
+  const command = { kind: "cast", spellId: id, sourceId, payment: { kind: "slot", poolId: "slot:3" }, expected: pc.revisions } as const;
+  return { pc, command };
+}
+
+test.each(["XPHB", "TCE"] as const)("an awarded %s Summon Fey keeps the held concentration only for the one-minute choice", source => {
+  const { pc, command } = summoner(source);
+  const earned = { rangerGrant: "reinforcements" } as const;
+  const paid = (request: PcSheetCommand, options: PcCommandOptions) => {
+    const result = applyPcSheetCommand(pc, request, options);
+    if (!result.ok) throw new Error(JSON.stringify(result.issue));
+    return result.change.play!;
+  };
+  // The printing the server looks up still says Concentration.
+  for (const options of [earned, { ...earned, paladinConcentration: true, paladinCastingTime: () => "1 action" }]) {
+    const short = paid({ ...command, feyMinute: true }, options);
+    expect(short.paladin).toEqual(pc.play.paladin);
+    expect(short.spent).toEqual({ "slot:3": 1 });
+    expect(paid(command, options).paladin?.spells?.map(row => row.name)).toEqual(["Divine Favor"]);
+  }
+});
+
+test("the one-minute choice needs the server's own grant and takes no other value", () => {
+  const { pc, command } = summoner();
+  const short = { ...command, feyMinute: true } as const;
+  expect(validatePcSheetCommand(command).ok).toBe(true);
+  expect(validatePcSheetCommand(short).ok).toBe(true);
+  expect(validatePcSheetCommand({ ...command, feyMinute: false }).ok).toBe(false);
+  const refused = { ok: false, issue: { reason: "eligibility" } };
+  expect(applyPcSheetCommand(pc, short)).toMatchObject(refused);
+  expect(applyPcSheetCommand(pc, short, { rangerGrant: "wanderer" })).toMatchObject(refused);
+  // A mark on the view passed in is no proof. Only a client preview reads it.
+  pc.calculated.spells[0].rangerGrant = "reinforcements";
+  expect(applyPcSheetCommand(pc, short)).toMatchObject(refused);
+  expect(previewPcSheetCommand(pc, short).ok).toBe(true);
 });

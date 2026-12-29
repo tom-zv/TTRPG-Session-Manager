@@ -10,6 +10,9 @@ import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { pcCastChoices } from "./CastPopover.js";
 import { PlayTab } from "./PlayTab.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { SpellsTab } from "../spells/SpellsTab.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -81,4 +84,70 @@ test("armor removes both payments", () => {
   ] });
   const { sourceId, id } = sheet.calculated.spells[0];
   expect(pcCastChoices(sheet, sourceId, id)).toEqual([]);
+});
+
+/** An awarded Summon Fey with a free use, on a sheet that already concentrates on something. */
+function feyWanderer(change: Parameters<typeof reprojectSheet>[1]) {
+  const base = rangerFixture(11);
+  const spell = base.build.spellSources[0].spells[0];
+  Object.assign(spell, { name: "Summon Fey", level: 3, freeUsePoolId: favored,
+    details: { ...spell.details!, castingTime: "1 action", concentration: true } });
+  base.build.pools[0].label = "Free Summon Fey";
+  const sheet = reprojectSheet(base, change);
+  sheet.calculated.spells[0].rangerGrant = "reinforcements";
+  return sheet;
+}
+const spellsTab = () => (
+  <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}><SpellsTab layout="compact" /></PcCatalogAdapterContext.Provider>
+);
+const summoning = () => {
+  const popup = within(screen.getByRole("dialog", { name: "Cast Summon Fey" }));
+  return { popup, duration: popup.getByRole("combobox", { name: /Duration/ }), free: popup.getByRole("button", { name: /Free Summon Fey/ }),
+    slot: popup.getByRole("button", { name: /Level 3 slot/ }) };
+};
+const consecrated = { owner: "knight" as PcClassId, spells: [{ name: "Consecration", detail: "Ground", rounds: 7, focus: true }] };
+
+test.each([false, true])("Spells names what Summon Fey ends only while it needs concentration (bound %s)", async bound => {
+  const user = userEvent.setup();
+  const base = rangerFixture(11);
+  const sheet = feyWanderer({ context: bound ? boundNeris.context : base.context, play: { ...base.play, ...(!bound && { paladin: consecrated }) } });
+  const { recorder } = renderSheet(spellsTab(), { sheet, run: (_command, current) => ({ kind: "ok", sheet: current }) });
+  const warning = bound ? /End the previous concentration effect on the combat board/ : /Ends Consecration/;
+  for (const payment of ["free", "slot"] as const) {
+    await user.click(button("Cast Summon Fey"));
+    const { popup, duration, [payment]: pay } = summoning();
+    expect(duration).toHaveValue("hour"); // Closing the last dialog cleared its choice.
+    expect(popup.getByText(warning)).toBeVisible();
+    await user.selectOptions(duration, "minute");
+    expect(popup.queryByText(warning)).toBeNull();
+    await user.click(pay);
+  }
+  await user.click(button("Cast Summon Fey"));
+  await user.click(summoning().slot);
+  expect(recorder.runs).toMatchObject([
+    { feyMinute: true, payment: { kind: "freeUse", poolId: favored } }, { feyMinute: true, payment: { kind: "slot", poolId: "slot:3" } },
+    { payment: { kind: "slot", poolId: "slot:3" } },
+  ]);
+  expect(recorder.runs[2]).not.toHaveProperty("feyMinute");
+});
+
+test("a refused short cast keeps its duration for the other payment, and the warning on each payment follows it", async () => {
+  const user = userEvent.setup();
+  const base = rangerFixture(11);
+  const classId = "wizard" as PcClassId;
+  const sheet = feyWanderer({ play: { ...base.play, wizards: [{ classId, concentrating: true }] } });
+  const { recorder } = renderSheet(spellsTab(), { sheet, run: (_command, current) => ({
+    kind: "conflict", sheet: { ...current, revisions: { ...current.revisions, play: current.revisions.play + 1 } }, reason: "The character has changed.",
+  }) });
+  await user.click(button("Cast Summon Fey"));
+  expect(summoning().free).toHaveTextContent("Ends your previous Concentration");
+  await user.selectOptions(summoning().duration, "minute");
+  expect(summoning().free).not.toHaveTextContent("Ends");
+  await user.click(summoning().free);
+  expect(await screen.findByText(/The character has changed/)).toBeVisible();
+  expect(summoning().duration).toHaveValue("minute");
+  await user.click(summoning().slot);
+  expect(recorder.runs).toMatchObject([
+    { feyMinute: true, payment: { kind: "freeUse" } }, { feyMinute: true, payment: { kind: "slot" }, expected: { play: sheet.revisions.play + 1 } },
+  ]);
 });

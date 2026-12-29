@@ -7,9 +7,9 @@ import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./Druid.module.css";
 
-export function DruidCallChoice({ call, choice, choose, spell, options, longCast }: {
+export function DruidCallChoice({ call, choice, choose, spell, options, longCast, brief }: {
   call?: PcDruidCallKind; choice: number; choose(next: number): void;
-  spell: PcSpell; options: readonly PcCastChoice[]; longCast?: boolean;
+  spell: PcSpell; options: readonly PcCastChoice[]; longCast?: boolean; brief?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = useCatalogCasting();
@@ -18,7 +18,7 @@ export function DruidCallChoice({ call, choice, choose, spell, options, longCast
   }
   const held = sheet.play.druid?.call;
   if (!call && !held) return null;
-  const ends = options.filter(option => call || druidCastingConcentration(spell, option, { longCast, catalog }));
+  const ends = options.filter(option => call || druidCastingConcentration(spell, option, { longCast, brief, catalog }));
   if (!call && !ends.length) return null;
   const forms = call && druidCalls[call].choices;
   const label = call === "regrowth" ? "Choose target" : call === "tranquility" ? "Choose who gains Resistance"

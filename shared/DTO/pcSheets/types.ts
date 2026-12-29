@@ -664,7 +664,7 @@ export interface PcSpellView extends PcSpell {
   paladinCastOnly?: true;
   /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
   toolHours?: number;
-  /** Casting guidance on the actual Fey Wanderer awards only. */
+  /** On the actual Fey Wanderer awards only: casting guidance, and the right to a one-minute Summon Fey (`feyMinute`). */
   rangerGrant?: "reinforcements" | "wanderer";
   druidGrant?: "circle" | "companion" | "dreams";
   starMapStowed?: true;
@@ -1059,7 +1059,7 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))

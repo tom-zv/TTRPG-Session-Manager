@@ -115,6 +115,8 @@ export interface PcCommandOptions {
   paladinCastingTime?: (spell: SpellViews[number]) => string | undefined;
   paladinConcentration?: boolean;
   paladinPrintingAvailable?: boolean;
+  /** The cast spell's Fey Wanderer award, matched on the locked sheet and never taken from the request. */
+  rangerGrant?: SpellViews[number]["rangerGrant"];
   cauldronSpell?: true;
   potion?: CauldronPotion;
   startingGear?: StartingCatalog;
@@ -337,6 +339,9 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   }
   if (command.plantGrowth !== undefined && !pcPlantGrowth(spell)) {
     return conflict("eligibility", "Choose a casting mode only for Plant Growth.", "build");
+  }
+  if (command.feyMinute && spell.rangerGrant !== "reinforcements") {
+    return conflict("eligibility", "Only Fey Reinforcements can shorten this spell. Choose a payment again to cast normally.", "build");
   }
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return conflict("eligibility", blocked, "play");
@@ -989,6 +994,11 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
   const calculated = calculatePcCommandSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items, sheet);
   if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build, sheet.play);
+  else if (options.rangerGrant && command.kind === "cast") {
+    const { sourceId, spellId } = command;
+    const own = calculated.spells.find(row => row.sourceId === sourceId && row.id === spellId);
+    if (own) own.rangerGrant = options.rangerGrant;
+  }
   if (mistPreventsItem({ ...sheet, calculated }, command)) return conflict("eligibility", "End Gaseous Form before using an item.", "play");
   if (options.wizardLive && (sheet.context.authority.kind !== "live" || !wizardBoardCommand(command))) {
     return unavailable("This Wizard action cannot be applied on the board.");

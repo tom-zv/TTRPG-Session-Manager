@@ -1,6 +1,6 @@
 import type { PcPlayState, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { PcCommandResult } from "./pcResources.js";
-import { itemCastSpell, pcCastTiming, replacesConcentration, scrollCastingTime, tomeCastingTime, walkerSpell, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
+import { chosenCasting, itemCastSpell, pcCastTiming, replacesConcentration, scrollCastingTime, tomeCastingTime, walkerSpell, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
 import { druidCalls } from "./pcDruid/calls.js";
 import { druidConcentration, endDruidConcentration } from "./pcDruid/concentration.js";
 import { endMonkConcentration, monkConcentrationWarning } from "./pcMonk/concentration.js";
@@ -34,7 +34,7 @@ export function commandCastingTime(
     }
     if (spell && command.kind === "wizardVolume" && command.action.kind === "tome") return tomeCastingTime(spell, rules);
     if (spell) return wizardCastingTime(sheet, spell, cast.payment, command.kind === "cast" ? command.wizard : undefined,
-      command.kind === "cast" && command.plantGrowth === "enrichment" ? { ...rules, longCast: true } : rules);
+      command.kind === "cast" ? chosenCasting(spell, command, rules) : rules);
   }
   const sustain = { longCast: false, sustained: true };
   if (command.kind === "wizard") {

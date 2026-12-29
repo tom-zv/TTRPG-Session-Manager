@@ -70,7 +70,7 @@ const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] => [
 ].flatMap(choice => choice.selections);
 
 /** A held Ranger award keeps working when its class or spell becomes private. Resolve on the original build only. */
-async function rangerPrintings(connection: PoolConnection, build: PcBuild) {
+export async function rangerPrintings(connection: PoolConnection, build: PcBuild) {
   if (!build.pools.some(pool => pool.resourceKey === "favored-enemy" || pool.resourceKey === "tireless")
     && !hasFixedClassSpell(build)
     && !build.classes.some(entry => entry.level >= 11 && pcSpellMarks(entry.subclass).some(mark => mark.level === 11))
