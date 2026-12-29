@@ -3,6 +3,7 @@ import { FiZap } from "react-icons/fi";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -77,7 +78,13 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
   });
 
   const rulings: number[] = [];
+  let specialSave: string | undefined;
   const outcomeOf = (member: DnD5eEntity, index: number) => {
+    const traits = halfDamageTraits(member);
+    if (traits.length) {
+      specialSave ??= `${name(member)} has ${traits.join(", ")}. Use the sheet and Damage to resolve this cast.`;
+      return "Needs a ruling on the save";
+    }
     const outcome = preview?.outcomes.find(row => row.instanceId === member.instanceId);
     if (!outcome) return undefined;
     if (outcome.effect.kind !== "damage") return "Saved · no damage";
@@ -131,7 +138,8 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
     issue?.message ??
     (untimed ? "Check the new turn before applying." : undefined);
   if (isGm && !blocked && preview) {
-    if (!known) blocked = defenses.status === "failed" ? "Could not check defenses. Use Damage to resolve it." : "Checking defenses…";
+    if (specialSave) blocked = specialSave;
+    else if (!known) blocked = defenses.status === "failed" ? "Could not check defenses. Use Damage to resolve it." : "Checking defenses…";
     else if (rulings.length) blocked = "A defense needs a ruling. Use the sheet and Damage to resolve this cast.";
   }
 

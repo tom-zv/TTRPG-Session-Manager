@@ -204,6 +204,19 @@ test("the GM records saves, adds a hidden target and applies the request once wi
   expect(commands).toEqual([]);
 });
 
+test("the GM sees a printed exception to half damage before Apply", async () => {
+  proposals = [proposal()];
+  const evasive = { ...goblin, traits: [{ name: "Avoidance", description: "This save changes damage." }] };
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, evasive, orc] })));
+  const user = open("gm");
+  const form = await openPending(user);
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Pass" }));
+  expect(await form.findByText(/Goblin has Avoidance/)).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(form.queryByText(/14 damage/)).toBeNull();
+  expect(requests()).toEqual([]);
+});
+
 test("the GM sends a request back with a note and keeps the answers in the private review", async () => {
   proposals = [proposal()];
   const user = open("gm");

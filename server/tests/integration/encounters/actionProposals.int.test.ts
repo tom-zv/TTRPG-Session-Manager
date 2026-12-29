@@ -8,6 +8,8 @@ import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
+import { dnd5ePool } from "src/db.js";
+import proposals from "src/api/encounters/history/proposalModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
@@ -125,6 +127,19 @@ test("a depleted slot keeps the proposal open, and an earlier mark stays at zero
   expect([await t.hp(ORIN), await t.hp(CAPTAIN)]).toEqual(before);
   expect(await apply(request)).toEqual({ success: true, recovered: true });
   expect(await t.receipt()).toMatchObject({ saved: true, isEffective: false });
+});
+
+test("a slot whose level changed under the same pool ID needs the player's decision again", async () => {
+  const t = await battle();
+  await t.post(t.send).expect(200);
+  const run = { encounterId: t.encounterId, runId: t.send.intent.turn.runId };
+  // Model an earlier cast level on the stored request without changing its pool or DC.
+  const row = await proposals.find(dnd5ePool, run, t.useId);
+  await proposals.save(dnd5ePool, run, { ...row!, castLevel: 4, revision: 2 });
+  const before = [await t.slots(), await t.hp(ORIN)];
+  expect(await t.apply({ ...t.approval, proposalRevision: 2 })).toMatchObject({ success: false });
+  expect(await t.list()).toMatchObject([{ status: "pending", revision: 2 }]);
+  expect([await t.slots(), await t.hp(ORIN)]).toEqual(before);
 });
 
 test("a simultaneous Withdraw and Apply settle the same revision once", async () => {

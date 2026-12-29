@@ -131,9 +131,11 @@ export async function changeProposal(db: PoolConnection, run: ActionRun, state: 
   return next.requesterId;
 }
 
+export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel">;
+
 /** Called after the campaign and actor locks. Any later refusal rolls back this transition too. */
 export async function approveProposal(db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
-  campaignId: number, request: UseActionRequest): Promise<number | undefined> {
+  campaignId: number, request: UseActionRequest): Promise<ApprovedProposal | undefined> {
   const { intent, proposalRevision, controllerRevision } = request;
   const run = { encounterId: state.id, runId: intent.turn.runId };
   const row = await proposals.find(db, run, request.useId);
@@ -145,5 +147,5 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();
   canPropose(state, intent, profiles.get(intent.actor.templateId), requesterId, controllerRevision);
   await proposals.save(db, run, { ...row, revision: row.revision + 1, status: "applied" });
-  return requesterId;
+  return { requesterId, castLevel: row.castLevel };
 }

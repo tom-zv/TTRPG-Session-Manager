@@ -1,3 +1,4 @@
+import type { ApprovedProposal } from "./actionProposals.js";
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -86,8 +87,9 @@ export async function assertNoSurvivalChoice(db: PoolConnection, viewer: PcSheet
  */
 export async function prepareActionUse(
   db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
-  authority: PcEncounterAuthority, viewer: PcSheetViewer, request: UseActionRequest, requestedBy?: number,
+  authority: PcEncounterAuthority, viewer: PcSheetViewer, request: UseActionRequest, approval?: ApprovedProposal,
 ): Promise<Prepared> {
+  const requestedBy = approval?.requesterId;
   const { intent, defenses, saveDefenses, saveDc } = request;
   const { actor, targets, turn: { runId } } = intent;
   const find = ({ instanceId, templateId }: UseMember) =>
@@ -143,6 +145,10 @@ export async function prepareActionUse(
   const result = await commandOnLockedSheet(db, owner, actor.templateId, async sheet => {
     const evidence = await evidenceFor(db, owner, sheet, intent.source);
     resolved = resolve({ kind: "pc", sheet, evidence });
+    // Pact slots can change level while keeping the same pool ID.
+    if (approval && resolved.use.castLevel !== approval.castLevel) {
+      throw new Error("The chosen slot changed. Send it back for the player to choose again.");
+    }
     const change = resolved.use.sheet;
     return change.kind === "command" ? change.command : null;
   }, { row: before });

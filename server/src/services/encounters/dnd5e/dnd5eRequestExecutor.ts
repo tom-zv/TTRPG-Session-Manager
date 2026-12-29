@@ -433,9 +433,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const db = this.transaction as PoolConnection;
             if (action.values.proposalRevision !== undefined && !this.isGm) throw new Error("The GM resolves this action.");
             // Direct uses are asked too, so none can take the ID of somebody's pending submission.
-            const requestedBy = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
+            const approval = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
-            const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, requestedBy);
+            const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
             this.actionUse = prepared.record;
             this.paidReaction = prepared.sheetUse;
             if ("heal" in prepared) {
