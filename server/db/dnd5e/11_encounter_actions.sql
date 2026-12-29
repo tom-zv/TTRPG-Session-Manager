@@ -27,3 +27,19 @@ CREATE TABLE IF NOT EXISTS dnd5e.encounter_actions (
     CONSTRAINT fk_action_actor
         FOREIGN KEY (actor_user_id) REFERENCES core.users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The two seats share a revision, never a board operation until the GM applies it.
+-- Keep closed IDs through Undo. Reset retires them with their run.
+CREATE TABLE IF NOT EXISTS dnd5e.encounter_action_proposals (
+    encounter_id INT NOT NULL,
+    run_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    use_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    requester_id INT NOT NULL,
+    revision INT UNSIGNED NOT NULL,
+    status ENUM('pending','returned','withdrawn','applied') NOT NULL,
+    payload JSON NOT NULL,
+    PRIMARY KEY (encounter_id, run_id, use_id),
+    CONSTRAINT fk_action_proposal_run
+        FOREIGN KEY (encounter_id, run_id)
+        REFERENCES dnd5e.encounter_action_runs (encounter_id, run_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

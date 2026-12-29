@@ -120,3 +120,13 @@ export function emitGalleryChange(namespace: Namespace, change: GalleryChange) {
     }
   }
 }
+
+/** Re-read under current access. No private answer or target travels in the signal. */
+export function emitProposalsChanged(namespace: Namespace, encounterId: number, requesterId: number) {
+  for (const socket of namespace.sockets.values()) {
+    const user = viewerOf(socket);
+    if ((user?.is_gm || user?.id === requesterId) && joinedBoard(socket) === encounterId) {
+      socket.emit(EncounterSocketEvents.PROPOSALS_CHANGED);
+    }
+  }
+}

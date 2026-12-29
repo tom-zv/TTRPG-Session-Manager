@@ -1,4 +1,5 @@
 import express from "express";
+import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 import encounterController from "./encounterController.js";
 import combatStatsController from "./stats/combatStatsController.js";
 import historyController from "./history/historyController.js";
@@ -47,7 +48,10 @@ router.get("/:id/roster-armor", encounterController.getRosterArmor);
 // ?undone=hide leaves out undone actions and the rows of their reversals, ?undone=show keeps them. Either adds
 // UndoneActions. Without it every row is listed.
 router.get("/:encounterId/history", historyController.getHistory);
-// GET /encounters/:encounterId/history/:runId/uses/:useId - ActionUseReceipt for the submitter only.
+// Private reviews share the current run's lifetime and access checks.
+router.get("/:encounterId/history/:runId/proposals", historyController.getProposals);
+router.post("/:encounterId/history/:runId/proposals", trimBodyStrings, historyController.changeProposal);
+// A receipt contains no targets. Both the requester and the GM who applied it may check it.
 router.get("/:encounterId/history/:runId/uses/:useId", historyController.getUseReceipt);
 // GET /encounters/:encounterId/history/:operationId - HistoryAction, also for an undone one (GM). 404 outside
 // the current run.

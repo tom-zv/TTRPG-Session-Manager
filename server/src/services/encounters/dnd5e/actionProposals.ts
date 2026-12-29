@@ -1,0 +1,149 @@
+import type { PoolConnection } from "mysql2/promise";
+import type { ActionProposal, ProposalCommand, ProposalList, ProposalReview } from "shared/DTO/actionProposals.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { isInPlay } from "shared/domain/encounters/dnd5e/view.js";
+import { actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { HttpError, ValidationError } from "src/api/HttpErrors.js";
+import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
+import { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
+import { getCombatProfiles, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import proposals, { type StoredProposal } from "src/api/encounters/history/proposalModel.js";
+import { readScopedSheet } from "src/api/pcSheets/pcSheetService.js";
+import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
+import type { SqlExecutor } from "src/db.js";
+import type { ActionRun } from "./history/actionRecord.js";
+import { evidenceFor } from "./prepareActionUse.js";
+
+const changed = () => new HttpError(409, "This request changed. Check Pending.");
+const unavailable = () => new HttpError(409, "Review the character and its current sheet.");
+
+export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcSheetViewer): Promise<ProposalList> {
+  const rows = await proposals.open(db, run, viewer.isGm ? undefined : viewer.userId);
+  const result: ActionProposal[] = [];
+  for (const { useId, revision, status, controllerRevision, intent, dc, castLevel, note, review } of rows) {
+    if (status === "pending" || status === "returned") {
+      result.push({ useId, revision, status, controllerRevision, intent, dc, castLevel,
+        ...(note && { note }), ...(viewer.isGm && review && { review }) });
+    }
+  }
+  return { proposals: result };
+}
+
+function sameSource(a: UseIntent, b: UseIntent) {
+  return sameJson(a.actor, b.actor) && sameJson(a.source, b.source) &&
+    sameJson(a.definition, b.definition) && a.fingerprint === b.fingerprint;
+}
+
+function canPropose(state: DnD5eEncounterState, intent: UseIntent, profile: EntityCombatProfile | undefined,
+  userId: number, revision: number) {
+  const member = state.entityStates.find(row => row.instanceId === intent.actor.instanceId && row.templateId === intent.actor.templateId);
+  if (member && isInPlay(member) && profile?.role === "pc" && profile.controllerRevision === revision &&
+      profile.controllerUserIds.includes(userId)) return member;
+  throw unavailable();
+}
+
+/** Preserve the GM's selection for a slot-only change. Damage always comes from the new submission. */
+function carryReview(previous: StoredProposal, intent: UseIntent, dc: number): ProposalReview | undefined {
+  const old = previous.review;
+  if (!old || intent.rolls.kind !== "save") return;
+  const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
+  const marks = dc === previous.dc ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
+    target.instanceId === instanceId && old.targets.some(row => sameJson(row, target)))) : [];
+  return { targets, rolls: { ...intent.rolls, marks } };
+}
+
+async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterState, viewer: PcSheetViewer,
+  command: Extract<ProposalCommand, { kind: "send" }>, previous: StoredProposal | null): Promise<StoredProposal> {
+  const { useId, controllerRevision, intent } = command;
+  if (viewer.isGm || (previous && (previous.status !== "returned" || previous.requesterId !== viewer.userId ||
+      previous.controllerRevision !== controllerRevision || !sameSource(previous.intent, intent))) ||
+      (!previous && await actionModel.findUse(run, useId, db))) throw changed();
+  if (intent.definition.key !== "xphb/fireball" || intent.source.kind !== "pcSpell" || intent.rolls.kind !== "save" ||
+      intent.rolls.damage === undefined || intent.rolls.marks.length || intent.turn.runId !== run.runId) {
+    throw new ValidationError("Send the Fireball damage total. The GM records saves.");
+  }
+  const id = intent.actor.templateId;
+  const [profile] = await getCombatProfiles([id], db);
+  const member = canPropose(state, intent, profile, viewer.userId, controllerRevision);
+  const sheet = await readScopedSheet(db, id, viewer);
+  if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
+  const evidence = await evidenceFor(db, viewer, sheet, intent.source);
+  const board = actionBoardFacts(rosterState(state), run.runId, false, member, state.entityStates, () => undefined);
+  const result = reviewUse(intent, { kind: "pc", sheet, evidence }, board);
+  if (!result.ok) throw new HttpError(409, result.refusal.message);
+  const { use, issues } = result.preview;
+  const problem = issues.find(issue => issue.code !== "unanswered" || issue.instanceId === undefined);
+  if (problem) throw new HttpError(409, problem.message);
+  if (!use.applies || use.resolution.kind !== "save" || !use.castLevel) throw unavailable();
+  const dc = use.resolution.dc;
+  const review = previous && carryReview(previous, intent, dc);
+  return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,
+    status: "pending", dc, castLevel: use.castLevel, ...(review && { review }) };
+}
+
+// Partial GM answers only make sense against the stored proposal. Parse them after authorization.
+export type IncomingProposal = Exclude<ProposalCommand, { kind: "return" }> |
+  (Omit<Extract<ProposalCommand, { kind: "return" }>, "review"> & { review: Record<string, unknown> });
+
+function returnReview(original: UseIntent, input: Record<string, unknown>): ProposalReview {
+  const parsed = parseUseIntent({ ...original, targets: input.targets, rolls: input.rolls });
+  if (!parsed.ok || parsed.value.rolls.kind !== "save") throw new ValidationError("Check the review.");
+  const { targets, rolls } = parsed.value;
+  const ids = new Set(targets.map(row => row.instanceId));
+  if (ids.size !== targets.length || rolls.marks.some(row => !ids.delete(row.instanceId))) {
+    throw new ValidationError("Check the save marks.");
+  }
+  return { targets, rolls };
+}
+
+/** The board queue and campaign lock cover these transitions and the GM's combat request alike. */
+export async function changeProposal(db: PoolConnection, run: ActionRun, state: DnD5eEncounterState,
+  viewer: PcSheetViewer, command: IncomingProposal): Promise<number> {
+  const previous = await proposals.find(db, run, command.useId);
+  if (command.revision !== (previous?.revision ?? 0)) {
+    // An identical submission can be repeated after a lost HTTP reply, without reopening a closed ID.
+    if (command.kind === "send" && previous?.status === "pending" && previous.requesterId === viewer.userId &&
+        previous.revision === command.revision + 1 && previous.controllerRevision === command.controllerRevision &&
+        sameJson(previous.intent, command.intent)) return viewer.userId;
+    throw changed();
+  }
+  let next: StoredProposal;
+  if (command.kind === "send") {
+    next = await submit(db, run, state, viewer, command, previous);
+  } else {
+    if (!previous || (previous.status !== "pending" && previous.status !== "returned")) throw changed();
+    const revision = previous.revision + 1;
+    if (command.kind === "withdraw") {
+      if (previous.requesterId !== viewer.userId) throw changed();
+      next = { ...previous, revision, status: "withdrawn" };
+    } else {
+      if (!viewer.isGm || previous.status !== "pending") throw changed();
+      next = { ...previous, revision, status: "returned", note: command.note, review: returnReview(previous.intent, command.review) };
+    }
+  }
+  await proposals.save(db, run, next);
+  return next.requesterId;
+}
+
+/** Called after the campaign and actor locks. Any later refusal rolls back this transition too. */
+export async function approveProposal(db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
+  campaignId: number, request: UseActionRequest): Promise<number | undefined> {
+  const { intent, proposalRevision, controllerRevision } = request;
+  const run = { encounterId: state.id, runId: intent.turn.runId };
+  const row = await proposals.find(db, run, request.useId);
+  if (!row && proposalRevision === undefined) return;
+  if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
+      !sameSource(row.intent, intent) || !sameJson(row.intent.payment, intent.payment) || row.dc !== request.saveDc) throw changed();
+  const { requesterId } = row;
+  const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);
+  if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();
+  canPropose(state, intent, profiles.get(intent.actor.templateId), requesterId, controllerRevision);
+  await proposals.save(db, run, { ...row, revision: row.revision + 1, status: "applied" });
+  return requesterId;
+}

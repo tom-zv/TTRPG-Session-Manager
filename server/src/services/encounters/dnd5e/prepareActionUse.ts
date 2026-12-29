@@ -27,7 +27,7 @@ type Prepared = { record: NonNullable<NewAction["actionUse"]> } & (
 );
 
 /** The sheet names the record. The submitter still needs access to that exact printing. */
-async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, sheet: PcSheet, source: UseSource): Promise<UseEvidence> {
+export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, sheet: PcSheet, source: UseSource): Promise<UseEvidence> {
   if (source.kind === "pcSpell") {
     const spell = sheet.calculated.spells.find(s => s.sourceId === source.sourceId && s.id === source.spellId);
     const row = spell?.spellId && await fetchSpellById(db, spell.spellId, viewer);

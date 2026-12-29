@@ -1,3 +1,6 @@
+import { changeProposal, listProposals, type IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
+import proposalModel from "./proposalModel.js";
+import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
 import type { PoolConnection } from "mysql2/promise";
@@ -476,10 +479,48 @@ async function getUseReceipt(scope: Scope, runId: string, useId: string): Promis
     assertAccess(scope, access, access?.phase);
     if (access.runId !== runId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     const action = await actionModel.findUse({ encounterId, runId }, useId, corePool);
-    if (!action || action.actorUserId !== user.id) return { saved: false };
+    if (!action) return { saved: false };
+    if (action.actorUserId !== user.id) {
+      const proposal = await proposalModel.find(corePool, { encounterId, runId }, useId);
+      if (proposal?.status !== "applied" || proposal.requesterId !== user.id) return { saved: false };
+    }
     const { operationId, version, isEffective } = action;
     return { saved: true, operationId, version, isEffective };
   });
 }
 
-export default { getHistory, previewGroup, getAction, getUseReceipt };
+async function getProposals(scope: Scope, runId: string) {
+  const { encounterId, user } = scope;
+  return withReadSnapshot(corePool, async db => {
+    const campaignId = await campaignOf(scope, db);
+    const access = await readAccess(db, encounterId, user.id);
+    assertAccess(scope, access, access?.phase);
+    if (access.runId !== runId || access.phase !== "running" || !access.current) return { proposals: [] };
+    return listProposals(db, { encounterId, runId }, viewerOf(scope, campaignId));
+  });
+}
+
+async function updateProposals(scope: Scope, runId: string, command: IncomingProposal) {
+  const { encounterId, user } = scope;
+  const run = { encounterId, runId };
+  return encounterRequestQueue.enqueue(encounterId, async () => {
+    const campaignId = await campaignOf(scope);
+    const viewer = viewerOf(scope, campaignId);
+    const result = await withTransaction(corePool, async db => {
+      const { active, selected } = await lockCampaignAndCurrentEncounter(db, campaignId);
+      if (!active || selected !== encounterId || (!user.is_gm && !await lockCampaignMembership(db, campaignId, user.id))) {
+        throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+      }
+      const state = await getSnapshot(encounterId, db);
+      if (state?.phase !== "running" || (await actionModel.currentRun(encounterId, db))?.runId !== runId) {
+        throw new HttpError(409, "Reopen this encounter before sending an action.");
+      }
+      const requester = await changeProposal(db, run, state, viewer, command);
+      return { requester, list: await listProposals(db, run, viewer) };
+    });
+    proposalChanged(encounterId, result.requester);
+    return result.list;
+  });
+}
+
+export default { getProposals, updateProposals, getHistory, previewGroup, getAction, getUseReceipt };

@@ -1,3 +1,6 @@
+import type { IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
+import { isPlainObject } from "shared/domain/encounters/settings.js";
+import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import type { Request, Response, NextFunction } from "express";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
@@ -53,4 +56,37 @@ async function getUseReceipt(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { getHistory, previewGroup, getAction, getUseReceipt };
+function proposalCommand(body: unknown): IncomingProposal {
+  const invalid = () => new ValidationError("Invalid action request.");
+  if (!isPlainObject(body)) throw invalid();
+  const { kind, revision, controllerRevision, note, review } = body;
+  const useId = uuid(body.useId);
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) throw invalid();
+  if (kind === "withdraw") return { kind, useId, revision };
+  if (kind === "send") {
+    const parsed = parseUseIntent(body.intent);
+    if (!parsed.ok || typeof controllerRevision !== "number" || !Number.isSafeInteger(controllerRevision) || controllerRevision < 0) throw invalid();
+    return { kind, useId, revision, intent: parsed.value, controllerRevision };
+  }
+  if (kind === "return" && typeof note === "string" && note.length <= 500 && isPlainObject(review)) {
+    // The service parses the partial review against the original intent before it can be stored.
+    return { kind, useId, revision, note, review };
+  }
+  throw invalid();
+}
+
+async function getProposals(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await historyService.getProposals(scope(req), uuid(req.params.runId)));
+  } catch (error) { next(error); }
+}
+
+async function changeProposal(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await historyService.updateProposals(scope(req), uuid(req.params.runId), proposalCommand(req.body)));
+  } catch (error) { next(error); }
+}
+
+export default { getProposals, changeProposal, getHistory, previewGroup, getAction, getUseReceipt };
