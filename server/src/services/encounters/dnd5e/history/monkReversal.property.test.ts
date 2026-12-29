@@ -23,27 +23,35 @@ test("Undo of a public adoption after a Build save leaves the same private casti
   expect(turn.boardMonks!.get(100)!.state?.effects).toMatchObject([{ key: "darkness", rounds: 99 }]);
 });
 
-// Both branches keep the opening move so it can be undone. Count the shared prefix only once.
-function splitOpening(opening: string, total: number, turnOrHit: number) {
-  return [
-    { opening, next: "turn or hit", sequences: turnOrHit },
-    { opening, next: "other moves", sequences: total - turnOrHit + 1 },
-  ];
+// Keep the opening in every branch so Rewind can still cross it. The four groups
+// share that one prefix, and partition all longer paths by their second move.
+function splitOpening(opening: string, counts: Record<"cast" | "turn" | "hit" | "other moves", [sequences: number, minimum: number]>) {
+  return Object.entries(counts).map(([next, [sequences, minimum]]) => ({ opening, next, sequences, minimum }));
+}
+
+function wholeOpening(opening: string, sequences: number) {
+  return { opening, next: "any move", sequences, minimum: quick ? 151 : 1001 };
 }
 
 describe.each([
   { label: "Monk turns, Deflect and Darkness saves", links: false, cases: [
-    ...splitOpening("cast", quick ? 212 : 1144, quick ? 98 : 550),
-    ...splitOpening("deflect", quick ? 144 : 698, quick ? 62 : 300),
-    { opening: "flurry", next: "any move", sequences: quick ? 107 : 512 },
+    ...splitOpening("cast", quick
+      ? { cast: [40, 44], turn: [40, 82], hit: [59, 112], "other moves": [76, 118] }
+      : { cast: [213, 356], turn: [213, 555], hit: [338, 815], "other moves": [383, 806] }),
+    ...splitOpening("deflect", quick
+      ? { cast: [39, 65], turn: [32, 93], hit: [31, 77], "other moves": [45, 59] }
+      : { cast: [201, 434], turn: [156, 528], hit: [145, 435], "other moves": [199, 377] }),
+    wholeOpening("flurry", quick ? 107 : 512),
   ] },
   { label: "Public spell links and recasts", links: true, cases: [
-    ...splitOpening("cast", quick ? 203 : 1035, quick ? 79 : 407),
-    { opening: "Darkness", next: "any move", sequences: quick ? 119 : 605 },
-    { opening: "Fly", next: "any move", sequences: quick ? 119 : 605 },
+    ...splitOpening("cast", quick
+      ? { cast: [40, 47], turn: [40, 86], hit: [40, 86], "other moves": [86, 162] }
+      : { cast: [204, 381], turn: [204, 584], hit: [204, 584], "other moves": [426, 1107] }),
+    wholeOpening("Darkness", quick ? 119 : 605),
+    wholeOpening("Fly", quick ? 119 : 605),
   ] },
 ])("$label", ({ links, cases }) => {
-  test.each(cases)("sequences starting with $opening then $next survive Rewind and reordered replay", ({ opening, next, sequences }) => {
+  test.each(cases)("sequences starting with $opening then $next survive Rewind and reordered replay", ({ opening, next, sequences, minimum }) => {
     const scenario = monkReversals({ links });
     const result = checkReversalSequences({
       ...scenario,
@@ -51,14 +59,13 @@ describe.each([
         const moves = scenario.moves(state, step);
         if (step === 0) return [...moves].filter(([name]) => name === opening);
         if (step !== 1 || next === "any move") return moves;
-        return [...moves].filter(([name]) => (name === "turn" || name === "hit") === (next === "turn or hit"));
+        return [...moves].filter(([name]) => {
+          const group = name === "turn" || name === "hit" || name === "cast" ? name : "other moves";
+          return group === next;
+        });
       },
     }, quick ? 4 : 5);
     expect(result.sequences).toBe(sequences);
-    const deflect = quick ? { turnOrHit: 169, other: 123 } : { turnOrHit: 962, other: 811 };
-    const minimum = opening === "deflect"
-      ? (next === "turn or hit" ? deflect.turnOrHit : deflect.other)
-      : (quick ? 151 : 1001);
     expect(result.compared).toBeGreaterThanOrEqual(minimum);
     expect(result.redone).toBe(result.compared);
     expect(result.swappedUndo).toBeGreaterThan(0);
