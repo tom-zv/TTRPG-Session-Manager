@@ -52,6 +52,9 @@ jobs:
         run: npx --no-install tsc --noEmit -p client
 
       - name: Run unit tests
+        # Scheduled and manual runs replay every deterministic encounter history.
+        env:
+          TEST_QUICK: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '1' || '0' }}
         run: npm test
 
   integration:
