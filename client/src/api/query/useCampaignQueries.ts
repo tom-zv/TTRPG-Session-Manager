@@ -75,8 +75,9 @@ export function encounterListFilters(campaignId: number): QueryFilters {
 interface Selection {
   asked: number;
   answered: number;
-  /** Work waiting for the answer, by the encounter it is for. */
-  waiting: Map<number, () => void>;
+  /** What the latest answer selected, null for no fight. Undefined before any answer. */
+  encounterId: number | null | undefined;
+  listeners: Set<() => void>;
 }
 const selections = new WeakMap<QueryClient, Map<number, Selection>>();
 
@@ -84,7 +85,7 @@ function selectionOf(queryClient: QueryClient, campaignId: number): Selection {
   let campaigns = selections.get(queryClient);
   if (!campaigns) selections.set(queryClient, campaigns = new Map());
   let selection = campaigns.get(campaignId);
-  if (!selection) campaigns.set(campaignId, selection = { asked: 0, answered: 0, waiting: new Map() });
+  if (!selection) campaigns.set(campaignId, selection = { asked: 0, answered: 0, encounterId: undefined, listeners: new Set() });
   return selection;
 }
 
@@ -94,13 +95,19 @@ export function doubtCurrentEncounter(queryClient: QueryClient, campaignId: numb
 }
 
 /**
- * Runs `then` at once, or while the selection is in doubt, after a read confirms that `encounterId` is still selected.
- * A failed read keeps it waiting. Another answer drops it. One call waits for each encounter.
+ * The selected encounter as last answered, null for none, undefined while in doubt. It is known before React has drawn
+ * the answer, so a board about to be replaced can tell.
  */
-export function onceStillSelected(queryClient: QueryClient, campaignId: number, encounterId: number, then: () => void): void {
+export function settledCurrentEncounter(queryClient: QueryClient, campaignId: number): number | null | undefined {
   const selection = selectionOf(queryClient, campaignId);
-  if (selection.answered === selection.asked) then();
-  else selection.waiting.set(encounterId, then);
+  return selection.answered === selection.asked ? selection.encounterId : undefined;
+}
+
+/** Calls `listener` after each answer that settles the selection. Returns the cleanup. */
+export function onCurrentEncounterAnswer(queryClient: QueryClient, campaignId: number, listener: () => void): () => void {
+  const { listeners } = selectionOf(queryClient, campaignId);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 /** Reads both again. Resolves when both have answered or failed. */
@@ -193,9 +200,8 @@ export function useCurrentEncounter(campaignId: number | null) {
       const encounter = await getCurrentEncounter(campaignId!, sessionToken!, signal);
       if (!signal.aborted && asked === selection.asked) {
         selection.answered = asked;
-        const then = encounter && selection.waiting.get(encounter.id);
-        selection.waiting.clear();
-        then?.();
+        selection.encounterId = encounter?.id ?? null;
+        for (const listener of selection.listeners) listener();
       }
       return encounter;
     } catch (error) {

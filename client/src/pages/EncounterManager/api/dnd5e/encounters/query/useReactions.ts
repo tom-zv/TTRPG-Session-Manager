@@ -1,10 +1,10 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EncounterReactions, PcReaction } from "shared/DTO/pcSheets/reactions.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { USER_KEYS } from "src/api/query/keys.js";
 import { inSession } from "src/api/campaignsApi.js";
-import { doubtCurrentEncounter, isFreshRead, onceStillSelected } from "src/api/query/useCampaignQueries.js";
+import { doubtCurrentEncounter, isFreshRead, onCurrentEncounterAnswer, settledCurrentEncounter } from "src/api/query/useCampaignQueries.js";
 import { requestJson } from "src/api/request.js";
 import { preferenceSession } from "src/api/userPreferencesApi.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -14,12 +14,6 @@ import { ENCOUNTER_KEYS } from "./keys.js";
 import { refreshRosterArmor } from "./useRosterArmor.js";
 
 export type ReactionBoard = { campaignId: number; encounterId: number };
-
-/**
- * A player's current board, which they may read only while the campaign selects it. Null on a GM's board and on a
- * past fight.
- */
-export const PlayerCurrentBoard = createContext<ReactionBoard | null>(null);
 
 const LOST_ACCESS = [401, 403, 404];
 
@@ -57,6 +51,40 @@ export function usePcReactions(board: ReactionBoard, entityId: number): { reacti
   };
 }
 
+/** Takes the reaction signals of a player's current board. Null on a GM's board and on a past fight. */
+const PlayerBoardSignal = createContext<(() => void) | null>(null);
+
+/**
+ * Around a player's current board, which they may read only while the campaign selects it. A signal waits here while
+ * the selection is in doubt and reads this board again once an answer still names it. It outlasts a change of layout,
+ * and leaves with the board.
+ */
+export function PlayerCurrentBoard({ campaignId, encounterId, children }: ReactionBoard & { children: ReactNode }) {
+  const client = useQueryClient();
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id ?? 0;
+  const session = currentUser && sessionToken ? preferenceSession(currentUser, sessionToken).scope : 0;
+  const due = useRef(false);
+  const flush = useCallback(() => {
+    const selected = settledCurrentEncounter(client, campaignId);
+    if (!due.current || selected === undefined) return;
+    due.current = false;
+    if (selected !== encounterId) return;
+    void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactionsForSession(session, userId, campaignId, encounterId) });
+    void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.history(userId, campaignId, encounterId) });
+  }, [client, session, userId, campaignId, encounterId]);
+  const signal = useCallback(() => { due.current = true; flush(); }, [flush]);
+  useEffect(() => onCurrentEncounterAnswer(client, campaignId, flush), [client, campaignId, flush]);
+  useEffect(() => {
+    const socket = getSocket("/encounter");
+    // A replacement may go unheard until the campaign watch answers again.
+    const lost = () => doubtCurrentEncounter(client, campaignId);
+    socket.on("disconnect", lost);
+    return () => { socket.off("disconnect", lost); };
+  }, [client, campaignId, session]);
+  return createElement(PlayerBoardSignal.Provider, { value: signal }, children);
+}
+
 /**
  * Keeps the named reactions of the mounted board in step with its socket. The board's own join asks for them again,
  * and so does a session that was checked again, as a read refused before that check would otherwise stay empty.
@@ -65,9 +93,7 @@ export function usePcReactions(board: ReactionBoard, entityId: number): { reacti
 export function ReactionUpdates() {
   const client = useQueryClient();
   const { currentUser } = useAuth();
-  const current = useContext(PlayerCurrentBoard);
-  const campaignId = current?.campaignId;
-  const encounterId = current?.encounterId;
+  const playerSignal = useContext(PlayerBoardSignal);
   const checked = useRef(currentUser);
   useEffect(() => {
     if (checked.current === currentUser) return;
@@ -86,13 +112,8 @@ export function ReactionUpdates() {
       // Whether a paid use can be taken back depends on the sheet, which changes without a new version of the board.
       void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.all, predicate: query => ENCOUNTER_KEYS.isActivity(query.queryKey) });
     };
-    const changed = () => {
-      if (campaignId === undefined || encounterId === undefined) refresh();
-      else onceStillSelected(client, campaignId, encounterId, refresh);
-    };
+    const changed = playerSignal ?? refresh;
     const lost = () => {
-      // A replacement may go unheard until the campaign watch answers again.
-      if (campaignId !== undefined) doubtCurrentEncounter(client, campaignId);
       void client.cancelQueries({ queryKey });
       void client.invalidateQueries({ queryKey, refetchType: "none" });
     };
@@ -104,6 +125,6 @@ export function ReactionUpdates() {
       socket.off(EncounterSocketEvents.ARMOR_CHANGED, armor);
       socket.off("disconnect", lost);
     };
-  }, [client, campaignId, encounterId]);
+  }, [client, playerSignal]);
   return null;
 }

@@ -17,7 +17,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { AppRoutes } from "src/app/router.js";
 import { formatEndDate } from "./shared/endDate.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
@@ -474,7 +474,7 @@ describe("a board signal while the campaign's selection is being read", () => {
   const roundTrip = () => act(async () => { await fetch("/api/campaigns/joinable"); });
   const read = (kind: string, id: number) => {
     reads.push(`${kind} ${id}`);
-    return current[ashes.id]?.id === id ? undefined : apiError(404, "Encounter not found");
+    return current[ashes.id]?.id === id || history[ashes.id].some(past => past.id === id) ? undefined : apiError(404, "Encounter not found");
   };
   const readOf = (id: number) => reads.filter(entry => entry.endsWith(` ${id}`)).sort();
   /** A Start as the server tells it: the selection first, then the sheets it wrote, in one task. */
@@ -604,6 +604,110 @@ describe("a board signal while the campaign's selection is being read", () => {
     act(() => socket().ack("campaign:watch", { success: true }));
     await waitFor(() => expect(readOf(bridge.id)).toEqual(["history 102", "reactions 102"]));
     expect(readOf(ambush.id)).toEqual([]);
+  });
+
+  test.each(["another fight", "no fight"])("a signal between the answer naming %s and its redraw reads nothing of the old one", async (which) => {
+    const { user, queryClient } = await openFight();
+    await browse(user);
+    holdSelection();
+    current[ashes.id] = which === "no fight" ? null : bridge;
+    start();
+    await asked(1);
+    const key = JSON.stringify(CAMPAIGN_KEYS.currentEncounter(player.id, ashes.id));
+    let signalled = 0;
+    // The answer is stored here and React has not drawn it, so the old board still listens.
+    const stop = queryClient.getQueryCache().subscribe(event => {
+      if (event.type !== "updated" || event.action.type !== "success" || JSON.stringify(event.query.queryKey) !== key) return;
+      signalled += 1;
+      socket().serverEmit("encounter:reactionsChanged");
+    });
+    held[0]();
+    await waitFor(() => expect(signalled).toBe(1));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    stop();
+    await roundTrip();
+    expect(readOf(ambush.id)).toEqual([]);
+  });
+
+  test("a refresh that was waiting never reaches a past fight opened meanwhile", async () => {
+    const { user, queryClient } = await openFight();
+    history[ashes.id] = [{ ...bridge, runId: fightRun, endedAt: null }];
+    states[bridge.id].phase = "ended";
+    holdSelection();
+    start();
+    await asked(1);
+    await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
+    await user.click(await encounterPage().findByRole("link", { name: /Bridge of bones/ }));
+    await screen.findByText("Past fight");
+    await waitFor(() => expect(reads).toContain("history 102"));
+    await roundTrip();
+    reads = [];
+    held.forEach(release => release());
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await roundTrip();
+    expect(reads).toEqual([]);
+  });
+
+  test("a waiting refresh outlasts a change to the phone layout", async () => {
+    installMatchMedia(1440);
+    const { queryClient } = await openFight();
+    holdSelection();
+    start();
+    await asked(1);
+    setViewportWidth(390);
+    await roundTrip();
+    reads = [];
+    held[0]();
+    await waitFor(() => expect(readOf(ambush.id)).toContain("history 101"));
+    await waitFor(() => expect(readOf(ambush.id)).toContain("reactions 101"));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  });
+
+  test("a failed read of the selection warns beside the board, and Try again recovers it with what was typed", async () => {
+    installMatchMedia(1440);
+    const { user, queryClient } = await openFight();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("12");
+    const amount = () => encounterPage().getByLabelText("Amount agreed at the table");
+    reads = [];
+    holdSelection();
+    start();
+    await asked(1);
+    held[0](500);
+    const warning = () => encounterPage().queryByText(/Could not check Ashes's current encounter: Selection is down/);
+    const retry = () => user.click(encounterPage().getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(warning()).toBeVisible());
+    expect(amount()).toHaveValue("12");
+
+    await retry();
+    await asked(2);
+    held[1](500);
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(warning()).toBeVisible();
+    expect(reads).toEqual([]);
+
+    await retry();
+    await asked(3);
+    held[2]();
+    await waitFor(() => expect(readOf(ambush.id)).toEqual(["history 101", "reactions 101"]));
+    await waitFor(() => expect(warning()).not.toBeInTheDocument());
+    expect(amount()).toHaveValue("12");
+  });
+
+  test("a failed read of the selection while waiting for a fight offers Try again", async () => {
+    const user = userEvent.setup();
+    renderShell(`/encounter-manager/${ashes.id}`);
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    await encounterPage().findByText("Waiting for the GM to start an encounter.");
+    server.use(http.get("/api/campaigns/:id/current-encounter", () => apiError(500, "Selection is down")));
+    await signal(ashes.id);
+    const again = await encounterPage().findByRole("button", { name: "Try again" });
+    current[ashes.id] = ambush;
+    server.use(http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: current[ashes.id] })));
+    await user.click(again);
+    expect(await encounterPage().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
   });
 
   test("a failed read of the surviving board still shows in Activity", async () => {

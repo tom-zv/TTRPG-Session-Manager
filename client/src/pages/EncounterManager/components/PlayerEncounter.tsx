@@ -102,31 +102,42 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
     );
   }
   if (!current.isFetchedAfterMount || current.data === undefined) return <div className="page-container">Loading {campaign.name}…</div>;
+  // The last answer stays on screen when a later read fails, with what was typed on it.
+  const stale = current.isError && (
+    <div className="alert alert-warning" role="alert">
+      Could not check {campaign.name}&apos;s current encounter: {current.error.message}{" "}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => void current.refetch()} disabled={current.isFetching}>Try again</button>
+    </div>
+  );
   if (current.data === null) {
     return (
       <section className="page-container" aria-labelledby="player-encounter-heading">
         <h2 id="player-encounter-heading" ref={waitingHeadingRef} tabIndex={-1}>{campaign.name}</h2>
         <p role="status">Waiting for the GM to start an encounter.</p>
+        {stale}
       </section>
     );
   }
 
   const encounter = current.data;
   // A refused recap identifies only the board to withhold. Selection still comes from the campaign.
-  if (new URLSearchParams(location.search).get("removed") === String(encounter.id)) return null;
+  if (new URLSearchParams(location.search).get("removed") === String(encounter.id)) return stale;
 
   // Keyed by encounter: a new start replaces the session, so packets of the old board are dropped.
   return (
-    <PlayerCurrentBoard key={encounter.id} value={{ campaignId: campaign.id, encounterId: encounter.id }}>
-      <LiveEncounter
-        system={encounter.system}
-        campaignId={campaign.id}
-        encounterId={encounter.id}
-        isGm={false}
-        selection={{ status: "selected", encounter, phase: null }}
-        playerBoard={{ details: encounter }}
-      />
-    </PlayerCurrentBoard>
+    <>
+      {stale}
+      <PlayerCurrentBoard key={encounter.id} campaignId={campaign.id} encounterId={encounter.id}>
+        <LiveEncounter
+          system={encounter.system}
+          campaignId={campaign.id}
+          encounterId={encounter.id}
+          isGm={false}
+          selection={{ status: "selected", encounter, phase: null }}
+          playerBoard={{ details: encounter }}
+        />
+      </PlayerCurrentBoard>
+    </>
   );
 };
 
