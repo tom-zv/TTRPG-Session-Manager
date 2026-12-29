@@ -39,7 +39,7 @@ async function healer() {
     startingClassId: "cleric", levels: [{ level: 1, classId: "cleric", spells: [] }],
     classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 1, hitDie: 8, spellcasting: "full" }],
     spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis",
-      spells: [sheetSpell("cure", "cure", { spellId })] }],
+      spells: [sheetSpell("cure", "cure", { spellId, magic: undefined })] }],
   } });
 }
 
@@ -128,6 +128,19 @@ test("a capped heal, its slot and its private receipt survive reload, retry, Und
   expect(await t.slots()).toBe(1);
 });
 
+test("an unrelated sheet change survives the cast and its correction", async () => {
+  const t = await table();
+  await t.send(damage(ORIN, 9));
+  const use = t.draft(cure(await t.sheet()));
+  const inspiration = { kind: "setInspiration", inspired: true } as const;
+  await t.command(inspiration);
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect((await t.sheet()).play.inspired).toBe(true);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect((await t.sheet()).play.inspired).toBe(true);
+  expect(await t.slots()).toBe(2);
+});
+
 test("an earlier mark is trusted at zero and never restored, even on a full-HP target", async () => {
   const t = await table();
   await t.spend(2);
@@ -161,6 +174,17 @@ test("a failed append, a second copy, another controller and a depleted slot can
   expect(await t.stored()).toEqual(before);
 });
 
+test("Cure Wounds cannot revive a character with three failed saves on the board", async () => {
+  const t = await table();
+  await t.send(damage(ORIN, await t.hp(ORIN)));
+  await t.send({ type: "setDeathSaves", values: { targetId: ORIN, successes: 0, failures: 3 } });
+  const before = await t.stored();
+  expect(before.entityStates[ORIN]).toMatchObject({ currentHp: 0, deathSaveFailures: 3, inGrave: false });
+  expect(await t.apply(t.draft(cure(await t.sheet())))).toMatchObject({ success: false });
+  expect(await t.stored()).toEqual(before);
+  expect(await t.slots()).toBe(2);
+});
+
 test("a later slot use blocks the whole correction", async () => {
   const t = await table();
   await t.send(damage(ORIN, 8));
@@ -168,6 +192,9 @@ test("a later slot use blocks the whole correction", async () => {
   const { operationId } = t.player.operations.at(-1)!;
   await t.spend(1);
   expect((await t.entry(operationId)).correction).toEqual({ ok: false, reason: "resource" });
+  const rewind = await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${operationId}/rewind-preview`), t.gm.token)
+    .query({ kind: "rewind" }).expect(200);
+  expect(rewind.body).toMatchObject({ ok: false, reason: "resource" });
   expect(await t.slots()).toBe(0);
 });
 

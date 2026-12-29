@@ -16,15 +16,17 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 const EDITED = "Its text differs from the reviewed printing, so it is left to the table.";
 const UNREAD = "The Compendium entry behind this is not available.";
 
-/**
- * The sheet's own answer to a payment. For one already marked, every rule but the counter is asked: the sheet is judged
- * as it stood with that use still there.
- */
+/** Preview an earlier use with its counter and casting action available again. Nothing is written. */
 function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, marked: boolean) {
-  if (!marked || !pool.spent || !pool.capacity) return previewPcSheetCommand(sheet, command);
-  const spent = { ...sheet.play.spent };
-  setPoolSpent(spent, pool, Math.min(pool.spent, pool.capacity) - 1);
-  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent } }, command);
+  if (!marked) return previewPcSheetCommand(sheet, command);
+  const play = { ...sheet.play, spent: { ...sheet.play.spent } };
+  if (pool.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
+  if (command.kind === "cast" && play.paladin?.turn) {
+    const turn = { ...play.paladin.turn };
+    delete turn.action;
+    play.paladin = { ...play.paladin, turn, slotCast: false };
+  }
+  return previewPcSheetCommand({ ...sheet, play }, command);
 }
 
 function sheetIssue(result: ReturnType<typeof previewPcSheetCommand>): UseRefusal | null {

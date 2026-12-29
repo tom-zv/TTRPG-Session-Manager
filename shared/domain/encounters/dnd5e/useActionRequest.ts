@@ -25,6 +25,11 @@ export function directBenefitTarget(target: DnD5eEntityState, profile: IdentityP
       (target.affiliation === undefined || target.affiliation === "enemy"));
 }
 
+export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
+  return (target.currentHp === 0 && target.deathSaveFailures >= 3) || (target.exhaustion ?? 0) >= 6 ||
+    projectEffects(normalizeEffects(board), target.instanceId).badges.has("dead");
+}
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,

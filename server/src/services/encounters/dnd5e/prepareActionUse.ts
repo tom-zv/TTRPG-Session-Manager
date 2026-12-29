@@ -1,12 +1,10 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
-import { directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import type { UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -91,8 +89,7 @@ export async function prepareActionUse(
   }
 
   if (defenses || !authority.isBound(actor.templateId, actor.instanceId)) throw new Error("Use the character's active, bound copy.");
-  const conditions = projectEffects(normalizeEffects(roster), recipient.instanceId).badges;
-  if ((recipient.exhaustion ?? 0) >= 6 || conditions.has("dead")) throw new Error("Review the target before healing.");
+  if (deadForHealing(roster, recipient)) throw new Error("Review the target before healing.");
   const before = authority.commandRow(member);
   let resolved: UsePreview | undefined;
   const result = await commandOnLockedSheet(db, viewer, actor.templateId, async sheet => {

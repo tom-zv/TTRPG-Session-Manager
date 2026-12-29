@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
+import { PALADIN_MARK } from "../pcPaladin/traits.js";
 import { applyPcSheetCommand } from "../pcResources.js";
 import { creatureUseEntries, pcUseEntries } from "./entries.js";
 import { parseUseIntent } from "./intent.js";
@@ -44,6 +45,27 @@ describe("Cure Wounds from a sheet", () => {
     const change = preview.use.sheet;
     if (change.kind !== "command") throw new Error("No command");
     expect(applyPcSheetCommand(sheet, change.command)).toMatchObject({ ok: true, change: { play: { spent: { "slot:2": 1 } } }, cast: { castLevel: 2 } });
+  });
+
+  test("an earlier sheet cast can be resolved with Paladin tracking on, without claiming another action", () => {
+    const sheet = mira({ build: build => {
+      build.classes.push({ ...build.classes[0], id: "paladin" as never, level: 1, spellcasting: "half",
+        origin: { name: "Paladin", catalogId: 40, applied: [PALADIN_MARK + "paladin"], choices: [] } });
+    } });
+    sheet.play.paladin = { owner: sheet.build.classes.at(-1)!.id, turn: {} };
+    const intent = sheetIntent(sheet, cure, slot(1), { kind: "heal", total: 9 }, [ally]);
+    const change = previewOf(reviewSheet(sheet, intent)).use.sheet;
+    if (change.kind !== "command") throw new Error("No command");
+    const cast = applyPcSheetCommand(sheet, change.command);
+    if (!cast.ok || !cast.change.play) throw new Error("Cast refused");
+    sheet.play = cast.change.play;
+    const before = structuredClone(sheet.play);
+    expect(before.paladin).toMatchObject({ slotCast: true, turn: { action: "Cure Wounds" } });
+    expect(reviewSheet(sheet, intent).ok).toBe(false);
+    const preview = previewOf(reviewSheet(sheet, { ...intent, payment: slot(1, true) }));
+    expect(preview.use.sheet).toEqual({ kind: "alreadyMarked", poolId: "slot:1" });
+    expect(useCommitIssue(preview)).toBeNull();
+    expect(sheet.play).toEqual(before);
   });
 
   test("the same spell from another class heals with that class's modifier", () => {
