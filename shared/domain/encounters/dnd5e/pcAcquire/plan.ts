@@ -1,5 +1,5 @@
 import { runeOf } from "../pcPaladin/runes.js";
-import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
@@ -348,13 +348,16 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   // second copy cannot change the identity of one already held.
   const marks = pcSpellMarks(owner && pcOriginAt(build, owner));
   const repeats = new Map<string, Set<string>>();
+  const grantKey = ({ name, source, spellGrant, printedGrantKey }: PcCatalogSuggestion) => spellGrant
+    && (printedGrantKey ?? pcSpellKey(spellGrant.groupId, name.toLowerCase(), source.toLowerCase()));
+  const ownKeys = new Set((metadata.spellSuggestions ?? []).map(grantKey));
   const suggestions = (metadata.spellSuggestions ?? []).flatMap(suggestion => {
     const { name, source, group, spellGrant, mode, level } = suggestion;
     if (mode === "expanded" || replaced.has(PC_SPECIES_SPELLS)) return [];
     let detail = [group, name, source].filter(Boolean).join("|").toLowerCase();
     if (spellGrant) {
       const current = pcSpellKey(spellGrant.groupId, name.toLowerCase(), source.toLowerCase());
-      detail = "grant." + (suggestion.printedGrantKey ?? current);
+      detail = "grant." + grantKey(suggestion);
       const variants = repeats.get(detail) ?? new Set<string>();
       // Deduplicate the same offer within this revision only. Keep payment out of the saved key.
       const variant = JSON.stringify([mode, spellGrant.levelBasis, level, spellGrant.daily?.per]);
@@ -362,8 +365,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       repeats.set(detail, variants.add(variant));
       const suffix = variants.size > 1 ? `.${variants.size}` : "";
       detail += suffix;
-      // A character acquired after an earlier rename can still hold the live key.
-      if (suggestion.printedGrantKey) {
+      // A character acquired after an earlier rename can still hold the live key. When spells trade
+      // names that key belongs to the other grant, so it never identifies this one.
+      if (suggestion.printedGrantKey && !ownKeys.has(current)) {
         const live = "grant." + current + suffix;
         const line = spellLine(`${option.id}:spell:${live}`, { name, source, mode: "known", spellGrant });
         if (marks.some(mark => mark.line === line)) detail = live;

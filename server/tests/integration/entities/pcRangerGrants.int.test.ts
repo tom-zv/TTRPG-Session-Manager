@@ -411,6 +411,46 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect(retaken.calculated.spells.some(row => row.rights?.poolId)).toBe(availability === "visible");
   });
 
+  const trades = [summon, "Invisibility"].flatMap(name => ["none", "chain", "swap"].map(rename => ({ name, rename })));
+  test.each(trades)("$name and Dimension Door stay separate grants when they trade names (rename $rename)", async ({ name, rename }) => {
+    const door = "Dimension Door";
+    const app = await world("Ranger", "XPHB", true);
+    if (name !== summon) {
+      const metadata = app.subclass.authoring!.metadata;
+      await app.edit(app.subclass.id, { metadata: { ...metadata, spellSuggestions: metadata.spellSuggestions!.map(row =>
+        row.level === 11 ? { ...row, name, source: "XPHB" } : row) } });
+    }
+    const catalog = async () => {
+      const selected = await app.detail(app.subclass.id, app.owner.token);
+      return app.options.map(row => row.id === selected.id ? selected : row);
+    };
+    const before = await app.advance(11, await catalog());
+    const copies = spells(before, name);
+    const grant = copies.find(row => row.rights?.poolId)!;
+    const free = { kind: "cast", sourceId: grant.sourceId, spellId: grant.id, payment: { kind: "freeUse", poolId: grant.rights!.poolId } };
+    await app.run(free);
+    if (rename !== "none") {
+      await app.editSpell(name, "XPHB", { name: "Veil of Leaves" });
+      await app.editSpell(door, "XPHB", { name });
+      if (rename === "swap") await app.editSpell(name, "XPHB", { name: door });
+    }
+    const current = await catalog();
+    const id = (sheet: PcSheet, spellId: number) => sheet.calculated.spells.filter(row => row.spellId === spellId).map(row => row.id);
+    const check = (sheet: PcSheet) => {
+      const held = sheet.calculated.spells.filter(row => row.spellId === app.printing(name, "XPHB"));
+      expect(held.map(row => [row.id, row.rights?.poolId])).toEqual(copies.map(row => [row.id, row.rights?.poolId]));
+      expect(sheet.calculated.pools.find(row => row.id === grant.rights!.poolId)?.current).toBe(0);
+      expect(id(sheet, app.printing(door, "XPHB"))).toHaveLength(sheet.calculated.level >= 13 ? 1 : 0);
+    };
+    check(await app.advance(12, current));
+    const gained = await app.advance(13, current);
+    check(gained);
+    const updated = await updateSubclass(app);
+    check(updated);
+    expect(id(updated, app.printing(door, "XPHB"))).toEqual(id(gained, app.printing(door, "XPHB")));
+    await app.reject(free);
+  });
+
   const edits = ["TCE", "XPHB"].flatMap(book => [false, true].flatMap(rename =>
     ["level", "insert", "remove unrelated", "description", "mode"].map(edit => ({ book, rename, edit }))));
   test.each(edits)("$book keeps the spent Summon Fey after $edit on Update (rename $rename)", async ({ book, rename, edit }) => {
