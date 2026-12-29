@@ -69,7 +69,7 @@ import {
   canRead, contextFor, inventoryViewer, lockSheet, notFound, viewerFor,
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
-import { conflict, playForSheet, project, rejected } from "./pcSheetView.js";
+import { conflict, playForSheet, project, rangerGrants, rejected } from "./pcSheetView.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
@@ -727,6 +727,7 @@ export async function commandOnLockedSheet(
   const { items, stack } = typeof command === "function"
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
   const input = projectPcSheet({
+    ranger: locked.row.build ? await rangerGrants(connection, locked.row.build) : undefined,
     entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: playForSheet(locked.row, locked.context), currentHp: locked.currentHp,
     inventory: await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, items, inventoryViewer(viewer))),
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },

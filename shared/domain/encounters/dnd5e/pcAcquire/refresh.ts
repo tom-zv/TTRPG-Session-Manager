@@ -2,6 +2,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks } from "../pcSpellGrants.js";
+import { favoredEnemyLine } from "../pcRanger.js";
 import { pcHeldPoolRule, pcRenamedPoolRule } from "../pcPoolRules.js";
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
@@ -181,7 +182,11 @@ function refreshedPcOrigin(
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
       retained.set(mark.mark, pcSpellMark(spell.id, line, offer.level, basis, offer.choice, pcGivenBranch(option, ref, offer.branch)));
       const copy = { ...spell };
-      delete copy.freeUsePoolId;
+      // A pre-existing manual payment on the fixed mark still belongs to the player.
+      const manual = spell.freeUsePoolId && !spell.freeUsePoolId.startsWith(PC_SPELL_POOL) && !spell.binding;
+      if (!manual || option.kind !== "class" || line !== favoredEnemyLine(option.id) || offer.spellGrant?.terms || offer.spellGrant?.daily) {
+        delete copy.freeUsePoolId;
+      }
       delete copy.withSlot;
       delete copy.castLevel;
       delete copy.ability;

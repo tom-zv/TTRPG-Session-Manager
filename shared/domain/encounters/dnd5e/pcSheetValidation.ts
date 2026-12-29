@@ -569,6 +569,7 @@ const commandFields = {
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), wizard: optional(wizard.cast),
     clearcasting: optional(object({ at: integer(1, PC_LIMITS.revision), critical: confirmed })), potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },
+  tireless: { poolId: manualPoolId, roll: integer(1, 8), tempHp: optional(choices("keep", "replace")) },
   exchangePool: { poolId: manualPoolId, payerId: manualPoolId },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },

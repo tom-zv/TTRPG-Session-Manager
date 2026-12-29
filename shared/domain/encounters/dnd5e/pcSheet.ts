@@ -17,6 +17,7 @@ import type {
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights, pcWithSpellPoolNames } from "./pcSpellGrants.js";
+import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
@@ -832,6 +833,7 @@ export function legacyPcFeatures(entity: Pick<DnD5eEntityDetails, "actions" | "t
 }
 
 export interface PcSheetInput {
+  ranger?: PcSheet["ranger"];
   entity: DnD5eEntityDetails;
   build?: PcBuild | null;
   play?: PcPlayState | null;
@@ -855,17 +857,18 @@ export function hasPcConditionExpired(condition: PcCondition, asOf?: number): bo
  * effects apply to that result, each once. Stat-block and HP writes keep using `calculatePcSheet`.
  */
 function currentBody(
-  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals">,
+  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ) {
   const conditions = paladinConditions(shown);
   const calculate: typeof calculatePcSheet = (body, held, state, gear) => calculatePcSheet(body, held, state, gear, conditions);
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
+  pcRangerPayments(shown.ranger, calculated.spells);
   return { calculated: withWorkshopEffects(build, play, worn, calculated), worn };
 }
 
 export function calculatePcCommandSheet(
-  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals">,
+  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ): PcCalculatedSheet {
   return currentBody(entity, build, play, items, shown).calculated;
 }
@@ -875,7 +878,7 @@ export function calculatePcCommandSheet(
  * passing effects on top, each once. A command still plans against the stored effects, which it retires itself.
  */
 export function calculatePcPlaySheet(
-  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals">,
+  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ): PcCalculatedSheet {
   const status = monkVitals(shown);
   const active = retireMonkEffects(play, status);
@@ -897,9 +900,10 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
     exhaustion: play.exhaustion,
   };
   return {
+    ...(input.ranger && { ranger: input.ranger }),
     entity, build, hasStoredBuild: input.build != null, play, revisions, context, vitals,
     inventory: { items, revision: revisions.inventory },
-    calculated: calculatePcPlaySheet(entity, build, play, items, { context, vitals }),
+    calculated: calculatePcPlaySheet(entity, build, play, items, { context, vitals, ranger: input.ranger }),
     legacyFeatures: legacyPcFeatures(entity),
   };
 }

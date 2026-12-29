@@ -453,7 +453,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState<InlineEdit | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
   const [error, setError] = useState<string>();
-  const pools = sheet.build.pools.map(pool => ({ id: pool.id, label: pool.label }));
+  const pools = sheet.build.pools.filter(pool => !sheet.ranger?.reserved.includes(pool.id)).map(pool => ({ id: pool.id, label: pool.label }));
   const picked = catalog?.useSpellDetail(adding.catalogSpellId ?? null);
   const needle = filterQuery.trim().toLowerCase();
 

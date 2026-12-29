@@ -8,6 +8,7 @@ import { CommandNote } from "../CommandNote.js";
 import { GmReaderContext, swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
 import { counterText, usesLeft } from "./counterText.js";
+import { Tireless } from "./Tireless.js";
 import castStyles from "./CastPopover.module.css";
 import styles from "./PlayTab.module.css";
 
@@ -230,7 +231,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
           </button>
         )}
       </div>
-      {spendCommand?.kind === "spendPool" && <FighterPoolActions poolId={spendCommand.poolId} />}
+      {spendCommand?.kind === "spendPool" && <PoolActions poolId={spendCommand.poolId} />}
       {typing && value && (spend || restore) && <AmountEntry label={label} value={value} canSpend={!!spend && canSpend} canRestore={!!restore && canRestore} notice={refused} onSend={sendAmount} onClose={closeAmount} />}
       <CommandNote command={command} />
     </div>
@@ -238,9 +239,10 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
 }
 
 /** The same alternatives beside a held use in Actions, Limited uses and the feature reader. */
-export function FighterPoolActions({ poolId }: { poolId: PcPoolId }) {
+export function PoolActions({ poolId }: { poolId: PcPoolId }) {
   const { sheet, context, inGrave, rollDie } = usePcSheetAdapter();
   const [roll, setRoll] = useState<number>();
+  if (!inGrave && sheet.ranger?.tireless.includes(poolId)) return <Tireless poolId={poolId} />;
   if (inGrave || !canRun(context, "exchangePool")) return null;
   if (pcRelentless(sheet.build, poolId)) return (
     <span className={styles.actionPills}>

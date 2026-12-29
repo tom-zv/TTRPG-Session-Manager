@@ -1,6 +1,6 @@
 import type { PcCauldron, PcCauldronAction } from "./bubblingCauldron.js";
 import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
-import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState } from "./artificer.js";
+import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState, TempHpChoice } from "./artificer.js";
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
 import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./warcraft.js";
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
@@ -841,6 +841,13 @@ export interface PcFeatureCatalogEntry {
 export interface PcSheet {
   /** A stat-block edit can advance the revision while the build is still virtual. */
   hasStoredBuild: boolean;
+  /** Held Ranger benefits resolved before hiding catalog links. Only character-local IDs leave the server. */
+  ranger?: {
+    reserved: PcPoolId[];
+    marks: { sourceId: PcSpellSourceId; spellId: PcSpellId; poolId: PcPoolId }[];
+    tireless: PcPoolId[];
+    shortRest: boolean;
+  };
   wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
   /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
@@ -1033,6 +1040,7 @@ export type PcCastingPayment =
 export type PcSettleMaxHpCommand = PcExpected<"build" | "play"> & { kind: "settleMaxHp" };
 
 export type PcSheetCommand =
+  | (PcExpected<"build" | "play" | "inventory"> & { kind: "tireless"; poolId: PcPoolId; roll: number; tempHp?: TempHpChoice })
   | (PcExpected<"build" | "play" | "inventory"> & { kind: "cauldron"; action: PcCauldronAction })
   | (PcExpected<"build" | "play" | "inventory"> & { kind: "startingGear"; choices: PcStartingChoices })
   | (PcExpected<"build" | "play" | "inventory"> & { kind: "artificer"; action: ArtificerAction })

@@ -1,3 +1,4 @@
+import { tirelessHp } from "./pcRanger.js";
 import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
 import type { CauldronPotion } from "shared/DTO/pcSheets/bubblingCauldron.js";
 import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.js";
@@ -88,7 +89,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"],
-  druid: ["build", "play"],
+  tireless: ["build", "play", "inventory"], druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -99,7 +100,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
 
 /** Refused while an encounter holds the character's vitals (D3: settling waits for the release). */
 export const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
-  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest", "settleMaxHp",
+  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest", "settleMaxHp", "tireless",
 ]);
 
 export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDomains {
@@ -330,6 +331,10 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   }
 
   const { payment } = command;
+  if ("poolId" in payment && sheet.ranger?.reserved.includes(payment.poolId)
+    && (payment.kind !== "freeUse" || spell.freeUsePoolId !== payment.poolId)) {
+    return conflict("eligibility", "Favored Enemy only pays for its own spell.", "build");
+  }
   if (command.plantGrowth !== undefined && !pcPlantGrowth(spell)) {
     return conflict("eligibility", "Choose a casting mode only for Plant Growth.", "build");
   }
@@ -579,6 +584,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   if (typeof druidResult === "string") return conflict("resource", druidResult, "play");
   // Let departing forms remove their own temporary HP before offering the Blood rune.
   let tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
+  const reduceExhaustion = long ? !build.rest?.keepExhaustion : sheet.ranger?.shortRest
+    && !play.wizards?.some(row => (row.future ?? 0) >= play.exhaustion);
   const forge = rested.paladin?.forging;
   if (long && forge?.inscribed?.rune === "Blood" && forge.transfer) {
     const knight = build.classes.find(row => row.id === rested.paladin?.owner);
@@ -599,7 +606,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
       play: {
         ...rested, spent,
         tempHp,
-        exhaustion: long && !build.rest?.keepExhaustion ? Math.max(0, play.exhaustion - 1) : play.exhaustion,
+        exhaustion: reduceExhaustion ? Math.max(0, play.exhaustion - 1) : play.exhaustion,
         conditions: play.conditions.filter(condition => !expiredIds.has(condition.id)),
       },
     },
@@ -868,6 +875,17 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         return conflict("resource", "Mystic Focus cannot recover that spell slot now.", "play");
       }
       return { change: { play: { ...play, offers, spent } } };
+    }
+    case "tireless": {
+      const { roll, poolId, tempHp } = command;
+      if (!isPcInteger(roll, 1, 8)) return invalid("roll", "Enter a d8 roll.");
+      if (!sheet.ranger?.tireless.includes(poolId)) return conflict("eligibility", "Tireless is unavailable.", "build");
+      if (play.tempHp ? tempHp !== "replace" && tempHp !== "keep" : tempHp !== undefined) {
+        return invalid("tempHp", "Choose whether to keep or replace existing temporary HP.");
+      }
+      const paid = planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions });
+      if ("ok" in paid || tempHp === "keep") return paid;
+      return { change: { play: { ...(paid.change.play ?? play), tempHp: tirelessHp(sheet, roll) }, replacedTempHp: true } };
     }
     case "exchangePool": {
       const { poolId, payerId } = command;

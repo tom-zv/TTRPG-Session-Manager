@@ -359,3 +359,18 @@ export async function readTemplateVitals(db: SqlExecutor, entityId: number, lock
   );
   return templates[0] as TemplateVitals | undefined;
 }
+
+/** Stable identities only, including earlier, renamed and now-private links. Never return catalog data to a reader. */
+export async function readRangerPrintings(db: SqlExecutor) {
+  const [rows] = await db.execute<(RowDataPacket & { id: number; kind: "class" | "classFeature" | "spell" })[]>(
+    `SELECT id, kind FROM dnd5e.pc_catalog_options
+       WHERE (kind = 'class' AND import_key IN (?, ?, ?)) OR (kind = 'classFeature' AND import_key = ?)
+     UNION ALL SELECT id, 'spell' FROM dnd5e.spells WHERE import_key = ?`,
+    ["class:ranger|xphb", "class:hunter|wow", "class:demon hunter|wow", "classFeature:tireless|ranger|xphb|10|xphb", "hunter's mark|xphb"],
+  );
+  return {
+    classes: new Set(rows.filter(row => row.kind === "class").map(row => row.id)),
+    tireless: rows.find(row => row.kind === "classFeature")?.id,
+    mark: rows.find(row => row.kind === "spell")?.id,
+  };
+}
