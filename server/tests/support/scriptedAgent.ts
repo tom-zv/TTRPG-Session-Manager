@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 /** Under the server, so that it finds the protocol's package there. */
@@ -58,7 +59,13 @@ export async function installScriptedAgent(folder: string): Promise<ScriptedAgen
     behave: behaviour => fs.writeFile(path.join(folder, "behaviour.json"), JSON.stringify(behaviour)),
     forget: () => fs.rm(path.join(folder, "sessions.json"), { force: true }),
     log: async what => {
-      const text = await fs.readFile(path.join(folder, "log.jsonl"), "utf8").catch(() => "");
+      const read = () => fs.readFile(path.join(folder, "log.jsonl"), "utf8").catch(() => "");
+      let text = await read();
+      // A read beside a write can end inside the last line. Wait for its newline, at most a second.
+      for (let tries = 0; tries < 100 && text && !text.endsWith("\n"); tries += 1) {
+        await setTimeout(10);
+        text = await read();
+      }
       const entries = text.split("\n").filter(Boolean).map(line => JSON.parse(line) as AgentLogEntry);
       return entries.filter((entry): entry is Extract<AgentLogEntry, { what: typeof what }> => entry.what === what);
     },
