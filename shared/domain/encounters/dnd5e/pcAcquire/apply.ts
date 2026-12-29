@@ -9,10 +9,7 @@ import {
   pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickedLine, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
-import {
-  bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcDetachScionList, pcSlotFeats,
-  pcGivenBranch, pcRetireChangedScionPick, pcScionReplacementList, selectedCastingChoice, spellLine, withRules,
-} from "./casting.js";
+import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, pcRetireChangedScionPick, selectedCastingChoice, spellLine, withRules } from "./casting.js";
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { clampScore, pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -96,13 +93,6 @@ export function applyAcquireLines(
         build = { ...build, spellSources: replaceWhere(build.spellSources, source => source === existing, source => ({ ...source, classId })) };
       }
       return existing.id;
-    }
-    const reuse = owner && data.stored && data.spells.size ? pcScionReplacementList(build, data.stored, owner, option) : undefined;
-    if (reuse) {
-      const featureId = ownerFeature(build, owner)?.id;
-      build = { ...build, spellSources: replaceWhere(build.spellSources, source => source === reuse,
-        source => ({ ...source, featureId, origin: pcCatalogOrigin(option) })) };
-      return reuse.id;
     }
     const id = data.newId("source") as PcSpellSourceId;
     const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice)
@@ -349,7 +339,6 @@ export function applyAcquireLines(
   if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
     build = pcRetireChangedScionPick(build, owner, selected);
     build = pcReconcileSpellGrants(context.build, build, { ref: owner, option });
-    build = pcDetachScionList(build, owner, option);
   }
   // A subclass linked by this save takes the place of class features the class gave before it. One held already keeps
   // what it has: only an update from the Compendium takes it, with its line in the review.

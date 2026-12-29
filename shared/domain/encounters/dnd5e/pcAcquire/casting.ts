@@ -415,15 +415,16 @@ export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGran
 
 const SCION_PICK = "spells-1-innate-3-1";
 export const SCION_LINE = pcSpellKey("dread-allegiance", "previous-pick");
-const scionAllegiance = (option: PcCatalogOptionDetail) => option.kind === "subclassFeature" && option.origin === "imported"
-  && option.source === "FRHoF" && option.metadata.spellGroups?.some(group => group.branch?.groupId === "dread-allegiance");
+export const pcIsDreadAllegiance = ({ source }: PcFeature) =>
+  source.catalogId !== undefined && source.book === "FRHoF" && source.name === "Dread Allegiance";
 
 /** Before the linked grant, an imported Scion picked the spell separately on the subclass. Only that mark
  * identifies the local copy to transfer on Update or release when taking a different allegiance first. */
 export function pcReleaseScionPick(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail) {
   if (option.origin !== "imported" || option.source !== "FRHoF") return undefined;
   const subclass = option.kind === "subclass" && option.name === "Scion of the Three" && !option.choices.some(choice => choice.key === SCION_PICK);
-  if (!subclass && !scionAllegiance(option)) return undefined;
+  const allegiance = option.kind === "subclassFeature" && option.metadata.spellGroups?.some(group => group.branch?.groupId === "dread-allegiance");
+  if (!subclass && !allegiance) return undefined;
   // The subclass grants an intermediate feature. Older copies of its child can lack a class link.
   const scionId = subclass ? option.id : option.parent?.id;
   if (!scionId) return undefined;
@@ -433,8 +434,8 @@ export function pcReleaseScionPick(build: PcBuild, ref: PcOriginRef, option: PcC
   if (!entry) return undefined;
   const mark = pcSpellMarks(entry.subclass).find(grant => grant.choice === pcSpellKey(SCION_PICK));
   if (!mark) return undefined;
-  const candidates = build.features.filter(feature => feature.source.catalogId !== undefined && feature.source.book === "FRHoF"
-    && feature.source.name === "Dread Allegiance" && (feature.classId ? feature.classId === entry.id : entries.length === 1));
+  const candidates = build.features.filter(feature => pcIsDreadAllegiance(feature)
+    && (feature.classId ? feature.classId === entry.id : entries.length === 1));
   const feature = candidates.length === 1 ? candidates[0] : undefined;
   const alternativeId = feature?.choices.find(answer => answer.key === "branch.dread-allegiance")?.selections[0]?.key;
   // Only the subclass itself can retire a pick without a unique, answered destination.
@@ -469,27 +470,6 @@ export function pcRetireChangedScionPick(build: PcBuild, owner: PcOriginRef, sel
   if (!god) return build;
   const pending = pcSpellMarks(pcOriginAt(build, owner)).find(mark => mark.line === SCION_LINE);
   return pending && pending.branch !== pcSpellKey("branch.dread-allegiance", god) ? pcRetireScionCantrip(build, pending.id) : build;
-}
-
-/** An unmarked feature list is treated as wholly granted on Undo. Once the last Scion grant
- * goes, the remaining rows and their casting ability belong to the player. */
-export function pcDetachScionList(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail): PcBuild {
-  if (!scionAllegiance(option) || pcSpellMarks(pcOriginAt(build, ref)).length) return build;
-  return { ...build, spellSources: build.spellSources.map(source => {
-    if (!source.spells.length || !ownSource(option, ref)(source)) return source;
-    const manual = { ...source, origin: { name: source.origin.name } };
-    delete manual.featureId;
-    return manual;
-  }) };
-}
-
-/** An Update retires the old pick before applying its ticked replacement. Only the stored
- * grant identifies which just-detached list to reuse in that same save. */
-export function pcScionReplacementList(build: PcBuild, stored: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail) {
-  if (!scionAllegiance(option)) return undefined;
-  const pick = pcSpellMarks(pcOriginAt(stored, ref)).find(mark => mark.line === SCION_LINE) ?? pcReleaseScionPick(stored, ref, option);
-  const prior = pick && stored.spellSources.find(source => source.spells.some(spell => spell.id === pick.id));
-  return prior && build.spellSources.find(source => source.id === prior.id && !source.featureId && !source.classId && source.origin.catalogId === undefined);
 }
 
 /** Set the payment on a fresh local copy, both for a confirmed line and for explicit refresh. */

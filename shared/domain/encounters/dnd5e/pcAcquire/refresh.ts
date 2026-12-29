@@ -20,12 +20,12 @@ import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
 import {
   bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
-  pcDetachScionList, pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
+  pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
 } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcWithFeatHeirs } from "./sharedFeats.js";
-import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
+import { pcHasLegacySpellList, pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
 
 // ─── Refreshing and removing ──────────────────────────────────────────────────
 
@@ -199,7 +199,7 @@ function refreshedPcOrigin(
   next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
     ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),
   }));
-  return pcDetachScionList(pcReconcileSpellGrants(build, next), ref, option);
+  return pcReconcileSpellGrants(build, next);
 }
 
 function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
@@ -399,8 +399,8 @@ function withoutOneFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
   // Only legacy lists go wholesale. Reconciliation removes individual grants on the others.
-  const marked = pcSpellMarks(feature.source).length > 0;
-  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id && !source.spells.some(protectedSpell))
+  const legacy = pcHasLegacySpellList(feature);
+  const gone = new Set(build.spellSources.filter(source => legacy && source.featureId === id && !source.spells.some(protectedSpell))
     .map(source => source.id));
   const spellSources = build.spellSources.filter(source => !gone.has(source.id));
   const attacks = build.attacks

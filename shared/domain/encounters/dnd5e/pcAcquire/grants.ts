@@ -1,9 +1,9 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureChoiceSelection, PcFeatureId, PcOriginRef, PcSpell } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureChoiceSelection, PcFeatureId, PcOriginRef, PcSpell } from "shared/DTO/pcSheets/types.js";
 import { pcHoldsFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { parsePcOriginRef, pcAnswersPick, pcOriginAt, pcTrainingOwners, replaceWhere, same, updateOwnerOrigin } from "./origins.js";
-import { pcCastsSpells, pcReplacedCopy, pcSlotFeats, pcSlotFeatSpells, spellLine } from "./casting.js";
+import { pcCastsSpells, pcIsDreadAllegiance, pcReplacedCopy, pcSlotFeats, pcSlotFeatSpells, spellLine } from "./casting.js";
 import { withoutPoolLinks } from "./pools.js";
 import { canRelearnAttunement } from "../pcMonk/disciplineChanges.js";
 
@@ -170,6 +170,11 @@ export function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: reado
 // remove locally. Only the locked build can distinguish other grants from manual additions.
 export const protectedSpell = (spell: PcSpell) => spell.binding !== undefined || spell.freeUsePoolId?.startsWith(PC_SPELL_POOL);
 
+// Dread Allegiance never granted a whole list. Older picks belonged to the subclass, so
+// after the last marked cantrip goes, any spells left on the feature's list are manual.
+export const pcHasLegacySpellList = (feature: PcFeature) =>
+  !pcIsDreadAllegiance(feature) && !pcSpellMarks(feature.source).length;
+
 /** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
 export function pcReconcileSpellGrants(
@@ -234,7 +239,7 @@ export function pcReconcileSpellGrants(
   const spellSources = build.spellSources.flatMap(source => {
     const detached = source.featureId && !build.features.some(feature => feature.id === source.featureId)
       ? before?.features.find(feature => feature.id === source.featureId) : undefined;
-    if (detached && !pcSpellMarks(detached.source).length) {
+    if (detached && pcHasLegacySpellList(detached)) {
       const granted = source.spells.filter(protectedSpell);
       if (!granted.length) return []; // Legacy lists belong to the feature as a whole.
       for (const spell of granted) removed.add(spell.id);
