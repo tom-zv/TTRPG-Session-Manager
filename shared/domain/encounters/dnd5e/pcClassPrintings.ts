@@ -52,6 +52,15 @@ export const BARBARIAN_MARK = PC_EFFECT_MARK + "barbarian=";
 export const barbarianMarks = (option: PcCatalogOptionDetail): string[] =>
   barbarianPrinting(option) ? [BARBARIAN_MARK + option.source] : [];
 
+// WoW pp16–17, 34–36. Both variants follow the revised Ranger, but the book alone cannot tell them apart.
+const rangerNames = ["Ranger", "Hunter", "Demon Hunter"];
+const rangerPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
+  && ((row.name === "Ranger" && row.source === "XPHB") || (row.name === "Hunter" || row.name === "Demon Hunter") && row.source === "WoW");
+
+export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
+export const rangerMarks = (option: PcCatalogOptionDetail): string[] =>
+  rangerPrinting(option) ? [RANGER_MARK + option.name] : [];
+
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [
   { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },
@@ -74,6 +83,11 @@ export const classPrintings: readonly ClassPrinting[] = [
     names: ["Barbarian", "Shaman"], printing: barbarianPrinting,
     holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(BARBARIAN_MARK))
       || (!!linked && linked.id === origin.catalogId && barbarianPrinting(linked)),
+  },
+  {
+    names: rangerNames, printing: rangerPrinting,
+    holds: ({ origin }, linked) => rangerNames.some(name => origin.applied?.includes(RANGER_MARK + name))
+      || (!!linked && linked.id === origin.catalogId && rangerPrinting(linked)),
   },
   { names: ["Monk"], printing: monkPrinting, holds: holdsMonk },
   {

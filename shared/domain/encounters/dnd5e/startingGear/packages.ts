@@ -34,10 +34,11 @@ export const emptyBundle = (): StartingBundle => ({ questions: [], items: [], co
 export const startingParts = ["firstClass", "background"] as const;
 
 export const hasStartingPackage = (name: string, source?: string) =>
-  source === "EFA" && name === "Artificer" || source === "XPHB" && ["Barbarian", "Druid", "Fighter", "Monk", "Paladin", "Rogue", "Wizard"].includes(name)
+  source === "EFA" && name === "Artificer" || source === "XPHB" && ["Barbarian", "Druid", "Fighter", "Monk", "Paladin", "Ranger", "Rogue", "Wizard"].includes(name)
   // Both WoW routes use the Player's Handbook Paladin, including its starting package.
   // WoW p65: the Warrior is the Player's Handbook Fighter. WoW p58: the Shaman follows the Barbarian.
-  || source === "WoW" && (name === "Paladin" || name === "Death Knight" || name === "Warrior" || name === "Rogue" || name === "Shaman");
+  // Hunter and Demon Hunter use the Ranger kit unchanged, even though Demon Hunter uses an Arcane Focus.
+  || source === "WoW" && ["Paladin", "Death Knight", "Warrior", "Rogue", "Shaman", "Hunter", "Demon Hunter"].includes(name);
 
 export function startingOrigin(sheet: PcSheet, part: StartingPart) {
   const { build } = sheet;

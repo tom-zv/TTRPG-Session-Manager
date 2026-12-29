@@ -327,3 +327,42 @@ test("a missing level grant blocks submission through repeated read failures and
   const saved = acquireAsServer(save.build, sheet.entity, save.acquire ?? [], new Map(options.map(option => [option.id, option])));
   expect(saved.features.filter(entry => entry.source.catalogId === feature.id)).toHaveLength(1);
 });
+
+const rangers = ["Ranger", "Hunter", "Demon Hunter"];
+test.each(rangers.flatMap(name => [false, true].map(hidden => ({ name, hidden }))))(
+  "$name excludes both other Ranger printings before and after search (hidden: $hidden)", async ({ name, hidden }) => {
+    const user = userEvent.setup();
+    const base = realSheet("humanBard");
+    const id = "scout" as PcClassId;
+    const official = rangers.map((label, index) => catalogOption({
+      id: 990 + index, kind: "class", name: label, source: index ? "WoW" : "XPHB", origin: "imported", edition: "2024",
+    }));
+    const custom = rangers.map((label, index) => catalogOption({
+      id: 993 + index, kind: "class", name: label, source: "Optional", origin: "homebrew",
+    }));
+    const first = official.find(row => row.name === name)!;
+    const origin = hidden ? { name, applied: ["effect.ranger=" + name] } : pcBuildOrigin(first);
+    const build: PcBuild = {
+      ...base.build, startingClassId: id, features: [], pools: [], spellSources: [],
+      classes: [{ id, origin, level: 1, hitDie: 10 }],
+      levels: [{ level: 1, classId: id, spells: [], hp: { method: "max", value: 10 } }],
+    };
+    const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+    const catalog = createFakeCatalog({ options: [...official, ...custom] });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+    await user.click(await stop.findByRole("button", { name: "Change class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    const choices = () => picker.getAllByRole("option", { name: /^(Ranger|Hunter|Demon Hunter)\b/ });
+    expect(choices()).toHaveLength(3);
+    for (const option of choices()) expect(option).toHaveTextContent("Optional");
+    const search = picker.getByRole("combobox", { name: "Search options" });
+    await user.type(search, "hunter");
+    await waitFor(() => expect(choices()).toHaveLength(2));
+    for (const option of choices()) expect(option).toHaveTextContent("Optional");
+    await user.clear(search);
+    await user.type(search, "ranger");
+    await waitFor(() => expect(choices()).toHaveLength(1));
+    expect(choices()[0]).toHaveTextContent("Optional");
+  });
