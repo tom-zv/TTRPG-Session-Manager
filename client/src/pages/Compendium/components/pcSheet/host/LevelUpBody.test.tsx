@@ -205,3 +205,28 @@ test("a substitute grant follows the Minor Illusion picked among the class cantr
   await ordinary();
   await waitFor(() => expect(other()).toBeVisible());
 });
+
+test.each([["XPHB", "WoW"], ["WoW", "XPHB"]])("a %s Rogue can choose a custom Rogue but not the %s printing", async (held, other) => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const id = "rogue" as PcClassId;
+  const rogue = (catalogId: number, source: string, origin: "imported" | "homebrew" = "imported") =>
+    catalogOption({ id: catalogId, kind: "class", name: "Rogue", source, origin, edition: "2024" });
+  const first = rogue(970, held);
+  const origin = held === "WoW" ? { name: "Rogue", applied: ["effect.rogue=WoW"] } : pcBuildOrigin(first);
+  const build: PcBuild = {
+    ...base.build, startingClassId: id, features: [], pools: [], spellSources: [],
+    classes: [{ id, origin, level: 1, hitDie: 8 }],
+    levels: [{ level: 1, classId: id, spells: [], hp: { method: "max", value: 8 } }],
+  };
+  const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+  const catalog = createFakeCatalog({ options: [first, rogue(971, other), rogue(972, "Optional", "homebrew")] });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+  await user.click(await stop.findByRole("button", { name: "Take this level in another class…" }));
+  const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+  const options = await picker.findAllByRole("option", { name: /^Rogue\b/ });
+  expect(options).toHaveLength(1);
+  expect(options[0]).toHaveTextContent("Optional");
+});

@@ -8,7 +8,8 @@ import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { PC_FEATURE_DICE_MARK, pcFeatureDice } from 'shared/domain/encounters/dnd5e/pcFeatureDice.js';
-import { dnd5ePool } from 'src/db.js';
+import { storePcBuild } from 'src/api/pcSheets/pcSheetModel.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
@@ -692,12 +693,12 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     await made.save({ expectedRevision: sole.revisions.build, build: sole.build }, made.owner.token).expect(200);
     expect((await made.read()).build.features.find(entry => entry.id === added.id)).toEqual(added);
 
-    // Two classes holding the Rogue (the GM adds the second): the default add names none; an explicit class is kept and reads its own level.
+    // Two Rogues saved before the second printing was refused: the default add names none; an explicit class is kept and reads its own level.
     const second = 'second' as PcClassId;
     const [entry] = sole.build.classes;
     const twoClasses = { ...sole.build, features: without(sole), classes: [entry, { ...entry, id: second, level: 2 }],
       levels: [...sole.build.levels ?? [], { level: 6, classId: second, spells: [] }, { level: 7, classId: second, spells: [] }] };
-    await made.save({ expectedRevision: sole.revisions.build, build: twoClasses }).expect(200);
+    await withTransaction(dnd5ePool, db => storePcBuild(db, made.id, twoClasses, sole.revisions.build + 1));
     const both = await made.read();
     const ambiguous = await add(both);
     expect(ambiguous.added.classId).toBeUndefined();

@@ -279,6 +279,16 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
     }
   });
 
+  test.each([['XPHB', 'XPHB'], ['WoW', 'WoW'], ['WoW', 'XPHB']])('a %s Rogue keeps the %s Soulknife on its own class', async (source, parent) => {
+    const made = await world(pinnedClasses(['rogue', 'XPHB', 'Soulknife|XPHB'], ['rogue', 'WoW', 'Soulknife|WoW']));
+    const rogue = await made.classOption('Rogue', source);
+    const knife = await made.subclassOf('Soulknife', await made.classOption('Rogue', parent));
+    expect(await made.offered(rogue.id)).toContain(`Soulknife|${parent}|Rogue|${parent}`);
+    await made.takeClasses([[ID, rogue, 3]]);
+    await made.takeSubclass(ID, knife);
+    expect((await made.unchanged()).after.build.classes).toMatchObject([{ origin: { catalogId: rogue.id }, subclass: { catalogId: knife.id } }]);
+  });
+
   test('a Warrior takes Eldritch Knight and casts from its list with third-caster slots', async () => {
     const made = await world(pinnedClasses(['warrior', 'WoW'], ['fighter', 'XPHB', 'Eldritch Knight|XPHB'], ['wizard', 'XPHB']));
     const [warrior, fighter] = [await made.classOption('Warrior', 'WoW'), await made.classOption('Fighter', 'XPHB')];

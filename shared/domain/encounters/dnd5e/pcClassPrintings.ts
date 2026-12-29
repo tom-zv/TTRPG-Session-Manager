@@ -35,6 +35,14 @@ export const FIGHTER_MARK = PC_EFFECT_MARK + "fighter=";
 export const fighterMarks = (option: PcCatalogOptionDetail): string[] =>
   fighterPrinting(option) ? [FIGHTER_MARK + option.source] : [];
 
+// WoW p55 directs the player to the revised Rogue.
+const roguePrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
+  && row.name === "Rogue" && (row.source === "XPHB" || row.source === "WoW");
+
+export const ROGUE_MARK = PC_EFFECT_MARK + "rogue=";
+export const rogueMarks = (option: PcCatalogOptionDetail): string[] =>
+  roguePrinting(option) ? [ROGUE_MARK + option.source] : [];
+
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [
   { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },
@@ -47,6 +55,11 @@ export const classPrintings: readonly ClassPrinting[] = [
     names: ["Fighter", "Warrior"], printing: fighterPrinting,
     holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(FIGHTER_MARK))
       || (!!linked && linked.id === origin.catalogId && fighterPrinting(linked)),
+  },
+  {
+    names: ["Rogue"], printing: roguePrinting,
+    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(ROGUE_MARK))
+      || (!!linked && linked.id === origin.catalogId && roguePrinting(linked)),
   },
   { names: ["Monk"], printing: monkPrinting, holds: holdsMonk },
   {
