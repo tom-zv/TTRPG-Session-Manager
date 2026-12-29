@@ -9,6 +9,8 @@ const shared = fromRoot('./shared');
 
 export default defineConfig({
   test: {
+    // Flag expensive cases in the reporter independently of the deadline for a stuck test.
+    slowTestThreshold: 2_000,
     // Concurrent jsdom workers can exhaust memory on high-core-count machines. More workers than
     // CPUs (CI has 4) finish no sooner, but slow each test down until it reaches its time limit.
     maxWorkers: Math.min(parallelSuites ? 7 : 8, availableParallelism()),
@@ -22,6 +24,7 @@ export default defineConfig({
         resolve: { alias: { shared } },
         test: {
           name: 'shared',
+          testTimeout: 10_000,
           include: ['shared/**/*.test.ts'],
           exclude: ['**/node_modules/**'],
           environment: 'node',
@@ -31,6 +34,7 @@ export default defineConfig({
         resolve: { alias: { src: fromRoot('./server/src'), shared } },
         test: {
           name: 'server',
+          testTimeout: 10_000,
           env: noVaultToolsEnv,
           // The encounter properties are CPU-bound. Give them their own worker limit when
           // another check is running. Vitest requires one worker limit per sequence group.
@@ -44,6 +48,7 @@ export default defineConfig({
         resolve: { alias: { src: fromRoot('./server/src'), shared } },
         test: {
           name: 'server-int',
+          testTimeout: 15_000,
           // Each worker replaces the port with its own server's (support/workerDatabase.ts).
           env: { ...testDatabaseEnv, DB_PORT: NO_DATABASE_PORT },
           globalSetup: ['server/tests/support/globalSetup.ts'],
@@ -60,6 +65,7 @@ export default defineConfig({
         resolve: { alias: { src: fromRoot('./client/src'), shared } },
         test: {
           name: 'client',
+          testTimeout: 10_000,
           include: ['client/src/**/*.test.{ts,tsx}'],
           environment: 'jsdom',
           setupFiles: ['client/src/test/setup.ts'],

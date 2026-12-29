@@ -39,11 +39,12 @@ const bindSchedulerTasks = () => {
   Object.defineProperty(scheduler, tasksInCallerContext, { value: true });
 };
 bindSchedulerTasks();
-const { cleanup, getByRole } = await import("@testing-library/react");
+const { cleanup, configure, getByRole } = await import("@testing-library/react");
+configure({ asyncUtilTimeout: 3_000 });
 
 // The first role query that meets an element compiles the selector of every ARIA role, once per file:
 // about 45 ms idle and 100 to 300 ms on a contended CPU. Left to the tests, the first one in the file
-// pays it inside its first `findByRole`, out of the 1,000 ms that has to cover the page's own load.
+// pays it inside its first `findByRole`, using up part of the page load deadline.
 const compileRoleSelectors = () => {
   const host = document.createElement("div");
   host.append(document.createElement("button"));
