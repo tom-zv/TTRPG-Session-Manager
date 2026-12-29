@@ -162,11 +162,11 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   useEffect(() => {
     if (!fromSheet || covered) return;
     setFromSheet(undefined);
-    const actor = targets?.members.find(member => member.instanceId === fromSheet.instanceId && member.templateId === fromSheet.templateId);
-    if (actor && fromSheet.scope === targets?.scope && controlsEntity(controller.viewer, actor)) {
-      targets.begin("use", undefined, "", targets.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
+    const actor = selection?.members.find(member => member.instanceId === fromSheet.instanceId && member.templateId === fromSheet.templateId);
+    if (actor && fromSheet.scope === selection?.scope && controlsEntity(controller.viewer, actor)) {
+      selection.begin("use", undefined, "", selection.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
     }
-  });
+  }, [fromSheet, covered, controller.viewer, selection]);
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
   if (editor.pick?.suggestion && !editor.pick.moved && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });

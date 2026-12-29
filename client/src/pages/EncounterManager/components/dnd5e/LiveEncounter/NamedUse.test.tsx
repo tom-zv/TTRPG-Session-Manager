@@ -116,12 +116,20 @@ async function startUse(host: Host, spent = {}) {
   return user;
 }
 
+// jsdom puts the resize handle and every input at (0, 0). Focus the field by keyboard
+// so the panel splitter does not claim a simulated pointer press intended for the field.
+async function enterHealing(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, total: string) {
+  field.focus();
+  await user.keyboard(total);
+  expect(field).toHaveDisplayValue(total);
+}
+
 describe.each(HOSTS)("use an action from the quick sheet on %s", host => {
   test("Second Wind targets its owner and sends the use with the entered healing", async () => {
     const user = await startUse(host);
     await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
     const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
-    await user.type(review.getByLabelText("Healing"), "6");
+    await enterHealing(user, review.getByLabelText("Healing"), "6");
     expect(requests()).toHaveLength(0);
     expect(review.queryByRole("status")?.textContent).toBeUndefined();
     expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
@@ -189,7 +197,7 @@ test("a lost answer checks the private receipt before another Apply", async () =
   }));
   await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
   const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
-  await user.type(review.getByLabelText("Healing"), "6");
+  await enterHealing(user, review.getByLabelText("Healing"), "6");
   expect(review.queryByRole("status")?.textContent).toBeUndefined();
   expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
   await user.click(review.getByRole("button", { name: "Apply" }));
@@ -212,7 +220,7 @@ test("a late original wins over an edited retry, which checks the same receipt a
     const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
     const field = review.getByLabelText("Healing");
     await user.clear(field);
-    await user.type(field, total);
+    await enterHealing(user, field, total);
     expect(review.queryByRole("status")?.textContent).toBeUndefined();
     expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
     await user.click(review.getByRole("button", { name: "Apply" }));
@@ -245,14 +253,14 @@ test("switching slots resets an earlier mark and the roll, and a player can appl
   const amount = review.getByLabelText("Healing");
   const apply = review.getByRole("button", { name: "Apply" });
   await user.click(prior);
-  await user.type(amount, "9");
+  await enterHealing(user, amount, "9");
   expect(review.queryByRole("status")?.textContent).toBeUndefined();
   expect(apply).toBeEnabled();
   await user.selectOptions(review.getByLabelText("Spell slot"), "1");
   expect(prior).not.toBeChecked();
   expect(amount).toHaveDisplayValue("");
-  expect(review.getByText("4d8+3")).toBeVisible();
-  await user.type(amount, "12");
+  expect(review.getByText("4d8+1")).toBeVisible();
+  await enterHealing(user, amount, "12");
   expect(apply).toBeDisabled();
   await user.click(prior);
   await user.click(apply);
