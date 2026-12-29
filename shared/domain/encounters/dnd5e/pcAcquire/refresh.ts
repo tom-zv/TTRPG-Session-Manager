@@ -18,7 +18,10 @@ import {
 } from "./pools.js";
 import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcReleaseScionPick, pcGivenBranch, pcGivenCopy, pcHeldFeatSources, pcSlotFeats, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import {
+  bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
+  pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
+} from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcWithFeatHeirs } from "./sharedFeats.js";
@@ -107,14 +110,15 @@ function withRuleNames(before: PcBuild, after: PcBuild, ref: PcOriginRef): PcBui
   }, after);
 }
 
-const SCION_LINE = pcSpellKey("dread-allegiance", "previous-pick");
-
 /** Either Update can come first. Move the subclass's marked copy to its feature, leaving the spell in place
  * until the feature's review compares it with the selected branch. Keep source IDs, overrides and manual spells. */
 function withScionCantrip(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail): PcBuild {
   const old = pcReleaseScionPick(build, ref, option);
   if (!old) return build;
-  const { next, feature, classId, alternativeId, id } = old;
+  const { next, transfer, id } = old;
+  // With no answered feature, retire the pick before normal refresh can clear the list's Intelligence.
+  if (!transfer) return pcReconcileSpellGrants(build, pcRetireScionCantrip(next, id));
+  const { feature, classId, alternativeId } = transfer;
   const grant = pcSpellMark(id, SCION_LINE, 3, "classLevel", undefined, { groupId: "dread-allegiance", alternativeId });
   return {
     ...next,

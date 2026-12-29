@@ -44,9 +44,9 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     build.classes[0].subclass = pcBuildOrigin(subclass);
     const sheet = { ...start, build };
     // Include an older feature taken directly, before it followed a class through its spells.
-    const take = (answers?: PcFeatureChoice[], direct = false) => app.saved([...acquire,
-      app.asks(sheet, subclass, answers), ...(direct ? [] : [app.asks(sheet, entry)]),
-      app.asks(sheet, dread, choose(gods[0][0]))], { build });
+    const take = (answers?: PcFeatureChoice[], feature: 'given' | 'direct' | 'open' | 'absent' = 'given') => app.saved([...acquire,
+      app.asks(sheet, subclass, answers), ...(['given', 'open'].includes(feature) ? [app.asks(sheet, entry)] : []),
+      ...(['given', 'direct'].includes(feature) ? [app.asks(sheet, dread, choose(gods[0][0]))] : [])], { build });
     return { ...app, take, data, options, subclass, dread, spells };
   }
 
@@ -98,7 +98,7 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     ['XPHB', 0, true], ['WoW', 0, false], ['XPHB', 1, false], ['WoW', 1, true],
   ] as const)('a %s Scion with Bane and old pick %i reviews the correction before Update (subclass first %s)', async (source, index, subclassFirst) => {
     const app = await scion(source, earlier);
-    const held = await app.take([picks(oldPick, ['picked', gods[index][1], { spellId: app.spells[index] }])], source === 'WoW');
+    const held = await app.take([picks(oldPick, ['picked', gods[index][1], { spellId: app.spells[index] }])], source === 'WoW' ? 'direct' : 'given');
     const feature = held.build.features.find(row => row.source.catalogId === app.dread.id)!;
     const ref = `feature:${feature.id}` as const;
     feature.sourceParagraphs = feature.paragraphs;
@@ -145,6 +145,73 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     const switched = await app.saved([app.asks(result, dread, choose(gods[2][0]), feature.id)]);
     expect(switched.build.spellSources.flatMap(row => row.spells)).toMatchObject([...custom, manual, { spellId: app.spells[2] }]);
     expect(switched.entity.resistances?.map(row => row.damageType)).toEqual(['necrotic']);
+  });
+
+  async function notedPick(feature: 'given' | 'open' | 'absent') {
+    const app = await scion('XPHB', earlier);
+    const held = await app.take([picks(oldPick, ['picked', 'Blade Ward', { spellId: app.spells[1] }])], feature);
+    const list = held.build.spellSources[0];
+    const picked = list.spells[0];
+    picked.note = 'My casting notes';
+    picked.dcOverride = 16;
+    const manual = { ...picked, id: 'learned' as PcSpell['id'], note: 'My own copy' };
+    list.spells.push(manual);
+    const before = await app.saved([], { build: held.build });
+    await app.load(app.data);
+    const subclass = await app.detail(app.subclass.id, app.owner.token);
+    const update = async () => {
+      await app.command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: before.revisions.build } }).expect(200);
+      return app.read();
+    };
+    const kept = [{ ...picked, id: expect.not.stringMatching(picked.id) }, manual];
+    return { app, before, subclass, update, kept, list };
+  }
+
+  test.each(['open', 'absent'] as const)('subclass Update preserves edits and same-list Intelligence with the allegiance %s', async state => {
+    const { app, before, subclass, update, kept, list } = await notedPick(state);
+    const held = before.build.features.find(row => row.source.catalogId === app.dread.id);
+    expect(held?.choices).toEqual(state === 'open' ? [] : undefined);
+    const preview = refreshPcOrigin(before.build, `subclass:${ID}`, subclass)!;
+    const updated = await update();
+    for (const build of [updated.build, preview]) {
+      expect(build.spellSources).toMatchObject([{ id: list.id, ability: 'int', spells: kept }]);
+      expect(build.classes[0].subclass?.choices).toEqual([]);
+    }
+    const dread = await app.detail(app.dread.id, app.owner.token);
+    const chosen = await app.saved([app.asks(updated, dread, choose(gods[2][0]), held?.id)]);
+    expect(chosen.build.spellSources).toMatchObject([{ id: list.id, ability: 'int', spells: kept },
+      { ability: 'int', spells: [{ spellId: app.spells[2] }] }]);
+  });
+
+  test('two older Scions transfer only to their own linked feature, never to an ambiguous one', async () => {
+    const { app, before, subclass, kept, list } = await notedPick('given');
+    const build = before.build;
+    const other = 'second' as PcClassId;
+    const rogue = app.options.find(row => row.kind === 'class' && row.source === 'WoW')!;
+    build.classes.push({ id: other, origin: pcBuildOrigin(rogue), level: 3, hitDie: 8, subclass: pcBuildOrigin(subclass) });
+    const held = build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const review = () => refreshPcOrigin(build, `subclass:${ID}`, subclass)!;
+    const second = { ...held, id: 'other-god' as PcFeatureId, classId: other };
+    build.features.push(second);
+    expect(review().spellSources).toMatchObject([{ id: list.id, featureId: held.id, spells: list.spells }]);
+    delete held.classId;
+    const ambiguous = review();
+    expect(ambiguous.spellSources).toMatchObject([{ id: list.id, ability: 'int', spells: kept }]);
+    expect(ambiguous.spellSources[0].featureId).toBeUndefined();
+    expect(ambiguous.features).toEqual(build.features);
+  });
+
+  test('changing god between the subclass and feature Updates preserves the edited old pick as a manual spell', async () => {
+    const { app, update, kept, list } = await notedPick('given');
+    const updated = await update();
+    const feature = updated.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const dread = await app.detail(app.dread.id, app.owner.token);
+    const changed = await app.saved([app.asks(updated, dread, choose(gods[2][0]), feature.id)]);
+    const expected = [{ id: list.id, ability: 'int', spells: [...kept, { spellId: app.spells[2] }] }];
+    expect(changed.build.spellSources).toMatchObject(expected);
+    expect(changed.entity.resistances?.map(row => row.damageType)).toEqual(['necrotic']);
+    await app.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: changed.revisions.build } }).expect(200);
+    expect((await app.read()).build.spellSources).toMatchObject(expected);
   });
 
   test('changing allegiance before reviewing the new import replaces the old subclass pick too', async () => {
