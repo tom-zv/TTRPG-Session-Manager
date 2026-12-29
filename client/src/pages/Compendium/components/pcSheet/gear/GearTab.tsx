@@ -484,7 +484,8 @@ function Charges({ row }: { row: PcInventoryRow }) {
 /**
  * What the row adds to the sheet now ("+1 to Armor Class"), what waits for equipping or attuning, and
  * its weapon's suggested attack with "Add attack", which puts it into the build's attacks. A copy added
- * before attacks followed their item says how it differs and can be brought up to date.
+ * before attacks followed their item, or from the item the row was linked to before, says how it differs and can be brought up
+ * to date.
  */
 function RowRules({ row }: { row: PcInventoryRow }) {
   const adapter = usePcSheetAdapter();
@@ -511,7 +512,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
     if (!suggested) return;
     void command.submit(() => {
       const from = adapter.latest?.() ?? sheet;
-      const attacks = from.build.attacks.map(attack => attack.id === suggested.id && !attack.followsItem ? pcUpdatedWeaponCopy(attack, suggested.stored) : attack);
+      const attacks = from.build.attacks.map(attack => attack.id === suggested.id ? pcUpdatedWeaponCopy(attack, suggested.stored) : attack);
       return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks } });
     }, { describe: () => `${suggested.name} updated in Actions.` });
   };
@@ -535,7 +536,9 @@ function RowRules({ row }: { row: PcInventoryRow }) {
       {suggested && (added ? (
         <>
           <p className={styles.waiting}>
-            Its attack is in your Actions{outdated ? ` with ${outdated.saved}. The weapon now has ${outdated.current}.` : "."}
+            {!outdated ? "Its attack is in your Actions."
+              : outdated.replaced ? `Its attack in your Actions is from the item linked before, with ${outdated.saved}. This weapon has ${outdated.current}.`
+                : `Its attack is in your Actions with ${outdated.saved}. The weapon now has ${outdated.current}.`}
           </p>
           {outdated && context.capabilities.editBuild && (
             <span className={styles.rowActions}>

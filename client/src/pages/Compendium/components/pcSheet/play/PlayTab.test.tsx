@@ -765,7 +765,7 @@ describe("Choosing what Actions and Limited uses show", () => {
   });
 
   describe("an added weapon whose bonuses the sheet adds", () => {
-    const blade = { rowId: "r-blade", name: "Rune Blade", quantity: 1, equipped: true, rules: { category: "melee weapon",
+    const blade = { rowId: "r-blade", name: "Rune Blade", quantity: 1, equipped: true, itemId: 40, rules: { category: "melee weapon",
       weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" }, effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 } as const] } };
     const armed = () => {
       const sheet = reprojectSheet(nerisVoss, { inventory: [blade] });
@@ -802,7 +802,7 @@ describe("Choosing what Actions and Limited uses show", () => {
       await user.click(form.getByRole("button", { name: "Save attack" }));
       await waitFor(() => expect(recorder.saves).toHaveLength(1));
       const { build } = recorder.saves[0];
-      expect(build.attacks[0]).toMatchObject({ followsItem: true, roll: { adjustment: 2 } });
+      expect(build.attacks[0]).toMatchObject({ followsItem: sheet.build.attacks[0].followsItem, roll: { adjustment: 2 } });
       expect(reprojectSheet(sheet, { build }).calculated.attacks[0].rollValue).toBe(Number(sheet.calculated.attacks[0].rollValue) + 2);
     });
   });

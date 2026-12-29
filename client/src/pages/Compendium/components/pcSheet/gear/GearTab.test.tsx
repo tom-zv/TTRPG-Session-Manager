@@ -1177,7 +1177,7 @@ describe("Item effects on gear rows", () => {
     expect(expectedRevision).toBe(sheet.revisions.build);
     expect(build.attacks).toHaveLength(sheet.build.attacks.length + 1);
     const added = build.attacks.at(-1)!;
-    expect(added).toMatchObject({ id: "item:r-blade", name: "Rune Blade", followsItem: true, roll: { kind: "attack" } });
+    expect(added).toMatchObject({ id: "item:r-blade", name: "Rune Blade", followsItem: 40, roll: { kind: "attack" } });
     expect(added.roll).not.toHaveProperty("adjustment");
     const [suggested] = sheet.calculated.suggestedAttacks;
     expect(reprojectSheet(sheet, { build }).calculated.attacks.at(-1)).toMatchObject({ rollValue: suggested.rollValue, damageValues: suggested.damageValues });
@@ -1225,9 +1225,42 @@ describe("Item effects on gear rows", () => {
       await waitFor(() => expect(recorder.saves).toHaveLength(1));
       const { build } = recorder.saves[0];
       expect(build.attacks.map(attack => attack.id)).toEqual(sheet.build.attacks.map(attack => attack.id));
-      expect(build.attacks[0]).toMatchObject({ followsItem: true, name: "Old Faithful", notes: "Hums", featureId: linked });
+      expect(build.attacks[0]).toMatchObject({ followsItem: 40, name: "Old Faithful", notes: "Hums", featureId: linked });
       expect(build.attacks.slice(1)).toEqual(sheet.build.attacks.slice(1));
       expect(shown(reprojectSheet(sheet, { build }))).toBe(`+${rollValue} to hit, ${damageValues[0].expression}`);
+      await waitFor(() => expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument());
+    });
+
+    test("the player's damage type and fixed total stay: neither is a difference, and the button keeps both", async () => {
+      const user = userEvent.setup();
+      const own = (sheet: PcSheet) => reprojectSheet(sheet, { build: { ...sheet.build, attacks: sheet.build.attacks.map((attack, index) => index ? attack : {
+        ...attack, roll: { ...attack.roll, override: 9 } as PcAttack["roll"], damage: [{ ...attack.damage[0], type: "fire" }],
+      }) } });
+      const same = renderGear(own(copied(plus(1))));
+      expect(row("Rune Blade")).toHaveTextContent("Its attack is in your Actions.");
+      same.unmount();
+
+      const sheet = own(copied(plus(3)));
+      const { recorder } = renderGear(sheet);
+      expect(row("Rune Blade")).toHaveTextContent(/with \+9 to hit, 1d8\S*\. The weapon now has \+9 to hit, 1d8/);
+      await user.click(screen.getByRole("button", { name: "Update attack: Rune Blade" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(recorder.saves[0].build.attacks[0]).toMatchObject({ roll: { override: 9 }, damage: [{ type: "fire" }] });
+    });
+
+    test("a row linked to another weapon says so, and the button adopts that weapon", async () => {
+      const user = userEvent.setup();
+      const first = effectsSheet([runeBlade({ equipped: true })]);
+      const { stored } = first.calculated.suggestedAttacks[0];
+      const bow = runeBlade({ equipped: true, itemId: 77, rules: {
+        category: "ranged weapon", weapon: { damage: { dice: "1d8", type: "piercing" }, weaponCategory: "martial", range: "150/600 ft" },
+      } });
+      const sheet = reprojectSheet(effectsSheet([bow]), { build: { ...first.build, attacks: [stored] } });
+      const { recorder } = renderGear(sheet);
+      expect(row("Rune Blade")).toHaveTextContent(/from the item linked before, with .*slashing\. This weapon has .*piercing, 150\/600 ft\./);
+      await user.click(screen.getByRole("button", { name: "Update attack: Rune Blade" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(recorder.saves[0].build.attacks[0]).toMatchObject({ followsItem: 77, range: "150/600 ft", roll: { ability: "dex" }, damage: [{ type: "piercing" }] });
       await waitFor(() => expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument());
     });
 

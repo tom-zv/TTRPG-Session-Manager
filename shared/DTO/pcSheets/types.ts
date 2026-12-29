@@ -365,10 +365,11 @@ type PcAttackRoll =
 export interface PcAttack {
   id: PcAttackId;
   /**
-   * An attack added from Gear (`item:<row>`) whose numbers are the weapon's own and the player's. The sheet adds the held
-   * fighting style and the item's bonuses when it calculates. Absent: the numbers are complete as they are.
+   * The catalog item an attack added from Gear (`item:<row>`) follows: its numbers are the weapon's own and the player's, and
+   * the sheet adds the held fighting style and the item's bonuses when it calculates. With another item linked to the row
+   * the attack stays at those numbers. Absent: the numbers are complete as they are.
    */
-  followsItem?: true;
+  followsItem?: number;
   name: string;
   timing: PcTiming;
   roll: PcAttackRoll;
@@ -724,7 +725,10 @@ export interface PcCalculatedSheet {
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & {
     rowId: PcInventoryRowId;
-    /** The attack to add: the weapon alone, marked `followsItem`, before a style, a bonus, Martial Arts or an infusion. */
+    /**
+     * The attack to add: the weapon alone, marked `followsItem`, before a style, a bonus, Martial Arts or an infusion. A
+     * weapon with no catalog link has nothing to follow, so its attack holds the style and the bonus and no mark.
+     */
     stored: PcAttack;
   })[];
   /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */

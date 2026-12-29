@@ -24,7 +24,7 @@ import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
+  overruleItemArmorClass, pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
 import { pcSpellItemBonuses } from "./pcCastingItems.js";
@@ -421,7 +421,7 @@ export function calculatePcSheet(
   entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [], conditions?: PaladinConditions,
 ): PcCalculatedSheet {
   const picks = pcItemPicks(build, items);
-  const wielder = { classes: build.classes, story: { alignment: build.story.alignment ?? entity.alignment } };
+  const wielder = pcItemWielder(build, entity.alignment);
   const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items, picks, wielder);
   const context = pcCapacityContext(build, entity.abilityScores, itemModifiers);
   const { characterLevel: level, derivedProficiency, proficiency, scores, modifiers } = context;
@@ -492,7 +492,7 @@ export function calculatePcSheet(
     dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const suggested = suggestedAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
-  const added = addedWeaponAttacks(wornRows, modifiers, build, effects.weaponRules, ownShield > 0);
+  const added = addedWeaponAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = pcSpellItemBonuses(itemModifiers);
   const attackBonus = effects.attackBonus ?? 0;
@@ -542,11 +542,11 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass + paladinCover, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
-    attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, [
+    attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, wielder, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks, wielder),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
     ]), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
-    suggestedAttacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), true), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
+    suggestedAttacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, wielder, suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), true), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length), stored: added[index],
       })),

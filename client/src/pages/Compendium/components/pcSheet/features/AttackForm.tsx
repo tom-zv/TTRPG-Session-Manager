@@ -32,7 +32,7 @@ function parseDamage(text: string): Pick<Damage, "dice" | "flat" | "expression">
 
 /** What the sheet adds to the numbers of an attack that follows its item, which the form does not hold. */
 function sheetBonus(attack: PcAttack | undefined, shown: PcAttack | undefined): string | undefined {
-  if (!attack?.followsItem || attack.roll.kind !== "attack" || shown?.roll.kind !== "attack") return undefined;
+  if (attack?.followsItem === undefined || attack.roll.kind !== "attack" || shown?.roll.kind !== "attack") return undefined;
   const [own, read] = [attack.damage[0], shown.damage[0]];
   const hit = attack.roll.override === undefined ? (shown.roll.adjustment ?? 0) - (attack.roll.adjustment ?? 0) : 0;
   const damage = own && read && own.expression === undefined && !own.dice === !read.dice ? (read.flat ?? 0) - (own.flat ?? 0) : 0;

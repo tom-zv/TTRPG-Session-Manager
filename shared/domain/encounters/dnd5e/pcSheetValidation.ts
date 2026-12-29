@@ -274,7 +274,7 @@ const attackRoll = taggedVariant<PcAttack["roll"]["kind"]>("kind", {
   manual: object({ kind: choices("manual"), text: longText }),
 });
 const attack = object<PcAttack>({
-  id: featureId, followsItem: optional(confirmed), name: label, timing, roll: attackRoll,
+  id: featureId, followsItem: optional(catalogId), name: label, timing, roll: attackRoll,
   damage: list(object({
     type: label, dice: optional(object({
       count: integer(1, PC_LIMITS.combatBonus), sides: integer(2, PC_LIMITS.combatBonus), cantripScaling: optional(choices("dice", "beams")),

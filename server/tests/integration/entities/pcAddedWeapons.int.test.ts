@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { ItemListResult } from "shared/domain/dnd5e/item.js";
 import type { PcAttack, PcBuild, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { import5eToolsItems } from "src/imports/5etools/5eToolsItemImportService.js";
 import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.js";
 import { asToken } from "../../support/http.js";
@@ -20,10 +21,10 @@ async function world() {
   const app = await pinnedWorld({
     classFile: pinnedClasses(["ranger", "XPHB"]), throughLevel: 2, baseItems: base.baseitem, feats: records("feats").feat.filter(taken("Archery")),
   });
-  const plan = buildItemImportPlan({ base: { ...base, baseitem: base.baseitem.filter(taken("Longbow")) }, items: { item: [] }, variants: { magicvariant: [] } });
+  const plan = buildItemImportPlan({ base: { ...base, baseitem: base.baseitem.filter(row => taken("Longbow")(row) || taken("Longsword")(row)) }, items: { item: [] }, variants: { magicvariant: [] } });
   expect((await import5eToolsItems(plan, { revision: "pinned" })).failed).toBe(0);
   const listed = await asToken(app.http.get("/api/dnd5e/items?specifics=true&limit=100"), app.gm.token).expect(200);
-  const itemId = (listed.body as ItemListResult).items.find(item => item.name === "Longbow")!.id;
+  const itemId = (name: string) => (listed.body as ItemListResult).items.find(item => item.name === name)!.id;
 
   const [ranger, archery] = [await app.option("class", "Ranger"), await app.option("feat", "Archery")];
   const style = ranger.choices.find(choice => "filter" in choice && "families" in choice.filter && choice.filter.families.includes("FS"))!.key;
@@ -36,7 +37,8 @@ async function world() {
   const learnArchery = () => level(2, [picks(style, [`new-${archery.id}`, "Archery", { catalogId: archery.id }])]);
   const forget = () => app.undo(2, [ranger, archery]);
 
-  const carry = (equipped: boolean, rowId?: string) => app.replaceInventory([{ name: "Longbow", quantity: 1, itemId, equipped, ...(rowId ? { rowId } : {}) }]);
+  const carry = (equipped: boolean, rowId?: string, item = "Longbow", name = item) =>
+    app.replaceInventory([{ name, quantity: 1, itemId: itemId(item), equipped, ...(rowId ? { rowId } : {}) }]);
   const put = async (edit: (build: PcBuild) => PcBuild) => {
     const sheet = await app.read();
     return app.save({ expectedRevision: sheet.revisions.build, build: edit(sheet.build) }, app.owner.token);
@@ -86,15 +88,39 @@ describe.skipIf(!existsSync(pinnedData))("an attack added from Gear", () => {
     expect(line(await made.read())).toEqual(["+4 1d8+2"]);
   });
 
+  test("a Gear row linked to another weapon leaves the attack at its own numbers, and the replacement can be adopted", async () => {
+    const made = await world();
+    await made.level(1);
+    await made.learnArchery();
+    await made.carry(true, undefined, "Longsword");
+    const sword = await made.add();
+    const own = line(await made.read());
+    const { rowId } = (await made.read()).inventory.items[0];
+    for (const equipped of [true, false]) {
+      // The same row, as Change catalog link saves it.
+      await made.carry(equipped, rowId, "Longbow", "Longsword");
+      const [player, gm] = [await made.read(), await made.read(made.gm.token)];
+      expect([player.inventory.items[0].rowId, line(player), line(gm)]).toEqual([rowId, own, own]);
+    }
+    await made.carry(true, rowId, "Longbow", "Trusty");
+    const { calculated: { suggestedAttacks: [{ stored }] } } = await made.read();
+    await made.send(attack => pcUpdatedWeaponCopy(attack, stored)).then(response => expect(response.status).toBe(200));
+    const adopted = await made.read();
+    expect([line(adopted), adopted.build.attacks[0]]).toMatchObject([["+6 1d8+2"], { name: sword.name, roll: { ability: "dex" }, damage: [{ type: "piercing" }] }]);
+    // A rename and an equip change are no new link.
+    await made.carry(false, rowId, "Longbow", "Renamed");
+    expect(line(await made.read())).toEqual(["+6 1d8+2"]);
+  });
+
   test("a save that leaves the mark out keeps the total, and one that also changes the numbers is refused, whichever total it means", async () => {
     const made = await world();
     await made.level(1);
     await made.learnArchery();
     await made.carry(true);
-    await made.add();
+    const stored = await made.add();
     const renamed = await made.send(attack => ({ ...unmarked(attack), name: "Old bow", notes: "Hums" }));
     expect(renamed.status).toBe(200);
-    expect([line(renamed.body as PcSheet), (await made.read()).build.attacks[0]]).toMatchObject([["+6 1d8+2"], { name: "Old bow", notes: "Hums", followsItem: true }]);
+    expect([line(renamed.body as PcSheet), (await made.read()).build.attacks[0]]).toMatchObject([["+6 1d8+2"], { name: "Old bow", notes: "Hums", followsItem: stored.followsItem }]);
 
     const before = await made.stored();
     // A client that kept only the fields it knows and added 1, and one that still held a complete copy with Archery's 2 in it.

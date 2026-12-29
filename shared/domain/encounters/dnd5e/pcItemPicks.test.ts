@@ -29,6 +29,7 @@ const row = (rowId: string, category: string, effects?: ItemEffect[], more: Part
 const mail = row("Chain Mail", "heavy armor", [{ kind: "armorClass", mode: "base", value: 16, dexCap: 0 }]);
 const shield = row("Shield", "shield", [{ kind: "armorClass", mode: "bonus", value: 2 }]);
 const arm = (rowId: string, category: string, properties: string[], effects?: ItemEffect[]) => row(rowId, category, undefined, {
+  itemId: 1 + rowId.length,
   rules: { category, ...(effects ? { effects } : {}), weapon: { name: rowId, damage: { dice: "1d8", type: "piercing" }, weaponCategory: "martial", properties } },
 });
 const sword = arm("Longsword", "melee weapon", []);

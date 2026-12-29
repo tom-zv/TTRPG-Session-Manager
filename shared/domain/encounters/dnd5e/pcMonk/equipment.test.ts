@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcBuild, PcFeature, PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { option } from "../pcAcquire/fixtures.testSupport.js";
 import { pcWithOptionMarks } from "../pcAcquire/marks.js";
+import { pcItemPickMark } from "../pcItemPicks.js";
 import { pcMonk } from "./grants.js";
 import { kenseiIssue, otherKenseiPicks } from "./kensei.js";
 import { attempt, feature, focusId, held, marked, rest, sheetOf, use } from "./monk.testSupport.js";
@@ -13,7 +14,7 @@ const weapon = (name: string, dice: string, weaponCategory: "simple" | "martial"
 const handCrossbow = weapon("Hand Crossbow", "1d6", "martial", true, ["Light"]);
 const spear = weapon("Spear", "1d6", "simple", false, ["Thrown"]);
 const bow = weapon("Longbow", "1d8", "martial", true, ["Heavy", "Two-Handed"]);
-const sword = weapon("Longsword", "1d8", "martial", false);
+const sword: PcInventoryRow = { ...weapon("Longsword", "1d8", "martial", false), itemId: 11 };
 const net: PcInventoryRow = { rowId: "net", name: "Net", quantity: 1, equipped: true, rules: { category: "ranged weapon" } };
 const shield: PcInventoryRow = { ...net, name: "Shield", rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } };
 const pick = (key: string, type: string) => ({ key: `kensei-${key}`, selections: [{ key: `weapon:${type}`, label: type }] });
@@ -168,6 +169,35 @@ describe("Kensei", () => {
     expect(sheetOf(added, { inventory: [sword] }).calculated.attacks[0].rollValue).toBe(10);
     expect(sheetOf(build, { play: sharp.play, inventory: [{ ...enchanted, rowId: sword.rowId }] })
       .calculated.suggestedAttacks[0].rollValue).toBe(11);
+  });
+
+  test("a stowed weapon that follows its item reads in every benefit as it does when equipped, and takes Sharpen only where the drawn one would", () => {
+    const infusion: PcFeature = {
+      id: "infusion" as PcFeature["id"], name: "Enhanced Weapon", category: "class", choices: [], paragraphs: [], itemRowId: sword.rowId,
+      source: { name: "Enhanced Weapon", catalogId: 7, applied: [pcItemPickMark({ bond: "infusion", items: ["weapon"], bonus: { to: "weapon", amount: 1 } })] },
+    };
+    const plain = held(17, "kensei", [chosen, "sharpen"]);
+    const infused = { ...plain, features: [...plain.features, infusion] };
+    const attack = sheetOf(plain, { inventory: [sword] }).calculated.suggestedAttacks[0].stored;
+    const line = (build: PcBuild, play: PcSheet["play"], equipped: boolean, copy: PcAttack = attack) => {
+      const [shown] = sheetOf({ ...build, attacks: [copy] }, { play, inventory: [{ ...sword, equipped }, tattoo] }).calculated.attacks;
+      return [shown.rollValue, shown.damageValues, shown.range];
+    };
+    const { play: sharp } = use(sheetOf({ ...plain, attacks: [attack] }, { inventory: [{ ...sword, equipped: false }, tattoo] }), "sharpen", "3", { choices: [sword.rowId] });
+    const { play: both } = use(sheetOf(plain, { play: sharp, inventory: [sword, tattoo] }), "maul-tattoo", "maul");
+    for (const build of [plain, infused]) for (const play of [sharp, both]) {
+      expect(line(build, play, false)).toEqual(line(build, play, true));
+    }
+    expect(line(plain, both, false)).toEqual([13, [{ type: "piercing", expression: "1d12+7" }, { type: "force", expression: "1d6" }], "15 ft"]);
+    expect(line(infused, sharp, false)[0]).toBe(11);
+    const offered = (build: PcBuild, equipped: boolean) => attempt(sheetOf({ ...build, attacks: [attack] }, { inventory: [{ ...sword, equipped }] }), "sharpen", "3", { choices: [sword.rowId] }).ok;
+    expect([offered(plain, false), offered(infused, false), offered(infused, true)]).toEqual([true, false, false]);
+    // A copy that does not follow gets nothing while it is put away, as before.
+    const copy = { ...attack, followsItem: undefined };
+    expect(line(infused, both, false, copy)).toEqual([5, [{ type: "piercing", expression: "1d8-1" }], undefined]);
+    // The benefits of the row do not reach the attack of an item that is no longer linked.
+    const other = sheetOf({ ...plain, attacks: [attack] }, { play: both, inventory: [{ ...sword, itemId: 12 }, tattoo] }).calculated.attacks[0];
+    expect([other.rollValue, other.damageValues.length]).toEqual([5, 1]);
   });
 
   test("Parry needs a held melee type, Shot a ranged attack, Accuracy any Monk weapon", () => {
