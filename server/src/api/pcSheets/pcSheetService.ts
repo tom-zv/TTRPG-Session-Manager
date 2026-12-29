@@ -8,6 +8,7 @@ import { resolveCauldron } from "./cauldron.js";
 import { reconcileArtificerBuild, resolveArtificerAction } from "./artificerService.js";
 import { writesStone, resolveStone } from "./wizardStone.js";
 import { repeatedPreparation } from "./spellPrintings.js";
+import { afterShamanRemoval } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
 import { trainsWithFaction } from "shared/domain/encounters/dnd5e/pcWarcraft/actions.js";
 import { readWizardBeast } from "./wizardBeastModel.js";
 import { withWizardPages } from "./wizardVolumes.js";
@@ -429,7 +430,8 @@ async function storeBuild(
   }
 
   const lockedPlay = workshop.original;
-  const reconciled = reconcilePcPlayState(build, paladinAfterLevel(locked.row.build, build, workshop.play), carried);
+  const leveled = paladinAfterLevel(locked.row.build, build, workshop.play);
+  const reconciled = reconcilePcPlayState(build, afterShamanRemoval(build, leveled), carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;

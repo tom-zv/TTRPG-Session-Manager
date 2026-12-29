@@ -25,6 +25,7 @@ export function trained(build: PcBuild, { subject, name }: WarcraftCourse) {
 export function trainingChoices(faction: WarcraftFaction, build: PcBuild, state: WarcraftRenown): WarcraftCourse[] {
   const options: WarcraftCourse[] = faction === "cenarion"
     ? [{ faction, subject: "language", name: "Druidic" }, { faction, subject: "skill", name: "Nature" }]
+    : faction === "earthen" ? [{ faction, subject: "language", name: "Kalimag" }]
     : [...languages.map(name => ({ faction, subject: "language" as const, name })),
       ...tools.map(name => ({ faction, subject: "tool" as const, name }))];
   return options.filter(choice => !trained(build, choice) && !state.courses?.some(course =>

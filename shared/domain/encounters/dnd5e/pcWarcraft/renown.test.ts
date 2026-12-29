@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
+import { druidFixture, plan, use } from "../pcDruid/fixture.testSupport.js";
 import { WIZARD_MARK } from "../pcWizard/features.js";
 import { arcanaPrice, kirinArcana } from "./arcana.js";
 import { WARCRAFT_MARK, warcraftSetting } from "./identity.js";
@@ -22,9 +23,30 @@ describe("Azeroth setting and training", () => {
     expect(renown(build, both, "kirin")).toMatchObject({ score: 0, base: 3, remaining: 0 });
   });
 
+  test("the Shaman printing contributes once and only the current Earthen Ring tier sets the discount", () => {
+    const { build, play } = pcCastingFixture("guardian");
+    build.classes[0].origin = { name: "Shaman", applied: ["effect.barbarian=XPHB", WARCRAFT_MARK + "azerothClass"] };
+    expect(renown(build, play, "earthen").enabled).toBe(false);
+    build.classes[0].origin = { name: "Renamed", applied: ["effect.barbarian=WoW", WARCRAFT_MARK + "azerothClass"] };
+    for (const [score, tier, discount] of [[2, 0, 0], [3, 1, 0], [9, 1, 0], [10, 2, 10], [24, 2, 10], [25, 3, 15], [49, 3, 15], [50, 4, 25]]) {
+      expect(renown(build, { ...play, warcraftRenown: { earthen: score - 3 } }, "earthen")).toMatchObject({ score, tier, discount, base: 3 });
+    }
+  });
+
+  test("a Druid in Beast form must leave it before casting from the Earthen Ring Charm", () => {
+    const ready = druidFixture(8, "moon", { play: { warcraftRenown: { optedIn: true, earthen: 10, earthenCharm: 1 } } });
+    ready.context.capabilities.commands.push("warcraft");
+    const beast = use(ready, { kind: "shape", form: 0 });
+    const cast = { kind: "warcraft", action: { kind: "summonElemental" } } as const;
+    expect(plan(beast, cast).ok).toBe(false);
+    expect(plan(use(beast, { kind: "leave" }), cast).ok).toBe(true);
+  });
+
   test("training respects the printed equivalents and offers only one tool per perk", () => {
     const { build } = pcCastingFixture("mastery");
+    expect(trainingChoices("earthen", build, {})).toEqual([{ faction: "earthen", name: "Kalimag", subject: "language" }]);
     build.training.languages = ["Primordial", "Deep Speech", "Druidic"];
+    expect(trainingChoices("earthen", build, {})).toEqual([]);
     const options = trainingChoices("kirin", build, { courses: [{ faction: "kirin", name: "Cittern", subject: "tool", days: 30 }] });
     const names = options.map(row => row.name);
     for (const key of ["Kalimag", "Shath'Yar", "Druidic", "Cittern", "Smith's Tools"]) expect(names).not.toContain(key);

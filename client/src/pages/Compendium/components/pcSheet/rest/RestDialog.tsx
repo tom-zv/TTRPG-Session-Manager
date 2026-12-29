@@ -35,7 +35,7 @@ type Draft = {
   arcane: Partial<Record<PcPoolId, number>>;
   holdingBook?: boolean;
   prepare?: boolean;
-  sanctuary?: boolean;
+  sanctuary?: "cenarion" | "earthen";
   paladinAwake?: boolean;
   /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
   dawn: boolean;
@@ -54,7 +54,8 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
   if (kind === "long") return { kind: "long", completed: true, ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
-    ...(draft.sanctuary && canReceiveCharm(sheet.build, sheet.play) && { cenarionSanctuary: true }),
+    ...(draft.sanctuary === "cenarion" && canReceiveCharm(sheet.build, sheet.play, "cenarion") && { cenarionSanctuary: true }),
+    ...(draft.sanctuary === "earthen" && canReceiveCharm(sheet.build, sheet.play, "earthen") && { earthenSanctuary: true }),
     ...(draft.paladinAwake && challenging(sheet) && { paladinAwake: true }),
     ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
@@ -397,9 +398,15 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
           <input type="checkbox" checked={!!draft.paladinAwake} onChange={event => setDraft({ ...draft, paladinAwake: event.target.checked })} />
           A trait let me stay conscious throughout this rest · keep Champion Challenge
         </label>}
-        {kind === "long" && canReceiveCharm(sheet.build, sheet.play) && <label className={styles.checkRow}>
-          <input type="checkbox" checked={!!draft.sanctuary} onChange={event => setDraft({ ...draft, sanctuary: event.target.checked })} />
+        {kind === "long" && canReceiveCharm(sheet.build, sheet.play, "cenarion") && <label className={styles.checkRow}>
+          <input type="checkbox" checked={draft.sanctuary === "cenarion"}
+            onChange={event => setDraft({ ...draft, sanctuary: event.target.checked ? "cenarion" : undefined })} />
           Rest in a Cenarion Circle sanctuary · gain a Charm of Restoration with 3 charges
+        </label>}
+        {kind === "long" && canReceiveCharm(sheet.build, sheet.play, "earthen") && <label className={styles.checkRow}>
+          <input type="checkbox" checked={draft.sanctuary === "earthen"}
+            onChange={event => setDraft({ ...draft, sanctuary: event.target.checked ? "earthen" : undefined })} />
+          Rest in an Earthen Ring sanctuary · gain a Charm of the Earthen Ring with 3 charges
         </label>}
         {kind === "short" && sheet.calculated.optionalRecoveries.map(({ allowanceId, allowanceLabel, restores, poolLabel, unavailable }) => (
           <label key={allowanceId} className={styles.checkRow}>

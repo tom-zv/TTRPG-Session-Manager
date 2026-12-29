@@ -12,6 +12,7 @@ import { useCommand } from "../useCommand.js";
 import { Check, Group, NumberField } from "../wizard/controls.js";
 import { Training, type FactionPanel } from "./Training.js";
 import { Cenarion } from "./Cenarion.js";
+import { EarthenRing } from "./EarthenRing.js";
 import { KirinTor } from "./KirinTor.js";
 import styles from "../wizard/Wizard.module.css";
 
@@ -28,6 +29,8 @@ export function WarcraftCampaign() {
   </>;
 }
 
+const classNames = { kirin: "Wizard", cenarion: "Druid", earthen: "Shaman" };
+
 function Standing({ panel, faction }: { panel: FactionPanel; faction: WarcraftFaction }) {
   const { locked, run, standing: { held, base, score, tier, title, discount } } = panel;
   const [value, set] = useState(score);
@@ -37,7 +40,7 @@ function Standing({ panel, faction }: { panel: FactionPanel; faction: WarcraftFa
       <NumberField label="Renown Score" value={value} onChange={set} max={PC_LIMITS.amount} />
       <Button disabled={locked || !valid} onClick={() => void run({ kind: "score", faction, score: value }, "Renown updated.")}>Save score</Button>
     </div>
-    <p>{held ? (faction === "kirin" ? "Wizard" : "Druid") + " +3" : "Class +0"}{base > (held ? 3 : 0) && " · Bastion +1"}
+    <p>{held ? classNames[faction] + " +3" : "Class +0"}{base > (held ? 3 : 0) && " · Bastion +1"}
       {" · Other " + (score >= base ? "+" : "") + (score - base)}</p>
     {tier < 4 && <p>Next tier at {[3, 10, 25, 50][tier]} Renown.</p>}
     {tier > 0 && <p>Faction members are Friendly by default.</p>}
@@ -45,7 +48,7 @@ function Standing({ panel, faction }: { panel: FactionPanel; faction: WarcraftFa
   </Group>;
 }
 
-const order: WarcraftFaction[] = ["kirin", "cenarion"];
+const order: WarcraftFaction[] = ["kirin", "cenarion", "earthen"];
 
 export function Renown() {
   const { sheet, context, inGrave } = usePcSheetAdapter();
@@ -67,11 +70,13 @@ export function Renown() {
     return true;
   };
   const panel = { sheet, standing, run, locked: command.locked };
-  const charges = sheet.play.warcraftRenown?.charm;
+  const { charm, earthenCharm } = sheet.play.warcraftRenown ?? {};
   const close = () => { display(false); command.dismiss(); report(""); };
   return <>
-    <Button size="sm" ref={anchor} aria-haspopup="dialog" onClick={() => display(true)}>
-      Renown{entries.map(row => " · " + factions[row.faction] + " " + row.standing.score)}{charges && " · Charm " + charges}
+    <Button size="sm" ref={anchor} style={{ whiteSpace: "normal" }} aria-haspopup="dialog" onClick={() => display(true)}>
+      Renown{entries.map(row => " · " + factions[row.faction] + " " + row.standing.score)}
+      {charm && (earthenCharm ? " · Restoration Charm " : " · Charm ") + charm}
+      {earthenCharm && " · Earthen Ring Charm " + earthenCharm}
     </Button>
     {open && <Dialog isOpen title="Warcraft Renown" onClose={close} returnFocusRef={anchor} keepScrollOnReturn>
       <div className={styles.dialog}>
@@ -83,7 +88,7 @@ export function Renown() {
         </div>}
         <div className={styles.body} key={faction}>
           <Standing panel={panel} faction={faction} key={standing.score} />
-          {faction === "kirin" ? <KirinTor panel={panel} /> : <Cenarion panel={panel} />}
+          {faction === "kirin" ? <KirinTor panel={panel} /> : faction === "cenarion" ? <Cenarion panel={panel} /> : <EarthenRing panel={panel} />}
           <Training panel={panel} faction={faction} />
         </div>
         <div className={styles.footer}>

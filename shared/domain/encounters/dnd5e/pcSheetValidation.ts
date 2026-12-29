@@ -510,7 +510,8 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
-    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), paladinAwake: optional(confirmed), recoveries, ...monkRest,
+    ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), earthenSanctuary: optional(confirmed),
+      paladinAwake: optional(confirmed), recoveries, ...monkRest,
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object(shortRestSelection)) }),
   }),

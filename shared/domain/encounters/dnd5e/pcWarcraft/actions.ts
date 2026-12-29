@@ -30,9 +30,10 @@ export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?:
     : insufficient("No Kirin Tor favors remain at this Renown Score.");
   switch (action.kind) {
     case "score": {
-      const standing = action.faction === "kirin" ? kirin : cenarion;
+      const standing = renown(build, play, action.faction);
       if (!standing.enabled || action.score === standing.score) return unavailableNow();
-      return changed({ [action.faction]: action.score - standing.base });
+      return changed({ [action.faction]: action.score - standing.base,
+        ...(action.faction === "earthen" && action.score < 10 && { earthenCharm: undefined }) });
     }
     case "establish":
     case "move":
@@ -40,7 +41,7 @@ export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?:
       return changed({ dalaran: action.kind === "establish" ? true : undefined });
     case "enroll": {
       const { faction, name, subject } = action.course;
-      if (!sheet.context.capabilities.editBuild || !(faction === "kirin" ? kirin : cenarion).tier
+      if (!sheet.context.capabilities.editBuild || !renown(build, play, faction).tier
         || !trainingChoices(faction, build, state).some(course => course.name === name && course.subject === subject)) return unavailableNow();
       const fields = { courses: [...state.courses ?? [], { ...action.course, days: 0 }] };
       return faction === "kirin" ? favor("Training · " + name, fields) : changed(fields);
@@ -72,6 +73,14 @@ export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?:
       const paid = payForWriting(play, 2_000, action.payment);
       return paid ? changed({ mount: true }, paid) : insufficient("A Cenarion war hippogryph costs 2,000 GP.");
     }
+    case "endEarthenCharm":
+      return state.earthenCharm ? changed({ earthenCharm: undefined }) : unavailableNow();
+    case "summonElemental":
+      if (!state.earthenCharm || !canReceiveCharm(build, play, "earthen")) return unavailableNow();
+      return { change: {
+        castsSpell: true,
+        play: { ...play, warcraftRenown: { ...state, earthenCharm: state.earthenCharm - 1 || undefined } },
+      } };
     case "restoration": {
       const cost = action.spell === "greater" ? 2 : 1;
       if (!state.charm || state.charm < cost || (action.exhaustion && action.conditionId)) return unavailableNow();
@@ -94,11 +103,13 @@ export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?:
   }
 }
 
-/** WoW p. 126 and XDMG p. 99. One new instance with three charges, never additive.
- * Unlike Wildguard the awarded Charm has no minimum score for continued use. */
+/** WoW p. 126. A sanctuary replaces only its own Charm, never adding charges. */
 export function sanctuaryRest(sheet: PcSheet, rest: PcRest, result: WizardPlan): WizardPlan {
-  if ("ok" in result || rest.kind !== "long" || !rest.completed || !rest.cenarionSanctuary) return result;
-  if (!canReceiveCharm(sheet.build, sheet.play)) return unavailable("Rest in a Cenarion sanctuary at Renown 10 or higher.");
+  if ("ok" in result || rest.kind !== "long" || !rest.completed || !(rest.cenarionSanctuary || rest.earthenSanctuary)) return result;
+  if (rest.cenarionSanctuary && rest.earthenSanctuary) return unavailable("Choose one sanctuary for this rest.");
+  const faction = rest.earthenSanctuary ? "earthen" : "cenarion";
+  if (!canReceiveCharm(sheet.build, sheet.play, faction)) return unavailable("A sanctuary Charm requires Renown 10 or higher with its faction.");
   const next = result.change.play ?? sheet.play;
-  return { ...result, change: { ...result.change, play: { ...next, warcraftRenown: { ...next.warcraftRenown, charm: 3, lastRestoration: undefined } } } };
+  const charm = rest.earthenSanctuary ? { earthenCharm: 3 } : { charm: 3, lastRestoration: undefined };
+  return { ...result, change: { ...result.change, play: { ...next, warcraftRenown: { ...next.warcraftRenown, ...charm } } } };
 }

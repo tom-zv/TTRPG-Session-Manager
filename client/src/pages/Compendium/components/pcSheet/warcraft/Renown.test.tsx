@@ -2,6 +2,7 @@ import { useState } from "react";
 import { beforeEach, expect, test } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import type { PcClassId } from "shared/DTO/pcSheets/types.js";
 import { WARCRAFT_MARK } from "shared/domain/encounters/dnd5e/pcWarcraft/identity.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -96,4 +97,34 @@ test("training tracks only completed days, requires confirmation and restores th
   await user.click(button);
   expect(recorder.runs[1]).toMatchObject({ kind: "warcraft", action: { kind: "train", index: 0, days: 12, fullDays: true } });
   expect(await dialog.findByText("Darnassian · 12 / 30 days")).toBeVisible();
+});
+
+test("the quick sheet chooses one sanctuary and spends only the Earthen Ring Charm beside the other factions", async () => {
+  const user = userEvent.setup();
+  const sheet = character(true);
+  sheet.build.classes.push({ id: "shaman" as PcClassId, level: 1, hitDie: 12,
+    origin: { name: "Shaman", applied: ["effect.barbarian=WoW", WARCRAFT_MARK + "azerothClass"] } });
+  sheet.play.warcraftRenown = { cenarion: 7, charm: 1, earthen: 47 };
+  const { recorder } = renderSheet(<RestAndQuickSheet />, { sheet: reprojectSheet(sheet) });
+  const circle = screen.getByRole("checkbox", { name: /Cenarion Circle sanctuary/ });
+  const ring = screen.getByRole("checkbox", { name: /Earthen Ring sanctuary/ });
+  await user.click(circle);
+  await user.click(ring);
+  expect(circle).not.toBeChecked();
+  expect(ring).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Finish long rest" }));
+  expect(recorder.runs[0]).toMatchObject({ kind: "rest", rest: { kind: "long", earthenSanctuary: true } });
+  expect(recorder.runs[0]).not.toHaveProperty("rest.cenarionSanctuary");
+  await user.click(await screen.findByRole("button", { name: /Renown .*Kirin Tor 3 .*Cenarion Circle 10 .*Earthen Ring 50/ }));
+  const dialog = within(screen.getByRole("dialog", { name: "Warcraft Renown" }));
+  await user.click(dialog.getByRole("button", { name: /Earthen Ring/ }));
+  expect(dialog.getByText(/Shaman \+3/)).toBeVisible();
+  expect(dialog.getByText(/Farseer/)).toBeVisible();
+  expect(dialog.getByText(/until dawn/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Cast Summon Elemental" }));
+  expect(await dialog.findByText(/Charm of the Earthen Ring · 2 \/ 3/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: /7 days passed/ }));
+  expect(dialog.queryByRole("button", { name: "Cast Summon Elemental" })).toBeNull();
+  await user.click(dialog.getByRole("button", { name: /Cenarion Circle/ }));
+  expect(dialog.getByText(/Charm of Restoration · 1 \/ 3/)).toBeVisible();
 });
