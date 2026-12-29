@@ -594,6 +594,8 @@ export interface PcCatalogMetadata {
 }
 
 export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
+  /** Official Deft Explorer with its printed parent, for retaining saved language choices through edits. */
+  deftExplorer?: "demonHunter" | "ranger";
   page?: number;
   sections: PcCatalogSection[];
   prerequisiteText?: string;

@@ -9,6 +9,7 @@ import { azerothLanguages, azerothRare } from "shared/domain/encounters/dnd5e/pc
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
+import { asToken } from "../../support/http.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
@@ -129,16 +130,16 @@ describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
     expect((await app.undo(changed)).build.training.languages).toEqual(app.one.build.training.languages);
   });
 
-  test.each(["feature rename", "extra language", "extra slot"] as const)("Update keeps exactly the held pair after a catalog edit (%s)", async edit => {
+  test.each([
+    ["feature rename", { name: "Deft Explorer (table)" }], ["feature source", { source: "TABLE" }], ["feature level", { level: 1 }],
+    ["extra language", "extra language"], ["extra slot", "extra slot"],
+  ] as const)("Update keeps exactly the held pair after a catalog edit (%s)", async (_, edit) => {
     const app = await world(true);
     const two = await app.save(app.level(app.one));
     const selected = answer("Draenei", "Titan");
     const taken = await app.save(app.request(two, selected));
-    if (edit === "feature rename") {
-      await app.edit(app.deft.id, { name: "Deft Explorer (table)" });
-    } else {
-      await expandLanguages(app, app.deft.id, edit);
-    }
+    if (typeof edit === "string") await expandLanguages(app, app.deft.id, edit);
+    else await app.edit(app.deft.id, edit);
     const updated = await app.update(taken);
     expect(app.feature(updated).choices).toEqual([selected]);
     expect(updated.build.training.languages).toEqual([...app.one.build.training.languages, "Draenei", "Titan"]);
@@ -216,6 +217,31 @@ describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
     expect(app.feature(await app.update(changed)).choices).toEqual([answer("Draenei", "Vrykul")]);
   });
 
+  test("copies, renamed lookalikes and a different parent cannot inherit the printed language exception", async () => {
+    const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["ranger", "XPHB"], ["fighter", "XPHB"]) });
+    const deft = await app.option("classFeature", "Deft Explorer", 2);
+    const fighter = await app.option("class", "Fighter");
+    const other = (await app.previewOptions()).find(row => row.kind === "classFeature" && row.parent?.id === deft.parent!.id && row.id !== deft.id)!;
+    const { build } = await app.read();
+    const offers = async (id: number) => {
+      const detail = await app.detail(id, app.owner.token);
+      expect(JSON.stringify(detail)).not.toContain("classFeature:deft explorer|");
+      return languages(pcAcquireChoices(detail, { build, characterLevel: 2, persisted: [answer("Titan")] }));
+    };
+    expect(await offers(deft.id)).toContain("Titan");
+    const copy = await asToken(app.http.post(`/api/dnd5e/pc-options/${deft.id}/duplicate`), app.gm.token)
+      .send({ name: deft.name, source: deft.source }).expect(201);
+    await app.hide(copy.body.id, false);
+    expect(await offers(copy.body.id)).not.toContain("Titan");
+    await app.edit(other.id, deft.authoring!);
+    expect(await offers(other.id)).not.toContain("Titan");
+    await app.hide(deft.parent!.id);
+    await asToken(app.http.get(`/api/dnd5e/pc-options/${deft.id}`).query({ campaignId: app.campaign.id }), app.owner.token).expect(404);
+    await app.hide(deft.parent!.id, false);
+    await app.edit(deft.id, { parentId: fighter.id });
+    expect(await offers(deft.id)).not.toContain("Titan");
+  });
+
   test.each(["Ranger", "Hunter"])("%s keeps the Origin list and its Warcraft picks on Update", async name => {
     const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"]) });
     const klass = await app.option("class", name);
@@ -247,13 +273,16 @@ describe.skipIf(!existsSync(pinnedData))("Deft Explorer languages", () => {
       expect(updated.build.training.languages).toEqual(taken.build.training.languages);
       return updated;
     };
-    const original = await update(taken);
-    await app.edit(deft.parent!.id, { name: "Ranger (table)" });
-    const renamed = await update(original);
-    await app.edit(deft.id, { name: "Deft Explorer (table)" });
-    const renamedFeature = await update(renamed);
+    let current = await update(taken);
+    for (const [id, change] of [
+      [deft.parent!.id, { name: "Ranger (table)" }], [deft.id, { name: "Deft Explorer (table)" }],
+      [deft.parent!.id, { source: "TABLE" }], [deft.id, { source: "TABLE" }], [deft.id, { level: 1 }],
+    ] as const) {
+      await app.edit(id, change);
+      current = await update(current);
+    }
     await expandLanguages(app, deft.id, "extra language");
-    const expanded = await update(renamedFeature);
+    const expanded = await update(current);
     await expandLanguages(app, deft.id, "extra slot");
     await update(expanded);
   });

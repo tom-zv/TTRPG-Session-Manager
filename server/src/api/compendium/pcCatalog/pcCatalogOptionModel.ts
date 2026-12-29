@@ -167,6 +167,7 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   derived_from_id: number | null;
   position: number | null;
   target_unavailable: number;
+  deft_explorer: NonNullable<PcCatalogOptionDetail["deftExplorer"]> | null;
   target: PcCatalogIdentityRow & { repeatable: true | null } | null;
   /** GM reads: the target is out of the players' visibility in the read's campaign. */
   target_hidden?: number | null;
@@ -426,6 +427,10 @@ export async function readPcCatalogOption(
     `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
           o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
+          CASE
+            WHEN o.import_key = 'classFeature:deft explorer|demon hunter|wow|2|wow' AND t.import_key = 'class:demon hunter|wow' THEN 'demonHunter'
+            WHEN o.import_key = 'classFeature:deft explorer|ranger|xphb|2|xphb' AND t.import_key = 'class:ranger|xphb' THEN 'ranger'
+          END AS deft_explorer,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'origin', ${pcCatalogOriginSql("t")},
             'demon_hunter', ${pcDemonHunterSql("t")}, 'edition', t.edition, 'level', t.level, 'families', t.families,
@@ -466,6 +471,7 @@ export async function readPcCatalogOption(
     ...projectPcCatalogIdentity(row),
     // The option's own parent, without the players' mark: a hidden parent hides this option from them too.
     parent: parent?.target ? projectPcCatalogIdentity(parent.target) : undefined,
+    deftExplorer: row.kind === "classFeature" && parent?.target?.kind === "class" ? parent.deft_explorer ?? undefined : undefined,
     placement: query.includeHidden ? projectPcCatalogPlacement(row, query.campaignId) : undefined,
     page: row.page ?? undefined,
     sections: visibleSections(sections, unavailablePositions),

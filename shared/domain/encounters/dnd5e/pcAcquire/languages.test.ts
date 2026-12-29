@@ -107,7 +107,7 @@ describe("Demon Hunter Deft Explorer", () => {
   });
 
   test("an edited list with all the standard entries but only some Warcraft names stays restricted", () => {
-    const edited = { ...explorer, origin: "edited" as const };
+    const edited = { ...explorer, origin: "edited" as const, deftExplorer: "demonHunter" as const };
     const persisted = [{ key: question.key, selections: [{ key: "language:titan", label: "Titan" }] }];
     expect(pcAcquireChoices(edited, { build: character(), characterLevel: 2, persisted })).toEqual([question]);
   });
