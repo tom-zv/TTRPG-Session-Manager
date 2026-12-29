@@ -55,7 +55,9 @@ export function useOpenNote() {
 
 export function useRefreshNotes() {
   const queryClient = useQueryClient();
-  return useCallback(async () => {
+  return useCallback(async (source: "manual" | "background" = "manual") => {
+    // Activation and move recovery can share a pending tree read. Refresh needs one started after the click.
+    if (source === "manual") await queryClient.cancelQueries({ queryKey: NOTE_KEYS.tree() });
     // A link check already running may have read the files before they changed.
     await queryClient.cancelQueries({ queryKey: NOTE_KEYS.allReferences() });
     await queryClient.invalidateQueries({ queryKey: NOTE_KEYS.all }, { cancelRefetch: false });
@@ -365,7 +367,7 @@ export function useRefreshAfterMove() {
     await restart(queryClient, NOTE_KEYS.tree());
     // The page takes the new tree, and the open notes their new path, in the next turn.
     await new Promise(resolve => setTimeout(resolve, 50));
-    await refresh();
+    await refresh("background");
   }, [queryClient, refresh]);
 }
 

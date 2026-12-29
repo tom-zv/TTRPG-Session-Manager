@@ -680,7 +680,7 @@ export const Notes: FC = () => {
   }, enabled);
 
   useEffect(() => {
-    if (enabled && !wasEnabled.current) void refresh();
+    if (enabled && !wasEnabled.current) void refresh("background");
     wasEnabled.current = enabled;
   }, [enabled, refresh]);
 

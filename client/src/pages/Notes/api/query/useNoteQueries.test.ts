@@ -308,6 +308,37 @@ test("Conflicting saves and duplicate creates leave Find untouched and return th
   expect(requests).toEqual(["search", "save", "create"]);
 });
 
+test("Refresh shows the new vault even when a scan is still reading the old tree.", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const next = { ...tree, vaultId: "other", notes: [{ path: "Dungeon.md" }] };
+  let vault = tree;
+  server.use(http.get("/api/notes/tree", () => json(tree)));
+  const { result } = renderHookWithProviders(() => ({
+    tree: useNoteTree({ enabled: true }),
+    refresh: useRefreshNotes(),
+  }));
+  await waitFor(() => expect(result.current.tree.data).toEqual(tree));
+
+  server.use(http.get("/api/notes/tree", async () => {
+    const snapshot = vault;
+    if (snapshot === tree) {
+      started.resolve();
+      await release.promise;
+    }
+    return json(snapshot);
+  }));
+  act(() => void result.current.tree.refetch());
+  await started.promise;
+  vault = next;
+  await act(async () => {
+    const refreshed = result.current.refresh();
+    release.resolve();
+    await refreshed;
+  });
+  await waitFor(() => expect(result.current.tree.data).toEqual(next));
+});
+
 test("A link check still running at a save or a Refresh is cancelled and run again, so it cannot put back the old links.", async () => {
   const release = Promise.withResolvers<void>();
   const signals: AbortSignal[] = [];
