@@ -95,7 +95,7 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
       : kind !== "manual" && !Number.isInteger(Number(bonus)) ? "The bonus must be a whole number."
         : damage.trim() && !damageType.trim() ? "Enter the damage type."
           // Update attack elsewhere changed the numbers this form opened with. Saving them would undo it.
-          : attack && latest().build.attacks.some(entry => entry.id === attack.id && entry.followsItem !== attack.followsItem)
+          : attack && (latest?.() ?? sheet).build.attacks.some(entry => entry.id === attack.id && entry.followsItem !== attack.followsItem)
             ? "This attack was brought up to its weapon while you were editing. Close this window and open it again." : undefined;
     setError(problem);
     if (problem) return;
