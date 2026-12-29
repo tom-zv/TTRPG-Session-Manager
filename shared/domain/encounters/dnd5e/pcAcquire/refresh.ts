@@ -20,7 +20,7 @@ import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
 import {
   bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
-  pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
+  pcDetachScionList, pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
 } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
@@ -199,7 +199,7 @@ function refreshedPcOrigin(
   next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
     ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),
   }));
-  return pcReconcileSpellGrants(build, next);
+  return pcDetachScionList(pcReconcileSpellGrants(build, next), ref, option);
 }
 
 function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {

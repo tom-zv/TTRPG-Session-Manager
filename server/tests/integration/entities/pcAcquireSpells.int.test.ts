@@ -141,7 +141,7 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     expect(result.build.classes[0].subclass?.choices).toEqual([]);
     expect(result.build.features.find(row => row.id === feature.id)?.paragraphs).toEqual(['My oath']);
     expect(result.entity.resistances?.map(row => row.damageType)).toEqual(['psychic']);
-    expect(result.build.spellSources).toMatchObject([{ ability: 'int', spells: matching ? kept : [...kept, { spellId: app.spells[0] }] }]);
+    expect(result.build.spellSources).toMatchObject([{ id: list.id, featureId: feature.id, ability: 'int', spells: matching ? kept : [...kept, { spellId: app.spells[0] }] }]);
     const switched = await app.saved([app.asks(result, dread, choose(gods[2][0]), feature.id)]);
     expect(switched.build.spellSources.flatMap(row => row.spells)).toMatchObject([...custom, manual, { spellId: app.spells[2] }]);
     expect(switched.entity.resistances?.map(row => row.damageType)).toEqual(['necrotic']);
@@ -204,10 +204,28 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     expect(ambiguous.features).toEqual(build.features);
   });
 
+  async function undoScion({ app, kept, list }: Awaited<ReturnType<typeof legacyPick>>) {
+    const undone = await app.undo(3, await app.previewOptions());
+    expect(undone.entity.resistances).toEqual([]);
+    expect(undone.build.spellSources).toMatchObject([{ id: list.id, ability: 'int', spells: kept }]);
+    expect(undone.build.spellSources[0].featureId).toBeUndefined();
+  }
+
+  test('Undo after a feature Update without the replacement keeps manual spells on the transferred list', async () => {
+    const legacy = await legacyPick('given');
+    const { app, update } = legacy;
+    const updated = await update();
+    const feature = updated.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    await app.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, keys: [], expected: { build: updated.revisions.build } }).expect(200);
+    expect((await app.read()).build.spellSources[0].featureId).toBeUndefined();
+    await undoScion(legacy);
+  });
+
   test.each([
     ['taken', true], ['unticked', true], ['unavailable', true], ['unticked', false],
   ] as const)('changing god between Updates with the new spell %s retires only the transferred pick (edited %s)', async (replacement, edited) => {
-    const { app, update, kept, list } = await legacyPick('given', edited);
+    const legacy = await legacyPick('given', edited);
+    const { app, update, kept, list } = legacy;
     const updated = await update();
     const feature = updated.build.features.find(row => row.source.catalogId === app.dread.id)!;
     const dread = await app.detail(app.dread.id, app.owner.token);
@@ -222,11 +240,13 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     const spells = replacement === 'taken' ? [...kept, { spellId: app.spells[2] }] : kept;
     const expected = [{ id: list.id, ability: 'int', spells }];
     expect(changed.build.spellSources).toMatchObject(expected);
+    expect(changed.build.spellSources[0].featureId).toBe(replacement === 'taken' ? feature.id : undefined);
     expect(changed.entity.resistances?.map(row => row.damageType)).toEqual(['necrotic']);
     const marks = pcSpellMarks(changed.build.features.find(row => row.id === feature.id)!.source);
     expect(marks.map(mark => mark.id)).toEqual(replacement === 'taken' ? [changed.build.spellSources[0].spells[kept.length].id] : []);
     await app.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: changed.revisions.build } }).expect(200);
     expect((await app.read()).build.spellSources).toMatchObject(expected);
+    await undoScion(legacy);
   });
 
   test('confirming the same god between Updates leaves the transferred pick intact for review', async () => {
