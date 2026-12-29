@@ -93,7 +93,7 @@ test("a held Soul follows Aura once and keeps its unrelated draft on the same le
   const items = changedAcquisitions(previous, build);
   const id = (optionId: number) => acquireItemId(items.find(entry => entry.optionId === optionId)!);
   const draft = (target: PcCatalogOptionDetail) => ({ dirty: true, picks: [{ key: String(target.id), label: target.name, catalogId: target.id }] });
-  const choices = { [id(soul.id)]: { storm: draft(desert6), extra: draft(shelter) }, [id(aura.id)]: { storm: draft(tundra3) } };
+  const choices: AcquireAnswers["choices"] = { [id(soul.id)]: { storm: draft(desert6), extra: draft(shelter) }, [id(aura.id)]: { storm: draft(tundra3) } };
   const { requests } = previewAcquire({ build, previous, entity: emptyCaster.entity }, items, { ticks: {}, choices }, { ...catalog, options: read });
   const answers = requests.filter(request => request.optionId === soul.id).map(request => request.selections?.map(answer => answer.selections[0].label));
   expect(answers).toEqual([["Tundra", "Shelter"]]);
