@@ -39,6 +39,8 @@ export interface ReviewProps {
   level?: number;
   onLevel?: (value: number) => void;
   priorUse?: { label: string; checked: boolean; change: (checked: boolean) => void };
+  /** What ends with this cast, confirmed by the player. */
+  consent?: { label: string; checked: boolean; disabled?: boolean; change: (checked: boolean) => void };
   extraAmounts?: ReviewProps["amount"][];
   amount?: { dice: string; label: string; value: string; hint?: string; change: (value: string) => void; roll: () => void };
   check?: string;
@@ -133,6 +135,10 @@ export function ActionReview(p: ReviewProps) {
               {p.priorUse.label}
             </label>}
           </div>}
+          {p.consent && <div className={s.alert}><label className={s.tick}>
+            <input type="checkbox" checked={p.consent.checked} disabled={p.consent.disabled} onChange={e => p.consent?.change(e.target.checked)} />
+            {p.consent.label}
+          </label></div>}
           {p.timing && <p className={s.alert}>{p.timing}</p>}
           {p.attack && <div className={s.amount}>
             <div className={s.identity}><strong>Attack total</strong><span>{p.attack.dice} · Optional</span></div>

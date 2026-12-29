@@ -4,22 +4,26 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 
 /**
  * A draft of a request as this seat reads it. The GM starts from the targets and saves kept privately, if any. A
- * returned request gives its player what they sent, and whoever is gone from play stays an unnamed place.
+ * returned request gives its player what they sent, and whoever is gone from play stays an unnamed place. Rolls are
+ * always the player's latest.
  */
 export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: DnD5eEntity | undefined): UseOpening {
   const { intent, review } = proposal;
   const kept = gm ? review : undefined;
-  const damage = intent.rolls.kind === "save" ? intent.rolls.damage : undefined;
-  const { payment } = intent;
+  const { payment, rolls, replaces } = intent;
+  const totals = rolls.kind === "attack" && rolls.damage?.by === "rolled" ? rolls.damage.totals.map(total => String(total ?? "")) : undefined;
+  const damage = rolls.kind === "save" ? rolls.damage : undefined;
   return {
     use: {
       proposal,
       actor: { ...intent.actor, controllerRevision: actor?.controllerRevision ?? proposal.controllerRevision },
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),
-      ...(kept && { marks: Object.fromEntries(kept.rolls.marks.map(({ instanceId, mark }) => [instanceId, mark])) }),
+      ...(replaces && { replaces }),
+      ...(rolls.kind === "attack" && { attack: rolls.grade, ...(totals && { otherTotals: totals.slice(1) }) }),
+      ...(kept?.rolls.kind === "save" && { marks: Object.fromEntries(kept.rolls.marks.map(({ instanceId, mark }) => [instanceId, mark])) }),
     },
     ids: (kept?.targets ?? intent.targets).map(target => target.instanceId),
-    input: damage === undefined ? "" : String(damage),
+    input: totals?.[0] ?? (damage === undefined ? "" : String(damage)),
     source: { kind: "combatant", instanceId: intent.actor.instanceId },
   };
 }

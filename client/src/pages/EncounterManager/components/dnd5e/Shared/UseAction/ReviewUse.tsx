@@ -9,31 +9,37 @@ import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
+import { actionKind, conditionList, lastingNote, tableFacts } from "./actionKinds.js";
+import { concentrationConsent } from "./concentrationConsent.js";
+import { conditionImmunity } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
-import { newUseId } from "./useIds.js";
+import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
 
-export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps) {
+/** A heal, an attack or a buff. A player applies a benefit to their own side, and the GM decides the rest. */
+export function ReviewUse(props: ChoiceProps) {
+  const { actor, entry, subject, targets, board } = props;
   const { viewer, encounterId, roster, reads: { run } } = board;
   const { isGm, campaignId } = viewer;
   const draft = targets.draft!;
   const use = draft.use!;
+  const handoff = useHandoff(props);
+  const { proposal, change, picking, returning, untimed } = handoff;
   const { payments, definition, fingerprint } = entry;
+  const kind = definition && actionKind(definition.key);
   const weapon = entry.source.kind === "creatureAction";
+  const attacking = kind === "attack";
+  const buff = kind === "buff";
   const self = definition?.key === "xphb/second-wind";
   const slot = entry.source.kind === "pcSpell";
   const pool = payments.find(option => option.payment.poolId === use.poolId);
   const picked = targets.ids.flatMap(id => targets.members.filter(row => row.instanceId === id));
   const target = picked.length === 1 ? picked[0] : undefined;
   const name = (row: DnD5eEntity) => memberLabel(row, isGm);
-  const recipient = (row: DnD5eEntity): Recipient => ({
-    instanceId: row.instanceId, name: name(row),
-    ...(isGm && { affiliation: row.affiliation ?? (row.role === "pc" ? "party" : "enemy") }),
-  });
-  const needsDamage = weapon && (use.attack === "hit" || use.attack === "critical");
+  const needsDamage = attacking && (use.attack === "hit" || use.attack === "critical");
   const defenses = useDamagePreview(isGm && target && needsDamage ? {
     campaignId, encounterId, runId: run, source: { kind: "combatant", instanceId: actor.instanceId },
     targetIds: [target.instanceId], access: { actors: [], sheetTemplateIds: [] },
@@ -51,14 +57,17 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
   }
   const inputs = [draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
-  const rolls: UseRolls = weapon
+  const rolls: UseRolls = attacking
     ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals } }) }
-    : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
+    : buff ? { kind: "buff" } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
+  const consent = concentrationConsent({ board, members: targets.members, definition: definition.key,
+    held: factsOnBoard.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
   const intent: UseIntent = {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,
     targets: picked.map(copy), rolls,
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
+    ...(consent.replaces && { replaces: consent.replaces }),
   };
   // Keep the formula visible at zero. Only the player's explicit mark can enable Apply.
   const reviewed = reviewUse(unavailable && pool
@@ -66,16 +75,25 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
   const preview = reviewed.ok ? reviewed.preview : undefined;
   const resolution = preview?.use.resolution;
   const parts = resolution?.kind === "attack" ? resolution.damage : [];
+  const conditions = resolution && resolution.kind !== "heal" ? resolution.lasting?.conditions ?? [] : [];
   const actorName = name(actor);
-  const issue = target && !isGm && (target.identity?.disguised || !directBenefitTarget(target, target))
+  const unfriendly = !isGm && picked.some(member => member.instanceId !== actor.instanceId &&
+    (member.identity?.disguised || !directBenefitTarget(member, member)));
+  // Attacks are always the GM's. A buff is theirs once it reaches beyond the player's own side.
+  const sending = !isGm && (!!proposal || attacking || buff && (unfriendly || preview?.route === "gm"));
+  const issue = kind !== "heal" ? undefined : target && !isGm && (target.identity?.disguised || !directBenefitTarget(target, target))
     ? "This target needs the GM. Choose another target or resolve it manually."
     : !weapon && target && board.hpDisplay(target) === "exact" && roster && deadForHealing(roster, target)
       ? "Choose a living creature." : undefined;
-  let blocked = !targets.ready || !targets.actions ? "Waiting for the board." :
-    !reviewed.ok ? reviewed.refusal.message :
-    issue ?? (unavailable ? "Unavailable. If already marked on your sheet, check the box above." :
-      picked.length !== 1 ? "Choose one target." :
-      preview?.route !== "direct" ? "The GM resolves this action." : preview.issues[0]?.message);
+  const slotHelp = isGm && proposal ? `Send it back so ${actorName} can choose again.` : "If already marked on your sheet, check the box above.";
+  let blocked = !targets.ready || !sending && !targets.actions ? "Waiting for the board." :
+    handoff.stale(pool?.castLevel, slot && !pool) ??
+    consent.blocked ??
+    (!reviewed.ok ? reviewed.refusal.message :
+    issue ?? (unavailable ? `Unavailable. ${slotHelp}` :
+      !buff && picked.length !== 1 ? "Choose one target." :
+      !sending && preview?.route !== "direct" ? "The GM resolves this action." :
+      preview?.issues[0]?.message ?? (untimed ? "Check the new turn before applying." : undefined)));
   const effect = preview?.outcomes[0]?.effect;
   let outcome: string | undefined;
   if (target && effect?.kind === "heal" && !issue) {
@@ -83,61 +101,73 @@ export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps
     outcome = board.hpDisplay(target) === "exact"
       ? `+${gain} HP · ${target.currentHp} → ${target.currentHp + gain}${gain < effect.amount ? " (at maximum)" : ""}`
       : "Healing applied up to maximum HP";
-  } else if (needsDamage && effect?.kind === "damage") {
-    if (!facts) blocked = defenses.status === "pending" ? "Checking defenses…" : "Review defenses using Damage.";
+  } else if (isGm && needsDamage && effect?.kind === "damage") {
+    if (!facts) blocked ??= defenses.status === "pending" ? "Checking defenses…" : "Review defenses using Damage.";
     else {
       const hit = resolveDamage({ ...effect, mode: "rolled", targetId: facts.targetId, defenses: facts.defenses });
-      if (hit.status === "pending" || row?.masteryOffer) blocked = "This hit needs a ruling. Use Damage to resolve it.";
-      else if (use.attack === "critical" && facts.criticalProtection) blocked = "Review critical hit protection.";
-      else outcome = hit.status === "zero" ? "No damage" : hit.amount + " damage";
+      if (hit.status === "pending" || weapon && row?.masteryOffer) blocked ??= "This hit needs a ruling. Use Damage to resolve it.";
+      else if (use.attack === "critical" && facts.criticalProtection) blocked ??= "Review critical hit protection.";
+      else outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", conditions.length && conditionList(conditions)]
+        .filter(Boolean).join(" · ");
     }
-  } else if (use.attack === "miss") outcome = "Miss · no damage";
+  } else if (attacking && use.attack === "miss") outcome = "Miss · no damage";
+  const affected = new Set(buff ? preview?.lasting?.recipients.map(entry => entry.instanceId) : []);
+  const recipient = (member: DnD5eEntity): Recipient => ({
+    instanceId: member.instanceId, name: name(member),
+    ...(isGm && { affiliation: member.affiliation ?? (member.role === "pc" ? "party" : "enemy"),
+      detail: [member.hidden && "GM only", conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined }),
+  });
   function field(label: string, roll: UseRoll, index: number): NonNullable<ReviewProps["amount"]> {
-    const change = (value: string) => {
+    const enter = (value: string) => {
       const all = Array.from({ length: Math.max(1, parts.length) }, (_, i) => i === index ? value : inputs[i] ?? "");
-      targets.editUse({ ...use, otherTotals: all.slice(1) }, all[0]);
+      change({ otherTotals: all.slice(1) }, all[0]);
     };
-    return { label, dice: roll.text, value: inputs[index] ?? "", change,
-      roll: () => change(String(roll.min === roll.max ? roll.min : rollDice(roll.text).total)) };
+    return { label, dice: roll.text, value: inputs[index] ?? "", change: enter,
+      roll: () => enter(String(roll.min === roll.max ? roll.min : rollDice(roll.text).total)) };
   }
   const fields = resolution?.kind === "heal" ? [field("Healing", resolution.roll, 0)] :
     needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
   const mark = (answer: Mark) => {
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
-    if (attack !== use.attack) targets.editUse({ ...use, attack, otherTotals: parts.slice(1).map(() => "") }, "");
+    if (attack !== use.attack) change({ attack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
   const attackDice = resolution?.kind === "attack" ? "1d20+" + resolution.bonus : undefined;
-  const changeAttack = (attackTotal: string) =>
-    targets.editUse({ ...use, attackTotal, attack: undefined, otherTotals: undefined }, "");
-  const pick = (id: number) => targets.toggle(id);
-  const picking = use.picking;
-  const coverage = preview?.use.coverage;
+  const changeAttack = (attackTotal: string) => change({ attackTotal, attack: undefined, otherTotals: undefined }, "");
   const apply = () => {
-    if (picking) return targets.editUse({ ...use, picking: false });
-    if (blocked || !preview || !targets.actions || draft.pending || preview.status !== "ready" || unavailable) return;
-    const request = { useId: use.retryId ?? newUseId(), intent: preview.intent,
-      controllerRevision: actor.controllerRevision ?? 0, ...(needsDamage && facts && { defenses: facts }) };
+    if (!targets.actions || preview?.status !== "ready" || unavailable) return;
+    const request = { useId: handoff.useId, intent: preview.intent,
+      controllerRevision: proposal?.controllerRevision ?? actor.controllerRevision ?? 0,
+      ...(proposal && { proposalRevision: proposal.revision }), ...(needsDamage && facts && { defenses: facts }) };
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: intent.turn.runId, useId: request.useId });
   };
+  const locked = isGm && !!proposal;
+  const coverage = preview?.use.coverage;
+  const max = preview?.use.targeting.max;
+  const facing = preview && tableFacts(preview.use.targeting.facts);
+  const notes = [coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
+    !weapon && kind !== "heal" && facing].filter(Boolean).join(" ");
+  const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : buff ? `Up to ${max ?? "several"} creatures` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
-    subtitle={self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked." : "Touch · One creature within reach"}
-    mode={picking ? "pick" : "prepare"} onBack={picking ? () => targets.editUse({ ...use, picking: false }) : back}
-    onPark={!targets.held ? () => targets.dismiss(undefined, true) : undefined} onClose={leave}
-    targets={picked.map(member => ({ ...recipient(member), outcome, mark: use.attack ? marks[use.attack] : undefined }))}
-    roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={pick}
-    onEditTargets={self ? undefined : () => targets.editUse({ ...use, picking: true })}
+    subtitle={subtitle}
+    {...handoff.frame({ picked, handoff: sending, blocked, apply, intent: preview?.intent, onBack: back })}
+    targets={picked.map(member => ({ ...recipient(member), outcome: affected.has(member.instanceId) ? `+1d4 from ${entry.name}` : outcome, mark: attacking && use.attack ? marks[use.attack] : undefined }))}
+    roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
+    onEditTargets={self ? undefined : () => change({ picking: true })}
     attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,
       roll: () => changeAttack(String(rollDice(attackDice).total)) } : undefined}
-    marks={weapon && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={weapon ? (_, answer) => mark(answer) : undefined}
+    marks={attacking && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
     amount={fields[0]} extraAmounts={fields.slice(1)}
-    resource={pool && `${pool.current} of ${pool.capacity} left`}
-    levels={slot ? payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` })) : undefined}
+    resource={pool && [locked && slot && `Level ${preview?.use.castLevel ?? proposal.castLevel} slot`, `${pool.current} of ${pool.capacity} left`,
+      locked && use.prior && "Already marked"].filter(Boolean).join(" · ")}
+    levels={slot && !locked ? payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` })) : undefined}
     level={pool && payments.indexOf(pool)}
-    onLevel={index => targets.editUse({ ...use, poolId: payments[index].payment.poolId, prior: false }, "")}
-    priorUse={pool && { label: slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
-      change: prior => targets.editUse({ ...use, prior }) }}
-    timing={coverage?.status === "assisted" ? coverage.byHand.join(" ") :
-      weapon ? undefined : "For extra healing from other effects or items, use Heal instead."}
-    submit={picking ? "Done" : draft.pending ? "Applying…" : "Apply"}
-    blocked={picking ? undefined : blocked} onSubmit={apply} />;
+    onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
+    priorUse={pool && !locked ? { label: slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
+      change: prior => change({ prior }) } : undefined}
+    consent={consent.consent}
+    timing={notes || (weapon || kind !== "heal" ? undefined : "For extra healing from other effects or items, use Heal instead.")}
+    alert={handoff.alert}
+    reason={picking || returning || !sending ? undefined : use.prior ? "The GM applies this. Your slot is already marked."
+      : "The GM applies this. Your slot stays available until then."} />;
 }

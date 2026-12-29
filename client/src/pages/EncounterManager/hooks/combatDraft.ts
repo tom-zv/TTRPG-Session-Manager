@@ -24,6 +24,8 @@ export interface ActionDraft {
   prior?: boolean;
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
+  /** The concentration the player confirmed this cast ends. */
+  replaces?: import("shared/domain/encounters/dnd5e/combat/applications.js").HeldConcentration;
   picking?: boolean;
   /** The request this draft answers: the GM's review of it, or the player's correction once it came back. */
   proposal?: ActionProposal;

@@ -3,16 +3,26 @@ import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.j
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { parseAmount } from "../amount.js";
 
-/** The GM's targets, damage and marks as a draft holds them, to be kept privately until the request comes back. */
-export function privateReview(targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview {
+function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
+  if (kind === "buff") return { kind };
+  if (kind === "attack") {
+    const grade = use.attack;
+    const totals = [input, ...use.otherTotals ?? []].map(text => parseAmount(text, true));
+    return { kind, ...(grade && { grade }), ...((grade === "hit" || grade === "critical") && { damage: { by: "rolled" as const, totals } }) };
+  }
   const damage = parseAmount(input, true);
   const marks: SaveAnswers["marks"] = targets.flatMap(({ instanceId }) => {
     const mark = use.marks?.[instanceId];
     return mark ? [{ instanceId, mark }] : [];
   });
+  return { kind, ...(damage !== null && { damage }), marks };
+}
+
+/** The GM's targets and answers as a draft holds them, to be kept privately until the request comes back. */
+export function privateReview({ intent }: ActionProposal, targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview {
   return {
     targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })),
-    rolls: { kind: "save", ...(damage !== null && { damage }), marks },
+    rolls: reviewRolls(intent.rolls.kind as ProposalReview["rolls"]["kind"], targets, use, input),
   };
 }
 

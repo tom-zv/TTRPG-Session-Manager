@@ -13,6 +13,7 @@ import { getUseReceipt } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { useProposals, useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
+import { actionKind } from "./actionKinds.js";
 import { ReviewUse } from "./ReviewUse.js";
 import { privateReview, returnCommand } from "./returnRequest.js";
 import { SaveReview } from "./SaveReview.js";
@@ -49,7 +50,7 @@ function SendBack({ board, targets }: EditorProps) {
     <Button disabled={draft.pending} onClick={() => void targets.handOff(async () => {
       const review = use.proposal!.review;
       const chosen = targets.ids.flatMap(id => targets.members.filter(member => member.instanceId === id));
-      const kept = privateReview(chosen, use, draft.input);
+      const kept = privateReview(use.proposal!, chosen, use, draft.input);
       const { useId, revision } = use.proposal!;
       const answer = await send(board.viewer.isGm
         ? returnCommand(use.proposal!, "", review && !chosen.length ? review : kept)
@@ -98,7 +99,7 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
   const selected = options.find(entry => sent ? sameJson(entry.source, sent.source) && entry.fingerprint === sent.fingerprint
     : entry.key === use?.key && entry.fingerprint === use.fingerprint);
   if (selected) {
-    return selected.definition?.key === "xphb/fireball"
+    return actionKind(selected.definition!.key) === "save"
       ? <SaveReview {...props} entry={selected} subject={subject} /> : <ReviewUse {...props} entry={selected} subject={subject} />;
   }
   const name = memberLabel(actor, board.viewer.isGm);
@@ -112,8 +113,10 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
   };
   const query = search.trim().toLowerCase();
   if (sent) {
+    const now = entries.find(entry => sameJson(entry.source, sent.source));
     return <Panel {...props}>
-      <p role="alert" className={s.line}>The action changed since this was sent. It can no longer be applied.</p>
+      <p role="alert" className={s.line}>The action changed since this was sent. It can no longer be applied.
+        {now?.coverage.status === "manual" && ` ${now.coverage.reason.message}`}</p>
     </Panel>;
   }
   const filtered = entries.filter(entry => entry.name.toLowerCase().includes(query));

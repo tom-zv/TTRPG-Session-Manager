@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { UseIntent, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { creature, mira, sheetIntent, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { crawler, creature, mira, sheetIntent, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -268,4 +269,159 @@ test("Use beside a printed action opens it for the creature that is read, on the
   await user.click(await screen.findByRole("button", { name: "Use Longsword" }));
   const form = within(await screen.findByRole("region", { name: "Longsword action" }));
   expect(form.getByText(/Goblin ·/)).toBeVisible();
+});
+
+/** A board on which Mira already concentrates, or not. */
+const joined = (concentrating: boolean, goblinBlock: object = goblin) => {
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblinBlock, orc] })));
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(3, {
+    id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
+    entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, isConcentrating: concentrating }),
+      entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 40, currentHp: 40 }),
+      entity({ instanceId: ORC, templateId: orc.templateId, maxHp: 40, currentHp: 40, hidden: true })],
+  }) }));
+};
+const HELD = { source: PC, manual: true, applications: [] };
+
+function lasting(spell: "hold" | "ray", rolls: UseRolls, poolId: string, castLevel: number, changes: Partial<UseIntent> = {}): ActionProposal {
+  const row = proposal();
+  const intent = { ...sheetIntent(sheet, { kind: "pcSpell", sourceId: CLERIC, spellId: spell as never },
+    { kind: "slot", poolId: poolId as never, marked: false }, rolls), turn: row.intent.turn, actor: row.intent.actor, targets: row.intent.targets, ...changes };
+  return { ...row, intent, castLevel, dc: rolls.kind === "save" ? row.dc : undefined };
+}
+
+async function useFromSheet(user: ReturnType<typeof userEvent.setup>, action: RegExp, region: string) {
+  const sheetView = within(await screen.findByRole("region", { name: "My Sheet" }));
+  const use = await sheetView.findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: action }));
+  return within(await screen.findByRole("region", { name: region }));
+}
+
+async function choose(user: ReturnType<typeof userEvent.setup>, form: ReturnType<typeof within>, name: RegExp) {
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+}
+
+test("a player confirms the concentration that Hold Person ends before sending it", async () => {
+  joined(true);
+  const user = open("phone");
+  const form = await useFromSheet(user, /Hold Person.*Cleric/, "Hold Person action");
+  await choose(user, form, /Goblin/);
+  expect(form.queryByLabelText(/damage/i)).toBeNull();
+  expect(form.queryByRole("button", { name: "Fail" })).toBeNull();
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  await user.click(form.getByRole("checkbox", { name: /End .* to cast Hold Person/ }));
+  await user.click(send);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { replaces: HELD, rolls: { kind: "save", marks: [] } } });
+  expect(requests()).toEqual([]);
+});
+
+test.each([
+  ["was sent without consent", true, undefined],
+  ["names a concentration that has ended", false, HELD],
+])("the GM cannot apply a request that %s", async (_, concentrating, replaces) => {
+  joined(concentrating);
+  proposals = [lasting("hold", { kind: "save", marks: [] }, "slot:2", 2, { replaces })];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Hold Person/ }));
+  const form = within(await screen.findByRole("region", { name: "Hold Person action" }));
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
+  expect(form.getByText(/Concentration changed since this was sent/)).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(form.queryByRole("checkbox", { name: /to cast/ })?.hasAttribute("disabled") ?? true).toBe(true);
+  expect(form.getByRole("button", { name: "Send back" })).toBeEnabled();
+});
+
+test("the GM applies Hold Person with the submitted consent, a DC and no damage or defenses", async () => {
+  joined(true, { ...goblin, conditionImmunities: [{ conditionName: "paralyzed", conditionNote: "while warded" }] });
+  proposals = [lasting("hold", { kind: "save", marks: [] }, "slot:2", 2, { replaces: HELD })];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Hold Person/ }));
+  const form = within(await screen.findByRole("region", { name: "Hold Person action" }));
+  expect(form.getByRole("checkbox", { name: /to cast Hold Person/ })).toBeDisabled();
+  expect(form.getByText(/Possible immunity to Paralyzed · while warded/)).toBeVisible();
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
+  expect(form.getByText("Failed · Paralyzed")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  const [{ values }] = requests()[0].requestedEvents as Extract<DnD5eEncounterEvent, { type: "useAction" }>[];
+  expect(values).toMatchObject({ saveDc: proposals[0].dc, proposalRevision: 1, intent: { replaces: HELD } });
+  expect(values).not.toHaveProperty("saveDefenses");
+});
+
+test("a player enters a Ray of Sickness hit with its damage and sends it", async () => {
+  const user = open("phone");
+  const form = await useFromSheet(user, /Ray of Sickness.*Cleric/, "Ray of Sickness action");
+  await choose(user, form, /Goblin/);
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  await user.click(form.getByRole("button", { name: "Hit" }));
+  expect(send).toBeDisabled();
+  await type(user, form.getByLabelText("poison damage"), "9");
+  await user.click(send);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { rolls: { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [9] } } } });
+  expect(requests()).toEqual([]);
+});
+
+test.each([["Hit", true], ["Miss", false]])("the GM settles a Ray of Sickness request as a %s", async (grade, hit) => {
+  proposals = [lasting("ray", { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [9] } }, "slot:1", 1)];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Ray of Sickness/ }));
+  const form = within(await screen.findByRole("region", { name: "Ray of Sickness action" }));
+  expect(form.getByLabelText("poison damage")).toHaveDisplayValue("9");
+  await user.click(form.getByRole("button", { name: grade }));
+  if (hit) await user.click(form.getByRole("button", { name: grade }));
+  if (!hit) expect(form.queryByLabelText("poison damage")).toBeNull();
+  const apply = form.getByRole("button", { name: "Apply" });
+  await waitFor(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  const [{ values }] = requests()[0].requestedEvents as Extract<DnD5eEncounterEvent, { type: "useAction" }>[];
+  expect(values).toMatchObject({ proposalRevision: 1, intent: { rolls: { grade: grade.toLowerCase() } } });
+  expect("defenses" in values).toBe(hit);
+});
+
+test("the GM resolves a Carrion Crawler's tentacles from its stat block", async () => {
+  joined(false, { ...goblin, ...crawler(), templateId: goblin.templateId, name: "Carrion Crawler" });
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Carrion Crawler" }));
+  await user.click(await screen.findByRole("button", { name: "Use Paralyzing Tentacles" }));
+  const form = within(await screen.findByRole("region", { name: "Paralyzing Tentacles action" }));
+  expect(form.getByText(/CON save · DC 12 · Up to 1 creature/)).toBeVisible();
+  expect(form.queryByLabelText(/damage/i)).toBeNull();
+});
+
+test("a player applies Bless to their own side directly, after confirming the concentration it ends", async () => {
+  joined(true);
+  const user = open("desktop");
+  const form = await useFromSheet(user, /Bless.*Cleric/, "Bless action");
+  await choose(user, form, /Mira/);
+  expect(form.getByText(/adds 1d4 to its attack rolls and saving throws/)).toBeVisible();
+  const apply = form.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  await user.click(form.getByRole("checkbox", { name: /to cast Bless/ }));
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction",
+    values: { intent: { replaces: HELD, rolls: { kind: "buff" }, targets: [{ instanceId: PC }] } } }]);
+  expect(commands).toEqual([]);
+});
+
+test("Bless on an enemy goes to the GM", async () => {
+  const user = open("phone");
+  const form = await useFromSheet(user, /Bless.*Cleric/, "Bless action");
+  await choose(user, form, /Goblin/);
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { rolls: { kind: "buff" }, targets: [{ instanceId: GOBLIN }] } });
+  expect(requests()).toEqual([]);
 });

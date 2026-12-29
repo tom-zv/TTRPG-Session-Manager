@@ -1,15 +1,20 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
-import { SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { actionName } from "./actionKinds.js";
 
-export const proposalAction = ({ intent }: Pick<ActionProposal, "intent">) =>
-  SPELL_DEFINITIONS.find(definition => definition.key === intent.definition.key)?.name ?? "Action";
+export const proposalAction = ({ intent }: Pick<ActionProposal, "intent">) => actionName(intent.definition.key);
+
+const GRADES = { hit: "Hit", miss: "Miss", critical: "Critical hit" } as const;
 
 /** "3 targets · 29 rolled · Level 3 slot on Apply": what was sent, in one line. */
 export function proposalLine({ intent, castLevel }: ActionProposal) {
-  const { targets, rolls, payment } = intent;
+  const { targets, rolls, payment, replaces } = intent;
+  const rolled = rolls.kind === "save" ? rolls.damage : rolls.kind === "attack" && rolls.damage?.by === "rolled"
+    ? rolls.damage.totals.reduce<number>((sum, total) => sum + (total ?? 0), 0) : undefined;
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
-    rolls.kind === "save" && rolls.damage !== undefined && `${rolls.damage} rolled`,
+    rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],
+    rolled !== undefined && `${rolled} rolled`,
     payment.kind === "slot" && `Level ${castLevel} slot ${payment.marked ? "already marked" : "on Apply"}`,
+    replaces && "Ends concentration",
   ].filter(Boolean).join(" · ");
 }

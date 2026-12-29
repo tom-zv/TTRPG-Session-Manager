@@ -1,0 +1,37 @@
+import { PARALYZING_TENTACLES, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import type { UseDefinitionKey, UseResolution, UseTableFact } from "shared/domain/encounters/dnd5e/useAction/types.js";
+
+const spell = (key: UseDefinitionKey) => SPELL_DEFINITIONS.find(definition => definition.key === key);
+
+/** Which answers a definition asks for. */
+export function actionKind(key: UseDefinitionKey): UseResolution["kind"] {
+  if (key === PARALYZING_TENTACLES.key) return "save";
+  if (key === "xmm/printed-attack") return "attack";
+  return spell(key)?.resolution.kind ?? "heal";
+}
+
+export function concentrates(key: UseDefinitionKey) {
+  const resolution = spell(key)?.resolution;
+  return !!resolution && resolution.kind !== "heal" && !!resolution.lasting?.concentration;
+}
+
+export const actionName = (key: UseDefinitionKey) =>
+  spell(key)?.name ?? (key === PARALYZING_TENTACLES.key ? PARALYZING_TENTACLES.name : "Action");
+
+/** How long it lasts and when it is checked again, for the table to read before it commits. */
+const LASTING: Partial<Record<UseDefinitionKey, string>> = {
+  "xphb/hold-person": "Concentration, up to 1 minute. Each affected target is Paralyzed and repeats the Wisdom save at the end of each of its turns.",
+  "xphb/ray-of-sickness": "A hit leaves the target Poisoned until the end of the caster’s next turn. No second save.",
+  "xmm/carrion-crawler/paralyzing-tentacles": "A failure leaves the target Poisoned, and Paralyzed while Poisoned. It repeats the save at the end of each of its turns and succeeds after 1 minute.",
+  "xphb/bless": "Concentration, up to 1 minute.",
+};
+export const lastingNote = (key: UseDefinitionKey) => LASTING[key];
+
+const FACTS: Record<UseTableFact, string> = {
+  touch: "touch", range: "range", sight: "sight", area: "who is in the area", humanoid: "that each is a Humanoid",
+};
+export const tableFacts = (facts: readonly UseTableFact[]) =>
+  facts.length ? `Check at the table: ${facts.map(fact => FACTS[fact]).join(", ")}.` : undefined;
+
+export const conditionList = (conditions: readonly string[]) =>
+  conditions.map(name => name[0].toUpperCase() + name.slice(1)).join(" and ");
