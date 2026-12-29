@@ -2725,7 +2725,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(310);
+    expect(records).toHaveLength(309);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.

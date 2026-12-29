@@ -1,7 +1,6 @@
 import type { PcCatalogDice } from "shared/DTO/pcCatalog/types.js";
-import type { PcClass, PcFeature, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { PC_EFFECT_MARK, type PcClass, type PcFeature, type PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "./pcClassRules.js";
-import { PC_EFFECT_MARK } from "./pcSheet.js";
 
 /**
  * Server-owned on a linked feature's `applied` (design §4): the option's `featureDice`, a class-level table from level one,
