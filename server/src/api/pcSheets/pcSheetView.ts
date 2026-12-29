@@ -1,4 +1,5 @@
 import { favoredEnemyPrintings, hasFixedClassSpell, pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
+import { isBeastFormChoice } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { feySpellOwners } from "./pcRangerGrants.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
@@ -73,6 +74,7 @@ const buildSelections = (build: PcBuild): PcFeatureChoiceSelection[] => [
 export async function rangerPrintings(connection: PoolConnection, build: PcBuild) {
   if (!build.pools.some(pool => pool.resourceKey === "favored-enemy" || pool.resourceKey === "tireless")
     && !hasFixedClassSpell(build)
+    && !build.features.some(feature => feature.choices.some(choice => isBeastFormChoice(choice.key)))
     && !build.classes.some(entry => entry.level >= 11 && pcSpellMarks(entry.subclass).some(mark => mark.level === 11))
     && !build.features.some(feature => feature.level === 10 && feature.source.applied?.includes(PC_AWARD_MARK + "class:" + feature.classId))) return;
   return readRangerPrintings(connection);

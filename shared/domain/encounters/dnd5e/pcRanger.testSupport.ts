@@ -1,4 +1,4 @@
-import type { PcClassId, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcRangerGrants } from "./pcRanger.js";
@@ -7,7 +7,22 @@ import { pcSpellMark } from "./pcSpellGrants.js";
 
 export const favored = "favored" as PcManualPoolId;
 export const tireless = "tireless" as PcManualPoolId;
-export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20 };
+export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31 };
+
+export const companion = "companion" as PcFeatureId;
+/** The revised Beast Master's level 3 feature with its saved answer, as the import and the Build dialog leave it. */
+export function beastMaster(sheet: PcSheet, form: string | undefined = "beast-of-the-land"): PcSheet {
+  const build = structuredClone(sheet.build);
+  const [entry] = build.classes;
+  entry.subclass = { catalogId: printed.beastMaster, name: "Beast Master", choices: [] };
+  build.features.push({ id: companion, classId: entry.id, level: 3, name: "Primal Companion", category: "subclass", poolIds: [], paragraphs: [],
+    source: { catalogId: printed.companion, name: "Primal Companion", applied: [PC_AWARD_MARK + "class:" + entry.id] },
+    choices: form ? [{ key: "branch.primal-companion", selections: [{ key: form, label: form }] }] : [] });
+  return rebuilt(sheet, build);
+}
+/** The sheet after its build changed, with the grants the server would read from it. */
+export const rebuilt = (sheet: PcSheet, build: PcBuild, play = sheet.play) => projectPcSheet({ ...sheet, build, play, inventory: sheet.inventory.items,
+  currentHp: sheet.vitals.currentHp, ranger: pcRangerGrants(build, printed) });
 
 export function rangerFixture(level = 10, wis = 16) {
   const entity: DnD5eEntityDetails = {
@@ -39,6 +54,6 @@ export function rangerFixture(level = 10, wis = 16) {
   }
   return projectPcSheet({ entity, build, ranger: pcRangerGrants(build, printed), context: {
     campaignId: 3, authority: { kind: "persistent" },
-    capabilities: { editBuild: true, commands: ["cast", "rest", "tireless", "spendPool"], liveActions: false },
+    capabilities: { editBuild: true, commands: ["cast", "rest", "tireless", "spendPool", "primalBeast", "setHp", "setExhaustion"], liveActions: false },
   } });
 }

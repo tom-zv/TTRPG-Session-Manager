@@ -9,6 +9,7 @@ import { initialPcPlayState, projectPcSheet, type PcSheetInput } from "shared/do
 
 export const ALL_PC_COMMANDS: PcSheetCommandKind[] = [
   "monk",
+  "primalBeast",
   "convertSlot",
   "setHp", "setPrepared", "spendPool", "restorePool", "correctPool", "cast", "rest",
   "setTempHp", "setConditions", "setExhaustion", "setInspiration", "setXp", "addCoin", "spendCoin",
@@ -38,6 +39,7 @@ export function reprojectSheet(sheet: PcSheet, patch: Partial<Omit<PcSheetInput,
     play: sheet.play,
     currentHp: sheet.context.authority.kind === "persistent" ? sheet.vitals.currentHp : undefined,
     inventory: sheet.inventory.items,
+    ranger: sheet.ranger,
     revisions: sheet.revisions,
     context: sheet.context,
     ...patch,

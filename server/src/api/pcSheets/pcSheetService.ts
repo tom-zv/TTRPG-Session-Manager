@@ -72,6 +72,7 @@ import {
 import { feySpellOwners } from "./pcRangerGrants.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
+import { settlePrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
@@ -435,7 +436,8 @@ async function storeBuild(
 
   const lockedPlay = workshop.original;
   const leveled = paladinAfterLevel(locked.row.build, build, workshop.play);
-  const reconciled = reconcilePcPlayState(build, afterShamanRemoval(build, leveled), carried);
+  const beastHeld = leveled.primalBeast ? settlePrimalBeast(leveled, (await rangerGrants(connection, build))?.beasts) : leveled;
+  const reconciled = reconcilePcPlayState(build, afterShamanRemoval(build, beastHeld), carried);
   const settled = calculatePcSheet(entity, build, reconciled, carried);
   // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
   const stored = locked.row.build;

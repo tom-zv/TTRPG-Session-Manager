@@ -32,12 +32,12 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft",
+  "paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "primalBeast",
   "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "primalBeast", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 

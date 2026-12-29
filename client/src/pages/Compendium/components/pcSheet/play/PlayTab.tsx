@@ -33,6 +33,7 @@ import { ActionList, ChooseActions, renderedPoolOwners } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
 import { RecoveryOffers } from "./RecoveryOffers.js";
 import { DruidActions } from "../druid/DruidActions.js";
+import { PrimalCompanion } from "../ranger/PrimalCompanion.js";
 import { PlayChooser } from "./PlayChooser.js";
 import type { ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
@@ -399,7 +400,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} />
         <PlayViewMenu entries={playerActions} onChange={() => { look.fold(); shownActions.fold(); }} /></span>}
     >
-      {body(<><DruidActions /><MonkActions>
+      {body(<><PrimalCompanion onOpenInFeatures={openInFeatures} /><DruidActions /><MonkActions>
         <ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} reactions={reactionGroup} />
       </MonkActions></>)}
     </SheetSection>

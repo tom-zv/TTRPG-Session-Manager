@@ -1,0 +1,210 @@
+import type { BeastDamage, BeastForm, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
+import type { PcBuild, PcConflictReason, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
+import { pcIncapacitated } from "./pcConditions.js";
+import type { PcCommandResult } from "./pcResources.js";
+
+type Failure = Extract<PcCommandResult, { ok: false }>;
+type Plan = { change: { play?: PcPlayState } } | Failure;
+type Completed = Extract<PcRest, { completed: true }>;
+
+export const BEASTS = {
+  land: {
+    name: "Beast of the Land", size: "Medium", speed: "40 ft. · Climb 40 ft.", darkvision: 60, die: 8, hp: 5,
+    scores: { str: 14, dex: 14, con: 15, int: 8, wis: 14, cha: 11 },
+    strike: { die: 8, bonus: 2 }, damage: ["bludgeoning", "piercing", "slashing"],
+  },
+  sea: {
+    name: "Beast of the Sea", size: "Medium", speed: "5 ft. · Swim 60 ft.", darkvision: 90, die: 8, hp: 5,
+    scores: { str: 14, dex: 14, con: 15, int: 8, wis: 14, cha: 11 },
+    strike: { die: 6, bonus: 2 }, damage: ["bludgeoning", "piercing"],
+  },
+  sky: {
+    name: "Beast of the Sky", size: "Small", speed: "10 ft. · Fly 60 ft.", darkvision: 60, die: 6, hp: 4,
+    scores: { str: 6, dex: 16, con: 13, int: 8, wis: 14, cha: 11 },
+    strike: { die: 4, bonus: 3 }, damage: ["slashing"],
+  },
+} as const satisfies Record<BeastForm, { damage: readonly BeastDamage[]; [key: string]: unknown }>;
+
+/** The option keys the revised level 3 question is saved under. */
+const FORMS: Partial<Record<string, BeastForm>> = {
+  "beast-of-the-land": "land", "beast-of-the-sea": "sea", "beast-of-the-sky": "sky",
+};
+const FORM_CHOICE = "primal-companion";
+export const isBeastFormChoice = (key: string) => key.split(".").includes(FORM_CHOICE);
+
+/** Only the revised feature, reached through the revised subclass of a revised Ranger. Its catalog IDs are read from the
+ * printed keys, so a namesake, another printing or a subclass on loan to another class never matches. */
+export function primalBeastGrants(build: PcBuild, printed: { ranger?: number; beastMaster?: number; companion?: number }): PrimalBeastGrant[] {
+  const { ranger, beastMaster, companion } = printed;
+  if (!ranger || !beastMaster || !companion) return [];
+  return build.classes.flatMap(({ id, level, origin, subclass }): PrimalBeastGrant[] => {
+    if (level < 3 || origin.catalogId !== ranger || subclass?.catalogId !== beastMaster) return [];
+    const held = build.features.filter(row => row.classId === id && row.source.catalogId === companion);
+    // A second copy added by hand never displaces the one the subclass gave.
+    const feature = held.find(row => row.source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK))) ?? held[0];
+    if (!feature) return [];
+    const answer = feature.choices.find(choice => isBeastFormChoice(choice.key))?.selections[0]?.key;
+    const form = answer === undefined ? undefined : FORMS[answer];
+    return [{ classId: id, featureId: feature.id, ...(form && { form }) }];
+  });
+}
+
+const holds = (grant: PrimalBeastGrant, beast: PrimalBeast) => grant.classId === beast.classId && grant.featureId === beast.featureId;
+
+/** The present body with the Ranger who holds it, or the right to summon one. */
+export function primalCompanion({ ranger, play, build }: Pick<PcSheet, "ranger" | "play" | "build">) {
+  const grants = ranger?.beasts ?? [];
+  const stored = play.primalBeast;
+  const held = stored && grants.find(grant => holds(grant, stored));
+  const grant = held ?? grants[0];
+  const level = build.classes.find(entry => entry.id === grant?.classId)?.level;
+  return grant && level ? { grant, level, beast: held && stored } : undefined;
+}
+
+/** A body ends with the feature that gave it. Retaking the feature brings a new one. */
+export function settlePrimalBeast(play: PcPlayState, grants: readonly PrimalBeastGrant[] = []): PcPlayState {
+  const beast = play.primalBeast;
+  return beast && !grants.some(grant => holds(grant, beast)) ? withoutPrimalBeast(play) : play;
+}
+
+export function withoutPrimalBeast(play: PcPlayState): PcPlayState {
+  if (!play.primalBeast) return play;
+  const next = { ...play };
+  delete next.primalBeast;
+  return next;
+}
+
+type Vitals = { exhaustion?: number; conditions?: readonly { name: string }[] | null; deathSaveFailures?: number };
+/** Dead, not merely at 0 HP. The beast vanishes only then. */
+export const rangerDied = ({ exhaustion = 0, conditions, deathSaveFailures = 0 }: Vitals) => deathSaveFailures >= 3 || exhaustion >= 6
+  || !!conditions?.some(({ name }) => /^dead$/i.test(name.trim()));
+
+export const primalBeastMax = (form: BeastForm, level: number) => BEASTS[form].hp * (level + 1);
+const modifier = (score: number) => Math.floor((score - 10) / 2);
+
+export function primalBeastCasting(sheet: PcSheet, { classId }: PrimalBeastGrant) {
+  const wis = sheet.calculated.abilities.wis.modifier;
+  const { proficiency } = sheet.calculated;
+  const own = new Set(sheet.build.spellSources.filter(source => source.classId === classId && !source.featureId).map(source => source.id));
+  const spell = sheet.calculated.spells.find(row => own.has(row.sourceId) && row.ability === "wis"
+    && row.attackOverride === undefined && row.dcOverride === undefined);
+  return { wis, proficiency, attack: spell?.attack ?? proficiency + wis, dc: spell?.dc ?? 8 + proficiency + wis };
+}
+
+/** Everything the stored body leaves out, from the Ranger as they are now. */
+export function primalBeastStats(form: BeastForm, level: number, { wis, proficiency, attack, dc }: ReturnType<typeof primalBeastCasting>) {
+  const { name, size, speed, darkvision, die, scores, strike } = BEASTS[form];
+  const abilities = (["str", "dex", "con", "int", "wis", "cha"] as const).map(ability => ({
+    ability, score: scores[ability], modifier: modifier(scores[ability]), check: modifier(scores[ability]) + proficiency,
+  }));
+  return {
+    name, size, speed, darkvision, die, dice: level, max: primalBeastMax(form, level), con: modifier(scores.con),
+    ac: 13 + wis, abilities, attack, dc, strike: { die: strike.die, bonus: strike.bonus + wis },
+  };
+}
+
+/** Unrestricted slots of any level. A resource that merely stands in for a slot is not one. */
+export const revivalSlots = (pools: readonly PcPoolView[]) =>
+  pools.filter(pool => pool.slotLevel && (pool.kind === "slot" || pool.kind === "pact") && !pool.slotFor);
+
+const refuse = (message: string, reason: PcConflictReason = "eligibility"): Failure =>
+  ({ ok: false, issue: { kind: "conflict", reason, message, domain: "play" } });
+const GONE = "This beast is no longer the one at your side. Check the current one.";
+export const BEAST_IN_COMBAT = "Your Primal Companion can’t be summoned, replaced or revived from the sheet during an encounter.";
+
+function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: BeastDamage): PrimalBeast | Failure {
+  const { classId, featureId, form } = grant;
+  if (!form) return refuse("Choose the beast’s form for Primal Companion in Build first.");
+  if (!BEASTS[form].damage.some(type => type === damage)) return refuse(`The ${BEASTS[form].name} can’t deal that damage.`);
+  return { classId, featureId, form, damage, hp: primalBeastMax(form, level), stamp: sheet.revisions.play + 1 };
+}
+
+export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spendSlot: (poolId: PcPoolId) => Plan): Plan {
+  const companion = primalCompanion(sheet);
+  if (!companion) return refuse("Primal Companion comes from the revised Beast Master at Ranger level 3.");
+  const { grant, level, beast } = companion;
+  const persistent = sheet.context.authority.kind === "persistent";
+  if (!persistent && (action.type === "summon" || action.type === "revive" || action.type === "return")) return refuse(BEAST_IN_COMBAT, "liveAuthority");
+  const store = (next: PrimalBeast, play = sheet.play): Plan => ({ change: { play: { ...play, primalBeast: next } } });
+
+  if (action.type === "summon") {
+    if (beast) return refuse("You already have a beast. Replace it when you finish a Long Rest.");
+    if (sheet.vitals.currentHp < 1 || rangerDied(sheet.vitals)) return refuse("Recover first. You can’t summon a beast at 0 HP.");
+    const next = body(sheet, grant, level, action.damage);
+    return "ok" in next ? next : store(next);
+  }
+  if (!beast || beast.stamp !== action.stamp) return refuse(GONE, "stale");
+  const max = primalBeastMax(beast.form, level);
+  const hp = Math.min(beast.hp, max);
+  switch (action.type) {
+    case "ownerDied":
+      if (sheet.vitals.currentHp > 0 && !rangerDied(sheet.vitals)) return refuse("The beast vanishes only if you die.");
+      return { change: { play: withoutPrimalBeast(sheet.play) } };
+    case "revive": {
+      if (hp || beast.returning) return refuse(hp ? "The beast has not fallen." : "The slot is already spent. The beast returns after 1 minute.");
+      if (pcIncapacitated(sheet.vitals)) return refuse("You can’t take a Magic action right now.");
+      if (!revivalSlots(sheet.calculated.pools).some(pool => pool.id === action.poolId)) return refuse("Choose a spell slot.", "resource");
+      const paid = spendSlot(action.poolId);
+      return "ok" in paid ? paid : store({ ...beast, returning: true }, paid.change.play);
+    }
+    case "return": {
+      if (!beast.returning) return refuse("Touch the fallen beast and spend a spell slot first.");
+      const next = { ...beast, hp: max };
+      delete next.returning;
+      return store(next);
+    }
+  }
+  if (!hp) return refuse("The beast has fallen. Revive it, or replace it when you finish a Long Rest.");
+  const { amount } = action;
+  switch (action.type) {
+    case "damage": {
+      const temp = beast.tempHp ?? 0;
+      return store(withTemp({ ...beast, hp: Math.max(0, hp - Math.max(0, amount - temp)) }, Math.max(0, temp - amount)));
+    }
+    case "heal":
+      if (hp >= max) return refuse("The beast already has full HP.");
+      return store({ ...beast, hp: Math.min(max, hp + amount) });
+    case "tempHp": return store(withTemp({ ...beast, hp }, amount));
+  }
+}
+
+/** Temporary HP end with the body they protect. */
+function withTemp(beast: PrimalBeast, amount: number) {
+  if (amount && beast.hp) return { ...beast, tempHp: amount };
+  const next = { ...beast };
+  delete next.tempHp;
+  return next;
+}
+
+/** The beast's share of a rest that was finished. A fallen or returning beast gains nothing from it. */
+export function restPrimalBeast(sheet: PcSheet, rested: PcPlayState, rest: Completed): Failure | undefined {
+  const companion = primalCompanion(sheet);
+  const beast = companion?.beast;
+  if (rest.beast && beast?.stamp !== rest.beast.stamp) return refuse(GONE, "stale");
+  if (!companion || !beast) return;
+  const { grant, level } = companion;
+  const { die, con, dice, max } = primalBeastStats(beast.form, level, primalBeastCasting(sheet, grant));
+  let hp = Math.min(beast.hp, max);
+  if (rest.kind === "long") {
+    if (rest.beast) {
+      const next = body(sheet, grant, level, rest.beast.replace);
+      if ("ok" in next) return next;
+      rested.primalBeast = next;
+    } else if (hp) {
+      rested.primalBeast = withTemp({ ...beast, hp: max }, 0);
+      delete rested.primalBeast.hitDiceSpent;
+    }
+    return;
+  }
+  if (!rest.beast?.hitDice.length) return;
+  if (!hp) return refuse("A fallen beast can’t spend Hit Dice.");
+  let spent = beast.hitDiceSpent ?? 0;
+  for (const roll of rest.beast.hitDice) {
+    if (roll > die) return refuse(`Enter a d${die} roll for the beast.`);
+    if (spent >= dice || hp >= max) return refuse("The beast has no Hit Die or missing HP left for this roll.", "resource");
+    hp = Math.min(max, hp + Math.max(1, roll + con));
+    spent += 1;
+  }
+  rested.primalBeast = { ...beast, hp, hitDiceSpent: spent };
+}

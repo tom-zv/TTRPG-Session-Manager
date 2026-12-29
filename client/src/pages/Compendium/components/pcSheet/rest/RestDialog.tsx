@@ -16,6 +16,7 @@ import { useCommand } from "../useCommand.js";
 import { useDraftSubmission } from "../useDraftSubmission.js";
 import { DruidRest, shortRestChoices, type DruidRestChoices } from "../druid/DruidRest.js";
 import { druidRestChanges } from "../druid/restChanges.js";
+import { PrimalBeastRest, primalBeastOpen, primalBeastRest, primalBeastRestChanges, type PrimalBeastDraft } from "../ranger/PrimalBeastRest.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { MysticSlotChoice } from "../monk/MysticSlotChoice.js";
 import { BrewChoice } from "../monk/BrewChoice.js";
@@ -26,6 +27,7 @@ type HitDieRoll = { poolId: PcPoolId; roll: number };
 type RecoveryChoice = { amount: number; conditionMet: boolean };
 
 type Draft = {
+  beast?: PrimalBeastDraft;
   druid?: DruidRestChoices;
   mysticSlot?: PcPoolId;
   monk?: PcMonkRest;
@@ -52,7 +54,8 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
-  if (kind === "long") return { kind: "long", completed: true, ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
+  const beast = primalBeastRest(sheet, draft.beast);
+  if (kind === "long") return { kind: "long", completed: true, ...(beast.long && { beast: beast.long }), ...draft.monk, ...(draft.dawn ? { dawn: true } : {}),
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
     ...(draft.sanctuary === "cenarion" && canReceiveCharm(sheet.build, sheet.play, "cenarion") && { cenarionSanctuary: true }),
     ...(draft.sanctuary === "earthen" && canReceiveCharm(sheet.build, sheet.play, "earthen") && { earthenSanctuary: true }),
@@ -67,6 +70,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     .map(([poolId, amount]) => ({ poolId, amount }));
   return {
     kind: "short", completed: true,
+    ...(beast.short && { beast: beast.short }),
     ...shortRestChoices(draft.druid),
     ...draft.monk,
     ...(draft.mysticSlot ? { mysticSlot: draft.mysticSlot } : {}),
@@ -81,7 +85,7 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
 type Change = { label: string; before: number; after: number; of?: number } | { label: string; ends: string };
 
 type Preview =
-  | { ok: true; changes: Change[]; healed: number; hpAfter: number; maximum: number }
+  | { ok: true; changes: Change[]; play: PcSheet["play"]; healed: number; hpAfter: number; maximum: number }
   | { ok: false; message: string };
 
 /** Uses step 01's planner on the canonical sheet; the component never applies rest rules itself. */
@@ -119,9 +123,10 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
     // Created slots end with the rest, and take their level's counter with them where the class has none.
     if (pool.created && !next?.created) changes.push({ label: "Created slots end", ends: `${pool.label} (${pool.created})` });
   }
+  changes.push(...primalBeastRestChanges(sheet, play));
   changes.push(...artificerRestChanges(sheet, play, change.items));
   for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
-  return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter, maximum };
+  return { ok: true, changes, play, healed: result.rest?.healed ?? 0, hpAfter, maximum };
 }
 
 /** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
@@ -362,6 +367,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
   if (preparing && wizard) return <WizardDialog classId={wizard.id} initial="prepare" anchor={returnFocusRef} onClose={onClose} />;
   const rest = restSelection(kind, draft, sheet);
   const preview = previewRest(sheet, rest);
+  const beastOpen = primalBeastOpen(sheet, kind, draft.beast);
   const title = kind === "short" ? "Short rest" : "Long rest";
 
   return (
@@ -371,7 +377,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
         onChangeCapture={submission.changed}
         onSubmit={async event => {
           event.preventDefault();
-          if (!preview.ok || command.locked) return;
+          if (!preview.ok || command.locked || beastOpen) return;
           const isCurrent = submission.begin();
           const outcome = await command.submit(
             { kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
@@ -425,6 +431,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
           </label>
         ))}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
+        <PrimalBeastRest kind={kind} value={draft.beast} change={beast => setDraft({ ...draft, beast })} after={preview.ok ? preview.play.primalBeast : undefined} />
         <DruidRest kind={kind} value={draft.druid} change={druid => setDraft({ ...draft, druid })} />
         <DedicateWeapon value={draft.monk?.dedicatedWeaponId} onChange={dedicatedWeaponId => setDraft({ ...draft, monk: { ...draft.monk, dedicatedWeaponId } })} />
         <BrewChoice kind={kind} value={draft.monk} onChange={monk => setDraft({ ...draft, monk })} />
@@ -451,7 +458,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
         </section>
         <CommandNote command={command} />
         <div className={styles.actions}>
-          <Button variant="primary" type="submit" disabled={!preview.ok || command.locked} loading={command.pending}>
+          <Button variant="primary" type="submit" disabled={!preview.ok || command.locked || beastOpen} loading={command.pending}>
             Finish {title.toLowerCase()}
           </Button>
           <Button onClick={onClose}>{command.pending ? "Close preview" : "Cancel"}</Button>

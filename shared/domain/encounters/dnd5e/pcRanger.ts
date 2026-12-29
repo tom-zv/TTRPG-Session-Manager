@@ -1,6 +1,7 @@
 import type { PcBuild, PcClass, PcSheet, PcSpell, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import { same } from "./pcAcquire/origins.js";
+import { primalBeastGrants } from "./pcRangerBeast.js";
 import { PC_SPELL_MARK, pcSpellMarks, type PcGrantSpell } from "./pcSpellGrants.js";
 
 // A rename repairs the local spelling and the catalog suggestion, but an earlier award keeps
@@ -13,7 +14,7 @@ function fixedCopies(build: PcBuild, entry: PcClass) {
     source.spells.filter(spell => ids.has(spell.id)).map(spell => ({ sourceId: source.id, spell })));
 }
 
-type RangerPrintings = { classes: ReadonlySet<number>; tireless?: number; mark?: number };
+type RangerPrintings = { classes: ReadonlySet<number>; tireless?: number; mark?: number; ranger?: number; beastMaster?: number; companion?: number };
 
 /** A withdrawn grant can leave another copy of the same private link. A substitute printing
  * must also stay private even though it never has payment rights. */
@@ -76,6 +77,8 @@ export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcShee
     // Update also needs the identity of a held copy that has its own manual payer.
     grants.marks.push({ sourceId, spellId: spell.id, ...(eligible && { poolId: pools[0].id }) });
   }
+  const beasts = primalBeastGrants(build, printed);
+  if (beasts.length) return { ...grants, beasts };
   return grants.shortRest || grants.reserved.length || grants.marks.length ? grants : undefined;
 }
 

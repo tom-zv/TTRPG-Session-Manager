@@ -70,6 +70,7 @@ import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
+import { planPrimalBeast, rangerDied, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
 import { setPoolSpent, setSpentCount } from "./pcPoolCounts.js";
@@ -89,7 +90,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"],
-  tireless: ["build", "play", "inventory"], druid: ["build", "play"],
+  tireless: ["build", "play", "inventory"], primalBeast: ["build", "play"], druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -587,6 +588,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   const items = restArtificer(sheet, rested, recharged, benefits.kind, dawn);
   const druidResult = restDruid(sheet, benefits, rested, spent);
   if (typeof druidResult === "string") return conflict("resource", druidResult, "play");
+  const beastIssue = restPrimalBeast(sheet, rested, benefits);
+  if (beastIssue) return beastIssue;
   // Let departing forms remove their own temporary HP before offering the Blood rune.
   let tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
   const reduceExhaustion = long ? !build.rest?.keepExhaustion : sheet.ranger?.shortRest
@@ -892,6 +895,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       if ("ok" in paid || tempHp === "keep") return paid;
       return { change: { play: { ...(paid.change.play ?? play), tempHp: tirelessHp(sheet, roll) }, replacedTempHp: true } };
     }
+    case "primalBeast":
+      return planPrimalBeast(sheet, command.action, poolId => planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions }));
     case "exchangePool": {
       const { poolId, payerId } = command;
       const exchange = pcFighterExchange(sheet.build, poolId);
@@ -1137,6 +1142,10 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
     const replaced = command.kind === "setTempHp" || (change.replacedTempHp === true && !raisedField);
     change.play = settleArtificerField(change.play, { live: sheet.context.authority.kind === "live", replaced });
+  }
+  // The companion vanishes with its Ranger's death, never at a mere 0 HP. A fight settles its own dead when it ends.
+  if (sheet.context.authority.kind === "persistent" && change.play?.primalBeast && rangerDied(change.play)) {
+    change.play = withoutPrimalBeast(change.play);
   }
   if (sheet.context.authority.kind === "live" && change.play?.paladin) {
     change.play = releaseBloodMaximum(sheet.play, change.play, sheet.vitals.maxHp);

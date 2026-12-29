@@ -6,6 +6,7 @@ import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./war
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
+import type { PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -603,6 +604,8 @@ export interface PcPlayState {
   innervate?: { at: number; classId?: PcClassId }[];
   version: 1;
   paladin?: PaladinState;
+  /** The Ranger's Primal Companion. Absent: no beast yet. */
+  primalBeast?: PrimalBeast;
   monk?: PcMonkPlay;
   xp: number;
   inspired: boolean;
@@ -849,6 +852,7 @@ export interface PcSheet {
     marks: { sourceId: PcSpellSourceId; spellId: PcSpellId; poolId?: PcPoolId }[];
     tireless: PcPoolId[];
     shortRest: boolean;
+    beasts?: PrimalBeastGrant[];
   };
   wizardBeasts?: WizardBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
@@ -1020,11 +1024,11 @@ interface PcRestSelection extends PcMonkRest {
 }
 
 export type PcRest =
-  | ({ kind: "short"; completed: true } & PcRestSelection)
+  | ({ kind: "short"; completed: true; beast?: PrimalBeastShortRest } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; earthenSanctuary?: true; paladinAwake?: true; recoveries?: PcRestSelection["recoveries"] } & PcMonkRest)
+  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; earthenSanctuary?: true; paladinAwake?: true; recoveries?: PcRestSelection["recoveries"]; beast?: PrimalBeastLongRest } & PcMonkRest)
   | { kind: "short"; completed: false }
-  | { kind: "long"; completed: false; completedShortRest?: PcRestSelection };
+  | { kind: "long"; completed: false; completedShortRest?: PcRestSelection & { beast?: PrimalBeastShortRest } };
 
 type PcExpected<K extends keyof PcRevisions> = { expected: Pick<PcRevisions, K> };
 export type PcPlantGrowth = "overgrowth" | "enrichment";
@@ -1056,6 +1060,7 @@ export type PcSheetCommand =
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
     | { kind: "druid"; action: PcDruidAction }
+    | { kind: "primalBeast"; action: PrimalBeastAction }
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }

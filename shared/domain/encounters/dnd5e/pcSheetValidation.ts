@@ -21,6 +21,7 @@ import {
   isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
 } from "./pcSheet.js";
+import { BEAST_DAMAGE, type PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
 import { druidActionCheck } from "./pcDruid/validation.js";
 import { INNERVATE_SLOT } from "./pcDruid/rules.js";
 import { PC_DRUID_LANDS } from "shared/DTO/pcSheets/druid.js";
@@ -505,17 +506,30 @@ const shortRestSelection = {
   recoveries,
   arcaneRecovery: optional(object({ classId: id, holdingBook: optional(flag), slots: list(object({ poolId, amount: positive }), 5) })),
 };
+const beastStamp = integer(1, PC_LIMITS.revision);
+const beastDamage = choices(...BEAST_DAMAGE);
+/** Apart from the shared selection: Prayer of Healing uses that one for its Short Rest. */
+const beastShortRest = optional(object({ stamp: beastStamp, hitDice: list(integer(1, Math.max(...PC_HIT_DICE)), PC_LIMITS.level) }));
+const beastHp = (type: string, min: number) => object({ type: choices(type), stamp: beastStamp, amount: integer(min) });
+const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
+  summon: object({ type: choices("summon"), damage: beastDamage }),
+  damage: beastHp("damage", 1), heal: beastHp("heal", 1), tempHp: beastHp("tempHp", 0),
+  revive: object({ type: choices("revive"), stamp: beastStamp, poolId, withinHour: confirmed }),
+  return: object({ type: choices("return"), stamp: beastStamp, minutePassed: confirmed }),
+  ownerDied: object({ type: choices("ownerDied"), stamp: beastStamp }),
+});
 const rest = taggedVariant<PcRest["kind"]>("kind", {
   short: (value, path) => fields(value, path, {
     kind: choices("short"), completed: flag,
-    ...(isInput(value) && value.completed === true ? shortRestSelection : {}),
+    ...(isInput(value) && value.completed === true ? { ...shortRestSelection, beast: beastShortRest } : {}),
   }),
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
     ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), earthenSanctuary: optional(confirmed),
       paladinAwake: optional(confirmed), recoveries, ...monkRest,
+      beast: optional(object({ stamp: beastStamp, replace: beastDamage })),
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
-      : { completedShortRest: optional(object(shortRestSelection)) }),
+      : { completedShortRest: optional(object({ ...shortRestSelection, beast: beastShortRest })) }),
   }),
 });
 const condition = object<PcCondition>({
@@ -568,6 +582,7 @@ const commandFields = {
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), wizard: optional(wizard.cast),
     clearcasting: optional(object({ at: integer(1, PC_LIMITS.revision), critical: confirmed })), potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)) }, rest: { rest },
+  primalBeast: { action: primalBeast },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },
   tireless: { poolId: manualPoolId, roll: integer(1, 8), tempHp: optional(choices("keep", "replace")) },
   exchangePool: { poolId: manualPoolId, payerId: manualPoolId },

@@ -3,6 +3,7 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { rangerDied } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
 import { bloodReserve, carryPaladinHp, privatePaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
@@ -260,6 +261,7 @@ function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
     ...carried.play, tempHp: instance.tempHp ?? 0, exhaustion: instance.exhaustion ?? play.exhaustion,
     conditions: lastingConditions(instance, now),
   };
+  if (rangerDied(instance)) delete next.primalBeast;
   const maxChanged = pc.maxHp !== carried.maxHp;
   const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== carried.currentHp;
   const playChanged = !sameJson(play, next);
