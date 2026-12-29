@@ -461,11 +461,36 @@ describe("who plays a party character", () => {
     server.use(http.put("/api/dnd5e/entities/100/controllers", () => apiError(409, "Assignment refused."), { once: true }));
     await user.click(save);
     expect(await dialog.findByRole("alert")).toHaveTextContent("Assignment refused.");
+    await waitFor(() => expect(save).toBeEnabled());
     expect(dialog.getByText(/Currently played by/)).toHaveTextContent(saved);
     await user.click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await party().findByText("bram-player")).toBeInTheDocument();
     expect(writes).toEqual([[2]]);
+  });
+
+  test("the warning follows players added before opening and the saved replacement after a lost reply", async () => {
+    const user = userEvent.setup();
+    assigned = [2];
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    await screen.findByRole("button", { name: /Played by bram-player\./ });
+    assigned = [2, 4];
+    const { dialog, picker, save } = await openChoice(user);
+    await user.selectOptions(picker, "cora-player");
+    expect(dialog.getByRole("status")).toHaveTextContent("bram-player, dax-player");
+
+    server.use(http.put("/api/dnd5e/entities/100/controllers", async ({ request }) => {
+      assigned = (await request.json() as { userIds: number[] }).userIds;
+      return HttpResponse.error();
+    }, { once: true }));
+    await user.click(save);
+    await dialog.findByRole("alert");
+    await waitFor(() => expect(dialog.getByText(/Currently played by/)).toHaveTextContent("cora-player (not a player here)"));
+    expect(dialog.getByRole("alert")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await user.selectOptions(picker, "bram-player");
+    expect(dialog.getByRole("status")).toHaveTextContent("cora-player");
+    expect(save).toBeEnabled();
   });
 
   test("a failed opening read cannot offer to overwrite players based on the old party", async () => {

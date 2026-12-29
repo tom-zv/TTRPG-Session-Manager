@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { isCampaignPartyKey, USER_KEYS } from "src/api/query/keys.js";
 import { isFreshRead, useCampaignParty } from "src/api/query/useCampaignQueries.js";
@@ -64,10 +64,13 @@ function PartyControllerDialog({ campaignId, member, returnFocusRef, onClose }: 
     // Never queue a replacement to run later against a different set of players.
     networkMode: "always",
     mutationFn: (userIds: number[]) => DnD5eEntityApi.setControllers(member.entityId, userIds),
-    onSuccess: async assignment => {
+    onSettled: async assignment => {
       // Invalidation alone could reuse another campaign's first, pre-save party read.
-      await queryClient.cancelQueries({ predicate: query => isCampaignPartyKey(query.queryKey) });
-      updateEntityControllersCache(queryClient, member.entityId, assignment);
+      const parties: QueryFilters = { predicate: query => isCampaignPartyKey(query.queryKey) };
+      await queryClient.cancelQueries(parties);
+      if (assignment) updateEntityControllersCache(queryClient, member.entityId, assignment);
+      // The change may have committed before the reply was lost. Show the error while reading back.
+      else void queryClient.invalidateQueries(parties);
     },
   });
 
