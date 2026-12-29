@@ -24,9 +24,10 @@ function useProposalKey({ campaignId, encounterId, runId }: ProposalBoard) {
 export function useProposals(board: ProposalBoard) {
   const { session, key } = useProposalKey(board);
   const { encounterId, runId } = board;
+  const queryFn = ({ signal }: { signal: AbortSignal }) => getProposals(encounterId, runId!, signal);
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => getProposals(encounterId, runId!, signal),
+    queryFn,
     enabled: session !== 0 && !!runId,
     // Private rulings leave the cache with the board.
     gcTime: 0,
@@ -61,7 +62,8 @@ export function useSendProposal(board: ProposalBoard) {
         return { ok: false, message: error.message };
       }
       try {
-        const list = await client.fetchQuery({ queryKey: key, queryFn: ({ signal }) => getProposals(encounterId, runId, signal), staleTime: 0 });
+        const queryFn = ({ signal }: { signal: AbortSignal }) => getProposals(encounterId, runId, signal);
+        const list = await client.fetchQuery({ queryKey: key, queryFn, staleTime: 0 });
         const now = list.proposals.find(row => row.useId === command.useId);
         // Both Apply and Withdraw remove the request. Only Apply leaves a receipt.
         const landed = command.kind === "withdraw" ? !now && !(await getUseReceipt(encounterId, runId, command.useId)).saved
