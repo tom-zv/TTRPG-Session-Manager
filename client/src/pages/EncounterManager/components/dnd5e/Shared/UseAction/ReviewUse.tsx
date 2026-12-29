@@ -51,7 +51,7 @@ export function ReviewUse(props: ChoiceProps) {
     id => targets.members.find(member => member.templateId === id)) : undefined;
   const back = () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "");
   const leave = () => targets.cancel();
-  if (!definition || !fingerprint || !run || !factsOnBoard?.turn || (!weapon && !pool)) {
+  if (!definition || !fingerprint || !run || !factsOnBoard?.turn || (!weapon && !pool && !proposal)) {
     return <div className={s.line}><p role="alert">{!run ? "Waiting for the current fight." :
       "The turn or selected use changed. Choose the action again."}</p><button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
@@ -61,7 +61,7 @@ export function ReviewUse(props: ChoiceProps) {
     ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals } }) }
     : buff ? { kind: "buff" } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
-  const consent = concentrationConsent({ board, members: targets.members, definition: definition.key,
+  const consent = concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
   const intent: UseIntent = {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,

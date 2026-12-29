@@ -47,7 +47,7 @@ export function SaveReview(props: ChoiceProps) {
     return mark ? [{ instanceId, mark }] : [];
   }) : [];
   const unavailable = !!pool && !pool.available && !use.prior;
-  const consent = definition && concentrationConsent({ board, members: targets.members, definition: definition.key,
+  const consent = definition && concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard?.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
   const intent: UseIntent | undefined = definition && fingerprint && (pool || !slot) && factsOnBoard?.turn ? {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,

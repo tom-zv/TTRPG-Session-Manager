@@ -8,6 +8,9 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseIntent, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { changeEffects, heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { crawler, creature, mira, sheetIntent, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
@@ -272,14 +275,22 @@ test("Use beside a printed action opens it for the creature that is read, on the
 });
 
 /** A board on which Mira already concentrates, or not. */
-const joined = (concentrating: boolean, goblinBlock: object = goblin) => {
+const joined = (concentrating: boolean, goblinBlock: object = goblin, blessOrc = false) => {
   server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblinBlock, orc] })));
-  socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(3, {
+  const encounterState = state(3, {
     id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, isConcentrating: concentrating }),
       entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 40, currentHp: 40 }),
       entity({ instanceId: ORC, templateId: orc.templateId, maxHp: 40, currentHp: 40, hidden: true })],
-  }) }));
+  });
+  if (blessOrc) {
+    const board = rosterState(encounterState);
+    encounterState.effects = changeEffects(normalizeEffects(board), board, {
+      type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: "Bless", concentration: true },
+    })!;
+  }
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState }));
+  return encounterState;
 };
 const HELD = { source: PC, manual: true, applications: [] };
 
@@ -336,6 +347,31 @@ test.each([
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
   expect(form.queryByRole("checkbox", { name: /to cast/ })?.hasAttribute("disabled") ?? true).toBe(true);
   expect(form.getByRole("button", { name: "Send back" })).toBeEnabled();
+});
+
+test("the GM sees the name of the previous recipient even when its effect ID differs from its board ID", async () => {
+  const prior = joined(false, goblin, true);
+  const replaces = heldConcentration(prior.effects!, PC);
+  expect(replaces.applications[0].recipients).not.toContain(ORC);
+  proposals = [lasting("hold", { kind: "save", marks: [] }, "slot:2", 2, { replaces })];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Hold Person/ }));
+  expect(await screen.findByRole("checkbox", { name: /End Bless on Orc .*to cast Hold Person/ })).toBeChecked();
+});
+
+test("the GM can return an attack after its chosen slot disappears", async () => {
+  proposals = [lasting("ray", { kind: "attack", grade: "miss" }, "slot:9", 9)];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Ray of Sickness/ }));
+  const form = within(await screen.findByRole("region", { name: "Ray of Sickness action" }));
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(form.getByText(/The chosen slot changed/)).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands[0]).toMatchObject({ kind: "return", revision: 1 }));
+  expect(requests()).toEqual([]);
 });
 
 test("the GM applies Hold Person with the submitted consent, a DC and no damage or defenses", async () => {

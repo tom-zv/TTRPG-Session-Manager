@@ -104,7 +104,8 @@ export function replacedHold({ effects, viewer, members, basis }: Board, source:
     const app = effects.applications.find(candidate => candidate.id === id)!;
     return `${app.snapshot.name} on ${app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId)).join(", ")}`;
   });
-  return { held, ends: `Replacing ends ${[...(held.manual ? ["manual concentration"] : []), ...ends].join(" and ")}.` };
+  const description = [...(held.manual ? ["manual concentration"] : []), ...ends].join(" and ");
+  return { held, description, ends: `Replacing ends ${description}.` };
 }
 
 // Keep the editor beside the board draft during transient roster/template reloads.
