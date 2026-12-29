@@ -82,7 +82,8 @@ function fullyPrevented({ reviewedDamage, appliedEvents, changes, writeKeys }: A
 
 function boundary(action: ActionRecord) {
   if (fullyPrevented(action)) return false;
-  if (action.actionUse?.attack && !action.appliedEvents.length && !action.changes.length) return false;
+  // A miss, or a blast nobody took damage from. Its sheet change is reversed with it.
+  if (action.actionUse && (action.actionUse.attack || action.reviewedDamage) && !action.appliedEvents.length && !action.changes.length) return false;
   return !action.appliedEvents.length || !action.writeKeys.length ||
     action.appliedEvents.some(event => !reversible.has(event.type)) ||
     action.changes.some(change => change.scope === "board" && ("phase" in change.before || "phase" in change.after));

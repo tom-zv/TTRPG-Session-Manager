@@ -1,4 +1,5 @@
 import type { PcBuild, PcFeature } from "../../../../DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "../entity.js";
 import { useWords } from "./source.js";
 
 /**
@@ -38,3 +39,33 @@ export const healingFeatures = (build: PcBuild) => named(build, sentence => chan
 /** Features that add something for others or a move when Second Wind heals. Its own healing stays the same. */
 export const secondWindFeatures = (build: PcBuild, wind: PcFeature) =>
   named(build, sentence => /\bwhen(?:ever)? you (?:use|activate) your Second Wind\b/i.test(sentence), wind);
+
+const OTHER_TYPE = /\b(?:acid|bludgeoning|cold|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\b/i;
+const CHANGES = /\b(?:add|bonus|additional|extra|increases?|maximum damage|treat|ignores?|replace|change)\b/i;
+
+function changesFireSpell(sentence: string) {
+  if (!/\bdamage\b/i.test(sentence) || OTHER_TYPE.test(sentence) && !/\bfire\b/i.test(sentence)) return false;
+  // Sculpt Spells and Careful Spell: a chosen creature that saves takes nothing.
+  if (/\bspells?\b/i.test(sentence) && /\btakes? no damage\b/i.test(sentence)) return true;
+  if (/\byou\b[^.]*\bspells?\b|\bspells?\b[^.]*\byou\b|\bspell's damage\b/i.test(sentence) && CHANGES.test(sentence)) return true;
+  // Elemental Adept's second half, and Hexblade's Curse, which raises any damage roll.
+  return /\btreat any 1\b/i.test(sentence)
+    || /\bbonus to (?:your )?damage rolls?\b/i.test(sentence) && !/\b(?:weapons?|attacks?|melee|ranged|strength)\b/i.test(sentence);
+}
+
+/** Features that change the damage of a fire spell, its type, or what a successful save against it leaves. */
+export const fireSpellFeatures = (build: PcBuild) => named(build, sentence => changesFireSpell(sentence) && !keepsRange(sentence));
+
+/** Evasion, Avoidance and the like, in a stat block's words or a sheet's. */
+const changesHalf = (sentence: string) => /\bsav(?:e|es|ing throws?)\b/i.test(sentence)
+  && /\bhalf(?: the| as much)? damage\b/i.test(sentence) && /\bno damage\b/i.test(sentence) && !/\bspells?\b/i.test(sentence);
+const EVASIVE = /^(?:leading )?evasion$|^avoidance$/i;
+
+/**
+ * What a target has that changes the damage it takes from a save for half. A pass or a fail alone cannot say the result,
+ * so such a target goes to the existing damage tools. For the GM only: a stat block's traits are private.
+ */
+export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "traits">, build?: PcBuild): string[] {
+  const own = traits.filter(({ name, description }) => EVASIVE.test(name.trim()) || sentences(description).some(changesHalf)).map(({ name }) => name);
+  return [...new Set([...own, ...build ? [...build.features.filter(({ name }) => EVASIVE.test(name.trim())).map(({ name }) => name), ...named(build, changesHalf)] : []])];
+}

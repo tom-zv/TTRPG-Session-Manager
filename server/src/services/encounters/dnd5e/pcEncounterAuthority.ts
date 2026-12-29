@@ -340,10 +340,13 @@ export class PcEncounterAuthority {
   }
 
   /** The board pass skips a paid command. Journal every class affected by that command
-   * from its one before/after pair. A named reaction already owns its pools and Monk decision. */
+   * from its one before/after pair. A named reaction already owns its pools and Monk decision.
+   * `hits`: the board events that follow are damage the command did not resolve, which can reach this
+   * very character. The class passes then go on from the paid sheet. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
     use: { kind: "druid" | "wizard"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
+    { hits = false } = {},
   ) {
     const pc = this.pcs.get(entityId);
     if (!pc || !this.isBound(entityId, instanceId)) throw new Error("Missing bound character");
@@ -361,7 +364,7 @@ export class PcEncounterAuthority {
     }
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;
-    this.written.add(entityId);
+    if (!hits) this.written.add(entityId);
   }
 
   updatePaladins(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {

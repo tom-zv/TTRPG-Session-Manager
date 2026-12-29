@@ -2,7 +2,7 @@ import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DT
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { healingFeatures, secondWindFeatures } from "./modifiers.js";
+import { fireSpellFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -93,16 +93,19 @@ function spellResolution({ resolution, level }: SpellDefinition, spell: PcSpellV
   }
 }
 
-function healingChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal | null {
-  const changes = definition.healing ? healingFeatures(sheet.build) : [];
-  return changes.length ? refuse("modified", `${changes.join(", ")} can change or add to this healing. Cast it from the sheet and use Heal.`) : null;
+function spellChanges(sheet: PcSheet, { checks, name }: SpellDefinition): UseRefusal | null {
+  if (!checks) return null;
+  const changes = checks === "healing" ? healingFeatures(sheet.build) : fireSpellFeatures(sheet.build);
+  if (!changes.length) return null;
+  return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
+    + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
 }
 
 function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence): UseBinding {
   const found = findSpell(sheet, source, evidence);
   if (!found.ok) return found;
   const { spell, definition, fingerprint } = found.value;
-  const changes = healingChanges(sheet, definition);
+  const changes = spellChanges(sheet, definition);
   if (changes) return { ok: false, refusal: changes };
   const pool = payment.kind === "slot" ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
   if (payment.kind !== "slot" || !pool) return refused("resource", "Choose the spell slot this cast uses.");
@@ -213,7 +216,7 @@ export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, 
     const found = findSpell(sheet, source, evidence);
     if (!found.ok) return found.refusal;
     const { spell, definition, fingerprint } = found.value;
-    const changes = healingChanges(sheet, definition);
+    const changes = spellChanges(sheet, definition);
     if (changes) return changes;
     const payments = slotOptions(sheet, spell);
     if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");

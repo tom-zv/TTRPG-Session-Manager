@@ -112,6 +112,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
     label: string;
     alreadyMarked?: boolean;
     attack?: "hit" | "critical" | "miss";
+    /** The player whose submission the GM approved. Private. */
+    requestedBy?: number;
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;

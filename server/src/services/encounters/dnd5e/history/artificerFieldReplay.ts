@@ -62,7 +62,7 @@ export function planArtificerFields(
     group.push(change);
     artificerFields.set(entityId, group);
     // Only ownership that moved with this use participates in its payment.
-    if (raised(change) || action.sheetUse?.entityId === entityId ||
+    if (raised(change) || (!action.actionUse && action.sheetUse?.entityId === entityId) ||
       action.druid?.some(row => row.entityId === entityId && (row.use || row.pools.length))) {
       balance(entityId).pair(replay.payment(entityId, action.operationId));
     }

@@ -21,6 +21,7 @@ import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { levelTo } from "../../support/pcAcquireSetup.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
+import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -89,9 +90,28 @@ function cure(sheet: PcSheet, marked = false) {
     { kind: "slot", poolId: "slot:1", marked }, { kind: "heal", total: 7 });
 }
 
-async function table(character?: (sheet: PcSheet) => object, first = LIN) {
+/** A level 5 Cleric with a wisdom of 10, so a save DC of 11 and two level 3 slots. */
+async function blaster() {
+  const record = spellRecord("fireball");
+  const { results } = await import5eToolsSpells([{
+    name: record.name, source: record.source, level: 3, school: "V", time: [{ number: 1, unit: "action" }],
+    range: { type: "point", distance: { type: "feet", amount: 150 } }, components: { v: true, s: true, m: "a ball of bat guano" },
+    duration: [{ type: "instant" }], entries: record.description.split("\n\n"),
+    entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
+  }]);
+  const spellId = results[0].spellId;
+  if (!spellId) throw new Error("Spell import failed");
+  return ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
+    startingClassId: "cleric", levels: [1, 2, 3, 4, 5].map(level => ({ level, classId: "cleric", spells: [] })),
+    classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 5, hitDie: 8, spellcasting: "full" }],
+    spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis",
+      spells: [sheetSpell("fireball", "fireball", { spellId, magic: undefined })] }],
+  } });
+}
+
+async function table(character?: (sheet: PcSheet) => object, first = LIN, monster: object = {}) {
   const imported = await import5eToolsEntities([{ name: "Captain", source: "XMM", hp: { average: 30, formula: "4d8 + 12" },
-    action: [{ name: sword.name, entries: [sword.description] }] }]);
+    action: [{ name: sword.name, entries: [sword.description] }], ...monster }]);
   const captain = imported.results[0].entityId;
   if (!captain) throw new Error("Creature import failed");
   const t = await reactionTable({ character: character ?? await healer(), captain });
@@ -127,7 +147,18 @@ async function table(character?: (sheet: PcSheet) => object, first = LIN) {
     const command = { kind: "spendPool", poolId: "slot:1", amount } as const;
     await t.command(command);
   };
-  return { ...t, player, copy, draft, apply, receipt, entry, reverse, hp, slots, spend };
+  /** The GM's review of one Fireball: who failed, who passed, and the defenses they were shown. */
+  const blast = async (damage: number, marks: [target: number, mark: "pass" | "fail"][], { level = 3, marked = false } = {}): Promise<UseActionRequest> => {
+    const sheet = await t.sheet();
+    const [spell] = sheet.calculated.spells;
+    const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+      { kind: "slot", poolId: `slot:${level}`, marked }, { kind: "save", damage, marks: marks.map(([instanceId, mark]) => ({ instanceId, mark })) });
+    const request = draft(intent);
+    return { ...request, intent: { ...request.intent, targets: marks.map(([id]) => copy(id)) }, saveDc: 11,
+      saveDefenses: marks.map(([targetId]) => ({ status: "known", targetId, defenses: [] })) };
+  };
+  const third = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === "slot:3")!.current;
+  return { ...t, player, copy, draft, apply, receipt, entry, reverse, hp, slots, spend, blast, third };
 }
 
 test("a capped heal, its slot and its private receipt survive reload, retry, Undo and Redo together", async () => {
@@ -303,4 +334,86 @@ test("Second Wind uses the bound Fighter's own counter and HP in a single correc
   await t.reverse(t.player.operations.at(-1)!.operationId);
   expect(await t.hp(LIN)).toBe(before);
   expect(await left()).toBe(2);
+});
+
+test("a Fireball that catches its own caster is one credited action, and Undo and Redo move all of it", async () => {
+  const t = await table(await blaster());
+  const row = await readPcSheetRow(dnd5ePool, t.lin);
+  const call = { at: 1, kind: "beast", choice: 0, rank: 2, attack: 5, dc: 13, modifier: 3, proficiency: 3 } as const;
+  const revision = row.playRevision + 1;
+  await storePcPlay(dnd5ePool, t.lin, { ...row.play!, druid: { ...row.play?.druid, call } }, { play: revision, carry: row.carryRevision });
+  const checks = async () => (await readPcSheetRow(dnd5ePool, t.lin)).play?.druid?.call?.concentrationSaves;
+  const standing = async () => [await t.hp(CAPTAIN), await t.hp(LIN), await t.hp(ORIN), await t.third(), await checks()];
+  const before = await standing();
+  expect(before).toEqual([30, 20, 20, 2, undefined]);
+  const version = (await t.stored()).version;
+
+  const use = await t.blast(25, [[LIN, "pass"], [CAPTAIN, "fail"], [ORIN, "fail"]]);
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  // The paid sheet still meets the hit on its own character: the concentration save is asked for.
+  const after = [5, 8, 0, 1, [10]];
+  expect(await standing()).toEqual(after);
+  expect((await t.stored()).version).toBe(version + 1);
+  const { operationId } = t.table.operations.at(-1)!;
+  const entry = await t.entry(operationId, t.gm);
+  expect(entry.summary).toContain("Fireball · level 3 slot");
+  expect(entry.results.map(({ instanceId, event }) => [instanceId, event?.sourceInstanceId, event?.rawAmount]))
+    .toEqual([[LIN, LIN, 12], [CAPTAIN, LIN, 25], [ORIN, LIN, 25]]);
+  expect(await t.apply(use, t.table)).toEqual({ success: true, recovered: true });
+
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(after);
+});
+
+test("everyone saving still spends the slot, and a slot marked earlier stays as it was", async () => {
+  const t = await table(await blaster());
+  expect(await t.apply(await t.blast(17, [[CAPTAIN, "pass"], [ORIN, "pass"]]), t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await t.third()]).toEqual([22, 12, 1]);
+  await t.command({ kind: "spendPool", poolId: "slot:3", amount: 1 } as Parameters<typeof t.command>[0]);
+  expect(await t.apply(await t.blast(10, [[CAPTAIN, "fail"]]), t.table)).toMatchObject({ success: false });
+  expect(await t.apply(await t.blast(10, [[CAPTAIN, "fail"]], { marked: true }), t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect([await t.hp(CAPTAIN), await t.third()]).toEqual([12, 0]);
+  await t.reverse(operationId, true);
+  expect([await t.hp(CAPTAIN), await t.third()]).toEqual([22, 0]);
+});
+
+test("an immune target takes nothing, and the spent slot still comes back with Undo", async () => {
+  const t = await table(await blaster(), LIN, { immune: ["fire"] });
+  const use = await t.blast(30, [[CAPTAIN, "fail"]]);
+  // The GM was shown a creature without defenses.
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  expect(await t.third()).toBe(2);
+  use.saveDefenses = [{ status: "known", targetId: CAPTAIN, defenses: [{ kind: "immunity", damageType: "fire" }] }];
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect([await t.hp(CAPTAIN), await t.third()]).toEqual([30, 1]);
+  await t.reverse(operationId, true);
+  expect([await t.hp(CAPTAIN), await t.third()]).toEqual([30, 2]);
+  await t.reverse(operationId, true);
+  expect(await t.third()).toBe(1);
+});
+
+test("a player, another DC, a missing answer, a wrong total and an Evasion leave the board and the slot alone", async () => {
+  const t = await table(await blaster(), LIN, { trait: [{ name: "Evasion", entries: [
+    "If the captain is subjected to an effect that allows it to make a Dexterity saving throw to take only half damage, the captain instead takes no damage if it succeeds on the save and only half damage if it fails.",
+  ] }] });
+  const before = await t.stored(), sheet = await t.rawPlay();
+  const good = await t.blast(20, [[ORIN, "fail"], [LIN, "pass"]]);
+  const [first] = good.saveDefenses!;
+  const refused = async (use: UseActionRequest, client = t.table) => expect(await t.apply(use, client)).toMatchObject({ success: false });
+  await refused(good, t.player);
+  await refused({ ...good, proposalRevision: 1 }, t.player);
+  await refused({ ...good, saveDc: 12 });
+  await refused({ ...good, saveDefenses: [first] });
+  await refused({ ...good, saveDefenses: [...good.saveDefenses!].reverse() });
+  await refused(await t.blast(49, [[ORIN, "fail"]]));
+  await refused({ ...good, intent: { ...good.intent, rolls: { kind: "save", damage: 20, marks: [{ instanceId: ORIN, mark: "fail" }] } } });
+  await refused({ ...good, intent: { ...good.intent, actor: t.copy(COPY) } });
+  await refused(await t.blast(20, [[CAPTAIN, "pass"]]));
+  expect(await t.stored()).toEqual(before);
+  expect(await t.rawPlay()).toEqual(sheet);
+  expect(await t.apply(good, t.table)).toEqual({ success: true });
 });

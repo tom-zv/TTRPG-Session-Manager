@@ -326,12 +326,22 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "schedule": return Object.keys(e).length === 2 && validSchedule(values);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "useAction": {
-      const { useId, controllerRevision, intent, defenses } = values;
+      const { useId, controllerRevision, intent, defenses, saveDefenses, saveDc, proposalRevision } = values;
       const parsed = parseUseIntent(intent);
-      return Object.keys(e).length === 2 && Object.keys(values).length === 3 + Number(defenses !== undefined) &&
-        historyId(useId) && id(controllerRevision) && parsed.ok && historyId(parsed.value.turn.runId) &&
-        parsed.value.targets.length === 1 &&
-        (defenses === undefined || knownDefenseFacts(defenses, parsed.value.targets[0].instanceId));
+      const optional = [defenses, saveDefenses, saveDc, proposalRevision].filter(field => field !== undefined).length;
+      if (Object.keys(e).length !== 2 || Object.keys(values).length !== 3 + optional ||
+        !historyId(useId) || !id(controllerRevision) || !parsed.ok || !historyId(parsed.value.turn.runId) ||
+        (proposalRevision !== undefined && !id(proposalRevision))) return false;
+      const { targets, rolls } = parsed.value;
+      // A save names what the GM saw for every target, in the order they are listed.
+      if (rolls.kind === "save") {
+        return defenses === undefined && id(saveDc) && targets.length > 0 &&
+          new Set(targets.map(target => target.instanceId)).size === targets.length &&
+          Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
+          targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
+      }
+      return saveDefenses === undefined && saveDc === undefined && targets.length === 1 &&
+        (defenses === undefined || knownDefenseFacts(defenses, targets[0].instanceId));
     }
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":

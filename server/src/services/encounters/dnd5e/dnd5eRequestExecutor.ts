@@ -33,7 +33,8 @@ import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
-import { prepareActionUse } from "./prepareActionUse.js";
+import { approveProposal } from "./actionProposals.js";
+import { assertNoSurvivalChoice, prepareActionUse } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -429,17 +430,22 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 (!this.isGm || !await this.canUseTemplates?.(new Set([action.values.intent.actor.templateId])))) {
                 throw new Error("Choose an available creature action.");
             }
-            const prepared = await prepareActionUse(this.transaction as PoolConnection, this.state, this.profiles,
-                this.pcAuthority, { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id }, action.values);
+            const db = this.transaction as PoolConnection;
+            if (action.values.proposalRevision !== undefined && !this.isGm) throw new Error("The GM resolves this action.");
+            // Direct uses are asked too, so none can take the ID of somebody's pending submission.
+            const requestedBy = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
+            const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
+            const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, requestedBy);
             this.actionUse = prepared.record;
+            this.paidReaction = prepared.sheetUse;
             if ("heal" in prepared) {
                 this.authorizeEvent(prepared.heal, user);
                 this.sheetEvents = [prepared.heal];
-                this.paidReaction = prepared.sheetUse;
             } else if (prepared.hit) {
                 this.reviewer = user;
                 this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
                     { userId: user.id, isGm: this.isGm }, this.campaign, prepared.hit);
+                if (action.values.saveDefenses) await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
             }
         }
         if (sheetUse) {

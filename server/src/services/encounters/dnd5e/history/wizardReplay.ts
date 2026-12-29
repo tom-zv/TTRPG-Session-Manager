@@ -115,7 +115,9 @@ export function planWizardChanges(
       return field;
     };
     const reaction = action.sheetUse;
-    if (reaction?.cast && !visitCast(reaction.entityId, reaction.cast, use(reaction.entityId))) return "resource";
+    // The cast came before anything its own hits did to the caster, so an Undo reaches it last.
+    const visitUse = () => !reaction?.cast || visitCast(reaction.entityId, reaction.cast, use(reaction.entityId));
+    if (replay.redo && !visitUse()) return "resource";
     for (const change of replay.redo ? changes : [...changes].reverse()) {
       const { entityId, decisions, cast } = change;
       const stand = stands?.get(entityId);
@@ -167,6 +169,7 @@ export function planWizardChanges(
         }
       }
     }
+    if (!replay.redo && !visitUse()) return "resource";
   }
   return () => {
     const wizards = new Map<number, Changes>();

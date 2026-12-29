@@ -599,7 +599,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (!recordedBy.isGm) observeWitness();
   }
   if (actionUse) {
-    observe(find(actionUse.request.intent.targets[0].instanceId));
+    for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);

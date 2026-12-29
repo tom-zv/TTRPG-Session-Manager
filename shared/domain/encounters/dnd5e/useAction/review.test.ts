@@ -4,6 +4,7 @@ import { PALADIN_MARK } from "../pcPaladin/traits.js";
 import { applyPcSheetCommand } from "../pcResources.js";
 import { creatureUseEntries, pcUseEntries } from "./entries.js";
 import { parseUseIntent } from "./intent.js";
+import { halfDamageTraits } from "./modifiers.js";
 import { reviewUse, useCommitIssue } from "./review.js";
 import type { UseEvidence } from "./source.js";
 import {
@@ -277,20 +278,66 @@ describe("a creature's printed attack", () => {
   });
 });
 
-describe("uses that only preview", () => {
-  test("Fireball shares one total, half on a pass, and waits for each save", () => {
+describe("Fireball", () => {
+  const draft = (sheet: PcSheet, level = 3, damage = 29) => sheetIntent(sheet, spell("fireball"), slot(level),
+    { kind: "save", damage, marks: [{ instanceId: 3, mark: "fail" }, { instanceId: 4, mark: "pass" }] }, [other, enemy]);
+
+  test("shares one total, half on a pass, waits for each save and is the GM's to apply", () => {
     const sheet = mira();
-    const intent = sheetIntent(sheet, spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] }, [other, enemy]);
-    const waiting = previewOf(reviewSheet(sheet, intent));
+    const intent = draft(sheet);
+    const waiting = previewOf(reviewSheet(sheet, { ...intent, rolls: { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] } }));
     expect(waiting).toMatchObject({ status: "incomplete", route: "gm", issues: [{ code: "unanswered", instanceId: 4 }], outcomes: [{ instanceId: 3 }] });
-    const done = previewOf(reviewSheet(sheet, { ...intent, rolls: { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }, { instanceId: 4, mark: "pass" }] } }));
+    const done = previewOf(reviewSheet(sheet, intent));
     expect(done).toMatchObject({
       status: "ready", use: { resolution: { ability: "dex", dc: 15, damage: { roll: { text: "8d6" } } } },
       outcomes: [{ instanceId: 4, effect: { share: "half", portions: [{ amount: 29, damageType: "fire" }] } }, { instanceId: 3, effect: { share: "full" } }],
     });
-    expect(useCommitIssue(done)).toMatchObject({ code: "previewOnly" });
+    expect(useCommitIssue(done)).toMatchObject({ code: "gmOnly" });
+    expect(useCommitIssue(previewOf(reviewSheet(sheet, intent, board("gm", [enemy, other]))))).toBeNull();
   });
 
+  test("a level 4 slot rolls 9d6, so a total of 8 no longer fits", () => {
+    const sheet = mira({ build: build => { build.classes[0].level = 7; } });
+    expect(codes(previewOf(reviewSheet(sheet, draft(sheet, 4, 8))))).toEqual(["range"]);
+    expect(previewOf(reviewSheet(sheet, draft(sheet, 4, 54)))).toMatchObject({ status: "ready", use: { castLevel: 4 } });
+  });
+
+  const offered = (name: string, text: string) => pcUseEntries(mira({ build: build => { build.features.push(feature("more", name, text)); } }))
+    .find(entry => entry.key === `spell:${CLERIC}:fireball`)!.coverage;
+
+  test.each([
+    ["Sculpt Spells", "The chosen creatures automatically succeed on their saving throws against the spell, and they take no damage if they would normally take half damage on a successful save."],
+    ["Empowered Evocation", "Whenever you cast a Wizard spell from the Evocation school, you can add your Intelligence modifier to one damage roll of that spell."],
+    ["Elemental Affinity", "When you cast a spell that deals damage of that type, you can add your Charisma modifier to one damage roll of that spell."],
+    ["Elemental Adept", "Spells you cast ignore Resistance to damage of the chosen type."],
+    ["Transmuted Spell", "When you cast a spell that deals a type of damage from the following list, you can spend 1 Sorcery Point to change that damage type to one of the other listed types."],
+    ["Overchannel", "When you cast a Wizard spell with a spell slot of levels 1-5 that deals damage, you can deal maximum damage with that spell on the turn you cast it."],
+    ["Hexblade's Curse", "You gain a bonus to damage rolls against the cursed target."],
+  ])("%s sends it to the existing tools", (name, text) => {
+    expect(offered(name, text)).toMatchObject({ status: "manual", reason: { code: "modified" } });
+  });
+
+  test.each([
+    ["Potent Spellcasting", "Add your Wisdom modifier to the damage you deal with any Cleric cantrip."],
+    ["Radiant Strikes", "When you hit a target with an attack roll using a Melee weapon, the target takes an extra 1d8 Radiant damage."],
+    ["Empowered Spell", "When you roll damage for a spell, you can spend 1 Sorcery Point to reroll a number of the damage dice."],
+    ["Destructive Wrath", "When you roll Lightning or Thunder damage with a spell, you can deal maximum damage instead of rolling."],
+    ["Evasion", "When you're subjected to an effect that allows you to make a Dexterity saving throw to take only half damage, you instead take no damage if you succeed on the saving throw and only half damage if you fail."],
+  ])("%s does not", (name, text) => {
+    expect(offered(name, text)).toMatchObject({ status: "assisted" });
+  });
+
+  test("a target whose own trait changes the half is named, from a stat block or a sheet", () => {
+    const trait = (name: string, description: string) => halfDamageTraits({ traits: [{ name, description }] });
+    expect(trait("Avoidance", "If the displacer beast is subjected to an effect that allows it to make a saving throw to take only half damage, it instead takes no damage if it succeeds on the saving throw and only half damage if it fails.")).toEqual(["Avoidance"]);
+    expect(trait("Magic Resistance", "The mage has Advantage on saving throws against spells and other magical effects.")).toEqual([]);
+    const { build } = mira({ build: draft => { draft.features.push(feature("ev", "Evasion", "")); } });
+    expect(halfDamageTraits({}, build)).toEqual(["Evasion"]);
+    expect(halfDamageTraits({}, mira().build)).toEqual([]);
+  });
+});
+
+describe("uses that only preview", () => {
   test("Hold Person takes one more Humanoid for each slot level and affects only those who fail", () => {
     const sheet = mira();
     const marks = [{ instanceId: 3, mark: "pass" }, { instanceId: 4, mark: "fail" }] as const;

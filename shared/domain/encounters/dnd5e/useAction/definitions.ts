@@ -34,8 +34,8 @@ export interface SpellDefinition extends Reviewed {
   level: number;
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
-  /** Other features change its amount, so each is looked for before it is offered. */
-  healing?: true;
+  /** Other features change its amount or its save, so each is looked for before it is offered. */
+  checks?: "healing" | "fire";
 }
 
 const PREVIEW = "Apply the results with the existing tools.";
@@ -45,14 +45,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     // PHB 2024 p. 259
     key: "xphb/cure-wounds", revision: 1, name: "Cure Wounds", book: "XPHB", level: 1, text: "1diala2qtks", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
-    resolution: { kind: "heal", dice: { sides: 8, count: 2, perLevel: 2 }, plus: "castingModifier" }, healing: true,
+    resolution: { kind: "heal", dice: { sides: 8, count: 2, perLevel: 2 }, plus: "castingModifier" }, checks: "healing",
   },
   {
     // PHB 2024 p. 274
-    key: "xphb/fireball", revision: 1, name: "Fireball", book: "XPHB", level: 3, text: "1lmehwqb0lo", timing: "action", applies: false,
-    byHand: [PREVIEW, "Flammable objects that nobody wears or carries start burning."],
+    key: "xphb/fireball", revision: 1, name: "Fireball", book: "XPHB", level: 3, text: "1lmehwqb0lo", timing: "action", applies: true,
+    byHand: ["Flammable objects that nobody wears or carries start burning."],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
-    resolution: { kind: "save", ability: "dex", damage: { damageType: "fire", dice: { sides: 6, count: 8, perLevel: 1 }, onPass: "half" } },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "fire", dice: { sides: 6, count: 8, perLevel: 1 }, onPass: "half" } }, checks: "fire",
   },
   {
     // PHB 2024 p. 286
