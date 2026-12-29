@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
@@ -67,7 +68,7 @@ afterEach(() => server.events.removeListener("request:start", recordWrites));
 let navigate: (path: string) => void;
 function Navigation() {
   const go = useNavigate();
-  navigate = path => { void go(path); };
+  useEffect(() => { navigate = path => { void go(path); }; }, [go]);
   return null;
 }
 
