@@ -12,13 +12,13 @@ export function mistyWandererGrant(
   printed: Printings, caster: PcClass, klass: PcCatalogOptionDetail | null, subclass: PcCatalogOptionDetail | null,
   feature: PcCatalogOptionDetail, level?: number,
 ): boolean {
-  const reached = feature.level;
-  if (!klass || klass.kind !== "class" || caster.origin.catalogId !== klass.id || !reached
-    || caster.level < reached || (level ?? caster.level) < reached
+  // Moving a feature in the class table edits just its link. The plan separately gates the spell suggestion.
+  const reached = Math.min(caster.level, level ?? caster.level);
+  if (!klass || klass.kind !== "class" || caster.origin.catalogId !== klass.id
     || !subclass || subclass.kind !== "subclass" || caster.subclass?.catalogId !== subclass.id || !subclass.parent
     || !pcTakesSubclass(klass.id, pcSubclassLenders(klass.references), subclass.parent.id)
     || !subclass.references.some(ref =>
-      ref.relation === "progression" && ref.level === reached && ref.option.id === feature.id)) return false;
+      ref.relation === "progression" && ref.option.id === feature.id && ref.level !== undefined && ref.level <= reached)) return false;
 
   if (feature.id === printed.revisedMisty) {
     return subclass.id === printed.revised && subclass.parent.id === printed.ranger && feature.parent?.id === subclass.id;

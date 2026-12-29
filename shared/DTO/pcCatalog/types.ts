@@ -596,6 +596,8 @@ export interface PcCatalogMetadata {
 }
 
 export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
+  /** Edited TCE Fey Wanderer on revised Ranger still has the original fixed spell list. */
+  inheritedFeySpells?: true;
   /** Official Deft Explorer with its printed parent, for retaining saved language choices through edits. */
   deftExplorer?: "demonHunter" | "ranger";
   page?: number;

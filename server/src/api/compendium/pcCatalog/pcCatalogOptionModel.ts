@@ -169,6 +169,7 @@ interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementR
   derived_from_id: number | null;
   position: number | null;
   target_unavailable: number;
+  inherited_fey_spells: number | null;
   printed_spells: PcCatalogMetadata["spellSuggestions"] | null;
   deft_explorer: NonNullable<PcCatalogOptionDetail["deftExplorer"]> | null;
   target: PcCatalogIdentityRow & { repeatable: true | null } | null;
@@ -417,32 +418,27 @@ function pairLabelsFor(
   }) };
 }
 
-/** Rename repair changes references on the live record. After a local option edit the same
- * position alone cannot distinguish a repaired name from a deliberate spell replacement. */
+/** Rename repair changes live names. Match the original printing within its spell group even
+ * when the GM has also edited the list. The acquisition plan numbers repeated offers in order. */
 async function withPrintedGrantKeys(executor: SqlExecutor, metadata: PcCatalogMetadata, row: DetailRow): Promise<PcCatalogMetadata> {
   const printed = row.printed_spells;
   const suggestions = metadata.spellSuggestions;
-  if (!printed || !suggestions || printed.length !== suggestions.length) return metadata;
-  const repaired = new Map<string, string>();
-  if (row.origin === "edited") {
-    const keys = printed.flatMap((original, i) => {
-      const current = suggestions[i];
-      const key = spellKey(original.name, original.source);
-      return original.spellGrant && key !== spellKey(current.name, current.source) ? [key] : [];
-    });
-    if (!keys.length) return metadata;
-    const [spells] = await executor.execute<(RowDataPacket & { import_key: string; name: string; source: string })[]>(
-      `SELECT import_key, name, source FROM dnd5e.spells WHERE deleted_at IS NULL AND import_key IN (${keys.map(() => "?").join(", ")})`, keys,
-    );
-    for (const spell of spells) repaired.set(spell.import_key, spellKey(spell.name, spell.source));
-  }
-  return { ...metadata, spellSuggestions: suggestions.map((current, index) => {
-    const original = printed[index];
-    if (!original.spellGrant || original.spellGrant.groupId !== current.spellGrant?.groupId
-      || original.level !== current.level || original.mode !== current.mode
-      || (original.name === current.name && original.source === current.source)
-      || (row.origin === "edited" && repaired.get(spellKey(original.name, original.source)) !== spellKey(current.name, current.source))) return current;
-    return { ...current, printedGrantKey: pcSpellKey(original.spellGrant.groupId, original.name.toLowerCase(), original.source.toLowerCase()) };
+  if (!printed || !suggestions || isDeepStrictEqual(printed, suggestions)) return metadata;
+  const keys = [...new Set(printed.flatMap(spell => spell.spellGrant ? [spellKey(spell.name, spell.source)] : []))];
+  if (!keys.length) return metadata;
+
+  const [spells] = await executor.execute<(RowDataPacket & { import_key: string; name: string; source: string })[]>(
+    `SELECT import_key, name, source FROM dnd5e.spells WHERE deleted_at IS NULL AND import_key IN (${keys.map(() => "?").join(", ")})`, keys,
+  );
+  const originals = new Map(spells.map(spell => [spellKey(spell.name, spell.source), spell.import_key]));
+  return { ...metadata, spellSuggestions: suggestions.map(current => {
+    const group = current.spellGrant?.groupId;
+    const key = spellKey(current.name, current.source);
+    const imported = originals.get(key);
+    if (!group || !imported || imported === key) return current;
+    const original = printed.find(spell => spell.spellGrant?.groupId === group && spellKey(spell.name, spell.source) === imported);
+    if (!original) return current;
+    return { ...current, printedGrantKey: pcSpellKey(group, original.name.toLowerCase(), original.source.toLowerCase()) };
   }) };
 }
 
@@ -459,6 +455,8 @@ export async function readPcCatalogOption(
     `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
           o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
+          (o.locally_edited AND o.import_key = 'subclass:fey wanderer|ranger|xphb|tce'
+            AND t.import_key = 'class:ranger|xphb') AS inherited_fey_spells,
           CASE WHEN o.kind IN ('subclass', 'subclassFeature') AND o.import_key LIKE '%|ranger|%'
             THEN o.official->'$.content.metadata.spellSuggestions' END AS printed_spells,
           CASE
@@ -505,6 +503,8 @@ export async function readPcCatalogOption(
     ...projectPcCatalogIdentity(row),
     // The option's own parent, without the players' mark: a hidden parent hides this option from them too.
     parent: parent?.target ? projectPcCatalogIdentity(parent.target) : undefined,
+    // Moving a progression link edits the option without changing its inherited PHB spell list.
+    inheritedFeySpells: parent?.inherited_fey_spells && isDeepStrictEqual(row.printed_spells, metadata.spellSuggestions) ? true : undefined,
     deftExplorer: row.kind === "classFeature" && parent?.target?.kind === "class" ? parent.deft_explorer ?? undefined : undefined,
     placement: query.includeHidden ? projectPcCatalogPlacement(row, query.campaignId) : undefined,
     page: row.page ?? undefined,

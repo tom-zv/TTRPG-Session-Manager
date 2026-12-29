@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { PcAcquireRequest, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { isPcMissingLine, pcReviewLines, pcUntickedLines } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
@@ -41,7 +43,7 @@ async function rangerWorld(defaultSources: boolean, ...choices: string[]) {
 
 async function world(owner: string, book = "TCE", defaultSources = false) {
   const app = await rangerWorld(defaultSources, "Fey Wanderer|" + book);
-  const names = [misty, summon, "Charm Person", "Dispel Magic", "Dimension Door", "Mislead"];
+  const names = [misty, summon, "Charm Person", "Dispel Magic", "Dimension Door", "Mislead", "Invisibility"];
   const rows = (defaultSources ? ["xphb"] : ["phb", "xphb", "tce"]).flatMap(source =>
     parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, "spells/spells-" + source + ".json"), "utf8"))))
     .filter(row => typeof row.name === "string" && names.includes(row.name));
@@ -59,7 +61,8 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
   const subclass = options.find(row => row.kind === "subclass" && row.name === "Fey Wanderer" && row.source === book
     && row.parent?.source === (owner === "PHB" ? "PHB" : "XPHB"))!;
   const feature = options.find(row => row.name === "Misty Wanderer" && row.source === book)!;
-  const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+  const { changedAcquisitions, previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+    changedAcquisitions(previous: PcSheet["build"], next: PcSheet["build"]): object[];
     previewAcquire(base: object, items: object[], answers: object, catalog: object): { requests: PcAcquireRequest[] };
   };
   const draft = async (level: number, catalog = options) => {
@@ -70,7 +73,7 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
     entry.origin = sheet.build.classes[0]?.origin ?? pcBuildOrigin(klass);
     entry.subclass ??= pcBuildOrigin(subclass);
     const preview = previewAcquire({ build, entity: sheet.entity, previous: sheet.build },
-      [klass, subclass].map(({ id }) => ({ optionId: id, classId: ID })), { ticks: {}, choices: {} },
+      changedAcquisitions(sheet.build, build), { ticks: {}, choices: {} },
       { options: new Map(catalog.map(option => [option.id, option])), failed: new Set() });
     return { build: { ...build, levels }, expectedRevision, acquire: preview.requests };
   };
@@ -129,6 +132,54 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect(spells(high, "Mislead")).toHaveLength(1);
   });
 
+  test("an ordinary feature moved to 13 grants its level 15 spell when the held feature is revisited", async () => {
+    const app = await world("Ranger", "XPHB");
+    const copy = await app.create({ ...app.feature.authoring!, name: "Fey Passage" });
+    await app.edit(app.subclass.id, { references: app.subclass.authoring!.references.map(ref =>
+      ref.optionId === app.feature.id ? { ...ref, optionId: copy.id, level: 13 } : ref) });
+    const catalog = await app.previewOptions();
+    const held = await app.advance(13, catalog);
+    expect(held.build.features.some(row => row.source.catalogId === copy.id)).toBe(true);
+    expect(pool(await app.advance(14, catalog), misty)).toBeUndefined();
+    expect(pool(await app.advance(15, catalog), misty)?.current).toBe(3);
+  });
+
+  const moves = [["Ranger", "XPHB"], ["Hunter", "XPHB"], ["Ranger", "TCE"]].flatMap(([owner, book]) =>
+    [true, false].flatMap(defaults => [13, 16].map(link => ({ owner, book, defaults, link }))));
+  test.each(moves)("moving only the $book link to $link on $owner (default sources $defaults)", async ({ owner, book, defaults, link }) => {
+    const app = await world(owner, book, defaults);
+    await app.edit(app.subclass.id, { references: app.subclass.authoring!.references.map(ref =>
+      ref.optionId === app.feature.id ? { ...ref, level: link } : ref) });
+    const selected = await app.detail(app.subclass.id, app.owner.token);
+    const catalog = app.options.map(row => row.id === selected.id ? selected : row);
+    const due = Math.max(15, link);
+    for (let level = link - 1; level <= due; level++) {
+      if (level === 16) {
+        const next = await app.draft(level, catalog);
+        await app.refuse({ ...next, acquire: next.acquire.map(row => row.optionId === app.feature.id ? { ...row, classLevel: 15 } : row) });
+      }
+      const sheet = await app.advance(level, catalog);
+      expect(sheet.build.features.some(row => row.source.catalogId === app.feature.id)).toBe(level >= link);
+      expect(spells(sheet, misty).map(row => row.source)).toEqual(level < due ? ["XPHB"] : ["XPHB", "XPHB"]);
+      expect(pool(sheet, misty)?.current).toBe(level < due ? undefined : 3);
+    }
+  });
+
+  test("editing the progression never substitutes an XPHB spell for a GM replacement", async () => {
+    const app = await world("Ranger", "TCE", true);
+    const { metadata, references } = app.subclass.authoring!;
+    await app.edit(app.subclass.id, {
+      references: references.map(ref => ref.optionId === app.feature.id ? { ...ref, level: 13 } : ref),
+      metadata: { ...metadata, spellSuggestions: metadata.spellSuggestions!.map(row =>
+        row.level === 5 ? { ...row, name: "Invisibility", source: "PHB" } : row) },
+    });
+    const selected = await app.detail(app.subclass.id, app.owner.token);
+    expect(selected.metadata.spellSuggestions?.map(row => row.name)).not.toContain("Invisibility");
+    const before = await app.advance(14, app.options.map(row => row.id === selected.id ? selected : row));
+    expect(spells(before, "Invisibility")).toEqual([]);
+    expect(spells(before, misty)).toEqual([]);
+  });
+
   test.each([true, false])("a hidden or mismatched progression cannot lend its feature (default sources %s)", async defaults => {
     const app = await world("Hunter", "TCE", defaults);
     const lower = await app.advance(14);
@@ -145,7 +196,9 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     await app.refuse(next);
     await app.hide(app.feature.id, false);
     const refs = app.subclass.authoring!.references;
-    await app.edit(app.subclass.id, { references: refs.map(ref => ref.optionId === app.feature.id ? { ...ref, level: 14 } : ref) });
+    await app.edit(app.subclass.id, { references: refs.filter(ref => ref.optionId !== app.feature.id) });
+    await app.refuse(next);
+    await app.edit(app.subclass.id, { references: refs.map(ref => ref.optionId === app.feature.id ? { ...ref, level: 16 } : ref) });
     await app.refuse(next);
     await app.edit(app.subclass.id, { references: refs });
     if (!defaults) {
@@ -265,25 +318,58 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect(calculatePcSheetPreview(hidden).spells.find(row => row.id === spell.id)?.rangerGrant).toBe("reinforcements");
   });
 
-  test("a description edit after rename keeps the spent summon on Update", async () => {
+  const edits = ["TCE", "XPHB"].flatMap(book => [false, true].flatMap(rename =>
+    ["level", "insert", "remove unrelated", "description", "mode"].map(edit => ({ book, rename, edit }))));
+  test.each(edits)("$book keeps the spent Summon Fey after $edit on Update (rename $rename)", async ({ book, rename, edit }) => {
+    const app = await world("Ranger", book);
+    const before = await app.advance(15);
+    const copies = spells(before, summon);
+    const grant = copies.find(row => row.rights?.poolId)!;
+    const free = { kind: "cast", sourceId: grant.sourceId, spellId: grant.id, payment: { kind: "freeUse", poolId: grant.rights!.poolId } };
+    await app.run(free);
+    if (rename) await app.editSpell(summon, "XPHB", { name: "Call the Fey" });
+    const metadata = (await app.detail(app.subclass.id)).authoring!.metadata;
+    const list = metadata.spellSuggestions!;
+    if (edit === "level") for (const row of list) if (row.level === 11) row.level = 12;
+    if (edit === "mode") for (const row of list) if (row.level === 11) row.mode = "prepared";
+    if (edit === "insert") list.unshift({ ...list[0], name: "Invisibility", source: "XPHB" });
+    if (edit === "remove unrelated") list.shift();
+    await app.edit(app.subclass.id, edit === "description" ? { description: "A revised description." } : { metadata });
+
+    // The Update dialog accepts every new spell that starts ticked. No nested feature is added here.
+    const originRef = `subclass:${ID}` as const;
+    const current = await app.read();
+    const option = await app.detail(app.subclass.id, app.owner.token);
+    const unlisted = pcUnlistedSpells(current.build, originRef, option);
+    const build = refreshPcOrigin(current.build, originRef, option, undefined, undefined, unlisted, current.ranger)!;
+    const extra = pcReviewLines(option, originRef, { build, entity: current.entity }).filter(line => isPcMissingLine(option, line));
+    const unticked = pcUntickedLines(current, originRef, option, extra);
+    const keys = extra.filter(row => !unticked.has(row.key)).map(row => row.key);
+    const updated = await app.run({ kind: "refreshOrigin", originRef, ...(keys.length ? { keys } : {}) });
+    const after = spells(updated, rename ? "Call the Fey" : summon);
+    const payment = after.find(row => row.rights?.poolId)?.rights?.poolId;
+    expect(updated.calculated.pools.find(row => row.id === payment)?.current).toBe(0);
+    expect(after.map(row => [row.id, row.rights?.poolId])).toEqual(copies.map(row => [row.id, row.rights?.poolId]));
+    expect(spells(updated, "Invisibility")).toHaveLength(edit === "insert" ? 1 : 0);
+    expect(spells(updated, "Charm Person")).toHaveLength(edit === "remove unrelated" ? 0 : 1);
+    await app.reject(free);
+  });
+
+  test.each(["replace", "remove"])("a GM can still %s the renamed spell grant", async edit => {
     const app = await world("Ranger");
     const before = await app.advance(15);
     const grant = spells(before, summon)[0];
     const free = { kind: "cast", sourceId: grant.sourceId, spellId: grant.id, payment: { kind: "freeUse", poolId: grant.rights!.poolId } };
     await app.run(free);
     await app.editSpell(summon, "XPHB", { name: "Call the Fey" });
-    await app.edit(app.subclass.id, { description: "A revised description." });
-    const updated = await app.run({ kind: "refreshOrigin", originRef: "subclass:" + ID });
-    expect(spells(updated, "Call the Fey")).toMatchObject([{ id: grant.id, rights: { poolId: free.payment.poolId } }]);
-    expect(updated.calculated.pools.find(row => row.id === free.payment.poolId)?.current).toBe(0);
-    await app.reject(free);
-
     const metadata = (await app.detail(app.subclass.id)).authoring!.metadata!;
-    await app.edit(app.subclass.id, { metadata: { ...metadata, spellSuggestions: metadata.spellSuggestions!.map(row =>
-      row.level === 11 ? { ...row, name: "Dispel Magic", source: "XPHB" } : row) } });
+    await app.edit(app.subclass.id, { metadata: { ...metadata, spellSuggestions: metadata.spellSuggestions!.flatMap(row =>
+      row.level !== 11 ? [row] : edit === "remove" ? [] : [{ ...row, name: "Invisibility", source: "XPHB" }]) } });
     const changed = await app.detail(app.subclass.id, app.owner.token);
-    expect(app.asks(updated, changed).keys.some(key => key.includes(":spell:"))).toBe(true);
-    const replaced = await app.run({ kind: "refreshOrigin", originRef: "subclass:" + ID });
+    const keys = app.asks(await app.read(), changed).keys.filter(key => key.includes(":spell:"));
+    expect(keys).toHaveLength(edit === "remove" ? 0 : 1);
+    const replaced = await app.run({ kind: "refreshOrigin", originRef: "subclass:" + ID, ...(keys.length ? { keys } : {}) });
+    expect(spells(replaced, "Invisibility")).toHaveLength(edit === "remove" ? 0 : 1);
     expect(spells(replaced, "Call the Fey")).toEqual([]);
     expect(replaced.calculated.pools.some(row => row.id === free.payment.poolId)).toBe(false);
   });

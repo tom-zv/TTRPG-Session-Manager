@@ -20,6 +20,7 @@ const revisedOwners = new Map([
 
 export function revisedGrantClass(option: PcCatalogOptionDetail): string | undefined {
   const { kind, name, source, parent } = option;
+  if (option.inheritedFeySpells) return "Ranger";
   if (option.origin !== "imported") return;
   // TCE shares one row with the older progression, whose parent isn't in the default catalog.
   if (kind === "subclassFeature" && name === "Misty Wanderer" && source === "TCE" && option.level === 15

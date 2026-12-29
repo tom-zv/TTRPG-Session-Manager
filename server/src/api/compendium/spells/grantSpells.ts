@@ -21,7 +21,7 @@ export async function findGrantSpellIds(
     const exact = original?.id;
     // A GM's own PHB spell, alias or edited printing is an intentional reference.
     if (owner === "Ranger" && original && (original.edited || original.importKey !== spellKey(name, source))) return { id: exact };
-    if ((exact !== undefined && !mayRevise) || option.origin !== "imported" || choice !== undefined
+    if ((exact !== undefined && !mayRevise) || (option.origin !== "imported" && !option.inheritedFeySpells) || choice !== undefined
       || source?.trim().toLowerCase() !== "phb") return { id: exact };
     // Only a live canonical name qualifies, never an alias or a former name. Verify its immutable import identity too.
     const candidates = lookup.byName.get(name.trim().toLowerCase())?.filter(row => row.source.trim().toLowerCase() === "xphb");
