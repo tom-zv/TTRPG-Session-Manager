@@ -105,6 +105,12 @@ function matches(identity: Identity, required: Subject): boolean {
     && (!required.source || identity.source.toLowerCase() === required.source.toLowerCase());
 }
 
+function matchesClass(identity: Identity, required: Subject): boolean {
+  // WoW p65 uses Fighter levels for Warrior. A requirement naming a printing still needs that printing.
+  return matches(identity, required) || (!required.source && required.name.trim().toLowerCase() === "fighter"
+    && matches(identity, { name: "Warrior", source: "WoW" }));
+}
+
 const minimumResult = ({ min, max }: Range, minimum: number): PcPrerequisiteResult =>
   min >= minimum ? "met" : max < minimum ? "unmet" : "unknown";
 
@@ -122,7 +128,7 @@ function evaluateClause(clause: PcPrerequisiteClause, context: PcPrerequisiteCon
   if (clause.kind !== "level") return "unknown";
   const { minimum, class: required, subclass } = clause;
   if (!required) return minimumResult(context.total, minimum);
-  const candidates = context.classes.filter(entry => entry.max > 0 && (!entry.identity || matches(entry.identity, required)));
+  const candidates = context.classes.filter(entry => entry.max > 0 && (!entry.identity || matchesClass(entry.identity, required)));
   if (!candidates.length) return "unmet";
   const [entry] = candidates;
   if (candidates.length > 1 || !entry.identity) return "unknown";

@@ -44,6 +44,20 @@ test("Hill Rune needs Fighter 7 and a linked Rune Knight, including its canonica
   expect(check(7, null)).toBe("unknown");
 });
 
+test("a Warcraft Warrior taking Rune Knight meets the Fighter minimum at the awarded level", () => {
+  const warrior = { ...linked(15, "warrior", "wow"), subclass: { name: "Rune Knight", source: "TCE" } };
+  const hill = { kind: "level", minimum: 7, class: { name: "Fighter" }, subclass: warrior.subclass };
+  const check = (entry: PcPrerequisiteClass, level: number, requirement = hill) =>
+    decide(pcPrerequisiteContext([entry], undefined, { classId: entry.id, level })!, [{ requires: [], clauses: [requirement] }]);
+  expect(check(warrior, 6)).toBe("unmet");
+  expect(check(warrior, 7)).toBe("met");
+  expect(check({ ...warrior, subclass: { name: "Champion", source: "WoW" } }, 7)).toBe("unmet");
+  expect(check({ ...warrior, identity: { name: "Warrior", source: "TCE" } }, 7)).toBe("unmet");
+  expect(check({ ...warrior, identity: null }, 7)).toBe("unknown");
+  const legacy = { ...hill, class: { name: "Fighter", source: "PHB" } };
+  expect(check(warrior, 7, legacy)).toBe("unmet");
+});
+
 test("an earlier award uses its actual prefix, never a claimed class level or the final build", () => {
   const classes = [linked(5), linked(3, "Fighter")];
   const award = { classId: warlock, level: 2, classLevel: 20 };
