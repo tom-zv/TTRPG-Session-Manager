@@ -50,6 +50,8 @@
 
 .closeButton {
   position: absolute;
+  /* A card whose header is positioned (the spell card) would otherwise paint over the button. */
+  z-index: 1;
   top: -0.35rem;
   right: -0.45rem;
   display: grid;

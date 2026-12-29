@@ -753,6 +753,11 @@
     min-height: var(--control-h-lg);
   }
 
+  /* A three-letter spell name is narrower than a finger. */
+  .spellName > button {
+    min-width: 24px;
+  }
+
   .prepDot {
     min-width: var(--control-h-lg);
   }

@@ -698,6 +698,25 @@
   }
 }
 
+/* On a phone the organize buttons and the uses can fill the line: they wrap under the name, which keeps its width. */
+@media (max-width: 520px) {
+  .rowLine {
+    flex-wrap: wrap;
+  }
+
+  .featureName {
+    flex-basis: 6rem;
+  }
+
+  .featureName button {
+    min-width: 24px;
+  }
+
+  .rowUses {
+    margin-inline-start: auto;
+  }
+}
+
 @media (pointer: coarse) {
   .toolbar {
     --feature-control-height: var(--control-h-lg);
