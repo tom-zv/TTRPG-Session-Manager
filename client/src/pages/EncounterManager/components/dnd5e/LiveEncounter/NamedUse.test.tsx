@@ -94,7 +94,7 @@ const deliver = (...events: DnD5eEncounterEvent[]) => act(() => socket().serverE
   encounterId: 7, operationId: `op-${++version}`, version, createdAt: "2026-12-05T00:00:00.000Z", appliedEvents: events,
 }));
 
-async function open(host: Host) {
+async function open(host: Host, ready: string | RegExp = "Fire Bolt") {
   installMatchMedia(host === "phone" ? 390 : 1440, { pointer: host === "phone" ? "coarse" : "fine" });
   const user = userEvent.setup();
   const gm = host === "gm";
@@ -102,16 +102,16 @@ async function open(host: Host) {
     {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
   </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign], route: `/encounter-manager/${campaign.id}${gm ? "/7" : ""}?sheet=${PC}` });
   const area = host === "phone" ? await screen.findByRole("region", { name: "My Sheet" }) : await screen.findByRole("dialog", { name: pc.name });
-  await within(area).findByRole("button", { name: "Fire Bolt" });
+  await within(area).findByRole("button", { name: ready });
   return { user, area: within(area) };
 }
 async function startUse(host: Host, spent = {}) {
   runId = "11111111-1111-4111-8111-111111111111";
   acting = 0;
-  const { user, area } = await open(host);
+  sheet = { ...boundTo(mira({ spent, instanceId: PC })), entity: pc };
+  const { user, area } = await open(host, /Spend one Second Wind use .pip 1/);
   const button = area.getByRole("button", { name: "Use" });
   await waitFor(() => expect(button).toBeEnabled());
-  sheet = { ...boundTo(mira({ spent, instanceId: PC })), entity: pc };
   await user.click(button);
   return user;
 }
@@ -119,10 +119,11 @@ async function startUse(host: Host, spent = {}) {
 describe.each(HOSTS)("use an action from the quick sheet on %s", host => {
   test("Second Wind targets its owner and sends the use with the entered healing", async () => {
     const user = await startUse(host);
-    await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+    await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
     const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
     await user.type(review.getByLabelText("Healing"), "6");
     expect(requests()).toHaveLength(0);
+    expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
     await user.click(review.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(requests()).toHaveLength(1));
     expect(requests()[0]).toMatchObject({ baseVersion: 41, requestedEvents: [{ type: "useAction", values: {
@@ -167,7 +168,7 @@ test("a GM can resolve a printed attack on the selection and a miss sends no dam
 
 test("canceling a rolled draft leaves the sheet and board alone", async () => {
   const user = await startUse("phone");
-  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
   const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
   await user.click(review.getByRole("button", { name: /Roll/ }));
   expect(review.getByLabelText("Healing")).not.toHaveDisplayValue("");
@@ -185,9 +186,10 @@ test("a lost answer checks the private receipt before another Apply", async () =
     lookedUp = String(params.useId);
     return json({ saved: true, isEffective: true, operationId: "op", version: 42 });
   }));
-  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
   const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
   await user.type(review.getByLabelText("Healing"), "6");
+  expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
   await user.click(review.getByRole("button", { name: "Apply" }));
   await user.click(await screen.findByRole("button", { name: "Check saved action" }));
   await screen.findByText("Saved. See Activity for the result.");
@@ -203,12 +205,13 @@ test("a late original wins over an edited retry, which checks the same receipt a
     lookups.push(String(params.useId));
     return json(lookups.length === 1 ? { saved: false } : { saved: true, isEffective: true, operationId: "op", version: 42 });
   }));
-  await user.click(await screen.findByRole("button", { name: /Second Wind/ }));
+  await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
   const apply = async (total: string) => {
     const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
     const field = review.getByLabelText("Healing");
     await user.clear(field);
     await user.type(field, total);
+    expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
     await user.click(review.getByRole("button", { name: "Apply" }));
     await user.click(await screen.findByRole("button", { name: "Check saved action" }));
   };
@@ -240,7 +243,7 @@ test("switching slots resets an earlier mark and the roll, and a player can appl
   const apply = review.getByRole("button", { name: "Apply" });
   await user.click(prior);
   await user.type(amount, "9");
-  expect(apply).toBeEnabled();
+  expect(apply, review.queryByRole("status")?.textContent ?? "").toBeEnabled();
   await user.selectOptions(review.getByLabelText("Spell slot"), "1");
   expect(prior).not.toBeChecked();
   expect(amount).toHaveDisplayValue("");

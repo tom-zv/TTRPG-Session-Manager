@@ -63,12 +63,15 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
 const sword = { name: "Longsword", actionType: "action",
   description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." };
 
+// The converter expects upstream reference tags, while the sheet fixtures already hold rendered links.
+const upstream = (text: string) => text.replace(/\{@rule ([^|]+)\|XPHB\|term\}/g, "{@variantrule $1|XPHB}");
+
 async function healer() {
   const record = spellRecord("cure");
   const { results } = await import5eToolsSpells([{
     name: record.name, source: record.source, level: 1, school: "A", time: [{ number: 1, unit: "action" }],
     range: { type: "point", distance: { type: "touch" } }, components: { v: true, s: true }, duration: [{ type: "instant" }],
-    entries: [record.description], entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
+    entries: [upstream(record.description)], entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
   }]);
   const spellId = results[0].spellId;
   if (!spellId) throw new Error("Spell import failed");
@@ -276,7 +279,7 @@ test("Second Wind uses the bound Fighter's own counter and HP in a single correc
       class: [{ name: "Fighter", source: "XPHB", hd: { number: 1, faces: 10 }, classFeatures: ["Second Wind|Fighter|XPHB|1"],
         classTableGroups: [{ colLabels: ["Second Wind"], rows: Array.from({ length: 20 }, () => [2]) }] }],
       classFeature: [{ name: "Second Wind", className: "Fighter", classSource: "XPHB", source: "XPHB", level: 1,
-        entries: windRecord().sections.map(section => section.text) }],
+        entries: windRecord().sections.map(section => upstream(section.text)) }],
     } }],
     races: { race: [], subrace: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
   } as Parameters<typeof buildPcCatalogImportPlan>[0], createSourceFilter());
