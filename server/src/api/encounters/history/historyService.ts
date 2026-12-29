@@ -1,5 +1,4 @@
 import { changeProposal, listProposals, type IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
-import proposalModel from "./proposalModel.js";
 import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
@@ -271,7 +270,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
-    const summary = describe(action, viewer.isGm, exact, schedule, action.actorUserId === viewer.userId);
+    const summary = describe(action, viewer.isGm, exact, schedule, action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId);
     if (!summary) continue;
     // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
@@ -424,7 +423,7 @@ async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, u
     if (cursor && action.version >= cursor.beforeVersion) continue;
     if (undone === "hide" && (action.reversal || !action.isEffective)) continue;
     if (mine !== undefined && action.reversal) continue;
-    if (mine && action.actorUserId !== scope.user.id) continue;
+    if (mine && action.actorUserId !== scope.user.id && action.actionUse?.requestedBy !== scope.user.id) continue;
     if (!reading.visible.has(action.operationId)) continue;
     if (page.entries.length === limit) {
       page.nextCursor = { runId: context.runId, beforeVersion: page.entries[limit - 1].version };
@@ -479,11 +478,7 @@ async function getUseReceipt(scope: Scope, runId: string, useId: string): Promis
     assertAccess(scope, access, access?.phase);
     if (access.runId !== runId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     const action = await actionModel.findUse({ encounterId, runId }, useId, corePool);
-    if (!action) return { saved: false };
-    if (action.actorUserId !== user.id) {
-      const proposal = await proposalModel.find(corePool, { encounterId, runId }, useId);
-      if (proposal?.status !== "applied" || proposal.requesterId !== user.id) return { saved: false };
-    }
+    if (!action || (action.actorUserId !== user.id && action.actionUse?.requestedBy !== user.id)) return { saved: false };
     const { operationId, version, isEffective } = action;
     return { saved: true, operationId, version, isEffective };
   });

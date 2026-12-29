@@ -12,7 +12,7 @@ export interface UseActionRequest {
   useId: string;
   controllerRevision: number;
   intent: UseIntent;
-  /** Only the GM's weapon hit needs a defense review. No final-amount overrides. */
+  /** A GM's single weapon hit. No final-amount overrides. */
   defenses?: Extract<RecipientDefenses, { status: "known" }>;
   /** In target order. Required for a GM resolving Fireball. */
   saveDefenses?: Extract<RecipientDefenses, { status: "known" }>[];
