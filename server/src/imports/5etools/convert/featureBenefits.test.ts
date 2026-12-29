@@ -671,8 +671,10 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
   });
 
   test("a base weapon is a firearm for the sheet exactly where its record says so", () => {
-    const read = (file: string): unknown => JSON.parse(readFileSync(join(data, file), "utf8"));
-    const { records } = buildItemImportPlan({ items: read("items.json"), base: read("items-base.json"), variants: read("magicvariants.json") });
+    // Base weapons and their property definitions all come from the same file.
+    const base: unknown = JSON.parse(readFileSync(join(data, "items-base.json"), "utf8"));
+    const { records, failures } = buildItemImportPlan({ items: {}, base, variants: {} });
+    expect(failures).toEqual([]);
     const weapons = records.filter(({ upstreamKind, details }) => upstreamKind === "base" && details.damage);
     const flagged = weapons.filter(({ details }) => (details.upstream as { record: { firearm?: boolean } }).record.firearm).map(item => `${item.name}|${item.source}`);
     const seen = weapons.filter(({ name, category, details: { damage, properties } }) =>

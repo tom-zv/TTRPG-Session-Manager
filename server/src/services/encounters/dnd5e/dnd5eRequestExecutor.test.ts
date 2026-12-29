@@ -4,7 +4,7 @@ import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/nor
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
-import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { SqlExecutor } from "src/db.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -95,16 +95,24 @@ test("A reviewed hit shares its request with no other command, and nothing in th
   }
 });
 
+test("A stale heal delta still applies to every selected combatant during setup.", async () => {
+  const entities = [encounterEntity(0, { currentHp: 7 }), encounterEntity(1, { currentHp: 4 })];
+  const engine = new RecordingEncounterEngine(encounterState(entities, { phase: "setup", version: 2 }));
+  await engine.dispatch(encounterRequest([
+    { type: "heal", values: { targetId: 0, amount: 1 } },
+    { type: "heal", values: { targetId: 1, amount: 1 } },
+  ], { baseVersion: 1 }), gm);
+  expect(engine.snapshot().entityStates.map(row => row.currentHp)).toEqual([8, 5]);
+});
+
 test("A stale heal delta can still reach all 500 distinct recipients.", async () => {
+  // Check the limit in one request without recalculating setup initiative after every heal.
   const entities = Array.from({ length: 500 }, (_, id) => encounterEntity(id, { currentHp: 7 }));
-  const board = normalizeDnD5eEncounterState(encounterState(entities, { phase: "setup", version: 2 }));
-  // The limit counts recipients, not turns. Share one turn to avoid reordering 500 slots after every heal in setup.
-  replayRosterChange(board, { type: "group", name: "Horde", memberIds: entities.map(row => row.instanceId), rollerId: 0 });
-  const engine = new RecordingEncounterEngine(board);
+  const { draft, executor } = restartedFight("startCombat", entities);
   const events = entities.map(({ instanceId: targetId }): DnD5eEncounterEvent =>
     ({ type: "heal", values: { targetId, amount: 1 } }));
-  await engine.dispatch(encounterRequest(events, { baseVersion: 1 }), gm);
-  expect(engine.snapshot().entityStates.map(row => row.currentHp)).toEqual(Array(500).fill(8));
+  expect(await executor.applyRequest(encounterRequest(events, { baseVersion: 5 }), gm)).toEqual(events);
+  expect(draft.entityStates.map(row => row.currentHp)).toEqual(Array(500).fill(8));
 });
 
 test("A hit on 501 combatants who are all in the fight is refused before it can write.", async () => {
@@ -839,8 +847,8 @@ test("Invalid numeric values, counter bounds, hidden flags and unsupported setti
 });
 
 /** A running fight at version 9 whose recorded Start is version 5. Only the journal query reaches the database. */
-function restartedFight(kind = "startCombat") {
-  const draft = normalizeDnD5eEncounterState(encounterState(undefined, { version: 9 }));
+function restartedFight(kind = "startCombat", entities?: DnD5eEntityState[]) {
+  const draft = normalizeDnD5eEncounterState(encounterState(entities, { version: 9 }));
   const lookups: number[][] = [];
   const executor = new DnD5eRequestExecutor(draft, async ids => {
     lookups.push(ids);
