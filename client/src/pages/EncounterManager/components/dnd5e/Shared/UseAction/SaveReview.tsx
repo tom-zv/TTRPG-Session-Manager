@@ -119,6 +119,9 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
   const known = facts.every(Boolean);
   let blocked = !targets.ready || isGm && !targets.actions ? "Waiting for the board." :
     !run || !factsOnBoard?.turn ? "Waiting for the current fight." :
+    isGm && proposal && proposal.controllerRevision !== (actor.controllerRevision ?? 0) ? "Control changed. Send it back for the player to review." :
+    isGm && proposal && save && proposal.dc !== save.dc ? "The save DC changed. Send it back before recording new saves." :
+    isGm && proposal && (!pool || pool.castLevel !== proposal.castLevel) ? "The chosen slot changed. Send it back for the player to choose again." :
     !pool ? "Choose a spell slot." :
     reviewed && !reviewed.ok ? reviewed.refusal.message :
     unavailable ? isGm
@@ -128,7 +131,7 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
     (untimed ? "Check the new turn before applying." : undefined);
   if (isGm && !blocked && preview) {
     if (!known) blocked = defenses.status === "failed" ? "Could not check defenses. Use Damage to resolve it." : "Checking defenses…";
-    else if (rulings.length) blocked = "A target needs a ruling. Take it off and use Damage for it.";
+    else if (rulings.length) blocked = "A defense needs a ruling. Use the sheet and Damage to resolve this cast.";
   }
 
   const change = (patch: Partial<typeof use>, input?: string) => targets.editUse({ ...use, ...patch }, input);
@@ -206,7 +209,7 @@ export function SaveReview({ actor, entry, subject, targets, board }: ChoiceProp
     alert={problem ?? (returning ? undefined : !isGm && proposal?.note ? `GM returned · ${proposal.note}`
       : untimed ? "The turn has moved since this was sent. Apply only if the timing still holds, or send it back."
       : isGm && proposal && save && proposal.dc !== save.dc ? `The save DC was ${proposal.dc} when this was sent.` : undefined)}
-    reason={picking || returning ? undefined : isGm ? undefined : "The GM records every save. Your slot stays available until it is applied."}
+    reason={picking || returning ? undefined : isGm ? undefined : use.prior ? "The GM records every save. Your slot is already marked." : "The GM records every save. Your slot stays available until it is applied."}
     blocked={picking || returning ? undefined : blocked} handoff={!isGm && !picking}
     submit={picking ? "Done" : returning ? "Return to player" : draft.pending ? isGm ? "Applying…" : "Sending…" : isGm ? "Apply" : proposal ? "Send again" : "Send to GM"}
     onSubmit={apply}

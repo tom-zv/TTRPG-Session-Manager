@@ -34,7 +34,7 @@ function Panel({ targets, board, closed, children }: EditorProps & { closed?: bo
     <div className={s.scroll}>{children}</div>
     <footer className={s.foot}>
       <Button variant="ghost" onClick={targets.cancel}>Close</Button>
-      {!closed && board.viewer.isGm && targets.draft?.use?.proposal && !targets.draft.unconfirmed && <SendBack board={board} targets={targets} />}
+      {!closed && targets.draft?.use?.proposal && !targets.draft.unconfirmed && <SendBack board={board} targets={targets} />}
     </footer>
   </section>;
 }
@@ -50,10 +50,13 @@ function SendBack({ board, targets }: EditorProps) {
       const review = use.proposal!.review;
       const chosen = targets.ids.flatMap(id => targets.members.filter(member => member.instanceId === id));
       const kept = privateReview(chosen, use, draft.input);
-      const answer = await send(returnCommand(use.proposal!, "", review && !chosen.length ? review : kept));
+      const { useId, revision } = use.proposal!;
+      const answer = await send(board.viewer.isGm
+        ? returnCommand(use.proposal!, "", review && !chosen.length ? review : kept)
+        : { kind: "withdraw", useId, revision });
       if (!answer.ok) setProblem(answer.message);
       return answer.ok;
-    })}>Send back</Button>
+    })}>{board.viewer.isGm ? "Send back" : "Withdraw"}</Button>
     {problem && <p role="alert">{problem}</p>}
   </>;
 }
