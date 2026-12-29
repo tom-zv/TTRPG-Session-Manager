@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-const amount = () => screen.getByRole("spinbutton", { name: "HP" });
+const amount = () => screen.getByRole("spinbutton", { name: "Amount" });
 
 function ranger({ level = 7, form = "beast-of-the-land", beast, bound = false, currentHp, spent = {} }: {
   level?: number; form?: string; beast?: Partial<PrimalBeast>; bound?: boolean; currentHp?: number; spent?: Record<string, number>;
@@ -29,7 +29,7 @@ function ranger({ level = 7, form = "beast-of-the-land", beast, bound = false, c
 }
 async function open(sheet: ReturnType<typeof ranger>, onTabChange?: () => void) {
   const user = userEvent.setup();
-  const { recorder } = renderSheet(<PlayTab layout="compact" onTabChange={onTabChange} />, { sheet });
+  const { recorder } = renderSheet(<PlayTab layout="compact" variant={sheet.context.authority.kind === "live" ? "quick" : "full"} onTabChange={onTabChange} />, { sheet });
   await user.click(button(/^Primal Companion/));
   return { user, recorder };
 }

@@ -1,0 +1,9 @@
+.open {
+  display: grid;
+}
+
+@media (pointer: coarse) {
+  .open > button {
+    min-height: var(--control-h-lg);
+  }
+}

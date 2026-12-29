@@ -13,6 +13,7 @@ import { CommandNote } from "../CommandNote.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { useCommand } from "../useCommand.js";
 import styles from "../artificer/Workshop.module.css";
+import play from "./PrimalCompanion.module.css";
 
 const TITLE = "Primal Companion";
 type OpenFeature = (id: PcFeatureId) => void;
@@ -41,7 +42,9 @@ export function PrimalCompanion({ onOpenInFeatures }: { onOpenInFeatures?: OpenF
   const companion = primalCompanion(sheet);
   if (!companion || inGrave) return null;
   return <>
-    <Button ref={trigger} size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>{TITLE} · {summary(companion)}</Button>
+    <div className={play.open}>
+      <Button ref={trigger} size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>{TITLE} · {summary(companion)}</Button>
+    </div>
     {open && <Dialog isOpen onClose={() => setOpen(false)} title={TITLE} className={styles.dialog} returnFocusRef={trigger}>
       <CompanionPanel companion={companion} openFeature={onOpenInFeatures && (id => { setOpen(false); onOpenInFeatures(id); })} />
     </Dialog>}
@@ -158,7 +161,7 @@ function Health({ desk, beast, hp, stats }: { desk: Desk; beast: PrimalBeast; hp
     if (amount !== undefined && await desk.run({ type, stamp, amount }, describe)) setAmount(undefined);
   };
   return <>
-    <NumberField label="HP" min={0} max={100000} value={amount} change={setAmount} />
+    <NumberField label="Amount" min={0} max={100000} value={amount} change={setAmount} />
     <div className={styles.line}>
       <Button size="sm" disabled={desk.locked || !entered} onClick={() => void change("damage", `The beast took ${amount} damage.`)}>Damage</Button>
       <Button size="sm" disabled={desk.locked || !entered || hp >= stats.max} onClick={() => void change("heal", `The beast regained up to ${amount} HP.`)}>Heal</Button>
