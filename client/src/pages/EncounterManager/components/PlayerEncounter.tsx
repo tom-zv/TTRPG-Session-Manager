@@ -1,8 +1,9 @@
 import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
+import { SheetActionContext } from "src/app/contexts/SheetActionContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
@@ -68,6 +69,7 @@ const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number |
 
 const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const current = useCurrentEncounter(campaign.id);
+  const transfer = useContext(SheetActionContext);
   const location = useLocation();
   const navigate = useNavigate();
   const waitingHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -78,6 +80,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
     if (current.data !== null) return;
     const route = parseEncounterPath(location.pathname);
     if (route?.campaignId !== campaign.id || route.encounterId !== null) return;
+    transfer?.take(); // Nothing may carry over to a later Start.
     const params = new URLSearchParams(location.search);
     if (!params.has(QUICK_SHEET_PARAM)) return;
     params.delete(QUICK_SHEET_PARAM);
@@ -91,7 +94,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
     navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash }, { replace: true, state: nextState });
     const active = document.activeElement;
     if (!active || active === document.body) waitingHeadingRef.current?.focus();
-  }, [campaign.id, current.data, location.hash, location.pathname, location.search, location.state, navigate]);
+  }, [campaign.id, transfer, current.data, location.hash, location.pathname, location.search, location.state, navigate]);
 
   if (current.isError && (current.data === undefined || !current.isFetchedAfterMount)) {
     return (

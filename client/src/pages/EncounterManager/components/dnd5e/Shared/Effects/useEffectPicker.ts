@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectDuration, EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { activeConditions, changeEffects, type EffectChange, heldConcentration, recipientEffect, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -8,6 +8,8 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { actionChoice, SheetActionContext, type SheetAction } from "src/app/contexts/SheetActionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
@@ -159,15 +161,33 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     : selection;
   // Phone sheets unmount before the board drawer takes over. Keep only a copy reference
   // until the board is back and can check this viewer's control again.
-  const [fromSheet, setFromSheet] = useState<{ scope: string; instanceId: number; templateId: number }>();
+  const transfer = useContext(SheetActionContext);
+  const [fromSheet, setFromSheet] = useState<SheetAction & { scope: string }>();
   useEffect(() => {
-    if (!fromSheet || covered) return;
-    setFromSheet(undefined);
-    const actor = selection?.members.find(member => member.instanceId === fromSheet.instanceId && member.templateId === fromSheet.templateId);
-    if (actor && fromSheet.scope === selection?.scope && controlsEntity(controller.viewer, actor)) {
-      selection.begin("use", undefined, "", selection.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
+    if (!controller.sheetRoute.boardActive || covered) return;
+    const closed = controller.unavailable || controller.encounterEnded || controller.isHistory || controller.connectionLost;
+    if (!closed && (controller.isBootstrapping || controller.checkingRun || controller.hold ||
+      controller.isRunning && !controller.sheetAdmitted)) return;
+    const request = fromSheet ?? transfer?.take();
+    if (!request) return;
+    if (fromSheet) setFromSheet(undefined);
+    const matches = "scope" in request ? request.scope === selection?.scope :
+      request.campaignId === campaignId && request.encounterId === controller.encounterId;
+    const actor = controller.quickSheet.openable.find(member =>
+      member.instanceId === request.instanceId && member.templateId === request.templateId);
+    if (closed || !matches || !selection || selection.phase !== "running" || !actor || actor.inGrave ||
+      !selection.members.some(member => member.instanceId === actor.instanceId) || !controlsEntity(controller.viewer, actor)) {
+      noteRetired("This character can no longer act in this encounter.");
+      return;
     }
-  }, [fromSheet, covered, controller.viewer, selection]);
+    const { instanceId, templateId, controllerRevision = 0 } = actor;
+    const opened = selection.beginUse({
+      source: { kind: "combatant", instanceId },
+      ids: request.self ? [instanceId] : selection.selected,
+      use: { actor: { instanceId, templateId, controllerRevision }, ...request.choice },
+    }, selection.draft?.action === "effect" ? editor : undefined);
+    if (!opened) noteRetired("Finish or cancel an open action before starting another.");
+  }, [fromSheet, transfer, covered, controller, selection, campaignId, noteRetired, editor]);
   // A request opened while a sheet covers a phone's board waits for the board to come back.
   const [waiting, setWaiting] = useState<{ scope: string; opening: UseOpening }>();
   useEffect(() => {
@@ -204,10 +224,10 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     enabled: (isGm || player && !covered) && controller.isRunning && controller.sheetRoute.boardActive &&
       // The sheet a selected PC opens by itself in the GM's inspector is part of the board, not a panel over it.
       (!controller.quickSheetShown || controller.restored) && !!targets && !targets.draft,
-    shortcuts: (["damage", "heal", "effect"] as const).map(action => ({
+    shortcuts: (["damage", "heal", "effect", "use"] as const).map(action => ({
       id: `enc-${action}`,
       bindings: [{ key: action[0] }],
-      label: `${action === "damage" ? "Damage" : action === "heal" ? "Heal" : "Effect"} · selection or focused name / tile number`,
+      label: `${action === "damage" ? "Damage" : action === "heal" ? "Heal" : action === "use" ? "Use" : "Effect"} · selection or focused name / tile number`,
       section: "view",
       action: (event: KeyboardEvent) => {
         if (!targets || event.repeat || (event.target instanceof Element && event.target.closest(
@@ -243,8 +263,9 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     hpDisplay: controller.hpDisplayForEntity,
     roster: controller.board,
     openSheetUse: (entity: DnD5eEntity) => !targets || targets.draft || targets.phase !== "running" ||
-      entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : () => {
-      setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId });
+      entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : (entry?: UseEntry) => {
+      setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId,
+        choice: entry && actionChoice(entry), self: entry?.definition?.key === "xphb/second-wind" });
       if (!controller.restored) controller.sheetRoute.close();
     },
     /** Opens a use from a request or a stat block, over a phone's sheet too. */

@@ -15,6 +15,7 @@ import AuthPage from 'src/pages/auth/AuthPage.js';
 import ProtectedRoute from './ProtectedRoute.js';
 import { Compendium } from 'src/pages/Compendium/components/Compendium.js';
 import { PlayerEncounter } from 'src/pages/EncounterManager/components/PlayerEncounter.js';
+import { SheetActionProvider } from "./contexts/SheetActionContext.js";
 import { CampaignSelectionProvider } from './contexts/CampaignSelectionContext.js';
 import { OpenEncounterNotice } from 'src/components/OpenEncounterNotice/OpenEncounterNotice.js';
 import Dialog from 'src/components/Dialog/Dialog.js';
@@ -290,7 +291,9 @@ const AppLayout: React.FC = () => {
             <NavBar isGm={isGm} onQuickOpen={isGm ? openQuickOpen : undefined} />
             {!isGm && <OpenEncounterNotice />}
             <main className="app-content">
-              <AppPages isGm={isGm} userId={currentUser.id} />
+              <SheetActionProvider key={String(isGm)} isGm={isGm}>
+                <AppPages isGm={isGm} userId={currentUser.id} />
+              </SheetActionProvider>
             </main>
           </div>
           <ChordHud />

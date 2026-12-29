@@ -9,6 +9,7 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { BrowserActiveContext } from "src/pages/Compendium/components/browser/BrowserLayout.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { PcCatalogAdapterContext } from "src/pages/Compendium/components/pcSheet/catalogAdapter.js";
 import { FeaturesTab } from "src/pages/Compendium/components/pcSheet/features/FeaturesTab.js";
@@ -208,7 +209,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
 type SheetPlace = Map<number, { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> }>;
 
 type SheetProps = ViewProps & {
-  onUse?: () => void;
+  onUse?: (entry?: UseEntry) => void;
   place: RefObject<SheetPlace>;
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;
@@ -231,7 +232,7 @@ function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onA
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId,
     admitted: controller.sheetAdmitted, paused: controller.outOfDate, inGrave: entity.inGrave, owner: controller.sourceCombatants.length > 1 ? nameOf(entity) : undefined,
-    onRetired: controller.noteRetired, reaction: boardReaction(controller, entity), entity,
+    onRetired: controller.noteRetired, reaction: boardReaction(controller, entity), entity, onUse,
   });
   const close = sheetRoute.close;
   const forget = controller.forgetSheet;
@@ -309,7 +310,7 @@ function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onA
               <CatalogSpellPreviews>
                 <PcSheetFrame
                   headerAction={<>
-                    {onUse && <button type="button" className="btn btn-secondary" disabled={!binding.ready} onClick={onUse}>Use</button>}
+                    {onUse && <button type="button" className="btn btn-secondary" disabled={!binding.ready} onClick={() => onUse()}>Use</button>}
                     <span ref={onEndSlot} className={styles.endSlot} />
                   </>}
                   footer={<Link className={styles.fullSheet} aria-label="Open in Compendium"

@@ -15,9 +15,11 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { crawler, creature, mira, sheetIntent, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { AppRoutes } from "src/app/router.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { PlayerEncounter } from "../../PlayerEncounter.js";
@@ -477,5 +479,47 @@ test("Bless on an enemy goes to the GM", async () => {
   await user.click(form.getByRole("button", { name: "Send to GM" }));
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).toMatchObject({ kind: "send", intent: { rolls: { kind: "buff" }, targets: [{ instanceId: GOBLIN }] } });
+  expect(requests()).toEqual([]);
+});
+
+function fullSheet() {
+  installMatchMedia(390, { pointer: "coarse" });
+  server.use(
+    http.get("/api/campaigns", () => json({ campaigns: [campaign] })),
+    http.get("/api/dnd5e/entities/mine/:id", () => json({ entity: pc })),
+    http.get(ITEM_LISTS, () => json({ items: [] })),
+  );
+  const route = `/compendium?entity=${pc.templateId}&tab=play&view=mine`;
+  renderWithProviders(<><AppRoutes /><RouterProbe /></>, { user: player, campaigns: [campaign], route });
+  return { user: userEvent.setup(), route };
+}
+
+test("the full sheet opens the actor on the current board once, even after Back and Forward", async () => {
+  const { user, route } = fullSheet();
+  const use = await screen.findByRole("button", { name: "Use in encounter" });
+  use.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("button", { name: /Fireball.*Cleric/ }));
+  const form = await review();
+  expect(currentUrl()).toBe(`/encounter-manager/${campaign.id}`);
+  await user.click(form.getByRole("button", { name: "Cancel" }));
+  await go(-1);
+  await waitFor(() => expect(currentUrl()).toBe(route));
+  await go(1);
+  await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${campaign.id}`));
+  expect(screen.queryByRole("region", { name: /Use a spell or ability|Fireball action/ })).toBeNull();
+  expect(commands).toEqual([]);
+  expect(requests()).toEqual([]);
+});
+
+test("the full sheet cannot launch on another copy when the bound PC leaves", async () => {
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(1, {
+    id: 7, version: 41, currentTurn: 0, initiativeOrder: [6], nextInstanceId: 7,
+    entityStates: [entity({ instanceId: 6, templateId: pc.templateId })],
+  }) }));
+  const { user } = fullSheet();
+  await user.click(await screen.findByRole("button", { name: "Use in encounter" }));
+  expect(await screen.findByText(/no longer act in this encounter/i)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Use a spell or ability" })).toBeNull();
   expect(requests()).toEqual([]);
 });

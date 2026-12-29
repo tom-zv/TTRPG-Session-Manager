@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import { actionChoice, SheetActionContext } from "src/app/contexts/SheetActionContext.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
@@ -43,6 +45,7 @@ export type PcSheetBrowserNavigation = PcSheetNavigation & {
 };
 
 type PcSheetHostProps = PcSheetNavigation & {
+  mayLeave?: LeaveGuard;
   scope: ItemMutationScope;
   entityId: number;
   viewerRole: PcSheetAdapter["role"];
@@ -114,8 +117,20 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const context = sheet && (canWrite ? sheet.context : {
     ...sheet.context, capabilities: { editBuild: false, commands: [], liveActions: false },
   });
+  const transfer = useContext(SheetActionContext);
+  const binding = context?.authority;
+  const useInEncounter = transfer && visible && !building && binding?.kind === "live" && context.capabilities.liveActions
+    && context.campaignId === scope.viewer.campaignId ? (entry?: UseEntry) => {
+      const open = () => transfer.open({
+        campaignId: context.campaignId, encounterId: binding.encounterId,
+        templateId: entityId, instanceId: binding.instanceId,
+        choice: entry && actionChoice(entry), self: entry?.definition?.key === "xphb/second-wind",
+      });
+      if (props.mayLeave) props.mayLeave(open);
+      else open();
+    } : undefined;
   const adapter: PcSheetAdapter | undefined = sheet && context ? {
-    sheet, context, role: viewerRole, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
+    sheet, context, role: viewerRole, useInEncounter, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
   } : undefined;
 
   // A Retry that goes away while it has focus hands it on: to a Retry still offered, or to what the read brought.
@@ -176,6 +191,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                         onTabChange(next, focus);
                       }}
                       headerAction={<>
+                        {useInEncounter && <Button size="sm" onClick={() => useInEncounter()}>Use in encounter</Button>}
                         {inParty && <Badge tone="success">Party</Badge>}
                         <BuildChip ref={chip} onOpen={onBuildOpen && (() => { opener.current = "chip"; onBuildOpen(); })} />
                         {headerAction}

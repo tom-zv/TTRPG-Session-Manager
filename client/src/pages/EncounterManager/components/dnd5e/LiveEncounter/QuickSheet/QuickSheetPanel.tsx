@@ -12,6 +12,7 @@ import { useCompendiumPcCatalog } from "src/pages/Compendium/components/pcSheet/
 import { SpellsTab } from "src/pages/Compendium/components/pcSheet/spells/SpellsTab.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
@@ -69,7 +70,7 @@ export type QuickSheetPanelProps = {
   admitted: boolean;
   /** A player's board is out of date: commands wait, the watch stays. */
   paused?: boolean;
-  onUse?: () => void;
+  onUse?: (entry?: UseEntry) => void;
   onClose: () => void;
 };
 
@@ -88,7 +89,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired, reaction, entity });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired, reaction, entity, onUse: boardOffline ? undefined : onUse });
   // A GM whose refresh failed sees board vitals and a retry, never the sheet as it was before the failure.
   // A plain reconnect has no error and stays readable with commands paused.
   const refreshFailed = places !== undefined && binding.status === "ready" && !!binding.error;
@@ -241,7 +242,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>
             ) : undefined}
             headerAction={<>
-              {onUse && <Button size="sm" disabled={!binding.ready || boardOffline} onClick={onUse}>Use</Button>}
+              {onUse && <Button size="sm" disabled={!binding.ready || boardOffline} onClick={() => onUse()}>Use</Button>}
               {places ? compendiumLink : playerPlaces || openable.length === 1 ?
               <button type="button" className={styles.boardLink} aria-label={`Board: close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
             </>}

@@ -17,6 +17,7 @@ import { actionKind } from "./actionKinds.js";
 import { ReviewUse } from "./ReviewUse.js";
 import { privateReview, returnCommand } from "./returnRequest.js";
 import { SaveReview } from "./SaveReview.js";
+import { actionChoice } from "src/app/contexts/SheetActionContext.js";
 import s from "./ActionReview.module.css";
 
 export interface EditorProps {
@@ -104,10 +105,9 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
   }
   const name = memberLabel(actor, board.viewer.isGm);
   const choose = (entry: UseEntry) => {
-    const pool = entry.payments.find(option => option.available) ?? entry.payments[0];
     targets.editUse({
       retryId: use?.retryId, actor: { ...copyOf(actor), controllerRevision: actor.controllerRevision ?? 0 },
-      key: entry.key, fingerprint: entry.fingerprint, poolId: pool?.payment.poolId,
+      ...actionChoice(entry),
     }, "");
     if (entry.definition?.key === "xphb/second-wind") targets.replace([actor.instanceId]);
   };

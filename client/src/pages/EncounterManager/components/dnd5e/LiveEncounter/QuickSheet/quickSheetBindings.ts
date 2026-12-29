@@ -145,7 +145,8 @@ export type QuickSheetBinding = {
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
-export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired, reaction, entity }: {
+export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired, reaction, entity, onUse }: {
+  onUse?: PcSheetAdapter["useInEncounter"];
   entity?: DnD5eEntity;
   userId: number;
   /** The board copy this render opens: work started here is bound to it, never to the copy shown later. */
@@ -368,6 +369,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: liveSheet,
+      useInEncounter: bound && current.ready && admitted && !paused && !inGrave ? onUse : undefined,
       context: { ...liveSheet.context, capabilities: { editBuild: false, liveActions: false, commands } },
       role: isGm ? "gm" : "owner",
       inGrave: inGrave || undefined,
