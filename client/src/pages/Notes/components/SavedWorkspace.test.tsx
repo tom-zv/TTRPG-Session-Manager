@@ -71,8 +71,9 @@ beforeEach(() => {
       await vault.answer;
       return json({ vaultId: vault.id, mover: "obsidian", setupProblems: [], operation: vault.operation, trashProblems: [] } satisfies NoteOperationsDTO);
     }),
+    // Avoid a startup rescan that can disable Refresh between the enabled check and the click.
     http.post("/api/notes/changes", () => json({
-      vaultId: vault.id, cursor: "c", changed: [], added: [], removed: [], rescan: true,
+      vaultId: vault.id, cursor: "c", changed: [], added: [], removed: [], rescan: false,
     })),
   );
 });
@@ -515,7 +516,6 @@ describe("Another account or vault", () => {
   );
 
   const switchVault = async (notes: string[], id = "vault-b") => {
-    // The first change scan can still be refreshing the old tree after the panes appear.
     await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
     vault.id = id;
     vault.notes = notes;
