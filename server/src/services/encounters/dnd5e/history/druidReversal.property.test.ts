@@ -3,6 +3,8 @@ import { planReversal, previewReversal } from "./planReversal.js";
 import { druidReversals } from "../../../../../tests/fixtures/druidReversals.js";
 import { checkReversalSequences } from "../../../../../tests/support/reversalSequences.js";
 
+const quick = process.env.TEST_QUICK === "1";
+
 test.each(["call", "guardian"] as const)("an adopted link lost after a build change cannot end an earlier %s", kind => {
   const scenario = druidReversals(kind);
   const [, cast] = [...scenario.moves(scenario.start, 0)][0];
@@ -40,6 +42,7 @@ test.each([
 
 describe("a call has the same result after Rewind or consecutive Undo, Redo and a second Rewind", () => {
   // Each branch keeps the opening cast in its history so the search can undo it too.
+  const shortCounts: Record<string, number> = { recast: 43, link: 43, hit: 54, "edit HP": 44, "end call": 25, correct: 55 };
   const branches = { recast: 244, link: 253, hit: 336, "edit HP": 260, "end call": 125, correct: 347 };
 
   test("the opening cast and every second move cover all 1,566 sequences", () => {
@@ -57,10 +60,11 @@ describe("a call has the same result after Rewind or consecutive Undo, Redo and 
         const moves = scenario.moves(state, step);
         return step === 1 ? [...moves].filter(([name]) => name === second) : moves;
       },
-    }, 5);
-    expect(result.sequences).toBe(count + 1);
-    expect(result.compared).toBeGreaterThan(result.sequences);
-    expect(result.repairs > 0).toBe(second !== "end call");
+    }, quick ? 4 : 5);
+    expect(result.sequences).toBe(quick ? shortCounts[second] : count + 1);
+    expect(result.compared).toBeGreaterThan(quick ? 25 : result.sequences);
+    // At depth four only the early link can already require a repair.
+    expect(result.repairs > 0).toBe(quick ? second === "link" : second !== "end call");
     expect(result.redone).toBe(result.compared);
     expect(result.swappedUndo).toBeGreaterThan(0);
     expect(result.swappedRedo).toBeGreaterThan(0);
@@ -68,9 +72,9 @@ describe("a call has the same result after Rewind or consecutive Undo, Redo and 
 });
 
 test("a guardian has the same result after Rewind or consecutive Undo, Redo and a second Rewind", () => {
-  const result = checkReversalSequences(druidReversals("guardian"), 5);
-  expect(result.sequences).toBe(369);
-  expect(result.compared).toBeGreaterThan(1000);
+  const result = checkReversalSequences(druidReversals("guardian"), quick ? 4 : 5);
+  expect(result.sequences).toBe(quick ? 90 : 369);
+  expect(result.compared).toBeGreaterThan(quick ? 300 : 1000);
   expect(result.repairs).toBeGreaterThan(0);
   expect(result.redone).toBe(result.compared);
   expect(result.swappedUndo).toBeGreaterThan(0);

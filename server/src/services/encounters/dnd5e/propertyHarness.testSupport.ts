@@ -39,6 +39,16 @@ export const BOARDS = [
 /** One seeded sequence per board. Even half can exceed five seconds under load.
  * A numeric fast-check path starts at that run, so adjacent batches share a boundary. */
 export function runBatches(runs: number) {
+  if (process.env.TEST_QUICK === "1") {
+    // Keep a broad prefix plus rare cases from the original seeds. Run 55 ends
+    // concentration in turn reversal. Runs 69 and 119 resolve a queued save and
+    // request damage from a dead source in replay, storage and Undo.
+    const rare = [55, 69, 119].filter(index => index < runs);
+    return [
+      { path: "0", numRuns: Math.min(32, runs) },
+      ...rare.map(index => ({ path: String(index), numRuns: 1 })),
+    ];
+  }
   const boundary = (index: number) => Math.floor(index * runs / 4);
   return [0, 1, 2, 3].map(index => ({
     path: String(boundary(index)),

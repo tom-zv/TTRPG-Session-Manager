@@ -3,6 +3,8 @@ import { planReversal, previewReversal } from "./planReversal.js";
 import { monkReversals } from "../../../../../tests/fixtures/monkReversals.js";
 import { checkReversalSequences } from "../../../../../tests/support/reversalSequences.js";
 
+const quick = process.env.TEST_QUICK === "1";
+
 test("Undo of a public adoption after a Build save leaves the same private casting for the next turn", () => {
   const s = monkReversals({ links: true });
   const [, cast] = [...s.moves(s.start, 0)].find(([name]) => name === "cast")!;
@@ -23,8 +25,10 @@ test("Undo of a public adoption after a Build save leaves the same private casti
 
 // Both cast branches keep the opening move so it can be undone. Count that shared prefix only once.
 describe.each([
-  { label: "Monk turns, Deflect and Darkness saves", links: false, casts: 1144, turnOrHit: 550, openings: { flurry: 512, deflect: 698 } },
-  { label: "Public spell links and recasts", links: true, casts: 1035, turnOrHit: 407, openings: { Darkness: 605, Fly: 605 } },
+  { label: "Monk turns, Deflect and Darkness saves", links: false,
+    casts: quick ? 212 : 1144, turnOrHit: quick ? 98 : 550, openings: { flurry: quick ? 107 : 512, deflect: quick ? 144 : 698 } },
+  { label: "Public spell links and recasts", links: true,
+    casts: quick ? 203 : 1035, turnOrHit: quick ? 79 : 407, openings: { Darkness: quick ? 119 : 605, Fly: quick ? 119 : 605 } },
 ])("$label", ({ links, casts, turnOrHit, openings }) => {
   test.each([
     { opening: "cast", next: "turn or hit", sequences: turnOrHit },
@@ -40,9 +44,9 @@ describe.each([
         if (step !== 1 || opening !== "cast") return moves;
         return [...moves].filter(([name]) => (name === "turn" || name === "hit") === (next === "turn or hit"));
       },
-    }, 5);
+    }, quick ? 4 : 5);
     expect(result.sequences).toBe(sequences);
-    expect(result.compared).toBeGreaterThan(1000);
+    expect(result.compared).toBeGreaterThan(quick ? 150 : 1000);
     expect(result.redone).toBe(result.compared);
     expect(result.swappedUndo).toBeGreaterThan(0);
     expect(result.swappedRedo).toBeGreaterThan(0);

@@ -51,6 +51,7 @@ test.each(runBatches(120))(
 });
 test("Those runs took actions back and moved combatants between groups", () => {
   // Otherwise the current board would have been the answer every time.
-  expect(reversals).toBeGreaterThan(50);
-  expect(regrouped).toBeGreaterThan(100);
+  const quick = process.env.TEST_QUICK === "1";
+  expect(reversals).toBeGreaterThan(quick ? 12 : 50);
+  expect(regrouped).toBeGreaterThan(quick ? 30 : 100);
 });
