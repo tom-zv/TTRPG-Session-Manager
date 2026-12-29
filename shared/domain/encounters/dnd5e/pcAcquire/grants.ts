@@ -170,10 +170,12 @@ export function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: reado
 // remove locally. Only the locked build can distinguish other grants from manual additions.
 export const protectedSpell = (spell: PcSpell) => spell.binding !== undefined || spell.freeUsePoolId?.startsWith(PC_SPELL_POOL);
 
-// Dread Allegiance never granted a whole list. Older picks belonged to the subclass, so
-// after the last marked cantrip goes, any spells left on the feature's list are manual.
-export const pcHasLegacySpellList = (feature: PcFeature) =>
-  !pcIsDreadAllegiance(feature) && !pcSpellMarks(feature.source).length;
+// Dread Allegiance never granted a whole list. Its saved answer survives a rename or
+// a hidden link. Leave hidden grants for the locked build to remove by their marks.
+export function pcHasLegacySpellList(feature: PcFeature): boolean {
+  const hasAllegianceAnswer = feature.source.book === "FRHoF" && feature.choices.some(choice => choice.key === "branch.dread-allegiance");
+  return !hasAllegianceAnswer && !pcIsDreadAllegiance(feature) && !pcSpellMarks(feature.source).length;
+}
 
 /** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */

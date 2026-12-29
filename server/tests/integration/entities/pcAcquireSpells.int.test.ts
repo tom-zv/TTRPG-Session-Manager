@@ -3,6 +3,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogSuggestion } from 'shared/DTO/pcCatalog/types.js';
+import type { PcChangeEntity } from 'shared/DTO/pcSheets/changePlan.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
@@ -249,6 +250,66 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     expect(undone.build.spellSources[0].featureId).toBeUndefined();
     expect(undone.entity.resistances).toEqual([]);
     expect(withoutFeature(edited.build, feature.id).spellSources).toEqual(undone.build.spellSources);
+  });
+
+  async function withManualIllusion(source: string) {
+    const app = await scion(source);
+    const sheet = await app.take();
+    const feature = sheet.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const list = sheet.build.spellSources[0];
+    const manual = { ...list.spells[0], id: 'own-illusion' as PcSpell['id'], note: 'Learned before my oath', dcOverride: 15 };
+    list.spells.push(manual);
+    const save = async (held: PcSheet, build = held.build, entity?: PcChangeEntity) => {
+      await app.save({ expectedRevision: held.revisions.build, build, entity }, app.owner.token).expect(200);
+      return app.read();
+    };
+    const both = await save(sheet);
+    const kept = [{ id: list.id, ability: 'int', spells: [manual] }];
+    return { app, feature, manual, both, save, kept };
+  }
+
+  test('player Undo keeps a manual spell after a GM rename, feature Update and deletion of the granted cantrip', async () => {
+    const { app, feature, manual, both, save, kept } = await withManualIllusion('XPHB');
+    const name = 'Oath of the Three';
+    await app.edit(app.dread.id, { name });
+    await app.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: both.revisions.build } }).expect(200);
+    const updated = await app.read();
+    expect(updated.build.features.find(row => row.id === feature.id)?.source.name).toBe(name);
+    expect(updated.build.spellSources[0].spells).toEqual(both.build.spellSources[0].spells);
+    updated.build.spellSources[0].spells = [manual];
+    const edited = await save(updated);
+    expect(pcSpellMarks(edited.build.features.find(row => row.id === feature.id)!.source)).toEqual([]);
+    expect(edited.build.spellSources).toMatchObject(kept);
+    const catalog = new Map((await app.previewOptions()).map(option => [option.id, option]));
+    const undo = resolveChangePlan(edited, { kind: 'removeLevels', fromLevel: 3 }, catalog);
+    const undone = await save(edited, undo.build, undo.entity);
+    expect(undone.build.classes[0].level).toBe(2);
+    expect(undone.build.spellSources).toMatchObject(kept);
+    expect(undo.build.spellSources).toEqual(undone.build.spellSources);
+    expect(undone.build.spellSources[0].featureId).toBeUndefined();
+    expect(undone.entity.resistances).toEqual([]);
+  });
+
+  test.each([true, false])('player removal of hidden Dread Allegiance keeps only the manual copy (grant still held %s)', async granted => {
+    const { app, feature, manual, both, save, kept } = await withManualIllusion('WoW');
+    if (!granted) {
+      both.build.spellSources[0].spells = [manual];
+      await save(both);
+    }
+    await app.hide(app.dread.id);
+    const hidden = await app.read();
+    const redacted = hidden.build.features.find(row => row.id === feature.id)!;
+    expect(redacted.source.catalogId).toBeUndefined();
+    expect(pcSpellMarks(redacted.source)).toEqual([]);
+    expect(hidden.build.spellSources[0].origin.catalogId).toBeUndefined();
+    expect(hidden.build.spellSources[0].spells).toHaveLength(granted ? 2 : 1);
+    const removed = await save(hidden, withoutFeature(hidden.build, feature.id));
+    expect(removed.build.features.some(row => row.id === feature.id)).toBe(false);
+    expect(removed.build.spellSources).toMatchObject(kept);
+    expect(removed.build.spellSources[0].featureId).toBeUndefined();
+    expect(removed.build.spellSources[0].origin.catalogId).toBeUndefined();
+    expect(removed.entity.resistances).toEqual([]);
+    expect((await app.stored())?.build.spellSources).toEqual(removed.build.spellSources);
   });
 
   test('Undo after a feature Update without the replacement keeps manual spells on the transferred list', async () => {
