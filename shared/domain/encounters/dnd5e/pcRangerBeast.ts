@@ -1,8 +1,10 @@
 import type { BeastDamage, BeastForm, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcConflictReason, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
+import { pcSpellItemBonuses } from "./pcCastingItems.js";
 import { pcIncapacitated } from "./pcConditions.js";
 import type { PcCommandResult } from "./pcResources.js";
+import { hasPcConditionExpired, pcGrantedEffects } from "./pcSheet.js";
 
 type Failure = Extract<PcCommandResult, { ok: false }>;
 type Plan = { change: { play?: PcPlayState } } | Failure;
@@ -31,7 +33,12 @@ const FORMS: Partial<Record<string, BeastForm>> = {
   "beast-of-the-land": "land", "beast-of-the-sea": "sea", "beast-of-the-sky": "sky",
 };
 const FORM_CHOICE = "primal-companion";
-export const isBeastFormChoice = (key: string) => key.split(".").includes(FORM_CHOICE);
+const isBeastFormChoice = (key: string) => key.split(".").includes(FORM_CHOICE);
+
+/** Whether a build could hold the feature, judged by its links alone. An unanswered form or a missing other grant says nothing. */
+export const mayHoldPrimalBeast = (build: PcBuild) => build.classes.some(({ id, level, origin, subclass }) => level >= 3
+  && origin.catalogId !== undefined && subclass?.catalogId !== undefined
+  && build.features.some(row => row.classId === id && row.source.catalogId !== undefined));
 
 /** Only the revised feature, reached through the revised subclass of a revised Ranger. Its catalog IDs are read from the
  * printed keys, so a namesake, another printing or a subclass on loan to another class never matches. */
@@ -75,6 +82,10 @@ export function withoutPrimalBeast(play: PcPlayState): PcPlayState {
   return next;
 }
 
+/** Whether stored play means death now. A stored condition can outlast its time. */
+export const activeDeath = ({ exhaustion, conditions }: PcPlayState, asOf?: number) =>
+  rangerDied({ exhaustion, conditions: conditions.filter(condition => !hasPcConditionExpired(condition, asOf)) });
+
 type Vitals = { exhaustion?: number; conditions?: readonly { name: string }[] | null; deathSaveFailures?: number };
 /** Dead, not merely at 0 HP. The beast vanishes only then. */
 export const rangerDied = ({ exhaustion = 0, conditions, deathSaveFailures = 0 }: Vitals) => deathSaveFailures >= 3 || exhaustion >= 6
@@ -86,10 +97,14 @@ const modifier = (score: number) => Math.floor((score - 10) / 2);
 export function primalBeastCasting(sheet: PcSheet, { classId }: PrimalBeastGrant) {
   const wis = sheet.calculated.abilities.wis.modifier;
   const { proficiency } = sheet.calculated;
-  const own = new Set(sheet.build.spellSources.filter(source => source.classId === classId && !source.featureId).map(source => source.id));
-  const spell = sheet.calculated.spells.find(row => own.has(row.sourceId) && row.ability === "wis"
-    && row.attackOverride === undefined && row.dcOverride === undefined);
-  return { wis, proficiency, attack: spell?.attack ?? proficiency + wis, dc: spell?.dc ?? 8 + proficiency + wis };
+  const items = pcSpellItemBonuses(sheet.calculated.itemModifiers, sheet.build.classes.find(entry => entry.id === classId));
+  // The class's own typed numbers count. Those of a single spell do not.
+  const own = sheet.build.spellSources.find(source => source.classId === classId && !source.featureId);
+  return {
+    wis, proficiency,
+    attack: own?.attackOverride ?? proficiency + wis + items.attack + (pcGrantedEffects(sheet.build).attackBonus ?? 0),
+    dc: own?.dcOverride ?? 8 + proficiency + wis + items.dc,
+  };
 }
 
 /** Everything the stored body leaves out, from the Ranger as they are now. */
@@ -111,6 +126,8 @@ export const revivalSlots = (pools: readonly PcPoolView[]) =>
 const refuse = (message: string, reason: PcConflictReason = "eligibility"): Failure =>
   ({ ok: false, issue: { kind: "conflict", reason, message, domain: "play" } });
 const GONE = "This beast is no longer the one at your side. Check the current one.";
+/** A quick sheet of a copy that does not hold the character's sheet. */
+export const BEAST_ELSEWHERE = "This copy doesn’t hold the character’s sheet. Use the copy that does, or the full sheet.";
 export const BEAST_IN_COMBAT = "Your Primal Companion can’t be summoned, replaced or revived from the sheet during an encounter.";
 
 function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: BeastDamage): PrimalBeast | Failure {

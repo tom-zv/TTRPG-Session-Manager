@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { BeastDamage, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import {
-  BEASTS, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
+  BEASTS, BEAST_ELSEWHERE, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
 } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -56,6 +56,9 @@ function CompanionPanel({ companion, openFeature }: { companion: Companion; open
   const command = useCommand();
   const [message, setMessage] = useState("");
   const { grant, level, beast } = companion;
+  const { commands } = context.capabilities;
+  // A paused sheet offers no command at all. One that offers others only lacks the right to this beast.
+  const elsewhere = commands.length > 0 && !commands.includes("primalBeast");
   const desk: Desk = {
     locked: command.locked || !canRun(context, "primalBeast"),
     run: async (action, describe) => {
@@ -69,6 +72,7 @@ function CompanionPanel({ companion, openFeature }: { companion: Companion; open
   return <div className={styles.workshop}>
     {message && <p className={styles.result}>{message}</p>}
     <CommandNote command={command} />
+    {elsewhere && <p className={styles.result}>{BEAST_ELSEWHERE}</p>}
     {beast ? <Body key={beast.stamp} desk={desk} grant={grant} beast={beast} level={level} openFeature={openFeature} />
       : <Summon desk={desk} grant={grant} openFeature={openFeature} />}
   </div>;

@@ -13,6 +13,7 @@ import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/b
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
 import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { liveDruid } from "./druidSheet.js";
+import { BEAST_ELSEWHERE } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
 import type { PcCommandOutcome, PcReactionDesk, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import type { PcQuickVitals } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
@@ -291,8 +292,13 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       return dropped;
     }
     if (!live.current || !admittedRef.current || stale()) return !isGm && dropped ? dropped : PAUSED;
-    if (isGm) return undefined;
     const failed = (message: string): PcCommandOutcome => ({ kind: "failed", message, retryable: false });
+    // The refresh this command waited for may have released the sheet or given it to another copy.
+    if (kind === "primalBeast") {
+      const authority = sheetNow?.context.authority;
+      if (authority?.kind !== "live" || authority.encounterId !== boardRef.current || authority.instanceId !== forInstance) return failed(BEAST_ELSEWHERE);
+    }
+    if (isGm) return undefined;
     const list = client.getQueryData<readonly { templateId: number }[]>(MY_CHARACTER_KEYS.list(userId, campaignId));
     if (list && !list.some(summary => summary.templateId === templateId)) return failed("You no longer have access to this character.");
     if (!spends) return undefined;
@@ -308,7 +314,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   let adapter: PcSheetAdapter | undefined;
   if (data) {
     const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind))
-      && (!(kind === "druid" || kind === "wizard" || kind === "wizardVolume" || kind === "warcraft") || bound);
+      && (!(kind === "druid" || kind === "wizard" || kind === "wizardVolume" || kind === "warcraft" || kind === "primalBeast") || bound);
     // Fixed when this adapter was built, as the board version the user saw is.
     const pressedOn = connection;
     const stale = () => paused || pauseRef.current.paused || pauseRef.current.generation !== generation;

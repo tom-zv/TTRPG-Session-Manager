@@ -14,6 +14,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
+import { beastMaster, companion, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -940,6 +941,105 @@ function OtherSheetReader() {
   return <p>{sheet.data ? "Other reader has the sheet" : "Other reader is loading"}</p>;
 }
 const spendButton = () => limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" });
+
+/** Neris as a level 3 Beast Master whose sheet belongs to copy 0. */
+function beastSheet(hp: number, bound = true): PcSheet {
+  const base = beastMaster(rangerFixture(3));
+  const context = liveContext();
+  return reprojectSheet(base, {
+    entity: neris, revisions: { build: 1, play: bound ? 4 : 5, inventory: 1 },
+    context: { ...context, authority: bound ? context.authority : { kind: "persistent" } },
+    play: { ...base.play, primalBeast: { classId: base.build.classes[0].id, featureId: companion, form: "land", damage: "slashing", hp, stamp: 2 } },
+  });
+}
+const twoCopies = () => fight([{ ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" }]);
+const beastWindow = async (user: ReturnType<typeof userEvent.setup>) => {
+  const open = within(await screen.findByRole("dialog", { name: "Neris Voss" }));
+  await user.click(await open.findByRole("button", { name: /^Primal Companion/ }));
+  return within(screen.getByRole("dialog", { name: "Primal Companion" }));
+};
+const recordCommands = () => server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+  commands.push(await request.json() as PcSheetCommand);
+  return json(served);
+}));
+
+describe("the Primal Companion on a quick sheet", () => {
+  test("only the copy that holds the sheet changes the beast, and a second copy cannot after a switch or a refresh", async () => {
+    const user = userEvent.setup();
+    served = beastSheet(12);
+    joinState = twoCopies();
+    recordCommands();
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
+    let sheet = await beastWindow(user);
+    await user.type(sheet.getByRole("spinbutton", { name: "Amount" }), "5");
+    await waitFor(() => expect(sheet.getByRole("button", { name: "Damage" })).toBeEnabled());
+    await user.keyboard("{Escape}");
+    await go(`/encounter-manager/${ashes.id}?sheet=3`);
+    await within(panel()).findByText("18 / 40");
+    sheet = await beastWindow(user);
+    await user.type(sheet.getByRole("spinbutton", { name: "Amount" }), "5");
+    expect(sheet.getByRole("button", { name: "Damage" })).toBeDisabled();
+    expect(sheet.getByText(/full sheet/i)).toBeVisible();
+    const reads = sheetReads.length;
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
+    expect(sheet.getByRole("button", { name: "Damage" })).toBeDisabled();
+    expect(commands).toEqual([]);
+  });
+
+  test("a copy left behind after the binding is gone cannot pay for the beast", async () => {
+    const user = userEvent.setup();
+    served = beastSheet(0, false);
+    joinState = twoCopies();
+    recordCommands();
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=3`);
+    const sheet = await beastWindow(user);
+    await user.selectOptions(await sheet.findByRole("combobox", { name: "Spend a spell slot" }), "slot:1");
+    await user.click(sheet.getByRole("checkbox"));
+    expect(sheet.getByRole("button", { name: "Spend the slot" })).toBeDisabled();
+    expect(sheet.getByText(/full sheet/i)).toBeVisible();
+    expect(commands).toEqual([]);
+  });
+
+  test("damage pressed while the refresh that releases the sheet is under way is not sent", async () => {
+    const user = userEvent.setup();
+    served = beastSheet(12);
+    recordCommands();
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
+    const sheet = await beastWindow(user);
+    await user.type(sheet.getByRole("spinbutton", { name: "Amount" }), "5");
+    await waitFor(() => expect(sheet.getByRole("button", { name: "Damage" })).toBeEnabled());
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", async () => {
+      sheetReads.push("held");
+      await gate;
+      return json(beastSheet(12, false));
+    }));
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads).toContain("held"));
+    await user.click(sheet.getByRole("button", { name: "Damage" }));
+    await act(async () => { release(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(commands).toEqual([]);
+    expect(sheet.getAllByText(/full sheet/i).length).toBeGreaterThan(0);
+  });
+
+  test("the window follows the bound Ranger down to 0 HP and back up on the board", async () => {
+    const user = userEvent.setup();
+    served = beastSheet(12);
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
+    const sheet = await beastWindow(user);
+    expect(sheet.queryByRole("button", { name: "My Ranger died" })).toBeNull();
+    const reads = sheetReads.length;
+    deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 33 } }]));
+    await sheetSignal("live-vitals");
+    expect(await sheet.findByRole("button", { name: "My Ranger died" })).toBeEnabled();
+    deliver(operation(6, [{ type: "setCurrentHp", values: { targetId: 0, hp: 9 } }]));
+    await waitFor(() => expect(sheet.queryByRole("button", { name: "My Ranger died" })).toBeNull());
+    expect(sheetReads).toHaveLength(reads);
+  });
+});
 
 describe("encounter quick sheet: review fixes", () => {
   test("11-R1: a sheet another reader already holds still opens in the panel", async () => {

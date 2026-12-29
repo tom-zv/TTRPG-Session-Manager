@@ -70,7 +70,7 @@ import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
-import { planPrimalBeast, rangerDied, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
+import { activeDeath, planPrimalBeast, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
 import { setPoolSpent, setSpentCount } from "./pcPoolCounts.js";
@@ -1144,7 +1144,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     change.play = settleArtificerField(change.play, { live: sheet.context.authority.kind === "live", replaced });
   }
   // The companion vanishes with its Ranger's death, never at a mere 0 HP. A fight settles its own dead when it ends.
-  if (sheet.context.authority.kind === "persistent" && change.play?.primalBeast && rangerDied(change.play)) {
+  if (sheet.context.authority.kind === "persistent" && change.play?.primalBeast && activeDeath(change.play, options.asOf)) {
     change.play = withoutPrimalBeast(change.play);
   }
   if (sheet.context.authority.kind === "live" && change.play?.paladin) {

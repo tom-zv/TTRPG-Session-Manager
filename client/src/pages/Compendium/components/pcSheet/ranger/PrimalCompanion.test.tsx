@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
@@ -149,4 +149,62 @@ test("the Long Rest replaces the beast only when asked, and waits for the damage
   expect(screen.getByRole("region", { name: "Changes" })).toHaveTextContent(/Beast of the Sea arrives/);
   await user.click(button("Finish long rest"));
   expect(recorder.runs).toMatchObject([{ rest: { kind: "long", beast: { stamp: 5, replace: "bludgeoning" } } }]);
+});
+
+/** The open window after the sheet's watch brought another body under it. */
+function refreshedRest(kind: "short" | "long", next: Partial<PrimalBeast> | undefined) {
+  const rendered = renderSheet(adapter => <><RestDialog kind={kind} onClose={() => {}} /><button onClick={() => void adapter.refresh()}>Watch</button></>, {
+    sheet: ranger({ beast: { hp: 10, hitDiceSpent: 1 } }),
+    refresh: current => ({ ...ranger({ beast: next }), revisions: { ...current.revisions, play: current.revisions.play + 2 } }),
+  });
+  return { ...rendered, refresh: () => fireEvent.click(screen.getByText("Watch")) };
+}
+
+test.each([[{ hp: 7, stamp: 9, hitDiceSpent: 2 }], [undefined]])("a replacement chosen for another body stops the Long Rest until it is reviewed (now %j)", async next => {
+  const user = userEvent.setup();
+  const { recorder, refresh } = refreshedRest("long", next);
+  await user.click(screen.getByRole("checkbox", { name: /Summon a new Beast/ }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Strike damage" }), "piercing");
+  expect(button("Finish long rest")).toBeEnabled();
+  refresh();
+  expect(await screen.findByText(/Your beast has changed/)).toBeVisible();
+  expect(button("Finish long rest")).toBeDisabled();
+  expect(recorder.runs).toEqual([]);
+  await user.click(button("Clear my earlier choice"));
+  await user.click(button("Finish long rest"));
+  expect(recorder.runs).toHaveLength(1);
+  expect(recorder.runs[0]).not.toHaveProperty("rest.beast");
+});
+
+test("a replacement still waiting for its damage type also stops at another body", async () => {
+  const user = userEvent.setup();
+  const { refresh } = refreshedRest("long", { hp: 7, stamp: 9 });
+  await user.click(screen.getByRole("checkbox", { name: /Summon a new Beast/ }));
+  refresh();
+  expect(await screen.findByText(/Your beast has changed/)).toBeVisible();
+  expect(button("Finish long rest")).toBeDisabled();
+});
+
+test("Hit Dice rolled for another body stop the Short Rest until they are reviewed", async () => {
+  const user = userEvent.setup();
+  const { recorder, refresh } = refreshedRest("short", { hp: 12, stamp: 9 });
+  await user.type(screen.getByRole("spinbutton", { name: /^Beast/ }), "6");
+  await user.click(button("Add the beast’s result"));
+  refresh();
+  expect(await screen.findByText(/Your beast has changed/)).toBeVisible();
+  expect(button("Finish short rest")).toBeDisabled();
+  await user.click(button("Clear my earlier choice"));
+  await user.type(screen.getByRole("spinbutton", { name: /^Beast/ }), "3");
+  await user.click(button("Add the beast’s result"));
+  await user.click(button("Finish short rest"));
+  expect(recorder.runs).toMatchObject([{ rest: { kind: "short", beast: { stamp: 9, hitDice: [3] } } }]);
+});
+
+test("another body arriving with nothing chosen leaves an ordinary rest ready", async () => {
+  const user = userEvent.setup();
+  const { recorder, refresh } = refreshedRest("long", { hp: 7, stamp: 9 });
+  refresh();
+  await screen.findByText(/Beast of the Land HP/);
+  await user.click(button("Finish long rest"));
+  expect(recorder.runs).toHaveLength(1);
 });

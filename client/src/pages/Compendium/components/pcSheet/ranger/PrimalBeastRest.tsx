@@ -10,21 +10,25 @@ import workshop from "../artificer/Workshop.module.css";
 import styles from "../rest/RestDialog.module.css";
 import { damageChoices, onlyDamage } from "./PrimalCompanion.js";
 
-/** Kept with the body it was entered for, so it never reaches a later one. */
+/** Names the body it was entered for, so it never reaches a later one. */
 export interface PrimalBeastDraft { stamp: number; hitDice: number[]; replace?: boolean; damage?: BeastDamage }
 
 export function primalBeastRest(sheet: PcSheet, draft: PrimalBeastDraft | undefined) {
-  const companion = primalCompanion(sheet);
-  if (!draft || companion?.beast?.stamp !== draft.stamp) return {};
+  if (!draft) return {};
+  // A choice for an earlier body still names it, so the rest is refused instead of going on without the choice.
   const { stamp, hitDice, replace, damage } = draft;
-  const { form } = companion.grant;
-  const type = form && (onlyDamage(form) ?? damage);
+  const form = primalCompanion(sheet)?.grant.form;
+  const type = (form && onlyDamage(form)) ?? damage;
   return { short: hitDice.length ? { stamp, hitDice } : undefined, long: replace && type ? { stamp, replace: type } : undefined };
 }
 
-/** Whether a ticked replacement still lacks its damage type. The rest waits rather than keeping the old beast silently. */
+/** A choice made for a body that is no longer the present one. The player reviews it before the rest can finish. */
+const outdated = (sheet: PcSheet, draft: PrimalBeastDraft | undefined) =>
+  !!draft && (!!draft.replace || draft.hitDice.length > 0) && primalCompanion(sheet)?.beast?.stamp !== draft.stamp;
+
+/** Whether the choice needs the player: it is for an earlier body, or a ticked replacement still lacks its damage type. */
 export function primalBeastOpen(sheet: PcSheet, kind: PcRestKind, draft: PrimalBeastDraft | undefined) {
-  return kind === "long" && !!draft?.replace && primalCompanion(sheet)?.beast?.stamp === draft.stamp && !primalBeastRest(sheet, draft).long;
+  return outdated(sheet, draft) || (kind === "long" && !!draft?.replace && !primalBeastRest(sheet, draft).long);
 }
 
 export function primalBeastRestChanges(sheet: PcSheet, play: PcPlayState) {
@@ -46,13 +50,18 @@ export function primalBeastRestChanges(sheet: PcSheet, play: PcPlayState) {
 }
 
 export function PrimalBeastRest({ kind, value, change, after }: {
-  kind: PcRestKind; value?: PrimalBeastDraft; change(value: PrimalBeastDraft): void;
+  kind: PcRestKind; value?: PrimalBeastDraft; change(value: PrimalBeastDraft | undefined): void;
   /** The beast as the previewed rest leaves it. */
   after?: PcPlayState["primalBeast"];
 }) {
   const { sheet, rollDie } = usePcSheetAdapter();
   const [roll, setRoll] = useState<number>();
   const companion = primalCompanion(sheet);
+  if (outdated(sheet, value)) return <fieldset className={`${styles.fieldset} ${workshop.workshop}`}>
+    <legend>Primal Companion</legend>
+    <p role="alert">Your beast has changed since you made this choice. Clear it, then check the present beast before you finish the rest.</p>
+    <div className={workshop.line}><Button size="sm" onClick={() => change(undefined)}>Clear my earlier choice</Button></div>
+  </fieldset>;
   if (!companion?.beast) return null;
   const { beast, grant, level } = companion;
   const stats = primalBeastStats(beast.form, level, primalBeastCasting(sheet, grant));

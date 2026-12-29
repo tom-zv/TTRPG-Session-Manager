@@ -226,6 +226,33 @@ describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player she
     expect((await app.unchanged()).after.play.primalBeast).toBeUndefined();
   }, 60_000);
 
+  test("clearing the form keeps the present beast and the link to the choice when nothing else is a Ranger grant", async () => {
+    const app = await world();
+    const { build } = await app.read();
+    // An older or selectively taken build: no Favored Enemy, no class spell, no other award to look up.
+    const bare = structuredClone(build);
+    bare.pools = bare.pools.filter(row => row.resourceKey !== "favored-enemy");
+    bare.spellSources = [];
+    bare.features = bare.features.filter(row => row.source.catalogId === app.feature.id);
+    for (const origin of [bare.classes[0].origin, bare.classes[0].subclass!]) origin.applied = [];
+    const ready = await app.store(bare);
+    expect(ready.ranger?.beasts).toMatchObject([{ form: "land" }]);
+    const stamp = stampOf(await app.act({ type: "summon", damage: "slashing" }));
+    await app.act({ type: "damage", stamp, amount: 15 });
+    const held = beast(await app.run({ kind: "rest", rest: { kind: "short", completed: true, beast: { stamp, hitDice: [3] } } }));
+    expect(held).toMatchObject({ hp: 10, hitDiceSpent: 1, stamp });
+    const cleared = await app.rebuild(next => { next.features[0].choices = []; });
+    expect(cleared.build.features[0].choices).toEqual([]);
+    expect(cleared.ranger?.beasts).toHaveLength(1);
+    expect(cleared.ranger?.beasts?.[0].form).toBeUndefined();
+    expect(beast(cleared)).toEqual(held);
+    expect(beast((await app.unchanged()).after)).toEqual(held);
+    const again = await app.rebuild(next => { next.features[0].choices = [answer("sky")]; });
+    expect(again.ranger?.beasts).toMatchObject([{ form: "sky" }]);
+    expect(beast(again)).toEqual(held);
+    await app.refuseAct({ type: "summon", damage: "slashing" });
+  }, 60_000);
+
   test("only the owner and the GM reach the beast, and a second character keeps its own", async () => {
     const app = await world();
     const sheet = await app.act({ type: "summon", damage: "slashing" });

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
-import type { PcClassId, PcConditionId, PcFeatureId, PcPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcConditionId, PcFeatureId, PcInventoryRow, PcPoolId, PcRest, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import { beastMaster, companion, rangerFixture, rebuilt } from "./pcRanger.testSupport.js";
 import { primalBeastCasting, primalBeastStats, primalCompanion, settlePrimalBeast } from "./pcRangerBeast.js";
 import { applyPcSheetCommand } from "./pcResources.js";
@@ -198,4 +198,36 @@ test("a second copy added by hand does not displace the granted feature", () => 
   delete copy.source.applied;
   build.features.unshift({ ...copy, id: "copy" as PcFeatureId });
   expect(primalCompanion(rebuilt(start, build))?.grant.featureId).toBe(companion);
+});
+
+test("only a Dead condition that still holds ends the beast", () => {
+  const start = beastMaster(rangerFixture(3));
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const dead = (expiresAt?: string) => ({ id: "dead" as PcConditionId, name: "Dead", ...(expiresAt && { expiresAt }) });
+  const at = (sheet: PcSheet, command: Parameters<typeof applyPcSheetCommand>[1]) => after(sheet, applyPcSheetCommand(sheet, command, { asOf: now }));
+  const past = "2026-12-29T11:00:00Z";
+  const recovered = projectPcSheet({ ...start, inventory: [], asOf: now, play: { ...start.play, conditions: [dead(past)] } });
+  const held = at(recovered, { kind: "primalBeast", action: { type: "summon", damage: "slashing" }, expected: recovered.revisions });
+  expect(held.play.primalBeast).toMatchObject({ hp: 20 });
+  const conditions = (condition: ReturnType<typeof dead>) => at(held, { kind: "setConditions", conditions: [condition], expected: held.revisions }).play.primalBeast;
+  expect(conditions(dead(past))).toEqual(held.play.primalBeast);
+  expect(conditions(dead("2026-12-29T13:00:00Z"))).toBeUndefined();
+  expect(conditions(dead())).toBeUndefined();
+});
+
+test("casting items count for the Strike and the escape DC with or without an ordinary Ranger spell", () => {
+  const start = beastMaster(rangerFixture(3), "beast-of-the-sea");
+  const sickle: PcInventoryRow = { rowId: "sickle", name: "Moon Sickle", itemId: 78, item: { name: "Moon Sickle", source: "TCE" }, copy: { attuned: true }, equipped: true, quantity: 1,
+    rules: { castingItem: "sickle", requiresAttunement: true, effects: [{ kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 1 }] } };
+  const [spell] = start.build.spellSources[0].spells;
+  const numbers = (spells: PcSpell[]) => {
+    const build = structuredClone(start.build);
+    build.spellSources[0].spells = spells;
+    const sheet = projectPcSheet({ ...rebuilt(start, build), inventory: [sickle] });
+    const { attack, dc } = primalBeastCasting(sheet, primalCompanion(sheet)!.grant);
+    return { attack, dc };
+  };
+  expect(numbers([spell])).toEqual({ attack: 6, dc: 14 });
+  expect(numbers([])).toEqual({ attack: 6, dc: 14 });
+  expect(numbers([{ ...spell, attackOverride: 11, dcOverride: 19 }])).toEqual({ attack: 6, dc: 14 });
 });

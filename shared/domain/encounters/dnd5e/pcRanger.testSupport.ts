@@ -54,6 +54,6 @@ export function rangerFixture(level = 10, wis = 16) {
   }
   return projectPcSheet({ entity, build, ranger: pcRangerGrants(build, printed), context: {
     campaignId: 3, authority: { kind: "persistent" },
-    capabilities: { editBuild: true, commands: ["cast", "rest", "tireless", "spendPool", "primalBeast", "setHp", "setExhaustion"], liveActions: false },
+    capabilities: { editBuild: true, commands: ["cast", "rest", "tireless", "spendPool", "primalBeast", "setHp", "setExhaustion", "setConditions"], liveActions: false },
   } });
 }
