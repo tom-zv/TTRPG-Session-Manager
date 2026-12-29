@@ -155,6 +155,7 @@ export function ReviewUse(props: ChoiceProps) {
     ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
     : undefined;
   const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
     : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={subtitle}

@@ -304,6 +304,17 @@ describe("areas originating at the caster", () => {
     });
   });
 
+  test.each(["Heart of the Storm", "Channel Divinity: Destructive Wrath", "Thunderbolt Strike"])("%s leaves fire alone", name => {
+    const sheet = mira({ build: build => {
+      build.spellSources[0].spells.push(sheetSpell("bolt", "bolt"));
+      build.features.push(feature("more", name, ""));
+    } });
+    const entries = pcUseEntries(sheet);
+    const coverage = (id: string) => entries.find(entry => entry.key === `spell:${CLERIC}:${id}`)!.coverage;
+    expect(coverage("bolt")).toMatchObject({ status: "manual", reason: { code: "modified" } });
+    expect(coverage("fireball").status).toBe("assisted");
+  });
+
   test("a Lightning modifier leaves fire alone, and vice versa", () => {
     const offers = (type: string) => {
       const sheet = caster(`When you cast a spell that deals ${type} damage, you can add your Charisma modifier to the damage roll.`);
@@ -588,8 +599,8 @@ describe("what is offered", () => {
   });
 
   test("an unreviewed spell is listed with the reason it is left to the table", () => {
-    const sheet = mira({ build: build => { build.spellSources[0].spells.push(sheetSpell("cure", "bane", { name: "Bane", magic: undefined })); } });
-    expect(pcUseEntries(sheet).find(entry => entry.name === "Bane")).toMatchObject({ coverage: { status: "manual", reason: { code: "unsupported" } }, payments: [] });
+    const sheet = mira({ build: build => { build.spellSources[0].spells.push(sheetSpell("cure", "table-rule", { name: "Table Rule", magic: undefined })); } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Table Rule")).toMatchObject({ coverage: { status: "manual", reason: { code: "unsupported" } }, payments: [] });
   });
 });
 

@@ -19,12 +19,13 @@ const HEALED = /\bhit points\b|\bheals? (?:a|an|you|the|each|one)\b|\bhealing\b/
 /** The name alone says nothing about healing, so a feature that only grants the spell is not read as changing it. */
 const HEALING_WORD = /(?<!\bMass )\bHealing Word\b/gi;
 
-function changesHealingSpell(sentence: string) {
+function changesHealingSpell(sentence: string, name: string) {
   const rest = sentence.replace(HEALING_WORD, "§");
   return HEALS.test(rest) && HEALED.test(rest) && /\byour?\b/i.test(rest) && /\bspells?\b/i.test(rest)
     || /\bhealing roll\b|\broll\b[^.]*\brestore hit points\b/i.test(rest)
     || /\bcast\b[^.]*\bAbjuration\b/i.test(rest)
-    || /\b(?:Cure Wounds|(?<!Mass )Healing Word)\b[^.]*\b(?:rolls?|dice|die|additional|extra)\b/i.test(sentence);
+    || (name === "Healing Word" ? /(?<!\bMass )\bHealing Word\b/i : /(?<!\bMass )\bCure Wounds\b/i).test(sentence)
+      && /\b(?:rolls?|dice|die|additional|extra)\b/i.test(sentence);
 }
 
 /** Rerolling a die leaves a total the same dice can give, which is what the table enters. */
@@ -39,7 +40,7 @@ const named = (build: PcBuild, test: (sentence: string) => boolean, except?: PcF
   .map(feature => feature.name))];
 
 /** Features that change what a healing spell restores or does beside it. */
-export const healingFeatures = (build: PcBuild) => named(build, sentence => changesHealingSpell(sentence) && !keepsRange(sentence));
+export const healingFeatures = (build: PcBuild, name: string) => named(build, sentence => changesHealingSpell(sentence, name) && !keepsRange(sentence));
 
 /** Features that add something for others or a move when Second Wind heals. Its own healing stays the same. */
 export const secondWindFeatures = (build: PcBuild, wind: PcFeature) =>
@@ -52,7 +53,7 @@ const CHANGES = /\b(?:add|bonus|additional|extra|increases?|maximum damage|treat
 /** Whether it changes what a spell of this damage type and school deals. Naming only other types or schools leaves it alone. */
 function changesDamageSpell(sentence: string, type: RegExp, school: RegExp) {
   if (!/\bdamage\b/i.test(sentence) || TYPES.test(sentence) && !type.test(sentence) || SCHOOLS.test(sentence) && !school.test(sentence)) return false;
-  if (/\byou\b[^.]*\bspells?\b|\bspells?\b[^.]*\byou\b|\bspell's damage\b/i.test(sentence) && CHANGES.test(sentence)) return true;
+  if (/\byour?\b[^.]*\bspells?\b|\bspells?\b[^.]*\byour?\b|\bspell's damage\b/i.test(sentence) && CHANGES.test(sentence)) return true;
   // Alchemical Savant and Poisoner.
   if (/\bdamage roll that deals\b/i.test(sentence) && CHANGES.test(sentence)) return true;
   // Elemental Adept's second half, and Hexblade's Curse, which raises any damage roll.
@@ -68,9 +69,21 @@ const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentenc
   && /\b(?:add|bonus|additional|extra)\b/i.test(sentence.replace(/\bproficiency bonus\b/gi, " "))
   && !/\b(?:weapons?|unarmed|melee|strength|superiority|wild shape)\b/i.test(sentence);
 
-/** Features that change the damage of an area Evocation spell, its type, or what a successful save against it leaves. */
-export const evocationFeatures = (build: PcBuild, type: "fire" | "lightning") => named(build, sentence =>
-  (sparesOnSave(sentence) || changesDamageSpell(sentence, type === "fire" ? /\bfire\b/i : /\blightning\b/i, /\bevocation\b/i)) && !keepsRange(sentence));
+const SAVE_TYPES = { fire: /\bfire\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i };
+
+/** Include separate riders even if the feature never names the spell or changes its damage roll. */
+export function saveDamageFeatures(build: PcBuild, type: keyof typeof SAVE_TYPES) {
+  const school = type === "necrotic" ? /\bnecromancy\b/i : /\bevocation\b/i;
+  const changes = named(build, sentence =>
+    (sparesOnSave(sentence) || changesDamageSpell(sentence, SAVE_TYPES[type], school)) && !keepsRange(sentence));
+  for (const { name } of build.features) {
+    const storm = (type === "lightning" || type === "thunder") && /\b(?:Destructive Wrath|Heart of the Storm)\b/i.test(name);
+    const push = type === "lightning" && /\bThunderbolt Strike\b/i.test(name);
+    const savant = (type === "fire" || type === "necrotic") && /\bAlchemical Savant\b/i.test(name);
+    if ((storm || push || savant) && !changes.includes(name)) changes.push(name);
+  }
+  return changes;
+}
 
 /** Features that change or add to the damage of a Necromancy spell attack that deals poison damage. */
 export const poisonAttackFeatures = (build: PcBuild) => named(build, sentence =>

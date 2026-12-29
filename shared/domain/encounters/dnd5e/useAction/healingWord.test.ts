@@ -83,6 +83,10 @@ describe("Healing Word from a sheet", () => {
     if (!cast.ok) throw new Error("Cast refused");
     expect(cast.change.play?.paladin).toMatchObject({ slotCast: true, turn: { "bonus action": "Healing Word" } });
     expect(cast.change.play?.paladin?.turn?.action).toBeUndefined();
+    sheet.play = cast.change.play!;
+    const before = structuredClone(sheet.play);
+    expect(previewOf(review(sheet, draft(sheet, slot(1, true)))).use.sheet).toEqual({ kind: "alreadyMarked", poolId: "slot:1" });
+    expect(sheet.play).toEqual(before);
   });
 
   test("an edited record is refused", () => {
@@ -108,6 +112,7 @@ describe("Healing Word from a sheet", () => {
     "You know the Healing Word spell, and it doesn't count against your number of spells.",
     "| 3 | {@spell Healing Word|XPHB} |",
     "When you cast {@spell Mass Healing Word|XPHB}, roll one extra die.",
+    "When you cast {@spell Cure Wounds|XPHB}, roll one extra die.",
   ])("a feature that only names it stays automated: %s", text => {
     expect(coverage("Grant", text)).toEqual({ status: "automated" });
   });

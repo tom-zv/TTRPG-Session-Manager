@@ -1,22 +1,20 @@
-import { PARALYZING_TENTACLES, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { PARALYZING_TENTACLES, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseDefinitionKey, UseResolution, UseTableFact } from "shared/domain/encounters/dnd5e/useAction/types.js";
-
-const spell = (key: UseDefinitionKey) => SPELL_DEFINITIONS.find(definition => definition.key === key);
 
 /** Which answers a definition asks for. */
 export function actionKind(key: UseDefinitionKey): UseResolution["kind"] {
   if (key === PARALYZING_TENTACLES.key) return "save";
   if (key === "xmm/printed-attack") return "attack";
-  return spell(key)?.resolution.kind ?? "heal";
+  return spellDefinition(key)?.resolution.kind ?? "heal";
 }
 
 export function concentrates(key: UseDefinitionKey) {
-  const resolution = spell(key)?.resolution;
+  const resolution = spellDefinition(key)?.resolution;
   return !!resolution && resolution.kind !== "heal" && !!resolution.lasting?.concentration;
 }
 
 export const actionName = (key: UseDefinitionKey) =>
-  spell(key)?.name ?? (key === PARALYZING_TENTACLES.key ? PARALYZING_TENTACLES.name : "Action");
+  spellDefinition(key)?.name ?? (key === PARALYZING_TENTACLES.key ? PARALYZING_TENTACLES.name : "Action");
 
 /** How long it lasts and when it is checked again, for the table to read before it commits. */
 const LASTING: Partial<Record<UseDefinitionKey, string>> = {

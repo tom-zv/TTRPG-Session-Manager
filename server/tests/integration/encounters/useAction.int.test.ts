@@ -802,3 +802,31 @@ test.skipIf(!pinned).each([
   await t.reverse(operationId, true);
   expect([await t.apps(), await t.left(5)]).toEqual([applied, 0]);
 });
+
+test.skipIf(!pinned).each([["Jump", 1], ["Darkvision", 2], ["Barkskin", 2]] as const)(
+  "%s applies directly to an ally and leaves a timed reminder", async (name, level) => {
+    const t = await pinnedCast(name, 5);
+    const before = await t.left(level);
+    expect(await t.apply(await t.cast(level, [ORIN], { kind: "buff" }))).toEqual({ success: true });
+    expect(await t.apps()).toMatchObject([{ source: LIN, snapshot: { name }, recipients: [{ instanceId: ORIN }] }]);
+    expect(await t.left(level)).toBe(before - 1);
+  });
+
+test.skipIf(!pinned)("Color Spray blinds only failed saves, without requiring damage defenses", async () => {
+  const t = await pinnedCast("Color Spray", 5);
+  const use = await t.cast(1, [CAPTAIN, ORIN], marks([CAPTAIN, "fail"], [ORIN, "pass"]));
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ snapshot: { name: "Color Spray", conditions: ["blinded"] }, recipients: [{ instanceId: CAPTAIN }] }]);
+});
+
+test.skipIf(!pinned).each([["Inflict Wounds", 20], ["Thunderwave", 16]] as const)(
+  "%s checks the rolled total and applies half on a Constitution save", async (name, max) => {
+    const t = await pinnedCast(name, 5);
+    const attempt = async (damage: number) => {
+      const use = await t.cast(1, [CAPTAIN], { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+      return t.apply({ ...use, saveDefenses: [{ targetId: CAPTAIN, status: "known", defenses: [] }] }, t.table);
+    };
+    expect(await attempt(max + 1)).toMatchObject({ success: false });
+    expect(await attempt(max)).toEqual({ success: true });
+    expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([30 - max / 2, 3]);
+  });

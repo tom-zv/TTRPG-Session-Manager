@@ -12,6 +12,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { spellDefinition, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { reviewUse, useCommitIssue, type UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
@@ -129,8 +130,10 @@ export async function prepareActionUse(
   const roster = rosterState(state);
   const board = actionBoardFacts(roster, runId, viewer.isGm, member, recipients, id => profiles.get(id));
   const templates = new Map<number, DnD5eEntityDetails>();
-  if (viewer.isGm && (intent.definition.key === "xphb/hold-person" || intent.definition.key === "xphb/ray-of-sickness" ||
-      intent.definition.key === "xmm/carrion-crawler/paralyzing-tentacles")) {
+  const definition = spellDefinition(intent.definition.key);
+  const rule = definition?.resolution;
+  const checksConditions = rule && rule.kind !== "heal" && rule.lasting?.conditions.length;
+  if (viewer.isGm && (checksConditions || definition?.targeting.who === "humanoid" || intent.definition.key === PARALYZING_TENTACLES.key)) {
     for (const participant of board.participants) {
       const id = participant.templateId;
       if (!templates.has(id)) {
