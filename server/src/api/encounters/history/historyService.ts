@@ -270,7 +270,8 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
-    const summary = describe(action, viewer.isGm, exact, schedule, action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId);
+    const own = action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId;
+    const summary = describe(action, viewer.isGm, exact, schedule, own);
     if (!summary) continue;
     // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
@@ -286,6 +287,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
+      ...(action.actionUse && (viewer.isGm || own) && { actionLabel: action.actionUse.label }),
       ...(action.sheetUse && !action.actionUse && { use: action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
       affected: action.participants.filter(row => affected.has(row.instanceId))

@@ -159,6 +159,7 @@ test("a co-controller edit invalidates approval but the original controller can 
     controllerRevision, proposalRevision: 3 })).toEqual({ success: true });
   const [entry] = await t.entries(mira, { mine: 1 });
   expect(entry.summary).toContain("Fireball · level 3 slot");
+  expect(entry.actionLabel).toBe("Fireball · level 3 slot");
   expect(entry.correction).toBeNull();
   expect(await t.entries(sam, { mine: 1 })).toEqual([]);
   expect(await t.slots()).toBe(2);

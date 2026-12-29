@@ -179,7 +179,7 @@ function Review({ scope, corrections, entries, send, back: leave, review: { entr
   const plan = !grouped ? correction : group?.ok ? group : undefined;
   const actions = group?.ok ? group.actions : undefined;
   const verb = kind === "rewind" ? "Rewind" : verbOf(entry);
-  const noun = isAdvance(entry) ? "turn" : hpResults(entry).some(isDamage) ? "hit" : "action";
+  const noun = isAdvance(entry) ? "turn" : !entry.actionLabel && hpResults(entry).some(isDamage) ? "hit" : "action";
   const label = plan && plan.preview.targets.length > 1 ? `${verb} ${plan.preview.targets.length} actions` : input ? "Undo and edit" : `${verb === "Redo" ? "Redo" : "Undo"} ${noun}`;
   const settled = plan?.outcomes && settledText(plan.outcomes);
   // A turn stands above its own review, by who acts and when. Anything else has it among its lines.

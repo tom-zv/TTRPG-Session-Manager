@@ -130,6 +130,8 @@ export interface HistorySummary {
   reversal: HistoryPreview["kind"] | null;
   /** A named reaction of the one affected combatant, with the name it had then. What everyone who sees them may read. */
   use?: ReactionUse;
+  /** The reviewed use, only for the GM and the person who submitted it. */
+  actionLabel?: string;
 }
 
 export interface HistoryEntry extends HistorySummary {

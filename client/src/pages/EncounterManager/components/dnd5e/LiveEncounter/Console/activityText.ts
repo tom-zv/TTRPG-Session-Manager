@@ -64,6 +64,7 @@ export function entryTitle(entry: HistorySummary): string {
   if (used) return used;
   const results = hpResults(entry), kind = kindOf(results);
   if (!kind || entry.reversal) return describeEntry({ ...entry, isEffective: true });
+  if (entry.actionLabel) return entry.actionLabel;
   if (results.length > 1) return `${KINDS[kind]} · ${results.length} targets`;
   const [{ name, event }] = results;
   const by = event ? doneBy(event) : undefined;
@@ -91,6 +92,7 @@ export function entryDetail(entry: HistoryEntry): string {
   const excluded = events.filter(event => event.isVoided).length;
   return [
     entry.use && reactionUseCost(entry.use),
+    entry.actionLabel && results.length === 1 && results[0].name,
     results.length > 1 ? results.map(({ name }) => name).join(", ") : results.length === 1 && resultText(results[0]),
     ...rest,
     entry.offTurn && (title.startsWith(entry.offTurn) ? "Off turn" : `By ${entry.offTurn}, off turn`),
