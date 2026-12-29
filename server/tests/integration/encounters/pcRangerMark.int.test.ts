@@ -1,115 +1,22 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
-import type { PcBuild, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { held as heldMonk } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
-import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import campaignService from "src/api/campaigns/campaignService.js";
-import { readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
-import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
-import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
-import { addEntity } from "../../fixtures/encounters.js";
+import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool } from "src/db.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
-import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
+import { applied, darken, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast } from "../../support/markedHunt.js";
+import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { sourceId, wizardBeasts, wizardWorld } from "../../support/wizard.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
-
-const mark = "Hunter's Mark";
-type Cast = Extract<PcSheetCommand, { kind: "cast" }>;
-type Mark = Extract<DnD5eEncounterEvent, { type: "useMark" }>["values"];
-const pool = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(row => row.id === id || row.label === id)!;
-const spent = (sheet: PcSheet) => sheet.calculated.pools.filter(row => row.spent).map(row => [row.label, row.spent]);
-const slot = (rank: number) => ({ kind: "slot", poolId: `slot:${rank}` }) as Cast["payment"];
-
-/** A Shadow Monk's Darkness is a focus that the sheet keeps to itself. */
-const darken = (build: PcBuild) => {
-  const monk = heldMonk(5, "shadow", ["darkness"]);
-  build.classes.push(...monk.classes);
-  build.features.push(...monk.features);
-  build.pools.push(...monk.pools);
-};
-
-type HeldSpell = Partial<Omit<PcSpell, "id">> & { id: string; name: string };
-const holdSpells = (build: PcBuild, ...spells: HeldSpell[]) => build.spellSources[0].spells.push(
-  ...spells.map(spell => ({ level: 1, availability: "alwaysPrepared", ...spell, id: spell.id as PcSpellId }) as PcSpell));
-async function rebuild(id: number, change: (build: PcBuild) => void) {
-  const row = await readPcSheetRow(dnd5ePool, id);
-  const saved = structuredClone(row.build!);
-  change(saved);
-  await withTransaction(dnd5ePool, connection => storePcBuild(connection, id, saved, row.buildRevision + 1));
-}
-
-/** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
-async function hunt({ klass = "Ranger", second = false, level = 17 }: { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number } = {}) {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB"], ...klass === "Ranger" ? []
-    : [["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string][]) });
-  const rows = ["xphb", "phb"].flatMap(book => parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book}.json`), "utf8"))));
-  const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark || (row.name === "Bless" && row.source === "XPHB")));
-  const printing = (name: string, source: string) => results.find(row => row.name === name && row.source === source)!.spellId!;
-  const option = (await app.previewOptions()).find(row => row.kind === "class" && row.name === klass)!;
-  const blank = await app.read();
-  const { build, expectedRevision } = app.levelTo(blank, option, level);
-  const early = klass === "Demon Hunter";
-  if (early) build.classes[0].subclass = pcBuildOrigin((await app.previewOptions()).find(row => row.kind === "subclass" && row.name === klass)!);
-  await app.save({ build, expectedRevision, acquire: [app.asks({ build, entity: blank.entity }, option)], ...(early && { earlyDemonHunter: true }) }).expect(200);
-
-  /** Saves more copies of spells on the class's own list, as a sheet from before the import could hold them. */
-  const hold = (...spells: HeldSpell[]) => rebuild(app.id, build => { holdSpells(build, ...spells); });
-  const creature = async (name: string) => ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
-    .send({ data: { name, role: "creature", hp: 10 }, placement: { campaignIds: null, hidden: false } }).expect(201))
-    .body as { entity: { templateId: number } }).entity.templateId;
-  const table = async () => {
-    const board = await wizardEncounter(app, second);
-    const ids: number[] = [];
-    for (const name of ["Goblin", "Ogre"]) {
-      await board.board.send(addEntity(await creature(name)));
-      ids.push((await board.stored()).nextInstanceId - 1);
-    }
-    const [goblin, ogre] = ids;
-    const effects = async () => (await board.stored()).effects;
-    const marks = async () => (await effects())?.applications ?? [];
-    const held = async () => {
-      const state = await effects();
-      const concentration = state && heldConcentration(state, 0);
-      return concentration && (concentration.manual || concentration.applications.length) ? concentration : undefined;
-    };
-    const free = async (name = mark, change?: (row: PcSpellView) => boolean): Promise<Cast> => {
-      const sheet = await app.read();
-      const spell = sheet.calculated.spells.find(row => row.name === name && (change?.(row) ?? true))!;
-      return { kind: "cast", sourceId: spell.sourceId, spellId: spell.id, expected: sheet.revisions,
-        payment: spell.freeUsePoolId ? { kind: "freeUse", poolId: spell.freeUsePoolId } : slot(1) };
-    };
-    const paying = async (rank: number, name = mark): Promise<Cast> => ({ ...await free(name), payment: slot(rank) });
-    const cast = async (command: Cast, quarryId: number | null = goblin, change: Partial<Mark> = {}, version?: number) => {
-      const replaces = await held();
-      return board.send([{ type: "useMark", values: { targetId: 0, command, ...(quarryId !== null && { quarryId }), ...(replaces && { replaces }), ...change } }], version);
-    };
-    const history = async (gm = false) => ((await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), (gm ? app.gm : app.owner).token)
-      .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;
-    /** Neither the board nor the sheet may move. */
-    const refused = async (attempt: () => Promise<unknown>, error: string | RegExp = /./) => {
-      const before = { board: await board.stored(), sheet: await app.read() };
-      expect(await attempt()).toEqual({ success: false, error: expect.stringMatching(error) as string });
-      expect({ board: await board.stored(), sheet: await app.read() }).toEqual(before);
-    };
-    return { ...board, goblin, ogre, effects, marks, held, free, paying, cast, history, refused };
-  };
-  return { ...app, hold, creature, table, printing };
-}
-
-const applied = (quarry: number, minutes = 60, printing = "revised") => ({
-  source: 0, cast: { name: "huntersMark", printing }, recipients: [{ instanceId: quarry }],
-  snapshot: { name: mark, concentration: true, duration: { kind: "rounds", count: minutes * 10 } }, clock: { remaining: minutes * 10 },
-});
 
 describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", () => {
   test("the free use and slots of rank 1, 3 and 5 mark the quarry for 1, 8 and 24 hours, each with one payment", async () => {

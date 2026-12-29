@@ -9,6 +9,7 @@ import { requiresWizardBoard } from "shared/domain/encounters/dnd5e/pcWizard/liv
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
+import type { MarkMoveRequest } from "../../../../services/dnd5e/Actions/CombatActions.js";
 import type { UseAnswer } from "../useNamedUses.js";
 import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
@@ -131,6 +132,11 @@ export type QuickSheetBinding = {
   /** The sheet is what the server last said: its watch is up and no read is due, under way or failed. */
   fresh: boolean;
   error?: string;
+  /** Puts the held Hunter's Mark on another creature. Present only on the copy this sheet is bound to. */
+  markMove?: Omit<NonNullable<BoardReaction["markMove"]>, "send"> & {
+    disabled: boolean;
+    send: (request: MarkMoveRequest) => Promise<PcCommandOutcome>;
+  };
   /** Subscribes and reads again after a failure. Never re-sends a command. */
   retry: () => void;
 };
@@ -317,6 +323,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   };
 
   let adapter: PcSheetAdapter | undefined;
+  let markMove: QuickSheetBinding["markMove"];
   if (data) {
     const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind))
       && (!(kind === "druid" || kind === "wizard" || kind === "wizardVolume" || kind === "warcraft" || kind === "primalBeast") || bound);
@@ -366,6 +373,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       if (!read || answer.kind === "unanswered") return { kind: "failed", message: "Check Activity and the current sheet before trying again.", retryable: false };
       return { kind: "ok", sheet };
     };
+    const move = bound && reaction?.markMove;
+    if (move) markMove = { ...move, disabled: !current.ready || !admitted || paused || reaction.locked,
+      send: async request => await held("cast") ?? settle(() => move.send(request)) };
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: liveSheet,
@@ -426,5 +436,5 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         : "loading";
   const ready = current.ready && admitted;
   const fresh = ready && !paused && !current.error && sheet.fetchStatus === "idle" && sheet.isSuccess && !sheet.isStale;
-  return { status, adapter, ready, fresh, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
+  return { status, adapter, markMove, ready, fresh, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
 }

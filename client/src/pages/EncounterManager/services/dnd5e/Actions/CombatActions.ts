@@ -6,6 +6,7 @@ import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
 export type MarkRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useMark" }>["values"], "targetId">;
+export type MarkMoveRequest = Omit<Extract<DnD5eEncounterEvent, { type: "moveMark" }>["values"], "targetId">;
 
 export class DnD5eCombatActions {
   constructor(
@@ -29,6 +30,10 @@ export class DnD5eCombatActions {
   /** Casts Hunter's Mark on a quarry, or a spell that takes the place of the caster's mark. */
   useMark = (targetId: number, mark: MarkRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useMark", values: { targetId, ...mark } }, openingVersion);
+
+  /** Puts the mark that the caster already holds on another creature. Nothing is paid. */
+  moveMark = (targetId: number, move: MarkMoveRequest, openingVersion: number): Promise<void> =>
+    this.sendFrom({ type: "moveMark", values: { targetId, ...move } }, openingVersion);
 
   useReaction = (targetId: number, request: ReactionRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useReaction", values: { targetId, ...request } }, openingVersion);

@@ -9,11 +9,11 @@ import { heldConcentration, type HeldConcentration } from "shared/domain/encount
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
-import { canBeQuarry, holdsMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import type { PcMarkBoard, PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
-import type { MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
+import type { MarkMoveRequest, MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
 import { memberLabel, shownEffectName } from "../Shared/Effects/useEffectPicker.js";
 import type { UseAnswer } from "./useNamedUses.js";
 
@@ -24,6 +24,12 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   sendDruid?: (command: PcDruidCommand) => Promise<UseAnswer>;
   sendWizard?: (command: WizardLiveCommand) => Promise<UseAnswer>;
   sendMark?: (request: MarkRequest) => Promise<UseAnswer>;
+  /** The mark of a quarry that fell. Absent also when the viewer is not shown that it fell. */
+  markMove?: MovableMark & {
+    from: string;
+    quarries: { id: number; name: string }[];
+    send: (request: MarkMoveRequest) => Promise<UseAnswer>;
+  };
   hunt: Omit<PcMarkBoard, "cast">;
   wizardVitals?: { tempHp: number; concentrating: boolean };
 };
@@ -48,6 +54,12 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const effects = controller.board && normalizeEffects(controller.board);
   const concentration = effects && heldConcentration(effects, id);
   const held = concentration && (concentration.manual || concentration.applications.length) ? concentration : undefined;
+  const quarries = mayMark ? controller.orderedEntities.filter(member => canBeQuarry(member, id))
+    .map(member => ({ id: member.instanceId, name: memberLabel(member, controller.isGm) })) : [];
+  const memberOf = (instanceId: number) => encounter.entities.find(member => member.instanceId === instanceId);
+  const movable = mayMark && controller.board
+    ? movableMark(controller.board, id, controller.viewer, member => memberOf(member.instanceId)?.role) : undefined;
+  const fallen = movable && memberOf(movable.quarryId);
   return {
     name: entity.displayName ?? entity.name,
     spent: !!entity.reactionUsed,
@@ -61,9 +73,12 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     wizardVitals: { tempHp: entity.tempHp ?? 0, concentrating: !!entity.isConcentrating },
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
     sendMark: mayMark ? request => uses.send("the cast", id, request, encounter.version) : undefined,
+    markMove: movable && fallen && {
+      ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
+      send: request => uses.send("the moved mark", id, request, encounter.version),
+    },
     hunt: {
-      quarries: mayMark ? controller.orderedEntities.filter(member => canBeQuarry(member, id))
-        .map(member => ({ id: member.instanceId, name: memberLabel(member, controller.isGm) })) : [],
+      quarries,
       held, ends: effects && held && heldNames(effects, held, controller.visibleEntities, controller.viewer),
       marked: !!held && holdsMark(effects, held),
     },

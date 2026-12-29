@@ -304,6 +304,12 @@ function compareEffects(before: RestoredState, after: RestoredState, targets: re
     for (const recipientId of new Set([...a.keys(), ...b.keys()])) {
       const x = a.get(recipientId), y = b.get(recipientId);
       const plain = (app: EffectApplication, row: typeof x) => ({ ...app.snapshot, source: app.source, overrides: row!.overrides });
+      if (x && y && x.instanceId !== y.instanceId) {
+        // The same mark on another creature leaves one and comes to the other.
+        changes.push({ id: x.instanceId, recipientId, app: was, was: true, is: false }, { id: y.instanceId, recipientId, app: is, was: false, is: true });
+        holds = true;
+        continue;
+      }
       const differs = !x || !y || !sameValue(plain(was!, x), plain(is!, y)) || !!x.dormant !== !!y.dormant;
       // A turn moves every clock. Its own line says that.
       const clock = !differs && !turned && !(sameValue(was!.clock, is!.clock) && sameValue(x.clock, y.clock));

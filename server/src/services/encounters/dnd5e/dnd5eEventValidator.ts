@@ -386,6 +386,9 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         && (quarryId === undefined ? replaces !== undefined : rosterId(quarryId) && !checked.value.noQuarry)
         && validReplacement({ concentration: "replace", replaces });
     }
+    case "moveMark":
+      return Object.keys(e).length === 2 && Object.keys(values).length === 3 && rosterId(values.targetId) &&
+        rosterId(values.applicationId) && rosterId(values.quarryId);
     case "useArtificer": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)

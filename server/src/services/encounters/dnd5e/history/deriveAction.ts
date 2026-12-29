@@ -345,6 +345,12 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         if (dueId !== null) read.add(`dueDamage:${dueId}`);
         write.add(dueId === null ? `settled:free:${id}` : `settled:${dueId}:${recipientId}`);
       }
+      // A move rests on the fall it follows, on the turn it is made in and on the caster it is made for.
+      for (const id of keys.markDrops ?? []) {
+        read.add(`markDrop:${id}`);
+        write.add(`markDrop:${id}`);
+      }
+      if (event.values.kind === "moveMark") read.add("turn");
       for (const id of keys.legacy) write.add(`legacy:${id}`);
       for (const id of keys.manualConcentration) {
         read.add("linkEdit:pending:0");

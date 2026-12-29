@@ -238,6 +238,8 @@ const DND5E_EVENT_AUTH_RULES = {
   useWizard: marksReaction,
   useMark: (context, event) => marksReaction(context, event) && (event.values.quarryId === undefined
     || context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId))),
+  moveMark: (context, event) => marksReaction(context, event) &&
+    context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId)),
   // Never requested: the validator turns it away. A player's Undo checks what they did against the board before it.
   namedReaction: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;

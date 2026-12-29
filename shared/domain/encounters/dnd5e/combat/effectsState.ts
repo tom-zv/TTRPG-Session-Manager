@@ -92,6 +92,15 @@ export interface DamageSettlement {
   outcome: { kind: "hit"; amount: number; source: CombatEventSource } | { kind: "prevented" } | { kind: "none" };
 }
 
+/** The marked creature of a paid Hunter's Mark fell to 0 HP while the spell lasted. Healing does not take that back.
+ * Apart from the application, so that what the clock or an edit does to it leaves the hit reversible. */
+export interface MarkDrop {
+  /** The application. */
+  id: number;
+  /** Null when nobody was acting. */
+  turn: SaveTurn | null;
+}
+
 export interface LegacyCondition {
   id: number;
   instanceId: number;
@@ -112,4 +121,6 @@ export interface EffectsState {
   /** Both are left out while empty. Boards and records from before they existed lack them. */
   dueDamage?: DueDamage[];
   settlements?: DamageSettlement[];
+  /** Left out while empty, as the two above. */
+  markDrops?: MarkDrop[];
 }

@@ -183,10 +183,12 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;
       case "setConditions": labels.add("Conditions updated"); break;
       case "effectChange":
-        // A turn that only asked the GM for damage has its ordinary row, for everyone.
-        if (event.values.kind !== "exhaustion" && event.values.keys.dueDamage
-          && Object.entries(event.values.keys).every(([list, ids]) => list === "dueDamage" || !ids.length)) break;
-        if (event.values.kind !== "settlement") labels.add("Effects updated");
+        // A turn that only asked the GM for damage has its ordinary row, for everyone. So has the hit that felled a
+        // marked creature, whose HP this reader may not be shown.
+        if (event.values.kind !== "exhaustion" && (event.values.keys.dueDamage || event.values.keys.markDrops)
+          && Object.entries(event.values.keys).every(([list, ids]) => list === "dueDamage" || list === "markDrops" || !ids.length)) break;
+        if (event.values.kind === "moveMark") labels.add("Hunter's Mark moved (Bonus Action)");
+        else if (event.values.kind !== "settlement") labels.add("Effects updated");
         else if (!action.reviewedDamage) {
           // The GM's own bookkeeping. With a hit it adds nothing to say.
           if (!gm) return null;

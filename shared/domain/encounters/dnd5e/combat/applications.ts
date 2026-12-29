@@ -232,6 +232,10 @@ export function prune(state: EffectsState, before: EffectsState) {
   releaseBound(state, before);
   state.applications = state.applications.filter(app => app.recipients.length);
   if (state.dueDamage) state.dueDamage = state.dueDamage.filter(due => state.applications.some(app => app.id === due.applicationId));
+  if (state.markDrops) {
+    state.markDrops = state.markDrops.filter(drop => state.applications.some(app => app.id === drop.id));
+    if (!state.markDrops.length) delete state.markDrops;
+  }
   state.pending = state.pending.filter(prompt => {
     const app = state.applications.find(a => a.id === prompt.applicationId);
     if (prompt.reason === "concentration" && prompt.applicationId === 0) {

@@ -1,0 +1,35 @@
+.move {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-block: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.move p {
+  margin: 0;
+}
+
+.controls {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.controls select {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  color: var(--text-primary);
+}
+
+.controls button {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .controls :is(select, button) {
+    min-height: var(--control-h-lg);
+  }
+}

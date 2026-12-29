@@ -28,7 +28,7 @@ import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
-import { holdsMark, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { holdsMark, movableMark, moveMark, recordMarkDrop, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { payForMark } from "src/api/pcSheets/pcRangerUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
@@ -66,6 +66,10 @@ const membershipRefusals: Record<MembershipRefusal, string> = {
     chooseScore: "Their initiative totals differ. Choose the one to keep or leave it blank.",
     score: "That initiative no longer fits these combatants. Refresh the encounter and try again.",
 };
+const markWaits = {
+    turn: "The mark can move on the caster's turn.",
+    laterTurn: "The mark can move on a later turn of the caster.",
+};
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 
 export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
@@ -102,6 +106,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
     if (previous === next) return null;
     const dueDamage = changedIds(previous.dueDamage ?? [], next.dueDamage ?? []);
     const settlements = changedIds(previous.settlements ?? [], next.settlements ?? []);
+    const markDrops = changedIds(previous.markDrops ?? [], next.markDrops ?? []);
     const keys: EffectKeys = {
         applications: changedIds(previous.applications, next.applications),
         legacy: changedIds(previous.legacy, next.legacy),
@@ -109,6 +114,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
         manualConcentration: changedIds(previous.manualConcentration, next.manualConcentration),
         fallenProne: changedIds(previous.fallenProne, next.fallenProne),
         ...(dueDamage.length && { dueDamage }), ...(settlements.length && { settlements }),
+        ...(markDrops.length && { markDrops }),
     };
     if (Object.values(keys).every(ids => !ids.length) && previous.nextId === next.nextId) return null;
     return { keys, before: effectSlice(previous, keys), after: effectSlice(next, keys), nextId: next.nextId };
@@ -133,6 +139,9 @@ export function effectReplay(previous: EffectsState, next: EffectsState, command
     for (const side of [before, after]) {
         for (const entry of side.legacy) affected.add(entry.instanceId);
         for (const entry of side.settlements ?? []) affected.add(entry.instanceId);
+        for (const drop of side.markDrops ?? []) {
+            for (const row of previous.applications.find(app => app.id === drop.id)?.recipients ?? []) affected.add(row.instanceId);
+        }
         for (const app of side.applications) {
             if (typeof app.source === "number") references.add(app.source);
             for (const id of effectAnchors(app.snapshot)) references.add(id);
@@ -344,6 +353,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
             throw new Error("Review the current board and submit this sheet action separately.");
         }
+        const move = events.find(event => event.type === "moveMark");
+        if (move && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
+            throw new Error("Review the current board and move the mark in a separate request.");
+        }
         const use = events.find(event => event.type === "useReaction");
         if (use) {
             if (events.length !== 1 || !this.transaction || !this.campaign) throw new Error("Use one reaction in a separate request");
@@ -390,7 +403,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (this.isGm && this.transaction) references.add(templateId);
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
-            if (event.type === "useReaction") instanceIds.add(event.values.targetId);
+            if (event.type === "useReaction" || event.type === "moveMark") instanceIds.add(event.values.targetId);
             if (event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
@@ -493,6 +506,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
             this.sheetEvents = paid.events;
+        }
+        if (move) {
+            this.authorizeEvent(move, user);
+            this.effect = this.resolveMarkMove(move.values, user);
         }
         if (use) {
             this.authorizeEvent(use, user);
@@ -769,7 +786,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
             return this.sheetEvents.flatMap(event => this.applyRequested(event));
         }
-        if (requested.type === "effect") {
+        if (requested.type === "effect" || requested.type === "moveMark") {
             if (!this.effect) throw new Error("Missing resolved effect");
             const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
             this.applyEvent(replay);
@@ -943,19 +960,26 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (hp === 0 && reviewed.currentHp > 0) this.checkConcentration(instanceId, 0, true, applied);
             }
         }
-        if (entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0 &&
-            !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
+        const fell = !!entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0;
+        // Judged on the turn of the fall, before a burial can pass it.
+        const effects = this.state.effects;
+        const marked = fell && this.state.phase === "running" && effects
+            ? recordMarkDrop(effects, entity.instanceId, rosterState(this.state)) : undefined;
+        if (fell && !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
             profile && !usesDeathSaves(profile) && (profile.role === "npc" || profile.role === "creature")) {
             const burial = this.resolveFromTemplate({ type: "moveToGrave", values: { targetId: entity.instanceId } }, true);
             const living = { ...rosterState(this.state) };
             this.applyEvent(burial);
             applied.push(burial);
-            this.reconcilePlacement(living, burial, applied);
+            this.reconcilePlacement(living, burial, applied, marked);
         } else if (entity && !entity.inGrave && (event.type === "damage" || event.type === "setCurrentHp" ||
             event.type === "setHp" || event.type === "setDeathSaves" || event.type === "setConditions")) {
             const incapacitated = setsIncapacity(event, this.state.settings.automation.impliedConditions);
             this.checkConcentration(entity.instanceId, event.type === "damage" ? event.values.amount : 0,
-                entity.currentHp === 0 || incapacitated, applied);
+                entity.currentHp === 0 || incapacitated, applied, marked);
+        } else if (marked && effects) {
+            const values = effectReplay(effects, marked);
+            if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
         }
         return applied;
     }
@@ -1021,6 +1045,24 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
     }
 
+    /** Everything about the mark is read from the locked board. What a player is not shown is refused as no mark at all. */
+    private resolveMarkMove({ targetId, applicationId, quarryId }: Extract<DnD5eEncounterEvent, { type: "moveMark" }>["values"], user: UserDB): ApplicationReplay {
+        const member = this.findEntity(targetId);
+        if (!this.campaign?.active || !this.pcAuthority?.isBound(member.templateId, targetId)) {
+            throw new Error("Use the character's active, bound copy.");
+        }
+        const board = rosterState(this.state);
+        const effects = normalizeEffects(board);
+        const mark = movableMark(board, targetId, { userId: user.id, isGm: this.isGm }, row => this.profiles.get(row.templateId)?.role);
+        if (mark?.applicationId !== applicationId || mark.quarryId === quarryId) {
+            throw new Error("There is no mark to move. Review the board and try again.");
+        }
+        if (mark.wait) throw new Error(markWaits[mark.wait]);
+        const replay = effectReplay(effects, moveMark(effects, applicationId, quarryId));
+        if (!replay) throw new Error("There is no mark to move. Review the board and try again.");
+        return { ...replay, kind: "moveMark", affectedIds: [quarryId], references: [targetId, mark.quarryId] };
+    }
+
     private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {
         const board = rosterState(this.state);
         const effects = normalizeEffects(board);
@@ -1043,19 +1085,19 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return values;
     }
 
-    private reconcilePlacement(before: RosterState, event: DnD5eEncounterEvent, applied: DnD5eEncounterEvent[]) {
+    private reconcilePlacement(before: RosterState, event: DnD5eEncounterEvent, applied: DnD5eEncounterEvent[], marked?: EffectsState) {
         const board = rosterState(this.state);
         const effects = normalizeEffects(board);
         const next = board.phase === "setup" && event.type === "removeEntity"
             ? removeStagedRecipient(effects, event.values.instanceId)
-            : placementEffects(effects, before, board, event.type === "startCombat" ? "start" : "roster");
+            : placementEffects(marked ?? effects, before, board, event.type === "startCombat" ? "start" : "roster");
         this.applyEffects(effectReplay(effects, next), applied);
     }
 
-    private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[]) {
+    private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[], marked?: EffectsState) {
         const effects = this.state.effects;
         if (this.state.phase !== "running" || !effects) return;
-        const values = effectReplay(effects, afterDamage(effects, id, damage, down, this.state.settings.automation));
+        const values = effectReplay(effects, afterDamage(marked ?? effects, id, damage, down, this.state.settings.automation));
         if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
     }
 

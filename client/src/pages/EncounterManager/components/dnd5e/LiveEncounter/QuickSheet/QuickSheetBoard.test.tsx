@@ -7,6 +7,8 @@ import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -160,11 +162,11 @@ const operation = (version: number, appliedEvents: EncounterOperation["appliedEv
 const deliver = (op: EncounterOperation) => act(() => socket().serverEmit("encounter:operation", op));
 const sheetSignal = (reason: "sheet" | "live-vitals") => act(() => socket().serverEmit("pc-sheet:changed", { reason }));
 
-async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?: ReactElement) {
+async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?: ReactElement, turn = turnLabel("Current turn", "Goblin")) {
   const rendered = renderWithProviders(<><AppRoutes /><RouterProbe />{beside}</>, { route, user: player, sessionToken: "player-token" });
   await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
   expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
-  expect(await page().findByText(turnLabel("Current turn", "Goblin"))).toBeInTheDocument();
+  expect(await page().findByText(turn)).toBeInTheDocument();
   return rendered;
 }
 /** The panel's Limited uses section (Actions repeats a pinned counter). */
@@ -397,6 +399,124 @@ describe("Hunter's Mark on the board", () => {
     expect(screen.queryByText(/Nothing was spent/)).toBeNull();
     await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
     expect(asked()).toHaveLength(2);
+  });
+
+  describe("after the quarry fell", () => {
+    /** Neris marked the goblin, which has dropped since. On her own turn unless told otherwise. */
+    const fallen = (currentTurn = 0, printing: "revised" | "older" = "revised") => {
+      liveRanger();
+      joinState.effects = { ...effectsOf({ ...markedBy(7, 1), cast: { name: "huntersMark", printing } }), markDrops: [{ id: 7, turn: null }] };
+      joinState.currentTurn = currentTurn;
+      joinState.entityStates[0].isConcentrating = true;
+      joinState.entityStates[1].currentHp = 0;
+    };
+    const openSheet = async (user: ReturnType<typeof userEvent.setup>, turn = turnLabel("Your turn", "Neris Voss")) => {
+      await openPlayerBoard(undefined, undefined, turn);
+      await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+      await screen.findByRole("button", { name: "Cast Hunter's Mark" });
+    };
+    const strip = () => within(screen.getByRole("region", { name: "Move Hunter's Mark" }));
+    const anyStrip = () => screen.queryByRole("region", { name: "Move Hunter's Mark" });
+    const pick = (user: ReturnType<typeof userEvent.setup>, name: string) => user.selectOptions(strip().getByRole("combobox", { name: "New quarry" }), name);
+    const press = (user: ReturnType<typeof userEvent.setup>) => user.click(strip().getByRole("button", { name: "Move · Bonus Action" }));
+
+    test.each([390, 1440])("moves the same mark to a creature the player can see, without a payment, at %i px", async width => {
+      installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+      fallen();
+      const user = userEvent.setup();
+      socket().autoAck("encounter:request", () => ({ success: true }));
+      await openSheet(user);
+      expect(strip().getByText("Goblin dropped to 0 HP. Hunter's Mark can move.")).toBeVisible();
+      expect(strip().getAllByRole("option").map(option => option.textContent)).toEqual(["New quarry", "Ember"]);
+      expect(strip().getByRole("button", { name: "Move · Bonus Action" })).toBeDisabled();
+      await pick(user, "Ember");
+      expect(asked()).toEqual([]);
+      await press(user);
+      await waitFor(() => expect(asked()).toHaveLength(1));
+      expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [
+        { type: "moveMark", values: { targetId: 0, applicationId: 7, quarryId: 2 } }] });
+      expect(commands).toEqual([]);
+      deliver(operation(5, [{ type: "effectChange", values: { kind: "moveMark", affectedIds: [2], references: [0, 1], nextId: 50,
+        keys: { applications: [7], legacy: [], pending: [], manualConcentration: [], fallenProne: [], markDrops: [7] },
+        resolved: { applications: [{ ...markedBy(7, 2), revision: 2 }], legacy: [], pending: [], manualConcentration: [], fallenProne: [], markDrops: [] } } }]));
+      await waitFor(() => expect(anyStrip()).toBeNull());
+    });
+
+    test("says when it can move and offers nothing until then", async () => {
+      fallen(1);
+      const user = userEvent.setup();
+      await openSheet(user, turnLabel("Current turn", "Goblin"));
+      expect(strip().getByText("Goblin dropped to 0 HP. Hunter's Mark can move on Neris Voss's turn.")).toBeVisible();
+      expect(strip().queryByRole("combobox")).toBeNull();
+      expect(strip().queryByRole("button")).toBeNull();
+    });
+
+    test("an older mark waits for a later turn than the one of the fall", async () => {
+      fallen(0, "older");
+      joinState.effects!.markDrops = [{ id: 7, turn: {
+        occurrence: null, round: joinState.currentRound, slotId: currentSlot(rosterState(joinState))!.id } }];
+      const user = userEvent.setup();
+      await openSheet(user);
+      expect(strip().getByText(/can move on a later turn of Neris Voss\./)).toBeVisible();
+      expect(strip().queryByRole("combobox")).toBeNull();
+    });
+
+    test.each<[string, () => void]>([
+      ["a mark whose quarry never fell", () => { delete joinState.effects!.markDrops; }],
+      ["a quarry hidden from the player", () => { joinState.entityStates[1].hidden = true; }],
+      ["a table that hides monster HP", () => { joinState.settings = { ...joinState.settings, visibility: { ...joinState.settings.visibility, monsterHp: "hidden" } }; }],
+      ["a sheet bound to another copy", () => {
+        const { authority } = served.context;
+        if (authority.kind === "live") authority.instanceId = 9;
+      }],
+    ])("offers nothing for %s", async (_case, change) => {
+      fallen();
+      change();
+      await openSheet(userEvent.setup());
+      expect(anyStrip()).toBeNull();
+    });
+
+    test("drops a pick that left, and gives the reason of a refusal", async () => {
+      fallen();
+      const user = userEvent.setup();
+      socket().autoAck("encounter:request", () => ({ success: false, error: "There is no mark to move. Review the board and try again." }));
+      await openSheet(user);
+      await pick(user, "Ember");
+      deliver(operation(5, [{ type: "setHidden", values: { targetId: 2, hidden: true } }]));
+      expect(await strip().findByRole("alert")).toHaveTextContent("That creature is no longer available. Choose again.");
+      deliver(operation(6, [{ type: "setHidden", values: { targetId: 2, hidden: false } }]));
+      await strip().findByRole("option", { name: "Ember" });
+      expect(strip().getByRole("combobox")).toHaveValue("");
+      expect(strip().getByRole("button")).toBeDisabled();
+      await pick(user, "Ember");
+      await press(user);
+      expect(await strip().findByRole("alert")).toHaveTextContent("There is no mark to move. Review the board and try again.");
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0][0]).toMatchObject({ baseVersion: 6 });
+    });
+
+    test("a move without an answer is read back and never sent again", async () => {
+      fallen();
+      const user = userEvent.setup();
+      socket().autoAck("encounter:request", () => undefined);
+      await openSheet(user);
+      const joins = socket().emitsOf("encounter:join").length;
+      await pick(user, "Ember");
+      await press(user);
+      expect(await screen.findByText(/No answer came for the moved mark/)).toBeVisible();
+      await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+      expect(asked()).toHaveLength(1);
+    });
+
+    test("the GM can move a mark whose hidden quarry the player is not told about", async () => {
+      fallen();
+      joinState.entityStates[1].hidden = true;
+      const user = userEvent.setup();
+      renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });
+      await screen.findByText("Next: Goblin");
+      await user.click(row("Neris Voss"));
+      expect(await screen.findByRole("region", { name: "Move Hunter's Mark" })).toHaveTextContent("Goblin dropped to 0 HP.");
+    });
   });
 });
 

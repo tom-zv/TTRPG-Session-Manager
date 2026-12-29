@@ -38,6 +38,7 @@ import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./QuickSheet/quickSheetBindings.js";
 import { PHONE_LOSS_TIMEOUT, SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
+import { MarkMove } from "./QuickSheet/MarkMove.js";
 import { SheetSwitcher } from "./QuickSheet/SheetSwitcher.js";
 import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
@@ -325,7 +326,10 @@ function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onA
                     <SheetSwitcher openable={openable} open={entity} activeIds={controller.activeIds} disabled={!controller.sheetAdmitted} phone
                       onSwitch={sheetRoute.switchTo} tabOf={id => id === entity.instanceId ? tab : place.current.get(id)?.tab}>{identity}</SheetSwitcher>
                   ) : undefined}
-                  notice={reconnecting}
+                  notice={binding.markMove ? <>
+                    {reconnecting}
+                    <MarkMove caster={entity} move={binding.markMove} offline={controller.reconnecting} sheet={root} />
+                  </> : reconnecting}
                   unavailable={unavailable}
                   panels={{
                     spells: <SpellsTab layout="compact" focus={focus && "spellKey" in focus ? focus : undefined} />,

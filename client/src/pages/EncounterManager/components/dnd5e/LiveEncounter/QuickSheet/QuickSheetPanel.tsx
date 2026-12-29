@@ -17,6 +17,7 @@ import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/p
 import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
 import { CreatureReader } from "../CreatureReader/CreatureReader.js";
+import { MarkMove } from "./MarkMove.js";
 import type { BoardReaction } from "../boardReaction.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./quickSheetBindings.js";
 import type { QuickSheetDock } from "./useQuickSheetDock.js";
@@ -199,7 +200,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
         {boardOffline && onReconnect && <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button>}
       </p>
     ) : undefined;
-    const notice = binding.error ? (
+    const connection = binding.error ? (
       <div className={styles.notice} role="alert">
         <span>Live updates stopped: {binding.error}</span>
         <Button size="sm" variant="secondary" onClick={binding.retry}>Reconnect</Button>
@@ -210,6 +211,10 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
         {boardOffline && onReconnect && <> <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button></>}
       </p>
     ) : undefined;
+    const notice = binding.markMove ? <>
+      {connection}
+      <MarkMove caster={entity} move={binding.markMove} offline={boardOffline} sheet={panelRef} />
+    </> : connection;
     body = (
       <PcSheetAdapterContext.Provider value={binding.adapter}>
         <CatalogSpellPreviews>

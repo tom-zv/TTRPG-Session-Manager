@@ -318,7 +318,8 @@ test("a GM's printed hit applies once and a miss still has its own reversible Ac
   expect(await t.hp(ORIN)).toBe(before);
 });
 
-test.skipIf(!pinned)("a reviewed hit and a reviewed spell's own effect end a live Hunter's Mark, and their Undo restores it", async () => {
+/** Lin holds a paid Hunter's Mark on Orin, and the Captain has the turn. */
+async function markedOrin() {
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
   const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(entry => entry.name === "Hunter's Mark"));
   const heals = await healer();
@@ -333,6 +334,42 @@ test.skipIf(!pinned)("a reviewed hit and a reviewed spell's own effect end a liv
   const applications = async () => (await t.stored()).effects!.applications;
   expect(await send({ type: "useMark", values: { targetId: LIN, quarryId: ORIN, command: { kind: "cast", sourceId: "cleric" as never,
     spellId: "mark" as never, payment: { kind: "slot", poolId: "slot:1" as never }, expected: (await t.sheet()).revisions } } })).toEqual({ success: true });
+  return { t, send, applications };
+}
+
+test.skipIf(!pinned)("only an applied hit through Use that drops the quarry lets its mark move, and Undo takes that back", async () => {
+  const { applications, send, t } = await markedOrin();
+  const [{ id: applicationId }] = await applications();
+  const left = await t.slots();
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  const drops = async () => (await t.stored()).effects!.markDrops ?? [];
+  const block = creature([[sword.name, sword.description]], { name: "Captain", templateId: t.captain });
+  const attack = (grade: "hit" | "miss") => t.draft(creatureIntent(block, { kind: "attack", grade,
+    ...(grade === "hit" && { damage: { by: "rolled", totals: [7] } }) }, []), ORIN, CAPTAIN);
+  const hit = { ...attack("hit"), defenses: { status: "known" as const, targetId: ORIN, defenses: [] } };
+  expect(await t.apply(attack("miss"), t.table)).toEqual({ success: true });
+  expect(await drops()).toEqual([]);
+
+  expect(await t.apply(hit, t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect([await t.hp(ORIN), await drops()]).toMatchObject([0, [{ id: applicationId }]]);
+  await t.reverse(operationId, true);
+  expect([await t.hp(ORIN), await drops()]).toEqual([5, []]);
+  // The receipt of that hit is answered, not applied a second time.
+  expect(await t.apply(hit, t.table)).toEqual({ success: true, recovered: true });
+  expect([await t.hp(ORIN), await drops()]).toEqual([5, []]);
+  const move = { type: "moveMark", values: { targetId: LIN, applicationId, quarryId: CAPTAIN } } as const;
+  await t.advance();
+  expect(await send(move)).toMatchObject({ success: false });
+
+  await t.send({ type: "damage", values: { targetId: ORIN, source: { kind: "unknown" }, amount: 5 } });
+  expect(await send(move)).toEqual({ success: true });
+  expect(await applications()).toMatchObject([{ id: applicationId, recipients: [{ instanceId: CAPTAIN }] }]);
+  expect([await drops(), await t.slots()]).toEqual([[], left]);
+});
+
+test.skipIf(!pinned)("a reviewed hit and a reviewed spell's own effect end a live Hunter's Mark, and their Undo restores it", async () => {
+  const { applications, send, t } = await markedOrin();
   const marks = await applications();
   expect(marks).toMatchObject([{ cast: { name: "huntersMark" }, recipients: [{ instanceId: ORIN }] }]);
   const left = await t.slots();

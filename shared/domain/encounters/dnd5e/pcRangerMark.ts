@@ -1,9 +1,12 @@
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { PcBuild, PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { HeldConcentration } from "./combat/applications.js";
-import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
+import { linked, prune, type HeldConcentration } from "./combat/applications.js";
+import type { EffectApplication, EffectsState, SaveTurn } from "./combat/effectsState.js";
+import type { RosterMember, RosterState } from "./combat/rosterTypes.js";
+import { currentSlot } from "./combat/turnSlots.js";
 import type { DnD5eEntityState } from "./entity.js";
-import { isInPlay } from "./view.js";
+import { pcIncapacitated } from "./pcConditions.js";
+import { hpDisplayFor, isInPlay, isVisibleTo, type EncounterViewer } from "./view.js";
 
 export type MarkPrinting = NonNullable<EffectApplication["cast"]>["printing"];
 type MarkCopy = NonNullable<PcSheet["huntersMarks"]>[number];
@@ -38,6 +41,65 @@ export function withoutLostMarks(effects: EffectsState, casterId: number, member
     applications: effects.applications.map(app => ({ ...app, recipients: app.recipients.filter(row => !lost.has(row.id)) })).filter(app => app.recipients.length),
     pending: effects.pending.filter(row => row.recipientId === null || !lost.has(row.recipientId)),
   };
+}
+
+function actingTurn(board: RosterState): SaveTurn | null {
+  const slot = currentSlot(board);
+  return slot ? { occurrence: board.roster.schedule.occurrence?.id ?? null, slotId: slot.id, round: board.currentRound } : null;
+}
+
+/** Records that this creature fell to 0 HP for the paid marks on it. The first fall stands. `board` is the one it fell on. */
+export function recordMarkDrop(effects: EffectsState, instanceId: number, board: RosterState): EffectsState {
+  const known = effects.markDrops ?? [];
+  const added = effects.applications.filter(app => app.cast?.name === "huntersMark" && !known.some(drop => drop.id === app.id) &&
+    app.recipients.some(row => !row.dormant && row.instanceId === instanceId)).map(app => ({ id: app.id, turn: actingTurn(board) }));
+  return added.length ? { ...effects, markDrops: [...known, ...added].sort((a, b) => a.id - b.id) } : effects;
+}
+
+/** A turn taken back and taken again, or regrouped while it lasts, is still the same turn. */
+const sameTurn = (a: SaveTurn | null, b: SaveTurn) => !!a &&
+  ((a.occurrence !== null && a.occurrence === b.occurrence) || (a.round === b.round && a.slotId === b.slotId));
+
+export interface MovableMark {
+  applicationId: number;
+  quarryId: number;
+  /** What it still waits for: a turn of the caster, for the older printing one after that of the fall. */
+  wait?: "turn" | "laterTurn";
+}
+
+/** The mark that this caster can put on another creature, now or on a turn to come. Undefined also when this viewer is not shown
+ * that the quarry fell, so that nothing built on this can tell them. The Bonus Action, range and sight stay at the table. */
+export function movableMark(board: RosterState, casterId: number, viewer: EncounterViewer,
+  roleOf: (member: RosterMember) => string | undefined): MovableMark | undefined {
+  const { effects, entityStates, phase, settings } = board;
+  const caster = entityStates.find(member => member.instanceId === casterId);
+  // The first source is who cast it, whatever the GM's edits made of it in between.
+  const app = effects?.applications.find(row => row.cast?.name === "huntersMark" && row.source === casterId &&
+    (row.formerSources?.[0] ?? casterId) === casterId && row.recipients.some(recipient => linked(row, recipient)));
+  const drop = effects?.markDrops?.find(row => row.id === app?.id);
+  const quarry = entityStates.find(member => member.instanceId === app?.recipients[0].instanceId);
+  if (phase !== "running" || !app || !drop || !quarry || !caster || caster.inGrave || caster.inReserve || pcIncapacitated({
+    currentHp: caster.currentHp, exhaustion: caster.exhaustion ?? 0, conditions: caster.conditions ?? [] })) return undefined;
+  if (!viewer.isGm && (!isVisibleTo(viewer, quarry) ||
+    (!quarry.inGrave && hpDisplayFor(viewer, { role: roleOf(quarry) ?? "creature" }, settings) === "hidden"))) return undefined;
+  const now = actingTurn(board);
+  const wait = app.cast?.printing === "older" && now && sameTurn(drop.turn, now) ? "laterTurn"
+    : !currentSlot(board)?.memberIds.includes(casterId) ? "turn" : undefined;
+  return { applicationId: app.id, quarryId: quarry.instanceId, ...(wait && { wait }) };
+}
+
+/** The same casting on another creature: its clock, focus and checks of that focus go on. It has to fall for itself. */
+export function moveMark(effects: EffectsState, applicationId: number, quarryId: number): EffectsState {
+  const draft = structuredClone(effects);
+  const app = draft.applications.find(row => row.id === applicationId)!;
+  const [recipient] = app.recipients;
+  // A length the GM tied to the quarry's own turns counts those of the new one.
+  if (recipient.clock?.instanceId === recipient.instanceId) recipient.clock.instanceId = quarryId;
+  recipient.instanceId = quarryId;
+  app.revision++;
+  draft.markDrops = draft.markDrops?.filter(drop => drop.id !== applicationId);
+  prune(draft, effects);
+  return draft;
 }
 
 const reminders = {
