@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -75,6 +76,8 @@ export type PcSheetAdapter = {
   wizardBoard?: boolean;
   /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */
   markBoard?: PcMarkBoard;
+  /** Takes a supported use to the running fight. Absent where the host knows of none, so the sheet offers no such action. */
+  useInEncounter?: (entry: UseEntry) => void;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */

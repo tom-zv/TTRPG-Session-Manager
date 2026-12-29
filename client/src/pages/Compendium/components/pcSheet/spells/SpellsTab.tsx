@@ -39,6 +39,7 @@ import { SpellRecall } from "../play/SpellRecall.js";
 import { WizardDialog, WizardTools } from "../wizard/WizardTools.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
+import { UseInEncounter } from "../ui/UseInEncounter.js";
 import rows from "../ui/playerRows.module.css";
 import styles from "./SpellsTab.module.css";
 
@@ -283,6 +284,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           </span>
         </span>
       </div>
+      <UseInEncounter match={({ source }) => source.kind === "pcSpell" && source.sourceId === spell.sourceId && source.spellId === spell.id} />
       {castAnchor && <CastPopover anchor={castAnchor} sourceId={spell.sourceId} spellId={spell.id} onClose={() => setCastAnchor(null)} />}
     </li>
   );

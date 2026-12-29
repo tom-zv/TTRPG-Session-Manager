@@ -24,6 +24,7 @@ import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { FeatureReaction } from "../monk/MonkActions.js";
 import { PaladinActions } from "./paladin/PaladinActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
+import { UseInEncounter } from "../ui/UseInEncounter.js";
 import styles from "./PlayTab.module.css";
 
 const TIMINGS: { timing: PcTiming; label: string }[] = [
@@ -254,6 +255,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
           </Button>
         )}
         {reaction && !spell && <UseReaction entry={reaction} />}
+        <UseInEncounter match={entry => entry.key === rowKey} />
       </div>
       {attack.notes && <span className={`${styles.actionMeta} ${styles.actionNotes}`}>{attack.notes}</span>}
     </li>
@@ -306,6 +308,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
           >
             Cast
           </Button>
+          <UseInEncounter match={entry => entry.key === rowKey} />
         </div>
       )}
     </li>
@@ -344,7 +347,7 @@ function FeaturePools({ feature, rowKey }: { feature: PcFeature; rowKey: string 
 }
 
 function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { feature: PcFeature; rowKey: string; reaction?: ActionEntry; onOpenInFeatures?: (id: PcFeatureId) => void }) {
-  const { sheet, reactions, inGrave } = usePcSheetAdapter();
+  const { sheet, reactions, inGrave, useInEncounter: launch } = usePcSheetAdapter();
   const price = reaction && reactions?.use && !inGrave ? reactionPrice(sheet, reaction) : undefined;
   const label = feature.actionLabel !== feature.timing ? feature.actionLabel : undefined;
   return (
@@ -361,9 +364,10 @@ function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { fea
         </span>
         {(label || price) && <span className={styles.actionMeta}>{[label, price].filter(Boolean).join(" · ")}</span>}
       </div>
-      {((feature.poolIds ?? []).length > 0 || reaction) && <div className={styles.actionSide}>
+      {((feature.poolIds ?? []).length > 0 || reaction || launch) && <div className={styles.actionSide}>
         <FeaturePools feature={feature} rowKey={rowKey} />
         {reaction && <FeatureReaction entry={reaction} />}
+        <UseInEncounter match={entry => entry.key === rowKey} />
       </div>}
     </li>
   );

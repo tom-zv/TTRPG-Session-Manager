@@ -1,0 +1,11 @@
+/* At the end of its row, or on its own line under one. */
+.use {
+  display: flex;
+  margin-inline-start: auto;
+}
+
+@media (pointer: coarse) {
+  .use {
+    min-height: var(--control-h-lg);
+  }
+}
