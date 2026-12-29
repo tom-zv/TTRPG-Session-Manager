@@ -55,6 +55,50 @@ test.each([
   }
 });
 
+// Existing saves with the imported casting rules. No creation or level-up decisions here.
+function ranger(name: string, book: string, marked = true): PcClass {
+  const entry = caster(name, 33);
+  return { ...entry, origin: { ...entry.origin, book, applied: marked ? ["effect.ranger=" + name] : [] },
+    rules: { spellcasting: { progression: "half", preparation: "prepared", ability: "wis", roundUp: true } } };
+}
+
+test.each(["Ranger", "Hunter", "Demon Hunter"])("a Moon Sickle follows the marked %s and only its spells", name => {
+  const owner = ranger(name, name === "Ranger" ? "XPHB" : "WoW");
+  const wizard = caster("Wizard", 34);
+  for (const bonus of [1, 2, 3]) {
+    const row = focus("sickle", bonus);
+    for (const order of [[owner], [owner, wizard], [wizard, owner]]) {
+      const { spells, grants } = result(order, [row]);
+      for (const [index, entry] of order.entries()) {
+        const attack = (order.length === 1 ? 5 : 6) + (entry === owner ? bonus : 0);
+        expect(spells.find(spell => spell.id === String(entry.id))).toMatchObject({ attack, dc: attack + 8 });
+        expect(grants.get(`local:option:${entry.origin.catalogId}`)?.dc).toBe(attack + 8);
+        expect(grants.get(`local:spell:${index + 1}`)?.dc).toBe(attack + 8);
+        expect(grants.get(`local:spell:${index + 10}`)?.dc).toBe(10);
+        expect(spells.find(spell => spell.id === `${entry.id}-override`)).toMatchObject({ attack: 9, dc: 10 });
+      }
+    }
+    const hidden = { ...owner, origin: { ...owner.origin, catalogId: undefined } };
+    expect(result([hidden], [row]).spells[0]).toMatchObject({ attack: 5 + bonus, dc: 13 + bonus });
+  }
+});
+
+test("the Moon Sickle keeps earlier Rangers and Druids but rejects namesakes and unlinked weapons", () => {
+  const row = focus("sickle");
+  for (const name of ["Ranger", "Druid"]) {
+    const entry = caster(name, 33);
+    entry.origin.book = "PHB";
+    expect(result([entry], [row]).spells[0]).toMatchObject({ attack: 7, dc: 15 });
+  }
+  for (const name of ["Ranger", "Hunter", "Demon Hunter"]) {
+    const custom = ranger(name, name === "Ranger" ? "homebrew" : "WoW", false);
+    expect(result([custom], [row]).itemModifiers).toEqual([]);
+    expect(result([{ ...custom, origin: { name } }], [row]).itemModifiers).toEqual([]);
+  }
+  const hunter = ranger("Hunter", "WoW");
+  expect(result([hunter], [{ ...row, name: "+2 Moon Sickle", itemId: undefined, item: undefined, rules: undefined }]).itemModifiers).toEqual([]);
+});
+
 test("a worn and attuned Amulet affects all spells and stacks once with an applicable class bonus", () => {
   const classes = [caster("Paladin", 33), caster("Druid", 34)];
   const amulet = focus("devout");

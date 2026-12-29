@@ -14,9 +14,9 @@ import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCa
 async function world() {
   const app = await pinnedWorld({ classFile: pinnedClasses(['druid', 'XPHB'], ['wizard', 'XPHB'], ['paladin', 'XPHB']) });
   const carried = await pinnedDruidGear(({ name, source }) => (source === 'TCE' && [
-    '+2 Moon Sickle', '+1 Arcane Grimoire', '+2 Amulet of the Devout', '+3 All-Purpose Tool', "+2 Rhythm-Maker's Drum", '+2 Bloodwell Vial', "Reveler's Concertina",
+    '+1 Moon Sickle', '+2 Moon Sickle', '+3 Moon Sickle', '+1 Arcane Grimoire', '+2 Amulet of the Devout', '+3 All-Purpose Tool', "+2 Rhythm-Maker's Drum", '+2 Bloodwell Vial', "Reveler's Concertina",
   ].includes(name)) || name === '+1 Rod of the Pact Keeper' || name.endsWith('Rod of the Honed Mind'));
-  expect(carried).toHaveLength(12);
+  expect(carried).toHaveLength(14);
   const [druid, wizard, paladin] = await Promise.all(['Druid', 'Wizard', 'Paladin'].map(name => app.option('class', name)));
   const { build } = await app.read();
   const classes = [druid, wizard, paladin].map((option, i) => ({
@@ -71,12 +71,52 @@ describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inv
       row.name, row.rules?.castingItem, row.rules?.effects?.flatMap(effect => effect.kind === 'spellAttack' || effect.kind === 'spellDc' ? [effect.bonus] : []),
     ]);
     expect(rules).toEqual(expect.arrayContaining([
-      ['+2 Moon Sickle', 'sickle', [2, 2]], ['+1 Arcane Grimoire', 'grimoire', [1, 1]],
+      ['+1 Moon Sickle', 'sickle', [1, 1]], ['+2 Moon Sickle', 'sickle', [2, 2]], ['+3 Moon Sickle', 'sickle', [3, 3]],
+      ['+1 Arcane Grimoire', 'grimoire', [1, 1]],
       ['+2 Amulet of the Devout', 'devout', [2, 2]], ['+3 All-Purpose Tool', 'tool', [3, 3]],
       ["+2 Rhythm-Maker's Drum", 'drum', [2, 2]], ['+2 Bloodwell Vial', 'vial', [2, 2]],
       ["Reveler's Concertina", 'concertina', [2]],
     ]));
     expect(rules.filter(row => row[1] === 'rod').map(row => row[2])).toEqual(Array.from({ length: 5 }, () => [1, 1]));
+  });
+
+  test('a Hunter keeps the held Moon Sickle bonus through class redaction but loses it when the item is hidden', async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(['ranger', 'XPHB'], ['hunter', 'WoW']), throughLevel: 1 });
+    const hunter = await app.option('class', 'Hunter');
+    const spellId = await app.createSpell("Hunter's Mark", false, 1, false, 'XPHB', ['Ranger']);
+    const blank = await app.read();
+    const { build } = app.levelTo(blank, hunter, 1);
+    await app.saved([app.asks({ build, entity: blank.entity }, hunter)], { build });
+    const [sickle] = await pinnedDruidGear(row => row.source === 'TCE' && row.name === '+3 Moon Sickle');
+    await app.replaceInventory([sickle]);
+    const linked = await app.read();
+    expect(linked.calculated.spells[0].spellId).toBe(spellId);
+    expect(casting(linked)).toEqual([[5, 13, 13]]);
+    const { rowId } = linked.inventory.items[0];
+    await app.command({ kind: 'attune', rowId, completedRest: true, prerequisiteMet: true, expected: linked.revisions }).expect(200);
+    const held = await app.read();
+    expect(casting(held)).toEqual([[8, 16, 16]]);
+    expect(held.calculated.suggestedAttacks).toMatchObject([
+      { rowId, roll: { adjustment: 3 }, damage: [{ flat: 3, dice: { count: 1, sides: 4 } }] },
+    ]);
+
+    await app.replaceInventory([{ ...sickle, equipped: false }]);
+    const stowed = await app.read();
+    expect(stowed.inventory.items[0].copy?.attuned).toBe(true);
+    expect(casting(stowed)).toEqual([[5, 13, 13]]);
+    await app.replaceInventory([sickle]);
+    await app.hide(hunter.id);
+    const hiddenClass = await app.read();
+    expect(hiddenClass.build.classes[0].origin.catalogId).toBeUndefined();
+    expect(hiddenClass.calculated.spells[0]).toMatchObject({ attack: 8, dc: 16 });
+    expect(pcEffectSources(hiddenClass).grants.has(`local:spell:${spellId}`)).toBe(false);
+
+    await app.hide(hunter.id, false);
+    await asToken(app.http.put(`/api/dnd5e/items/${sickle.itemId}/visibility`), app.gm.token)
+      .send({ scope: 'library', hidden: true }).expect(200);
+    const hiddenItem = await app.read();
+    expect(hiddenItem.inventory.items[0].rules).toBeUndefined();
+    expect(casting(hiddenItem)).toEqual([[5, 13, 13]]);
   });
 
   test('only held class bonuses and a worn Amulet affect the player and encounter DCs on reread', async () => {

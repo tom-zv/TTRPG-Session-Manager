@@ -1,4 +1,5 @@
 import type { PcClass, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
+import { classPrintings } from "./pcClassPrintings.js";
 
 // Eligibility to attune is separate from which of the wearer's spells get the bonus.
 const wielders = {
@@ -27,7 +28,10 @@ export const pcCastingItem = (key: unknown) => typeof key === "string" ? casting
 
 function qualifies(entry: PcClass, item: PcCastingItem) {
   const { name, book, catalogId } = entry.origin;
-  if (!entry.level || catalogId === undefined || !wielders[item].includes(name)) return false;
+  if (!entry.level) return false;
+  // The server's Ranger mark survives redaction. A homebrew Hunter can share both name and book.
+  if (item === "sickle" && classPrintings.some(rule => rule.names.includes("Ranger") && rule.holds(entry))) return true;
+  if (catalogId === undefined || !wielders[item].includes(name)) return false;
   if (name === "Artificer") return book === "EFA" || book === "TCE";
   return book === "XPHB" || book === "PHB" || (book === "WoW" && ["Druid", "Paladin", "Warlock"].includes(name));
 }
