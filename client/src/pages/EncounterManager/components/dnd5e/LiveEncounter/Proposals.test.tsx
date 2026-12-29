@@ -301,8 +301,10 @@ function lasting(spell: "hold" | "ray", rolls: UseRolls, poolId: string, castLev
   return { ...row, intent, castLevel, dc: rolls.kind === "save" ? row.dc : undefined };
 }
 
-async function useFromSheet(user: ReturnType<typeof userEvent.setup>, action: RegExp, region: string) {
-  const sheetView = within(await screen.findByRole("region", { name: "My Sheet" }));
+async function useFromSheet(user: ReturnType<typeof userEvent.setup>, action: RegExp, region: string, host: "phone" | "desktop" = "phone") {
+  const sheetView = within(host === "phone"
+    ? await screen.findByRole("region", { name: "My Sheet" })
+    : await screen.findByRole("dialog", { name: pc.name }));
   const use = await sheetView.findByRole("button", { name: "Use" });
   await waitFor(() => expect(use).toBeEnabled());
   await user.click(use);
@@ -452,7 +454,7 @@ test("the GM resolves a Carrion Crawler's tentacles from its stat block", async 
 test("a player applies Bless to their own side directly, after confirming the concentration it ends", async () => {
   joined(true);
   const user = open("desktop");
-  const form = await useFromSheet(user, /Bless.*Cleric/, "Bless action");
+  const form = await useFromSheet(user, /Bless.*Cleric/, "Bless action", "desktop");
   await choose(user, form, /Mira/);
   expect(form.getByText(/adds 1d4 to its attack rolls and saving throws/)).toBeVisible();
   const apply = form.getByRole("button", { name: "Apply" });
