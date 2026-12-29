@@ -7,7 +7,7 @@ import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import {
   abilityOf, CLASS_KINDS, isPcOriginText, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcIsAcquiredText, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
-  pcTrainingOwners, pcWithoutPickLink, replaceWhere,
+  pcTrainingOwners, pcWithoutPickLink, replaceWhere, same,
   updateOwnerOrigin,
 } from "./origins.js";
 import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
@@ -18,7 +18,7 @@ import {
 } from "./pools.js";
 import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcGivenBranch, pcGivenCopy, pcHeldFeatSources, pcSlotFeats, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcReleaseScionPick, pcGivenBranch, pcGivenCopy, pcHeldFeatSources, pcSlotFeats, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcWithFeatHeirs } from "./sharedFeats.js";
@@ -107,11 +107,30 @@ function withRuleNames(before: PcBuild, after: PcBuild, ref: PcOriginRef): PcBui
   }, after);
 }
 
+const SCION_LINE = pcSpellKey("dread-allegiance", "previous-pick");
+
+/** Either Update can come first. Move the subclass's marked copy to its feature, leaving the spell in place
+ * until the feature's review compares it with the selected branch. Keep source IDs, overrides and manual spells. */
+function withScionCantrip(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail): PcBuild {
+  const old = pcReleaseScionPick(build, ref, option);
+  if (!old) return build;
+  const { next, feature, classId, alternativeId, id } = old;
+  const grant = pcSpellMark(id, SCION_LINE, 3, "classLevel", undefined, { groupId: "dread-allegiance", alternativeId });
+  return {
+    ...next,
+    features: replaceWhere(next.features, row => row === feature, row => ({
+      ...row, classId, source: { ...row.source, applied: [...row.source.applied ?? [], grant] },
+    })),
+    spellSources: replaceWhere(next.spellSources, source => source.spells.some(spell => spell.id === id),
+      source => ({ ...source, featureId: feature.id, origin: { ...feature.source, applied: undefined } })),
+  };
+}
+
 function refreshedPcOrigin(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices: PcFeatureChoice[] | undefined, heldFeats: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
   unlisted: readonly PcSpell[],
 ): PcBuild | undefined {
-  const snapshot = refreshSnapshot(build, ref, option, choices);
+  const snapshot = refreshSnapshot(withScionCantrip(build, ref, option), ref, option, choices);
   if (!snapshot) return undefined;
   const { featSpellSlot } = option.metadata;
   const slotRead = featSpellSlot !== undefined && heldFeats !== undefined && !pcHidesSlotFeat(pcOriginAt(snapshot, ref)!)
@@ -145,13 +164,18 @@ function refreshedPcOrigin(
         }
         return spell;
       }
-      const offer = offers.get(mark.line);
+      // Adopt a matching old cantrip under its new line without replacing its ID or the player's edits.
+      const line = mark.line === SCION_LINE
+        ? [...offers].find(([, offer]) => offer.branch?.groupId === "dread-allegiance" && same(offer.name, spell.name))?.[0] ?? mark.line
+        : mark.line;
+      const offer = offers.get(line);
       if (!offer) {
         if (fromOthers || unlisted.some(({ id }) => id === spell.id)) retained.set(mark.mark, mark.mark);
+        else if (mark.line === SCION_LINE) return pcEditedScionCantrip(spell);
         return spell;
       }
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
-      retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, pcGivenBranch(option, ref, offer.branch)));
+      retained.set(mark.mark, pcSpellMark(spell.id, line, offer.level, basis, offer.choice, pcGivenBranch(option, ref, offer.branch)));
       const copy = { ...spell };
       delete copy.freeUsePoolId;
       delete copy.withSlot;
@@ -159,7 +183,7 @@ function refreshedPcOrigin(
       delete copy.ability;
       delete copy.binding;
       const refreshed = grantedSpell(copy, offer, source, entry);
-      next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
+      next = bindSpell(next, ref, option, refreshed, line, offer, entry);
       return refreshed;
     });
     return { ...source, spells, ...(ownSource(option, ref)(source) && (ability || !(fromOthers || featSpellSlot)) ? { ability } : {}) };

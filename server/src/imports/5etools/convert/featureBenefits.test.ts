@@ -477,11 +477,22 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       }
       const shared = Object.keys(ASKED).filter(key => selected.has(key)).flatMap(key => (selected.get(key)!.content.metadata.groups ?? []).filter(group => group.distinct).map(group => group.id));
       expect([...new Set(shared)].sort()).toEqual(reprinted ? ["elemental-adept", "favored-enemy", "favored-terrain"] : ["elemental-adept"]);
-      // The Scion's cantrip stays the subclass's own pick, cast with Intelligence: Dread Allegiance gives none beside it.
-      expect(selected.get("subclass:scion of the three|rogue|xphb|frhof")!.content).toMatchObject({
-        metadata: { spellGroups: [{ ability: "int" }] }, choices: [{ kind: "spell", key: "spells-1-innate-3-1", filter: { names: ["minor illusion", "blade ward", "chill touch"] } }] });
-      const { spellGroups, spellSuggestions } = selected.get("subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof")!.content.metadata;
-      expect([spellGroups, spellSuggestions]).toEqual([undefined, undefined]);
+    });
+
+    test("Dread Allegiance grants the god's Intelligence cantrip without another question on the subclass", () => {
+      const scion = selected.get("subclass:scion of the three|rogue|xphb|frhof")!.content;
+      const dread = selected.get("subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof")!.content;
+      expect([...scion.choices, ...dread.choices]).toEqual([]);
+      expect(scion.metadata.spellSuggestions).toBeUndefined();
+      const { spellGroups, spellSuggestions } = dread.metadata;
+      expect(spellSuggestions?.map(({ name, source, mode, spellGrant }) => {
+        const group = spellGroups?.find(entry => entry.id === spellGrant?.groupId);
+        return [group?.branch?.alternativeId, name, source, mode, group?.ability];
+      })).toEqual([
+        ["bane-minor-illusion", "Minor Illusion", "XPHB", "innate", "int"],
+        ["bhaal-blade-ward", "Blade Ward", "XPHB", "innate", "int"],
+        ["myrkul-chill-touch", "Chill Touch", "XPHB", "innate", "int"],
+      ]);
     });
   });
 

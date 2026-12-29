@@ -6,7 +6,7 @@ import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { pcTypedAnswer } from "../pcTraining.js";
 import { inSelected, isCastingAbilityChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
-import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, pcTrainingOwners, same, selectionsOf } from "./origins.js";
+import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, pcTrainingOwners, same, selectionsOf, updateOwnerOrigin } from "./origins.js";
 
 // ─── Class rules ──────────────────────────────────────────────────────────────
 
@@ -413,10 +413,56 @@ export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGran
   };
 }
 
+const SCION_PICK = "spells-1-innate-3-1";
+
+/** Before the linked grant, an imported Scion picked the spell separately on the subclass. Only that mark
+ * identifies the local copy to transfer on Update or release when taking a different allegiance first. */
+export function pcReleaseScionPick(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail) {
+  if (option.origin !== "imported" || option.source !== "FRHoF") return undefined;
+  const subclass = option.kind === "subclass" && option.name === "Scion of the Three" && !option.choices.some(choice => choice.key === SCION_PICK);
+  const allegiance = option.kind === "subclassFeature" && option.metadata.spellGroups?.some(group => group.branch?.groupId === "dread-allegiance");
+  if (!subclass && !allegiance) return undefined;
+  // The subclass grants an intermediate feature. Older copies of its child can lack a class link.
+  const scionId = subclass ? option.id : option.parent?.id;
+  if (!scionId) return undefined;
+  const entries = build.classes.filter(entry => entry.subclass?.catalogId === scionId);
+  const candidates = build.features.filter(feature => feature.source.catalogId !== undefined && feature.source.book === "FRHoF"
+    && feature.source.name === "Dread Allegiance" && (feature.classId ? entries.some(entry => entry.id === feature.classId) : entries.length === 1));
+  if (candidates.length !== 1) return undefined;
+  const [feature] = candidates;
+  const alternativeId = feature.choices.find(answer => answer.key === "branch.dread-allegiance")?.selections[0]?.key;
+  const classId = feature.classId ?? entries[0].id;
+  const owner = `subclass:${classId}` as const;
+  if (!alternativeId || ref !== (subclass ? owner : `feature:${feature.id}`)) return undefined;
+  const scion = pcOriginAt(build, owner);
+  const mark = pcSpellMarks(scion).find(grant => grant.choice === pcSpellKey(SCION_PICK));
+  if (!mark) return undefined;
+  const next = updateOwnerOrigin(build, owner, origin => ({
+    ...origin, choices: origin.choices?.filter(answer => answer.key !== SCION_PICK),
+    applied: origin.applied?.filter(value => value !== mark.mark),
+  }));
+  return { next, feature, classId, alternativeId, id: mark.id };
+}
+
+/** Preserve edits on a retired pick as a separate manual copy. The old local ID leaves with the grant. */
+export function pcEditedScionCantrip(spell: PcSpell): PcSpell {
+  return spell.note || spell.attackOverride !== undefined || spell.dcOverride !== undefined
+    ? { ...spell, id: `manual-${pcSpellKey(spell.id)}` as PcSpellId } : spell;
+}
+
 /** Set the payment on a fresh local copy, both for a confirmed line and for explicit refresh. */
 export function bindSpell(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, spell: PcSpell, line: string, offer: PcGrantSpell, entry?: PcClass,
 ): PcBuild {
+  // A confirmed change can precede the catalog Update. Do not leave the old subclass grant beside the new one.
+  if (offer.branch?.groupId === "dread-allegiance") {
+    const old = pcReleaseScionPick(build, owner, option);
+    if (old) return { ...old.next, spellSources: old.next.spellSources.flatMap(source => {
+      if (!source.spells.some(row => row.id === old.id)) return [source];
+      const spells = source.spells.map(row => row.id === old.id ? pcEditedScionCantrip(row) : row).filter(row => row.id !== old.id);
+      return spells.length ? [{ ...source, spells }] : [];
+    }) };
+  }
   const terms = offer.spellGrant?.terms;
   const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer);
   if (pool) {

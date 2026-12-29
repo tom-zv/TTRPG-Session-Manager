@@ -52,6 +52,7 @@ export interface SavedAlternative {
   walking?: "climb" | "swim";
   /** The class's casting ability with this answer, and the class lists its spell picks then come from. */
   casting?: { ability: PcAbility; classes: readonly string[] };
+  cantrip?: { name: string; source: string; ability: PcAbility };
   /** What the player types to complete the answer. */
   typed?: string;
   /** The name of that typed question, where several questions offer the same answer. */
@@ -553,11 +554,11 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   },
   "subclassFeature:whispers of the dead|rogue|phb|phantom|tce|3|tce": WHISPERS,
   "subclassFeature:whispers of the dead|rogue|xphb|phantom|rhw|3|rhw": WHISPERS,
-  // The subclass itself asks for the cantrip (its fields), so each god names the one it comes with.
+  // Keep the original labels and their saved answer IDs when linking the subclass's cantrips.
   "subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof": ask("dread-allegiance", "Choose one of the Dead Three (can change after a Long Rest)", [
-    { label: "Bane (Minor Illusion)", resistance: "psychic" },
-    { label: "Bhaal (Blade Ward)", resistance: "poison" },
-    { label: "Myrkul (Chill Touch)", resistance: "necrotic" },
+    { label: "Bane (Minor Illusion)", resistance: "psychic", cantrip: { name: "Minor Illusion", source: "XPHB", ability: "int" } },
+    { label: "Bhaal (Blade Ward)", resistance: "poison", cantrip: { name: "Blade Ward", source: "XPHB", ability: "int" } },
+    { label: "Myrkul (Chill Touch)", resistance: "necrotic", cantrip: { name: "Chill Touch", source: "XPHB", ability: "int" } },
   ]),
   // The WoW Hunter's subclasses refer to these XPHB records.
   "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb":

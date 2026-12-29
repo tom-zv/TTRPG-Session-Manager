@@ -1324,8 +1324,14 @@ function savedQuestion(
     id, label: name, ...(fixed.length || Object.keys(gives).length || uses.some(({ branch }) => branch?.groupId === groupId && branch.alternativeId === id)
       ? {} : { textOnly: true as const }), ...(opens ? { level: opens } : {}),
   })) });
-  for (const { id, label: name, resistance, conditionNote, sense, walking, casting, typed, typedLabel, picks, save, saveSwap, speed } of listed) {
+  for (const { id, label: name, resistance, conditionNote, sense, walking, casting, cantrip, typed, typedLabel, picks, save, saveSwap, speed } of listed) {
     const branch = { groupId, alternativeId: id };
+    if (cantrip) {
+      const spellGroup = `cantrip-${id}`;
+      (metadata.spellGroups ??= []).push({ id: spellGroup, label: name, branch, ability: cantrip.ability });
+      (metadata.spellSuggestions ??= []).push({ name: cantrip.name, source: cantrip.source, mode: "innate",
+        level: context.row.level, spellGrant: { groupId: spellGroup, levelBasis: "classLevel" } });
+    }
     if (casting) {
       // A spell package of this answer that only widens the class's own list (TCE's Spellcaster Sidekick has none).
       const spellGroup = `${groupId}-${id}`;
@@ -1745,6 +1751,8 @@ function linkIncreasedAbility(raw: UpstreamRecord, { row, unsupported }: Normali
 
 function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row, unsupported } = context;
+  // Dread Allegiance grants the selected god's cantrip. The upstream subclass lists the same three as a separate pick.
+  if (row.key === "subclass:scion of the three|rogue|xphb|frhof") return;
   const listed = paladinSpellGroups(row.key, records(raw.additionalSpells));
   const own = listed.length ? [] : ownPrintedSpells(row.key);
   const picks = listed.length ? [] : reviewedSpellbookPicks(row.key);

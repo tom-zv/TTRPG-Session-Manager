@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
@@ -7,7 +8,8 @@ import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/doma
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
+import { isPcMissingLine, pcReviewLines, pcUntickedLines } from 'shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js';
+import { refreshPcOrigin, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
@@ -15,7 +17,148 @@ import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportServi
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 import { ID, classRules, setup } from '../../support/pcAcquireSetup.js';
+
+describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
+  const oldPick = 'spells-1-innate-3-1';
+  const gods = [
+    ['bane-minor-illusion', 'Minor Illusion', 'psychic'],
+    ['bhaal-blade-ward', 'Blade Ward', 'poison'],
+    ['myrkul-chill-touch', 'Chill Touch', 'necrotic'],
+  ];
+  const choose = (key: string) => [picks('branch.dread-allegiance', [key, key])];
+  const records = () => ({ classFile: pinnedClasses(['rogue', 'XPHB', 'Scion of the Three|FRHoF'], ['rogue', 'WoW']), throughLevel: 3 });
+
+  async function scion(source: string, earlier?: Parameters<typeof pinnedWorld>[1]) {
+    const data = records();
+    const app = await pinnedWorld(data, earlier);
+    const spells = await Promise.all(gods.map(([, name]) => app.createSpell(name, false, 0, false, 'XPHB')));
+    const options = await app.previewOptions();
+    const rogue = options.find(row => row.kind === 'class' && row.source === source)!;
+    const subclass = options.find(row => row.kind === 'subclass')!;
+    const entry = options.find(row => row.kind === 'subclassFeature' && row.name === subclass.name)!;
+    const dread = options.find(row => row.name === 'Dread Allegiance')!;
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, rogue, 3);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    const sheet = { ...start, build };
+    // Include an older feature taken directly, before it followed a class through its spells.
+    const take = (answers?: PcFeatureChoice[], direct = false) => app.saved([...acquire,
+      app.asks(sheet, subclass, answers), ...(direct ? [] : [app.asks(sheet, entry)]),
+      app.asks(sheet, dread, choose(gods[0][0]))], { build });
+    return { ...app, take, data, options, subclass, dread, spells };
+  }
+
+  test.each(['XPHB', 'WoW'])('a %s Rogue chooses once, changes both benefits after resting and undoes only the Scion grant', async source => {
+    const app = await scion(source);
+    let sheet = await app.take();
+    const feature = sheet.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const context = { build: sheet.build, classId: ID, characterLevel: 3, answered: true };
+    const questions = [app.subclass, app.dread].flatMap(option => pcAcquireChoices(option, context));
+    expect(questions.map(choice => choice.key)).toEqual(['branch.dread-allegiance']);
+    const wrong = picks(oldPick, ['picked', 'Blade Ward', { spellId: app.spells[1] }]);
+    await app.refused([app.asks(sheet, app.subclass, [wrong])]);
+    expect(sheet.build.spellSources).toMatchObject([{ ability: 'int', spells: [{ spellId: app.spells[0] }] }]);
+    expect(sheet.entity.resistances?.map(row => row.damageType)).toEqual(['psychic']);
+    const independent = { ...sheet.build.spellSources[0].spells[0], id: 'own-illusion' as PcSpell['id'], note: 'From my teacher' };
+    sheet.build.spellSources[0].spells.push(independent);
+    sheet = await app.saved([], { build: sheet.build });
+    for (const [index, [god, , resistance]] of gods.entries()) {
+      if (index === 0) continue;
+      await app.command({ kind: 'rest', expected: sheet.revisions, rest: { kind: 'long', completed: true } }).expect(200);
+      const rested = await app.read();
+      sheet = await app.saved([app.asks(rested, app.dread, choose(god), feature.id)]);
+      expect(sheet.entity.resistances?.map(row => row.damageType)).toEqual([resistance]);
+      expect(sheet.build.spellSources).toMatchObject([{ ability: 'int', spells: [independent, { spellId: app.spells[index] }] }]);
+    }
+    const undone = await app.undo(3, app.options);
+    expect(undone.entity.resistances).toEqual([]);
+    expect(undone.build.spellSources.flatMap(row => row.spells)).toEqual([independent]);
+  });
+
+  // The two rows as imported before Dread Allegiance owned the cantrip.
+  const groupId = 'dread-allegiance';
+  const earlier = {
+    'subclass:scion of the three|rogue|xphb|frhof': {
+      metadata: { subclassEntryLevel: 3, spellcastingAbility: 'int', spellGroups: [{ id: 'spells-1', label: 'Spell package 1', ability: 'int' }] },
+      choices: [{ kind: 'spell', key: oldPick, label: 'Choose spells', count: 1, level: 3, mode: 'innate',
+        filter: { names: gods.map(([, name]) => name.toLowerCase()) }, spellGrant: { groupId: 'spells-1', levelBasis: 'classLevel' } }],
+    },
+    'subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof': {
+      metadata: {
+        groups: [{ id: groupId, label: 'Choose one of the Dead Three (can change after a Long Rest)',
+          alternatives: gods.map(([id, name], i) => ({ id, label: `${['Bane', 'Bhaal', 'Myrkul'][i]} (${name})` })) }],
+        defenses: gods.map(([alternativeId, , value]) => ({ category: 'resistances', value, branch: { groupId, alternativeId } })),
+      },
+    },
+  } satisfies NonNullable<Parameters<typeof pinnedWorld>[1]>;
+
+  test.each([
+    ['XPHB', 0, true], ['WoW', 0, false], ['XPHB', 1, false], ['WoW', 1, true],
+  ] as const)('a %s Scion with Bane and old pick %i reviews the correction before Update (subclass first %s)', async (source, index, subclassFirst) => {
+    const app = await scion(source, earlier);
+    const held = await app.take([picks(oldPick, ['picked', gods[index][1], { spellId: app.spells[index] }])], source === 'WoW');
+    const feature = held.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const ref = `feature:${feature.id}` as const;
+    feature.sourceParagraphs = feature.paragraphs;
+    feature.paragraphs = ['My oath'];
+    const list = held.build.spellSources[0];
+    const original = list.spells[0];
+    expect(original.spellId).toBe(app.spells[index]);
+    const matching = index === 0;
+    const annotated = !matching && subclassFirst;
+    if (matching || annotated) original.note = 'My casting notes';
+    const manual = { ...original, id: 'independent' as PcSpell['id'], note: 'Other lessons' };
+    list.spells.push(manual);
+    const before = await app.saved([], { build: held.build });
+    await app.load(app.data);
+    await app.hide(app.subclass.id);
+    await app.unchanged();
+    await app.hide(app.subclass.id, false);
+    const { after } = await app.unchanged();
+    expect(after.build.spellSources).toEqual(before.build.spellSources);
+    expect(after.catalogStates?.[ref]).toBe('changed');
+    const updateSubclass = async (sheet: PcSheet) => {
+      await app.command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: sheet.revisions.build } }).expect(200);
+      return app.read();
+    };
+    const sheet = subclassFirst ? await updateSubclass(after) : after;
+    expect(sheet.build.spellSources[0].spells).toEqual([original, manual]);
+    const dread = await app.detail(app.dread.id, app.owner.token);
+    const build = refreshPcOrigin(sheet.build, ref, dread)!;
+    const extra = pcReviewLines(dread, ref, { build, entity: sheet.entity }).filter(line => isPcMissingLine(dread, line));
+    expect(pcUntickedLines(sheet, ref, dread, extra)).toEqual(new Set());
+    expect(extra.filter(line => line.kind === 'spell').map(line => line.label)).toEqual(matching ? [] : ['Minor Illusion']);
+    const edited = { note: original.note, spellId: original.spellId, id: expect.not.stringMatching(original.id) };
+    const custom = annotated ? [edited] : [];
+    const kept = matching ? [original, manual] : [...custom, manual];
+    expect(build.spellSources.flatMap(row => row.spells)).toMatchObject(kept);
+    expect((await app.read()).build).toEqual(sheet.build);
+    await app.command({ kind: 'refreshOrigin', originRef: ref, keys: extra.map(line => line.key), expected: { build: sheet.revisions.build } }).expect(200);
+    const refreshed = await app.read();
+    const result = subclassFirst ? refreshed : await updateSubclass(refreshed);
+    expect(result.build.classes[0].subclass?.choices).toEqual([]);
+    expect(result.build.features.find(row => row.id === feature.id)?.paragraphs).toEqual(['My oath']);
+    expect(result.entity.resistances?.map(row => row.damageType)).toEqual(['psychic']);
+    expect(result.build.spellSources).toMatchObject([{ ability: 'int', spells: matching ? kept : [...kept, { spellId: app.spells[0] }] }]);
+    const switched = await app.saved([app.asks(result, dread, choose(gods[2][0]), feature.id)]);
+    expect(switched.build.spellSources.flatMap(row => row.spells)).toMatchObject([...custom, manual, { spellId: app.spells[2] }]);
+    expect(switched.entity.resistances?.map(row => row.damageType)).toEqual(['necrotic']);
+  });
+
+  test('changing allegiance before reviewing the new import replaces the old subclass pick too', async () => {
+    const app = await scion('WoW', earlier);
+    const held = await app.take([picks(oldPick, ['picked', 'Minor Illusion', { spellId: app.spells[0] }])]);
+    await app.load(app.data);
+    const feature = held.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    const dread = await app.detail(app.dread.id, app.owner.token);
+    const switched = await app.saved([app.asks(held, dread, choose(gods[1][0]), feature.id)]);
+    expect(switched.entity.resistances?.map(row => row.damageType)).toEqual(['poison']);
+    expect(switched.build.spellSources.flatMap(row => row.spells)).toMatchObject([{ spellId: app.spells[1] }]);
+    expect(switched.build.classes[0].subclass?.choices).toEqual([]);
+  });
+});
 
 describe('imported fixed PHB spell grants', () => {
   const printing = async (name: string, level = 1, source = 'XPHB', alias: string[] = []) => {
