@@ -1,0 +1,379 @@
+import { describe, expect, test } from "vitest";
+import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
+import { applyPcSheetCommand } from "../pcResources.js";
+import { creatureUseEntries, pcUseEntries } from "./entries.js";
+import { parseUseIntent } from "./intent.js";
+import { reviewUse, useCommitIssue } from "./review.js";
+import type { UseEvidence } from "./source.js";
+import {
+  board, CLERIC, crawler, creature, creatureIntent, feature, mira, participant, PC, sheetIntent, sheetSpell, spellRecord, TENTACLES, WIND, WIND_USES,
+  windRecord, WIZARD,
+} from "./fixtures.testSupport.js";
+import type { UseIntent, UsePayment, UsePreview, UseSource } from "./types.js";
+
+const cure = { kind: "pcSpell", sourceId: CLERIC, spellId: "cure" as never } as const satisfies UseSource;
+const spell = (id: string) => ({ ...cure, spellId: id as never });
+const wind = { kind: "pcFeature", featureId: WIND } as const;
+const slot = (level: number, marked = false): UsePayment => ({ kind: "slot", poolId: `slot:${level}`, marked });
+const use = (marked = false): UsePayment => ({ kind: "pool", poolId: WIND_USES, marked });
+const ally = participant(2, { affiliation: "ally" });
+const enemy = participant(3);
+const other = participant(4);
+
+const record = (key: Parameters<typeof spellRecord>[0]): UseEvidence => ({ from: "record", spell: spellRecord(key) });
+const evidenceOf = (intent: UseIntent): UseEvidence => intent.source.kind === "pcFeature" ? { from: "record", option: windRecord() }
+  : record(intent.source.kind === "pcSpell" && intent.source.spellId in { fireball: 1, hold: 1, ray: 1 } ? intent.source.spellId as unknown as "ray" : "cure");
+
+const reviewSheet = (sheet: PcSheet, intent: UseIntent, on = board("player", [ally, enemy, other]), evidence = evidenceOf(intent)) =>
+  reviewUse(intent, { kind: "pc", sheet, evidence }, on);
+const previewOf = (review: ReturnType<typeof reviewUse>): UsePreview => {
+  if (!review.ok) throw new Error(`${review.refusal.code}: ${review.refusal.message}`);
+  return review.preview;
+};
+const codes = (preview: UsePreview) => preview.issues.map(issue => issue.code);
+
+describe("Cure Wounds from a sheet", () => {
+  test("a level 2 cast heals 4d8 plus this grant's own modifier and pays that slot", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, cure, slot(2), { kind: "heal", total: 20 }, [ally])));
+    expect(preview).toMatchObject({
+      status: "ready", route: "direct", use: { castLevel: 2, coverage: { status: "automated" }, resolution: { roll: { text: "4d8+3", min: 7, max: 35 } } },
+      outcomes: [{ instanceId: 2, effect: { kind: "heal", amount: 20 } }], lasting: null,
+    });
+    expect(useCommitIssue(preview)).toBeNull();
+    const change = preview.use.sheet;
+    if (change.kind !== "command") throw new Error("No command");
+    expect(applyPcSheetCommand(sheet, change.command)).toMatchObject({ ok: true, change: { play: { spent: { "slot:2": 1 } } }, cast: { castLevel: 2 } });
+  });
+
+  test("the same spell from another class heals with that class's modifier", () => {
+    const sheet = mira();
+    const intent = sheetIntent(sheet, { ...cure, sourceId: WIZARD, spellId: "cure-2" as never }, slot(1), { kind: "heal", total: 3 }, [ally]);
+    expect(previewOf(reviewSheet(sheet, intent)).use.resolution).toEqual({ kind: "heal", roll: { text: "2d8+1", min: 3, max: 17 } });
+  });
+
+  test("a last slot already marked still heals, and leaves the counter alone", () => {
+    const sheet = mira({ spent: { "slot:3": 3 } });
+    const draft = (marked: boolean) => ({ ...sheetIntent(sheet, cure, slot(3, marked), { kind: "heal", total: 30 }, [ally]) });
+    expect(reviewSheet(sheet, draft(false))).toMatchObject({ ok: false, refusal: { code: "resource" } });
+    expect(previewOf(reviewSheet(sheet, draft(true)))).toMatchObject({
+      status: "ready", route: "direct", use: { castLevel: 3, sheet: { kind: "alreadyMarked", poolId: "slot:3" } },
+    });
+  });
+
+  test("a mark skips the counter only: an unprepared spell and a missing slot level stay refused", () => {
+    const unprepared = mira({ build: build => { build.spellSources[0].spells[0] = sheetSpell("cure", "cure", { availability: "preparable" }); } });
+    const ready = mira();
+    const intent = sheetIntent(ready, cure, slot(1, true), { kind: "heal", total: 10 }, [ally]);
+    expect(reviewSheet(unprepared, intent)).toMatchObject({ ok: false, refusal: { code: "resource" } });
+    expect(reviewSheet(ready, { ...intent, payment: slot(9, true) })).toMatchObject({ ok: false, refusal: { code: "resource" } });
+  });
+
+  test.each([1, 4, 36, 4.5])("a total of %s is not one 4d8+3 can give", total => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, cure, slot(2), { kind: "heal", total }, [ally])));
+    expect(preview).toMatchObject({ status: "blocked", outcomes: [] });
+    expect(codes(preview)).toEqual(["range"]);
+  });
+
+  test("a missing total and target are asked for, not taken as zero", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, cure, slot(1), { kind: "heal" })));
+    expect(preview.status).toBe("incomplete");
+    expect(codes(preview).sort()).toEqual(["noTarget", "unanswered"]);
+    expect(useCommitIssue(preview)).not.toBeNull();
+  });
+
+  test("healing an enemy, or someone whose side is unknown, goes to the GM", () => {
+    const sheet = mira();
+    const route = (target: typeof ally) => previewOf(reviewSheet(sheet, sheetIntent(sheet, cure, slot(1), { kind: "heal", total: 10 }, [target]), board("player", [target]))).route;
+    expect([ally, enemy, participant(5, { affiliation: undefined })].map(route)).toEqual(["direct", "gm", "gm"]);
+  });
+
+  test("a feature that changes healing sends it to the existing tools, a reroll does not", () => {
+    const withFeature = (name: string, text: string) => mira({ build: build => { build.features.push(feature("more", name, text)); } });
+    const coverage = (sheet: PcSheet) => pcUseEntries(sheet).find(entry => entry.key === `spell:${CLERIC}:cure`)!.coverage;
+    expect(coverage(withFeature("Disciple of Life", "When a spell you cast with a spell slot restores Hit Points to a creature, that creature regains additional Hit Points on the turn you cast the spell.")))
+      .toMatchObject({ status: "manual", reason: { code: "modified" } });
+    expect(coverage(withFeature("Healer", "Whenever you roll a die to determine the number of Hit Points you restore with a spell, you can reroll the die if it rolls a 1."))).toEqual({ status: "automated" });
+    expect(coverage(withFeature("Life Domain Spells", "| 3 | {@spell Aid|XPHB}, {@spell Cure Wounds|XPHB}, {@spell Lesser Restoration|XPHB} |"))).toEqual({ status: "automated" });
+  });
+});
+
+describe("which printing a spell is", () => {
+  const intent = sheetIntent(mira(), cure, slot(1), { kind: "heal", total: 10 }, [ally]);
+  const own = (changes: Parameters<typeof sheetSpell>[2]) => mira({ build: build => { build.spellSources[0].spells[0] = sheetSpell("cure", "cure", changes); } });
+  const details = sheetSpell("cure", "cure").details!;
+
+  test.each<[string, Parameters<typeof sheetSpell>[2], string]>([
+    ["the older printing", { source: "PHB" }, "unsupported"],
+    ["no link to the Compendium", { spellId: undefined }, "unverified"],
+    ["its text changed by the player", { details: { ...details, paragraphs: ["A creature you touch regains 4d8 Hit Points."] } }, "edited"],
+    ["its casting time changed", { details: { ...details, castingTime: "1 bonus action" } }, "edited"],
+  ])("a copy with %s is refused", (_, changes, code) => {
+    expect(reviewSheet(own(changes), intent)).toMatchObject({ ok: false, refusal: { code } });
+  });
+
+  test("the current record decides, whatever the sheet's copy still says", () => {
+    const check = (spell: ReturnType<typeof spellRecord> | null) => reviewSheet(mira(), intent, undefined, { from: "record", spell });
+    expect(check(spellRecord("cure"))).toMatchObject({ ok: true });
+    expect(check(null)).toMatchObject({ ok: false, refusal: { code: "unverified" } });
+    expect(check(spellRecord("cure", { origin: "edited" }))).toMatchObject({ ok: false, refusal: { code: "edited" } });
+    expect(check(spellRecord("cure", { description: "Regain 1d8." }))).toMatchObject({ ok: false, refusal: { code: "edited" } });
+    expect(check(spellRecord("cure", { id: 999 }))).toMatchObject({ ok: false, refusal: { code: "unverified" } });
+  });
+
+  test("a draft checked against the sheet alone cannot be applied", () => {
+    const preview = previewOf(reviewSheet(mira(), intent, undefined, { from: "sheet" }));
+    expect(preview.status).toBe("ready");
+    expect(useCommitIssue(preview)).toMatchObject({ code: "unverified" });
+  });
+
+  test("another revision of the rules or other reviewed text ends the draft", () => {
+    expect(reviewSheet(mira(), { ...intent, definition: { ...intent.definition, revision: 99 } })).toMatchObject({ ok: false, refusal: { code: "changed" } });
+    expect(reviewSheet(mira(), { ...intent, fingerprint: "old" })).toMatchObject({ ok: false, refusal: { code: "changed" } });
+  });
+});
+
+describe("Second Wind", () => {
+  test("heals the Fighter level, not the character's, and only the one using it", () => {
+    const sheet = mira();
+    const intent = sheetIntent(sheet, wind, use(), { kind: "heal", total: 13 });
+    const preview = previewOf(reviewSheet(sheet, intent));
+    expect(preview).toMatchObject({
+      status: "ready", route: "direct", use: { timing: "bonus action", resolution: { roll: { text: "1d10+3", min: 4, max: 13 } } },
+      outcomes: [{ ...PC, effect: { kind: "heal", amount: 13 } }], intent: { targets: [PC] },
+    });
+    const change = preview.use.sheet;
+    if (change.kind !== "command") throw new Error("No command");
+    expect(applyPcSheetCommand(sheet, change.command)).toMatchObject({ ok: true, change: { play: { spent: { [WIND_USES]: 1 } } } });
+    expect(codes(previewOf(reviewSheet(sheet, { ...intent, targets: [{ instanceId: 2, templateId: 102 }] })))).toEqual(["targetKind"]);
+  });
+
+  test("the last use already marked is trusted, an unmarked one is refused", () => {
+    const sheet = mira({ spent: { [WIND_USES]: 2 } });
+    expect(reviewSheet(sheet, sheetIntent(sheet, wind, use(), { kind: "heal", total: 9 }))).toMatchObject({ ok: false, refusal: { code: "resource" } });
+    expect(previewOf(reviewSheet(sheet, sheetIntent(sheet, wind, use(true), { kind: "heal", total: 9 })))).toMatchObject({
+      status: "ready", use: { sheet: { kind: "alreadyMarked", poolId: WIND_USES } },
+    });
+  });
+
+  test("what another feature adds stays with the table and is named", () => {
+    const sheet = mira({ build: build => { build.features.push(feature("shift", "Tactical Shift", "Whenever you activate your Second Wind with a Bonus Action, you can move up to half your Speed.")); } });
+    expect(previewOf(reviewSheet(sheet, sheetIntent(sheet, wind, use(), { kind: "heal", total: 9 }))).use.coverage).toMatchObject({
+      status: "assisted", byHand: [expect.stringContaining("Tactical Shift")],
+    });
+  });
+
+  test.each<[string, Parameters<typeof mira>[0], string]>([
+    ["the older printing", { build: build => { build.features[0].source.book = "PHB"; } }, "unsupported"],
+    ["its own custom text", { build: build => { build.features[0].sourceParagraphs = build.features[0].paragraphs; } }, "edited"],
+    ["another class", { build: build => { build.features[0].classId = "cleric" as never; } }, "unverified"],
+    ["a second copy", { build: build => { build.features.push({ ...build.features[0], id: "wind-2" as never }); } }, "ambiguous"],
+    ["a manual counter", { build: build => { delete build.pools[0].scaling; } }, "resource"],
+  ])("with %s it is left to the table", (_, change, code) => {
+    const intent = sheetIntent(mira(), wind, use(), { kind: "heal", total: 9 });
+    expect(reviewSheet(mira(change), intent)).toMatchObject({ ok: false, refusal: { code } });
+  });
+});
+
+describe("a creature's printed attack", () => {
+  const spear = creature([["Spear", "Melee or Ranged Attack Roll: +3, reach 5 ft. or range 20/60 ft. Hit: 4 (1d6 + 1) Piercing damage plus 3 (1d6) Fire damage."]]);
+  const actor = { instanceId: 1, templateId: 50 };
+  const on = (seat: "gm" | "player" = "gm") => board(seat, [enemy, other], {}, actor);
+  const review = (rolls: UseIntent["rolls"], targets = [enemy], seat?: "player") => reviewUse(creatureIntent(spear, rolls, targets), { kind: "creature", creature: spear }, on(seat));
+
+  test("each damage type keeps its own total, and a critical hit doubles the dice alone", () => {
+    const hit = previewOf(review({ kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7, 6] } }));
+    expect(hit).toMatchObject({ status: "ready", outcomes: [{ instanceId: 3, result: "hit", effect: {
+      kind: "damage", share: "full", portions: [{ amount: 7, damageType: "piercing" }, { amount: 6, damageType: "fire" }],
+    } }] });
+    expect(useCommitIssue(hit)).toBeNull();
+    expect(previewOf(review({ kind: "attack", grade: "critical", damage: { by: "rolled", totals: [13, 12] } })).status).toBe("ready");
+    expect(previewOf(review({ kind: "attack", grade: "hit", damage: { by: "rolled", totals: [13, 12] } })).issues).toMatchObject([{ code: "range", part: 0 }, { code: "range", part: 1 }]);
+  });
+
+  test("the printed average answers an ordinary hit and never a critical one", () => {
+    expect(previewOf(review({ kind: "attack", grade: "hit", damage: { by: "average" } })).outcomes[0].effect)
+      .toMatchObject({ portions: [{ amount: 4 }, { amount: 3 }] });
+    expect(codes(previewOf(review({ kind: "attack", grade: "critical", damage: { by: "average" } })))).toEqual(["answer"]);
+  });
+
+  test("a miss needs no damage and drops what was entered", () => {
+    const preview = previewOf(review({ kind: "attack", grade: "miss", damage: { by: "rolled", totals: [null, 99] } }));
+    expect(preview).toMatchObject({ status: "ready", outcomes: [{ result: "miss", effect: { kind: "none" }, affected: false }] });
+    expect(preview.intent.rolls).toEqual({ kind: "attack", grade: "miss" });
+  });
+
+  test("a second target is reported and kept, and a player cannot use it", () => {
+    const two = previewOf(review({ kind: "attack", grade: "miss" }, [enemy, other]));
+    expect(two.status).toBe("blocked");
+    expect(codes(two)).toEqual(["tooManyTargets"]);
+    expect(two.intent.targets).toHaveLength(2);
+    expect(review({ kind: "attack", grade: "miss" }, [enemy], "player")).toMatchObject({ ok: false, refusal: { code: "gmOnly" } });
+  });
+
+  test("changed action text ends the draft", () => {
+    const intent = creatureIntent(spear, { kind: "attack", grade: "miss" }, [enemy]);
+    const changed = creature([["Spear", "Melee Attack Roll: +5, reach 5 ft. Hit: 4 (1d6 + 1) Piercing damage."]]);
+    expect(reviewUse(intent, { kind: "creature", creature: changed }, on())).toMatchObject({ ok: false, refusal: { code: "changed" } });
+  });
+
+  test.each([
+    ["an alternative", "Melee Attack Roll: +4, reach 5 ft. Hit: 5 (1d6 + 2) Slashing damage, plus 2 (1d4) Slashing damage if the attack roll had Advantage."],
+    ["a rider", "Melee Attack Roll: +4, reach 5 ft. Hit: 5 (1d6 + 2) Piercing damage. If the target is a Medium or smaller creature, it has the Prone condition."],
+    ["a condition on the roll", "Melee Attack Roll: +4 (with Advantage if the target is Grappled), reach 5 ft. Hit: 5 (1d6 + 2) Piercing damage."],
+    ["a chosen damage type", "Ranged Attack Roll: +15, range 600 ft. Hit: 35 (6d8 + 8) Necrotic or Radiant damage (empyrean's choice)."],
+    ["numbers that disagree", "Melee Attack Roll: +4, reach 5 ft. Hit: 9 (1d6 + 2) Piercing damage."],
+    ["the older layout", "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage."],
+  ])("%s leaves the attack to the table", (_, text) => {
+    expect(creatureUseEntries(creature([["Bite", text]]))).toMatchObject([{ coverage: { status: "manual", reason: { code: "unsupported" } } }]);
+  });
+
+  test("a recharge, an unknown book, an edit, a twin name and a damage boost are refused", () => {
+    const text = "Melee Attack Roll: +4, reach 5 ft. Hit: 5 (1d6 + 2) Piercing damage.";
+    const reason = (from: ReturnType<typeof creature>) => {
+      const [{ coverage }] = creatureUseEntries(from);
+      return coverage.status === "manual" ? coverage.reason.code : coverage.status;
+    };
+    expect(reason(creature([["Bite", text]]))).toBe("automated");
+    expect(reason(creature([["Rock (Recharge 6)", text]]))).toBe("unsupported");
+    expect(reason(creature([["Bite", text]], { source: "MM" }))).toBe("unsupported");
+    expect(reason(creature([["Bite", text]], { locallyEdited: true, origin: "edited" }))).toBe("edited");
+    expect(reason(creature([["Bite", text]], { imported: false, origin: "homebrew" }))).toBe("unverified");
+    expect(reason(creature([["Bite", text], ["bite", text]]))).toBe("ambiguous");
+    expect(reason(creature([["Bite", text], ["Deadly Aim", "If that attack hits, the target takes an extra 28 (8d6) Poison damage.", "bonus action"]]))).toBe("modified");
+  });
+});
+
+describe("uses that only preview", () => {
+  test("Fireball shares one total, half on a pass, and waits for each save", () => {
+    const sheet = mira();
+    const intent = sheetIntent(sheet, spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] }, [other, enemy]);
+    const waiting = previewOf(reviewSheet(sheet, intent));
+    expect(waiting).toMatchObject({ status: "incomplete", route: "gm", issues: [{ code: "unanswered", instanceId: 4 }], outcomes: [{ instanceId: 3 }] });
+    const done = previewOf(reviewSheet(sheet, { ...intent, rolls: { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }, { instanceId: 4, mark: "pass" }] } }));
+    expect(done).toMatchObject({
+      status: "ready", use: { resolution: { ability: "dex", dc: 15, damage: { roll: { text: "8d6" } } } },
+      outcomes: [{ instanceId: 4, effect: { share: "half", portions: [{ amount: 29, damageType: "fire" }] } }, { instanceId: 3, effect: { share: "full" } }],
+    });
+    expect(useCommitIssue(done)).toMatchObject({ code: "previewOnly" });
+  });
+
+  test("Hold Person takes one more Humanoid for each slot level and affects only those who fail", () => {
+    const sheet = mira();
+    const marks = [{ instanceId: 3, mark: "pass" }, { instanceId: 4, mark: "fail" }] as const;
+    const cast = (level: number) => previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("hold"), slot(level), { kind: "save", marks: [...marks] }, [enemy, other])));
+    expect(cast(2)).toMatchObject({ status: "blocked", issues: [{ code: "tooManyTargets" }] });
+    expect(cast(3)).toMatchObject({ status: "ready", lasting: { preset: "core/spells/hold-person", concentration: true, recipients: [{ instanceId: 4 }] } });
+  });
+
+  test("everyone saving leaves no lasting effect and still pays the slot", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("hold"), slot(2), { kind: "save", marks: [{ instanceId: 3, mark: "pass" }] }, [enemy])));
+    expect(preview).toMatchObject({ status: "ready", lasting: null, use: { sheet: { kind: "command" } } });
+  });
+
+  test("only the GM is told that a target is not a Humanoid", () => {
+    const sheet = mira();
+    const beast = participant(3, { creatureType: "beast" });
+    const intent = sheetIntent(sheet, spell("hold"), slot(2), { kind: "save", marks: [{ instanceId: 3, mark: "fail" }] }, [beast]);
+    expect(codes(previewOf(reviewSheet(sheet, intent, board("gm", [beast]))))).toContain("targetKind");
+    const player = previewOf(reviewSheet(sheet, intent, board("player", [beast])));
+    expect(player.issues).toEqual([]);
+    expect(player.use.targeting.facts).toContain("humanoid");
+  });
+
+  test("Ray of Sickness poisons on a hit without a second save", () => {
+    const sheet = mira();
+    const preview = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("ray"), slot(2), { kind: "attack", grade: "critical", damage: { by: "rolled", totals: [48] } }, [enemy])));
+    expect(preview).toMatchObject({
+      status: "ready", use: { resolution: { bonus: 7, damage: [{ roll: { text: "3d8" }, critical: { text: "6d8" } }] } },
+      lasting: { conditions: ["poisoned"], recipients: [{ instanceId: 3 }] },
+    });
+  });
+
+  test("the corrected Paralyzing Tentacles asks a Constitution save, and other wording is refused", () => {
+    const preview = previewOf(reviewUse(creatureIntent(crawler(), { kind: "save", marks: [{ instanceId: 3, mark: "fail" }] }, [enemy]),
+      { kind: "creature", creature: crawler() }, board("gm", [enemy], {}, { templateId: 50 })));
+    expect(preview).toMatchObject({
+      status: "ready", use: { resolution: { ability: "con", dc: 12 } }, outcomes: [{ effect: { kind: "none" }, affected: true }],
+      lasting: { conditions: ["poisoned", "paralyzed"] },
+    });
+    expect(creatureUseEntries(crawler(TENTACLES.replace("Constitution", "Dexterity")))).toMatchObject([{ coverage: { status: "manual", reason: { code: "edited" } } }]);
+    // The Chuul's namesake has its own rules.
+    expect(creatureUseEntries(crawler(TENTACLES, { name: "Chuul" }))).toMatchObject([{ coverage: { status: "manual", reason: { code: "unsupported" } } }]);
+  });
+});
+
+describe("the board at that moment", () => {
+  const sheet = mira();
+  const intent = sheetIntent(sheet, cure, slot(1), { kind: "heal", total: 10 }, [ally]);
+  const issues = (...given: Parameters<typeof board>) => codes(previewOf(reviewSheet(sheet, intent, board(...given))));
+
+  test("a later turn, someone else's turn, a stopped fight and an actor who cannot act all block it", () => {
+    const later = { runId: "run", turnGeneration: 4, slotId: "actor:1" } as const;
+    expect(issues("player", [ally], { turn: later })).toEqual(["turnChanged"]);
+    expect(issues("player", [ally], { ownTurn: false })).toEqual(["notOwnTurn"]);
+    expect(issues("player", [ally], { turn: null })).toEqual(["notRunning"]);
+    expect(issues("player", [ally], {}, { conditions: [{ name: "Stunned" }] })).toEqual(["actorUnavailable"]);
+    expect(issues("player", [ally], {}, { currentHp: 0 })).toEqual(["actorUnavailable"]);
+  });
+
+  test("a hidden, buried or reserved target reads the same, and stays in the draft", () => {
+    const given = [[], [{ ...ally, inGrave: true }], [{ ...ally, inReserve: true }]].map(others => previewOf(reviewSheet(sheet, intent, board("player", others))));
+    for (const preview of given) {
+      expect(preview.issues).toEqual(given[0].issues);
+      expect(codes(preview)).toEqual(["targetUnavailable"]);
+      expect(preview.intent.targets).toEqual(intent.targets);
+    }
+  });
+
+  test("a second copy of the character cannot use the sheet", () => {
+    expect(reviewSheet(mira({ instanceId: 9 }), intent)).toMatchObject({ ok: false, refusal: { code: "unbound" } });
+  });
+
+  test("a target chosen twice and a save for a bystander are refused", () => {
+    const twice = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] }, [enemy, enemy])));
+    expect(codes(twice)).toEqual(["repeatedTarget"]);
+    const stray = previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }, { instanceId: 2, mark: "fail" }] }, [enemy])));
+    expect(codes(stray)).toEqual(["answer"]);
+  });
+});
+
+describe("what is offered", () => {
+  test("a sheet lists its reviewed uses with every slot that fits, spent ones as unavailable", () => {
+    const entries = pcUseEntries(mira({ spent: { "slot:1": 4 } }));
+    expect(entries.find(entry => entry.key === `spell:${CLERIC}:cure`)?.payments).toMatchObject([
+      { payment: slot(1), castLevel: 1, current: 0, available: false }, { payment: slot(2), castLevel: 2, available: true }, { payment: slot(3), castLevel: 3, available: true },
+    ]);
+    expect(entries.find(entry => entry.key === WIND)).toMatchObject({ timing: "bonus action", coverage: { status: "automated" }, payments: [{ payment: use(), current: 2, available: true }] });
+  });
+
+  test("an unreviewed spell is listed with the reason it is left to the table", () => {
+    const sheet = mira({ build: build => { build.spellSources[0].spells.push(sheetSpell("cure", "bless", { name: "Bless", magic: undefined })); } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Bless")).toMatchObject({ coverage: { status: "manual", reason: { code: "unsupported" } }, payments: [] });
+  });
+});
+
+describe("a use read from a request", () => {
+  const intent = sheetIntent(mira(), spell("fireball"), slot(3), { kind: "save", damage: 29, marks: [{ instanceId: 3, mark: "fail" }] }, [enemy]);
+
+  test("comes back as it was sent", () => {
+    for (const sent of [intent, sheetIntent(mira(), wind, use(true), { kind: "heal", total: 9 }),
+      creatureIntent(crawler(), { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [null, 3] } }, [enemy])]) {
+      expect(parseUseIntent(JSON.parse(JSON.stringify(sent)))).toEqual({ ok: true, value: sent });
+    }
+  });
+
+  test.each<[string, unknown, string]>([
+    ["a result of the client's own", { ...intent, outcomes: [] }, "outcomes"],
+    ["a payment that does not say whether it is marked", { ...intent, payment: { kind: "slot", poolId: "slot:3" } }, "payment.marked"],
+    ["a mark that is neither pass nor fail", { ...intent, rolls: { kind: "save", marks: [{ instanceId: 3, mark: "yes" }] } }, "rolls.marks.0.mark"],
+    ["a fractional total", { ...intent, rolls: { ...intent.rolls, damage: 2.5 } }, "rolls.damage"],
+    ["a target without a template", { ...intent, targets: [{ instanceId: 3 }] }, "targets.0.templateId"],
+  ])("%s is refused", (_, sent, path) => {
+    const result = parseUseIntent(sent);
+    expect(result.ok ? [] : result.issues.map(issue => issue.path)).toContain(path);
+  });
+});

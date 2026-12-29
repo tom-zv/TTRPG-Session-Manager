@@ -1,0 +1,235 @@
+import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
+import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
+import { sameJson } from "../../../sameJson.js";
+import { bindCreatureUse, type UseCreature } from "./creature.js";
+import { inRoll, rollIssue } from "./rolls.js";
+import { bindPcUse } from "./sheet.js";
+import { refuse, refused, type UseEvidence } from "./source.js";
+import type {
+  BoundUse, UseBinding, UseBoard, UseIntent, UseIssue, UseIssueCode, UseMember, UseOutcome, UseParticipant, UsePreview, UseRefusal, UseReview,
+  UseRoll, UseRolls,
+} from "./types.js";
+
+/** Whose use it is, as the caller read it. */
+export type UseSubject =
+  | { kind: "pc"; sheet: PcSheet; evidence: UseEvidence }
+  /** The whole stat block. A GM's read, never a player's. */
+  | { kind: "creature"; creature: UseCreature };
+
+type Settled = { rolls: UseRolls; outcomes: UseOutcome[] };
+
+const sameMember = (a: UseMember, b: UseMember) => a.instanceId === b.instanceId && a.templateId === b.templateId;
+const member = ({ instanceId, templateId }: UseMember): UseMember => ({ instanceId, templateId });
+
+// ─── Binding ──────────────────────────────────────────────────────────────────
+
+function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): UseBinding {
+  const { source, actor, payment } = intent;
+  const template = subject.kind === "pc" ? subject.sheet.entity.templateId : subject.creature.templateId;
+  if (!sameMember(actor, board.actor) || actor.templateId !== template) return refused("missing", "The actor of this use has changed.");
+  let bound: UseBinding;
+  if (source.kind === "creatureAction") {
+    if (board.seat !== "gm") return refused("gmOnly", "The GM uses a creature's actions.");
+    if (subject.kind !== "creature" || payment.kind !== "none") return refused("changed", "This use no longer fits its actor.");
+    bound = bindCreatureUse(subject.creature, source);
+  } else {
+    if (subject.kind !== "pc") return refused("changed", "This use no longer fits its actor.");
+    const { authority } = subject.sheet.context;
+    // Another copy of the character on the board has no say over the sheet.
+    if (authority.kind !== "live" || authority.instanceId !== actor.instanceId) {
+      return refused("unbound", "This combatant is not linked to its character sheet, so nothing can be marked there.");
+    }
+    bound = bindPcUse(subject.sheet, source, payment, subject.evidence);
+  }
+  if (!bound.ok) return bound;
+  const { definition, fingerprint } = bound.use;
+  if (!sameJson(definition, intent.definition) || fingerprint !== intent.fingerprint) {
+    return refused("changed", "The rules of this use changed. Start it again.");
+  }
+  return bound;
+}
+
+// ─── The table's side ─────────────────────────────────────────────────────────
+
+class Issues {
+  readonly missing: UseIssue[] = [];
+  readonly wrong: UseIssue[] = [];
+  /** An answer still to come. */
+  ask(message: string, more: Pick<UseIssue, "instanceId" | "part"> = {}, code: UseIssueCode = "unanswered") {
+    this.missing.push({ code, message, ...more });
+  }
+  block(code: UseIssueCode, message: string, more: Pick<UseIssue, "instanceId" | "part"> = {}) {
+    this.wrong.push({ code, message, ...more });
+  }
+}
+
+function checkTiming(intent: UseIntent, subject: UseSubject, board: UseBoard, use: BoundUse, issues: Issues) {
+  const { actor, turn } = board;
+  if (!turn) return issues.block("notRunning", "The fight is not running.");
+  if (!sameJson(turn, intent.turn)) issues.block("turnChanged", "The turn has changed. Check that this use still fits.");
+  if (!board.ownTurn) issues.block("notOwnTurn", `This takes ${use.timing === "action" ? "an action" : "a Bonus Action"} on the actor's own turn. Resolve a readied or reactive use by hand.`);
+  const live = subject.kind === "pc" && subject.sheet.context.authority.kind === "live" ? subject.sheet.context.authority.combat.conditions ?? [] : [];
+  if (actor.inGrave || actor.inReserve || actor.currentHp <= 0 || actor.conditions.some(isIncapacitatingCondition)
+    || subject.kind === "pc" && pcIncapacitated(subject.sheet.vitals, live)) {
+    issues.block("actorUnavailable", "The actor cannot act now.");
+  }
+}
+
+/** The chosen targets that can be affected. Nothing is dropped from the intent: an excess or a lost target is reported. */
+function checkTargets(targets: readonly UseMember[], board: UseBoard, { targeting }: BoundUse, issues: Issues): UseParticipant[] {
+  const { who, max } = targeting;
+  if (!targets.length) issues.ask("Choose a target.", {}, "noTarget");
+  if (max !== null && targets.length > max) {
+    issues.block("tooManyTargets", `Choose at most ${max} ${max === 1 ? "target" : "targets"}. ${targets.length} are chosen.`);
+  }
+  const seen = new Set<number>();
+  return targets.flatMap(target => {
+    const { instanceId } = target;
+    if (seen.has(instanceId)) {
+      issues.block("repeatedTarget", "A target is chosen twice.", { instanceId });
+      return [];
+    }
+    seen.add(instanceId);
+    const found = board.participants.find(entry => sameMember(entry, target));
+    // One answer for a target that left, was hidden or never was, so it tells nothing about which.
+    if (!found || found.inGrave || found.inReserve) {
+      issues.block("targetUnavailable", "This target is not available.", { instanceId });
+      return [];
+    }
+    if (who === "self" && !sameMember(found, board.actor)) {
+      issues.block("targetKind", "This affects only the one using it.", { instanceId });
+      return [];
+    }
+    // A player is told to check it at the table, whatever the board knows.
+    if (who === "humanoid" && board.seat === "gm" && found.creatureType && !/\bhumanoid\b/i.test(found.creatureType)) {
+      issues.block("targetKind", "This target is not a Humanoid.", { instanceId });
+      return [];
+    }
+    return [found];
+  });
+}
+
+/** The total when it is one of the roll's. */
+function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Issues, what: string, part?: number): number | undefined {
+  const more = part === undefined ? {} : { part };
+  if (total === null || total === undefined) issues.ask(`Enter ${what} (${roll.text}).`, more);
+  else if (!inRoll(total, roll)) issues.block("range", rollIssue(roll), more);
+  else return total;
+  return undefined;
+}
+
+// ─── What follows ─────────────────────────────────────────────────────────────
+
+function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues): Settled {
+  const { resolution } = use;
+  const none = { rolls, outcomes: [] };
+  if (rolls.kind !== resolution.kind) {
+    issues.block("answer", "These answers belong to another kind of use.");
+    return none;
+  }
+  if (resolution.kind === "heal" && rolls.kind === "heal") {
+    const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
+    return { rolls, outcomes: total === undefined ? [] : targets.map(target => ({ ...member(target), effect: { kind: "heal", amount: total }, affected: false })) };
+  }
+  if (resolution.kind === "attack" && rolls.kind === "attack") {
+    const { grade, damage } = rolls;
+    if (!grade) {
+      issues.ask("Mark a hit, a miss or a critical hit.");
+      return none;
+    }
+    if (grade === "miss") {
+      return { rolls: { kind: "attack", grade }, outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: false })) };
+    }
+    const parts = resolution.damage;
+    const totals: (number | undefined)[] = [];
+    if (damage?.by === "average") {
+      if (grade === "critical") issues.block("answer", "A critical hit has no printed average. Enter the rolled damage.");
+      else if (parts.some(part => part.average === undefined)) issues.block("answer", "This damage has no printed average. Enter the rolled damage.");
+      else totals.push(...parts.map(part => part.average));
+    } else if (damage && damage.totals.length !== parts.length) issues.block("answer", "Enter one total for each kind of damage.");
+    else {
+      parts.forEach((part, index) => {
+        const roll = grade === "critical" ? part.critical : part.roll;
+        const several = parts.length > 1 ? index : undefined;
+        // A flat amount leaves nothing to roll.
+        const entered = damage?.totals[index] ?? (roll.min === roll.max ? roll.min : undefined);
+        totals.push(checkTotal(entered, roll, issues, `the ${part.damageType} damage`, several));
+      });
+    }
+    if (totals.length !== parts.length || totals.some(total => total === undefined)) return none;
+    const portions = parts.map((part, index) => ({ amount: totals[index]!, damageType: part.damageType }));
+    return {
+      rolls: damage?.by === "average" ? rolls : { kind: "attack", grade, damage: { by: "rolled", totals: totals as number[] } },
+      outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "damage", portions, share: "full" }, affected: !!resolution.lasting })),
+    };
+  }
+  if (resolution.kind === "save" && rolls.kind === "save") {
+    const marks = new Map<number, (typeof rolls.marks)[number]>();
+    for (const entry of rolls.marks) {
+      const { instanceId } = entry;
+      if (marks.has(instanceId) || !intended.some(target => target.instanceId === instanceId)) issues.block("answer", "A save is marked for someone who is not a target.", { instanceId });
+      marks.set(instanceId, entry);
+    }
+    const { damage } = resolution;
+    if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
+    const total = damage && checkTotal(rolls.damage, damage.roll, issues, `the ${damage.damageType} damage`);
+    const outcomes = targets.flatMap((target): UseOutcome[] => {
+      const { instanceId } = target;
+      const mark = marks.get(instanceId)?.mark;
+      if (!mark) {
+        issues.ask("Mark this target's save.", { instanceId });
+        return [];
+      }
+      const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
+      if (damage && total === undefined) return [];
+      return [{
+        ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
+        effect: damage && share !== "zero" ? { kind: "damage", portions: [{ amount: total!, damageType: damage.damageType }], share } : { kind: "none" },
+      }];
+    });
+    return {
+      rolls: { kind: "save", ...(rolls.damage !== undefined && { damage: rolls.damage }), marks: intended.flatMap(({ instanceId }) => marks.get(instanceId) ?? []) },
+      outcomes,
+    };
+  }
+  return none;
+}
+
+/** A player applies healing for its own side alone. Anything else, or a side the board does not say, goes to the GM. */
+function routeOf(use: BoundUse, board: UseBoard, chosen: readonly UseMember[], targets: readonly UseParticipant[]): UsePreview["route"] {
+  if (board.seat === "gm") return "direct";
+  const friendly = targets.length === chosen.length && targets.every(target => sameMember(target, board.actor)
+    || target.affiliation === "party" || target.affiliation === "ally");
+  return use.resolution.kind === "heal" && friendly ? "direct" : "gm";
+}
+
+/**
+ * Judge one use against the actor and the board as they are now. The client calls it on every change of a draft, and the
+ * server again on what it has locked, trusting nothing the client worked out. A refusal means the use itself cannot stand.
+ * Issues in the preview are about what was chosen and entered, which is kept.
+ */
+export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoard): UseReview {
+  const bound = bindIntent(intent, subject, board);
+  if (!bound.ok) return bound;
+  const { use } = bound;
+  const issues = new Issues();
+  checkTiming(intent, subject, board, use, issues);
+  const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
+  const targets = checkTargets(chosen, board, use, issues);
+  const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues);
+  const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
+  const lasting = use.resolution.kind === "heal" ? undefined : use.resolution.lasting;
+  const recipients = outcomes.filter(outcome => outcome.affected).map(member);
+  return { ok: true, preview: {
+    status, issues: [...issues.wrong, ...issues.missing], route: routeOf(use, board, chosen, targets), use, outcomes,
+    lasting: lasting && recipients.length ? { ...lasting, recipients } : null,
+    intent: { ...intent, actor: member(intent.actor), source: use.source, targets: chosen, rolls },
+  } };
+}
+
+/** What still keeps a ready preview from being applied. The server asks it last, before any write. */
+export function useCommitIssue({ status, use }: UsePreview): UseRefusal | null {
+  if (!use.applies) return refuse("previewOnly", "This use can only be previewed for now. Apply it with the existing tools.");
+  if (use.checkedBy !== "record") return refuse("unverified", "The Compendium entry behind this was not checked.");
+  return status === "ready" ? null : refuse("changed", "This use needs another look before it is applied.");
+}

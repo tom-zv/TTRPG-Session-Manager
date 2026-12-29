@@ -1,0 +1,146 @@
+import type {
+  PcBuild, PcClass, PcFeature, PcFeatureId, PcManualPoolId, PcPlayState, PcSheet, PcSpell, PcSpellId, PcSpellSourceId,
+} from "../../../../DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "../entity.js";
+import { initialPcBuild, initialPcPlayState, projectPcSheet } from "../pcSheet.js";
+import { creatureUseEntries } from "./entries.js";
+import { pcUseOffer } from "./sheet.js";
+import type { UseCreature } from "./creature.js";
+import type { UseOptionRecord, UseSpellRecord } from "./source.js";
+import type { UseActor, UseBoard, UseIntent, UseParticipant, UsePayment, UseRolls, UseSource } from "./types.js";
+
+// The revised wording as the import writes it (SRD 5.2), rule links included where it writes them.
+const spells = {
+  cure: {
+    id: 101, name: "Cure Wounds", level: 1, range: "Touch", duration: "Instantaneous", concentration: false,
+    description: "A creature you touch regains a number of {@rule Hit Points|XPHB|term} equal to 2d8 plus your spellcasting ability modifier.",
+    higherLevels: "The healing increases by 2d8 for each spell slot level above 1.",
+  },
+  fireball: {
+    id: 102, name: "Fireball", level: 3, range: "150 feet", duration: "Instantaneous", concentration: false,
+    description: "A bright streak flashes from you to a point you choose within range and then blossoms with a low roar into a fiery explosion. Each creature in a 20-foot-radius Sphere centered on that point makes a Dexterity saving throw, taking 8d6 Fire damage on a failed save or half as much damage on a successful one.\n\nFlammable objects in the area that aren't being worn or carried start burning.",
+    higherLevels: "The damage increases by 1d6 for each spell slot level above 3.",
+  },
+  hold: {
+    id: 103, name: "Hold Person", level: 2, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Paralyzed|XPHB} condition for the duration. At the end of each of its turns, the target repeats the save, ending the spell on itself on a success.",
+    higherLevels: "You can target one additional Humanoid for each spell slot level above 2.",
+  },
+  ray: {
+    id: 104, name: "Ray of Sickness", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "You shoot a greenish ray at a creature within range. Make a ranged spell attack against the target. On a hit, the target takes 2d8 Poison damage and has the Poisoned condition until the end of your next turn.",
+    higherLevels: "The damage increases by 1d8 for each spell slot level above 1.",
+  },
+};
+export type SpellKey = keyof typeof spells;
+
+export const spellRecord = (key: SpellKey, changes: Partial<UseSpellRecord> = {}): UseSpellRecord =>
+  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: "1 action", ...changes });
+
+/** The sheet's copy of one spell, as adding it from the Compendium stores it. */
+export function sheetSpell(key: SpellKey, id: string, changes: Partial<PcSpell> = {}): PcSpell {
+  const { id: spellId, name, source, level, castingTime, range, duration, concentration, description, higherLevels } = spellRecord(key);
+  return {
+    id: id as PcSpellId, spellId, name, source, level, availability: "alwaysPrepared", magic: { school: "abjuration", castingUnit: "action", damage: [] },
+    details: {
+      castingTime, range, duration, components: "V, S", ...(concentration && { concentration }),
+      paragraphs: description.split("\n\n"), higherLevels: [higherLevels!],
+    },
+    ...changes,
+  };
+}
+
+const windText = [
+  "You have a limited well of physical and mental stamina that you can draw on. As a {@rule Bonus Action|XPHB|term}, you can use it to regain Hit Points equal to 1d10 plus your Fighter level.",
+  "You can use this feature twice. You regain one expended use when you finish a Short Rest, and you regain all expended uses when you finish a Long Rest.",
+  "When you reach certain Fighter levels, you gain more uses of this feature, as shown in the Second Wind column of the Fighter Features table.",
+];
+export const windRecord = (changes: Partial<UseOptionRecord> = {}): UseOptionRecord =>
+  ({ id: 21, name: "Second Wind", source: "XPHB", origin: "imported", sections: windText.map(text => ({ text })), ...changes });
+
+export const feature = (id: string, name: string, text: string, changes: Partial<PcFeature> = {}): PcFeature =>
+  ({ id: id as PcFeatureId, name, source: { name }, category: "subclass", choices: [], paragraphs: [text], ...changes });
+
+export const CLERIC = "cleric-list" as PcSpellSourceId;
+export const WIZARD = "wizard-list" as PcSpellSourceId;
+export const WIND = "wind" as PcFeatureId;
+export const WIND_USES = "wind-uses" as PcManualPoolId;
+export const PC = { instanceId: 1, templateId: 7 };
+
+/** Mira: Cleric 5 (Wisdom +3), Wizard 1 (Intelligence +1) and Fighter 3, in the fight as instance 1. */
+export function mira({ build: change, spent = {}, commands = ["cast", "spendPool"], instanceId = PC.instanceId }: {
+  build?: (build: PcBuild) => void; spent?: PcPlayState["spent"]; commands?: PcSheet["context"]["capabilities"]["commands"]; instanceId?: number;
+} = {}): PcSheet {
+  const entity: DnD5eEntityDetails = {
+    templateId: PC.templateId, name: "Mira", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 40, ac: 16,
+    abilityScores: { str: 12, dex: 12, con: 12, int: 12, wis: 16, cha: 10 },
+    speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+  };
+  const klass = (name: string, catalogId: number, level: number, spellcasting: PcClass["spellcasting"]): PcClass =>
+    ({ id: name.toLowerCase() as PcClass["id"], origin: { name, book: "XPHB", catalogId, choices: [] }, level, hitDie: 8, spellcasting });
+  const build = initialPcBuild(entity);
+  const fighter = klass("Fighter", 11, 3, "none");
+  build.classes.push(klass("Cleric", 12, 5, "full"), klass("Wizard", 13, 1, "full"), fighter);
+  build.spellSources.push(
+    { id: CLERIC, origin: { name: "Cleric" }, classId: "cleric" as PcClass["id"], ability: "wis",
+      spells: [sheetSpell("cure", "cure"), sheetSpell("fireball", "fireball"), sheetSpell("hold", "hold"), sheetSpell("ray", "ray")] },
+    { id: WIZARD, origin: { name: "Wizard" }, classId: "wizard" as PcClass["id"], ability: "int", spells: [sheetSpell("cure", "cure-2")] },
+  );
+  build.features.push({
+    id: WIND, name: "Second Wind", source: { name: "Second Wind", book: "XPHB", catalogId: 21 }, category: "class", level: 1,
+    classId: fighter.id, choices: [], paragraphs: windText, poolIds: [WIND_USES],
+  });
+  build.pools.push({
+    id: WIND_USES, label: "Second Wind", capacity: 0, resourceKey: "second-wind", source: { name: "Fighter", book: "XPHB", catalogId: 11 },
+    scaling: { kind: "fixed", amount: 2, classId: fighter.id }, recovery: [{ on: "long", kind: "all" }],
+  });
+  change?.(build);
+  const vitals = { currentHp: 20, maxHp: 40, tempHp: 0, conditions: [], exhaustion: 0 };
+  return {
+    ...projectPcSheet({
+      entity, build, play: { ...initialPcPlayState(), spent }, revisions: { build: 4, play: 9 },
+      context: {
+        campaignId: 3, capabilities: { editBuild: true, commands, liveActions: true },
+        authority: {
+          kind: "live", encounterId: 5, instanceId, operationVersion: 1, vitals,
+          combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false },
+        },
+      },
+    }),
+    featureCatalog: { 21: { kind: "classFeature", origin: "imported" } },
+  };
+}
+
+export const creature = (actions: [name: string, description: string, actionType?: string][], changes: Partial<UseCreature> = {}): UseCreature => ({
+  templateId: 50, name: "Sentry", role: "creature", source: "XMM", imported: true, locallyEdited: false, origin: "imported", traits: [],
+  actions: actions.map(([name, description, actionType = "action"]) => ({ name, description, actionType })), ...changes,
+});
+
+export const TENTACLES = "Constitution Saving Throw: DC 12, one creature the carrion crawler can see within 10 feet. Failure: The target has the Poisoned condition and repeats the save at the end of each of its turns, ending the effect on itself on a success. After 1 minute, it succeeds automatically. While Poisoned, the target has the Paralyzed condition.";
+export const crawler = (text = TENTACLES, changes: Partial<UseCreature> = {}) =>
+  creature([["Paralyzing Tentacles", text]], { name: "Carrion Crawler", ...changes });
+
+const turn = { runId: "run", turnGeneration: 3, slotId: "actor:1" } as const;
+export const participant = (instanceId: number, changes: Partial<UseParticipant> = {}): UseParticipant =>
+  ({ instanceId, templateId: 100 + instanceId, inGrave: false, affiliation: "enemy", ...changes });
+
+export function board(seat: UseBoard["seat"], others: UseParticipant[] = [], changes: Partial<UseBoard> = {}, actor: Partial<UseActor> = {}): UseBoard {
+  const own: UseActor = { ...PC, inGrave: false, affiliation: "party", currentHp: 20, conditions: [], ...actor };
+  return { seat, turn, actor: own, ownTurn: true, participants: [own, ...others], ...changes };
+}
+
+const blank = { version: 1, turn, actor: PC } as const;
+
+/** The draft a client makes from the sheet's offer. */
+export function sheetIntent(sheet: PcSheet, source: Exclude<UseSource, { kind: "creatureAction" }>, payment: UsePayment, rolls: UseRolls, targets: UseParticipant[] = []): UseIntent {
+  const offer = pcUseOffer(sheet, source, { from: "sheet" });
+  if ("code" in offer) throw new Error(offer.message);
+  return { ...blank, definition: offer.definition, fingerprint: offer.fingerprint, source, payment, rolls, targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })) };
+}
+
+export function creatureIntent(from: UseCreature, rolls: UseRolls, targets: UseParticipant[], actor = { instanceId: 1, templateId: from.templateId }): UseIntent {
+  const [entry] = creatureUseEntries(from);
+  if (!entry.definition || !entry.fingerprint) throw new Error("The action is manual.");
+  return { ...blank, actor, definition: entry.definition, fingerprint: entry.fingerprint, source: entry.source, payment: { kind: "none" }, rolls,
+    targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })) };
+}

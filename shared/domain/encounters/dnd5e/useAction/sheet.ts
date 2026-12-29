@@ -1,0 +1,232 @@
+import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import { previewPcSheetCommand } from "../pcResources.js";
+import { setPoolSpent } from "../pcPoolCounts.js";
+import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
+import { healingFeatures, secondWindFeatures } from "./modifiers.js";
+import { useRoll } from "./rolls.js";
+import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
+import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
+
+type SpellSource = Extract<UseSource, { kind: "pcSpell" }>;
+type FeatureSource = Extract<UseSource, { kind: "pcFeature" }>;
+type Bound<T> = { ok: true; value: T } | { ok: false; refusal: UseRefusal };
+
+const coverage = (byHand: readonly string[]): UseCoverage => byHand.length ? { status: "assisted", byHand: [...byHand] } : { status: "automated" };
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const EDITED = "Its text differs from the reviewed printing, so it is left to the table.";
+const UNREAD = "The Compendium entry behind this is not available.";
+
+/**
+ * The sheet's own answer to a payment. For one already marked, every rule but the counter is asked: the sheet is judged
+ * as it stood with that use still there.
+ */
+function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, marked: boolean) {
+  if (!marked || !pool.spent) return previewPcSheetCommand(sheet, command);
+  const spent = { ...sheet.play.spent };
+  setPoolSpent(spent, pool, pool.spent - 1);
+  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent } }, command);
+}
+
+function sheetIssue(result: ReturnType<typeof previewPcSheetCommand>): UseRefusal | null {
+  if (result.ok) return null;
+  return refuse("resource", result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message ?? "The sheet refuses this use.");
+}
+
+const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
+
+// ─── Spells ───────────────────────────────────────────────────────────────────
+
+interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string }
+
+function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): Bound<FoundSpell> {
+  const spells = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.spellId);
+  if (spells.length !== 1) return spells.length ? refused("ambiguous", "The sheet has two spells under this entry.") : refused("missing", "This spell is no longer on the sheet.");
+  const [spell] = spells;
+  const named = SPELL_DEFINITIONS.filter(definition => sameName(definition.name, spell.name));
+  const definition = named.find(entry => entry.book === spell.source);
+  if (!definition) {
+    return refused("unsupported", named.length ? "This printing has not been reviewed. Cast it from the sheet." : "This spell has not been reviewed. Cast it from the sheet.");
+  }
+  if (spell.spellId === undefined) return refused("unverified", UNREAD);
+  const copy = spellCopyText(spell);
+  if (copy !== undefined && copy !== definition.text || spell.level !== definition.level) return refused("edited", EDITED);
+  if (evidence.from === "sheet") {
+    // The server gives this mark to an official, unedited spell only.
+    if (copy === undefined || !spell.magic) return refused("unverified", "This copy does not say which printing it came from. Add the spell from the Compendium again.");
+  } else {
+    const record = "spell" in evidence ? evidence.spell : null;
+    if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
+    if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
+  }
+  return { ok: true, value: { spell, definition, fingerprint: definition.text } };
+}
+
+const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
+  ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
+
+function spellResolution({ resolution, level }: SpellDefinition, spell: PcSpellView, castLevel: number): UseResolution | UseRefusal {
+  const above = castLevel - level;
+  const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
+  const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
+  switch (resolution.kind) {
+    case "heal":
+      return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
+    case "attack": {
+      if (spell.attack === undefined) return missing;
+      const { count, sides, perLevel } = resolution.dice;
+      const dice = count + perLevel * above;
+      return {
+        kind: "attack", bonus: spell.attack, ...(resolution.lasting && { lasting: resolution.lasting }),
+        damage: [{ damageType: resolution.damageType, roll: useRoll(dice, sides), critical: useRoll(dice * 2, sides) }],
+      };
+    }
+    case "save": {
+      if (spell.dc === undefined) return missing;
+      const { damage } = resolution;
+      return {
+        kind: "save", ability: resolution.ability, dc: spell.dc, ...(resolution.lasting && { lasting: resolution.lasting }),
+        ...(damage && { damage: { damageType: damage.damageType, roll: roll(damage.dice), onPass: damage.onPass } }),
+      };
+    }
+  }
+}
+
+function healingChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal | null {
+  const changes = definition.healing ? healingFeatures(sheet.build) : [];
+  return changes.length ? refuse("modified", `${changes.join(", ")} can change or add to this healing. Cast it from the sheet and use Heal.`) : null;
+}
+
+function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence): UseBinding {
+  const found = findSpell(sheet, source, evidence);
+  if (!found.ok) return found;
+  const { spell, definition, fingerprint } = found.value;
+  const changes = healingChanges(sheet, definition);
+  if (changes) return { ok: false, refusal: changes };
+  const pool = payment.kind === "slot" ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
+  if (payment.kind !== "slot" || !pool) return refused("resource", "Choose the spell slot this cast uses.");
+  const command = castCommand(sheet, spell, pool);
+  const result = askSheet(sheet, command, pool, payment.marked);
+  const issue = sheetIssue(result);
+  if (issue || !result.ok || !result.cast) return { ok: false, refusal: issue ?? refuse("resource", "The sheet refuses this cast.") };
+  const { castLevel } = result.cast;
+  const resolution = spellResolution(definition, spell, castLevel);
+  if ("code" in resolution) return { ok: false, refusal: resolution };
+  const { who, max, facts } = definition.targeting;
+  return { ok: true, use: {
+    definition: { key: definition.key, revision: definition.revision }, source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+    fingerprint, name: spell.name, coverage: coverage(definition.byHand ?? []), applies: definition.applies, checkedBy: evidence.from,
+    actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
+    targeting: { who, max: max && max.base + max.perLevel * (castLevel - definition.level), facts },
+    resolution, payment, sheet: payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command },
+  } };
+}
+
+/** Slots whose level and rules fit, spent ones included. */
+function slotOptions(sheet: PcSheet, spell: PcSpellView): UsePaymentOption[] {
+  return sheet.calculated.pools.filter(pool => pool.slotLevel !== undefined).flatMap(pool => {
+    const command = castCommand(sheet, spell, pool);
+    const now = askSheet(sheet, command, pool, false);
+    const result = now.ok ? now : askSheet(sheet, command, pool, true);
+    if (!result.ok || !result.cast) return [];
+    return [{
+      payment: { kind: "slot", poolId: pool.id, marked: false }, label: pool.label, castLevel: result.cast.castLevel,
+      current: pool.current, capacity: pool.capacity, available: now.ok,
+    } satisfies UsePaymentOption];
+  });
+}
+
+// ─── Second Wind ──────────────────────────────────────────────────────────────
+
+interface FoundWind { feature: PcFeature; level: number; pool: PcPoolView; fingerprint: string }
+
+function findWind(sheet: PcSheet, source: FeatureSource, evidence: UseEvidence): Bound<FoundWind> {
+  const { build } = sheet;
+  const feature = build.features.find(entry => entry.id === source.featureId);
+  if (!feature) return refused("missing", "This feature is no longer on the sheet.");
+  if (!sameName(feature.source.name, SECOND_WIND.name)) return refused("unsupported", "This feature has not been reviewed. Use it from the sheet.");
+  if (feature.source.book !== SECOND_WIND.book) return refused("unsupported", "This printing has not been reviewed. Use it from the sheet.");
+  const { catalogId } = feature.source;
+  if (catalogId === undefined) return refused("unverified", UNREAD);
+  if (feature.sourceParagraphs || featureCopyText(feature) !== SECOND_WIND.text) return refused("edited", EDITED);
+  if (evidence.from === "sheet") {
+    const option = sheet.featureCatalog?.[catalogId];
+    if (!option) return refused("unverified", UNREAD);
+    const state = sheet.catalogStates?.[`feature:${feature.id}`] ?? "current";
+    if (option.origin !== "imported" || state !== "current") return refused("edited", EDITED);
+  } else {
+    const record = "option" in evidence ? evidence.option : null;
+    if (!record || record.id !== catalogId) return refused("unverified", UNREAD);
+    if (record.origin !== "imported" || optionRecordText(record) !== SECOND_WIND.text) return refused("edited", EDITED);
+  }
+
+  const owner = build.classes.find(entry => entry.id === feature.classId);
+  if (!owner || owner.origin.catalogId === undefined || owner.origin.book !== SECOND_WIND.book || !sameName(owner.origin.name, SECOND_WIND.className)) {
+    return refused("unverified", "This feature is not linked to the Fighter class its healing follows.");
+  }
+  if (build.features.some(entry => entry !== feature && entry.classId === owner.id && entry.source.catalogId === catalogId)) {
+    return refused("ambiguous", "The class holds this feature twice.");
+  }
+  const counters = build.pools.filter(pool => pool.resourceKey === SECOND_WIND.resourceKey && pool.scaling?.classId === owner.id
+    && pool.source.catalogId === owner.origin.catalogId);
+  const pool = counters.length === 1 ? sheet.calculated.pools.find(entry => entry.id === counters[0].id) : undefined;
+  if (!pool) return refused(counters.length > 1 ? "ambiguous" : "resource", "The Fighter's own Second Wind counter is missing or was made manual.");
+  return { ok: true, value: { feature, level: owner.level, pool, fingerprint: SECOND_WIND.text } };
+}
+
+const windCommand = (sheet: PcSheet, pool: PcPoolView): UseSheetCommand =>
+  ({ kind: "spendPool", poolId: pool.id, amount: 1, expected: expected(sheet) });
+const windByHand = (sheet: PcSheet, feature: PcFeature) => secondWindFeatures(sheet.build, feature).map(name => `${name}: resolve it at the table.`);
+
+function bindWind(sheet: PcSheet, source: FeatureSource, payment: UsePayment, evidence: UseEvidence): UseBinding {
+  const found = findWind(sheet, source, evidence);
+  if (!found.ok) return found;
+  const { feature, level, pool, fingerprint } = found.value;
+  if (payment.kind !== "pool" || payment.poolId !== pool.id) return refused("resource", `Choose a use of ${pool.label}.`);
+  const command = windCommand(sheet, pool);
+  const issue = sheetIssue(askSheet(sheet, command, pool, payment.marked));
+  if (issue) return { ok: false, refusal: issue };
+  return { ok: true, use: {
+    definition: { key: SECOND_WIND.key, revision: SECOND_WIND.revision }, source: { kind: "pcFeature", featureId: feature.id },
+    fingerprint, name: feature.name, coverage: coverage(windByHand(sheet, feature)), applies: SECOND_WIND.applies, checkedBy: evidence.from,
+    actorTemplateId: sheet.entity.templateId, timing: SECOND_WIND.timing, targeting: { who: "self", max: 1, facts: [] },
+    resolution: { kind: "heal", roll: useRoll(1, SECOND_WIND.sides, level) },
+    payment, sheet: payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command },
+  } };
+}
+
+// ─── Both ─────────────────────────────────────────────────────────────────────
+
+/** Bind one grant and the payment chosen for it. Nothing is substituted: another copy, slot or printing is refused. */
+export function bindPcUse(
+  sheet: PcSheet, source: SpellSource | FeatureSource, payment: UsePayment, evidence: UseEvidence,
+): UseBinding {
+  return source.kind === "pcSpell" ? bindSpell(sheet, source, payment, evidence) : bindWind(sheet, source, payment, evidence);
+}
+
+type Offer = Pick<BoundUse, "coverage" | "applies" | "definition" | "fingerprint" | "timing"> & { payments: UsePaymentOption[] };
+
+/** What a grant offers before anything is chosen, or why it is left to the table. */
+export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, evidence: UseEvidence): Offer | UseRefusal {
+  if (source.kind === "pcSpell") {
+    const found = findSpell(sheet, source, evidence);
+    if (!found.ok) return found.refusal;
+    const { spell, definition, fingerprint } = found.value;
+    const changes = healingChanges(sheet, definition);
+    if (changes) return changes;
+    const payments = slotOptions(sheet, spell);
+    if (!payments.length) return refuse("resource", "No spell slot can pay for this spell now.");
+    return {
+      definition: { key: definition.key, revision: definition.revision }, fingerprint, timing: definition.timing,
+      coverage: coverage(definition.byHand ?? []), applies: definition.applies, payments,
+    };
+  }
+  const found = findWind(sheet, source, evidence);
+  if (!found.ok) return found.refusal;
+  const { feature, pool, fingerprint } = found.value;
+  const available = askSheet(sheet, windCommand(sheet, pool), pool, false).ok;
+  return {
+    definition: { key: SECOND_WIND.key, revision: SECOND_WIND.revision }, fingerprint, timing: SECOND_WIND.timing,
+    coverage: coverage(windByHand(sheet, feature)), applies: SECOND_WIND.applies,
+    payments: [{ payment: { kind: "pool", poolId: pool.id, marked: false }, label: pool.label, current: pool.current, capacity: pool.capacity, available }],
+  };
+}

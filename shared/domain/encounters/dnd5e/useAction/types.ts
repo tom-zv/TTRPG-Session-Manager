@@ -1,0 +1,268 @@
+import type { PcAbility, PcFeatureId, PcPoolId, PcSheetCommand, PcSpellId, PcSpellSourceId, PcTiming } from "../../../../DTO/pcSheets/types.js";
+import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
+import type { DnD5eEntityState } from "../entity.js";
+import type { Affiliation, TurnToken } from "../combat/rosterTypes.js";
+import type { DamagePortion, DamageInput } from "../combat/damageResolution.js";
+
+/**
+ * Using a spell, feature or creature action in an encounter: what is offered, what a person fills in, and what follows.
+ * Client and server call the same functions. Nothing here reads HP, defenses or the board's effects, so no answer can
+ * give one away. The server applies those to the outcome afterwards.
+ */
+
+export type UseMember = Pick<DnD5eEntityState, "instanceId" | "templateId">;
+
+// ─── What is used ─────────────────────────────────────────────────────────────
+
+/** The exact grant on a sheet or action of a stat block. Two copies of one spell have different references. */
+export type UseSource =
+  | { kind: "pcSpell"; sourceId: PcSpellSourceId; spellId: PcSpellId }
+  | { kind: "pcFeature"; featureId: PcFeatureId }
+  /** `section` is the action's `actionType`. */
+  | { kind: "creatureAction"; section: string; name: string };
+
+export type UseDefinitionKey =
+  | "xphb/cure-wounds" | "xphb/fireball" | "xphb/hold-person" | "xphb/ray-of-sickness" | "xphb/second-wind"
+  | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles";
+
+export interface UseDefinitionRef {
+  key: UseDefinitionKey;
+  revision: number;
+}
+
+/**
+ * `automated`: every consequence is worked out here. `assisted`: the parts listed stay with the table.
+ * `manual`: nothing is worked out, and the reason says why.
+ */
+export type UseCoverage =
+  | { status: "automated" }
+  | { status: "assisted"; byHand: string[] }
+  | { status: "manual"; reason: UseRefusal };
+
+export type UseRefusalCode =
+  /** No reviewed definition for this source and printing. */
+  | "unsupported"
+  /** The copy does not lead to an official record: typed, unlinked, hidden or removed. */
+  | "unverified"
+  /** Its text or numbers differ from the reviewed ones. */
+  | "edited"
+  | "ambiguous" | "missing"
+  /** Something else the actor has would change the result. */
+  | "modified"
+  /** The slot, use or sheet command is not available for it. */
+  | "resource"
+  /** Changed since the draft was made. */
+  | "changed"
+  | "unbound" | "gmOnly" | "previewOnly";
+
+export interface UseRefusal {
+  code: UseRefusalCode;
+  message: string;
+}
+
+// ─── The person's part ────────────────────────────────────────────────────────
+
+/** `marked`: the player already took this use on the sheet, so its counter is neither checked nor changed. */
+export type UsePayment = { kind: "none" } | { kind: "slot" | "pool"; poolId: PcPoolId; marked: boolean };
+
+export type UseAttackGrade = "hit" | "miss" | "critical";
+export type UseSaveMark = "pass" | "fail";
+
+/** Entered results. A missing one is unanswered, never a miss, a pass or a zero. */
+export type UseRolls =
+  | { kind: "heal"; total?: number }
+  | {
+    kind: "attack";
+    grade?: UseAttackGrade;
+    /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
+    damage?: { by: "rolled"; totals: (number | null)[] } | { by: "average" };
+  }
+  | { kind: "save"; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] };
+
+/** One action as a draft holds it and a request carries it. The use's own ID belongs to the request. */
+export interface UseIntent {
+  version: 1;
+  definition: UseDefinitionRef;
+  source: UseSource;
+  /** From the bound use. The same source with other text or numbers no longer matches. */
+  fingerprint: string;
+  actor: UseMember;
+  payment: UsePayment;
+  /** The turn it is used on. Another turn needs a fresh look. */
+  turn: TurnToken;
+  /** In the order chosen. Empty for a use on oneself is filled in. */
+  targets: UseMember[];
+  rolls: UseRolls;
+}
+
+// ─── What it was bound to ─────────────────────────────────────────────────────
+
+export interface UseRoll {
+  /** `2d8+3`, or a flat amount. */
+  text: string;
+  min: number;
+  max: number;
+}
+
+export interface UseDamagePart {
+  damageType: string;
+  roll: UseRoll;
+  critical: UseRoll;
+  /** The printed average, for an ordinary hit only. */
+  average?: number;
+}
+
+/** The one lasting application a use can leave. The preset's rules decide how it goes on and ends. */
+export interface UseLasting {
+  /** Import key of the core preset. */
+  preset: string;
+  conditions: StandardCondition[];
+  concentration: boolean;
+}
+
+export type UseResolution =
+  | { kind: "heal"; roll: UseRoll }
+  | { kind: "attack"; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
+  | {
+    kind: "save"; ability: PcAbility; dc: number;
+    damage?: { damageType: string; roll: UseRoll; onPass: "half" | "zero" };
+    lasting?: UseLasting;
+  };
+
+/** What only the table can see. Shown, never asked back. */
+export type UseTableFact = "touch" | "range" | "sight" | "area" | "humanoid";
+
+export interface UseTargeting {
+  who: "self" | "creature" | "humanoid";
+  /** Null where the area decides. */
+  max: number | null;
+  facts: UseTableFact[];
+}
+
+type PoolCommand = Extract<PcSheetCommand, { kind: "spendPool" | "restorePool" | "correctPool" }>;
+export type UseSheetCommand = Extract<PcSheetCommand, { kind: "cast" }> | (PoolCommand & { kind: "spendPool" });
+
+/** What the use does to the actor's own sheet. */
+export type UseSheetChange =
+  | { kind: "none" }
+  | { kind: "command"; command: UseSheetCommand }
+  /** Taken before. Run no command, and leave the counter alone on Undo. */
+  | { kind: "alreadyMarked"; poolId: PcPoolId };
+
+export interface BoundUse {
+  definition: UseDefinitionRef;
+  source: UseSource;
+  fingerprint: string;
+  name: string;
+  coverage: UseCoverage;
+  /** False while a definition only previews. */
+  applies: boolean;
+  /** `sheet`: read from the sheet alone, good for a draft. `record`: checked against the current record. */
+  checkedBy: "sheet" | "record";
+  actorTemplateId: number;
+  timing: Extract<PcTiming, "action" | "bonus action">;
+  castLevel?: number;
+  targeting: UseTargeting;
+  resolution: UseResolution;
+  payment: UsePayment;
+  sheet: UseSheetChange;
+}
+
+export type UseBinding = { ok: true; use: BoundUse } | { ok: false; refusal: UseRefusal };
+
+// ─── What is offered ──────────────────────────────────────────────────────────
+
+export interface UsePaymentOption {
+  payment: Exclude<UsePayment, { kind: "none" }>;
+  label: string;
+  castLevel?: number;
+  current: number;
+  capacity: number;
+  /** Whether it can be taken now. A spent one can still be chosen as already marked. */
+  available: boolean;
+}
+
+export interface UseEntry {
+  /** The Play key on a sheet. On a stat block, unique within it. */
+  key: string;
+  name: string;
+  source: UseSource;
+  timing: PcTiming;
+  coverage: UseCoverage;
+  applies: boolean;
+  definition?: UseDefinitionRef;
+  fingerprint?: string;
+  /** Every payment the sheet's rules allow. Empty when the use takes none, or is manual. */
+  payments: UsePaymentOption[];
+}
+
+// ─── The board as the viewer may read it ──────────────────────────────────────
+
+/** Give only what this seat may read. A creature it cannot see is left out. */
+export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGrave"> {
+  inReserve?: boolean;
+  affiliation?: Affiliation;
+  /** Read for the GM's seat only. */
+  creatureType?: string;
+}
+
+export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {
+  conditions: readonly { name: string }[];
+}
+
+export interface UseBoard {
+  seat: "gm" | "player";
+  /** Null outside a running fight. */
+  turn: TurnToken | null;
+  actor: UseActor;
+  /** Whether the current turn is the actor's. */
+  ownTurn: boolean;
+  /** Everyone who could be chosen, the actor included. */
+  participants: readonly UseParticipant[];
+}
+
+// ─── What follows ─────────────────────────────────────────────────────────────
+
+export type UseIssueCode =
+  | "notRunning" | "turnChanged" | "notOwnTurn" | "actorUnavailable"
+  | "noTarget" | "tooManyTargets" | "repeatedTarget" | "targetUnavailable" | "targetKind"
+  | "answer" | "range" | "unanswered";
+
+export interface UseIssue {
+  code: UseIssueCode;
+  message: string;
+  instanceId?: number;
+  /** For `range`: the damage part, when there are several. */
+  part?: number;
+}
+
+type RolledShare = Extract<DamageInput, { mode: "rolled" }>["share"];
+
+/** One target's part, before its own HP, defenses and immunities. */
+export type UseOutcome = UseMember & {
+  result?: UseAttackGrade | UseSaveMark;
+  effect:
+    | { kind: "none" }
+    | { kind: "heal"; amount: number }
+    /** Whole portions with the share to take of each, as the damage review reads them. */
+    | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };
+  /** Whether the lasting application is due. Independent of the damage it takes. */
+  affected: boolean;
+};
+
+export interface UsePreview {
+  /** `incomplete`: only answers are missing. `blocked`: something entered or chosen is not allowed. */
+  status: "ready" | "incomplete" | "blocked";
+  issues: UseIssue[];
+  /** Who applies it. A GM applies everything directly. */
+  route: "direct" | "gm";
+  use: BoundUse;
+  /** Set for each target whose answers are in. */
+  outcomes: UseOutcome[];
+  /** Null when it leaves none, or nobody is affected. */
+  lasting: (UseLasting & { recipients: UseMember[] }) | null;
+  /** The intent in one form: the actor filled in for a self use, marks in target order, unused answers left out. */
+  intent: UseIntent;
+}
+
+export type UseReview = { ok: true; preview: UsePreview } | { ok: false; refusal: UseRefusal };

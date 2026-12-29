@@ -1,0 +1,124 @@
+import type { PcFeatureId, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
+import type { WriteIssue, WriteValidation } from "../../../writeValidation.js";
+import type { SlotId } from "../combat/rosterTypes.js";
+import { isPlainObject } from "../../settings.js";
+import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseSource } from "./types.js";
+
+const MAX_TARGETS = 200;
+const MAX_TEXT = 256;
+const MAX_PARTS = 8;
+
+/**
+ * Read a use from a request. Only its shape is judged here: whether the grant, payment, targets and totals are allowed is
+ * for `reviewUse`. An unknown field is refused, so a client cannot send a result of its own and believe it counted.
+ */
+export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
+  const issues: WriteIssue[] = [];
+  const fail = (path: string, message: string) => {
+    issues.push({ path, message });
+  };
+  const object = (raw: unknown, path: string, keys: readonly string[]): Record<string, unknown> => {
+    if (!isPlainObject(raw)) {
+      fail(path, "Must be an object.");
+      return {};
+    }
+    for (const key of Object.keys(raw)) if (!keys.includes(key)) fail(path ? `${path}.${key}` : key, "Unknown field.");
+    return raw;
+  };
+  const text = (raw: unknown, path: string): string => {
+    if (typeof raw === "string" && raw.length > 0 && raw.length <= MAX_TEXT) return raw;
+    fail(path, "Must be text.");
+    return "";
+  };
+  const whole = (raw: unknown, path: string): number => {
+    if (Number.isSafeInteger(raw) && (raw as number) >= 0) return raw as number;
+    fail(path, "Must be a whole number of 0 or more.");
+    return 0;
+  };
+  const oneOf = <T extends string>(raw: unknown, path: string, options: readonly T[]): T => {
+    const found = options.find(option => option === raw);
+    if (!found) fail(path, `Must be one of ${options.join(", ")}.`);
+    return found ?? options[0];
+  };
+  const list = <T>(raw: unknown, path: string, max: number, read: (entry: unknown, path: string) => T): T[] => {
+    if (!Array.isArray(raw) || raw.length > max) {
+      fail(path, `Must be a list of at most ${max}.`);
+      return [];
+    }
+    return raw.map((entry, index) => read(entry, `${path}.${index}`));
+  };
+  const member = (raw: unknown, path: string): UseMember => {
+    const { instanceId, templateId } = object(raw, path, ["instanceId", "templateId"]);
+    return { instanceId: whole(instanceId, `${path}.instanceId`), templateId: whole(templateId, `${path}.templateId`) };
+  };
+
+  const readSource = (raw: unknown): UseSource => {
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "source.kind", ["pcSpell", "pcFeature", "creatureAction"]);
+    switch (kind) {
+      case "pcSpell": {
+        const { sourceId, spellId } = object(raw, "source", ["kind", "sourceId", "spellId"]);
+        return { kind, sourceId: text(sourceId, "source.sourceId") as PcSpellSourceId, spellId: text(spellId, "source.spellId") as PcSpellId };
+      }
+      case "pcFeature":
+        return { kind, featureId: text(object(raw, "source", ["kind", "featureId"]).featureId, "source.featureId") as PcFeatureId };
+      case "creatureAction": {
+        const { section, name } = object(raw, "source", ["kind", "section", "name"]);
+        return { kind, section: text(section, "source.section"), name: text(name, "source.name") };
+      }
+    }
+  };
+  const readPayment = (raw: unknown): UsePayment => {
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "payment.kind", ["none", "slot", "pool"]);
+    if (kind === "none") {
+      object(raw, "payment", ["kind"]);
+      return { kind };
+    }
+    const { poolId, marked } = object(raw, "payment", ["kind", "poolId", "marked"]);
+    if (typeof marked !== "boolean") fail("payment.marked", "Must be true or false.");
+    return { kind, poolId: text(poolId, "payment.poolId") as PcPoolId, marked: marked === true };
+  };
+  const readRolls = (raw: unknown): UseRolls => {
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "save"]);
+    switch (kind) {
+      case "heal": {
+        const { total } = object(raw, "rolls", ["kind", "total"]);
+        return { kind, ...(total !== undefined && { total: whole(total, "rolls.total") }) };
+      }
+      case "attack": {
+        const { grade, damage } = object(raw, "rolls", ["kind", "grade", "damage"]);
+        const graded = grade === undefined ? {} : { grade: oneOf(grade, "rolls.grade", ["hit", "miss", "critical"]) };
+        if (damage === undefined) return { kind, ...graded };
+        const by = oneOf(isPlainObject(damage) ? damage.by : undefined, "rolls.damage.by", ["rolled", "average"]);
+        const { totals } = object(damage, "rolls.damage", by === "rolled" ? ["by", "totals"] : ["by"]);
+        return { kind, ...graded, damage: by === "average" ? { by }
+          : { by, totals: list(totals, "rolls.damage.totals", MAX_PARTS, (entry, path) => entry === null ? null : whole(entry, path)) } };
+      }
+      case "save": {
+        const { damage, marks } = object(raw, "rolls", ["kind", "damage", "marks"]);
+        return { kind, ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }),
+          marks: list(marks, "rolls.marks", MAX_TARGETS, (entry, path) => {
+            const { instanceId, mark } = object(entry, path, ["instanceId", "mark"]);
+            return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
+          }) };
+      }
+    }
+  };
+
+  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls"]);
+  if (input.version !== 1) fail("version", "Must be 1.");
+  const definition = object(input.definition, "definition", ["key", "revision"]);
+  const turn = object(input.turn, "turn", ["runId", "turnGeneration", "slotId"]);
+  const intent: UseIntent = {
+    version: 1,
+    // An unknown key matches no bound use, so `reviewUse` answers it like any other changed rule.
+    definition: { key: text(definition.key, "definition.key") as UseDefinitionKey, revision: whole(definition.revision, "definition.revision") },
+    source: readSource(input.source),
+    fingerprint: text(input.fingerprint, "fingerprint"),
+    actor: member(input.actor, "actor"),
+    payment: readPayment(input.payment),
+    turn: { runId: text(turn.runId, "turn.runId"), turnGeneration: whole(turn.turnGeneration, "turn.turnGeneration"), slotId: text(turn.slotId, "turn.slotId") as SlotId },
+    targets: list(input.targets, "targets", MAX_TARGETS, member),
+    rolls: readRolls(input.rolls),
+  };
+  return issues.length ? { ok: false, issues } : { ok: true, value: intent };
+}

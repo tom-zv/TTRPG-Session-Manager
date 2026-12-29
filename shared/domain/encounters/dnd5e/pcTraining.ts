@@ -27,7 +27,7 @@ const HASH_WIDTH = 11;
 const HASHED_KEY = new RegExp(`^(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?)?#[0-9a-z]{${HASH_WIDTH}}$`, "u");
 
 /** A 53-bit hash (two 32-bit FNV/murmur-style mixes) of a string, in base 36. */
-function hashOf(text: string): string {
+export function hashOf(text: string): string {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (const char of text) {
     const code = char.codePointAt(0)!;
