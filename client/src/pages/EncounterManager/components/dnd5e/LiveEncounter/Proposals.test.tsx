@@ -482,14 +482,15 @@ test("Bless on an enemy goes to the GM", async () => {
   expect(requests()).toEqual([]);
 });
 
-function fullSheet() {
+function fullSheet(tab = "play") {
   installMatchMedia(390, { pointer: "coarse" });
   server.use(
     http.get("/api/campaigns", () => json({ campaigns: [campaign] })),
     http.get("/api/dnd5e/entities/mine/:id", () => json({ entity: pc })),
     http.get(ITEM_LISTS, () => json({ items: [] })),
+    http.get("/api/dnd5e/pc-options/:id", () => json({ message: "Not found" }, 404)),
   );
-  const route = `/compendium?entity=${pc.templateId}&tab=play&view=mine`;
+  const route = `/compendium?entity=${pc.templateId}&tab=${tab}&view=mine`;
   renderWithProviders(<><AppRoutes /><RouterProbe /></>, { user: player, campaigns: [campaign], route });
   return { user: userEvent.setup(), route };
 }
@@ -502,7 +503,7 @@ test("the full sheet opens the actor on the current board once, even after Back 
   await user.click(await screen.findByRole("button", { name: /Fireball.*Cleric/ }));
   const form = await review();
   expect(currentUrl()).toBe(`/encounter-manager/${campaign.id}`);
-  await user.click(form.getByRole("button", { name: "Cancel" }));
+  await user.click(form.getByRole("button", { name: "Close action" }));
   await go(-1);
   await waitFor(() => expect(currentUrl()).toBe(route));
   await go(1);
@@ -521,5 +522,16 @@ test("the full sheet cannot launch on another copy when the bound PC leaves", as
   await user.click(await screen.findByRole("button", { name: "Use in encounter" }));
   expect(await screen.findByText(/no longer act in this encounter/i)).toBeVisible();
   expect(screen.queryByRole("region", { name: "Use a spell or ability" })).toBeNull();
+  expect(requests()).toEqual([]);
+});
+
+test("a spell on the full sheet reaches its own review without casting or guessing another slot", async () => {
+  const { user } = fullSheet("spells");
+  await user.click(await screen.findByRole("button", { name: "Use in encounter: Fireball" }));
+  const form = await review();
+  expect(form.getByRole("option", { name: /Level 3 spell slots/, selected: true })).toBeInTheDocument();
+  expect(form.getByRole("checkbox", { name: "I already used this slot" })).not.toBeChecked();
+  expect(form.getByRole("button", { name: "Send to GM" })).toBeDisabled();
+  expect(commands).toEqual([]);
   expect(requests()).toEqual([]);
 });
