@@ -2,6 +2,7 @@ import type { PcAbility, PcFeatureId, PcPoolId, PcSheetCommand, PcSpellId, PcSpe
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { Affiliation, TurnToken } from "../combat/rosterTypes.js";
+import type { HeldConcentration } from "../combat/applications.js";
 import type { DamagePortion, DamageInput } from "../combat/damageResolution.js";
 
 /**
@@ -22,7 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/cure-wounds" | "xphb/fireball" | "xphb/hold-person" | "xphb/ray-of-sickness" | "xphb/second-wind"
+  | "xphb/bless" | "xphb/cure-wounds" | "xphb/fireball" | "xphb/hold-person" | "xphb/ray-of-sickness" | "xphb/second-wind"
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles";
 
 export interface UseDefinitionRef {
@@ -77,7 +78,9 @@ export type UseRolls =
     /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
     damage?: { by: "rolled"; totals: (number | null)[] } | { by: "average" };
   }
-  | { kind: "save"; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] };
+  | { kind: "save"; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] }
+  /** Nothing to roll or mark. Every target takes the lasting effect. */
+  | { kind: "buff" };
 
 /** One action as a draft holds it and a request carries it. The use's own ID belongs to the request. */
 export interface UseIntent {
@@ -93,6 +96,11 @@ export interface UseIntent {
   /** In the order chosen. Empty for a use on oneself is filled in. */
   targets: UseMember[];
   rolls: UseRolls;
+  /**
+   * What the actor stops concentrating on for this use, exactly as `UseBoard.held` gave it when the person agreed. Only for
+   * a use that takes concentration while something is held. Left out otherwise.
+   */
+  replaces?: HeldConcentration;
 }
 
 // ─── What it was bound to ─────────────────────────────────────────────────────
@@ -127,7 +135,8 @@ export type UseResolution =
     kind: "save"; ability: PcAbility; dc: number;
     damage?: { damageType: string; roll: UseRoll; onPass: "half" | "zero" };
     lasting?: UseLasting;
-  };
+  }
+  | { kind: "buff"; lasting: UseLasting };
 
 /** What only the table can see. Shown, never asked back. */
 export type UseTableFact = "touch" | "range" | "sight" | "area" | "humanoid";
@@ -219,6 +228,8 @@ export interface UseBoard {
   ownTurn: boolean;
   /** Everyone who could be chosen, the actor included. */
   participants: readonly UseParticipant[];
+  /** What the actor concentrates on now. Left out reads as nothing. */
+  held?: HeldConcentration;
 }
 
 // ─── What follows ─────────────────────────────────────────────────────────────
@@ -226,6 +237,8 @@ export interface UseBoard {
 export type UseIssueCode =
   | "notRunning" | "turnChanged" | "notOwnTurn" | "actorUnavailable"
   | "noTarget" | "tooManyTargets" | "repeatedTarget" | "targetUnavailable" | "targetKind"
+  /** Agreement to end what the actor concentrates on is missing, or is about something else. */
+  | "concentration"
   | "answer" | "range" | "unanswered";
 
 export interface UseIssue {

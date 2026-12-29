@@ -3,7 +3,7 @@ import type { DnD5eEntityState } from "./entity.js";
 import type { UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
-import { projectEffects } from "./combat/applications.js";
+import { heldConcentration, projectEffects } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
 
@@ -40,7 +40,8 @@ export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
   members: readonly DnD5eEntityState[], profileOf: (id: number) => IdentityProfile | undefined,
 ): UseBoard {
-  const effects = projectEffects(normalizeEffects(board), actor.instanceId);
+  const state = normalizeEffects(board);
+  const effects = projectEffects(state, actor.instanceId);
   return {
     seat: gm ? "gm" : "player",
     turn: turnToken(board, runId),
@@ -50,5 +51,6 @@ export function actionBoardFacts(
       instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
       affiliation: directBenefitTarget(row, profileOf(row.templateId)) ? "ally" : row.affiliation,
     })),
+    held: heldConcentration(state, actor.instanceId),
   };
 }
