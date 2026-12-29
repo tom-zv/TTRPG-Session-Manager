@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcAttack, PcBuild, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcHasBranchEffects } from 'shared/domain/encounters/dnd5e/pcAcquire/marks.js';
 import { pcBuildOrigin, pcCatalogOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -120,7 +120,6 @@ async function world(records: PinnedRecords, earlier?: Parameters<typeof pinnedW
 }
 const named = (sheet: PcSheet, name: string): PcFeature => sheet.build.features.find(feature => feature.name === name)!;
 const resistances = (sheet: PcSheet) => (sheet.entity.resistances ?? []).map(entry => entry.damageType + (entry.conditionNote ? ` (${entry.conditionNote})` : ''));
-const spells = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source => source.spells.map(spell => `${spell.name} ${source.ability}`));
 
 describe.skipIf(!existsSync(join(pinnedData, 'feats.json')))('choices the books state only in their text', () => {
   const WILD = ['class:barbarian|xphb', 'subclass:wild heart|barbarian|xphb|xphb'] as const;
@@ -178,70 +177,6 @@ describe.skipIf(!existsSync(join(pinnedData, 'feats.json')))('choices the books 
     const jumping = await change('Bestial Soul', [soul('extended-jump')]);
     expect([jumping.calculated.speeds, named(jumping, 'Bestial Soul').choices[0].selections[0].key]).toEqual([{ walk }, 'extended-jump']);
     await steady();
-  });
-
-  // The subclass asks for the cantrip, as before; Dread Allegiance asks the god, which gives the resistance.
-  describe('Dread Allegiance', () => {
-    const SCION = ['class:rogue|xphb', 'subclass:scion of the three|rogue|xphb|frhof'] as const;
-    const FEATURE = 'subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof';
-    const rogue = () => ({ classFile: pinnedClasses(['rogue', 'XPHB', 'Scion of the Three|FRHoF']) });
-    const GODS = { bane: ['bane-minor-illusion', 'Bane (Minor Illusion)'], myrkul: ['myrkul-chill-touch', 'Myrkul (Chill Touch)'] } as const;
-    const god = (name: keyof typeof GODS) => branch('dread-allegiance', GODS[name][0], GODS[name][1]);
-
-    /** A Scion 3 with Chill Touch, an attack rolled with it and a note on it, from before the import of the question, then imported. */
-    async function heldScion() {
-      const made = await world(rogue(), unasked(FEATURE));
-      const id = await made.createSpell('Chill Touch', false, 0, false, 'XPHB');
-      const picked = await made.level(3, ...SCION, { 'Scion of the Three': [picks('spells-1-innate-3-1', ['new-1', 'Chill Touch', { spellId: id }])] }, true);
-      const [source] = picked.build.spellSources;
-      const attack = { id: 'attack-1' as PcAttack['id'], name: 'Chill Touch', timing: 'action', roll: { kind: 'spell', sourceId: source.id, spellId: source.spells[0].id, roll: 'attack' },
-        damage: [{ type: 'necrotic', dice: { count: 1, sides: 10 } }], notes: 'Cold hand' } satisfies PcAttack;
-      await made.save({ expectedRevision: picked.revisions.build, build: { ...picked.build, attacks: [attack] } }).expect(200);
-      const held = await made.read();
-      await made.load(rogue());
-      const update = async () => {
-        const { body } = await made.command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await made.read()).revisions.build } }).expect(200);
-        const { refreshIssues } = body as PcSheet;
-        const { build } = await made.read();
-        // What the subclass gave: the same copy of the cantrip, its answer, and the attack and note that use it.
-        expect([refreshIssues ?? [], build.spellSources, build.attacks, build.classes[0].subclass?.choices]).toEqual([[], held.build.spellSources, held.build.attacks, held.build.classes[0].subclass?.choices]);
-        return made.read();
-      };
-      return { ...made, held, update };
-    }
-
-    test('updated before a god is chosen, the held cantrip stays as it is, also at a second Update', async () => {
-      const { held, update, open, change, steady, undo, byKey } = await heldScion();
-      expect(spells(held)).toEqual(['Chill Touch int']);
-      expect((await steady()).build).toEqual(held.build);
-      const once = await update();
-      expect(resistances(once)).toEqual([]);
-      expect(await open('Dread Allegiance')).toEqual(['branch.dread-allegiance']);
-      expect((await update()).build).toEqual(once.build);
-      const myrkul = await change('Dread Allegiance', [god('myrkul')]);
-      expect([resistances(myrkul), spells(myrkul), myrkul.build.attacks]).toEqual([['necrotic'], ['Chill Touch int'], held.build.attacks]);
-      await steady();
-      const undone = await undo(3, await Promise.all([...SCION, FEATURE].map(byKey)));
-      expect([resistances(undone), spells(undone), undone.build.features.some(feature => feature.name === 'Dread Allegiance')]).toEqual([[], [], false]);
-      expect(undone.build.attacks).toMatchObject([{ name: 'Chill Touch', notes: 'Cold hand', roll: { kind: 'manual' } }]);
-    });
-
-    test('a god chosen before the Update gives its resistance alone, also one that does not match the cantrip', async () => {
-      const { update, change } = await heldScion();
-      for (const [name, type] of [['myrkul', 'necrotic'], ['bane', 'psychic']] as const) {
-        const chosen = await change('Dread Allegiance', [god(name)]);
-        expect([resistances(chosen), spells(chosen)]).toEqual([[type], ['Chill Touch int']]);
-        expect(resistances(await update())).toEqual([type]);
-      }
-    });
-
-    test('without Dread Allegiance on the sheet, Update leaves the cantrip and adds no god', async () => {
-      const { update, read, save } = await heldScion();
-      const { build, revisions } = await read();
-      await save({ expectedRevision: revisions.build, build: { ...build, features: build.features.filter(feature => feature.name !== 'Dread Allegiance') } }).expect(200);
-      const updated = await update();
-      expect([updated.build.features.some(feature => feature.name === 'Dread Allegiance'), resistances(updated)]).toEqual([false, []]);
-    });
   });
 
   test('a resistance of an aura or an infused armor carries its note, and Planar Wanderer\'s changes alone', async () => {

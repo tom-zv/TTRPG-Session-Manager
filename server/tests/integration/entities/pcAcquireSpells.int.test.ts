@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogSuggestion } from 'shared/DTO/pcCatalog/types.js';
 import type { PcChangeEntity } from 'shared/DTO/pcSheets/changePlan.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcAttack, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -359,6 +359,27 @@ describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
     const saved = await app.saved([{ ...app.asks(updated, dread, choose(gods[0][0]), feature.id), keys: [] }]);
     expect(saved.build.spellSources).toEqual(updated.build.spellSources);
     expect(pcSpellMarks(saved.build.features.find(row => row.id === feature.id)!.source)).toEqual(pcSpellMarks(feature.source));
+  });
+
+  test('an attack rolled with the earlier pick keeps its link through both Updates and its note once the god changes', async () => {
+    const app = await scion('XPHB', earlier);
+    const held = await app.take([picks(oldPick, ['picked', 'Minor Illusion', { spellId: app.spells[0] }])]);
+    const [source] = held.build.spellSources;
+    const attack = { id: 'attack-1' as PcAttack['id'], name: 'Phantom blade', timing: 'action', notes: 'Cold hand',
+      roll: { kind: 'spell', sourceId: source.id, spellId: source.spells[0].id, roll: 'attack' },
+      damage: [{ type: 'psychic', dice: { count: 1, sides: 10 } }] } satisfies PcAttack;
+    held.build.attacks.push(attack);
+    let sheet = await app.saved([], { build: held.build });
+    await app.load(app.data);
+    const feature = sheet.build.features.find(row => row.source.catalogId === app.dread.id)!;
+    for (const originRef of [`subclass:${ID}`, `feature:${feature.id}`]) {
+      await app.command({ kind: 'refreshOrigin', originRef, expected: { build: sheet.revisions.build } }).expect(200);
+      sheet = await app.read();
+      expect(sheet.build.attacks).toMatchObject([attack]);
+    }
+    const dread = await app.detail(app.dread.id, app.owner.token);
+    const switched = await app.saved([app.asks(sheet, dread, choose(gods[2][0]), feature.id)]);
+    expect(switched.build.attacks).toMatchObject([{ name: 'Phantom blade', notes: 'Cold hand', roll: { kind: 'manual' } }]);
   });
 
   test('changing allegiance before reviewing the new import replaces the old subclass pick too', async () => {
