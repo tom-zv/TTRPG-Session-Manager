@@ -16,6 +16,7 @@ import {
   FiAlertTriangle,
   FiArrowLeft,
   FiCheck,
+  FiCheckSquare,
   FiClock,
   FiCode,
   FiColumns,
@@ -99,6 +100,7 @@ interface NoteEditorProps {
   onOpenBeside?: (path: string, fragment: string | undefined) => void;
   /** Where the editing commands go, such as the note's header; they stay above the text without it. */
   commandsSlot?: HTMLElement | null;
+  onCheckCues?: (button: HTMLButtonElement) => void;
   /** Opens the note's earlier versions; without it there is no such command. */
   onOpenHistory?: (button: HTMLButtonElement) => void;
   /** Seed the initial undo step from `session.draft.saved` when opening a newly templated note. */
@@ -268,6 +270,7 @@ export function NoteEditor({
   onOpenNewTab,
   onOpenBeside,
   commandsSlot,
+  onCheckCues,
   onOpenHistory,
   initialUndoFromEmpty = false,
   isCovered = false,
@@ -1577,6 +1580,17 @@ export function NoteEditor({
           aria-pressed={sourceMode}
           onClick={() => setSourceMode(!sourceMode)}
         />
+        {onCheckCues && (
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            icon={<FiCheckSquare aria-hidden="true" />}
+            aria-label="Check cues"
+            title="Check cues"
+            onClick={event => onCheckCues(event.currentTarget)}
+          />
+        )}
         {onOpenHistory && (
           <Button
             size="sm"

@@ -1144,6 +1144,7 @@ export function NoteView({
                 onOpenNewTab={onOpenNewTab}
                 onOpenBeside={onOpenBeside}
                 commandsSlot={commandsSlot}
+                onCheckCues={editable ? checkNow : undefined}
                 onOpenHistory={editable ? openHistory : undefined}
                 initialUndoFromEmpty={currentEdit.id === undoBaseFor.current}
                 loadError={note.isError ? note.error.message : null}
