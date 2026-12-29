@@ -1,5 +1,6 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeatureChoice, PcOriginCustom, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { demonHunterSubclass } from "../pcSubclasses.js";
 import { pcLegacyChoiceCategory, type PcTrainingCategory, pcTypedTraining } from "../pcTraining.js";
 import { isClassFeatureKind, type PcAcquireContext, storedAnswers } from "./origins.js";
 
@@ -154,8 +155,9 @@ export function pcBranchChoices(option: PcCatalogOptionDetail, answers: readonly
         ? choices.flatMap(choice => visibleTargets(choice as LinkedChoice).map(target => target.name)).join(" and ") : undefined;
       return { value: alternative.id, label: named || alternative.label, ...(alternative.level !== undefined ? { level: alternative.level } : {}) };
     });
+    const level = pcBranchLevel(option, group);
     return {
-      kind: "proficiency" as const, key: `${PC_BRANCH_CHOICE}${group.id}`, count: 1, values, ...(group.level !== undefined ? { level: group.level } : {}),
+      kind: "proficiency" as const, key: `${PC_BRANCH_CHOICE}${group.id}`, count: 1, values, ...(level !== undefined ? { level } : {}),
       ...(group.allowances ? { allowances: group.allowances } : {}),
       // The printed feature's own questions often share its name: this one says it is between the feature and its replacement.
       label: values.length > 0 ? group.printed === undefined ? group.label : `${group.label} or its replacement` : noneAvailable(group.label),
@@ -164,6 +166,10 @@ export function pcBranchChoices(option: PcCatalogOptionDetail, answers: readonly
 }
 
 type Group = NonNullable<PcCatalogOptionDetail["metadata"]["groups"]>[number];
+
+/** The Demon Hunter is fixed at 1, but the column belongs to its level 3 spells, even on older imports. */
+export const pcBranchLevel = (option: PcCatalogOptionDetail, group: Group) =>
+  group.id === "spell-package" && demonHunterSubclass(option) ? 3 : group.level;
 
 /** Whether another group's answer turns this question off (`unless`): it is not asked and selects nothing. */
 const turnedOff = ({ unless }: Group, selected: ReadonlyMap<string, string>) =>
@@ -180,7 +186,7 @@ export const PC_CLASS_OPTION_KINDS: readonly PcCatalogKind[] = ["class", "subcla
 export function pcAskedAnswers(option: PcCatalogOptionDetail, answers: PcFeatureChoice[], classLevel?: number): PcFeatureChoice[] {
   const selected = pcSelectedBranches(option, answers);
   const above = classLevel !== undefined && PC_CLASS_OPTION_KINDS.includes(option.kind) ? classLevel : Infinity;
-  const off = new Set((option.metadata.groups ?? []).filter(group => turnedOff(group, selected) || (group.level ?? 0) > above).map(group => group.id));
+  const off = new Set((option.metadata.groups ?? []).filter(group => turnedOff(group, selected) || (pcBranchLevel(option, group) ?? 0) > above).map(group => group.id));
   // Potent Stone also opens new answers to the original level 3 question. Undo releases
   // their acquired senses and training alongside the separate level 10 question.
   if (option.metadata.wizardRule === "stone") {

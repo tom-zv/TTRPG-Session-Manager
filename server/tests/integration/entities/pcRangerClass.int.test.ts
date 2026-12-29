@@ -39,16 +39,21 @@ async function world(gear = false) {
   const base = records("items-base");
   const items = gear ? records("items").item.filter(revised) : [];
   const app = await pinnedWorld({
-    classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"], ["demonhunter", "WoW"]),
+    classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]),
     throughLevel: 2, baseItems: [...base.baseitem, ...items.filter(row => row.name === "Dice Set")],
     backgrounds: gear ? records("backgrounds").background.filter(row => revised(row) && ["Soldier", "Guard"].includes(row.name)) : [],
   });
   const options = await app.previewOptions();
   const klass = (name: string) => options.find(row => row.kind === "class" && row.name === name)!;
+  const direct = pcBuildOrigin(options.find(row => row.kind === "subclass" && row.name === "Demon Hunter")!);
   const start = async (option: PcCatalogOptionDetail, level = 1) => {
     const sheet = await app.read();
     const { build } = app.levelTo(sheet, option, level);
-    return app.saved([app.asks({ build, entity: sheet.entity }, option, [mastery])], { build });
+    if (option.name === "Demon Hunter" && level === 1) build.classes[0].subclass = direct;
+    const acquire = [app.asks({ build, entity: sheet.entity }, option, [mastery])];
+    await app.save({ expectedRevision: sheet.revisions.build, build, acquire,
+      ...(option.name === "Demon Hunter" && level === 1 && !sheet.play.grantedLevel && { earlyDemonHunter: true }) }).expect(200);
+    return app.read();
   };
   const soldier = async () => {
     const option = await app.option("background", "Soldier");
@@ -69,7 +74,7 @@ async function world(gear = false) {
     const catalog = (response.body as ItemListResult).items;
     return (name: string) => ({ name, quantity: name === "Arrow" ? 20 : 1, itemId: catalog.find(item => item.name === name)!.id });
   };
-  return { ...app, options, klass, start, soldier, importItems };
+  return { ...app, options, klass, direct, start, soldier, importItems };
 }
 
 function acquire(build: PcBuild, entity: PcSheet["entity"], option: PcCatalogOptionDetail, classId = second, selections?: PcFeatureChoice[]) {
@@ -233,7 +238,10 @@ describe.skipIf(!existsSync(pinnedData))("Ranger, Hunter and Demon Hunter", () =
     expect(choices.find(choice => choice.key === mastery.key)).toMatchObject({ count: 2 });
     const skill = picks("multiclass-skill-1", ["survival", "Survival"]);
     const request = acquire(build, first.entity, next, second, [skill, mastery]);
-    const sheet = await app.saved([request], { build });
+    if (name === "Demon Hunter") build.classes[1].subclass = app.direct;
+    await app.save({ expectedRevision: first.revisions.build, build, acquire: [request],
+      ...(name === "Demon Hunter" && { earlyDemonHunter: true }) }).expect(200);
+    const sheet = await app.read();
     expect(sheet.build.classes[1]).toMatchObject({ hitDie: 10, origin: { choices: expect.arrayContaining([expect.objectContaining(skill), mastery]) } });
     expect(sheet.build.saves).toEqual(first.build.saves);
     expect(sheet.build.skills).toMatchObject({ survival: { rank: "proficient" } });

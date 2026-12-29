@@ -5,6 +5,7 @@ import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup, parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { asToken } from "../../support/http.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
@@ -18,7 +19,7 @@ const demonSpells = ["Chaos Nova", "Collapsing Star", "Consume Soul", "Demon Spi
 
 async function rangerWorld() {
   const made = await pinnedWorld({
-    classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"], ["demonhunter", "WoW"]), throughLevel: 1,
+    classFile: pinnedClasses(["ranger", "XPHB"], ["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]), throughLevel: 1,
   });
   const lookup: unknown = JSON.parse(readFileSync(lookupFile, "utf8"));
   const classLookup = buildSpellClassLookup(lookup);
@@ -42,8 +43,9 @@ async function rangerWorld() {
     const option = await made.option("class", klass);
     const plan = made.levelTo(sheet, option, 1);
     plan.build.classes[0].hitDie = 10;
+    if (klass === "Demon Hunter") plan.build.classes[0].subclass = pcBuildOrigin(await made.option("subclass", klass));
     return made.save({
-      ...plan, build: { ...plan.build, levels: [{ classId: ID, level: 1, spells: [spellId] }],
+      ...plan, ...(klass === "Demon Hunter" && { earlyDemonHunter: true }), build: { ...plan.build, levels: [{ classId: ID, level: 1, spells: [spellId] }],
         spellSources: [{ classId: ID, id: sourceId, origin: { name: klass, catalogId: option.id },
           spells: [{ name, spellId, id: "first" as PcSpellId, level: 1, availability: "preparable" }] }] },
       levelPreparation: { classId: ID, spellIds: [spellId], expectedPlay: sheet.revisions.play },

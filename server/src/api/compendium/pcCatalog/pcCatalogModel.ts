@@ -18,7 +18,7 @@ function visibleOptions(scope: PcCatalogVisibility) {
   const visibility = pcCatalogOptionVisibility("o", scope);
   return {
     sql: `WITH visible_options AS (
-        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content,
+        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content, o.import_key,
           ${pcCatalogOriginSql("o")} AS origin
         FROM dnd5e.pc_catalog_options o WHERE ${visibility.sql}
       )`,
@@ -73,15 +73,21 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
   }
   if (query.parentId !== undefined) {
     // A class's subclass list also holds those of the classes that lend it theirs (World of Warcraft).
+    // Keep the stored mention for old loans. Filter both custom children and new loans before counting.
+    const direct = query.kind === "subclass" ? ` AND (
+        NOT (p.origin = 'imported' AND p.import_key = 'class:demon hunter|wow')
+        OR (o.origin = 'imported' AND o.import_key = 'subclass:demon hunter|demon hunter|wow|wow')
+      )` : "";
     const lent = query.kind === "subclass" ? ` OR p.id IN (
         SELECT l.target_id FROM dnd5e.pc_catalog_relations l
         JOIN visible_options c ON c.id = l.option_id AND c.kind = 'class'
         WHERE l.option_id = ? AND l.relation = 'mention' AND l.grants_subclass = 1 AND l.target_kind = 'class'
+          AND NOT (c.origin = 'imported' AND c.import_key = 'class:demon hunter|wow')
       )` : "";
     conditions.push(`EXISTS (
       SELECT 1 FROM dnd5e.pc_catalog_relations r
       JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
-      WHERE r.option_id = o.id AND r.relation = 'parent' AND (p.id = ?${lent})
+      WHERE r.option_id = o.id AND r.relation = 'parent' AND (p.id = ?${direct}${lent})
     )`);
     params.push(query.parentId, ...lent ? [query.parentId] : []);
   }

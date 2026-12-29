@@ -9,6 +9,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { druidCircleIssue } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { druidWalkerGrant } from "./pcDruidGrants.js";
@@ -29,7 +30,7 @@ import {
 import { pcSettledOriginTexts, pcWithoutLostOriginTexts, type PcTextOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import {
-  pcAdoptsHeld, pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches, pcAskedAnswers, pcRepeatedNames,
+  pcAdoptsHeld, pcBranchLevel, pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches, pcAskedAnswers, pcRepeatedNames,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcFollowedPackages, pcFollowedPicks, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
@@ -128,7 +129,8 @@ function groupAnswerIssue(
     const group = option.metadata.groups.find(candidate => answer.key === `branch.${candidate.id}`);
     if (!group || held?.key === picked.key) continue;
     const reached = CLASS_OPTION_KINDS.includes(option.kind) ? classLevel ?? total : total;
-    if (group.level !== undefined && group.level > reached) return { at, field: "key", message: `The character answers this at level ${group.level}.` };
+    const level = pcBranchLevel(option, group);
+    if (level !== undefined && level > reached) return { at, field: "key", message: `The character answers this at level ${level}.` };
     const opens = group.alternatives.find(alternative => alternative.id === picked.key)?.level;
     if (opens !== undefined && opens > (classLevel ?? total)) return { at, field: "selections.0.key", message: `The character can choose this from level ${opens}.` };
     if (pcHeldElsewhere(option, group.id, selected).has(picked.key)) return { at, field: "selections.0.key", message: "Another choice of this option already has this answer." };
@@ -2466,6 +2468,17 @@ export class BuildResolver {
         ...(entry.subclass ? { subclass: await this.buildOrigin(entry.subclass, previous?.subclass, `${path}.subclass`, ["subclass"]) } : {}),
       }, previous));
       const resolved = classes[index];
+      // A redacted subclass looks fixed in the preview. Only the server can identify an old loan on Undo.
+      const held = previous?.subclass?.catalogId;
+      const parent = resolved.origin.catalogId;
+      if (held && previous.level >= 3 && resolved.level < 3 && resolved.subclass?.catalogId === held
+        && parent && parent === previous.origin.catalogId && holdsDemonHunter(resolved, await this.ownedDetail(parent))) {
+        const loan = await this.ownedDetail(held);
+        if (loan?.parent && loan.parent.id !== parent) {
+          delete resolved.subclass;
+          delete resolved.rules?.subclassSpellcasting;
+        }
+      }
       const circle = resolved.subclass?.catalogId;
       if (circle !== undefined && circle !== previous?.subclass?.catalogId) {
         const issue = druidCircleIssue(resolved, await this.option(circle));

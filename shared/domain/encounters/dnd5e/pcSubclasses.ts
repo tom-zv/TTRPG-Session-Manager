@@ -1,4 +1,11 @@
-import type { PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionSummary, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+
+/** WoW pp16–17. Only the printed subclass under this exact class can be fixed at creation. */
+export const demonHunterSubclass = (option: PcCatalogOptionSummary) =>
+  option.kind === "subclass" && option.origin === "imported" && option.name === "Demon Hunter" && option.source === "WoW";
+
+export const directDemonHunter = (option: PcCatalogOptionSummary, parentId: number | undefined) =>
+  parentId !== undefined && option.parent?.id === parentId && demonHunterSubclass(option);
 
 /**
  * The classes whose subclasses a class also offers: a World of Warcraft class prints that it uses another

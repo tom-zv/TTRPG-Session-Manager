@@ -421,6 +421,7 @@ const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
+    earlyDemonHunter: optional(confirmed),
     paladinOath: optional(taggedVariant("kind", {
       earlyHero: object({ kind: choices("earlyHero"), approved: choices(true) }),
       fall: object({ kind: choices("fall"), approved: choices(true) }),
@@ -435,7 +436,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
     scoresCountForMaximum: optional(confirmed), originTexts: optional(confirmed),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, levelPreparation: preparing, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts, mysticReplacements, paladinOath } = value as PcBuildSave;
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, levelPreparation: preparing, confirmedMaximum: confirmedHp, typedMaximum, scoresCountForMaximum, originTexts, mysticReplacements, paladinOath, earlyDemonHunter } = value as PcBuildSave;
   // A typed total is a statement about the maximum sent with it, never inferred from a note.
   if (typedMaximum && (!isPlainObject(entity) || entity.hp === undefined)) {
     return { ok: false, issues: [issue("typedMaximum", "A typed maximum needs entity.hp.")] };
@@ -452,6 +453,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
     ...(scoresCountForMaximum ? { scoresCountForMaximum } : {}),
     ...(originTexts ? { originTexts } : {}),
     ...(paladinOath ? { paladinOath } : {}),
+    ...(earlyDemonHunter ? { earlyDemonHunter } : {}),
   };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);

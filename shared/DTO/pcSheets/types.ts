@@ -951,6 +951,8 @@ export interface PcAcquireRequest {
 
 export interface PcBuildSave {
   paladinOath?: PaladinOathDecision;
+  /** DM permission for a new Demon Hunter with fewer than three levels available. */
+  earlyDemonHunter?: true;
   expectedRevision: number;
   /** Fill open places on this newly advanced class, in selection order, under the same lock as the level. */
   levelPreparation?: { classId: PcClassId; spellIds: number[]; expectedPlay: number };

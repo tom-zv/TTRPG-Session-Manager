@@ -57,9 +57,16 @@ const rangerNames = ["Ranger", "Hunter", "Demon Hunter"];
 const rangerPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
   && ((row.name === "Ranger" && row.source === "XPHB") || (row.name === "Hunter" || row.name === "Demon Hunter") && row.source === "WoW");
 
+export const demonHunterPrinting = (row?: PcCatalogOptionIdentity | null) =>
+  row?.name === "Demon Hunter" && rangerPrinting(row);
+
 export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
 export const rangerMarks = (option: PcCatalogOptionDetail): string[] =>
   rangerPrinting(option) ? [RANGER_MARK + option.name] : [];
+
+export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentity | null) =>
+  entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")
+  || (linked?.id === entry.origin.catalogId && demonHunterPrinting(linked));
 
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [

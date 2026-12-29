@@ -46,6 +46,7 @@ import { isPaladinChoice } from "shared/domain/encounters/dnd5e/pcPaladin/choice
 import { bloodReserve } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { paladinAfterLevel, restoreStyleCantrips } from "shared/domain/encounters/dnd5e/pcPaladin/styleCantrips.js";
 import { paladinChoiceOnLockedSheet } from "./pcPaladinChoice.js";
+import { checkDemonHunter } from "./pcDemonHunter.js";
 import { resolvePaladinOath } from "./pcPaladinOath.js";
 import { paladinCastFacts } from "./pcPaladinTurn.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -210,6 +211,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const lowered = owedLowered(sent, owed, previous?.originScores?.base);
     let resolved = detachRemovedClasses(stored, await resolver.build(requested, previous, sent), currentDomain);
+    const available = pcAvailableLevel(previous ?? initialPcBuild(currentDomain), locked.row.play ?? initialPcPlayState());
+    await checkDemonHunter(resolver, stored, resolved, save, available);
     // A lower class must not regain its old higher-level picks.
     if (previous) resolved = await resolver.loweredClasses(previous, resolved);
     // A feat held through a lowered character level loses the mastery picks it stored of awards above it; one sent anew is
@@ -275,8 +278,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     await picks.refuse(resolver, state.build, save.acquire);
     state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
     state = { ...state, build: await resolver.turnedDownMarks(previous, state) };
-    state = { ...state, build: await resolvePaladinOath(resolver, stored, state.build, save, currentDomain.alignment,
-      pcAvailableLevel(previous ?? initialPcBuild(currentDomain), locked.row.play ?? initialPcPlayState())) };
+    state = { ...state, build: await resolvePaladinOath(resolver, stored, state.build, save, currentDomain.alignment, available) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { levelPreparation: save.levelPreparation, unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution, scoresCount: save.scoresCountForMaximum },
       async final => {

@@ -36,7 +36,8 @@ import { deathKnight } from "./pcPaladin/traits.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
-import { pcSubclassLevel } from "./pcSubclasses.js";
+import { holdsDemonHunter } from "./pcClassPrintings.js";
+import { directDemonHunter, pcSubclassLevel } from "./pcSubclasses.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { pcConstitutionChange, pcConstitutionWithItems, pcItemHitPoints } from "./pcVitals.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
@@ -602,8 +603,10 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   let lowered: PcClass = { ...entry, level };
   const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), { aboveLevel: level });
   lowered.origin = answersThroughLevel(pcTraitsThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level), option, level);
-  // A saved borrowed oath still leaves with level 3. Only the hero's fixed oath starts at creation.
-  const arrives = deathKnight(entry) && (!subclass || subclass.metadata.paladin === "ebon") ? 1 : subclassLevel(option);
+  // The fixed hero choices start at creation. Saved loans still leave with their printed level.
+  const fixed = deathKnight(entry) && (!subclass || subclass.metadata.paladin === "ebon")
+    || holdsDemonHunter(entry, option) && (!subclass || directDemonHunter(subclass, entry.origin.catalogId));
+  const arrives = fixed ? 1 : subclassLevel(option);
   if (entry.subclass && arrives !== undefined && level < arrives) {
     dropSubclass(draft, entry);
     lowered = withoutSubclass(lowered);
