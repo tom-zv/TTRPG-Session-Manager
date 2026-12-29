@@ -3,6 +3,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { pcSpellKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
@@ -416,16 +417,31 @@ function pairLabelsFor(
   }) };
 }
 
-/** Rename repair changes references in place on the live record only. On an unedited Ranger
- * progression the same position still identifies the printed grant, even if its PHB suggestion
- * originally awarded an XPHB copy. Send no other names or keys, and leave GM authoring untouched. */
-function withPrintedGrantKeys(metadata: PcCatalogMetadata, printed: DetailRow["printed_spells"]): PcCatalogMetadata {
-  if (!printed || printed.length !== metadata.spellSuggestions?.length) return metadata;
-  return { ...metadata, spellSuggestions: metadata.spellSuggestions.map((current, index) => {
+/** Rename repair changes references on the live record. After a local option edit the same
+ * position alone cannot distinguish a repaired name from a deliberate spell replacement. */
+async function withPrintedGrantKeys(executor: SqlExecutor, metadata: PcCatalogMetadata, row: DetailRow): Promise<PcCatalogMetadata> {
+  const printed = row.printed_spells;
+  const suggestions = metadata.spellSuggestions;
+  if (!printed || !suggestions || printed.length !== suggestions.length) return metadata;
+  const repaired = new Map<string, string>();
+  if (row.origin === "edited") {
+    const keys = printed.flatMap((original, i) => {
+      const current = suggestions[i];
+      const key = spellKey(original.name, original.source);
+      return original.spellGrant && key !== spellKey(current.name, current.source) ? [key] : [];
+    });
+    if (!keys.length) return metadata;
+    const [spells] = await executor.execute<(RowDataPacket & { import_key: string; name: string; source: string })[]>(
+      `SELECT import_key, name, source FROM dnd5e.spells WHERE deleted_at IS NULL AND import_key IN (${keys.map(() => "?").join(", ")})`, keys,
+    );
+    for (const spell of spells) repaired.set(spell.import_key, spellKey(spell.name, spell.source));
+  }
+  return { ...metadata, spellSuggestions: suggestions.map((current, index) => {
     const original = printed[index];
     if (!original.spellGrant || original.spellGrant.groupId !== current.spellGrant?.groupId
       || original.level !== current.level || original.mode !== current.mode
-      || (original.name === current.name && original.source === current.source)) return current;
+      || (original.name === current.name && original.source === current.source)
+      || (row.origin === "edited" && repaired.get(spellKey(original.name, original.source)) !== spellKey(current.name, current.source))) return current;
     return { ...current, printedGrantKey: pcSpellKey(original.spellGrant.groupId, original.name.toLowerCase(), original.source.toLowerCase()) };
   }) };
 }
@@ -443,7 +459,7 @@ export async function readPcCatalogOption(
     `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
           o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
-          CASE WHEN o.locally_edited = 0 AND o.kind IN ('subclass', 'subclassFeature') AND o.import_key LIKE '%|ranger|%'
+          CASE WHEN o.kind IN ('subclass', 'subclassFeature') AND o.import_key LIKE '%|ranger|%'
             THEN o.official->'$.content.metadata.spellSuggestions' END AS printed_spells,
           CASE
             WHEN o.import_key = 'classFeature:deft explorer|demon hunter|wow|2|wow' AND t.import_key = 'class:demon hunter|wow' THEN 'demonHunter'
@@ -494,7 +510,7 @@ export async function readPcCatalogOption(
     page: row.page ?? undefined,
     sections: visibleSections(sections, unavailablePositions),
     prerequisiteText: visibleSections(prerequisites ?? [], unavailablePositions).map(section => section.text).join(" or ") || undefined,
-    metadata: withPrintedGrantKeys(pairLabelsFor(metadata, choices, unavailablePositions), row.printed_spells),
+    metadata: await withPrintedGrantKeys(executor, pairLabelsFor(metadata, choices, unavailablePositions), row),
     choices: choices.flatMap<PcCatalogChoice>(choice => {
       if (!("positions" in choice)) return [choice];
       const { positions, ...definition } = choice;

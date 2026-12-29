@@ -952,9 +952,11 @@ export function calculatePcSheetPreview(sheet: PcSheet) {
 type SpellViews = PcSheet["calculated"]["spells"];
 
 function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: PcBuild, play: PcPlayState) {
-  for (const row of projected) if (row.paladinCastOnly) {
+  for (const row of projected) if (row.paladinCastOnly || row.rangerGrant) {
     const spell = spells.find(entry => entry.sourceId === row.sourceId && entry.id === row.id && entry.spellId === row.spellId);
-    if (spell) spell.paladinCastOnly = true;
+    if (!spell) continue;
+    if (row.paladinCastOnly) spell.paladinCastOnly = true;
+    if (row.rangerGrant) spell.rangerGrant = row.rangerGrant;
   }
   for (const row of projected) if (row.druidGrant) {
     const spell = spells.find(entry => entry.sourceId === row.sourceId && entry.id === row.id);

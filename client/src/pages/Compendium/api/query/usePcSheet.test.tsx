@@ -3,6 +3,7 @@ import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { guardianWolf, withHide } from "shared/domain/encounters/dnd5e/pcDruid/guardian.testSupport.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -83,6 +84,42 @@ function serverSheet(initial = nerisVoss) {
 }
 
 describe("PC sheet scoped data", () => {
+  test("a second Summon Fey cast sees the same award after the first command answer", async () => {
+    const sheet = rangerFixture(15);
+    const spell = sheet.build.spellSources[0].spells[0];
+    spell.name = "Summon Fey";
+    spell.level = 3;
+    let current = reprojectSheet(sheet);
+    // Model the server's per-copy projection on both GET and command responses.
+    const answer = () => {
+      current.calculated.spells[0].rangerGrant = "reinforcements";
+      return json(current);
+    };
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", answer),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+        const result = applyPcSheetCommand(current, await request.json() as PcSheetCommand);
+        if (!result.ok) return apiError(400, JSON.stringify(result.issue));
+        current = reprojectSheet(current, { play: result.change.play, revisions: result.revisions });
+        return answer();
+      }),
+    );
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, sheet.entity.templateId));
+    await waitFor(() => expect(result.current.data?.calculated.spells[0].rangerGrant).toBe("reinforcements"));
+    for (const spent of [1, 2]) {
+      const cached = result.current.latest()!;
+      const copy = cached.calculated.spells[0];
+      await act(async () => {
+        const reply = await result.current.run({ kind: "cast", expected: cached.revisions,
+          sourceId: copy.sourceId, spellId: copy.id, payment: { kind: "slot", poolId: "slot:3" } });
+        expect(reply.kind).toBe("ok");
+      });
+      const after = result.current.latest()!.calculated;
+      expect(after.pools.find(row => row.id === "slot:3")?.spent).toBe(spent);
+      expect(after.spells[0].rangerGrant).toBe("reinforcements");
+    }
+  });
+
   test("a Wizard keeps received Innervate and then a Guardian form when newer gear overtakes the cast reply", async () => {
     const sheet = withHide(3, reprojectSheet(nerisVoss, {
       context: { ...nerisVoss.context, capabilities: { ...nerisVoss.context.capabilities, commands: ["druid"] } },

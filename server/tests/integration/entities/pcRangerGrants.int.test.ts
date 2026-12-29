@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { PcAcquireRequest, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
@@ -46,16 +47,22 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
     .filter(row => typeof row.name === "string" && names.includes(row.name));
   const { results } = await import5eToolsSpells(rows);
   expect(results.every(row => row.status === "inserted")).toBe(true);
+  if (owner === "Demon Hunter") await app.load({ classFile: pinnedClasses(["demonhunter", "WoW", "Demon Hunter|WoW"]) });
+  if (owner === "Custom") {
+    const ranger = (await app.previewOptions()).find(row => row.kind === "class" && row.source === "XPHB")!;
+    await app.create({ kind: "class", name: owner, description: "Uses Ranger subclasses.",
+      references: [{ relation: "mention", optionId: ranger.id, grantsSubclass: true }] });
+  }
   const options = await app.previewOptions();
   const klass = options.find(row => row.kind === "class" && row.name === (owner === "PHB" ? "Ranger" : owner)
-    && row.source === (owner === "PHB" ? "PHB" : owner === "Hunter" ? "WoW" : "XPHB"))!;
+    && (owner === "Custom" || row.source === (owner === "PHB" ? "PHB" : owner === "Ranger" ? "XPHB" : "WoW")))!;
   const subclass = options.find(row => row.kind === "subclass" && row.name === "Fey Wanderer" && row.source === book
     && row.parent?.source === (owner === "PHB" ? "PHB" : "XPHB"))!;
   const feature = options.find(row => row.name === "Misty Wanderer" && row.source === book)!;
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
     previewAcquire(base: object, items: object[], answers: object, catalog: object): { requests: PcAcquireRequest[] };
   };
-  const draft = async (level: number) => {
+  const draft = async (level: number, catalog = options) => {
     const sheet = await app.read();
     const { build, expectedRevision } = app.levelTo(sheet, klass, level);
     const entry = build.classes[0];
@@ -64,11 +71,11 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
     entry.subclass ??= pcBuildOrigin(subclass);
     const preview = previewAcquire({ build, entity: sheet.entity, previous: sheet.build },
       [klass, subclass].map(({ id }) => ({ optionId: id, classId: ID })), { ticks: {}, choices: {} },
-      { options: new Map(options.map(option => [option.id, option])), failed: new Set() });
+      { options: new Map(catalog.map(option => [option.id, option])), failed: new Set() });
     return { build: { ...build, levels }, expectedRevision, acquire: preview.requests };
   };
-  const advance = async (level: number) => {
-    const result = await app.save(await draft(level), app.owner.token);
+  const advance = async (level: number, catalog = options) => {
+    const result = await app.save(await draft(level, catalog), app.owner.token);
     if (result.status !== 200) throw new Error(JSON.stringify({ level, status: result.status, saved: (await app.read()).calculated.level, details: result.body.details ?? result.body.message }));
     return app.read();
   };
@@ -151,22 +158,134 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect((await app.unchanged()).after.build.classes[0].level).toBe(14);
   });
 
-  test("a Demon Hunter retains an earlier loan but cannot add its spells", async () => {
-    const app = await world("Hunter");
+  test.each([["XPHB", false], ["TCE", true]] as const)(
+    "%s honors a custom lender at 15 (default sources %s)", async (book, defaults) => {
+      const app = await world("Custom", book, defaults);
+      await app.advance(14);
+      expect(pool(await app.advance(15), misty)?.current).toBe(3);
+    });
+
+  test.each([["XPHB", false], ["TCE", true]] as const)(
+    "%s honors a Hunter hidden after 14 (default sources %s)", async (book, defaults) => {
+      const app = await world("Hunter", book, defaults);
+      await app.advance(14);
+      await app.hide(app.klass.id);
+      const hidden = await app.read();
+      expect(hidden.build.classes[0].origin.catalogId).toBeUndefined();
+      const next = await app.advance(15, app.options.filter(row => row.id !== app.klass.id));
+      expect(pool(next, misty)?.current).toBe(3);
+      expect(next.build.classes[0].origin.catalogId).toBeUndefined();
+    });
+
+  test("the GM can move the native feature and its progression and payment together", async () => {
+    const app = await world("Ranger", "XPHB");
+    await app.advance(12);
+    const metadata = app.feature.authoring!.metadata!;
+    await app.edit(app.feature.id, { level: 13, metadata: { ...metadata,
+      spellSuggestions: metadata.spellSuggestions!.map(row => ({ ...row, level: 13 })) } });
+    await app.edit(app.subclass.id, { references: app.subclass.authoring!.references.map(ref =>
+      ref.optionId === app.feature.id ? { ...ref, level: 13 } : ref) });
+    const moved = await app.advance(13, await app.previewOptions());
+    expect(pool(moved, misty)?.current).toBe(3);
+    expect(spells(moved, misty).map(row => row.rangerGrant)).toEqual(["wanderer", "wanderer"]);
+  });
+
+  test("keeping the same local class ID cannot transfer a Hunter loan to Demon Hunter", async () => {
+    const app = await world("Hunter", "XPHB");
+    await app.advance(4);
     await app.load({ classFile: pinnedClasses(["demonhunter", "WoW", "Demon Hunter|WoW"]) });
     const hero = await app.option("class", "Demon Hunter");
+    const next = await app.draft(5);
+    next.build.classes[0].origin = pcBuildOrigin(hero);
+    const acquire = next.acquire.filter(row => row.optionId === app.subclass.id);
+    expect(acquire.some(row => row.keys.some(key => key.includes(":spell:")))).toBe(true);
+    await app.refuse({ ...next, acquire });
+  });
+
+  test.each(["XPHB", "TCE"])("a held Demon Hunter loan keeps its %s progression and cannot be borrowed again", async book => {
+    const app = await world("Demon Hunter", book);
     const sheet = await app.read();
-    const { build } = app.levelTo(sheet, hero, 15);
-    build.classes[0].origin = pcBuildOrigin(hero);
+    const { build } = app.levelTo(sheet, app.klass, 4);
+    build.classes[0].origin = pcBuildOrigin(app.klass);
     build.classes[0].subclass = pcBuildOrigin(app.subclass);
+    await app.refuse(await app.draft(4));
     await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, build, sheet.revisions.build + 1));
     const held = (await app.unchanged()).after;
     expect(held.build.classes[0].subclass?.catalogId).toBe(app.subclass.id);
-    for (const option of [app.subclass, app.feature]) {
-      const acquire = app.asks(held, option);
-      expect(acquire.keys.some(key => key.includes(":spell:"))).toBe(true);
-      await app.refuse({ build: held.build, expectedRevision: held.revisions.build, acquire: [acquire] });
+    // The client cannot transfer the held subclass to a new class instance or swap in a namesake.
+    const fresh = await app.draft(5);
+    const other = "other" as typeof ID;
+    fresh.build.classes[0].id = other;
+    fresh.build.startingClassId = other;
+    for (const level of fresh.build.levels) level.classId = other;
+    await app.refuse({ ...fresh, acquire: fresh.acquire.map(row => ({ ...row, classId: other })) });
+    const copy = await app.create({ kind: "subclass", name: app.subclass.name, description: "Another progression.",
+      parentId: app.subclass.parent!.id, metadata: app.subclass.authoring!.metadata });
+    const swap = app.levelTo(held, app.klass, 5);
+    swap.build.classes[0].subclass = pcBuildOrigin(copy);
+    const ask = app.asks({ ...held, build: swap.build }, copy);
+    expect(ask.keys.some(key => key.includes(":spell:"))).toBe(true);
+    await app.refuse({ ...swap, acquire: [ask] });
+    const five = await app.advance(5);
+    expect(spells(five, misty).map(row => row.source)).toEqual([book === "TCE" ? "PHB" : "XPHB"]);
+    await app.advance(14);
+    const next = await app.draft(15);
+    const refs = app.klass.authoring!.references;
+    await app.edit(app.klass.id, { references: refs.filter(ref => !ref.grantsSubclass || ref.relation !== "mention") });
+    await app.refuse(next);
+    await app.edit(app.klass.id, { references: refs });
+    const fifteen = await app.advance(15);
+    expect(pool(fifteen, misty)?.current).toBe(3);
+    expect(spells(fifteen, misty).map(row => row.source)).toEqual(Array(2).fill(book === "TCE" ? "PHB" : "XPHB"));
+    const removed = await app.undo(3, app.options);
+    expect(removed.build.classes[0].subclass).toBeUndefined();
+    await app.refuse({ ...next, expectedRevision: removed.revisions.build });
+  });
+
+  test("reply recalculation keeps the paid award even after the GM hides its printing", async () => {
+    const app = await world("Ranger");
+    const start = await app.advance(15);
+    const spell = spells(start, summon)[0];
+    const paid = (await app.command({ kind: "cast", sourceId: spell.sourceId, spellId: spell.id, expected: start.revisions,
+      payment: { kind: "freeUse", poolId: spell.rights!.poolId } }).expect(200)).body as PcSheet;
+    expect(calculatePcSheetPreview(paid).spells.filter(row => row.rangerGrant).map(row => row.rangerGrant).sort())
+      .toEqual(["reinforcements", "wanderer", "wanderer"]);
+    // The same name at another source, local ID or printing never inherits the previous decision.
+    for (const field of ["sourceId", "id", "spellId"] as const) {
+      const stale = structuredClone(paid);
+      const prior = spells(stale, summon)[0];
+      Object.assign(prior, { [field]: field === "spellId" ? app.printing(summon, "TCE") : "other" });
+      expect(calculatePcSheetPreview(stale).spells.find(row => row.id === spell.id)?.rangerGrant).toBeUndefined();
     }
+    await app.hideSpell(summon, "XPHB");
+    const hidden = await app.read();
+    const [copy] = spells(hidden, summon);
+    expect(copy.spellId).toBeUndefined();
+    expect(copy.rangerGrant).toBe("reinforcements");
+    expect(calculatePcSheetPreview(hidden).spells.find(row => row.id === spell.id)?.rangerGrant).toBe("reinforcements");
+  });
+
+  test("a description edit after rename keeps the spent summon on Update", async () => {
+    const app = await world("Ranger");
+    const before = await app.advance(15);
+    const grant = spells(before, summon)[0];
+    const free = { kind: "cast", sourceId: grant.sourceId, spellId: grant.id, payment: { kind: "freeUse", poolId: grant.rights!.poolId } };
+    await app.run(free);
+    await app.editSpell(summon, "XPHB", { name: "Call the Fey" });
+    await app.edit(app.subclass.id, { description: "A revised description." });
+    const updated = await app.run({ kind: "refreshOrigin", originRef: "subclass:" + ID });
+    expect(spells(updated, "Call the Fey")).toMatchObject([{ id: grant.id, rights: { poolId: free.payment.poolId } }]);
+    expect(updated.calculated.pools.find(row => row.id === free.payment.poolId)?.current).toBe(0);
+    await app.reject(free);
+
+    const metadata = (await app.detail(app.subclass.id)).authoring!.metadata!;
+    await app.edit(app.subclass.id, { metadata: { ...metadata, spellSuggestions: metadata.spellSuggestions!.map(row =>
+      row.level === 11 ? { ...row, name: "Dispel Magic", source: "XPHB" } : row) } });
+    const changed = await app.detail(app.subclass.id, app.owner.token);
+    expect(app.asks(updated, changed).keys.some(key => key.includes(":spell:"))).toBe(true);
+    const replaced = await app.run({ kind: "refreshOrigin", originRef: "subclass:" + ID });
+    expect(spells(replaced, "Call the Fey")).toEqual([]);
+    expect(replaced.calculated.pools.some(row => row.id === free.payment.poolId)).toBe(false);
   });
 
   test.each(["TCE", "XPHB"])("%s free uses, slots, Update and rest keep independent balances", async book => {
