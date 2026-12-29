@@ -1,9 +1,14 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { spellRecordText, optionRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
@@ -15,13 +20,45 @@ import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImpo
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { levelTo } from "../../support/pcAcquireSetup.js";
-import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
+import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
+import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
+import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+import { getCombatProfiles, readEntity } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, COPY, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
 import { damage, encounterRequest } from "../../fixtures/encounters.js";
 import { emitWithAck } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
+
+const spells = join(pinnedData, "spells/spells-xphb.json");
+const monsters = join(pinnedData, "bestiary/bestiary-xmm.json");
+const pinned = [spells, monsters, join(pinnedData, "class/class-fighter.json")].every(path => existsSync(path));
+
+test.skipIf(!pinned)("the importers still produce each reviewed printing, including the corrected tentacles", async () => {
+  const world = await pinnedWorld({ classFile: pinnedClasses(["fighter", "XPHB"]), throughLevel: 1 });
+  expect(optionRecordText(await world.option("classFeature", "Second Wind", 1))).toBe(SECOND_WIND.text);
+  const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
+  const { monster } = JSON.parse(readFileSync(monsters, "utf8")) as { monster: { name: string }[] };
+  const books = await import5eToolsSpells(spell.filter(entry => SPELL_DEFINITIONS.some(def => def.name === entry.name)));
+  const bestiary = await import5eToolsEntities(monster.filter(entry => entry.name === PARALYZING_TENTACLES.creature));
+  const viewer = { campaignId: null, isGm: true };
+  const db = await dnd5ePool.getConnection();
+  try {
+    for (const def of SPELL_DEFINITIONS) {
+      const id = books.results.find(entry => entry.name === def.name)?.spellId;
+      if (!id) throw new Error("Missing imported " + def.name);
+      const found = await fetchSpellById(db, id, viewer);
+      if (!found) throw new Error("Cannot read " + def.name);
+      expect(spellRecordText(spellDbToDomain(found.spell, found.tags, viewer)), def.name).toBe(def.text);
+    }
+    const block = await readEntity(db, bestiary.results[0].entityId!);
+    expect(creatureUseEntries(dnd5eEntityDbToDomain(block!))).toContainEqual(expect.objectContaining({
+      name: PARALYZING_TENTACLES.name, fingerprint: PARALYZING_TENTACLES.text,
+    }));
+  } finally { db.release(); }
+});
 
 const sword = { name: "Longsword", actionType: "action",
   description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." };
