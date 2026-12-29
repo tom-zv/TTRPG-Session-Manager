@@ -207,7 +207,7 @@ function withSavedPicksHeld(option: PcCatalogOptionDetail, saved: readonly PcFea
   if (!saved?.length) return option;
   return { ...option, choices: option.choices.map(choice => {
     // A substitute has its own replay rule in the plan.
-    if (choice.kind !== "proficiency" || choice.substituteFor) return choice;
+    if ((choice.kind !== "skill" && choice.kind !== "proficiency") || ("substituteFor" in choice && choice.substituteFor)) return choice;
     const picked = new Set(saved.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key));
     return { ...choice, values: choice.values.map(value => picked.has(value.value) && value.eligibility === "untrained"
       ? { ...value, eligibility: undefined } : value) };

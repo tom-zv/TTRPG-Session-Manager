@@ -734,8 +734,11 @@ describe("a saved pick of training the character lacked", () => {
   const religious = (subject: PcBuild): PcBuild => ({ ...subject, skills: { ...subject.skills, religion: { rank: "proficient" } } });
   const requested = (result: ReturnType<typeof previewAcquire>) => result.requests.flatMap(request => request.keys);
 
-  test("on a feature is open until picked, then answered, and a swapped pick must still be lacked", () => {
-    const option = asking(1970, "subclassFeature", "Whispers of the Dead", "whispers-1", 1);
+  // The catalog writes a choice of skills and tools as a proficiency, and one of skills alone as a skill choice.
+  test.each(["proficiency", "skill"] as const)("on a feature's %s choice is open until picked, then answered, and a swapped pick must still be lacked", kind => {
+    const mixed = asking(1970, "subclassFeature", "Whispers of the Dead", "whispers-1", 1);
+    const option: PcCatalogOptionDetail = kind === "proficiency" ? mixed
+      : { ...mixed, choices: [{ kind, key: "whispers-1", label: "Choose a skill you lack", count: 1, values: [arcana, religion] }] };
     const featureId = "feature-whispers" as PcFeatureId;
     const held: PcBuild = { ...build, features: [...build.features, {
       id: featureId, name: option.name, category: "subclass", classId: runeguardClass, paragraphs: [], choices: [], source: { name: option.name, catalogId: option.id },
