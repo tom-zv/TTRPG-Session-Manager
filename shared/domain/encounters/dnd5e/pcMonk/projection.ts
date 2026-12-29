@@ -43,12 +43,13 @@ export function monkAttacks(
   const gear = monkEquipment(items);
   const { effects } = monkState(monk, play);
   const sharpen = effects.find(effect => effect.key === "sharpen");
-  const kensei = sharpen ? kenseiRows(monk, items).find(row => row.rowId === sharpen.rowId && sharpenable(row, modifiers)) : undefined;
+  const kensei = sharpen ? kenseiRows(monk, items, false).find(row => row.rowId === sharpen.rowId && sharpenable(row, modifiers)) : undefined;
   const maul = effects.find(effect => effect.key === "maul");
   const tattoo = maul && gear.active.some(({ row }) => row.rowId === maul.rowId);
   const held = attacks.map(attack => {
     const strike = isPcUnarmedStrike(attack.id);
-    const blade = kensei && attack.id === `item:${kensei.rowId}`;
+    // An attack that follows its item reads as if the blade were in hand.
+    const blade = kensei && attack.id === `item:${kensei.rowId}` && (kensei.equipped || attack.followsItem);
     const bite = attack.id === "unarmed:vampiricBite";
     const bonus = strike ? gear.strike : blade ? sharpen?.amount ?? 0 : bite ? gear.insignia : 0;
     const changed = attackBonus(attack, bonus);

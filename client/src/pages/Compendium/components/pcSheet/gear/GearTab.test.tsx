@@ -5,7 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ItemListResult, ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
-import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAttack, PcAttackId, PcFeature, PcFeatureId, PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { held } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -1165,7 +1165,7 @@ describe("Item effects on gear rows", () => {
     expect(within(row("Rune Blade")).queryByRole("button", { name: "Equip Rune Blade" })).not.toBeInTheDocument();
   });
 
-  test("Add attack copies the equipped weapon's suggested attack into the build once", async () => {
+  test("Add attack puts the equipped weapon into the build once, without the bonus the sheet adds, and Play shows its total", async () => {
     const user = userEvent.setup();
     const sheet = effectsSheet([runeBlade({ equipped: true })]);
     const { recorder } = renderGear(sheet);
@@ -1177,11 +1177,75 @@ describe("Item effects on gear rows", () => {
     expect(expectedRevision).toBe(sheet.revisions.build);
     expect(build.attacks).toHaveLength(sheet.build.attacks.length + 1);
     const added = build.attacks.at(-1)!;
-    expect(added).toMatchObject({ id: "item:r-blade", name: "Rune Blade", roll: { kind: "attack", adjustment: 1 } });
+    expect(added).toMatchObject({ id: "item:r-blade", name: "Rune Blade", followsItem: true, roll: { kind: "attack" } });
+    expect(added.roll).not.toHaveProperty("adjustment");
+    const [suggested] = sheet.calculated.suggestedAttacks;
+    expect(reprojectSheet(sheet, { build }).calculated.attacks.at(-1)).toMatchObject({ rollValue: suggested.rollValue, damageValues: suggested.damageValues });
     expect(added).not.toHaveProperty("rollValue");
     expect(added).not.toHaveProperty("rowId");
     expect(await within(row("Rune Blade")).findByText("Its attack is in your Actions.")).toBeVisible();
-    expect(within(row("Rune Blade")).queryByRole("button", { name: /Add attack/ })).not.toBeInTheDocument();
+    expect(within(row("Rune Blade")).queryByRole("button", { name: /(Add|Update) attack/ })).not.toBeInTheDocument();
+  });
+
+  describe("an attack copied before attacks followed their item", () => {
+    /** The Rune Blade as it was copied with the +1 it then had, renamed and linked by the player, before a second attack. */
+    const copied = (row: PcInventoryRow, feature?: PcFeatureId): PcSheet => {
+      const sheet = effectsSheet([row]);
+      const { stored } = effectsSheet([runeBlade({ equipped: true })]).calculated.suggestedAttacks[0];
+      const plain = { ...stored };
+      delete plain.followsItem;
+      const copy: PcAttack = {
+        ...plain, name: "Old Faithful", notes: "Hums", featureId: feature, roll: { ...plain.roll, adjustment: 1 } as PcAttack["roll"],
+        damage: [{ ...plain.damage[0], flat: 1 }],
+      };
+      return reprojectSheet(sheet, { build: { ...sheet.build, attacks: [copy, ...sheet.build.attacks] } });
+    };
+    const plus = (amount: number) => runeBlade({ equipped: true, rules: { ...runeBlade().rules, effects: [{ kind: "attack", attackBonus: amount, damageBonus: amount }] } });
+    const shown = (sheet: PcSheet) => {
+      const attack = sheet.calculated.attacks.find(entry => entry.id === "item:r-blade")!;
+      return `${Number(attack.rollValue) < 0 ? "" : "+"}${attack.rollValue} to hit, ${attack.damageValues[0].expression}`;
+    };
+
+    test("says nothing while its numbers are the weapon's", () => {
+      renderGear(copied(plus(1)));
+      expect(row("Rune Blade")).toHaveTextContent("Its attack is in your Actions.");
+      expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument();
+    });
+
+    test("names both numbers when they differ, and the button brings it up to date in its place with its name, notes and feature", async () => {
+      const user = userEvent.setup();
+      const linked = gearHeavyNeris.build.features[0].id;
+      const sheet = copied(plus(3), linked);
+      const { recorder } = renderGear(sheet);
+      const { rollValue, damageValues } = sheet.calculated.suggestedAttacks[0];
+      expect(row("Rune Blade")).toHaveTextContent(`in your Actions with ${shown(sheet)}. The weapon now has +${rollValue} to hit, ${damageValues[0].expression}.`);
+      expect(recorder.saves).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: "Update attack: Rune Blade" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      const { build } = recorder.saves[0];
+      expect(build.attacks.map(attack => attack.id)).toEqual(sheet.build.attacks.map(attack => attack.id));
+      expect(build.attacks[0]).toMatchObject({ followsItem: true, name: "Old Faithful", notes: "Hums", featureId: linked });
+      expect(build.attacks.slice(1)).toEqual(sheet.build.attacks.slice(1));
+      expect(shown(reprojectSheet(sheet, { build }))).toBe(`+${rollValue} to hit, ${damageValues[0].expression}`);
+      await waitFor(() => expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument());
+    });
+
+    test("a pact weapon mark is no difference, and a viewer who cannot edit the build gets no button", () => {
+      const sheet = copied(plus(1));
+      const pact: PcFeature = { id: "pact" as PcFeatureId, name: "Pact", category: "class", choices: [], paragraphs: [], source: { name: "Pact", applied: ["effect.weapon=pactBlade"] } };
+      const marked = reprojectSheet(sheet, { build: { ...sheet.build, features: [...sheet.build.features, pact], pactWeaponId: "item:r-blade" as PcAttackId } });
+      // The mark counts on the copy: Charisma, which the suggestion alone does not have.
+      expect(marked.calculated.attacks[0].rollValue).not.toBe(marked.calculated.suggestedAttacks[0].rollValue);
+      const view = renderGear(marked);
+      expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument();
+      view.unmount();
+
+      const old = copied(plus(3));
+      renderGear({ ...old, context: readOnlyContext() });
+      expect(row("Rune Blade")).toHaveTextContent("The weapon now has");
+      expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument();
+    });
   });
 
   test("casting an item spell pays its cost: charges from the row, or one use of its pool; the recharge rule shows", async () => {

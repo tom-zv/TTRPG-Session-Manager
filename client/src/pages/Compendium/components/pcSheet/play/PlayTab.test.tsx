@@ -764,6 +764,49 @@ describe("Choosing what Actions and Limited uses show", () => {
     expect(recorder.saves[0].build.attacks.find(attack => attack.id === before?.id)).toEqual({ ...before, name: "Silver Dagger" });
   });
 
+  describe("an added weapon whose bonuses the sheet adds", () => {
+    const blade = { rowId: "r-blade", name: "Rune Blade", quantity: 1, equipped: true, rules: { category: "melee weapon",
+      weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" }, effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 } as const] } };
+    const armed = () => {
+      const sheet = reprojectSheet(nerisVoss, { inventory: [blade] });
+      return reprojectSheet(sheet, { build: { ...sheet.build, attacks: [sheet.calculated.suggestedAttacks[0].stored] } });
+    };
+    const total = (sheet: PcSheet) => [sheet.calculated.attacks[0].rollValue, sheet.calculated.attacks[0].damageValues[0].expression];
+    const edit = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(actions().getByRole("button", { name: "Rune Blade" }));
+      await user.click(screen.getByRole("button", { name: "Edit attack" }));
+      return within(screen.getByRole("form", { name: "Edit Rune Blade" }));
+    };
+
+    test("saving the form unchanged leaves the attack and its total as they were, and the form says what the sheet adds", async () => {
+      const user = userEvent.setup();
+      const sheet = armed();
+      const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet });
+      const form = await edit(user);
+      expect(form.getByLabelText("Extra bonus")).toHaveValue(0);
+      expect(form.getByLabelText("Damage")).toHaveValue("1d8");
+      expect(form.getByText(/The sheet adds \+ 1 to hit and \+ 1 damage/)).toBeVisible();
+      await user.click(form.getByRole("button", { name: "Save attack" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      expect(JSON.parse(JSON.stringify(recorder.saves[0].build.attacks))).toEqual(JSON.parse(JSON.stringify(sheet.build.attacks)));
+      expect(total(reprojectSheet(sheet, { build: recorder.saves[0].build }))).toEqual(total(sheet));
+    });
+
+    test("the player's own bonus is stored alone and counts on top", async () => {
+      const user = userEvent.setup();
+      const sheet = armed();
+      const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet });
+      const form = await edit(user);
+      await user.clear(form.getByLabelText("Extra bonus"));
+      await user.type(form.getByLabelText("Extra bonus"), "2");
+      await user.click(form.getByRole("button", { name: "Save attack" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      const { build } = recorder.saves[0];
+      expect(build.attacks[0]).toMatchObject({ followsItem: true, roll: { adjustment: 2 } });
+      expect(reprojectSheet(sheet, { build }).calculated.attacks[0].rollValue).toBe(Number(sheet.calculated.attacks[0].rollValue) + 2);
+    });
+  });
+
   test("a natural attack of a held feature is a line to read, without an editor, that the player can hide", async () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, species: { name: "Lizardfolk", applied: ["effect.unarmed=bite6Slashing"] } } });

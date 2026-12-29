@@ -198,7 +198,8 @@ export function pcItemPickView(build: PcBuild, rows: readonly PcInventoryRow[], 
   const doubled = chosen && !counts && fits(chosen, pick) && isInUse(chosen, pick);
   const notes = !chosen ? [] : [
     ...!fits(chosen, pick) ? ["This item is not of a kind it works on, so it adds nothing."] : [],
-    ...!isInUse(chosen, pick) ? ["Equip the item in Gear. It adds nothing until then."] : [],
+    ...!isInUse(chosen, pick) ? [bonus?.to === "weapon" && build.attacks.some(entry => entry.id === `item:${chosen.rowId}` && entry.followsItem)
+      ? "Equip the item in Gear to use it. Its attack already shows the bonus." : "Equip the item in Gear. It adds nothing until then."] : [],
     ...doubled ? ["Another copy of this feature already counts on this item."] : [],
     ...bonus?.to === "weapon" && !chosen.rules?.weapon && !build.attacks.some(entry => entry.id === `item:${chosen.rowId}`)
       ? ["The sheet has no attack made from this item. Add the bonus to the attack you typed."] : [],

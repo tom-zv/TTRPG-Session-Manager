@@ -58,7 +58,7 @@ const suggested = (build: PcBuild, rows: PcInventoryRow[]) =>
 const stored = (build: PcBuild, rows: PcInventoryRow[]) => sheet(build, rows).attacks.map(({ rollValue, damageValues }) => `+${rollValue} ${damageValues[0].expression}`);
 /** The attack Gear's Add attack puts in the build. */
 const added = (build: PcBuild, rows: PcInventoryRow[]): PcAttack =>
-  sheet(build, rows).suggestedAttacks.map(({ stored: plain, rollValue: _roll, damageValues: _damage, rowId: _row, ...shown }) => plain ?? shown)[0];
+  sheet(build, rows).suggestedAttacks[0].stored;
 
 describe("Armor Class", () => {
   test("+1 while the armor is worn, +2 from level 10 of the infusion's own class", () => {
@@ -108,7 +108,9 @@ describe("attacks", () => {
     expect(stored({ ...infused, attacks: [attack] }, [sword])).toEqual(["+7 1d8+3"]);
     expect(stored({ ...plain, attacks: [attack] }, [sword])).toEqual(["+6 1d8+2"]);
     expect(stored({ ...infused, attacks: [attack] }, [sword, bow])).toEqual(["+7 1d8+3"]);
-    expect(stored({ ...infused, attacks: [attack] }, [{ ...sword, equipped: false }])).toEqual(["+6 1d8+2"]);
+    // Put away, an added attack reads as if the item were equipped now. A copy saved before that keeps to its own numbers.
+    expect(stored({ ...infused, attacks: [attack] }, [{ ...sword, equipped: false }])).toEqual(["+7 1d8+3"]);
+    expect(stored({ ...infused, attacks: [{ ...attack, followsItem: undefined }] }, [{ ...sword, equipped: false }])).toEqual(["+6 1d8+2"]);
   });
 
   test("a typed attack total wins", () => {

@@ -102,8 +102,8 @@ describe("Martial Arts and equipped gear", () => {
   test("Dedicated Weapon marks an eligible attack when a rest finishes, including an interrupted long rest with short-rest benefits", () => {
     const build = held(11, undefined, [feature("dedicated", { source: marked("dedicated", "effect.weapon=dedicatedWeapon") })]);
     build.training.weapons.push("Longsword", "Longbow");
-    const weaponAttack = calculated(build, sword).suggestedAttacks[0].stored!;
-    const heavyAttack = calculated(build, bow).suggestedAttacks[0].stored!;
+    const weaponAttack = calculated(build, sword).suggestedAttacks[0].stored;
+    const heavyAttack = calculated(build, bow).suggestedAttacks[0].stored;
     const sheet = sheetOf({ ...build, attacks: [weaponAttack, heavyAttack] }, { inventory: [sword] });
     expect(sheet.calculated.attacks[0].damageValues[0].expression).toBe("1d8-1");
     expect(() => rest(sheet, { kind: "short", completed: true, dedicatedWeaponId: heavyAttack.id })).toThrow("eligible weapon");
@@ -135,7 +135,7 @@ describe("Martial Arts and equipped gear", () => {
 
   test("adding a suggested attack keeps its own dice and ability, then recalculates as gear and level change", () => {
     const build = held(5);
-    const added = calculated(build, spear).suggestedAttacks[0].stored!;
+    const added = calculated(build, spear).suggestedAttacks[0].stored;
     expect(added).toMatchObject({ roll: { ability: "str" }, damage: [{ dice: { sides: 6 } }] });
     const attack = (build: PcBuild, ...others: PcInventoryRow[]) =>
       calculated({ ...build, attacks: [added] }, spear, ...others).attacks[0].damageValues[0].expression;
@@ -160,6 +160,12 @@ describe("Kensei", () => {
     const swap = use(sharp, "sharpen", "1", { choices: [bow.rowId] });
     expect(swap.calculated.suggestedAttacks.map(row => row.rollValue)).toEqual([10, 11, 11]);
     expect(swap.play.spent[focusId]).toBe(4);
+    // The added attack holds none of it, and keeps showing it while the blade is put away.
+    const added = { ...build, attacks: [sharp.calculated.suggestedAttacks[0].stored] };
+    for (const equipped of [true, false]) {
+      expect(sheetOf(added, { play: sharp.play, inventory: [{ ...sword, equipped }] }).calculated.attacks[0].rollValue).toBe(13);
+    }
+    expect(sheetOf(added, { inventory: [sword] }).calculated.attacks[0].rollValue).toBe(10);
     expect(sheetOf(build, { play: sharp.play, inventory: [{ ...enchanted, rowId: sword.rowId }] })
       .calculated.suggestedAttacks[0].rollValue).toBe(11);
   });
@@ -195,7 +201,7 @@ describe("Kensei", () => {
     const blowgun = weapon("Blowgun", "1", "martial", true, ["Loading"]);
     const attack = calculated(build, blowgun).suggestedAttacks[0];
     expect(attack.damageValues[0].expression).toBe("1d8+4");
-    expect(calculated({ ...build, attacks: [attack.stored!] }, blowgun).attacks[0].damageValues[0].expression).toBe("1d8+4");
+    expect(calculated({ ...build, attacks: [attack.stored] }, blowgun).attacks[0].damageValues[0].expression).toBe("1d8+4");
   });
 
   test("other selected types are excluded, and a repeated answer is rejected through the server's check", () => {

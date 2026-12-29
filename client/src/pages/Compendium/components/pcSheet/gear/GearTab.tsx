@@ -1,12 +1,13 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { parseChargeCap } from "./parseChargeCap.js";
-import type { PcAttack, PcCalculatedSheet, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { canConsumeVial } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton, LiveFieldCue } from "../artificer/Workshop.js";
@@ -57,6 +58,7 @@ import { GearRowEditor, type EditFocus } from "./GearRowEditor.js";
 import { RowItemSpells } from "./ItemSpells.js";
 import { StartingGear } from "./StartingGear.js";
 import { Purse } from "./Purse.js";
+import { outdatedWeaponCopy } from "./weaponCopy.js";
 import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import styles from "./GearTab.module.css";
@@ -481,7 +483,8 @@ function Charges({ row }: { row: PcInventoryRow }) {
 
 /**
  * What the row adds to the sheet now ("+1 to Armor Class"), what waits for equipping or attuning, and
- * its weapon's suggested attack with "Add attack", which copies it into the build's attacks.
+ * its weapon's suggested attack with "Add attack", which puts it into the build's attacks. A copy added
+ * before attacks followed their item says how it differs and can be brought up to date.
  */
 function RowRules({ row }: { row: PcInventoryRow }) {
   const adapter = usePcSheetAdapter();
@@ -491,6 +494,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
   addMonkGearContribution(row, sheet, { active, waiting });
   const suggested = sheet.calculated.suggestedAttacks.find(attack => attack.rowId === row.rowId);
   const added = suggested !== undefined && sheet.build.attacks.some(attack => attack.id === suggested.id);
+  const outdated = useMemo(() => suggested && outdatedWeaponCopy(sheet, suggested), [sheet, suggested]);
   const needs = (kind: "equipped" | "attuned") => waiting.filter(entry => entry.needs === kind).map(entry => entry.text);
   const whenEquipped = needs("equipped");
   const whenAttuned = needs("attuned");
@@ -498,14 +502,18 @@ function RowRules({ row }: { row: PcInventoryRow }) {
 
   const addAttack = () => {
     if (!suggested) return;
-    const attack: PcAttack & Partial<PcCalculatedSheet["suggestedAttacks"][number]> = { ...(suggested.stored ?? suggested) };
-    delete attack.rollValue;
-    delete attack.damageValues;
-    delete attack.rowId;
     void command.submit(() => {
       const from = adapter.latest?.() ?? sheet;
-      return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks: [...from.build.attacks, attack] } });
+      return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks: [...from.build.attacks, suggested.stored] } });
     }, { describe: () => `${suggested.name} added to Actions.` });
+  };
+  const updateAttack = () => {
+    if (!suggested) return;
+    void command.submit(() => {
+      const from = adapter.latest?.() ?? sheet;
+      const attacks = from.build.attacks.map(attack => attack.id === suggested.id && !attack.followsItem ? pcUpdatedWeaponCopy(attack, suggested.stored) : attack);
+      return adapter.saveBuild({ expectedRevision: from.revisions.build, build: { ...from.build, attacks } });
+    }, { describe: () => `${suggested.name} updated in Actions.` });
   };
 
   return (
@@ -525,7 +533,18 @@ function RowRules({ row }: { row: PcInventoryRow }) {
       {whenEquipped.length > 0 && <p className={styles.waiting}>When equipped: {whenEquipped.join(" · ")}</p>}
       {whenAttuned.length > 0 && <p className={styles.waiting}>When attuned: {whenAttuned.join(" · ")}</p>}
       {suggested && (added ? (
-        <p className={styles.waiting}>Its attack is in your Actions.</p>
+        <>
+          <p className={styles.waiting}>
+            Its attack is in your Actions{outdated ? ` with ${outdated.saved}. The weapon now has ${outdated.current}.` : "."}
+          </p>
+          {outdated && context.capabilities.editBuild && (
+            <span className={styles.rowActions}>
+              <Button size="sm" variant="ghost" disabled={command.locked} loading={command.pending} aria-label={`Update attack: ${suggested.name}`} onClick={updateAttack}>
+                Update attack
+              </Button>
+            </span>
+          )}
+        </>
       ) : context.capabilities.editBuild && (
         <span className={styles.rowActions}>
           <Button size="sm" variant="ghost" disabled={command.locked} loading={command.pending} aria-label={`Add attack: ${suggested.name}`} onClick={addAttack}>

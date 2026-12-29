@@ -1,3 +1,4 @@
+import { sameJson } from "shared/domain/sameJson.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
@@ -7,9 +8,11 @@ import type { DnD5eEntityDetails } from "./entity.js";
 import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { canBePactWeapon, isPcAttackAtHand } from "./pcAttackCount.js";
-import { pcItemPickModifiers, type PcActiveItemPick } from "./pcItemPicks.js";
+import { pcItemPickModifiers, pcItemPicks, type PcActiveItemPick } from "./pcItemPicks.js";
 import { castingItemActive } from "./pcCastingItems.js";
-import { fightsAsMonk, hasPcPactRule, isFirearm, pcMarkedWeaponAttack, pcWeaponHas, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
+import {
+  fightsAsMonk, hasPcPactRule, isFirearm, PC_WEAPON_BONUS_RULES, pcMarkedWeaponAttack, pcWeaponHas, pcWeaponUse, type PcWeaponRule, type PcWeaponUse,
+} from "./pcWeaponRules.js";
 
 // What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
 // `rules` the server adds to a row (see DnD5eInventoryItemRules): a hidden or deleted item has none.
@@ -258,6 +261,15 @@ export function pcWeaponTrained(training: readonly string[], category: string | 
   });
 }
 
+/** What the item's own active effects and the held styles add to its attack. An infusion comes on top (`infusionOf`). */
+function weaponBonus(row: PcInventoryRow, modifiers: readonly PcItemModifier[], use: PcWeaponUse): { attack: number; damage: number } {
+  const own = ofKind(modifiers, "attack").filter(modifier => modifier.rowId === row.rowId && modifier.featureId === undefined);
+  return {
+    attack: sum(own.map(({ effect }) => effect.attackBonus ?? 0)) + use.attack,
+    damage: sum(own.map(({ effect }) => effect.damageBonus ?? 0)) + use.damage,
+  };
+}
+
 /**
  * An attack for each equipped weapon, with the bonuses of its own active effects and the rules of held features, on the best
  * ability it may use, without what an infusion adds (`withInfusedWeapon`). `ownShield`: the build's own armor option holds a shield, which no row shows. The player can add it to the build.
@@ -273,10 +285,8 @@ export function suggestedAttacks(
   return rows.flatMap((row): PcAttack[] => {
     const weapon = row.rules?.weapon;
     if (!weapon || !row.equipped) return [];
-    const own = ofKind(modifiers, "attack").filter(modifier => modifier.rowId === row.rowId && modifier.featureId === undefined);
     const use = pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie, dedicated);
-    const adjustment = sum(own.map(({ effect }) => effect.attackBonus ?? 0)) + use.attack;
-    const flat = sum(own.map(({ effect }) => effect.damageBonus ?? 0)) + use.damage;
+    const { attack: adjustment, damage: flat } = weaponBonus(row, modifiers, use);
     const ability = use.abilities.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best);
     const properties = [...weapon.properties ?? [], ...use.properties];
     const dice = /^(\d+)d(\d+)$/.exec(use.die ? `1d${use.die}` : weapon.damage.dice.replaceAll(" ", ""));
@@ -294,6 +304,74 @@ export function suggestedAttacks(
       ...(use.notes.length ? { notes: use.notes.join(". ") } : {}),
     }];
   });
+}
+
+/**
+ * The attacks "Add attack" stores, one per suggestion in the same order: the weapon without a style, a bonus of its own or
+ * Martial Arts, marked so that `withMarkedWeapons` adds what counts whenever the sheet is read.
+ */
+export function addedWeaponAttacks(
+  rows: readonly PcInventoryRow[], abilities: Record<PcAbility, number>, build: PcBuild, rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false,
+): PcAttack[] {
+  const plain = new Set([...rules].filter(rule => !PC_WEAPON_BONUS_RULES.has(rule)));
+  // As if a shield were held, which leaves a Monk the weapon's own ability and dice.
+  const unarmed = ownShield || rules.has("monk2024") || rules.has("monk2014");
+  return suggestedAttacks(rows, [], abilities, build, plain, unarmed).map(attack => ({ ...attack, followsItem: true }));
+}
+
+/** A copy saved before attacks followed their item, brought up to the weapon as it is now. What the player wrote on it stays. */
+export const pcUpdatedWeaponCopy = (copy: PcAttack, { roll, damage }: PcAttack): PcAttack =>
+  ({ ...copy, followsItem: true, roll, damage: [...damage, ...copy.damage.slice(1)] });
+
+/**
+ * A sent build from a client that may not know `followsItem`. Where it left the mark out and the numbers as they are stored,
+ * the mark stays. With other numbers nothing tells a changed own bonus from a complete total copied before the attack followed
+ * its item, so `unclear` is that attack's index: taking either for the other would lose a bonus or count it twice.
+ */
+export function pcWithFollowedAttacks(stored: PcBuild | null | undefined, sent: PcBuild): { build: PcBuild; unclear?: number } {
+  const followed = new Map(stored?.attacks.flatMap(attack => attack.followsItem ? [[attack.id, attack] as const] : []));
+  let unclear: number | undefined;
+  const attacks = sent.attacks.map((attack, index): PcAttack => {
+    const held = attack.followsItem ? undefined : followed.get(attack.id);
+    if (!held) return attack;
+    // A save DC or a typed roll takes nothing from the item, so its numbers are clear.
+    if (attack.roll.kind === "attack" && !(sameJson(held.roll, attack.roll) && sameJson(held.damage, attack.damage))) unclear ??= index;
+    return { ...attack, followsItem: true };
+  });
+  return { build: attacks.some((attack, index) => attack !== sent.attacks[index]) ? { ...sent, attacks } : sent, ...(unclear !== undefined ? { unclear } : {}) };
+}
+
+/** Damage written as dice sums takes a bonus on its last number. Other words are the player's own and stay. */
+function withFlatDamage(expression: string, bonus: number): string {
+  if (!bonus || !/^\s*\d+(?:d\d+)?(?:\s*[+-]\s*\d+(?:d\d+)?)*\s*$/i.test(expression)) return expression;
+  const last = /\s*([+-])\s*(\d+)\s*$/.exec(expression);
+  return last ? `${expression.slice(0, last.index)}${signed(Number(`${last[1]}${last[2]}`) + bonus)}` : `${expression.trim()}${signed(bonus)}`;
+}
+
+/** The notes with what a style now says about the weapon. `plain`: what the weapon says without one. */
+function withStyleNotes(notes: string | undefined, plain: readonly string[], styled: readonly string[]): string | undefined {
+  return styled.reduce<string | undefined>((text, note) => {
+    if (plain.includes(note) || text?.includes(note)) return text;
+    const own = plain.find(entry => note.startsWith(entry));
+    if (own !== undefined) return text?.replace(own, note);
+    return text ? `${text}. ${note}` : note;
+  }, notes);
+}
+
+/** An attack that follows its item (`followsItem`) with the item's bonuses and the held styles, each on top of the player's own numbers. */
+function withItemBonus(
+  attack: PcAttack, row: PcInventoryRow, modifiers: readonly PcItemModifier[], use: PcWeaponUse, plainNotes: readonly string[],
+): PcAttack {
+  const { roll } = attack;
+  if (roll.kind !== "attack") return attack;
+  const bonus = weaponBonus(row, modifiers, use);
+  return {
+    ...attack,
+    roll: { ...roll, ...(bonus.attack ? { adjustment: (roll.adjustment ?? 0) + bonus.attack } : {}) },
+    damage: attack.damage.map((part, index) => index > 0 || !bonus.damage ? part
+      : part.expression !== undefined ? { ...part, expression: withFlatDamage(part.expression, bonus.damage) } : { ...part, flat: (part.flat ?? 0) + bonus.damage }),
+    notes: withStyleNotes(attack.notes, plainNotes, use.notes),
+  };
 }
 
 /** What infusions add to the attack made from their row, the player's own copy of it included: nothing of it is stored. */
@@ -376,30 +454,51 @@ export function pcWeaponMarks(build: PcBuild, rows: readonly PcInventoryRow[], r
 
 /**
  * The build's attacks with the rules of the two weapon marks on the marked ones and the infusions of `picks`, while their
- * item is equipped. Neither: unchanged.
+ * item is equipped. Neither: unchanged. One that follows its item also takes the item's bonuses and the held styles, and
+ * reads as if its item were equipped now, so putting the weapon away does not lower it.
+ * `wielder` is what an item effect limited to a class or alignment is judged by.
  */
 export function withMarkedWeapons(
   build: PcBuild, rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>,
   rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false, unarmed: PcUnarmedRules = new Map(), picks: readonly PcActiveItemPick[] = [],
+  wielder: PcItemWielder = build,
 ): PcAttack[] {
+  const now = weaponsInHand(build, rows, modifiers, abilities, rules, ownShield, unarmed, picks);
+  return build.attacks.map(attack => {
+    const away = attack.followsItem && rows.find(row => `item:${row.rowId}` === attack.id && row.rules?.weapon && !row.equipped);
+    if (!away) return now(attack);
+    const drawn = rows.map(row => row === away ? { ...row, equipped: true } : row);
+    const held = pcItemPicks(build, drawn);
+    return weaponsInHand(build, drawn, projectItemEffects(drawn, held, wielder).modifiers, abilities, rules, ownShield, unarmed, held)(attack);
+  });
+}
+
+/** What the equipment of `rows` makes of one of the build's attacks. */
+function weaponsInHand(
+  build: PcBuild, rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>,
+  rules: ReadonlySet<PcWeaponRule>, ownShield: boolean, unarmed: PcUnarmedRules, picks: readonly PcActiveItemPick[],
+): (attack: PcAttack) => PcAttack {
   const worn = pcWornArmor(rows);
   const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
   const dedicated = extraMonkWeapons(build, rows, pcDedicatedRow(build, rows, rules)?.rowId);
   const monk = (["monk2024", "monk2014"] as const)
     .some(rule => rules.has(rule) && fightsAsMonk(rule, rows, unarmored, dedicated));
   const martialArtsDie = monk ? pcMartialArtsDie(unarmed, rows, unarmored, dedicated) : undefined;
-  return build.attacks.map(attack => {
+  const plain = new Set([...rules].filter(rule => !PC_WEAPON_BONUS_RULES.has(rule)));
+  return saved => {
+    const row = rows.find(entry => `item:${entry.rowId}` === saved.id && entry.rules?.weapon);
+    const useBy = (held: ReadonlySet<PcWeaponRule>) => row && pcWeaponUse(row, rows, held, unarmored, abilities.cha, martialArtsDie, dedicated);
+    const use = useBy(rules);
+    const attack = saved.followsItem && row && use ? withItemBonus(saved, row, modifiers, use, useBy(plain)!.notes) : saved;
     const infused = infusionOf(picks, attack.id, rules);
     const markable = canBePactWeapon(attack) && isPcAttackAtHand(attack.id, rows);
     const pact = markable && attack.id === build.pactWeaponId;
     const asMonk = markable && monk && attack.id.startsWith("item:");
     if (!pact && !asMonk) return withInfusedWeapon(attack, picks, abilities, rules);
-    const row = rows.find(entry => `item:${entry.rowId}` === attack.id && entry.rules?.weapon);
-    const use = row && pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie, dedicated);
-    // An item whose weapon rules cannot be read now (hidden, deleted or emptied) left its bonus in the attack stored from it.
+    // An item whose weapon rules cannot be read now (hidden, deleted or emptied) left its bonus in an attack that does not follow it.
     const known = rows.find(entry => `item:${entry.rowId}` === attack.id)?.rules;
     const unread = attack.id.startsWith("item:") && !known?.weapon && !known?.effects;
-    const bonused = infused.extra > 0 || (unread ? attack.roll.kind === "attack" && (attack.roll.adjustment ?? 0) > 0
+    const bonused = infused.extra > 0 || (unread ? !attack.followsItem && attack.roll.kind === "attack" && (attack.roll.adjustment ?? 0) > 0
       : ofKind(modifiers, "attack").some(({ rowId, effect }) => rowId === row?.rowId && (effect.attackBonus || effect.damageBonus)));
     return pcMarkedWeaponAttack(attack, {
       charisma: pact && (rules.has("pactBlade") || (rules.has("hexWarrior") && (PACT_BLADES.some(rule => rules.has(rule)) || canHex(build, rows, attack)))),
@@ -407,7 +506,7 @@ export function withMarkedWeapons(
       ...infused, extra: infused.extra + (pact && rules.has("improvedPactWeapon") && !bonused ? 1 : 0),
       ...(asMonk && row ? { monk: { die: use?.die, own: row.rules!.weapon!.damage.dice } } : {}),
     }, use?.abilities ?? ["str", "dex"], abilities);
-  });
+  };
 }
 
 const signed = (value: number) => value === 0 ? "" : value > 0 ? `+${value}` : String(value);

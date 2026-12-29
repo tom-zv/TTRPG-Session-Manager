@@ -30,6 +30,16 @@ function parseDamage(text: string): Pick<Damage, "dice" | "flat" | "expression">
   };
 }
 
+/** What the sheet adds to the numbers of an attack that follows its item, which the form does not hold. */
+function sheetBonus(attack: PcAttack | undefined, shown: PcAttack | undefined): string | undefined {
+  if (!attack?.followsItem || attack.roll.kind !== "attack" || shown?.roll.kind !== "attack") return undefined;
+  const [own, read] = [attack.damage[0], shown.damage[0]];
+  const hit = attack.roll.override === undefined ? (shown.roll.adjustment ?? 0) - (attack.roll.adjustment ?? 0) : 0;
+  const damage = own && read && own.expression === undefined && !own.dice === !read.dice ? (read.flat ?? 0) - (own.flat ?? 0) : 0;
+  const parts = [hit && `${signed(hit)} to hit`, damage && `${signed(damage)} damage`].filter(Boolean);
+  return parts.length ? parts.join(" and ") : undefined;
+}
+
 /** Adds a weapon or other attack, or edits and removes one. Fields it does not show are kept. */
 export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () => void }) {
   const { sheet } = usePcSheetAdapter();
@@ -59,6 +69,7 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
   const partOf = pickedFeature
     ?? features.find(feature => feature.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? "";
   const [error, setError] = useState<string>();
+  const added = sheetBonus(attack, attack && sheet.calculated.attacks.find(entry => entry.id === attack.id));
 
   const nextRoll = (): PcAttack["roll"] => {
     if (kind === "manual") return { kind, text: text.trim() };
@@ -184,6 +195,7 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
           </label>
         )}
       </div>
+      {added && kind === "attack" && <p className={styles.muted}>The sheet adds {added} from this item and your features. Enter only your own bonus.</p>}
       <div className={styles.fieldRow}>
         <div className={styles.field}>
           <label htmlFor={ids.range}>Range</label>
