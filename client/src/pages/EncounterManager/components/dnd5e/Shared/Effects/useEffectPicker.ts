@@ -11,7 +11,7 @@ import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/doma
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
-import { useCombatTargets, withoutSuggestion, type HitLink } from "../../../../hooks/useCombatTargets.js";
+import { useCombatTargets, withoutSuggestion, type HitLink, type UseOpening } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import { startingSource } from "../PlayerActions/playerSource.js";
 
@@ -167,6 +167,13 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
       selection.begin("use", undefined, "", selection.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
     }
   }, [fromSheet, covered, controller.viewer, selection]);
+  // A request opened while a sheet covers a phone's board waits for the board to come back.
+  const [waiting, setWaiting] = useState<{ scope: string; opening: UseOpening }>();
+  useEffect(() => {
+    if (!waiting || covered || !selection) return;
+    setWaiting(undefined);
+    if (waiting.scope === selection.scope) selection.beginUse(waiting.opening, selection.draft?.action === "effect" ? editor : undefined);
+  }, [waiting, covered, selection, editor]);
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
   if (editor.pick?.suggestion && !editor.pick.moved && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });
@@ -238,6 +245,14 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
       entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : () => {
       setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId });
       if (!controller.restored) controller.sheetRoute.close();
+    },
+    /** Opens a use from a request or a stat block, over a phone's sheet too. */
+    openUse: (opening: UseOpening) => {
+      if (!targets) return false;
+      if (!covered) return targets.beginUse(opening, targets.draft?.action === "effect" ? editor : undefined);
+      setWaiting({ scope: targets.scope, opening });
+      if (!controller.restored) controller.sheetRoute.close();
+      return true;
     },
     managing,
     /** Open everything on one combatant, at the condition or effect that was pressed. With `app` its overflow is open. */

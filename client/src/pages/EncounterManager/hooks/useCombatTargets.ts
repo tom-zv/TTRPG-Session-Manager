@@ -15,10 +15,12 @@ import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActi
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import {
   basisOf, chooseRecipients, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
-  type Draft, type HitLink, type Reopened, type Selection,
+  type ActionDraft, type Draft, type HitLink, type Reopened, type Selection,
 } from "./combatDraft.js";
 
 export { withoutSuggestion, type Before, type HitLink, type Reopened } from "./combatDraft.js";
+
+export type UseOpening = { use: ActionDraft; ids: number[]; input?: string; source?: CombatEventSource };
 
 /** `selecting`: a press on a row chooses it instead of opening it. Only a player's board has this mode. */
 type BoardSelection = Selection & { selecting?: boolean };
@@ -302,6 +304,46 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     return true;
   }
 
+  /**
+   * Opens a use from somewhere else than the board's Use: a stat block, a request that waits or one that came back.
+   * A queued next source stays queued and an open draft is set aside. Answers false when there is no room for that.
+   */
+  function beginUse({ use, ids: chosen, input = "", source: credit }: UseOpening, effect?: Editor): boolean {
+    if (draft?.pending || reserved) return false;
+    const same = (value?: Draft) => !!use.proposal && value?.use?.proposal?.useId === use.proposal.useId
+      && value.use.proposal.revision === use.proposal.revision;
+    if (draft && same(draft)) return true;
+    if (same(held)) {
+      if (draft) swap(effect);
+      else resume();
+      return true;
+    }
+    if (draft && populated(draft, effect)) {
+      if (held || !holdable(draft)) return false;
+      setHeld(park(draft, effect));
+    }
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    arriving.current = true;
+    const here = chosen.filter(id => eligible.has(id));
+    const left = chosen.filter(id => !eligible.has(id));
+    setDraft({ opening: ++openings.current, action: "use", use, input, turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
+      source: credit, seen, ids: here, ...(left.length && { left }), anchor: here.at(-1) });
+    return true;
+  }
+
+  /** A request that goes to the GM or back. The board takes nothing from it, so a failure leaves the draft as it was. */
+  async function handOff(send: () => Promise<boolean>) {
+    if (!draft || draft.pending) return;
+    const pending = { ...draft, pending: true };
+    setDraft(pending);
+    let done = false;
+    try {
+      done = await send();
+    } catch { /* stays false */ }
+    if (done && currentDraft.current === pending) draft.onAccepted?.();
+    setDraft(value => value !== pending ? value : done ? undefined : draft);
+  }
+
   /** Why an undone action could not be opened as a draft, asked before it is undone and again when it was. */
   function noRoom(link: DamageLink | undefined, effect?: Editor): string | undefined {
     if (draft?.pending) return "The open draft is being applied.";
@@ -496,7 +538,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** The missing recipients, as they were when the targets were last chosen. */
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
-    toggle, replace, begin, beginPrinted, submit,
+    toggle, replace, begin, beginPrinted, beginUse, submit, handOff,
     editUse: (use: Draft["use"], input?: string) => change(() => ({
       use, dirty: true, blocked: false, ...(input !== undefined && { input }),
     }), "all"),

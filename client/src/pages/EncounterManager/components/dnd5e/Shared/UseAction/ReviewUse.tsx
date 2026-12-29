@@ -10,19 +10,11 @@ import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
+import { newUseId } from "./useIds.js";
 import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
-
-/** On a LAN address the browser may not expose randomUUID. */
-function newUseId() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  return [...bytes].map((byte, index) => ([4, 6, 8, 10].includes(index) ? "-" : "") + byte.toString(16).padStart(2, "0")).join("");
-}
 
 export function ReviewUse({ actor, entry, subject, targets, board }: ChoiceProps) {
   const { viewer, encounterId, roster, reads: { run } } = board;

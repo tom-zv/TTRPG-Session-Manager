@@ -1,0 +1,34 @@
+.requests {
+  display: grid;
+  flex: none;
+  gap: 1px;
+  background: var(--enc-line);
+}
+
+.requests > p,
+.request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  background: var(--enc-live);
+  font-size: var(--fs-sm);
+}
+
+.request > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog {
+  width: min(420px, 100%);
+}
+
+@media (pointer: coarse) {
+  .request :global(.btn) {
+    min-height: 44px;
+  }
+}

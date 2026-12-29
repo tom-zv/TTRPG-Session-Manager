@@ -6,6 +6,8 @@ import { lostText } from "../useTurnReview.js";
 import { EffectsLinkContext } from "./effectsLink.js";
 import { ReminderPanel, ReminderRow } from "./ReminderParts.js";
 import { SaveList } from "./SaveList.js";
+import { PendingActions } from "./PendingActions.js";
+import { useProposals } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import { outcomeOf } from "./saveOutcome.js";
 import { EffectBoard } from "../../Shared/Effects/useEffectPicker.js";
 import { ToolClose } from "../../Shared/toolClose.js";
@@ -26,7 +28,8 @@ export function Pending({ controller, disabled }: { controller: LiveEncounterCon
   const closeButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const upcoming = saves.rows.length - rows.length;
-  const total = rows.length + dueReminders.length;
+  const actions = useProposals({ campaignId: controller.campaignId, encounterId: controller.encounterId, runId: controller.run?.runId });
+  const total = rows.length + dueReminders.length + actions.proposals.length;
   // Disconnected, no save is listed, though the board last read may hold some.
   const savesHidden = disabled && !!board?.effects?.pending.length;
   async function done(id: string) {
@@ -67,6 +70,9 @@ export function Pending({ controller, disabled }: { controller: LiveEncounterCon
     {marks.lost > 0 && <div role="status" className={reminderStyles.changed}>{lostText(marks.lost)}</div>}
     {tooMany && <p role="alert" className={reminderStyles.warn}>Choose at most {PC_LIMITS.entries} saves.</p>}
     {failed && <div role="alert" className={reminderStyles.changed}>{failed.unanswered ? NO_ANSWER_NOTICE : "Not cleared. Check the board and try again."}</div>}
+    {actions.failed && <div role="alert" className={reminderStyles.changed}>Could not load the actions players sent.
+      <button type="button" className={reminderStyles.secondary} onClick={actions.retry}>Retry</button></div>}
+    {!disabled && <PendingActions proposals={actions.proposals} disabled={held} />}
     <SaveList rows={rows} marks={marks} outcome={outcome} />
     {upcoming > 0 && <div className={reminderStyles.event}>
       <span className={`${reminderStyles.bell} ${reminderStyles.soon}`}><FiShield aria-hidden="true" /></span>

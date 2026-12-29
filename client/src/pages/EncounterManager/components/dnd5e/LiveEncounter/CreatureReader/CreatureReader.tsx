@@ -2,6 +2,8 @@ import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalo
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
+import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
@@ -26,8 +28,13 @@ function emphasize(text: string) {
 const primary = ["trait", "action", "bonus action", "reaction"];
 const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency Bonus"]);
 
-/** `onOpenDamage` turns the numbers of the creature's actions into controls; only the GM's running board passes it. */
-export function CreatureReader({ entity, onOpenDamage }: { entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void }) {
+/**
+ * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action that can be
+ * worked out its Use by the name. Only the GM's running board passes them.
+ */
+export function CreatureReader({ entity, onOpenDamage, onUse }: {
+  entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (entry: UseEntry) => void;
+}) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
   const revealing = useWantedReactions(entity.instanceId) && !pc;
@@ -53,7 +60,7 @@ export function CreatureReader({ entity, onOpenDamage }: { entity: DnD5eEntity; 
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
       <InspectionConditions />
-      {!pc && <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onRoll={roll} />}
+      {!pc && <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} />}
       {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}
     </div>
   );
@@ -91,9 +98,9 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
   </div>;
 }
 
-function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onRoll }: {
+function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll }: {
   entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
-  onOpenDamage?: (hit: PrintedHit) => void; onRoll?: (action: string, bonus: number) => void;
+  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (entry: UseEntry) => void; onRoll?: (action: string, bonus: number) => void;
 }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
@@ -107,10 +114,18 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onRo
     return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 
-  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description) => numberedAction(name, description, emphasize, (number, text) => {
-    if (number.kind === "attack") onRoll?.(name, number.bonus);
-    else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
-  }));
+  // In the order of the stat block's own actions.
+  const uses = onUse ? creatureUseEntries(entity) : [];
+  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description) => {
+    const numbered = numberedAction(name, description, emphasize, (number, text) => {
+      if (number.kind === "attack") onRoll?.(name, number.bonus);
+      else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
+    });
+    const entry = uses[entity.actions?.findIndex(action => action.name === name && action.description === description) ?? -1];
+    if (!entry?.applies) return numbered;
+    return { ...numbered ?? { text: description }, control: <button type="button" className={styles.use}
+      aria-label={`Use ${entry.name}`} onClick={event => { if (event.detail < 2) onUse!(entry); }}>Use</button> };
+  });
 
   return (
     <>

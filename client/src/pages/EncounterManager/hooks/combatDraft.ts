@@ -1,4 +1,6 @@
+import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import type { UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -23,6 +25,17 @@ export interface ActionDraft {
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
   picking?: boolean;
+  /** The request this draft answers: the GM's review of it, or the player's correction once it came back. */
+  proposal?: ActionProposal;
+  /** Saves the GM marked, by instance ID. A target that is taken off loses its mark. */
+  marks?: Record<number, UseSaveMark>;
+  /** How a mark was rolled here, to show beside it. */
+  rolled?: Record<number, string>;
+  /** The GM writes the note that goes back with a returned request. */
+  returning?: boolean;
+  note?: string;
+  /** The turn on which the GM checked a request made on an earlier one. */
+  timedTurn?: string;
   /** Enough to check an uncertain reply without retaining the sheet or private defenses. */
   submitted?: { runId: string; useId: string };
 }
@@ -205,6 +218,7 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
   const { damage, again, ...rest } = joins ? { ...latest, ...single.was, single: undefined } : { ...latest, single };
   return singleTarget({
     ...rest, dirty: true, ...selection,
+    ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
     // The grade and damage belong to the creature attacked, even for a single-target action.
     ...(rest.use?.attack && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, attack: undefined, attackTotal: undefined, otherTotals: undefined } }),
@@ -215,6 +229,9 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
       Object.entries(damage.answers).filter(([id]) => selection.ids.includes(Number(id)))) } }),
   });
 }
+
+const keepOnly = <T,>(entries: Record<number, T> | undefined, ids: number[]) =>
+  entries && Object.fromEntries(Object.entries(entries).filter(([id]) => ids.includes(Number(id))));
 
 /** Remember the original recipients so Cancel can restore those still on the board. */
 export function chooseRecipients({ was, ids, left, listed, dirty }: Draft): Partial<Draft> | undefined {
@@ -238,7 +255,8 @@ export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm:
   const here = (ids: number[]) => ids.filter(id => !away(id));
   const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
-  return { ...value, ids: here(value.ids), left: lost(value), listed: value.listed && here(value.listed),
+  return { ...value, ids: here(value.ids), left: lost(value),
+    ...(value.use?.marks && { use: { ...value.use, marks: keepOthers(value.use.marks, gone), rolled: keepOthers(value.use.rolled, gone) } }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),
     // The GM still reads who left. A player's draft forgets them at once, also while it is set aside.

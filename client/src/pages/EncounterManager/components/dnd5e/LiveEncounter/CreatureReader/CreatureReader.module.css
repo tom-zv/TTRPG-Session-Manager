@@ -489,3 +489,18 @@
 .template > section[data-entry] > div {
   margin-top: 8px;
 }
+
+.use {
+  border: 1px solid var(--enc-control-edge);
+  border-radius: var(--radius-md);
+  background: var(--enc-control);
+  color: var(--pewter-text);
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.use:hover {
+  background: var(--enc-hover);
+}

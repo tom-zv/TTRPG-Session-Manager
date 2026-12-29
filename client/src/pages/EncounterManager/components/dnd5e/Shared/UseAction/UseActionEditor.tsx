@@ -5,13 +5,17 @@ import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { creatureUseEntries, pcUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import type { UseEntry, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { useSheetWatch } from "src/pages/Compendium/components/pcSheet/host/useSheetWatch.js";
 import { Button } from "src/components/Button/Button.js";
 import { getUseReceipt } from "../../../../api/dnd5e/encounters/historyApi.js";
+import { useProposals, useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
 import { ReviewUse } from "./ReviewUse.js";
+import { privateReview, returnCommand } from "./returnRequest.js";
+import { SaveReview } from "./SaveReview.js";
 import s from "./ActionReview.module.css";
 
 export interface EditorProps {
@@ -24,12 +28,34 @@ export type ChoiceProps = ActorProps & { subject: UseSubject; entry: UseEntry };
 
 const copyOf = ({ instanceId, templateId }: UseMember) => ({ instanceId, templateId });
 
-function Panel({ targets, children }: EditorProps & { children: ReactNode }) {
+function Panel({ targets, board, closed, children }: EditorProps & { closed?: boolean; children: ReactNode }) {
   return <section className={s.surface} aria-label="Use a spell or ability">
     <header className={s.head}><FiZap /><h2>Use a spell or ability</h2></header>
     <div className={s.scroll}>{children}</div>
-    <footer className={s.foot}><Button variant="ghost" onClick={targets.cancel}>Close</Button></footer>
+    <footer className={s.foot}>
+      <Button variant="ghost" onClick={targets.cancel}>Close</Button>
+      {!closed && board.viewer.isGm && targets.draft?.use?.proposal && !targets.draft.unconfirmed && <SendBack board={board} targets={targets} />}
+    </footer>
   </section>;
+}
+
+/** A request that cannot be reviewed as it stands can still go back, with the GM's answers kept. */
+function SendBack({ board, targets }: EditorProps) {
+  const draft = targets.draft!;
+  const use = draft.use!;
+  const send = useSendProposal({ campaignId: board.viewer.campaignId, encounterId: board.encounterId, runId: board.reads.run });
+  const [problem, setProblem] = useState<string>();
+  return <>
+    <Button disabled={draft.pending} onClick={() => void targets.handOff(async () => {
+      const review = use.proposal!.review;
+      const chosen = targets.ids.flatMap(id => targets.members.filter(member => member.instanceId === id));
+      const kept = privateReview(chosen, use, draft.input);
+      const answer = await send(returnCommand(use.proposal!, "", review && !chosen.length ? review : kept));
+      if (!answer.ok) setProblem(answer.message);
+      return answer.ok;
+    })}>Send back</Button>
+    {problem && <p role="alert">{problem}</p>}
+  </>;
 }
 
 function Recover(props: EditorProps) {
@@ -64,8 +90,14 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
   const [search, setSearch] = useState("");
   const entries = subject.kind === "pc" ? pcUseEntries(subject.sheet) : creatureUseEntries(subject.creature);
   const options = entries.filter(entry => entry.applies && entry.definition && entry.fingerprint);
-  const selected = options.find(entry => entry.key === use?.key && entry.fingerprint === use.fingerprint);
-  if (selected) return <ReviewUse {...props} entry={selected} subject={subject} />;
+  // A request names its source. Any other draft names the row that was pressed.
+  const sent = use?.proposal?.intent;
+  const selected = options.find(entry => sent ? sameJson(entry.source, sent.source) && entry.fingerprint === sent.fingerprint
+    : entry.key === use?.key && entry.fingerprint === use.fingerprint);
+  if (selected) {
+    return selected.definition?.key === "xphb/fireball"
+      ? <SaveReview {...props} entry={selected} subject={subject} /> : <ReviewUse {...props} entry={selected} subject={subject} />;
+  }
   const name = memberLabel(actor, board.viewer.isGm);
   const choose = (entry: UseEntry) => {
     const pool = entry.payments.find(option => option.available) ?? entry.payments[0];
@@ -76,6 +108,11 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
     if (entry.definition?.key === "xphb/second-wind") targets.replace([actor.instanceId]);
   };
   const query = search.trim().toLowerCase();
+  if (sent) {
+    return <Panel {...props}>
+      <p role="alert" className={s.line}>The action changed since this was sent. It can no longer be applied.</p>
+    </Panel>;
+  }
   const filtered = entries.filter(entry => entry.name.toLowerCase().includes(query));
   return <Panel {...props}>
     <div className={s.heading}><strong>{name}</strong>
@@ -130,9 +167,16 @@ export function UseActionEditor(props: EditorProps) {
   const actors = targets.members.filter(member => !member.inGrave && !member.inReserve &&
     (gm || (member.role === "pc" && !member.hidden && controlsEntity(board.viewer, member))));
   const selected = use ? use.actor?.instanceId : source?.kind === "combatant" ? source.instanceId : undefined;
+  const proposal = use?.proposal;
+  // A request keeps its actor whoever runs it now. The server checks the submitter.
   const actor = actors.find(member => member.instanceId === selected &&
-    (!use?.actor || (use.actor.templateId === member.templateId && use.actor.controllerRevision === (member.controllerRevision ?? 0)))) ??
+    (!use?.actor || (use.actor.templateId === member.templateId && (!!proposal || use.actor.controllerRevision === (member.controllerRevision ?? 0))))) ??
     (!use && actors.length === 1 ? actors[0] : undefined);
+  const open = useProposals({ campaignId: board.viewer.campaignId, encounterId: board.encounterId, runId: proposal ? board.reads.run : undefined });
+  const now = proposal && open.proposals.find(row => row.useId === proposal.useId);
+  // Somebody else decided it first. Only a list read since the last change says so.
+  const superseded = !!proposal && !draft.pending && !draft.unconfirmed && open.fresh &&
+    (!now || now.revision !== proposal.revision || now.status !== (gm ? "pending" : "returned"));
   const reviewNeeded = !!(draft.failed || targets.missing.length || targets.outdated);
   useLayoutEffect(() => {
     if (!draft.pending) root.current?.focus({ preventScroll: true });
@@ -144,6 +188,10 @@ export function UseActionEditor(props: EditorProps) {
       draft.failed ? "Could not apply this action. Check the sheet and board." : "The board changed. Check the targets and timing."}</p>
     <Button onClick={targets.review}>{targets.missing.length ? "Remove unavailable" : "Review current board"}</Button>
   </Panel>;
+  else if (superseded) body = <Panel {...props} closed>
+    <p role="status" className={s.line}>{!now ? "This request is no longer open." : "This request has changed. Open it again."}</p>
+  </Panel>;
+  else if (!actor && proposal) body = <Panel {...props}><p className={s.line} role="status">The actor is not available.</p></Panel>;
   else if (!actor) body = <Panel {...props}>
     <p className={s.line}>{actors.length ? "Who is acting?" : "No available combatants."}</p>
     {actors.map(member => <button key={member.instanceId} className={s.choice} type="button"

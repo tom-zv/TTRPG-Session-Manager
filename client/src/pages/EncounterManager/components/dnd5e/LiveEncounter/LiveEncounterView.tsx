@@ -1,6 +1,8 @@
 import { Link, Navigate } from "react-router-dom";
 import { boardReaction, LostUseNote } from "./boardReaction.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
+import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
@@ -16,6 +18,8 @@ import { TurnAnnouncement, TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
 import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
 import { Pending } from "./Console/Pending.js";
+import { PlayerProposals } from "./PlayerProposals.js";
+import { ProposalUpdates, useProposals } from "../../../api/dnd5e/encounters/query/useProposals.js";
 import { TurnReview } from "./Console/TurnReview.js";
 import { ReminderCue } from "./Console/ReminderCue.js";
 import { Schedule } from "./Console/Schedule.js";
@@ -87,10 +91,11 @@ function EncounterBoard({ controller, ...props }: BoardProps & { controller: Liv
       return <p role="status">Checking past fight… {controller.reconnect && <button type="button" onClick={controller.reconnect}>Reconnect</button>}</p>;
     }
   }
+  const updates = <ProposalUpdates version={controller.encounter?.version} syncs={controller.syncs} />;
   const wide = <WideBoard controller={controller} prepTools={props.prepTools} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
-  return controller.isPlayerBoard ? <PlayerActivityProvider controller={controller}>
+  return <>{updates}{controller.isPlayerBoard ? <PlayerActivityProvider controller={controller}>
     {typeof window.matchMedia === "function" ? <PlayerBoard controller={controller} /> : wide}
-  </PlayerActivityProvider> : wide;
+  </PlayerActivityProvider> : wide}</>;
 }
 
 function WideBoard(props: Omit<DesktopProps, "effectBoard">) {
@@ -275,12 +280,15 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
     />
   );
   const activity = usePlayerActivityState();
+  const sent = useProposals({ campaignId, encounterId, runId: gmBoard && isRunning && !isHistory ? controller.run?.runId : undefined });
   const tools = gmBoard && currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
     <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
       campaignId={campaignId} encounterId={encounterId}
       reveal={controller.activityRequest}
       review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
       cue={gmBoard && isRunning && encounter ? openPending => <ReminderCue encounter={encounter} notice={controller.reminderNotice}
+        actions={controller.board && controller.run ? sent.proposals.filter(row => row.status === "pending"
+          && !sameJson(row.intent.turn, turnToken(controller.board!, controller.run!.runId))).map(row => row.useId) : undefined}
         checks={controller.newChecks} moved={controller.movedNote} dismiss={controller.dismissNotice} open={openPending} /> : undefined}
       pendingSeen={controller.pendingSeen}
       marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
@@ -288,7 +296,8 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       damageDue={gmBoard && isRunning && !!controller.board?.effects?.dueDamage?.some(({ id, applicationId }) =>
         linkedDamage(controller.board!.effects, controller.board!, { applicationId, dueId: id })?.open.length)}
       show={found?.place === "reserve" ? { tab: "Reserves", count: found.count } : found?.place === "grave" ? { tab: "Grave", count: found.count } : undefined}
-      pendingCount={isRunning ? controller.saves.stored.length + controller.dueReminders.length : 0}
+      pendingCount={isRunning ? controller.saves.stored.length + controller.dueReminders.length
+        + sent.proposals.filter(row => row.status === "pending").length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
         onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />{focusMode ? "Exit focus" : "Focus"}</button>}
       counts={{
@@ -709,7 +718,13 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
                             </>
                             : gmBoard && selectedEntity
                             ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity}
-                              onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined} />
+                              onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined}
+                              onUse={targets && isRunning ? entry => effectBoard.openUse({
+                                // The copy that is read acts, on turn or not, and a queued next source stays queued.
+                                use: { actor: { instanceId: selectedEntity.instanceId, templateId: selectedEntity.templateId,
+                                  controllerRevision: selectedEntity.controllerRevision ?? 0 }, key: entry.key, fingerprint: entry.fingerprint },
+                                ids: [...targets.selected], source: { kind: "combatant", instanceId: selectedEntity.instanceId },
+                              }) : undefined} />
                             : <DnD5eEntityCard
                               entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
                                 ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }
@@ -735,6 +750,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
             {isPlayerBoard && <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />}
           </div>
           {isPlayerBoard && isRunning && <SheetLossNotice loss={sheetLoss.loss} onDismiss={() => { sheetLoss.dismiss(); headingRef.current?.focus(); }} />}
+          {isPlayerBoard && <PlayerProposals controller={controller} board={effectBoard} />}
           {isPlayerBoard && <PlayerBar board={effectBoard} onClear={() => headingRef.current?.focus()} />}
           {isPlayerBoard && <nav className={styles.playerNav} aria-label="Encounter views">
             <button type="button" aria-pressed={!quickSheetShown} onClick={() => { if (quickSheetShown) sheetRoute.close(); }}><FiList aria-hidden="true" /> Board</button>

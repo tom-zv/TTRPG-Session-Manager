@@ -36,6 +36,10 @@ export const ENCOUNTER_KEYS = {
     [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), "action", operationId] as const,
   /** Prefix of every read of named reactions, whoever read them. */
   reactions: () => [...ENCOUNTER_KEYS.all, 'reactions'] as const,
+  /** Prefix of every read of pending actions, whoever read them. */
+  proposals: () => [...ENCOUNTER_KEYS.all, 'proposals'] as const,
+  proposalsForSession: (session: number, userId: number, campaignId: number, encounterId: number, runId: string) =>
+    [...ENCOUNTER_KEYS.proposals(), session, userId, campaignId, encounterId, runId] as const,
   rosterArmor: () => [...ENCOUNTER_KEYS.all, 'rosterArmor'] as const,
   armorForSession: (session: number, campaignId: number, encounterId: number, copies: string) =>
     [...ENCOUNTER_KEYS.rosterArmor(), session, campaignId, encounterId, copies] as const,

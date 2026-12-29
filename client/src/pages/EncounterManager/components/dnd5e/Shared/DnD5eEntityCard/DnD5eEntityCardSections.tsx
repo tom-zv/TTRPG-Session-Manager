@@ -146,7 +146,7 @@ const DecorateText = createContext<TextDecorator | undefined>(undefined);
  * Rewrites one action before its text is split, with the decorator that reads the rewriting back.
  * Null leaves the action to the sections' own decorator.
  */
-export type ActionAnnotator = (name: string, description: string) => { text: string; decorate: TextDecorator } | null;
+export type ActionAnnotator = (name: string, description: string) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
 const AnnotateAction = createContext<ActionAnnotator | undefined>(undefined);
 
 export function EntrySections({ entity, sections, decorate, annotate }: EntitySectionProps & {
@@ -287,7 +287,7 @@ const ActionEntry = ({ name, description }: { name: string; description: string 
   if (!annotate) return <TextEntry name={name} description={description} />;
   const annotated = annotate(name, description);
   return <DecorateText.Provider value={annotated?.decorate ?? decorate}>
-    <TextEntry name={name} description={annotated?.text ?? description} />
+    <TextEntry name={name} description={annotated?.text ?? description} control={annotated?.control} />
   </DecorateText.Provider>;
 };
 
@@ -298,15 +298,18 @@ type TextEntryProps = {
   name: string;
   description: string;
   renderName?: EntryNameRenderer;
+  /** Stands beside the name. */
+  control?: React.ReactNode;
 };
 
-const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName }) => {
+const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName, control }) => {
   const parts = entryParts(description);
   // The first paragraph runs on from the name, as in print; lists and tables stand under it.
   const [lead, rest] = parts[0]?.type === "text" ? [parts[0].text, parts.slice(1)] : ["", parts];
   const opening = (
     <p className={styles.entry}>
       <strong className={styles.entryName}>{renderName ? renderName(formatEntryName(name)) : formatEntryName(name)}</strong>{" "}
+      {control}{control ? " " : null}
       <MonsterText text={lead} className={styles.entryText} />
     </p>
   );

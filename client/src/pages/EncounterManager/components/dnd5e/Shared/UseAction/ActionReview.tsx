@@ -57,6 +57,8 @@ export interface ReviewProps {
   onSubmit: () => void;
   secondary?: string;
   onSecondary?: () => void;
+  /** Something to confirm before submit, under the alert. */
+  confirm?: { label: string; press: () => void };
   returnNote?: string;
   onNote?: (note: string) => void;
 }
@@ -110,8 +112,9 @@ export function ActionReview(p: ReviewProps) {
     </header>
     <div key={p.mode} className={s.scroll}>
       {p.alert && <p className={s.alert} role="status">{p.alert}</p>}
+      {p.confirm && <div className={s.line}><Button size="sm" onClick={p.confirm.press}>{p.confirm.label}</Button></div>}
       {returning ? <label className={s.note}>What should the player change?
-        <textarea value={p.returnNote} onChange={e => p.onNote?.(e.target.value)} rows={3} placeholder="Optional note to player" />
+        <textarea maxLength={500} value={p.returnNote} onChange={e => p.onNote?.(e.target.value)} rows={3} placeholder="Optional note to player" />
         <small>Only this note goes back. Your results stay private.</small></label> :
         picking ? <>
           <p className={s.line}>{p.action} · {p.subtitle}</p>

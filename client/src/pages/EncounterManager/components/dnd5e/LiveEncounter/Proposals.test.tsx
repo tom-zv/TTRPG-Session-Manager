@@ -1,0 +1,237 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
+import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { creature, mira, sheetIntent, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { PlayerEncounter } from "../../PlayerEncounter.js";
+import { LiveEncounter } from "./LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const RUN = "11111111-1111-4111-8111-111111111111";
+const campaign = testCampaign();
+const player = testUser({ id: 2, isGm: false });
+const encounter: CurrentEncounterDTO = {
+  id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "", difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+const PC = 3, GOBLIN = 4, ORC = 5;
+
+const sheet = (() => {
+  const base = mira({ instanceId: PC });
+  return { ...base, context: { ...base.context, campaignId: campaign.id,
+    authority: { ...base.context.authority, encounterId: 7, instanceId: PC } } } as PcSheet;
+})();
+const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [player.id] };
+const block = creature([["Longsword", "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage."]], { name: "Goblin", templateId: 202 });
+const goblin = { ...pc, ...block, role: "creature", controllerUserIds: [] };
+const orc = { ...goblin, templateId: 203, name: "Orc" };
+
+const socket = () => fakeSocket("/encounter");
+let proposals: ActionProposal[];
+let commands: ProposalCommand[];
+
+/** The request as its player sent it: 29 rolled on the Goblin, with the level 3 slot. */
+function proposal(changes: Partial<ActionProposal> = {}): ActionProposal {
+  const intent = { ...sheetIntent(sheet, { kind: "pcSpell", sourceId: CLERIC, spellId: "fireball" as never },
+    { kind: "slot", poolId: "slot:3" as never, marked: false }, { kind: "save", damage: 29, marks: [] }),
+  turn: { runId: RUN, turnGeneration: 0, slotId: `actor:${PC}` as never }, actor: { instanceId: PC, templateId: pc.templateId },
+  targets: [{ instanceId: GOBLIN, templateId: goblin.templateId }] };
+  return { useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 1, intent, dc: 15, castLevel: 3, ...changes };
+}
+
+beforeEach(() => {
+  installLayoutApis();
+  proposals = [];
+  commands = [];
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get("/api/dnd5e/encounters/7", () => json({ encounter })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: 41, phase: "running", runId: RUN, entries: [], nextCursor: null })),
+    http.get("/api/dnd5e/encounters/7/history/:runId/proposals", () => json({ proposals })),
+    http.post("/api/dnd5e/encounters/7/history/:runId/proposals", async ({ request }) => {
+      const command = await request.json() as ProposalCommand;
+      commands.push(command);
+      proposals = command.kind === "withdraw" ? []
+        : [proposal({ useId: command.useId, revision: command.revision + 1, status: command.kind === "send" ? "pending" : "returned",
+          ...(command.kind === "send" && { intent: command.intent }) })];
+      return json({ proposals });
+    }),
+    http.get("/api/dnd5e/encounters/7/damage-preview", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      const member = (instanceId: number) => ({ instanceId, templateId: [pc, goblin, orc][instanceId - PC].templateId });
+      return json({ encounterId: 7, version: 41, runId: RUN, source: member(Number(query.get("sourceId"))),
+        recipients: query.get("targetIds")!.split(",").map(Number).map(targetId => (
+          { recipient: member(targetId), facts: { targetId, status: "known", defenses: [] } })) });
+    }),
+    http.get("/api/dnd5e/encounters/7/reactions", () => json({ characters: [] })),
+    http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
+    http.get("/api/campaigns/1/members", () => json({ members: [] })),
+    http.get("/api/campaigns/1/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, orc] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(sheet)),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(3, {
+    id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
+    entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, controllerRevision: 2 }),
+      entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 40, currentHp: 40 }),
+      entity({ instanceId: ORC, templateId: orc.templateId, maxHp: 40, currentHp: 40, hidden: true })],
+  }) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+});
+afterEach(() => resetFakeSockets());
+
+const requests = () => socket().emitsOf("encounter:request").map(([request]) => request as EncounterRequest<DnD5eEncounterEvent>);
+
+function open(seat: "gm" | "desktop" | "phone") {
+  installMatchMedia(seat === "phone" ? 390 : 1440, { pointer: seat === "phone" ? "coarse" : "fine" });
+  const gm = seat === "gm";
+  renderWithProviders(<KeyboardShortcutsProvider>
+    {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
+  </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign],
+    route: `/encounter-manager/${campaign.id}${gm ? "/7" : `?sheet=${PC}`}` });
+  return userEvent.setup();
+}
+
+// jsdom puts the resize handle and every input at (0, 0), so the field takes its focus by keyboard.
+async function type(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) {
+  field.focus();
+  await user.keyboard(text);
+}
+
+const review = () => screen.findByRole("region", { name: "Fireball action" }).then(within);
+
+async function openPending(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /^Pending/ }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Fireball/ }));
+  return review();
+}
+
+test("a player sends Fireball from a phone's sheet, waits without spending anything and withdraws", async () => {
+  const user = open("phone");
+  const sheetView = within(await screen.findByRole("region", { name: "My Sheet" }));
+  const use = await sheetView.findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: /Fireball.*Cleric/ }));
+  const form = await review();
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Goblin/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  expect(form.queryByRole("button", { name: "Fail" })).toBeNull();
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  await type(user, form.getByLabelText("Fire damage"), "29");
+  await user.click(send);
+  await screen.findByRole("group", { name: "Fireball request" });
+  expect(commands).toMatchObject([{ kind: "send", revision: 0, controllerRevision: 2,
+    intent: { targets: [{ instanceId: GOBLIN }], rolls: { kind: "save", damage: 29, marks: [] }, payment: { poolId: "slot:3", marked: false } } }]);
+  expect(requests()).toEqual([]);
+
+  await user.click(screen.getByRole("button", { name: "View Fireball" }));
+  await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Fireball request" })).toBeNull());
+  expect(commands[1]).toEqual({ kind: "withdraw", useId: commands[0].useId, revision: 1 });
+});
+
+test("the GM records saves, adds a hidden target and applies the request once with its frozen control revision", async () => {
+  proposals = [proposal()];
+  const user = open("gm");
+  const form = await openPending(user);
+  const apply = form.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  // The slot and the choice of use belong to the player.
+  expect(form.queryByLabelText("Spell slot")).toBeNull();
+  expect(form.queryByLabelText("I already used this slot")).toBeNull();
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Orc/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  expect(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(within(form.getByRole("group", { name: /Orc/ })).getByRole("button", { name: "Pass" }));
+  await waitFor(() => expect(apply).toBeEnabled());
+  expect(form.getByText("29 damage")).toBeVisible();
+  expect(form.getByText("Save halves · 14 damage")).toBeVisible();
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: {
+    useId: proposals[0].useId, proposalRevision: 1, controllerRevision: 1, saveDc: 15,
+    saveDefenses: [{ targetId: GOBLIN }, { targetId: ORC }],
+    intent: { targets: [{ instanceId: GOBLIN }, { instanceId: ORC }],
+      rolls: { kind: "save", damage: 29, marks: [{ instanceId: GOBLIN, mark: "fail" }, { instanceId: ORC, mark: "pass" }] } },
+  } }]);
+  expect(commands).toEqual([]);
+});
+
+test("the GM sends a request back with a note and keeps the answers in the private review", async () => {
+  proposals = [proposal()];
+  const user = open("gm");
+  const form = await openPending(user);
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Pass" }));
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  const note = form.getByRole("textbox");
+  expect(note).toHaveAttribute("maxlength", "500");
+  await type(user, note, "Check the blast");
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "return", revision: 1, note: "Check the blast",
+    review: { targets: [{ instanceId: GOBLIN }], rolls: { damage: 29, marks: [{ instanceId: GOBLIN, mark: "pass" }] } } });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Fireball action" })).toBeNull());
+  expect(requests()).toEqual([]);
+});
+
+test("a returned request is resubmitted under the same use with the current control revision, and a new slot needs a new total", async () => {
+  proposals = [proposal({ status: "returned", revision: 2, note: "Check the blast" })];
+  const user = open("desktop");
+  expect(await screen.findByRole("group", { name: "Fireball request" })).toHaveTextContent("Check the blast");
+  // The sheet opened with the page covers nothing on a wide board; the request opens beside it.
+  await user.click(screen.getByRole("button", { name: "Fix Fireball" }));
+  const form = await review();
+  expect(form.getByLabelText("Fire damage")).toHaveDisplayValue("29");
+  await user.selectOptions(form.getByLabelText("Spell slot"), "1");
+  expect(form.getByLabelText("Fire damage")).toHaveDisplayValue("");
+  await type(user, form.getByLabelText("Fire damage"), "31");
+  await user.click(form.getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", useId: "22222222-2222-4222-8222-222222222222", revision: 2, controllerRevision: 2,
+    intent: { payment: { marked: false }, rolls: { damage: 31, marks: [] } } });
+});
+
+test("a request withdrawn during the GM's review can no longer be applied", async () => {
+  proposals = [proposal()];
+  const user = open("gm");
+  await openPending(user);
+  proposals = [];
+  act(() => socket().serverEmit(EncounterSocketEvents.PROPOSALS_CHANGED, {}));
+  expect(await screen.findByText("This request is no longer open.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(requests()).toEqual([]);
+});
+
+test("Use beside a printed action opens it for the creature that is read, on the board selection", async () => {
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Goblin" }));
+  await user.click(await screen.findByRole("button", { name: "Use Longsword" }));
+  const form = within(await screen.findByRole("region", { name: "Longsword action" }));
+  expect(form.getByText(/Goblin ·/)).toBeVisible();
+});

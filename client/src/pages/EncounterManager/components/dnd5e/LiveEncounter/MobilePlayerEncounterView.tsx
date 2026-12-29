@@ -29,6 +29,7 @@ import { draftTitle } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
+import { PlayerProposals } from "./PlayerProposals.js";
 import { hasPlayerActivity, usePlayerActivityState } from "./Console/PlayerActivity.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { CauseDialog } from "../Shared/Effects/CauseDialog.js";
@@ -398,6 +399,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         {controller.phase === "ended" && !encounterEnded && <PlayerEndedStrip controller={controller} />}
         <BoardHoldNotice />
         <PlayerSaves controller={controller} board={effectBoard} />
+        <PlayerProposals controller={controller} board={effectBoard} />
         {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert" className={styles.retiredNote}>{commandError}</p>}
         {controller.retiredNote && !controller.reconnecting && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}
