@@ -10,6 +10,7 @@ import { WAITING_READ_MS } from "src/api/query/useCampaignQueries.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
+import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import { Campaigns } from "./Campaigns.js";
 
@@ -76,7 +77,14 @@ beforeEach(() => {
 const party = () => within(screen.getByRole("region", { name: "Ashes party" }));
 const players = () => within(screen.getByRole("region", { name: "Ashes players" }));
 // Each character chip, without the last item, which holds the picker.
-const partyNames = () => party().getAllByRole("listitem").filter(item => !within(item).queryByRole("combobox")).map(item => item.textContent);
+const expectParty = (expected: Record<string, string>) => {
+  const chips = party().getAllByRole("listitem").filter(item => !within(item).queryByRole("combobox"));
+  expect(chips).toHaveLength(Object.keys(expected).length);
+  Object.entries(expected).forEach(([name, players], index) => {
+    expect(within(chips[index]).getByText(name)).toBeInTheDocument();
+    expect(within(chips[index]).getByText(players)).toBeInTheDocument();
+  });
+};
 
 describe("resetting a player's password", () => {
   test("asks first, then shows the temporary password until the dialog closes", async () => {
@@ -332,15 +340,15 @@ describe("campaign party", () => {
     const user = userEvent.setup();
     renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
 
-    await waitFor(() => expect(partyNames()).toEqual(["BBrambram-player", "CCoracora-player (not a player here)"]));
+    await waitFor(() => expectParty({ Bram: "bram-player", Cora: "cora-player (not a player here)" }));
     // Only player characters outside the party are offered.
     const picker = party().getByRole("combobox", { name: "Add character to the party of Ashes" });
     await waitFor(() => expect(within(picker).getAllByRole("option").map(option => option.textContent)).toEqual(["Add character", "Aria"]));
 
     await user.selectOptions(picker, "Aria");
-    await waitFor(() => expect(partyNames()).toEqual(["AAriano player", "BBrambram-player", "CCoracora-player (not a player here)"]));
+    await waitFor(() => expectParty({ Aria: "no player", Bram: "bram-player", Cora: "cora-player (not a player here)" }));
     await user.click(party().getByRole("button", { name: "Remove Bram from the party of Ashes" }));
-    await waitFor(() => expect(partyNames()).toEqual(["AAriano player", "CCoracora-player (not a player here)"]));
+    await waitFor(() => expectParty({ Aria: "no player", Cora: "cora-player (not a player here)" }));
     expect(partyWrites).toEqual(["PUT 101", "DELETE 100"]);
     // Bram's player is still on the roster.
     expect(players().getByText("bram-player")).toBeInTheDocument();
@@ -348,8 +356,132 @@ describe("campaign party", () => {
     // Removing that player leaves the party as it was.
     await user.click(players().getByRole("button", { name: "Remove bram-player from Ashes" }));
     await waitFor(() => expect(players().queryByText("bram-player")).not.toBeInTheDocument());
-    expect(partyNames()).toEqual(["AAriano player", "CCoracora-player (not a player here)"]);
+    expectParty({ Aria: "no player", Cora: "cora-player (not a player here)" });
     expect(partyWrites).toEqual(["PUT 101", "DELETE 100"]);
+  });
+});
+
+describe("who plays a party character", () => {
+  const accounts = [
+    { id: 2, username: "bram-player", isGm: false },
+    { id: 3, username: "cora-player", isGm: false },
+    { id: 4, username: "dax-player", isGm: false },
+  ];
+  let assigned: number[];
+  let writes: number[][];
+  const bramParty = () => ({ party: [{
+    entityId: 100, name: "Bram",
+    controllers: accounts.filter(user => assigned.includes(user.id)).map(user => ({
+      userId: user.id, username: user.username, member: roster.some(member => member.userId === user.id),
+    })),
+  }] });
+
+  beforeEach(() => {
+    assigned = [];
+    writes = [];
+    server.use(
+      http.get("/api/users", () => json({ users: [gm, ...accounts] })),
+      http.get("/api/campaigns/:id/party", () => json(bramParty())),
+      http.put("/api/dnd5e/entities/100/controllers", async ({ request }) => {
+        const { userIds } = await request.json() as { userIds: number[] };
+        writes.push(userIds);
+        assigned = userIds;
+        return json({ controllerUserIds: assigned, controllerRevision: writes.length });
+      }),
+    );
+  });
+
+  const openChoice = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await party().findByRole("button", { name: /Played by .*Bram/ }));
+    const dialog = within(screen.getByRole("dialog", { name: /Bram/ }));
+    const picker = dialog.getByRole("combobox", { name: "Played by" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    return { dialog, picker, save: dialog.getByRole("button", { name: "Save" }) };
+  };
+
+  test("assigning and clearing a non-member refreshes both campaigns, even across a slow first read, without changing membership", async () => {
+    const user = userEvent.setup();
+    const mist = { ...ashes, id: 12, name: "Mist" };
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    server.use(
+      http.get("/api/campaigns", () => json({ campaigns: [ashes, mist] })),
+      http.get("/api/campaigns/12/party", async () => {
+        const first = bramParty();
+        await held;
+        return json(first);
+      }, { once: true }),
+    );
+    const { queryClient } = renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes, mist] });
+    const characters = MY_CHARACTER_KEYS.list(3, ashes.id);
+    queryClient.setQueryData(characters, []);
+    const other = within(await screen.findByRole("region", { name: "Mist party" }));
+
+    const { dialog, picker, save } = await openChoice(user);
+    expect(dialog.getByText(/every campaign and encounter/)).toBeInTheDocument();
+    expect(within(picker).queryByRole("option", { name: gm.username })).toBeNull();
+    await user.selectOptions(picker, "cora-player");
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    release();
+    const warning = "cora-player (not a player here)";
+    expect(await other.findByText(warning)).toBeInTheDocument();
+    expect(await party().findByText(warning)).toBeInTheDocument();
+    expect(queryClient.getQueryState(characters)?.isInvalidated).toBe(true);
+    expect(players().queryByRole("button", { name: "Remove cora-player from Ashes" })).toBeNull();
+
+    const clear = await openChoice(user);
+    await user.selectOptions(clear.picker, "GM only");
+    await user.click(clear.save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await other.findByText("no player")).toBeInTheDocument();
+    expect(await party().findByText("no player")).toBeInTheDocument();
+    expect(writes).toEqual([[3], []]);
+  });
+
+  test("a shared PC keeps all players on cancel or refusal, and keeping just the first player names everyone else before saving", async () => {
+    const user = userEvent.setup();
+    assigned = [2, 3, 4];
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    const saved = "bram-player, cora-player (not a player here), dax-player (not a player here)";
+    expect(await screen.findByText(saved)).toBeInTheDocument();
+    const first = await openChoice(user);
+    expect(first.save).toBeDisabled();
+    await user.selectOptions(first.picker, "GM only");
+    expect(first.dialog.getByRole("status")).toHaveTextContent("bram-player, cora-player, dax-player");
+    await user.click(first.dialog.getByRole("button", { name: "Cancel" }));
+    expect(writes).toEqual([]);
+    expect(party().getByText(saved)).toBeInTheDocument();
+
+    const { dialog, picker, save } = await openChoice(user);
+    expect(save).toBeDisabled();
+    await user.selectOptions(picker, "bram-player");
+    expect(dialog.getByRole("status")).toHaveTextContent("cora-player, dax-player");
+    expect(dialog.getByRole("status")).not.toHaveTextContent("bram-player");
+    server.use(http.put("/api/dnd5e/entities/100/controllers", () => apiError(409, "Assignment refused."), { once: true }));
+    await user.click(save);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Assignment refused.");
+    expect(dialog.getByText(/Currently played by/)).toHaveTextContent(saved);
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await party().findByText("bram-player")).toBeInTheDocument();
+    expect(writes).toEqual([[2]]);
+  });
+
+  test("a failed opening read cannot offer to overwrite players based on the old party", async () => {
+    const user = userEvent.setup();
+    assigned = [2];
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    const open = await screen.findByRole("button", { name: /Played by .*Bram/ });
+    server.use(http.get("/api/campaigns/11/party", () => apiError(500, "Party unavailable.")));
+    await user.click(open);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Party unavailable.");
+    expect(dialog.getByRole("combobox", { name: "Played by" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(open).toHaveFocus();
+    expect(writes).toEqual([]);
   });
 });
 
@@ -399,6 +531,7 @@ describe("archive and Drive link", () => {
     // Its roster and party are still listed, without controls to change them.
     expect(await within(archived.getByRole("region", { name: "Ashes players" })).findByText("bram-player")).toBeInTheDocument();
     expect(await within(archived.getByRole("region", { name: "Ashes party" })).findByText("Bram")).toBeInTheDocument();
+    expect(archived.queryByRole("button", { name: /Played by/ })).not.toBeInTheDocument();
     expect(archived.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
     expect(archived.queryByRole("combobox")).not.toBeInTheDocument();
     expect(archived.queryByRole("button", { name: "Edit Ashes" })).not.toBeInTheDocument();

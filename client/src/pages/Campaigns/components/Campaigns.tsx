@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FiArchive, FiArrowUpCircle, FiEdit2, FiExternalLink, FiFlag, FiKey, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
-import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignMemberDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignMemberDTO } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
 import { CAMPAIGN_KEYS, USER_KEYS } from "src/api/query/keys.js";
@@ -32,6 +32,7 @@ import { PageHeader } from "src/components/PageHeader/PageHeader.js";
 import { useContextMenu } from "src/pages/Compendium/components/ActionMenu/useContextMenu.js";
 import { Invitations } from "./Invitations.js";
 import { LevelPartyDialog } from "./LevelPartyDialog.js";
+import { PartyController } from "./PartyController.js";
 import { ResetPasswordDialog } from "./ResetPasswordDialog.js";
 import styles from "./Campaigns.module.css";
 
@@ -396,16 +397,9 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
   );
 };
 
-/** Who runs a party character, as the chip shows it. */
-const controllerText = (member: CampaignPartyMemberDTO): string =>
-  member.controllers.length === 0
-    ? "no player"
-    : member.controllers.map((controller) => controller.member ? controller.username : `${controller.username} (not a player here)`).join(", ");
-
 /**
  * The campaign's party: the player characters "Add party" puts in its encounters and its players
- * open in My Characters. Separate from the roster; each character's controllers decide who runs it,
- * and they are assigned from the character's options in an encounter.
+ * open in My Characters. Separate from the roster, which controls campaign membership.
  */
 const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaign, readOnly }) => {
   const { data: party, error } = useCampaignParty(campaign.id, { refetchOnMount: true });
@@ -438,14 +432,10 @@ const Party: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campaig
       {error && <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       <ul className={styles.members}>
         {party?.map((member) => (
-          <li key={member.entityId} className={styles.member} onContextMenu={(event) => menu.open(event, member.entityId)}>
+          <li key={member.entityId} className={`${styles.member} ${styles.partyMember}`} onContextMenu={(event) => menu.open(event, member.entityId)}>
             <span className={styles.avatar} aria-hidden="true">{member.name.charAt(0).toUpperCase()}</span>
             <span>{member.name}</span>
-            <span
-              className={member.controllers.some((controller) => controller.member) ? styles.controllers : styles.controllersWarning}
-            >
-              {controllerText(member)}
-            </span>
+            <PartyController campaign={campaign} member={member} />
             {!readOnly && (
               <button
                 type="button"
