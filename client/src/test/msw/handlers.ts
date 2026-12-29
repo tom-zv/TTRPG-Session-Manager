@@ -16,7 +16,7 @@ export const builtInTermRows = (): VocabularyTerm[] =>
  * expect with `server.use(http.get("/api/...", () => json(...)))`. The two library lists,
  * the printed rules, the creature links and a fight's named reactions are the exception: every Compendium editor
  * reads the lists on mount, every text that names a condition or a creature asks for it, and every running board
- * asks for reactions, active armor and, for a GM, their own preferences. The Notes page asks for the vault's backups and its last move, a board in
+ * asks for reactions, active armor, pending actions and, for a GM, their own preferences. The Notes page asks for the vault's backups and its last move, a board in
  * preparation for the HP its PCs would open on. A test that cares serves its own.
  */
 export const handlers = [
@@ -43,6 +43,7 @@ export const handlers = [
   http.get("/api/notes/operations", () =>
     HttpResponse.json({ vaultId: "fixture-vault", mover: "obsidian", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
+  http.get("/api/dnd5e/encounters/:id/history/:runId/proposals", () => HttpResponse.json({ proposals: [] })),
   http.get("/api/dnd5e/encounters/:id/roster-armor", () => HttpResponse.json({ version: 0, armor: [] })),
   http.get("/api/dnd5e/encounters/:id/opening-hp", () =>
     HttpResponse.json({ version: 0, party: [], others: [], unavailable: [] } satisfies OpeningHpReview)),

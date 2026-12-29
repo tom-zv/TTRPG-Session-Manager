@@ -24,7 +24,7 @@ export function PendingActions({ proposals, disabled }: { proposals: ActionPropo
       </div>
       {!returned && <button type="button" className={reminderStyles.secondary} disabled={disabled || !board.targets}
         aria-label={`Review · ${name} · ${action}`} onClick={once(() => {
-          close();
+          close?.();
           board.openUse(proposalOpening(proposal, true, actor));
         })}>Review</button>}
     </div>;

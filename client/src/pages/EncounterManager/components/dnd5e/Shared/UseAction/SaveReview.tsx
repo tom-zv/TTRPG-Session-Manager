@@ -16,7 +16,6 @@ import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { privateReview, returnCommand } from "./returnRequest.js";
 import { newUseId } from "./useIds.js";
-import s from "./ActionReview.module.css";
 
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
 const shown: Record<UseSaveMark, Mark> = { pass: "Pass", fail: "Fail" };

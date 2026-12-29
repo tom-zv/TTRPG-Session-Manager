@@ -30,7 +30,8 @@ const encounter: CurrentEncounterDTO = {
 const PC = 3, GOBLIN = 4, ORC = 5;
 
 const sheet = (() => {
-  const base = mira({ instanceId: PC });
+  // Cleric 7, so that a level 4 slot can stand in for the level 3 one.
+  const base = mira({ instanceId: PC, build: build => { build.classes.find(row => row.origin.name === "Cleric")!.level = 7; } });
   return { ...base, context: { ...base.context, campaignId: campaign.id,
     authority: { ...base.context.authority, encounterId: 7, instanceId: PC } } } as PcSheet;
 })();
@@ -92,7 +93,7 @@ beforeEach(() => {
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(3, {
     id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
-    entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, controllerRevision: 2 }),
+    entityStates: [{ ...entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33 }), controllerRevision: 2 },
       entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 40, currentHp: 40 }),
       entity({ instanceId: ORC, templateId: orc.templateId, maxHp: 40, currentHp: 40, hidden: true })],
   }) }));

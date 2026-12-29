@@ -287,8 +287,8 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       reveal={controller.activityRequest}
       review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
       cue={gmBoard && isRunning && encounter ? openPending => <ReminderCue encounter={encounter} notice={controller.reminderNotice}
-        actions={controller.board && controller.run ? sent.proposals.filter(row => row.status === "pending"
-          && !sameJson(row.intent.turn, turnToken(controller.board!, controller.run!.runId))).map(row => row.useId) : undefined}
+        actions={controller.board && controller.run?.runId ? sent.proposals.filter(row => row.status === "pending"
+          && !sameJson(row.intent.turn, turnToken(controller.board!, controller.run!.runId!))).map(row => row.useId) : undefined}
         checks={controller.newChecks} moved={controller.movedNote} dismiss={controller.dismissNotice} open={openPending} /> : undefined}
       pendingSeen={controller.pendingSeen}
       marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
