@@ -168,7 +168,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     }
     if (event.type === "effectChange") {
       const change = event.values;
-      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change)) return false;
+      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change, action.actionUse?.request.intent)) return false;
       // Only server-generated consequences may accompany a hit or guarded turn.
       if (change.kind === "hit") {
         if (preceding?.type !== "damage" && preceding?.type !== "setCurrentHp" && preceding?.type !== "setDeathSaves") return false;

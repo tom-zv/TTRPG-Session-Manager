@@ -446,7 +446,9 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       new Set(change.recipientIds).size !== recipients.length) return null;
     return settleDamage(state, link, board.currentRound, recipients.map(recipient => ({ recipient, outcome: { kind: "none" } })));
   } else if (change.type === "endConcentration") {
-    if (!projectEffects(state, change.instanceId).isConcentrating) return null;
+    // Replacement can end a staged hold before any recipient enters initiative.
+    const held = heldConcentration(state, change.instanceId);
+    if (!held.manual && !held.applications.length) return null;
     endConcentration(draft, change.instanceId);
   } else if (change.type === "stand") {
     if (!draft.fallenProne.includes(change.instanceId) || projectEffects(state, change.instanceId).badges.has("unconscious")) return null;

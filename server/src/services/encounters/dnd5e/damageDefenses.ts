@@ -6,6 +6,8 @@ import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { hasSheetScope, readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
 import { damageDefenses, resolvedDamageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { itemDefenses } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
 import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { hasPaladinCover, hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
@@ -40,6 +42,27 @@ function combatSheet(
       capabilities: { editBuild: false, liveActions: false, commands: [] },
     },
   });
+}
+
+/** The same gear and active copy as damage, with the full stat block for innate condition immunities.
+ * Only for the locked GM resolution. None of these sheet facts go into the replay. */
+export async function readConditionImmunities(
+  db: SqlExecutor, board: DnD5eEncounterState, campaignId: number, recipients: readonly Member[],
+  templates: ReadonlyMap<number, DnD5eEntityDetails>,
+) {
+  const pcs = [...templates.values()].filter(entity => entity.role === "pc").map(entity => entity.templateId);
+  const gear = await readRowsWithRulesByEntity(db, pcs, { isGm: true, campaignId });
+  const sheets = await readPcCombatSheets(db, pcs);
+  const active = await activeCopies(db, board, sheets);
+  return new Map(recipients.map(member => {
+    const id = member.templateId;
+    const entity = templates.get(id)!;
+    if (entity.role !== "pc") return [member.instanceId, itemDefenses([], entity).conditionImmune] as const;
+    const row = sheets.get(id);
+    const play = active.get(id) === member.instanceId ? row?.play : null;
+    const sheet = combatSheet(campaignId, board, member, { entity, inventory: gear.get(id), build: row?.build, play });
+    return [member.instanceId, sheet.calculated.defenses.conditionImmune] as const;
+  }));
 }
 
 /** PCs have exact HP and AC on the public board. Don't return their builds, defenses, equipment or form names. */

@@ -25,6 +25,7 @@ import { commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import { reactionCast } from "src/api/pcSheets/pcReactionCast.js";
+import { readConditionImmunities } from "./damageDefenses.js";
 import type { PreparedDamage } from "./damageRequest.js";
 import { readMasteries } from "./monkMastery.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
@@ -140,6 +141,8 @@ export async function prepareActionUse(
       participant.creatureType = templates.get(id)?.creatureType;
     }
   }
+  const immunities = templates.size
+    ? await readConditionImmunities(db, state, viewer.campaignId, recipients, templates) : undefined;
   const resolve = (subject: UseSubject) => {
     const result = reviewUse(intent, subject, board);
     if (!result.ok) throw new Error(result.refusal.message);
@@ -161,7 +164,7 @@ export async function prepareActionUse(
     const preview = resolve({ kind: "creature", creature: dnd5eEntityDbToDomain(row) });
     const record = { request, label: preview.use.name };
     if (preview.use.resolution.kind === "save") {
-      return { record, lasting: await prepareActionEffect(db, viewer, preview, templates) };
+      return { record, lasting: await prepareActionEffect(db, viewer, preview, immunities) };
     }
     const { attack, hit } = attackOutcome(state, request, preview.outcomes[0]);
     return { record: { ...record, attack }, hit };
@@ -188,7 +191,7 @@ export async function prepareActionUse(
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${label} · level ${castLevel} slot` : label, ...(requestedBy !== undefined && { requestedBy }),
   };
-  const lasting = await prepareActionEffect(db, owner, resolved, templates);
+  const lasting = await prepareActionEffect(db, owner, resolved, immunities);
   let prepared: Prepared = { record, lasting };
   if (resolution.kind === "save" && resolution.damage) {
     if (!viewer.isGm || !saveDefenses) throw new Error("The GM resolves this action.");

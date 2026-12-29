@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UsePreview } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { fetchEffects, lockCatalogEffect, type EffectViewer } from "src/api/compendium/effects/effectModel.js";
@@ -49,15 +49,16 @@ async function actionPreset(db: PoolConnection, viewer: EffectViewer, key: strin
 
 /** Resolve the initial gate once. A repeat save belongs to the frozen application, never to the hit. */
 export async function prepareActionEffect(db: PoolConnection, viewer: EffectViewer, preview: UsePreview,
-  templates: ReadonlyMap<number, DnD5eEntityDetails>): Promise<ActionEffect | undefined> {
+  byRecipient?: ReadonlyMap<number, PcSheet["calculated"]["defenses"]["conditionImmune"]>): Promise<ActionEffect | undefined> {
   const { lasting, intent, use: { resolution } } = preview;
   const source = intent.actor.instanceId;
   const targets: Apply["targets"] = [];
-  if (lasting) for (const { instanceId, templateId } of lasting.recipients) {
-    const immunities = templates.get(templateId)?.conditionImmunities ?? [];
+  if (lasting) for (const { instanceId } of lasting.recipients) {
+    const immunities = byRecipient?.get(instanceId);
+    if (lasting.conditions.length && !immunities) throw new Error("Check the target's condition immunities.");
     const suppress = lasting.conditions.filter(condition => {
-      const matching = immunities.filter(row => row.conditionName.toLowerCase() === condition);
-      if (matching.some(row => !row.conditionNote?.trim())) return true;
+      const matching = (immunities ?? []).filter(row => row.value.toLowerCase() === condition);
+      if (matching.some(row => !row.note?.trim())) return true;
       if (matching.length) throw new Error("A conditional immunity needs a ruling. Use the manual tools for this action.");
       return false;
     });
