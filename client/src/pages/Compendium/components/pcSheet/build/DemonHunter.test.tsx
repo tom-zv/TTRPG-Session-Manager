@@ -27,11 +27,15 @@ beforeEach(() => {
   installMatchMedia(1280);
 });
 
-async function start(available: number, mode: "ready" | "missing" | "stale" = "ready") {
+async function start(available: number, mode: "ready" | "missing" | "stale" | "class" | "subclass" = "ready") {
   const user = userEvent.setup();
   const sheet = withGrantedLevel(blank(), available);
-  const catalog = createFakeCatalog({ options: [hero, { ...direct, id: 29, origin: "homebrew" },
-    { ...direct, id: 30, name: "Demon Hunter Copy" }, ...(mode === "missing" ? [] : [direct])] });
+  const edited = { origin: "edited", demonHunter: true } as const;
+  const parent = mode === "class" ? { ...hero, ...edited } : hero;
+  const child = mode === "subclass" ? { ...direct, ...edited } : { ...direct, parent };
+  const catalog = createFakeCatalog({ options: [parent, { ...direct, id: 28, origin: "edited" },
+    { ...direct, id: 29, origin: "homebrew" }, { ...direct, id: 30, name: "Demon Hunter Copy" },
+    ...(mode === "missing" ? [] : [child])] });
   if (mode === "stale") {
     const search = catalog.adapter.useSearch;
     let stale = true;
@@ -73,7 +77,19 @@ test.each([2, 3])("with %i levels available Build confirms only the fixed subcla
   expect(save.build.classes).toMatchObject([{ level: 1, subclass: { catalogId: direct.id, choices: [] } }]);
 });
 
-test("Build blocks a missing direct printing even with a similarly named import and a homebrew child", async () => {
+test.each(["class", "subclass"] as const)("a GM edit to the %s keeps the fixed link and permission prompt", async kind => {
+  const { user, recorder } = await start(1, kind);
+  const confirm = await button("Confirm Level 1");
+  expect(confirm).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Spell package" })).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: /My DM approved/ }));
+  await user.click(confirm);
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0]).toMatchObject({ earlyDemonHunter: true,
+    build: { classes: [{ subclass: { catalogId: direct.id, choices: [] } }] } });
+});
+
+test("Build blocks a missing direct printing even with an edited namesake, similar import and homebrew child", async () => {
   await start(3, "missing");
   expect(await button("Confirm Level 1")).toBeDisabled();
   expect(await button("Retry subclass")).toBeEnabled();

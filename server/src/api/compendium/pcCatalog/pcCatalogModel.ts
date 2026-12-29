@@ -4,7 +4,7 @@ import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import { booksOfEdition } from "src/imports/5etools/convert/pcChoicePools.js";
 import {
-  insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, projectPcCatalogIdentity,
+  insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, pcDemonHunterSql, projectPcCatalogIdentity,
   projectPcCatalogPlacement, type PcCatalogOfficial, type PcCatalogVisibility,
 } from "./pcCatalogOptionModel.js";
 import { readRecordUsage } from "src/api/compendium/references/recordUsage.js";
@@ -18,8 +18,8 @@ function visibleOptions(scope: PcCatalogVisibility) {
   const visibility = pcCatalogOptionVisibility("o", scope);
   return {
     sql: `WITH visible_options AS (
-        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content, o.import_key,
-          ${pcCatalogOriginSql("o")} AS origin
+        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content,
+          ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter
         FROM dnd5e.pc_catalog_options o WHERE ${visibility.sql}
       )`,
     params: visibility.params,
@@ -27,7 +27,7 @@ function visibleOptions(scope: PcCatalogVisibility) {
 }
 
 const visibleParent = `(SELECT JSON_OBJECT('id', p.id, 'kind', p.kind, 'name', p.name, 'source', p.source,
-              'origin', p.origin, 'edition', p.edition, 'level', p.level, 'families', p.families)
+              'origin', p.origin, 'demon_hunter', p.demon_hunter, 'edition', p.edition, 'level', p.level, 'families', p.families)
        FROM dnd5e.pc_catalog_relations r
        JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
        WHERE r.option_id = o.id AND r.relation = 'parent'
@@ -74,15 +74,12 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
   if (query.parentId !== undefined) {
     // A class's subclass list also holds those of the classes that lend it theirs (World of Warcraft).
     // Keep the stored mention for old loans. Filter both custom children and new loans before counting.
-    const direct = query.kind === "subclass" ? ` AND (
-        NOT (p.origin = 'imported' AND p.import_key = 'class:demon hunter|wow')
-        OR (o.origin = 'imported' AND o.import_key = 'subclass:demon hunter|demon hunter|wow|wow')
-      )` : "";
+    const direct = query.kind === "subclass" ? " AND (NOT p.demon_hunter OR o.demon_hunter)" : "";
     const lent = query.kind === "subclass" ? ` OR p.id IN (
         SELECT l.target_id FROM dnd5e.pc_catalog_relations l
         JOIN visible_options c ON c.id = l.option_id AND c.kind = 'class'
         WHERE l.option_id = ? AND l.relation = 'mention' AND l.grants_subclass = 1 AND l.target_kind = 'class'
-          AND NOT (c.origin = 'imported' AND c.import_key = 'class:demon hunter|wow')
+          AND NOT c.demon_hunter
       )` : "";
     conditions.push(`EXISTS (
       SELECT 1 FROM dnd5e.pc_catalog_relations r
@@ -137,7 +134,7 @@ export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogLi
     `${visibility.sql},
       matches AS (SELECT o.id, o.name FROM visible_options o ${filters.sql}),
       page_rows AS (SELECT id FROM matches ORDER BY name, id LIMIT ? OFFSET ?)
-    SELECT totals.total, o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin,
+    SELECT totals.total, o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
       o.edition, o.level, o.families, ${pcCatalogPlacementSql("o")},
       ${visibleParent} AS parent
     FROM (SELECT COUNT(*) AS total FROM matches) totals
@@ -197,7 +194,7 @@ export async function* eligibilityCandidates(
   for (let start = 0; ; start += batch) {
     const [rows] = await connection.query<PcEligibilityRow[]>(
       `${visibility.sql}
-       SELECT o.id, o.kind, o.name, o.source, o.origin, o.edition, o.level, o.families,
+       SELECT o.id, o.kind, o.name, o.source, o.origin, o.demon_hunter, o.edition, o.level, o.families,
          ${visibleParent} AS parent, o.content->'$.prerequisiteRules' AS rules,
          ${visiblePositions} AS positions, o.content->'$.metadata.repeatable' AS repeatable
        FROM visible_options o ${filters.sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
@@ -356,7 +353,8 @@ export async function fetchOptionsByName(
   const available = pcCatalogOptionVisibility("o", { ...scope, includeHidden: true });
   const visible = pcCatalogOptionVisibility("o", scope);
   const [rows] = await dnd5ePool.query<Array<PcCatalogListRow & { visible: number }>>(
-    `SELECT o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, o.edition, o.level, o.families, (${visible.sql}) AS visible
+    `SELECT o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
+       o.edition, o.level, o.families, (${visible.sql}) AS visible
      FROM dnd5e.pc_catalog_options o WHERE o.name IN (?) AND ${available.sql} ORDER BY o.id`,
     [...visible.params, names, ...available.params],
   );

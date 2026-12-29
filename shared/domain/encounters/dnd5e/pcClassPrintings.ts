@@ -4,6 +4,7 @@ import { artificerPrinting, holdsArtificer } from "./artificer/rules.js";
 import { PC_DRUID_MARK } from "./pcDruid/rules.js";
 import { holdsMonk, monkPrinting } from "./pcMonk/grants.js";
 import { PALADIN_MARK } from "./pcPaladin/traits.js";
+import { demonHunterOption } from "./pcSubclasses.js";
 import { isWizard } from "./pcWizard/features.js";
 
 interface ClassPrinting {
@@ -54,15 +55,16 @@ export const barbarianMarks = (option: PcCatalogOptionDetail): string[] =>
 
 // WoW pp16–17, 34–36. Both variants follow the revised Ranger, but the book alone cannot tell them apart.
 const rangerNames = ["Ranger", "Hunter", "Demon Hunter"];
-const rangerPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && ((row.name === "Ranger" && row.source === "XPHB") || (row.name === "Hunter" || row.name === "Demon Hunter") && row.source === "WoW");
-
 export const demonHunterPrinting = (row?: PcCatalogOptionIdentity | null) =>
-  row?.name === "Demon Hunter" && rangerPrinting(row);
+  row?.kind === "class" && demonHunterOption(row);
+
+const rangerPrinting = (row: PcCatalogOptionIdentity) => demonHunterPrinting(row)
+  || row.kind === "class" && row.origin === "imported"
+    && (row.name === "Ranger" && row.source === "XPHB" || row.name === "Hunter" && row.source === "WoW");
 
 export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
 export const rangerMarks = (option: PcCatalogOptionDetail): string[] =>
-  rangerPrinting(option) ? [RANGER_MARK + option.name] : [];
+  rangerPrinting(option) ? [RANGER_MARK + (demonHunterPrinting(option) ? "Demon Hunter" : option.name)] : [];
 
 export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentity | null) =>
   entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")

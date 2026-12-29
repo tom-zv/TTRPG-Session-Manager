@@ -198,8 +198,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const early = hero && pcAvailableLevel(previous, sheet.play) < 3;
   const heroId = state.newClass?.origin.catalogId;
   const fixedName = hero === "demonHunter" ? "Demon Hunter" : "Oath of the Ebon Blade";
-  const options = catalog?.useSearch({ kind: "subclass", parentId: heroId,
-    q: fixedName, match: "name", source: "WoW", origin: "imported", limit: 10 }, { enabled: !!hero });
+  // The scoped Demon Hunter list contains only the fixed printing, even after a GM edit.
+  const options = catalog?.useSearch({ kind: "subclass", parentId: heroId, limit: 10,
+    ...hero === "deathKnight" && { q: fixedName, match: "name", source: "WoW", origin: "imported" } }, { enabled: !!hero });
   const matches = (row: PcCatalogOptionSummary) => !row.placement?.hidden && (hero === "demonHunter"
     ? directDemonHunter(row, heroId)
     : row.kind === "subclass" && row.origin === "imported" && row.source === "WoW" && row.name === fixedName && row.parent?.id === heroId);

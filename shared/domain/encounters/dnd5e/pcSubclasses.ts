@@ -1,8 +1,13 @@
-import type { PcCatalogOptionSummary, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionIdentity, PcCatalogOptionSummary, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
+
+/** Only an unedited printing can be identified from the printed name and book alone. */
+export const demonHunterOption = (row: PcCatalogOptionIdentity) =>
+  row.origin === "edited" ? row.demonHunter === true
+    : row.origin === "imported" && row.name === "Demon Hunter" && row.source === "WoW";
 
 /** WoW pp16–17. Only the printed subclass under this exact class can be fixed at creation. */
 export const demonHunterSubclass = (option: PcCatalogOptionSummary) =>
-  option.kind === "subclass" && option.origin === "imported" && option.name === "Demon Hunter" && option.source === "WoW";
+  option.kind === "subclass" && demonHunterOption(option);
 
 export const directDemonHunter = (option: PcCatalogOptionSummary, parentId: number | undefined) =>
   parentId !== undefined && option.parent?.id === parentId && demonHunterSubclass(option);

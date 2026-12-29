@@ -10,7 +10,8 @@ import { catalogDetailsFrom, type PcCatalogAdapter, type PcCatalogLoad, type PcC
 
 const identity = (detail: PcCatalogOptionDetail): PcCatalogOptionIdentity => {
   const { id, kind, name, source, origin, edition, level, families } = detail;
-  return { id, kind, name, source, origin, ...(edition ? { edition } : {}), ...(level !== undefined ? { level } : {}), ...(families ? { families } : {}) };
+  return { id, kind, name, source, origin, ...(detail.demonHunter && { demonHunter: detail.demonHunter }),
+    ...(edition ? { edition } : {}), ...(level !== undefined ? { level } : {}), ...(families ? { families } : {}) };
 };
 
 export const catalogOption = (detail: Omit<PcCatalogOptionDetail, "metadata" | "choices" | "references" | "sections"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail => ({

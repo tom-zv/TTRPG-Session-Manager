@@ -26,6 +26,8 @@ export interface PcCatalogOptionIdentity {
   name: string;
   source: string;
   origin: PcCatalogOrigin;
+  /** The official WoW Demon Hunter class or subclass, including a locally edited printing. */
+  demonHunter?: true;
   edition?: PcCatalogEdition;
   level?: number;
   families?: string[];

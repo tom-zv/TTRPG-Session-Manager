@@ -49,23 +49,25 @@ async function world() {
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return app.read();
   };
-  return { ...app, hero, direct, loan, level, grant, refuse, undoLevel };
+  const list = async (parentId: number, query = {}) => (await asToken(app.http.get("/api/dnd5e/pc-options")
+    .query({ campaignId: app.campaign.id, kind: "subclass", parentId, limit: 1, ...query }), app.owner.token).expect(200)).body as PcCatalogPage;
+  const editDescription = (kind: "class" | "subclass") => app.edit(kind === "class" ? hero.id : direct.id,
+    { sections: [{ text: "Updated description." }] });
+  return { ...app, hero, direct, loan, level, grant, refuse, undoLevel, list, editDescription };
 }
 
 describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
   test("the scoped list counts and pages only the direct printing even with the old lender and a custom child", async () => {
     const app = await world();
-    const list = async (parentId: number, query = {}) => (await asToken(app.http.get("/api/dnd5e/pc-options")
-      .query({ campaignId: app.campaign.id, kind: "subclass", parentId, limit: 1, ...query }), app.owner.token).expect(200)).body as PcCatalogPage;
     await app.create({ kind: "subclass", name: "Demon Hunter", description: "Copy.", parentId: app.hero.id });
-    expect(await list(app.hero.id)).toMatchObject({ total: 1, rows: [{ id: app.direct.id, parent: { id: app.hero.id } }] });
-    expect(await list(app.hero.id, { offset: 1 })).toMatchObject({ total: 1, rows: [] });
-    expect(await list(app.hero.id, { source: "XPHB", q: "Hunter" })).toMatchObject({ total: 0, rows: [] });
+    expect(await app.list(app.hero.id)).toMatchObject({ total: 1, rows: [{ id: app.direct.id, parent: { id: app.hero.id } }] });
+    expect(await app.list(app.hero.id, { offset: 1 })).toMatchObject({ total: 1, rows: [] });
+    expect(await app.list(app.hero.id, { source: "XPHB", q: "Hunter" })).toMatchObject({ total: 0, rows: [] });
     await app.hide(app.direct.id);
-    expect(await list(app.hero.id)).toMatchObject({ total: 0, rows: [] });
+    expect(await app.list(app.hero.id)).toMatchObject({ total: 0, rows: [] });
     const copy = await app.create({ kind: "class", name: "Demon Hunter", description: "Custom.",
       references: [{ relation: "mention", optionId: app.loan.parent!.id, grantsSubclass: true }] });
-    expect(await list(copy.id)).toMatchObject({ total: 1, rows: [{ id: app.loan.id }] });
+    expect(await app.list(copy.id)).toMatchObject({ total: 1, rows: [{ id: app.loan.id }] });
     await app.save(app.levelTo(await app.read(), copy, 1), app.owner.token).expect(200);
   });
 
@@ -106,7 +108,45 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     await app.refuse(app.level(one, 3));
   });
 
-  test.each(["permission", "grant", "xp"])("%s starts at 1, chooses spells at 3 and keeps the kit through Undo and retake", async start => {
+  test("renaming the Ranger and Hunter imports cannot give either the hero rule", async () => {
+    const app = await world();
+    const parentId = app.loan.parent!.id;
+    for (const id of [parentId, app.loan.id]) await app.edit(id, { name: "Demon Hunter", source: "WoW" });
+    const parent = await app.detail(parentId, app.owner.token);
+    const child = await app.detail(app.loan.id, app.owner.token);
+    expect(await app.list(parentId)).toMatchObject({ total: 1, rows: [{ id: child.id }] });
+    await app.save(app.levelTo(await app.read(), parent, 1), app.owner.token).expect(200);
+    const one = await app.read();
+    expect(one.build.classes[0].origin.applied).not.toContain("effect.ranger=Demon Hunter");
+    const choose = app.levelTo(one, parent, 1);
+    choose.build.classes[0].subclass = pcBuildOrigin(child);
+    await app.save(choose, app.owner.token).expect(200);
+  });
+
+  test.each(["class", "subclass"] as const)("editing the %s description keeps the direct list and early permission", async kind => {
+    const app = await world();
+    await app.editDescription(kind);
+    const hero = await app.detail(app.hero.id, app.owner.token);
+    const direct = await app.detail(app.direct.id, app.owner.token);
+    expect((kind === "class" ? hero : direct).origin).toBe("edited");
+    const page = await app.list(hero.id);
+    expect(page).toMatchObject({ total: 1, rows: [{ id: direct.id, demonHunter: true, parent: { id: hero.id, demonHunter: true } }] });
+    expect(JSON.stringify([page, hero, direct])).not.toContain("demon hunter|wow");
+    expect(await app.list(hero.id, { offset: 1 })).toMatchObject({ total: 1, rows: [] });
+    const blank = await app.read();
+    await app.refuse(app.level(blank, 1));
+    await app.refuse({ ...app.level(blank, 1, pcBuildOrigin(app.loan)), ...approved });
+    const start = app.level(blank, 1, pcBuildOrigin(direct));
+    await app.refuse(start, "DM permission");
+    await app.save({ ...start, ...approved }, app.owner.token).expect(200);
+    const one = await app.read();
+    expect(one.build.classes[0].subclass).toMatchObject({ catalogId: direct.id, choices: [] });
+    expect(pcAcquireChoices(direct, { build: one.build, entity: one.entity, classId: ID, characterLevel: 1 })).toEqual([]);
+    const forged = { optionId: direct.id, classId: ID, keys: [], selections: [picks(branch, ["spells-named-havoc", "Havoc"])] };
+    await app.refuse({ expectedRevision: one.revisions.build, build: one.build, acquire: [forged] }, "level 3");
+  });
+
+  test.each(["permission", "grant", "xp", "class edit", "subclass edit"])("%s keeps the kit and fixed link through Update, Undo and retake", async start => {
     const app = await world();
     const options = new Map((await app.previewOptions()).map(row => [row.id, row]));
     const { previewAcquire } = await import(/* @vite-ignore */ `${client}/features/acquireDraft.js`) as {
@@ -116,7 +156,8 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
       await app.createSpell(name, false, 1, false, "WoW", ["Ranger"]);
     }
     await app.createSpell("Hunter's Mark", false, 1, false, "XPHB", ["Ranger"]);
-    if (start === "grant") await app.grant(3);
+    const edit = start === "class edit" ? "class" : start === "subclass edit" ? "subclass" : undefined;
+    if (start === "grant" || edit) await app.grant(3);
     if (start === "xp") {
       await app.command({ kind: "setXp", xp: 900, expected: { play: (await app.read()).revisions.play } }).expect(200);
       const blank = await app.read();
@@ -129,7 +170,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
       const sheet = await app.read();
       const { build, expectedRevision } = app.level(sheet, n, n === 1 ? pcBuildOrigin(app.direct) : undefined);
       const context = { build, entity: sheet.entity, classId: ID, characterLevel: n };
-      const choices = pcAcquireChoices(app.direct, context);
+      const choices = pcAcquireChoices(options.get(app.direct.id)!, context);
       expect(choices.map(choice => choice.key)).toEqual(n === 3 ? [branch] : []);
       const items = [app.hero, app.direct].map(row => ({ optionId: row.id, classId: ID }));
       const answers = { ticks: {}, choices: {} as Record<string, object> };
@@ -171,8 +212,13 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     expect(spells(third)).toEqual(["fel rush", "hunter's mark", "throw glaive"]);
     expect(third.build.features.filter(row => row.name === "Soul Fragments")).toHaveLength(1);
     expect(third.build.classes[0].subclass?.choices).toMatchObject([{ key: branch, selections: [{ key: "spells-named-havoc" }] }]);
-    await app.command({ kind: "refreshOrigin", originRef: `subclass:${ID}`, expected: { build: third.revisions.build } }).expect(200);
+    if (edit) {
+      await app.editDescription(edit);
+      for (const row of await app.previewOptions()) options.set(row.id, row);
+    }
+    await app.command({ kind: "refreshOrigin", originRef: `${edit ?? "subclass"}:${ID}`, expected: { build: third.revisions.build } }).expect(200);
     const updated = (await app.unchanged()).after;
+    expect(updated.build.classes[0].origin.applied).toContain("effect.ranger=Demon Hunter");
     expect(spells(updated)).toEqual(spells(third));
     expect(updated.build.classes[0].subclass?.choices).toEqual(third.build.classes[0].subclass?.choices);
     if (start === "grant") await app.hide(app.direct.id);

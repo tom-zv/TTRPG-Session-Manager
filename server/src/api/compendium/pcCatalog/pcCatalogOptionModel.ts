@@ -64,6 +64,11 @@ export function pcCatalogOptionVisibility(alias: string, scope: PcCatalogVisibil
 export const pcCatalogOriginSql = (alias: string) =>
   `IF(${alias}.import_key IS NULL, 'homebrew', IF(${alias}.locally_edited, 'edited', 'imported'))`;
 
+/** Editing the text changes the origin. Only the two official keys carry the fixed hero rule. */
+export const pcDemonHunterSql = (alias: string) =>
+  `((${alias}.kind = 'class' AND ${alias}.import_key <=> 'class:demon hunter|wow')
+    OR (${alias}.kind = 'subclass' AND ${alias}.import_key <=> 'subclass:demon hunter|demon hunter|wow|wow'))`;
+
 export interface PcCatalogPlacementRow {
   availability: "all" | "listed";
   library_hidden: number;
@@ -91,6 +96,7 @@ export interface PcCatalogIdentityRow {
   name: string;
   source: string;
   origin: PcCatalogOrigin;
+  demon_hunter: number;
   edition: PcCatalogEdition | null;
   level: number | null;
   families: string[];
@@ -173,6 +179,7 @@ export function projectPcCatalogIdentity(row: PcCatalogIdentityRow): PcCatalogOp
     name: row.name,
     source: row.source,
     origin: row.origin,
+    demonHunter: row.demon_hunter ? true : undefined,
     edition: row.edition ?? undefined,
     level: row.level ?? undefined,
     families: row.families.length ? row.families : undefined,
@@ -416,11 +423,12 @@ export async function readPcCatalogOption(
   // (overrides, listing and hidden ancestors), which is also the one a character's save assigns by.
   const assignable = query.includeHidden ? pcCatalogOptionVisibility("t", { campaignId: query.campaignId }) : undefined;
   const [rows] = await executor.execute<DetailRow[]>(
-    `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
+    `SELECT ${OPTION_COLUMNS}, o.id, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
+          o.revision, o.derived_from_id, ${pcCatalogPlacementSql("o")},
           r.position, r.target_id IS NOT NULL AND t.id IS NULL AS target_unavailable,
           CASE WHEN t.id IS NOT NULL THEN JSON_OBJECT(
             'id', t.id, 'kind', t.kind, 'name', t.name, 'source', t.source, 'origin', ${pcCatalogOriginSql("t")},
-            'edition', t.edition, 'level', t.level, 'families', t.families,
+            'demon_hunter', ${pcDemonHunterSql("t")}, 'edition', t.edition, 'level', t.level, 'families', t.families,
             'repeatable', IF(t.kind = 'feat', JSON_EXTRACT(t.content, '$.metadata.repeatable'), NULL)
           ) END AS target${assignable ? `,
           t.id IS NOT NULL AND NOT (${assignable.sql}) AS target_hidden` : ""}
@@ -486,7 +494,7 @@ export async function readPcGrantLinks(
 ): Promise<{ target: PcCatalogOptionIdentity; level?: number }[]> {
   const [rows] = await executor.execute<GrantLinkRow[]>(
     `SELECT r.position, r.relation, r.level AS relation_level, o.content, t.id, t.kind, t.name, t.source,
-            ${pcCatalogOriginSql("t")} AS origin, t.edition, t.level, t.families
+            ${pcCatalogOriginSql("t")} AS origin, ${pcDemonHunterSql("t")} AS demon_hunter, t.edition, t.level, t.families
      FROM dnd5e.pc_catalog_options o
      JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id AND r.relation IN ('progression', 'feature', 'grant')
      JOIN dnd5e.pc_catalog_options t ON t.id = r.target_id AND t.kind = r.target_kind AND t.deleted_at IS NULL
