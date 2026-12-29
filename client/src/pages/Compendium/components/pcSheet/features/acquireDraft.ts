@@ -783,13 +783,23 @@ function planAcquire(
     const option = answeredHere(item) && catalog.options.get(item.optionId);
     return option && pcFollowerIds(option).size > 0;
   }));
-  for (const item of [...sources, ...items.filter(item => !sources.has(item))]) {
-    visit(item, acquireItemId(item), 0);
+  // A held follower can itself mention a later feature. Resolve its source first even
+  // when the sheet lists the follower above it.
+  const level = (item: AcquireItem) => catalog.options.get(item.optionId)?.level ?? 0;
+  const ordered = [...sources].sort((a, b) => level(a) - level(b));
+  const following = new Map<PcFeatureId, AcquireItem>();
+  for (const item of [...ordered, ...items.filter(item => !sources.has(item))]) {
+    const follower = item.featureId && following.get(item.featureId);
+    visit(follower ? { ...item, ...follower } : item, acquireItemId(item), 0);
     const option = item.editing || sources.has(item) ? catalog.options.get(item.optionId) : undefined;
     if (!option || !nodes.some(node => node.id === acquireItemId(item) && node.given.length > 0)) continue;
     for (const { id: featureId, classId, source } of pcFollowers(option, start, start.features.find(entry => entry.id === item.featureId)?.classId ?? item.classId)) {
-      const follower: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true };
-      visit(follower, acquireItemId(follower), 0);
+      // Level-up already visits held features under their own draft IDs. Use that visit
+      // for both the inferred pick and any other answers the player gave there.
+      if (following.has(featureId)) continue;
+      const linked: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true };
+      following.set(featureId, linked);
+      if (!items.some(entry => entry.featureId === featureId)) visit(linked, acquireItemId(linked), 0);
     }
     if (!item.editing) continue;
     // A held feat that casts with this one's ability takes the new one, and nothing else of its plan.

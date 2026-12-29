@@ -84,6 +84,21 @@ test.each([false, true])("answering Aura while gaining Soul at 6 takes one match
   expect(environments(saved)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);
 });
 
+test("a held Soul follows Aura once and keeps its unrelated draft on the same level-up", () => {
+  const shelter = option(40, "Shelter", 6);
+  const extra = { ...list([shelter])[0], key: "extra", label: "Other benefit" };
+  const read = new Map([...options, [shelter.id, shelter], [soul.id, { ...soul, choices: [...soul.choices, extra] }]]);
+  const previous = { ...base, features: taken().features.filter(feature => !feature.from).map(feature => ({ ...feature, choices: [] })).reverse() };
+  const build = { ...previous, classes: previous.classes.map(entry => ({ ...entry, level: 7 })), levels: [...previous.levels!, { level: 7, classId: ID, spells: [] }] };
+  const items = changedAcquisitions(previous, build);
+  const id = (optionId: number) => acquireItemId(items.find(entry => entry.optionId === optionId)!);
+  const draft = (target: PcCatalogOptionDetail) => ({ dirty: true, picks: [{ key: String(target.id), label: target.name, catalogId: target.id }] });
+  const choices = { [id(soul.id)]: { storm: draft(desert6), extra: draft(shelter) }, [id(aura.id)]: { storm: draft(tundra3) } };
+  const { requests } = previewAcquire({ build, previous, entity: emptyCaster.entity }, items, { ticks: {}, choices }, { ...catalog, options: read });
+  const answers = requests.filter(request => request.optionId === soul.id).map(request => request.selections?.map(answer => answer.selections[0].label));
+  expect(answers).toEqual([["Tundra", "Shelter"]]);
+});
+
 test("the open Soul line on an already mismatched sheet can be saved at level 6", () => {
   const held = taken();
   const build = { ...held, features: held.features.map(feature => feature.name === aura.name

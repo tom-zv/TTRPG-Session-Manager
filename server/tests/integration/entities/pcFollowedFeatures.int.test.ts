@@ -4,7 +4,7 @@ import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcSpellPlaces } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { catalogIds, ID } from '../../support/pcAcquireSetup.js';
-import { classWorld } from '../../support/pcClassPreview.js';
+import { classWorld, type Preview } from '../../support/pcClassPreview.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 // Class features picked inside another, from their pinned records (01b77a4f): what the pick gives comes and goes with it.
@@ -341,5 +341,31 @@ describe.skipIf(!existsSync(pinnedData))('Storm Herald and its borrowed path', (
     expect(featureOf(removed, 'Storm Aura').choices).toEqual([]);
     expect(benefits(removed)).toEqual([[], [], undefined]);
     expect(benefits(await edit('Tundra'))).toEqual([to === 14 ? ['Tundra', 'Tundra'] : ['Tundra'], ['cold'], undefined]);
+
+    // Level up with both questions open, Soul first in the list and answered before Aura.
+    const open = await edit();
+    const soul = featureOf(open, 'Storm Soul');
+    const previous = { ...open.build, features: [soul, ...open.build.features.filter(entry => entry.id !== soul.id)] };
+    const next = levelTo({ ...open, build: previous }, klass, to + 1).build;
+    const client = '../../../../client/src/pages/Compendium/components/pcSheet/features/acquireDraft.js';
+    const { changedAcquisitions, acquireItemId, previewAcquire } = await import(/* @vite-ignore */ client) as {
+      changedAcquisitions(before: PcSheet['build'], after: PcSheet['build']): { optionId: number; featureId?: string }[];
+      acquireItemId(item: object): string;
+      previewAcquire(base: object, items: object[], answers: object, catalog: object): Preview;
+    };
+    const items = changedAcquisitions(previous, next);
+    const draft = (featureId: string, label: string) => {
+      const item = items.find(entry => entry.featureId === featureId)!;
+      const question = options.get(item.optionId)!.choices[0];
+      if (!('options' in question)) throw new Error('Missing environment choice');
+      const target = question.options.find(entry => entry.name === label)!;
+      return { [acquireItemId(item)]: { [question.key]: { dirty: true, picks: [{ key: 'new-1', label, catalogId: target.id }] } } };
+    };
+    const choices = { ...draft(soul.id, 'Desert'), ...draft(owner.id, 'Tundra') };
+    const preview = previewAcquire({ build: next, previous, entity: open.entity }, items, { choices, ticks: {} }, { options, failed: new Set() });
+    expect([preview.loading, preview.invalid]).toEqual([false, false]);
+    const advanced = await saved(preview.requests, { build: next });
+    expect(benefits(advanced)).toEqual([to === 14 ? ['Tundra', 'Tundra'] : ['Tundra'], ['cold'], undefined]);
+    expect(preview.requests.filter(request => request.featureId === soul.id)).toHaveLength(1);
   });
 });
