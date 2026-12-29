@@ -66,3 +66,18 @@ test.skipIf(!existsSync(data))("the pinned supplement lists agree with class tag
     }
   }
 });
+
+test("only the three Warcraft Hunter spells lose the revised Ranger list, keeping their Ranger header", () => {
+  const entry = { class: { XPHB: { Ranger: true }, PHB: { Ranger: true }, WoW: { Hunter: true } } };
+  const spells = { "freezing trap": entry, "serpent sting": entry, "explosive trap": entry, "another trap": entry };
+  const input = { wow: spells, other: spells };
+  const lookup = buildSpellListLookup(input);
+  const tags = buildSpellClassLookup(input);
+  const all = ["class:hunter|wow", "class:ranger|phb", "class:ranger|xphb"];
+  for (const name of ["Freezing Trap", "Serpent Sting", "Explosive Trap"]) {
+    expect(lookup(name, "WoW")).toEqual(["class:hunter|wow", "class:ranger|phb"]);
+    expect(tags(name, "WoW")).toEqual(["Ranger"]);
+    expect(lookup(name, "Other")).toEqual(all);
+  }
+  expect(lookup("Another Trap", "WoW")).toEqual(all);
+});

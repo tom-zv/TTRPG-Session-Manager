@@ -85,6 +85,9 @@ const keyPart = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase
 const optionKey = (kind: "class" | "subclass", ...parts: string[]) => `${kind}:${parts.map(keyPart).join("|")}`;
 const recordEntries = (value: unknown) => Object.entries(isRecord(value) ? value : {});
 
+// WoW pp. 6–7, 34–36: the Ranger header is a display tag, but only Hunter gains these spells.
+const HUNTER_SPELLS = new Set(["freezing trap", "serpent sting", "explosive trap"]);
+
 /**
  * Reads the same lookup file. Every source counts here: a list is linked only where the class is
  * imported. Only reviewed supplement lists contribute additional memberships.
@@ -94,9 +97,11 @@ export function buildSpellListLookup(input: unknown): SpellListLookup {
     const bySource = isRecord(input) ? input[source.toLowerCase()] : undefined;
     const entry = isRecord(bySource) ? bySource[name.toLowerCase()] : undefined;
     if (!isRecord(entry)) return [];
+    const hunterSpell = source.toLowerCase() === "wow" && HUNTER_SPELLS.has(name.toLowerCase());
     return unique([
       ...recordEntries(entry.class).flatMap(([classSource, classes]) =>
-        recordEntries(classes).map(([className]) => optionKey("class", className, classSource))),
+        recordEntries(classes).map(([className]) => optionKey("class", className, classSource)))
+        .filter(key => !hunterSpell || key !== "class:ranger|xphb"),
       ...supplementSpellLists(entry.classVariant, name, source).map(list => optionKey("class", list.className, list.classSource)),
       ...recordEntries(entry.subclass).flatMap(([classSource, classes]) =>
         recordEntries(classes).flatMap(([className, subclassSources]) =>
