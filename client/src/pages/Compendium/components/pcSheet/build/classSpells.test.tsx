@@ -211,6 +211,25 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(screen.getByRole("checkbox", { name: "Thunderwave" })).toBeEnabled();
   });
 
+  test.each(["known", "prepared"] as const)("a cantrip the level grants is not offered as a pick (%s spells)", preparation => {
+    const base = songweaverOne();
+    const before = structuredClone(base.build);
+    const [source] = before.spellSources;
+    const entry = { ...before.classes[0], level: 2 };
+    entry.rules = { ...entry.rules, spellcasting: { ...entry.rules!.spellcasting!, cantripsByLevel: [2, 5], preparation } };
+    const award: PcSpell = { id: "pending" as PcSpellId, name: "Mage Hand", level: 0, availability: "learned" };
+    const preview = { ...before, classes: [entry], spellSources: [{ ...source, spells: [...source.spells, award] }] };
+    const ask = classSpellAsk(entry, preview, before, { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 3 }, base.play.preparedSpellIds)!;
+    const printings = ["PHB", "XPHB"].map((book, i) => spellSummary(801 + i, "Mage Hand", 0, ["Songweaver"], { origin: "imported", source: book }));
+    const free = spellSummary(803, "Light", 0, ["Songweaver"], { origin: "imported", source: "XPHB" });
+    const catalog = createFakeCatalog({ options: [songweaver], spells: [...SPELLS, ...printings, free], spellLists: { [SONG]: [801, 802, 803] } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <ClassSpellsPanel ask={ask} picks={NO_CLASS_SPELLS} onPicks={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: base });
+    expect(screen.getByRole("checkbox", { name: /Light/ })).toBeEnabled();
+    expect(screen.queryByRole("checkbox", { name: /Mage Hand/ })).toBeNull();
+  });
+
   test("after a swap, fill the open places with one retained spell and one new spell from this list only", async () => {
     const user = userEvent.setup();
     const base = songweaverOne();

@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { PcSpellListOwner } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { pcOccupiedSpellPlaces, pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
 import { exchangeOnly, volumePage, wizardVolumeBuild } from "shared/domain/encounters/dnd5e/pcWizard/volumes.js";
@@ -56,7 +57,7 @@ export type ClassSpellAsk = {
   classHeld?: number[];
   /** Ordinary, currently unprepared rows on this class's own list. Reuse their saved IDs. */
   reusable?: ReadonlySet<number>;
-  /** A fixed class grant can still be waiting for its ID while the player chooses. */
+  /** Names of the class's fixed grants. One gained at this stop has no ID until the save. */
   always?: ReadonlySet<string>;
 };
 
@@ -151,6 +152,9 @@ export function classSpellAsk(
       - pcOccupiedSpellPlaces(casting, granted, place, new Set(occupied), extra));
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
+  const names = (rows: PcSpell[]) => rows.map(spell => spell.name.trim().toLowerCase());
+  const gained = granted.filter(spell => spell.spellId === undefined && !held.some(row => row.id === spell.id));
+  const preparer = !mysticArts && !casting.knowsSpells && !casting.book;
   const ids = (rows: PcSpell[]) => rows.flatMap(spell => spell.spellId === undefined || fromBook.has(spell.id) ? [] : [spell.spellId]);
   return {
     classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
@@ -158,9 +162,9 @@ export function classSpellAsk(
     ...(mysticArts ? { mysticArts: true } : {}),
     held: wizard ? ids([...held, ...granted]) : [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
     classHeld: ids([...held, ...granted]),
-    ...(!mysticArts && !casting.knowsSpells && !casting.book && {
-      always: new Set(granted.filter(spell => pcPreparationGrant(spell) && (spell.magic || spell.spellId === undefined))
-        .map(spell => spell.name.trim().toLowerCase())),
+    always: new Set(names([...gained, ...preparer
+      ? granted.filter(spell => pcPreparationGrant(spell) && (spell.magic || spell.spellId === undefined)) : []])),
+    ...(preparer && {
       reusable: new Set(ids(granted.filter(spell => spell.level > 0 && spell.level <= casting.maxSpellLevel
         && spell.availability === "preparable" && !spell.binding && !extra.has(spell.id) && !prepared.includes(spell.id)))),
     }),
@@ -290,7 +294,7 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
   }
   const available = bookPreparations(ask.book, spells);
   const prepare = picks.prepare?.filter(pick => available.some(row => row.key === pick.key)).slice(0, ask.book?.prepare ?? 0);
-  return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
+  return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held, ask.always), spells, fixed, prepare }, reading, missing };
 }
 
 export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark, changes }: {
@@ -312,19 +316,20 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark, changes 
   // A school's free book picks of this stop are not offered as ordinary ones (design §6).
   const { free } = useContext(StopSpellPicksContext);
   const excluded = [...unavailableSpells(ask), ...free];
+  const open = (row: SpellSummary) => row.origin !== "imported" || !ask.always?.has(row.name.trim().toLowerCase());
   return (
     <>
       <p className={styles.schoolMark} role="status">{mark}</p>
       {changes && <p className={styles.changes}>{changes}</p>}
       {ask.cantrips > 0 && (
-        <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }}
+        <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }} fits={open}
           picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} occupied={ask.classHeld} disabled={disabled} />
       )}
       {ask.spells > 0 && (
         <SpellChooser
           label={book ? "Add to spellbook" : ask.maxLevel > 1 ? `Level 1–${ask.maxLevel} spells` : "Level 1 spells"}
           named count={ask.spells} query={{ listOptionId, listOwners, levels: spellLevels(ask) }}
-          fits={row => row.origin !== "imported" || !ask.always?.has(row.name.trim().toLowerCase())}
+          fits={open}
           picks={picks.spells} exclude={excluded} occupied={[...(ask.book || ask.knows ? ask.classHeld ?? [] : unavailableSpells(ask)), ...free]} disabled={disabled}
           onChange={spells => onPicks({ ...picks, spells })}
         />
