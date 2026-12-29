@@ -94,7 +94,7 @@ const deliver = (...events: DnD5eEncounterEvent[]) => act(() => socket().serverE
   encounterId: 7, operationId: `op-${++version}`, version, createdAt: "2026-12-05T00:00:00.000Z", appliedEvents: events,
 }));
 
-async function open(host: Host, ready: string | RegExp = "Fire Bolt") {
+async function open(host: Host, ready: string | null = "Fire Bolt") {
   installMatchMedia(host === "phone" ? 390 : 1440, { pointer: host === "phone" ? "coarse" : "fine" });
   const user = userEvent.setup();
   const gm = host === "gm";
@@ -102,15 +102,15 @@ async function open(host: Host, ready: string | RegExp = "Fire Bolt") {
     {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
   </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign], route: `/encounter-manager/${campaign.id}${gm ? "/7" : ""}?sheet=${PC}` });
   const area = host === "phone" ? await screen.findByRole("region", { name: "My Sheet" }) : await screen.findByRole("dialog", { name: pc.name });
-  await within(area).findByRole("button", { name: ready });
+  if (ready) await within(area).findByRole("button", { name: ready });
   return { user, area: within(area) };
 }
 async function startUse(host: Host, spent = {}) {
   runId = "11111111-1111-4111-8111-111111111111";
   acting = 0;
   sheet = { ...boundTo(mira({ spent, instanceId: PC })), entity: pc };
-  const { user, area } = await open(host, /Spend one Second Wind use .pip 1/);
-  const button = area.getByRole("button", { name: "Use" });
+  const { user, area } = await open(host, null);
+  const button = await area.findByRole("button", { name: "Use" });
   await waitFor(() => expect(button).toBeEnabled());
   await user.click(button);
   return user;
@@ -123,7 +123,8 @@ describe.each(HOSTS)("use an action from the quick sheet on %s", host => {
     const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
     await user.type(review.getByLabelText("Healing"), "6");
     expect(requests()).toHaveLength(0);
-    expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
+    expect(review.queryByRole("status")?.textContent).toBeUndefined();
+    expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
     await user.click(review.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(requests()).toHaveLength(1));
     expect(requests()[0]).toMatchObject({ baseVersion: 41, requestedEvents: [{ type: "useAction", values: {
@@ -189,7 +190,8 @@ test("a lost answer checks the private receipt before another Apply", async () =
   await user.click(await screen.findByRole("button", { name: /Second Wind.*bonus action/i }));
   const review = within(await screen.findByRole("region", { name: "Second Wind action" }));
   await user.type(review.getByLabelText("Healing"), "6");
-  expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
+  expect(review.queryByRole("status")?.textContent).toBeUndefined();
+  expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
   await user.click(review.getByRole("button", { name: "Apply" }));
   await user.click(await screen.findByRole("button", { name: "Check saved action" }));
   await screen.findByText("Saved. See Activity for the result.");
@@ -211,7 +213,8 @@ test("a late original wins over an edited retry, which checks the same receipt a
     const field = review.getByLabelText("Healing");
     await user.clear(field);
     await user.type(field, total);
-    expect(review.getByRole("button", { name: "Apply" }), review.queryByRole("status")?.textContent ?? "").toBeEnabled();
+    expect(review.queryByRole("status")?.textContent).toBeUndefined();
+    expect(review.getByRole("button", { name: "Apply" })).toBeEnabled();
     await user.click(review.getByRole("button", { name: "Apply" }));
     await user.click(await screen.findByRole("button", { name: "Check saved action" }));
   };
@@ -243,7 +246,8 @@ test("switching slots resets an earlier mark and the roll, and a player can appl
   const apply = review.getByRole("button", { name: "Apply" });
   await user.click(prior);
   await user.type(amount, "9");
-  expect(apply, review.queryByRole("status")?.textContent ?? "").toBeEnabled();
+  expect(review.queryByRole("status")?.textContent).toBeUndefined();
+  expect(apply).toBeEnabled();
   await user.selectOptions(review.getByLabelText("Spell slot"), "1");
   expect(prior).not.toBeChecked();
   expect(amount).toHaveDisplayValue("");

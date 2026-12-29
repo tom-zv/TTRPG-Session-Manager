@@ -166,7 +166,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     if (actor && fromSheet.scope === targets?.scope && controlsEntity(controller.viewer, actor)) {
       targets.begin("use", undefined, "", targets.seen, undefined, { kind: "combatant", instanceId: actor.instanceId });
     }
-  }, [fromSheet, covered, controller.viewer, targets]);
+  });
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
   if (editor.pick?.suggestion && !editor.pick.moved && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });

@@ -51,7 +51,7 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
       if (!id) throw new Error("Missing imported " + def.name);
       const found = await fetchSpellById(db, id, viewer);
       if (!found) throw new Error("Cannot read " + def.name);
-      expect(spellRecordText(spellDbToDomain(found.spell, found.tags, viewer)), def.name).toBe(def.text);
+      expect(spellRecordText(spellDbToDomain(found.spell, found.tags, viewer))).toBe(def.text);
     }
     const block = await readEntity(db, bestiary.results[0].entityId!);
     expect(creatureUseEntries(dnd5eEntityDbToDomain(block!))).toContainEqual(expect.objectContaining({
