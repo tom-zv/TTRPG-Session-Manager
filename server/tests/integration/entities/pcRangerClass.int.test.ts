@@ -130,10 +130,8 @@ describe.skipIf(!existsSync(pinnedData))("Ranger, Hunter and Demon Hunter", () =
     const first = app.klass(name);
     await app.command({ kind: "grantLevel", level: 3, expected: { play: (await app.read()).revisions.play } }, app.gm.token).expect(200);
     const initial = await app.start(first);
-    if (name === "Demon Hunter") {
-      const casting = initial.build.features.find(row => row.name === "Spellcasting");
-      expect(casting?.paragraphs.join(" ")).toMatch(/arcane focus/i);
-    }
+    const casting = initial.build.features.find(row => row.name === "Spellcasting");
+    expect(casting?.paragraphs.join(" ")).toMatch(name === "Demon Hunter" ? /arcane focus/i : /druidic focus/i);
     expect(initial.inventory.items).toEqual([]);
     expect(initial.play.startingGear).toBeUndefined();
     await app.command({ kind: "startingGear", expected: initial.revisions, choices: { background: take(soldier) } }).expect(200);
@@ -239,7 +237,7 @@ describe.skipIf(!existsSync(pinnedData))("Ranger, Hunter and Demon Hunter", () =
     expect(sheet.build.classes[1]).toMatchObject({ hitDie: 10, origin: { choices: expect.arrayContaining([expect.objectContaining(skill), mastery]) } });
     expect(sheet.build.saves).toEqual(first.build.saves);
     expect(sheet.build.skills).toMatchObject({ survival: { rank: "proficient" } });
-    expect(sheet.build.training.armor.toSorted()).toEqual(["Light", "Medium", "Shield"]);
+    expect([...sheet.build.training.armor].sort()).toEqual(["Light", "Medium", "Shield"]);
     expect(sheet.build.training.weapons).toEqual([...first.build.training.weapons, "Martial"]);
     expect(sheet.calculated.effectiveCasterLevel).toBe(2);
     const limits = sheet.build.spellSources.map(source => [
