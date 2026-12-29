@@ -1185,6 +1185,37 @@ describe("Fighter pools on rests (catalog-effects-gaps 04)", () => {
 
 // catalog-resource-costs 04 (design §4.1, §4.5): a maneuver's press is `spendPool` on the shared Superiority Dice pool's ID,
 // planned from the stored spends and revisions alone.
+test("Regain Psionic Die requires a single linked grant in both the preview and the committed command", () => {
+  const classId = "rogue" as PcClass["id"];
+  const regain = "regain" as PcManualPoolId;
+  const dice = "dice" as PcManualPoolId;
+  const copy = "copy" as PcManualPoolId;
+  const source = { name: "Psionic Power", catalogId: 41, applied: ["effect.fighterUse=soulknifeDiceTce"] };
+  const pool = { label: "Psionic Energy Dice", resourceKey: "psionic-energy-dice", source, capacity: 0, recovery: [],
+    scaling: { kind: "fixed" as const, amount: 4, classId } };
+  const press = (linked: PcManualPoolId[]) => {
+    const sheet = projection(["spendPool"], {
+      build: { ...initialPcBuild(entity),
+        classes: [{ id: classId, level: 3, hitDie: 8, origin: { name: "Rogue" },
+          subclass: { name: "Soulknife", applied: ["effect.fighterUse=soulknifeTce"] } }],
+        features: [{ id: "power" as PcFeature["id"], name: source.name, source, classId, category: "subclass",
+          poolIds: [regain, ...linked], paragraphs: [], choices: [] }],
+        pools: [{ ...pool, id: dice }, { ...pool, id: copy },
+          { ...pool, id: regain, label: "Regain Psionic Die", resourceKey: "regain-psionic-die", scaling: { ...pool.scaling, amount: 1 } }],
+      },
+      play: { ...initialPcPlayState(), spent: { [dice]: 1, [copy]: 1 } },
+    });
+    const command = { kind: "spendPool", poolId: regain, amount: 1, expected: sheet.revisions } as const;
+    const result = applyPcSheetCommand(sheet, command);
+    expect(previewPcSheetCommand(sheet, command)).toEqual(result);
+    return result;
+  };
+  expect(press([])).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  expect(press([dice, copy])).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  const paid = press([dice]);
+  expect(paid.ok && paid.change.play?.spent).toEqual({ [copy]: 1, [regain]: 1 });
+});
+
 describe("spending a shared one-die pool", () => {
   const fighter: PcClass = { id: "f" as PcClass["id"], origin: { name: "Fighter", catalogId: 40, choices: [] }, level: 3, hitDie: 10 };
   const dice = "dice" as PcManualPoolId;

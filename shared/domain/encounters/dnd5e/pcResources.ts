@@ -243,11 +243,11 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   return { change: { play: { ...sheet.play, spent } } };
 }
 
-function tradeUse(sheet: PcSheet, payerId: PcPoolId, poolId: PcPoolId, repeat = false): Plan {
+function tradeUse(sheet: PcSheet, payerId: PcPoolId, poolId: PcPoolId, amount: number, repeat = false): Plan {
   const pool = sheet.calculated.pools.find(row => row.id === poolId);
   if (!pool?.spent) return conflict("resource", "There is no spent use to replace.", "play");
   const expected = sheet.revisions;
-  const paid = planPool(sheet, { kind: "spendPool", poolId: payerId, amount: 1, expected });
+  const paid = planPool(sheet, { kind: "spendPool", poolId: payerId, amount, expected });
   if ("ok" in paid || repeat) return paid;
   return planPool({ ...sheet, play: paid.change.play ?? sheet.play }, { kind: "restorePool", poolId, amount: 1, expected });
 }
@@ -847,7 +847,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       }
       if (command.kind === "spendPool" && command.amount === 1) {
         const die = pcRegainDie(sheet.build, command.poolId);
-        if (die) return tradeUse(sheet, command.poolId, die);
+        if (die === null) return conflict("eligibility", "This use has no matching Psionic Energy Dice.", "build");
+        if (die) return tradeUse(sheet, command.poolId, die, 1);
       }
       return planPool(sheet, command);
     case "answerRecovery": {
@@ -873,7 +874,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const exchange = pcFighterExchange(sheet.build, poolId);
       if (!exchange || exchange.payerId !== payerId) return conflict("eligibility", "This resource cannot pay for that use.", "build");
       // TCE pays for the next use itself. XPHB can bank a free use for later.
-      return tradeUse(sheet, payerId, poolId, exchange.repeat);
+      return tradeUse(sheet, payerId, poolId, exchange.amount, exchange.repeat);
     }
     case "convertSlot":
       return planConversion(sheet, command);

@@ -262,9 +262,9 @@ function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: Fighter
   const { build, play } = sheet.revisions;
   return (
     <div>
-      <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || !payer.current || !pool.spent}
+      <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || payer.current < exchange.amount || !pool.spent}
         onClick={() => void command.submit({ kind: "exchangePool", poolId, payerId: payer.id, expected: { build, play } })}>
-        {exchange.repeat ? "Use for" : "Restore for"} 1 {exchange.cost}
+        {exchange.repeat ? "Use for" : "Restore for"} {exchange.amount} {exchange.cost}
       </Button>
       <CommandNote command={command} />
     </div>

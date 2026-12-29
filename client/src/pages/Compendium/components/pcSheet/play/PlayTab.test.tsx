@@ -891,6 +891,41 @@ test("pressing Damage without an amount moves to the amount and sends nothing", 
   expect(recorder.runs).toEqual([]);
 });
 
+test.each([false, true])("Rend Mind shows its three-die price and submits only the pool IDs and revisions (TCE %s)", async tce => {
+  const user = userEvent.setup();
+  const rogue = "rogue" as PcClassId;
+  const dice = "dice" as PcManualPoolId;
+  const rend = "rend" as PcManualPoolId;
+  const mark = (rule: string) => ["effect.fighterUse=" + rule + (tce ? "Tce" : "")];
+  const power = { name: "Psionic Power", catalogId: 41, applied: mark("soulknifeDice") };
+  const mind = { name: "Rend Mind", catalogId: 42, applied: mark("soulknifeUse") };
+  const sheet = reprojectSheet(emptyCaster, {
+    build: { ...emptyCaster.build, startingClassId: rogue,
+      classes: [{ id: rogue, origin: { name: "Rogue" }, level: 17, hitDie: 8, subclass: { name: "Soulknife", applied: mark("soulknife") } }],
+      features: [
+        { id: "power" as PcFeatureId, name: power.name, source: power, category: "subclass", classId: rogue, poolIds: [dice], choices: [], paragraphs: [] },
+        { id: "mind" as PcFeatureId, name: mind.name, source: mind, category: "subclass", classId: rogue, poolIds: [rend], choices: [], paragraphs: [] },
+      ],
+      pools: [
+        { id: dice, label: "Psionic Energy Dice", source: power, resourceKey: "psionic-energy-dice", capacity: 0, recovery: [],
+          scaling: { kind: "fixed", amount: 12, classId: rogue } },
+        { id: rend, label: "Rend Mind", source: mind, resourceKey: "rend-mind", capacity: 0, recovery: [],
+          scaling: { kind: "fixed", amount: 1, classId: rogue } },
+      ],
+    },
+    context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands: ["exchangePool", "spendPool"] } },
+    play: { ...emptyCaster.play, spent: { [dice]: 7, [rend]: 1 } },
+  });
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet });
+  const pay = screen.getByRole("button", { name: (tce ? "Use" : "Restore") + " for 3 Psionic Energy Dice" });
+  await user.click(pay);
+  const { build, play } = sheet.revisions;
+  expect(recorder.runs).toEqual([{ kind: "exchangePool", poolId: rend, payerId: dice, expected: { build, play } }]);
+  await waitFor(() => expect(screen.getByRole("status", { name: "Psionic Energy Dice remaining" })).toHaveTextContent("2 / 12"));
+  expect(pay).toBeDisabled();
+  expect(screen.getByRole("status", { name: "Rend Mind remaining" })).toHaveTextContent(tce ? "0 / 1" : "1 / 1");
+});
+
 // catalog-resource-costs 04 (design §4.1, §4.5): Ambush, a held maneuver the player timed as a reaction, pays one die from
 // Combat Superiority's pool by its ID. One counter per pool, and a refused press is never sent again.
 describe("A maneuver paying Superiority Dice", () => {

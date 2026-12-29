@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -14,6 +15,7 @@ import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImpo
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { ID, classRules, setup } from '../../support/pcAcquireSetup.js';
+import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 describe('catalog counters and recovery', () => {
   const monkWithFocus = async () => {
@@ -1027,6 +1029,21 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
   const WARRIOR = 'subclassFeature:%|fighter|phb|psi warrior|tce|3|tce';
   const KNIFE = 'subclassFeature:%|rogue|phb|soulknife|tce|';
 
+  async function psionicOptions(made: Awaited<ReturnType<typeof setup>>) {
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options WHERE deleted_at IS NULL');
+    const keys = new Map(rows.map(row => [row.import_key as string, row.id as number]));
+    const option = (key: string) => made.detail(keys.get(key)!);
+    /** The subclass's own lines and those of every feature under it, as Build's preview confirms them. */
+    const requests = async (build: PcBuild, target: PcCatalogOptionDetail, classId: PcClassId, characterLevel: number): Promise<PcAcquireRequest[]> => {
+      const { lines } = resolveAcquirePlan(target, { build, classId, characterLevel });
+      const taken = lines.filter(line => line.apply && !line.unticked && !(line.apply.kind === 'feature' && line.apply.optionId === target.id));
+      const nested = await Promise.all(taken.flatMap(line => line.apply?.kind === 'feature' ? [made.detail(line.apply.optionId)] : []));
+      const below = await Promise.all(nested.map(child => requests(build, child, classId, characterLevel)));
+      return [{ optionId: target.id, classId, keys: taken.map(line => line.key) }, ...below.flat()];
+    };
+    return { keys, option, requests };
+  }
+
   async function psionics(filter: Parameters<typeof createSourceFilter>[0], withMovement = false) {
     const made = await setup();
     const rules = (className: string, subclass: string) => (name: string, level: number, nested: string[] = [], pays = false) => ({
@@ -1063,17 +1080,7 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
     }, createSourceFilter(filter));
     expect(plan.invalid).toEqual([]);
     expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
-    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options WHERE deleted_at IS NULL');
-    const keys = new Map(rows.map(row => [row.import_key as string, row.id as number]));
-    const option = (key: string) => made.detail(keys.get(key)!);
-    /** The subclass's own lines and those of every feature under it, as Build's preview confirms them. */
-    const requests = async (build: PcBuild, target: PcCatalogOptionDetail, classId: PcClassId, characterLevel: number): Promise<PcAcquireRequest[]> => {
-      const { lines } = resolveAcquirePlan(target, { build, classId, characterLevel });
-      const taken = lines.filter(line => line.apply && !line.unticked && !(line.apply.kind === 'feature' && line.apply.optionId === target.id));
-      const nested = await Promise.all(taken.flatMap(line => line.apply?.kind === 'feature' ? [made.detail(line.apply.optionId)] : []));
-      const below = await Promise.all(nested.map(child => requests(build, child, classId, characterLevel)));
-      return [{ optionId: target.id, classId, keys: taken.map(line => line.key) }, ...below.flat()];
-    };
+    const { keys, option, requests } = await psionicOptions(made);
     /** Psi Warrior 5 / Soulknife 9, each class of its own edition. */
     const both = async (fighterSource: string, rogueSource: string) => {
       const [fighter, rogue, psi, blade] = await Promise.all([`class:fighter|${fighterSource}`, `class:rogue|${rogueSource}`,
@@ -1106,6 +1113,85 @@ describe('the TCE psionic dice on either edition of the class (character-rules C
   const FIELD = WARRIOR.replace('%', 'protective field');
   const STRIKE = WARRIOR.replace('%', 'psionic strike');
   const TELEPORT = `${KNIFE.replace('%', 'psychic teleportation')}9|tce`;
+
+  async function soulknife(rogueSource: string, printing: string, rogueFirst = false) {
+    const made = await pinnedWorld({ throughLevel: 17, classFile: pinnedClasses(
+      ['fighter', 'PHB', 'Psi Warrior|TCE'], ['fighter', 'XPHB', 'Psi Warrior|TCE'],
+      ['rogue', 'PHB', 'Soulknife|TCE'], ['rogue', 'XPHB', 'Soulknife|TCE', 'Soulknife|XPHB'], ['rogue', 'WoW', 'Soulknife|WoW'],
+    ) });
+    const { option, requests } = await psionicOptions(made);
+    const [fighter, rogue, psi, blade] = await Promise.all(['class:fighter|xphb', 'class:rogue|' + rogueSource,
+      'subclass:psi warrior|fighter|xphb|tce', 'subclass:soulknife|rogue|' + printing].map(option));
+    const start = await made.read();
+    const classes: PcClass[] = [
+      { id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(psi), level: 3, hitDie: 10 },
+      { id: ROGUE, origin: pcBuildOrigin(rogue), subclass: pcBuildOrigin(blade), level: 17, hitDie: 8 },
+    ];
+    if (rogueFirst) classes.reverse();
+    const build: PcBuild = { ...start.build, startingClassId: classes[0].id, classes,
+      levels: Array.from({ length: 20 }, (_, i) => ({ level: i + 1, classId: i < classes[0].level ? classes[0].id : classes[1].id, spells: [] })) };
+    const acquire = [...await requests(build, psi, FIGHTER, 20), ...await requests(build, blade, ROGUE, 20)];
+    await made.saved(acquire, { build });
+    const { after } = await made.unchanged();
+    const pool = (key: string, owner = ROGUE) => after.build.pools.find(row => row.resourceKey === key && row.scaling?.classId === owner);
+    const spend = async (poolId: string, amount = 1, status = 200) =>
+      made.command({ kind: 'spendPool', poolId, amount, expected: (await made.read()).revisions }).expect(status);
+    const rest = async (kind: 'short' | 'long') =>
+      made.command({ kind: 'rest', rest: { kind, completed: true }, expected: (await made.read()).revisions }).expect(200);
+    return { made, pool, spend, rest, dice: pool('psionic-energy-dice')!.id, other: pool('psionic-energy-dice', FIGHTER)!.id };
+  }
+
+  test.skipIf(!existsSync(pinnedData)).each(['xphb', 'wow'])('TCE Soulknife 17 on %s regains only a spent Rogue die, once between rests', async source => {
+    const { made, pool, spend, rest, dice, other } = await soulknife(source, 'xphb|tce', source === 'wow');
+    const regain = pool('regain-psionic-die')!.id;
+    await spend(other);
+    await spend(regain, 1, 409);
+    await spend(dice, 2);
+    const expected = (await made.read()).revisions;
+    const press = () => made.command({ kind: 'spendPool', poolId: regain, amount: 1, expected });
+    await press().expect(200);
+    await press().expect(409);
+    await spend(regain, 1, 409);
+    expect((await made.read()).play.spent).toEqual({ [other]: 1, [dice]: 1, [regain]: 1 });
+    await rest('short');
+    expect((await made.read()).play.spent).toEqual({ [other]: 1, [dice]: 1 });
+    await spend(regain);
+    expect((await made.read()).play.spent).toEqual({ [other]: 1, [regain]: 1 });
+    await rest('long');
+    expect((await made.read()).play.spent).toEqual({});
+  });
+
+  test.skipIf(!existsSync(pinnedData)).each([
+    ['xphb', 'xphb|xphb'], ['xphb', 'xphb|tce'], ['wow', 'wow|wow'], ['wow', 'xphb|xphb'], ['wow', 'xphb|tce'],
+  ])('Soulknife 17 on %s with %s pays one die for Veil and three for Rend, never from Psi Warrior', async (source, printing) => {
+    const { made, pool, spend, rest, dice, other } = await soulknife(source, printing, source === 'wow');
+    const veil = pool('psychic-veil')!.id;
+    const rend = pool('rend-mind')!.id;
+    const repeat = printing === 'xphb|tce';
+    expect(pool('regain-psionic-die') !== undefined).toBe(repeat);
+    const exchange = async (poolId: string, status: number, payerId = dice, expected?: PcSheet['revisions']) =>
+      made.command({ kind: 'exchangePool', poolId, payerId, expected: expected ?? (await made.read()).revisions }).expect(status);
+    await exchange(veil, 409);
+    await spend(veil);
+    await spend(rend);
+    await exchange(veil, 200);
+    expect((await made.read()).play.spent).toEqual({ [dice]: 1, [rend]: 1, ...(repeat && { [veil]: 1 }) });
+    await spend(dice, 9);
+    const twoLeft = await made.read();
+    await exchange(rend, 409, other);
+    await exchange(rend, 409);
+    const refused = await made.read();
+    expect(refused.revisions).toEqual(twoLeft.revisions);
+    expect(refused.play.spent).toEqual(twoLeft.play.spent);
+    if (repeat) await spend(pool('regain-psionic-die')!.id);
+    else await rest('short');
+    const before = await made.read();
+    await exchange(rend, 200, dice, before.revisions);
+    await exchange(rend, 409, dice, before.revisions);
+    const paid = await made.read();
+    expect(paid.revisions).toEqual({ ...before.revisions, play: before.revisions.play + 1 });
+    expect(paid.play.spent).toEqual({ [dice]: 12, ...(repeat && { [veil]: 1, [rend]: 1, [pool('regain-psionic-die')!.id]: 1 }) });
+  });
 
   test('only Psi Warrior dice pay for another TCE use and its bonus action regains a spent die once', async () => {
     const made = await psionics({}, true);
