@@ -9,7 +9,7 @@ import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
-import { actionKind, lastingNote, tableFacts } from "./actionKinds.js";
+import { actionKind, affectedLabel, lastingNote, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -155,11 +155,11 @@ export function ReviewUse(props: ChoiceProps) {
     ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
     : undefined;
   const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
-    : buff ? `Up to ${max ?? "several"} creatures` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
+    : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={subtitle}
     {...handoff.frame({ picked, handoff: sending, blocked, apply, intent: preview?.intent, onBack: back })}
-    targets={picked.map(member => ({ ...recipient(member), outcome: affected.has(member.instanceId) ? `+1d4 from ${entry.name}` : outcome, mark: attacking && use.attack ? marks[use.attack] : undefined }))}
+    targets={picked.map(member => ({ ...recipient(member), outcome: affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome, mark: attacking && use.attack ? marks[use.attack] : undefined }))}
     roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
     attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,

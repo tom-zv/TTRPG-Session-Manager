@@ -33,5 +33,9 @@ const FACTS: Record<UseTableFact, string> = {
 export const tableFacts = (facts: readonly UseTableFact[]) =>
   facts.length ? `Check at the table: ${facts.map(fact => FACTS[fact]).join(", ")}.` : undefined;
 
+/** What a preview says of a target that takes a lasting effect with no condition to name. */
+export const affectedLabel = (key: UseDefinitionKey, name: string) =>
+  key === "xphb/bless" ? `+1d4 from ${name}` : `Affected by ${name}`;
+
 export const conditionList = (conditions: readonly string[]) =>
   conditions.map(name => name[0].toUpperCase() + name.slice(1)).join(" and ");

@@ -12,7 +12,7 @@ import { parseAmount } from "../amount.js";
 import { rollDice, rollDie } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { lastingNote, tableFacts } from "./actionKinds.js";
+import { affectedLabel, lastingNote, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -93,6 +93,8 @@ export function SaveReview(props: ChoiceProps) {
     if (!outcome) return undefined;
     if (!save?.damage) {
       if (!outcome.affected) return "Saved · unaffected";
+      // Without a condition there is nothing for an immunity to stop.
+      if (!conditions.length) return `Failed · ${affectedLabel(definition!.key, entry.name)}`;
       const { label, ruling } = conditionPreview(member, conditions);
       if (ruling) specialSave ??= `${name(member)} has a conditional immunity. Resolve this action manually.`;
       return `Failed · ${label}`;
