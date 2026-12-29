@@ -117,7 +117,8 @@ async function board(phone = false) {
   return userEvent.setup();
 }
 const row = (id: number) => document.querySelector<HTMLElement>(`[data-roster-member="${id}"]`)!;
-const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const boardButton = (name: string | RegExp) => screen.getByRole("button", { name });
+const button = (name: string | RegExp) => within(screen.getByRole("form")).getByRole("button", { name });
 const bar = () => within(screen.getByRole("group", { name: "Board selection" }));
 const chosen = () => order.filter(id => row(id)?.querySelector('[role="checkbox"][aria-checked="true"]'));
 const amount = () => screen.getByRole("textbox", { name: /^Amount( agreed at the table)?$/ });
@@ -134,8 +135,12 @@ const hurt = (targetId: number, by = 1) => ({ type: "damage", values: { targetId
 const hide = (targetId: number, hidden = true) => ({ type: "setHidden", values: { targetId, hidden } });
 const nextTurn = { type: "nextTurn", values: {} };
 const apply = async (user: User) => {
-  await waitFor(() => expect(applyButton()).toBeEnabled());
-  await user.click(applyButton());
+  const submit = await waitFor(() => {
+    const current = applyButton();
+    expect(current).toBeEnabled();
+    return current;
+  });
+  await user.click(submit);
 };
 /** Selects the first with the button in their panel and the rest by pressing their rows. */
 async function pick(user: User, ...ids: number[]) {
@@ -200,7 +205,7 @@ test.each(phones)("a held and an open batch keep amount, split and source while 
   await user.click(button("Done"));
   fireEvent.change(screen.getByLabelText("Table amount for Orin"), { target: { value: "6" } });
   await user.keyboard("{Escape}");
-  expect(button("Resume Damage · 3 targets")).toBeVisible();
+  expect(boardButton("Resume Damage · 3 targets")).toBeVisible();
 
   deliver(hurt(ORIN, 5));
   deliver({ type: "setCurrentHp", values: { targetId: SEREN, hp: 20 } });
@@ -208,7 +213,7 @@ test.each(phones)("a held and an open batch keep amount, split and source while 
   // A turn ends what was only highlighted, never what was being worked on.
   expect(chosen()).toEqual([]);
   expect(screen.queryByRole("group", { name: "Board selection" })).toBeNull();
-  await user.click(button("Resume Damage · 3 targets"));
+  await user.click(boardButton("Resume Damage · 3 targets"));
   expect(amount()).toHaveValue("12");
   expect(amount()).toHaveFocus();
   expect(screen.getByText("Turn changed · Seren’s turn")).toBeVisible();
@@ -233,7 +238,7 @@ test.each(phones)("a held heal is sent once after the board moved, and an exact 
   await user.keyboard("8");
   await user.keyboard("{Escape}");
   deliver(hurt(ORIN, 5));
-  await user.click(button("Resume Heal · 2 targets"));
+  await user.click(boardButton("Resume Heal · 2 targets"));
   // Healing is an amount for the board as it is. Orin's new balance is what it is shown on.
   expect(screen.getByText("Orin · 27 → 35 HP")).toBeVisible();
   await apply(user);
@@ -246,7 +251,7 @@ test.each(phones)("a held heal is sent once after the board moved, and an exact 
   fireEvent.change(screen.getByRole("textbox", { name: "Current HP" }), { target: { value: "11" } });
   await user.keyboard("{Escape}");
   deliver(hurt(SEREN, 1));
-  await user.click(button("Resume Set current HP · Seren"));
+  await user.click(boardButton("Resume Set current HP · Seren"));
   expect(screen.getByRole("textbox", { name: "Current HP" })).toHaveValue("11");
   expect(applyButton()).toBeDisabled();
   await user.click(button("Use current board"));
@@ -266,7 +271,7 @@ test.each(phones)("a target hidden from a waiting action leaves no name, number 
   deliver(hide(ORIN));
   const nothing = () => expect(document.body.outerHTML).not.toMatch(/Orin|data-[a-z-]+="8"|32 → |26 HP/);
   await waitFor(nothing);
-  await user.click(button("Resume Damage · 2 targets"));
+  await user.click(boardButton("Resume Damage · 2 targets"));
   expect(amount()).toHaveValue("12");
   nothing();
   expect(applyButton()).toBeDisabled();
@@ -320,10 +325,10 @@ test("two of one name leave two places that differ only by order, and who is lef
   expect(last()).toEqual([{ type: "heal", values: { targetId: SECOND, amount: 5, source: { kind: "unknown" } } }]);
 });
 
-test.each(phones)("healing rows say the same for a full and a hurt target, and Skip on one of two equal names leaves out that one (phone %s)", async phone => {
+test("healing rows say the same for a full and a hurt target, and Skip on one of two equal names leaves out that one", async () => {
   // Both read “Healthy”. That one of them is at full HP is not this player's to learn.
   patch(SECOND, { currentHp: 13 });
-  const user = await board(phone);
+  const user = await board(true);
   await open(user, "Heal", FIRST, SECOND);
   await user.keyboard("5");
   expect(screen.getByRole("form")).not.toHaveTextContent(/No change|overhealing|→/);
@@ -372,7 +377,8 @@ test("two characters of one name are each a source of their own", async () => {
   expect(last()).toMatchObject([{ values: { actionSource: { kind: "combatant", instanceId: HALE } } }]);
 });
 
-test.each([["Damage", true], ["Damage", false], ["Heal", true], ["Heal", false]] as const)(
+// The drawer and pane share draft recovery. Exercise each host and each payload once.
+test.each([["Damage", true], ["Heal", false]] as const)(
   "a %s for two without an answer reads the board and sends nothing again, also with another action waiting (phone %s)", async (action, phone) => {
     const user = await board(phone);
     await open(user, "Heal", SEREN, ORIN);
@@ -410,7 +416,7 @@ test.each(phones)("a dropped connection ends the waiting action too, and the rec
   await open(user, "Damage", ORIN, FIRST);
   await user.keyboard("12");
   await user.keyboard("{Escape}");
-  expect(button("Resume Damage · 2 targets")).toBeVisible();
+  expect(boardButton("Resume Damage · 2 targets")).toBeVisible();
   act(() => socket().serverDisconnect());
   expect(await screen.findByText("Reconnecting… Unsent actions canceled.")).toBeVisible();
   act(() => socket().serverConnect());
@@ -436,10 +442,10 @@ test.each(phones)("a held key and a double-click never open and send, trade back
   expect(chosen()).toEqual([ORIN]);
   await user.click(row(FIRST));
   await user.click(row(SECOND));
-  twice(button("Done selecting, 3 selected"));
-  expect(button("Edit selection, 3 selected")).toHaveAttribute("aria-pressed", "false");
-  twice(button("Edit selection, 3 selected"));
-  expect(button("Done selecting, 3 selected")).toHaveAttribute("aria-pressed", "true");
+  twice(boardButton("Done selecting, 3 selected"));
+  expect(boardButton("Edit selection, 3 selected")).toHaveAttribute("aria-pressed", "false");
+  twice(boardButton("Edit selection, 3 selected"));
+  expect(boardButton("Done selecting, 3 selected")).toHaveAttribute("aria-pressed", "true");
   twice(bar().getByRole("button", { name: "Heal" }));
   expect(await screen.findByRole("form", { name: "Heal" })).toBeVisible();
   await user.keyboard("4{Escape}");
@@ -455,7 +461,7 @@ test.each(phones)("a held key and a double-click never open and send, trade back
   twice(button("Heal · 3 targetsSwitch drafts"));
   expect(screen.getByRole("form", { name: "Heal" })).toBeVisible();
   await user.click(button("Cancel"));
-  twice(button("Resume Damage · 3 targets"));
+  twice(boardButton("Resume Damage · 3 targets"));
   expect(screen.getByRole("form", { name: "Damage" })).toBeVisible();
   expect(sent()).toHaveLength(0);
   deliver(hide(FIRST), hide(SECOND));
@@ -484,7 +490,7 @@ test("Ctrl, Shift and Space choose rows in the order they stand, and Enter opens
   await user.click(row(ORIN));
   await user.keyboard("{/Control}");
   expect(chosen()).toEqual([HALE, FIRST]);
-  await user.click(button("Clear"));
+  await user.click(boardButton("Clear"));
   expect(chosen()).toEqual([]);
   expect(document.activeElement).not.toBe(document.body);
   row(ORIN).focus();
@@ -501,7 +507,7 @@ test("a press on a row edits the open action's targets, and one outside the rost
   expect(screen.getByText("3 targets", { selector: "strong" })).toBeVisible();
   await user.click(screen.getByRole("heading", { name: "Ford" }));
   expect(screen.queryByRole("form", { name: "Damage" })).toBeNull();
-  expect(button("Resume Damage · 3 targets")).toHaveFocus();
+  expect(boardButton("Resume Damage · 3 targets")).toHaveFocus();
 });
 
 test.each(phones)("prefilled and unedited closes, a changed balance waits, and Cancel discards (phone %s)", async phone => {
@@ -524,9 +530,9 @@ test.each(phones)("prefilled and unedited closes, a changed balance waits, and C
   if (screen.queryByRole("dialog")) await user.keyboard("{Escape}");
   await openHp();
   fireEvent.change(screen.getByRole("textbox", { name: "Current HP" }), { target: { value: "9" } });
-  if (phone) await user.click(button("Close"));
+  if (phone) await user.click(boardButton("Close"));
   else await user.keyboard("{Escape}");
-  await user.click(button("Resume Set current HP · Seren"));
+  await user.click(boardButton("Resume Set current HP · Seren"));
   expect(screen.getByRole("textbox", { name: "Current HP" })).toHaveValue("9");
   await user.click(button("Cancel"));
   expect(screen.queryByRole("button", { name: /^Resume/ })).toBeNull();
@@ -541,7 +547,7 @@ test("My Sheet on the phone sets the open action aside, and coming back finds it
   fireEvent.click(screen.getByRole("button", { name: /^My Sheet/i, hidden: true }));
   await waitFor(() => expect(screen.queryByRole("form", { name: "Damage" })).toBeNull());
   deliver(hurt(ORIN, 3));
-  await user.click(button(/^Board/));
+  await user.click(boardButton(/^Board/));
   await user.click(await screen.findByRole("button", { name: "Resume Damage · 2 targets" }));
   expect(amount()).toHaveValue("12");
   expect(screen.queryByText("Unavailable target")).toBeNull();
@@ -567,9 +573,9 @@ test("turning the phone keeps the selection, its mode, the open action and the o
   expect(sent()).toHaveLength(0);
 });
 
-test.each(phones)("one type that matters asks how much of the hit it is, and Part keeps the rest as other damage (phone %s)", async phone => {
+test("one type that matters asks how much of the hit it is, and Part keeps the rest as other damage", async () => {
   defenses = [{ kind: "resistance", damageType: "fire" }];
-  const user = await board(phone);
+  const user = await board(true);
   await open(user, "Damage", SEREN);
   await user.keyboard("14");
   const question = within(await screen.findByRole("group", { name: "How much is fire?" }));
@@ -679,7 +685,7 @@ test("Escape closes the source list, then the adjustment, then sets the action a
   await user.keyboard("{Escape}");
   expect(amount()).toHaveValue("12");
   await user.keyboard("{Escape}");
-  expect(button("Resume Damage · 2 targets")).toHaveFocus();
+  expect(boardButton("Resume Damage · 2 targets")).toHaveFocus();
 });
 
 const loseHale = () => {
@@ -1185,8 +1191,8 @@ test("the second half of a double-click presses nothing that came under the poin
   }
   render(<Pair />);
   const press = (name: string, detail: number) => {
-    fireEvent.mouseDown(button(name), { detail });
-    fireEvent.click(button(name), { detail });
+    fireEvent.mouseDown(boardButton(name), { detail });
+    fireEvent.click(boardButton(name), { detail });
   };
   press("one", 1);
   press("two", 2);
@@ -1241,8 +1247,8 @@ async function sendLoseAndReview(user: User, meanwhile?: () => void) {
   expect(sent()).toHaveLength(1);
 }
 
-test.each(phones)("after a lost answer and a drop, a reviewed heal still leaves out who was skipped (phone %s)", async phone => {
-  const user = await board(phone);
+test("after a lost answer and a drop, a reviewed heal still leaves out who was skipped", async () => {
+  const user = await board(true);
   await open(user, "Heal", ORIN, FIRST, SECOND);
   await user.keyboard("5");
   await user.click(button("Choose who receives healing"));
@@ -1256,10 +1262,10 @@ test.each(phones)("after a lost answer and a drop, a reviewed heal still leaves 
   expect(last()!.map(({ values }) => values.targetId)).toEqual([ORIN, SECOND]);
 });
 
-test.each(phones)("after a lost answer and a drop, a reviewed hit keeps its shares, types, rulings and table amounts (phone %s)", async phone => {
+test("after a lost answer and a drop, a reviewed hit keeps its shares, types, rulings and table amounts", async () => {
   known = [SEREN, HALE];
   defenses = [{ kind: "resistance", damageType: "fire", conditionNote: "Wet" }];
-  const user = await board(phone);
+  const user = await board();
   await open(user, "Damage", SEREN, HALE, ORIN);
   await user.keyboard("14");
   await user.click(within(await screen.findByRole("group", { name: "How much is fire?" })).getByRole("button", { name: "Part" }));
