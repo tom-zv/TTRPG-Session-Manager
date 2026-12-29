@@ -1,0 +1,169 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
+import type { PcAcquireRequest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
+import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
+import { ID } from "../../support/pcAcquireSetup.js";
+import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
+
+const CLIENT = "../../../../client/src/pages/Compendium/components/pcSheet";
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
+
+const misty = "Misty Step";
+const summon = "Summon Fey";
+const spells = (sheet: PcSheet, name: string) => sheet.calculated.spells.filter(row => row.name === name);
+const pool = (sheet: PcSheet, name: string) => sheet.calculated.pools.find(row => row.label === name);
+
+async function world(owner: string, book = "TCE", defaultSources = false) {
+  const choice = "Fey Wanderer|" + book;
+  const app = await pinnedWorld({ defaultSources, classFile: pinnedClasses(
+    ["ranger", "PHB", choice], ["ranger", "XPHB", choice], ["hunter", "WoW"],
+  ) });
+  const names = [misty, summon, "Charm Person", "Dispel Magic", "Dimension Door", "Mislead"];
+  const rows = (defaultSources ? ["xphb"] : ["phb", "xphb", "tce"]).flatMap(source =>
+    parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, "spells/spells-" + source + ".json"), "utf8"))))
+    .filter(row => names.includes(row.name));
+  const { results } = await import5eToolsSpells(rows);
+  expect(results.every(row => row.status === "inserted")).toBe(true);
+  const options = await app.previewOptions();
+  const klass = options.find(row => row.kind === "class" && row.name === (owner === "PHB" ? "Ranger" : owner)
+    && row.source === (owner === "PHB" ? "PHB" : owner === "Hunter" ? "WoW" : "XPHB"))!;
+  const subclass = options.find(row => row.kind === "subclass" && row.name === "Fey Wanderer" && row.source === book
+    && row.parent?.source === (owner === "PHB" ? "PHB" : "XPHB"))!;
+  const feature = options.find(row => row.name === "Misty Wanderer" && row.source === book)!;
+  const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+    previewAcquire(base: object, items: object[], answers: object, catalog: object): { requests: PcAcquireRequest[] };
+  };
+  const draft = async (level: number) => {
+    const sheet = await app.read();
+    const { build, expectedRevision } = app.levelTo(sheet, klass, level);
+    const entry = build.classes[0];
+    entry.origin = sheet.build.classes[0]?.origin ?? pcBuildOrigin(klass);
+    entry.subclass ??= pcBuildOrigin(subclass);
+    const preview = previewAcquire({ build, entity: sheet.entity, previous: sheet.build },
+      [klass, subclass].map(({ id }) => ({ optionId: id, classId: ID })), { ticks: {}, choices: {} },
+      { options: new Map(options.map(option => [option.id, option])), failed: new Set() });
+    return { build, expectedRevision, acquire: preview.requests };
+  };
+  const advance = async (level: number) => {
+    const result = await app.save(await draft(level), app.owner.token);
+    if (result.status !== 200) throw new Error(JSON.stringify({ level, status: result.status, saved: (await app.read()).calculated.level, details: result.body.details ?? result.body.message }));
+    return app.read();
+  };
+  await app.command({ kind: "grantLevel", level: 17, expected: (await app.read()).revisions }, app.gm.token).expect(200);
+  const refuse = async (body: object) => {
+    const before = await app.read();
+    await app.save(body, app.owner.token).expect(400);
+    expect(await app.read()).toEqual(before);
+  };
+  const run = async (body: object, status = 200) => {
+    const before = await app.read();
+    await app.command({ ...body, expected: before.revisions }).expect(status);
+    const after = await app.read();
+    if (status !== 200) expect(after).toEqual(before);
+    return after;
+  };
+  return { ...app, options, klass, subclass, feature, draft, advance, refuse, run };
+}
+
+describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved class", () => {
+  test.each([
+    ["Ranger", "TCE", false], ["Hunter", "TCE", false], ["Ranger", "TCE", true], ["Hunter", "XPHB", false], ["PHB", "TCE", false],
+  ] as const)("%s with %s (default sources %s) earns Misty Wanderer only at 15", async (owner, book, defaults) => {
+    const app = await world(owner, book, defaults);
+    if (defaults) expect(app.feature.parent).toBeUndefined();
+    else if (book === "TCE" && owner !== "PHB") expect(app.feature.parent?.id).not.toBe(app.subclass.id);
+    const lower = await app.advance(14);
+    expect(pool(lower, misty)).toBeUndefined();
+    const gained = await app.advance(15);
+    expect(pool(gained, misty)).toMatchObject({ capacity: 3, current: 3 });
+    expect(pool(await app.undo(15, app.options), misty)).toBeUndefined();
+    expect(pool(await app.advance(15), misty)?.current).toBe(3);
+    const high = await app.advance(17);
+    expect(spells(high, misty)).toHaveLength(2);
+    expect(spells(high, misty).map(row => row.source)).toEqual(owner === "PHB" ? ["PHB", "PHB"] : ["XPHB", "XPHB"]);
+    expect(spells(high, summon)[0].source).toBe(owner === "PHB" ? "TCE" : "XPHB");
+    expect(spells(high, "Mislead")).toHaveLength(1);
+  });
+
+  test.each([true, false])("a hidden or mismatched progression cannot lend its feature (default sources %s)", async defaults => {
+    const app = await world("Hunter", "TCE", defaults);
+    const lower = await app.advance(14);
+    const next = await app.draft(15);
+    const request = next.acquire.find(row => row.optionId === app.feature.id)!;
+    expect(request.keys.some(key => key.includes(":spell:"))).toBe(true);
+    await app.refuse({ ...next, build: lower.build, acquire: [{ ...request, classLevel: 15 }] });
+    await app.refuse({ ...next, acquire: next.acquire.map(row => row === request ? { ...row, classLevel: 14 } : row) });
+    // The previously selected subclass is hidden independently of its shared feature.
+    await app.hide(app.subclass.id);
+    await app.refuse(next);
+    await app.hide(app.subclass.id, false);
+    await app.hide(app.feature.id);
+    await app.refuse(next);
+    await app.hide(app.feature.id, false);
+    const refs = app.subclass.authoring!.references;
+    await app.edit(app.subclass.id, { references: refs.map(ref => ref.optionId === app.feature.id ? { ...ref, level: 14 } : ref) });
+    await app.refuse(next);
+    await app.edit(app.subclass.id, { references: refs });
+    await app.edit(app.klass.id, { references: app.klass.authoring!.references.filter(ref => !ref.grantsSubclass || ref.relation !== "mention") });
+    await app.refuse(next);
+    expect((await app.unchanged()).after.build.classes[0].level).toBe(14);
+  });
+
+  test("a Demon Hunter retains an earlier loan but cannot add its spells", async () => {
+    const app = await world("Hunter");
+    await app.load({ classFile: pinnedClasses(["demonhunter", "WoW", "Demon Hunter|WoW"]) });
+    const hero = await app.option("class", "Demon Hunter");
+    const sheet = await app.read();
+    const { build } = app.levelTo(sheet, hero, 15);
+    build.classes[0].origin = pcBuildOrigin(hero);
+    build.classes[0].subclass = pcBuildOrigin(app.subclass);
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, build, sheet.revisions.build + 1));
+    const held = (await app.unchanged()).after;
+    expect(held.build.classes[0].subclass?.catalogId).toBe(app.subclass.id);
+    for (const option of [app.subclass, app.feature]) {
+      const acquire = app.asks(held, option);
+      expect(acquire.keys.some(key => key.includes(":spell:"))).toBe(true);
+      await app.refuse({ build: held.build, expectedRevision: held.revisions.build, acquire: [acquire] });
+    }
+  });
+
+  test.each(["TCE", "XPHB"])("%s free uses, slots, Update and rest keep independent balances", async book => {
+    const app = await world("Hunter", book);
+    const sheet = await app.advance(15);
+    const free = (name: string) => {
+      const spell = spells(sheet, name).find(row => row.rights?.poolId)!;
+      return { kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "freeUse", poolId: spell.rights!.poolId } };
+    };
+    const slot = (name: string, rank: number) => {
+      const spell = spells(sheet, name).find(row => row.rights?.withSlot !== false)!;
+      return { kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "slot", poolId: "slot:" + rank } };
+    };
+    const balances = (s: PcSheet) => [pool(s, summon)?.current, pool(s, misty)?.current,
+      ...[3, 2].map(level => s.calculated.pools.find(row => row.slotLevel === level)?.spent)];
+    const { run } = app;
+    await run(slot(summon, 2), 409);
+    await run(slot(misty, 1), 409);
+    await run({ ...free(misty), payment: free(summon).payment }, 409);
+    expect(balances(await run(free(summon)))).toEqual([0, 3, 0, 0]);
+    await run(free(summon), 409);
+    await run(slot(summon, 3));
+    await run(slot(misty, 2));
+    expect(balances(await run(free(misty)))).toEqual([0, 2, 1, 1]);
+    const award = sheet.build.features.find(row => row.source.catalogId === app.feature.id)!;
+    for (const originRef of ["subclass:" + ID, "feature:" + award.id]) {
+      const updated = await run({ kind: "refreshOrigin", originRef });
+      expect(balances(updated)).toEqual([0, 2, 1, 1]);
+    }
+    await run(free(misty));
+    expect(balances(await run(free(misty)))).toEqual([0, 0, 1, 1]);
+    await run(free(misty), 409);
+    expect(balances(await run({ kind: "rest", rest: { kind: "short", completed: true } }))).toEqual([0, 0, 1, 1]);
+    expect(balances(await run({ kind: "rest", rest: { kind: "long", completed: true } }))).toEqual([1, 3, 0, 0]);
+  });
+});

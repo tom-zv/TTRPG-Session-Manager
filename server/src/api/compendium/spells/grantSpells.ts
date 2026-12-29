@@ -13,10 +13,14 @@ export async function findGrantSpellIds(
   grants: readonly Pick<PcGrantSpell, "name" | "source" | "choice">[],
 ): Promise<({ id: number; revisedId?: number } | undefined)[]> {
   const lookup = buildSpellLookup(await fetchSpellRefIndex(db, [...new Set(grants.map(({ name }) => name.trim()))]));
-  const mayRevise = revisedGrantClass(option) !== undefined;
+  const owner = revisedGrantClass(option);
+  const mayRevise = owner !== undefined;
   const named = grants.map(({ name, source, choice }) => {
     // The index includes hidden and out-of-campaign spells. A match must pass its own visibility check below.
-    const exact = resolveSpell(lookup, { name, source })?.id;
+    const original = resolveSpell(lookup, { name, source });
+    const exact = original?.id;
+    // A GM's own PHB spell, alias or edited printing is an intentional reference.
+    if (owner === "Ranger" && original && (original.edited || original.importKey !== spellKey(name, source))) return { id: exact };
     if ((exact !== undefined && !mayRevise) || option.origin !== "imported" || choice !== undefined
       || source?.trim().toLowerCase() !== "phb") return { id: exact };
     // Only a live canonical name qualifies, never an alias or a former name. Verify its immutable import identity too.

@@ -12,6 +12,8 @@ import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e
 import { holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { druidCircleIssue } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
+import { readRangerPrintings } from "./pcSheetModel.js";
+import { mistyWandererGrant } from "./pcRangerGrants.js";
 import { druidWalkerGrant } from "./pcDruidGrants.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
@@ -1740,7 +1742,17 @@ export class BuildResolver {
       const caster = build.classes.find(candidate => candidate.id === (feature?.classId ?? classId));
       const casterId = caster?.origin.catalogId;
       const lenders = (option.kind === "subclass" || option.kind === "classFeature") && casterId !== undefined ? await this.lenders(casterId) : [];
-      if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
+      const printed = option.kind === "subclassFeature" ? await readRangerPrintings(this.connection) : undefined;
+      if (printed && (option.id === printed.misty || option.id === printed.revisedMisty)) {
+        const selected = caster?.subclass?.catalogId;
+        if (!caster || !casterId || !selected || !mistyWandererGrant(printed, caster, await this.option(casterId),
+          await this.option(selected), option, request.classLevel)) {
+          throw issue("classId", "This spell grant belongs to another class.");
+        }
+      } else if (option.kind === "subclass" && option.parent && caster && casterId && option.parent.id !== casterId
+        && holdsDemonHunter(caster, await this.ownedDetail(casterId))) {
+        throw issue("classId", "This spell grant belongs to another class.");
+      } else if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
         && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId
         && !druidWalkerGrant(caster, subclass, option, request.classLevel)) {
         throw issue("classId", "This spell grant belongs to another class.");

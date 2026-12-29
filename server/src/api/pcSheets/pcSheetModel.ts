@@ -362,15 +362,28 @@ export async function readTemplateVitals(db: SqlExecutor, entityId: number, lock
 
 /** Stable identities only, including earlier, renamed and now-private links. Never return catalog data to a reader. */
 export async function readRangerPrintings(db: SqlExecutor) {
-  const [rows] = await db.execute<(RowDataPacket & { id: number; kind: "class" | "classFeature" | "spell" })[]>(
-    `SELECT id, kind FROM dnd5e.pc_catalog_options
-       WHERE (kind = 'class' AND import_key IN (?, ?, ?)) OR (kind = 'classFeature' AND import_key = ?)
-     UNION ALL SELECT id, 'spell' FROM dnd5e.spells WHERE import_key = ?`,
-    ["class:ranger|xphb", "class:hunter|wow", "class:demon hunter|wow", "classFeature:tireless|ranger|xphb|10|xphb", "hunter's mark|xphb"],
+  const options = {
+    ranger: "class:ranger|xphb", hunter: "class:hunter|wow", demon: "class:demon hunter|wow", legacy: "class:ranger|phb",
+    tireless: "classFeature:tireless|ranger|xphb|10|xphb",
+    original: "subclass:fey wanderer|ranger|phb|tce", inherited: "subclass:fey wanderer|ranger|xphb|tce",
+    revised: "subclass:fey wanderer|ranger|xphb|xphb",
+    misty: "subclassFeature:misty wanderer|ranger|phb|fey wanderer|tce|15|tce",
+    revisedMisty: "subclassFeature:misty wanderer|ranger|xphb|fey wanderer|xphb|15|xphb",
+  };
+  const spells = { mark: "hunter's mark|xphb", summon: "summon fey|xphb", olderSummon: "summon fey|tce" };
+  const [rows] = await db.execute<(RowDataPacket & { id: number; import_key: string })[]>(
+    `SELECT id, import_key FROM dnd5e.pc_catalog_options WHERE import_key IN (${Object.keys(options).map(() => "?").join(",")})
+     UNION ALL SELECT id, import_key FROM dnd5e.spells WHERE import_key IN (?, ?, ?)`,
+    [...Object.values(options), ...Object.values(spells)],
   );
+  const byKey = new Map(rows.map(row => [row.import_key, row.id]));
+  const id = (key: keyof typeof options) => byKey.get(options[key]);
   return {
-    classes: new Set(rows.filter(row => row.kind === "class").map(row => row.id)),
-    tireless: rows.find(row => row.kind === "classFeature")?.id,
-    mark: rows.find(row => row.kind === "spell")?.id,
+    classes: new Set([id("ranger"), id("hunter"), id("demon")].filter(value => value !== undefined)),
+    tireless: id("tireless"), mark: byKey.get(spells.mark),
+    ranger: id("ranger"), hunter: id("hunter"), legacy: id("legacy"),
+    original: id("original"), inherited: id("inherited"), revised: id("revised"),
+    misty: id("misty"), revisedMisty: id("revisedMisty"),
+    summon: byKey.get(spells.summon), olderSummon: byKey.get(spells.olderSummon),
   };
 }
