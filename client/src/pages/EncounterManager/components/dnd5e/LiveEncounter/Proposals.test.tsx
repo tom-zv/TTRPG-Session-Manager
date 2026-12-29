@@ -50,7 +50,7 @@ function proposal(changes: Partial<ActionProposal> = {}): ActionProposal {
     { kind: "slot", poolId: "slot:3" as never, marked: false }, { kind: "save", damage: 29, marks: [] }),
   turn: { runId: RUN, turnGeneration: 0, slotId: `actor:${PC}` as never }, actor: { instanceId: PC, templateId: pc.templateId },
   targets: [{ instanceId: GOBLIN, templateId: goblin.templateId }] };
-  return { useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 1, intent, dc: 15, castLevel: 3, ...changes };
+  return { useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: pc.controllerRevision, intent, dc: sheet.calculated.spells.find(row => row.id === "fireball" && row.sourceId === CLERIC)!.dc!, castLevel: 3, ...changes };
 }
 
 beforeEach(() => {
@@ -124,7 +124,7 @@ async function type(user: ReturnType<typeof userEvent.setup>, field: HTMLElement
 const review = () => screen.findByRole("region", { name: "Fireball action" }).then(within);
 
 async function openPending(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: /^Pending/ }));
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
   await user.click(await screen.findByRole("button", { name: /Review · .*Fireball/ }));
   return review();
 }
@@ -177,7 +177,7 @@ test("the GM records saves, adds a hidden target and applies the request once wi
   await user.click(apply);
   await waitFor(() => expect(requests()).toHaveLength(1));
   expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: {
-    useId: proposals[0].useId, proposalRevision: 1, controllerRevision: 1, saveDc: 15,
+    useId: proposals[0].useId, proposalRevision: 1, controllerRevision: pc.controllerRevision, saveDc: proposals[0].dc,
     saveDefenses: [{ targetId: GOBLIN }, { targetId: ORC }],
     intent: { targets: [{ instanceId: GOBLIN }, { instanceId: ORC }],
       rolls: { kind: "save", damage: 29, marks: [{ instanceId: GOBLIN, mark: "fail" }, { instanceId: ORC, mark: "pass" }] } },
@@ -203,7 +203,7 @@ test("the GM sends a request back with a note and keeps the answers in the priva
 });
 
 test("a returned request is resubmitted under the same use with the current control revision, and a new slot needs a new total", async () => {
-  proposals = [proposal({ status: "returned", revision: 2, note: "Check the blast" })];
+  proposals = [proposal({ status: "returned", revision: 2, controllerRevision: 1, note: "Check the blast" })];
   const user = open("desktop");
   expect(await screen.findByRole("group", { name: "Fireball request" })).toHaveTextContent("Check the blast");
   // The sheet opened with the page covers nothing on a wide board; the request opens beside it.
