@@ -72,7 +72,7 @@ async function saveRecipients(
 
 /** Staying up at 0 HP is that player's choice, which this request cannot carry. */
 export async function assertNoSurvivalChoice(db: PoolConnection, viewer: PcSheetViewer, { history, hits }: PreparedDamage) {
-  const offers = await readMasteries(db, viewer, history.encounterId, [...history.recipients]);
+  const offers = await readMasteries(db, viewer, history.encounterId, history.recipients);
   if (hits.some(hit => {
     const offered = offers.get(hit.targetId);
     return offered && preventsZero(offered.offer, hit.amount);

@@ -27,7 +27,7 @@ const changed = () => new ConflictError("The hit changed. Review it and try agai
  * Reaching both level 11 Monk and level 15 Paladin is impossible on a level 20 sheet.
  * Read the full sheet only for candidates, just as for payment of a named reaction. */
 export async function readMasteries(
-  db: PoolConnection, viewer: PcSheetViewer, encounterId: number, recipients: DamagePreview["recipients"],
+  db: PoolConnection, viewer: PcSheetViewer, encounterId: number, recipients: readonly DamagePreview["recipients"][number][],
 ) {
   const offers = new Map<number, SurvivalPayment>();
   const known = recipients.filter(entry => entry.facts.status === "known");
