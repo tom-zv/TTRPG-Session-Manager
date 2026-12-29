@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'vitest';
+import { existsSync } from 'node:fs';
+import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcSpellPlaces } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { catalogIds, ID } from '../../support/pcAcquireSetup.js';
-import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
+import { classWorld } from '../../support/pcClassPreview.js';
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 // Class features picked inside another, from their pinned records (01b77a4f): what the pick gives comes and goes with it.
 
@@ -299,6 +301,38 @@ describe('the Storm Herald', () => {
     expect(state(await saved(await pick(aura, 'Sea')))).toEqual([['Desert 6', 'Sea 3'], ['fire'], { walk: 30 }]);
     const { before, after } = await unchanged();
     expect(after).toEqual(before);
+    const { build } = after;
+    const cleared = await saved([], { build: { ...build, features: build.features.map(feature =>
+      feature.source.catalogId === aura.id ? { ...feature, choices: [] } : feature) } });
+    expect(state(cleared)).toEqual([['Desert 6'], ['fire'], { walk: 30 }]);
     expect(state(await saved(await both('Tundra')))).toEqual([['Tundra 3', 'Tundra 6'], ['cold'], { walk: 30 }]);
+  });
+});
+
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js', () => ({ ChoiceChooser: () => null }));
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js', () => ({ PendingOptionTag: () => null }));
+
+describe.skipIf(!existsSync(pinnedData))('Storm Herald and its borrowed path', () => {
+  test.each([['Barbarian', 'XPHB', 6], ['Shaman', 'WoW', 14]] as const)('%s reopens the matching benefits until Storm Aura is answered again', async (name, book, to) => {
+    const { named, options, level, featureOf, take } = await classWorld(() => pinnedClasses(
+      ['barbarian', 'PHB', 'Storm Herald|XGE'], ['barbarian', 'XPHB', 'Storm Herald|XGE'], ['shaman', 'WoW']));
+    const parent = await named('class', 'Barbarian', 'XPHB');
+    const path = [...options.values()].find(option => option.kind === 'subclass' && option.parent?.id === parent.id && option.source === 'XGE')!;
+    const sheet = await level(await named('class', name, book), to, path);
+    const owner = featureOf(sheet, 'Storm Aura');
+    const aura = options.get(owner.source.catalogId!)!;
+    const choice = aura.choices[0];
+    const edit = (label?: string) => {
+      const target = 'options' in choice && choice.options.find(entry => entry.name === label);
+      return take([{ option: aura, featureId: owner.id, editChoices: true }],
+        [[aura, target ? [picks(choice.key, ['new-1', target.name, { catalogId: target.id }])] : []]]);
+    };
+    const benefits = (saved: PcSheet) => [
+      ['Storm Soul', ...to === 14 ? ['Raging Storm'] : []].flatMap(feature => featureOf(saved, feature).choices.flatMap(answer => answer.selections.map(pick => pick.label))),
+      resisted(saved), saved.entity.speeds.swim,
+    ];
+    expect(benefits(await edit('Sea'))).toEqual([to === 14 ? ['Sea', 'Sea'] : ['Sea'], ['lightning'], 30]);
+    expect(benefits(await edit())).toEqual([[], [], undefined]);
+    expect(benefits(await edit('Tundra'))).toEqual([to === 14 ? ['Tundra', 'Tundra'] : ['Tundra'], ['cold'], undefined]);
   });
 });

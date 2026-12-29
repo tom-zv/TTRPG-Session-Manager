@@ -773,12 +773,15 @@ function planAcquire(
   };
   for (const item of items) {
     visit(item, acquireItemId(item), 0);
-    const option = item.editing ? catalog.options.get(item.optionId) : undefined;
+    // Build answers an open held feature without opening the Features editor.
+    const answeredHere = item.featureId && Object.values(answers.choices[acquireItemId(item)] ?? {}).some(draft => draft.dirty && !draft.fallback);
+    const option = item.editing || answeredHere ? catalog.options.get(item.optionId) : undefined;
     if (!option || !nodes.some(node => node.id === acquireItemId(item) && node.given.length > 0)) continue;
     for (const { id: featureId, classId, source } of pcFollowers(option, build, build.features.find(entry => entry.id === item.featureId)?.classId ?? item.classId)) {
       const follower: AcquireItem = { optionId: source.catalogId!, featureId, ...(classId ? { classId } : {}), following: true };
       visit(follower, acquireItemId(follower), 0);
     }
+    if (!item.editing) continue;
     // A held feat that casts with this one's ability takes the new one, and nothing else of its plan.
     const casters = new Set(nodes.flatMap(({ option: { id, kind }, given, reached }) => kind === "feat"
       && given.some(answer => reached.some(choice => choice.kind === "ability" && choice.key === answer.key)) ? [id] : []));

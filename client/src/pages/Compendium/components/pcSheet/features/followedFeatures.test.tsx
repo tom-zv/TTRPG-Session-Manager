@@ -11,7 +11,8 @@ import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
-import { NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
+import { openDecisions } from "../build/buildStatus.js";
+import { acquireItemId, NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 import { useFeatureEditing } from "./FeatureEditing.js";
 
 beforeEach(() => {
@@ -52,6 +53,34 @@ test("a level that brings both asks the environment once, in Storm Aura", () => 
   expect(asked(inDesert, soul)).toEqual([]);
   expect(environments(preview(inDesert).build)).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
   expect(environments(taken())).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
+});
+
+const openAt = (build: PcBuild, name: string, read = options) => openDecisions(build, emptyCaster.entity, { ...catalog, options: read }).decisions
+  .flatMap(decision => decision.kind === "line" && decision.source === name ? [decision.item] : []);
+
+test("answering an open Aura in Build takes the held Soul's new pick and resistance in the same save", () => {
+  const build = { ...base, features: taken().features.filter(feature => !feature.from).map(feature => ({ ...feature, choices: [] })) };
+  const [question] = openAt(build, aura.name);
+  const answers = { ticks: {}, choices: { [acquireItemId(question)]: { storm: { picks: [{ key: "2", label: "Tundra", catalogId: tundra3.id }], dirty: true } } } };
+  const { requests } = previewAcquire({ build, previous: build, entity: emptyCaster.entity }, [question], answers, catalog);
+  expect(requests.map(request => request.optionId)).toEqual([aura.id, soul.id, tundra6.id]);
+  const saved = acquireAsServer(build, emptyCaster.entity, requests, options);
+  expect(environments(saved)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);
+  expect(openAt(saved, soul.name)).toEqual([]);
+});
+
+test("the open Soul line on an already mismatched sheet can be saved at level 6", () => {
+  const held = taken();
+  const build = { ...held, features: held.features.map(feature => feature.name === aura.name
+    ? { ...feature, choices: [{ key: "storm", selections: [{ key: "2", label: "Tundra", catalogId: tundra3.id }] }] }
+    : feature.source.catalogId === desert3.id ? { ...feature, name: tundra3.name, source: pcBuildOrigin(tundra3) } : feature) };
+  const items = openAt(build, soul.name);
+  expect(items).toHaveLength(1);
+  const { requests } = previewAcquire({ build, previous: build, entity: emptyCaster.entity }, items, NO_ANSWERS, catalog);
+  expect(requests.map(request => request.optionId)).toEqual([soul.id, tundra6.id]);
+  const saved = acquireAsServer(build, emptyCaster.entity, requests, options);
+  expect(environments(saved)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);
+  expect(openAt(saved, soul.name)).toEqual([]);
 });
 
 /** Opens Edit choices on a held feature, picks a choice and saves: what the save sends and leaves. */
@@ -195,7 +224,7 @@ test("a follower whose ability is none of the several it can follow asks in the 
     .toEqual([[first.id, [["spellcasting-ability", "int"]]], [follower.id, [["initiate-ability", "cha"]]]]);
 });
 
-test("changing to Dreadnaught sends Perfected Armor's answer even when it adds no counter", async () => {
+test("Perfected Armor follows a reopened model in Build and a change to Dreadnaught with no new counter", async () => {
   const guardian = option(71, "Guardian", 3);
   const dread = option(72, "Dreadnaught", 3);
   const first = option(73, "Armor Model", 3, { choices: [{
@@ -221,6 +250,11 @@ test("changing to Dreadnaught sends Perfected Armor's answer even when it adds n
   const { requests } = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: artificer.id, classId: id }],
     { ticks: {}, choices: drafts }, { options, failed: new Set() });
   const before = acquireAsServer(build, emptyCaster.entity, requests, options);
+  const open = { ...before, features: before.features.filter(feature => !feature.from).map(feature => ({ ...feature, choices: [] })) };
+  const [question] = openAt(open, model.name, options);
+  const deferred = previewAcquire({ build: open, previous: open, entity: emptyCaster.entity }, [question],
+    { ticks: {}, choices: { [acquireItemId(question)]: Object.values(drafts)[0] } }, { options, failed: new Set() });
+  expect(deferred.requests.find(request => request.optionId === upgrade.id)?.selections?.[0].selections[0].key).toBe("guardian");
   const { acquire } = await edit(before, model.name, /^Dreadnaught/, options);
   expect(acquire?.find(request => request.optionId === upgrade.id)).toMatchObject({
     keys: [], selections: [{ key: "branch.armor-model", selections: [{ key: "dreadnaught" }] }],

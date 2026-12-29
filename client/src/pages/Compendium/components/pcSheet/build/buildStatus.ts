@@ -512,7 +512,10 @@ export function openDecisions(
     // A held origin's half-answered choice is reopened with the picks it holds, so its chooser starts from them (F2-R1).
     const ownOrigin = isPcOriginKind(option.kind) && !heldItem.featureId;
     const partial = ownOrigin ? originPartials(option, [...node.choices, ...node.earlierChoices], build) : {};
-    const item: AcquireItem = { ...heldItem, ...(Object.keys(partial).length > 0 ? { partial } : {}) };
+    // A saved mismatch produces a concrete pick here. Replay that same pick when the level opens
+    // with a previous build, so the row has a line to confirm even on older sheets.
+    const following = heldItem.featureId && node.given.some(answer => answer.selections.some(pick => pick.catalogId !== undefined));
+    const item: AcquireItem = { ...heldItem, ...(following ? { following: true } : {}), ...(Object.keys(partial).length > 0 ? { partial } : {}) };
     const feature = item.featureId ? build.features.find(entry => entry.id === item.featureId) : undefined;
     if (unoffered && feature === lineage) continue;
     const byClass = CLASS_KINDS.has(option.kind) && item.classId !== undefined;

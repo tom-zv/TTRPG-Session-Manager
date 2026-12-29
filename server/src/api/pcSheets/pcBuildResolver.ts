@@ -31,7 +31,7 @@ import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/poo
 import {
   pcAdoptsHeld, pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches, pcAskedAnswers, pcRepeatedNames,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { pcFollowedPackages, pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
+import { pcFollowedPackages, pcFollowedPicks, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
   pcCastingListIds, pcClassSpellSources, PC_NAMED_SPELL_LABEL, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
@@ -549,6 +549,36 @@ export class BuildResolver {
       if (detail) options.set(detail.id, detail);
     }
     return options;
+  }
+
+  /** Clearing an earlier choice reopens only answers that followed it. Leave independent answers
+   * and hidden features alone. The ordinary lost-pick and package passes release their grants. */
+  private async withoutClearedFollowers(stored: PcBuild, build: PcBuild): Promise<PcBuild> {
+    for (const was of stored.features) {
+      if (was.source.catalogId === undefined || !was.choices.length) continue;
+      const now = build.features.find(feature => feature.id === was.id && feature.source.catalogId === was.source.catalogId);
+      if (!now || !was.choices.some(old => !now.choices.some(answer => answer.key === old.key))) continue;
+      const option = await this.option(was.source.catalogId);
+      if (!option) continue;
+      for (const follower of pcFollowers(option, build, now.classId)) {
+        const detail = await this.option(follower.source.catalogId!);
+        if (!detail) continue;
+        const priorPicks = pcFollowedPicks(detail, stored, follower.classId);
+        const picks = pcFollowedPicks(detail, build, follower.classId);
+        const priorPackages = pcFollowedPackages(detail, stored, follower.classId);
+        const packages = pcFollowedPackages(detail, build, follower.classId);
+        const choices = follower.choices.filter(({ key, selections }) => {
+          const target = priorPicks.get(key);
+          if (target) return picks.has(key) || target.id !== selections[0]?.catalogId;
+          const alternative = priorPackages.get(key);
+          return !alternative || packages.has(key) || alternative.key !== selections[0]?.key;
+        });
+        if (choices.length !== follower.choices.length) {
+          build = { ...build, features: build.features.map(feature => feature === follower ? { ...feature, choices } : feature) };
+        }
+      }
+    }
+    return build;
   }
 
   /** The options, hidden targets included, of the features whose package question `build` answers otherwise than `stored`. */
@@ -2518,6 +2548,7 @@ export class BuildResolver {
     resolved = withStoredSpells(resolved, stored);
     // A class feature's pick goes with that feature and with its answer. The text it links is not needed to know so.
     if (stored) {
+      resolved = await this.withoutClearedFollowers(stored, resolved);
       const repackaged = await this.repackaged(stored, resolved);
       const lost = pcLostFeaturePicks(stored, resolved, repackaged);
       if (lost.length) resolved = pcWithoutLostFeaturePicks(stored, resolved, new Map([...repackaged, ...await this.heirOptions(resolved, lost)]));
