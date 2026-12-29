@@ -323,3 +323,14 @@ test("undefined suppressions inherit the frozen application choice until explici
   const cleared = changeEffects(reloaded, board, { ...edit, revision: 2, overrides: { suppress: [] } })!;
   expect(projectEffects(cleared, 1).badges.has("paralyzed")).toBe(true);
 });
+
+test("an agreed concentration can end before its first recipient joins the fight", () => {
+  const staged = changeEffects(empty, board, cast)!;
+  for (const recipient of staged.applications[0].recipients) recipient.dormant = true;
+  expect(projectEffects(staged, 0).isConcentrating).toBe(false);
+  expect(heldConcentration(staged, 0).applications).toHaveLength(1);
+  const end = { type: "endConcentration", instanceId: 0 } as const;
+  const ended = changeEffects(staged, board, end)!;
+  expect(ended.applications).toEqual([]);
+  expect(changeEffects(ended, board, end)).toBeNull();
+});

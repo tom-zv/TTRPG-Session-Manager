@@ -572,13 +572,18 @@ test("immunity to Poisoned suppresses only the condition. A miss still uses the 
   expect(await t.slots()).toBe(3);
 });
 
-test("a lethal Ray does not leave a new condition on a buried target", async () => {
+test.each(["auto", "manual"] as const)("a lethal Ray follows %s grave transfer before adding Poisoned", async zeroHpTransfer => {
   const t = await magicTable();
+  if (zeroHpTransfer === "auto") {
+    await t.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer } } } });
+  }
   expect(await t.apply(await t.ray(CAPTAIN, 32), t.table)).toEqual({ success: true });
-  expect((await t.stored()).entityStates[CAPTAIN]).toMatchObject({ currentHp: 0, inGrave: true });
-  expect(await t.apps()).toEqual([]);
+  const buried = zeroHpTransfer === "auto";
+  expect((await t.stored()).entityStates[CAPTAIN]).toMatchObject({ currentHp: 0, inGrave: buried });
+  expect((await t.apps()).flatMap(app => app.recipients.map(row => row.instanceId))).toEqual(buried ? [] : [CAPTAIN]);
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
-  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect((await t.stored()).entityStates[CAPTAIN]).toMatchObject({ currentHp: 30, inGrave: false });
+  expect(await t.apps()).toEqual([]);
   expect(await t.slots()).toBe(4);
 });
 
@@ -628,4 +633,39 @@ test("Paralyzing Tentacles checks Constitution and binds the paralysis to the po
       conditions: [{ name: "poisoned" }, { name: "paralyzed" }], saves: [{ ability: "con" }],
     },
   }]);
+});
+
+test("Bless replaces the caster's hold on a hidden recipient without granting access to that target", async () => {
+  const t = await magicTable();
+  expect(await t.apply(await t.hold([[CAPTAIN, "fail"]]), t.table)).toEqual({ success: true });
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const next = await t.bless();
+  next.intent.replaces = heldConcentration((await t.stored()).effects!, LIN);
+  const privateTarget = { ...next, intent: { ...next.intent, targets: [t.copy(CAPTAIN)] } };
+  expect(await t.apply(privateTarget)).toMatchObject({ success: false });
+  expect(await t.apply(next)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ snapshot: { name: "Bless" }, recipients: [{ instanceId: LIN }, { instanceId: ORIN }] }]);
+  expect(await t.slots()).toBe(3);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }] }]);
+  expect(await t.slots()).toBe(4);
+});
+
+test("a worn immunity to Poisoned blocks both parts of Tentacles, preserving concentration", async () => {
+  const t = await table(undefined, CAPTAIN, { name: "Carrion Crawler", action: [{ name: "Paralyzing Tentacles", entries: [TENTACLES] }] });
+  const name = "Ward against poison";
+  const { item } = (await asToken(t.http.post("/api/dnd5e/items"), t.gm.token)
+    .send({ name, source: "HB", category: "wondrous item", rarity: "uncommon", requiresAttunement: false,
+      aliases: [], details: { effects: [{ kind: "defense", mode: "conditionImmune", value: "poisoned" }] },
+      placement: { campaignIds: null, hidden: false } }).expect(201)).body as { item: { id: number } };
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory?campaignId=${t.campaign.id}`), t.mira.token)
+    .send({ items: [{ name, quantity: 1, itemId: item.id, equipped: true }] }).expect(200);
+  expect((await t.sheet()).calculated.defenses.conditionImmune.map(row => row.value)).toContain("poisoned");
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+    preset: { name: "Ward", concentration: true } } });
+  const request = t.draft(creatureIntent(crawler(TENTACLES, { templateId: t.captain }), {
+    kind: "save", marks: [{ instanceId: LIN, mark: "fail" }],
+  }, []), LIN, CAPTAIN);
+  expect(await t.apply({ ...request, saveDc: 12 }, t.table)).toEqual({ success: true });
+  expect((await t.stored()).effects?.applications).toMatchObject([{ source: LIN, snapshot: { name: "Ward" } }]);
 });
