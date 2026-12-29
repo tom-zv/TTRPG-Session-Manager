@@ -9,6 +9,7 @@ import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounte
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { type CombatProfileLoader, DnD5eRequestExecutor, isCombatRecordingEvent } from "./dnd5eRequestExecutor.js";
 import { deriveAction } from "./history/deriveAction.js";
+import { proposalChanged } from "src/api/encounters/history/proposalChanges.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
@@ -181,7 +182,13 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         transaction: SqlExecutor, draft: DnD5eEncounterState, executor: DnD5eRequestExecutor,
     ) {
         const changes = await executor.pcAuthority?.persist(transaction, draft);
-        return changes && afterPcCommit(changes);
+        const publish = changes && await afterPcCommit(changes);
+        const requester = executor.actionUse?.requestedBy;
+        if (requester === undefined) return publish;
+        return () => {
+            proposalChanged(draft.id, requester);
+            publish?.();
+        };
     }
 }
 

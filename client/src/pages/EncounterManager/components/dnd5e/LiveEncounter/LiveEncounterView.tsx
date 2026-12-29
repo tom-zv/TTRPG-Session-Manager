@@ -91,7 +91,7 @@ function EncounterBoard({ controller, ...props }: BoardProps & { controller: Liv
       return <p role="status">Checking past fight… {controller.reconnect && <button type="button" onClick={controller.reconnect}>Reconnect</button>}</p>;
     }
   }
-  const updates = <ProposalUpdates version={controller.encounter?.version} syncs={controller.syncs} />;
+  const updates = <ProposalUpdates syncs={controller.syncs} />;
   const wide = <WideBoard controller={controller} prepTools={props.prepTools} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
   return <>{updates}{controller.isPlayerBoard ? <PlayerActivityProvider controller={controller}>
     {typeof window.matchMedia === "function" ? <PlayerBoard controller={controller} /> : wide}

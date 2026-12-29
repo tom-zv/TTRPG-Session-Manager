@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ActionProposal, ProposalCommand, ProposalList } from "shared/DTO/actionProposals.js";
+import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { preferenceSession } from "src/api/userPreferencesApi.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -48,9 +48,9 @@ export function useSendProposal(board: ProposalBoard) {
   return useCallback(async (command: ProposalCommand): Promise<ProposalAnswer> => {
     if (!runId) return { ok: false, message: "The fight is not running." };
     try {
-      const list = await postProposal(encounterId, runId, command);
-      await client.cancelQueries({ queryKey: key });
-      client.setQueryData<ProposalList>(key, list);
+      await postProposal(encounterId, runId, command);
+      // Another seat can change the revision before this reply arrives. Read its latest state.
+      await client.invalidateQueries({ queryKey: key });
       return { ok: true };
     } catch (error) {
       try {
@@ -65,12 +65,12 @@ export function useSendProposal(board: ProposalBoard) {
   }, [client, key, encounterId, runId]);
 }
 
-/** Keeps the mounted board's requests read: on the server's notice, after a rejoin and on a new board version. */
-export function ProposalUpdates({ version, syncs }: { version: number | undefined; syncs: number }) {
+/** Keeps the mounted board's requests read: on the server's notice and after a rejoin. */
+export function ProposalUpdates({ syncs }: { syncs: number }) {
   const client = useQueryClient();
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.proposals() });
-  }, [client, version, syncs]);
+  }, [client, syncs]);
   useEffect(() => {
     const socket = getSocket("/encounter");
     const queryKey = ENCOUNTER_KEYS.proposals();

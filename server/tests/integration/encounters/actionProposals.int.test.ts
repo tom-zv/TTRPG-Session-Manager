@@ -12,7 +12,7 @@ import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntity
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
 import { encounterRequest } from "../../fixtures/encounters.js";
-import { emitWithAck } from "../../support/socket.js";
+import { emitWithAck, waitForEvent } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
 
 async function battle() {
@@ -109,7 +109,9 @@ test("a depleted slot keeps the proposal open, and an earlier mark stays at zero
   const request = { ...marked, proposalRevision: 3 };
   expect(await apply(request, t.player)).toMatchObject({ success: false });
   encounterEngineManager.discardEngine(t.encounterId);
+  const notice = waitForEvent(t.player.socket, "encounter:proposalsChanged");
   expect(await apply(request)).toEqual({ success: true });
+  expect(await notice).toEqual([]);
   expect(await t.list()).toEqual([]);
   expect(await t.slots()).toBe(0);
   expect([await t.hp(ORIN), await t.hp(CAPTAIN)]).toEqual([before[0] - 6, before[1] - 13]);
@@ -151,6 +153,13 @@ test("a co-controller edit invalidates approval but the original controller can 
   await post(updated, sam).expect(409);
   await post(updated).expect(200);
   expect(await t.list(gm)).toMatchObject([{ controllerRevision, revision: 3, review }]);
-  expect(await t.apply({ ...t.approval, controllerRevision, proposalRevision: 3 })).toEqual({ success: true });
+  const { intent, saveDefenses } = t.approval;
+  const visible = { ...intent, targets: send.intent.targets, rolls: { ...review.rolls, marks: review.rolls.marks.slice(0, 1) } };
+  expect(await t.apply({ ...t.approval, intent: visible, saveDefenses: saveDefenses?.slice(0, 1),
+    controllerRevision, proposalRevision: 3 })).toEqual({ success: true });
+  const [entry] = await t.entries(mira, { mine: 1 });
+  expect(entry.summary).toContain("Fireball · level 3 slot");
+  expect(entry.correction).toBeNull();
+  expect(await t.entries(sam, { mine: 1 })).toEqual([]);
   expect(await t.slots()).toBe(2);
 });
