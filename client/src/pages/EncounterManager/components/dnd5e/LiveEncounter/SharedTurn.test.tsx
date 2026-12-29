@@ -705,8 +705,9 @@ test("U on a group asks for the acting copy and leaves the selection and parked 
   const panel = within(await screen.findByRole("region", { name: "Use a spell or ability" }));
   expect(panel.getByText("Who is acting?")).toBeVisible();
   await user.click(panel.getByRole("button", { name: /Lookout 7/ }));
-  expect(panel.getByText(/No supported actions/)).toBeVisible();
-  await user.click(panel.getByRole("button", { name: "Close" }));
+  const choices = within(screen.getByRole("region", { name: "Use a spell or ability" }));
+  expect(choices.getByText(/No supported actions/)).toBeVisible();
+  await user.click(choices.getByRole("button", { name: "Close" }));
   expect(screen.getByText(/3 selected/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: /Resume.*heal/i }));
   expect(screen.getByLabelText("Target amount")).toHaveValue("5");
