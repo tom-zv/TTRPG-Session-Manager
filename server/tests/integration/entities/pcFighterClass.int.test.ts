@@ -18,7 +18,7 @@ const second = (build: PcBuild, origin: PcBuildOrigin): PcBuild => ({
 const refusal = "Continue the existing Fighter instead of adding a second printing.";
 
 async function start(name: string) {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["fighter", "XPHB"], ["warrior", "WoW"]) });
+  const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["fighter", "XPHB"], ["warrior", "WoW"]) });
   const first = await app.option("class", name);
   await app.save(app.levelTo(await app.read(), first, 1)).expect(200);
   const sheet = await app.read();
@@ -60,7 +60,7 @@ describe.skipIf(!existsSync(pinnedData))("Fighter and Warrior are one class", ()
   });
 
   test("a custom Fighter does not block the printed Warrior", async () => {
-    const app = await pinnedWorld({ classFile: pinnedClasses(["fighter", "XPHB"], ["warrior", "WoW"]) });
+    const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["fighter", "XPHB"], ["warrior", "WoW"]) });
     const before = await app.read();
     const custom: PcBuild = { ...before.build, classes: [{ id: "first" as PcClassId, level: 1, hitDie: 10, origin: { name: "Fighter" } }],
       startingClassId: "first" as PcClassId, levels: [{ level: 1, classId: "first" as PcClassId, spells: [] }] };

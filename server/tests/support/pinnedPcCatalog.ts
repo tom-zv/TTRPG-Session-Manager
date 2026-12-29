@@ -133,5 +133,11 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
   };
   /** Undoes the levels from this one as the change preview does. */
   const undo = (fromLevel: number, options: readonly PcCatalogOptionDetail[]) => change({ kind: 'removeLevels', fromLevel }, options);
-  return { ...made, change, undo, load, previewOptions, option, asks, send, saved, refused, unchanged };
+  const levelTo: typeof made.levelTo = (sheet, klass, level) => {
+    if (first.throughLevel !== undefined && level > first.throughLevel) {
+      throw new Error(`Missing class features above level ${first.throughLevel}.`);
+    }
+    return made.levelTo(sheet, klass, level);
+  };
+  return { ...made, levelTo, change, undo, load, previewOptions, option, asks, send, saved, refused, unchanged };
 }

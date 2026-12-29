@@ -7,7 +7,7 @@ import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCa
 
 describe.skipIf(!existsSync(pinnedData))("Artificer class printings", () => {
   test.each([["TCE", "EFA"], ["EFA", "TCE"]])("the %s Artificer advances without taking a separate %s progression", async (held, other) => {
-    const t = await pinnedWorld({ classFile: pinnedClasses(["artificer", "EFA"], ["artificer", "TCE"]) });
+    const t = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["artificer", "EFA"], ["artificer", "TCE"]) });
     const { rows } = (await asToken(t.http.get(
       `/api/dnd5e/pc-options?campaignId=${t.campaign.id}&kind=class&limit=100`), t.owner.token).expect(200)).body as PcCatalogPage;
     const printed = (book: string) => rows.find(row => row.name === "Artificer" && row.source === book)!;

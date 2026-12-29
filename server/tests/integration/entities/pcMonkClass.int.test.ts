@@ -7,7 +7,7 @@ import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCa
 
 describe.skipIf(!existsSync(pinnedData))("Monk class printings", () => {
   test("a forged name cannot add another Monk track, and the existing class still advances", async () => {
-    const t = await pinnedWorld({ classFile: pinnedClasses(["monk", "XPHB"], ["monk", "WoW"], ["monk", "PHB"]) });
+    const t = await pinnedWorld({ throughLevel: 4, classFile: pinnedClasses(["monk", "XPHB"], ["monk", "WoW"], ["monk", "PHB"]) });
     const { rows } = (await asToken(t.http.get(
       `/api/dnd5e/pc-options?campaignId=${t.campaign.id}&kind=class&limit=100`), t.owner.token).expect(200)).body as PcCatalogPage;
     const monk = (book: string) => t.detail(rows.find(row => row.name === "Monk" && row.source === book)!.id);

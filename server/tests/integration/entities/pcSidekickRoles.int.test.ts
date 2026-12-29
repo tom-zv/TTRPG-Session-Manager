@@ -49,8 +49,8 @@ function unreviewed() {
   };
 }
 
-async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
-  const made = await pinnedWorld(classes(), earlier);
+async function world(throughLevel: number, earlier?: Parameters<typeof pinnedWorld>[1]) {
+  const made = await pinnedWorld({ ...classes(), throughLevel }, earlier);
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
   const byKey = async (key: string) => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options WHERE import_key = ?', [key]);
@@ -110,6 +110,7 @@ async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
   let drafted: string[] = [];
   /** Levels the one class, with the spells the level stop picks at this level. */
   const level = async (to: number, name: 'Spellcaster Sidekick' | 'Warrior Sidekick', given: Record<string, PcFeatureChoice[]> = {}, chosen: string[] = []) => {
+    if (to > throughLevel) throw new Error(`Missing class features above level ${throughLevel}.`);
     const klass = await made.option('class', name);
     const { sheet, base, final } = await preview(build => {
       const held = build.classes[0];
@@ -165,7 +166,7 @@ const spellNames = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source =
 
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sidekick role choices', () => {
   test('Mage, Healer and Prodigy each cast from their own lists and ability, and keep the spells picked before', async () => {
-    const { ok, level, scores, change, steady, listed, answers, undo, caster, drafted } = await world();
+    const { ok, level, scores, change, steady, listed, answers, undo, caster, drafted } = await world(6);
     await scores({ int: 15, wis: 12, cha: 8 });
     const PICKS = ['Wizard Cantrip', 'Wizard Spell'];
     const one = await ok(1, 'Spellcaster Sidekick', { 'Spellcaster Sidekick': [role('mage')] }, PICKS);
@@ -199,7 +200,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sid
   });
 
   test('a Spellcaster from before the questions keeps its spells, is asked after Update and loses nothing', async () => {
-    const { ok, scores, change, steady, listed, read, load, save, command, caster, spells } = await world(unreviewed());
+    const { ok, scores, change, steady, listed, read, load, save, command, caster, spells } = await world(3, unreviewed());
     await scores({ int: 15 });
     await ok(3, 'Spellcaster Sidekick');
     // A spell added by hand, as the only way an empty list allowed.
@@ -210,7 +211,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sid
     const held = await read();
     expect([held.calculated.spells[0].dc, await listed()]).toEqual([undefined, []]);
 
-    await load(classes());
+    await load({ ...classes(), throughLevel: 3 });
     const after = await steady();
     expect(after.build).toEqual(held.build);
     const updated = (await command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: after.revisions.build } }).expect(200)).body as PcSheet;
@@ -222,7 +223,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sid
   });
 
   test('Empowered Spells saves one school at 14', async () => {
-    const { ok, change, steady, undo, byKey, caster } = await world();
+    const { ok, change, steady, undo, byKey, caster } = await world(14);
     await ok(13, 'Spellcaster Sidekick', { 'Spellcaster Sidekick': [role('mage')] });
     const school = (name: string) => branch('empowered-school', name);
     const held = await ok(14, 'Spellcaster Sidekick', { 'Empowered Spells': [school('evocation')] });
@@ -235,7 +236,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sid
   });
 
   test('an Attacker adds 2 to every attack roll, a Defender nothing', async () => {
-    const { ok, change, steady, scores, save, read, undo, byKey, load } = await world(unreviewed());
+    const { ok, change, steady, scores, save, read, undo, byKey, load } = await world(1, unreviewed());
     await scores({ str: 16, int: 14 });
     await ok(1, 'Warrior Sidekick');
     const bare = await read();
@@ -250,7 +251,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-sidekick.json')))('sid
     expect(rolls(await read())).toEqual(['Longsword 5', 'Fire Bolt 4']);
 
     const held = await read();
-    await load(classes());
+    await load({ ...classes(), throughLevel: 1 });
     const after = await steady();
     expect(after.build).toEqual(held.build);
     expect(after.build.features.find(entry => entry.name === 'Martial Role')!.choices).toEqual([]);

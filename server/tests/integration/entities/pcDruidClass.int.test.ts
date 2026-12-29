@@ -9,7 +9,7 @@ import { asToken } from "../../support/http.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 async function printedDruids() {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["druid", "XPHB"], ["druid", "WoW"]) });
+  const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["druid", "XPHB"], ["druid", "WoW"]) });
   const { rows } = (await asToken(app.http.get(
     `/api/dnd5e/pc-options?campaignId=${app.campaign.id}&kind=class&limit=100`), app.owner.token).expect(200)).body as PcCatalogPage;
   const druid = (source: string) => app.detail(rows.find(row => row.name === "Druid" && row.source === source)!.id);

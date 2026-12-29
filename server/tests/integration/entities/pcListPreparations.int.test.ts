@@ -15,7 +15,7 @@ const first = [
 test.skipIf(!existsSync(join(pinnedData, "class/class-druid.json"))).each(first)(
   "$name can fill a new place after a swap, reusing or adding a spell without losing earlier rows on Undo",
   async ({ name, source, places, die }) => {
-    const made = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), source]) });
+    const made = await pinnedWorld({ throughLevel: 3, classFile: pinnedClasses([name.toLowerCase(), source]) });
     const klass = await made.option("class", name);
     const picked: PcSpell[] = [];
     for (let index = 0; index < places + 3; index++) {
@@ -76,7 +76,7 @@ test.skipIf(!existsSync(join(pinnedData, "class/class-druid.json"))).each(first)
 );
 
 test.skipIf(!existsSync(join(pinnedData, "class/class-druid.json")))("the first success stores all four preparations or none, with stale retry and no follow-up writes", async () => {
-  const made = await pinnedWorld({ classFile: pinnedClasses(["druid", "XPHB"]) });
+  const made = await pinnedWorld({ throughLevel: 1, classFile: pinnedClasses(["druid", "XPHB"]) });
   const druid = await made.option("class", "Druid");
   const spells: PcSpell[] = [];
   for (const name of ["Fog Cloud", "Ice Knife", "Detect Magic", "Detect Poison and Disease"]) {

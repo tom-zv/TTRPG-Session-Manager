@@ -14,7 +14,7 @@ const second = (build: PcBuild, origin: PcBuildOrigin): PcBuild => ({
 });
 
 async function start(name: string) {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["wizard", "XPHB"], ["mage", "WoW"]) });
+  const app = await pinnedWorld({ throughLevel: 2, classFile: pinnedClasses(["wizard", "XPHB"], ["mage", "WoW"]) });
   const first = await app.option("class", name);
   const before = await app.read();
   const build = before.build;

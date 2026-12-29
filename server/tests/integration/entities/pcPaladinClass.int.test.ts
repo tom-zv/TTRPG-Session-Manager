@@ -17,7 +17,7 @@ const add = (build: PcBuild, origin: PcBuildOrigin): PcBuild => ({
 
 async function printings() {
   const classFile = pinnedClasses(["paladin", "XPHB", "Devotion|XPHB"], ["paladin", "WoW"], ["deathknight", "WoW", "Ebon Blade|WoW"]);
-  const app = await pinnedWorld({ classFile });
+  const app = await pinnedWorld({ throughLevel: 2, classFile });
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE kind = 'class'");
   const all = await Promise.all(rows.map(row => app.detail(Number(row.id))));
   const by = (name: string, source: string) => all.find(row => row.name === name && row.source === source)!;
