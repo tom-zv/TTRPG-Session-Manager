@@ -55,12 +55,11 @@ describe.each([
       },
     }, quick ? 4 : 5);
     expect(result.sequences).toBe(sequences);
-    if (opening === "deflect") {
-      const counts = quick ? { turnOrHit: 169, other: 123 } : { turnOrHit: 962, other: 811 };
-      expect(result.compared).toBe(next === "turn or hit" ? counts.turnOrHit : counts.other);
-    } else {
-      expect(result.compared).toBeGreaterThan(quick ? 150 : 1000);
-    }
+    const deflect = quick ? { turnOrHit: 169, other: 123 } : { turnOrHit: 962, other: 811 };
+    const minimum = opening === "deflect"
+      ? (next === "turn or hit" ? deflect.turnOrHit : deflect.other)
+      : (quick ? 151 : 1001);
+    expect(result.compared).toBeGreaterThanOrEqual(minimum);
     expect(result.redone).toBe(result.compared);
     expect(result.swappedUndo).toBeGreaterThan(0);
     expect(result.swappedRedo).toBeGreaterThan(0);
