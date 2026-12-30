@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { board, mira, participant, sheetIntent, sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { dnd5ePool } from "src/db.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
@@ -53,9 +55,25 @@ test.skipIf(!existsSync(file))("the printed Warlock invocation adds Charisma onc
   try {
     const evidence = await evidenceFor(db, { campaignId: world.campaign.id, userId: world.owner.user.id, isGm: false }, sheet, source);
     const bound = bindPcUse(sheet, source, { kind: "none" }, evidence);
-    expect(bound).toMatchObject({ ok: true, use: { resolution: { count: 2, damage: { roll: { text: "1d10+3" }, critical: { text: "2d10+3" } } } } });
+    expect(bound).toMatchObject({ ok: true, use: { resolution: { count: 2, agonizing: { roll: { text: "1d10+3" }, critical: { text: "2d10+3" } } } } });
     expect(bindPcUse(sheet, source, { kind: "none" }, { from: "sheet" })).toMatchObject({ ok: true, use: { fingerprint: bound.ok && bound.use.fingerprint } });
+    sheet.context.authority = mira().context.authority;
+    const target = participant(2);
+    const gm = board("gm", [target], {}, { templateId: sheet.entity.templateId });
+    function check(first: number, second: number, useBonus: boolean) {
+      const intent = sheetIntent(sheet, source, { kind: "none" }, { kind: "attacks", attacks: [
+        { instanceId: 2, grade: "hit", damage: first },
+        { instanceId: 2, grade: "critical", agonizing: useBonus, damage: second },
+      ] }, [target]);
+      intent.actor = { instanceId: 1, templateId: sheet.entity.templateId };
+      expect(parseUseIntent(intent)).toMatchObject({ ok: true, value: intent });
+      return reviewUse(intent, { kind: "pc", sheet, evidence }, gm);
+    }
+    expect(check(13, 2, false)).toMatchObject({ preview: { status: "ready" } });
+    expect(check(13, 2, true)).toMatchObject({ preview: { status: "blocked" } });
+    sheet.calculated.abilities.cha.modifier = -1;
+    expect(check(10, 1, true)).toMatchObject({ preview: { status: "ready" } });
     sheet.build.features.find(entry => entry.source.catalogId === invocation.id)!.choices[0].selections[0].spellId = spellId + 1;
-    expect(bindPcUse(sheet, source, { kind: "none" }, evidence)).toMatchObject({ ok: true, use: { resolution: { damage: { roll: { text: "1d10" } } } } });
+    expect(check(10, 1, true)).toMatchObject({ preview: { status: "blocked" } });
   } finally { db.release(); }
 });

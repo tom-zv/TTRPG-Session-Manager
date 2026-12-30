@@ -40,6 +40,7 @@ test("a higher slot adds one independent ray and retains repeat recipients in ca
 });
 
 test.each<[string, UseStrike[], string]>([
+  ["an unearned invocation bonus", [{ ...hit, agonizing: true }, miss, critical], "answer"],
   ["a missing ray", [hit, miss], "answer"],
   ["an unused recipient", [hit, critical, hit], "answer"],
   ["an unselected recipient", [hit, miss, { ...hit, instanceId: 4 }], "targetUnavailable"],

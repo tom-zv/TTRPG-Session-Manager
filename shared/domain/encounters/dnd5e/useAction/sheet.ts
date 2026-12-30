@@ -92,7 +92,8 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
       const { unit, damageType, dice: { count, sides } } = resolution;
       return {
         kind: "attacks", unit, count: targeting.max.base + targeting.max.perLevel * above, bonus: spell.attack,
-        damage: { damageType, roll: useRoll(count, sides, bonus), critical: useRoll(count * 2, sides, bonus) },
+        damage: { damageType, roll: useRoll(count, sides), critical: useRoll(count * 2, sides) },
+        ...(bonus !== 0 && { agonizing: { modifier: bonus, roll: useRoll(count, sides, bonus), critical: useRoll(count * 2, sides, bonus) } }),
       };
     }
     case "attack": {

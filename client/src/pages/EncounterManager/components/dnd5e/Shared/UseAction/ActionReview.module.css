@@ -86,6 +86,7 @@
 .name small { font-size: var(--fs-xs); color: var(--enc-blue); font-weight: 600; }
 .strike select { min-width: 0; flex: 1; }
 .strike .amount { border: none; }
+.strike .tick { display: flex; align-items: center; gap: 8px; padding-inline: 12px; }
 .strike .marks, .strike .result { padding: 4px 12px 8px; }
 .strike .marks button { flex: 1; }
 .recipient { padding-block: 8px; }

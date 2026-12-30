@@ -3,7 +3,7 @@ import { sameConcentration, type HeldConcentration } from "../combat/application
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
-import { inRoll, rollIssue } from "./rolls.js";
+import { inRoll, rollIssue, strikeDice } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
@@ -154,19 +154,22 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       return none;
     }
     const assigned = new Set<number>();
-    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total }, strike): UseOutcome[] => {
+    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total, agonizing }, strike): UseOutcome[] => {
       const label = `${unit} ${strike + 1}`;
       const target = targets.find(row => row.instanceId === instanceId);
       if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
       else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
       else assigned.add(instanceId);
       if (!grade) issues.ask(`${label}: mark a hit, a miss or a critical hit.`);
+      if (agonizing !== undefined && (!resolution.agonizing || !grade || grade === "miss")) {
+        issues.block("answer", `${label}: Agonizing Blast does not apply to this attack.`);
+      }
       if (grade === "miss" && total !== undefined) issues.block("answer", `${label}: a miss deals no damage.`);
       if (!target || !grade) return [];
       const result = { ...member(target), result: grade, strike, affected: false };
       if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
       if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
-      const roll = grade === "critical" ? damage.critical : damage.roll;
+      const { roll } = strikeDice(resolution, { grade, agonizing });
       if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
       else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
       else return [{ ...result, effect: { kind: "damage", portions: [{ damageType: damage.damageType, amount: total }], share: "full" } }];

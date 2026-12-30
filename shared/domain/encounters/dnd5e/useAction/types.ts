@@ -80,6 +80,8 @@ export type UseSaveMark = "pass" | "fail";
 export interface UseStrike {
   instanceId?: number;
   attackTotal?: number;
+  /** Only a verified invocation can change the damage roll. */
+  agonizing?: boolean;
   grade?: UseAttackGrade;
   damage?: number;
 }
@@ -146,7 +148,10 @@ export interface UseLasting {
 
 export type UseResolution =
   | { kind: "heal"; roll: UseRoll }
-  | { kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never }
+  | {
+    kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
+    agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
+  }
   | { kind: "attack"; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
     kind: "save"; ability: PcAbility; dc: number;

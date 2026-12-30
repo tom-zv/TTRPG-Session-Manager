@@ -90,11 +90,13 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
       case "attacks": {
         const { attacks } = object(raw, "rolls", ["kind", "attacks"]);
         return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, (entry, path) => {
-          const { instanceId, attackTotal, grade, damage } = object(entry, path, ["instanceId", "attackTotal", "grade", "damage"]);
+          const { instanceId, attackTotal, grade, damage, agonizing } = object(entry, path, ["instanceId", "attackTotal", "grade", "damage", "agonizing"]);
+          if (agonizing !== undefined && typeof agonizing !== "boolean") fail(`${path}.agonizing`, "Must be true or false.");
           if (attackTotal !== undefined && !Number.isSafeInteger(attackTotal)) fail(`${path}.attackTotal`, "Must be a whole number.");
           return {
             ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
             ...(typeof attackTotal === "number" && { attackTotal }),
+            ...(typeof agonizing === "boolean" && { agonizing }),
             ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
             ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
           };

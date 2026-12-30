@@ -1,4 +1,5 @@
 import { GiDiceSixFacesFive } from "react-icons/gi";
+import { strikeDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
 import type { UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { AmountField } from "../AmountField.js";
@@ -24,7 +25,8 @@ export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
     const label = unit + " " + (index + 1);
     const selected = targets.find(t => t.instanceId === row.instanceId);
     const edit = (patch: Partial<StrikeDraft>) => change(rows.map((r, i) => i === index ? { ...r, ...patch } : r));
-    const dice = row.grade === "critical" ? damage.critical : damage.roll;
+    const { roll: dice, applied } = strikeDice(resolution, row);
+    const hit = row.grade === "hit" || row.grade === "critical";
     return <div key={index} role="group" aria-label={label} className={s.strike}>
       <label className={s.heading}><strong>{label}</strong>
         <select aria-label={label + " target"} value={selected?.instanceId ?? ""}
@@ -47,7 +49,12 @@ export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
           {marks[grade]}
         </button>)}
       </div>
-      {(row.grade === "hit" || row.grade === "critical") && <div className={s.amount}>
+      {hit && resolution.agonizing && <label className={s.tick}>
+        <input type="checkbox" checked={applied} aria-label={label + " Agonizing Blast"}
+          onChange={e => edit({ agonizing: e.target.checked, damage: undefined })} />
+        Agonizing Blast ({resolution.agonizing.modifier > 0 && "+"}{resolution.agonizing.modifier})
+      </label>}
+      {hit && <div className={s.amount}>
         <div className={s.identity}><strong>{damage.damageType} damage</strong><span>{dice.text}</span></div>
         <AmountField inline brief inputMode="numeric" placeholder="Total" aria-label={label + " damage"}
           value={row.damage ?? ""} amount={parseAmount(row.damage ?? "", true)} onChange={e => edit({ damage: e.target.value })} />
