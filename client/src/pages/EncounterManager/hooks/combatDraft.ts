@@ -228,8 +228,9 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
     ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
     ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
-    // The grade and damage belong to the creature attacked, even for a single-target action.
-    ...((rest.use?.attack || rest.use?.attackTotal || rest.use?.canceled) && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+    // A physical roll can precede the first pick. Once assigned, it belongs to that creature.
+    ...(rest.ids.length > 0 && (rest.use?.attack || rest.use?.attackTotal || rest.use?.canceled) &&
+      (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, attack: undefined, attackTotal: undefined, canceled: undefined, otherTotals: undefined } }),
     ...(rest.action === "effect" && { listed: joined(joined(rest.listed, rest.ids), selection.ids) }),
     people: new Map([...people ?? [], ...eligible]), again: again?.filter(id => selection.ids.includes(id)), damage,

@@ -854,6 +854,27 @@ test("the first attack against each guided target gets Advantage, even after an 
   expect(ray(1).getByText(/Higher of 2d20/)).toBeVisible();
 });
 
+test("the first target keeps a physical attack note and cancellation, removing it clears both", async () => {
+  withSpell("fireBolt");
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  encounter.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: GOBLIN, targets: [{ instanceId: PC }], preset: { name: "A cruel joke" },
+    cast: { name: "viciousMockery", printing: "revised" },
+  })!;
+  const user = open("phone");
+  const form = await openFromSheet(user, /Fire Bolt.*Cleric/, "Fire Bolt action");
+  const cancel = () => form.getByRole("checkbox", { name: /Advantage cancels/ });
+  await type(user, form.getByLabelText("Attack total"), "17");
+  await user.click(cancel());
+  await choose(user, form, /Goblin/);
+  expect(form.getByLabelText("Attack total")).toHaveValue("17");
+  expect(cancel()).toBeChecked();
+  await user.click(form.getByRole("button", { name: /Remove Goblin/ }));
+  expect(form.getByLabelText("Attack total")).toHaveValue("");
+  expect(cancel()).not.toBeChecked();
+});
+
 test("a phone cancels Mockery against a guided recipient without exposing the hidden recipient or rolling on open", async () => {
   withSpell("fireBolt");
   const encounter = joined(false);
