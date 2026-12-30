@@ -5,16 +5,19 @@ import type { PcAcquireRequest, PcSheet, PcSpellId, PcSpellSourceId } from "shar
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
+import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { evidenceFor } from "src/services/encounters/dnd5e/prepareActionUse.js";
 import { dnd5ePool } from "src/db.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
-function records(file: string, field: string, ...names: string[]) {
+function fromBook(book: string, file: string, field: string, ...names: string[]) {
   const rows = JSON.parse(readFileSync(join(pinnedData, file), "utf8")) as Record<string, { name: string; source: string }[]>;
-  return rows[field].filter(row => row.source === "XPHB" && names.includes(row.name));
+  return rows[field].filter(row => row.source === book && names.includes(row.name));
 }
+
+const records = fromBook.bind(null, "XPHB");
 
 async function spells(...names: string[]) {
   const lookup: unknown = JSON.parse(readFileSync(join(pinnedData, "generated/gendata-spell-source-lookup.json"), "utf8"));
@@ -30,8 +33,8 @@ function benefits(request: PcAcquireRequest) {
 }
 
 type World = Awaited<ReturnType<typeof pinnedWorld>>;
-async function binding(app: World, sheet: PcSheet, name: string) {
-  const spell = sheet.calculated.spells.find(row => row.name === name)!;
+async function binding(app: World, sheet: PcSheet, name: string, sourceId?: PcSpellSourceId) {
+  const spell = sheet.calculated.spells.find(row => row.name === name && (!sourceId || row.sourceId === sourceId))!;
   const source = { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id } as const;
   const offer = pcUseOffer(sheet, source, { from: "sheet" });
   const db = await dnd5ePool.getConnection();
@@ -99,6 +102,29 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     return { app, sheet };
   }
 
+  test("the 2014 invocation leaves other cantrips alone without enabling the older bonus on Eldritch Blast", async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(["warlock", "PHB"]), throughLevel: 2,
+      optionalFeatures: fromBook("PHB", "optionalfeatures.json", "optionalfeature", "Agonizing Blast") });
+    const warlock = await app.option("class", "Warlock");
+    const blast = await app.option("optionalFeature", "Agonizing Blast");
+    const id = await spells("Fire Bolt", "Sacred Flame", "Eldritch Blast");
+    const { build, acquire } = app.levelTo(await app.read(), warlock, 2);
+    build.classes[0].origin = pcBuildOrigin(warlock);
+    build.spellSources.push({ id: "known" as PcSpellSourceId, origin: pcCatalogOrigin(warlock), classId: ID, spells: [
+      sheetSpell("fireBolt", "bolt", { spellId: id("Fire Bolt") }),
+      sheetSpell("sacredFlame", "flame", { spellId: id("Sacred Flame") }),
+      sheetSpell("eldritchBlast", "blast", { spellId: id("Eldritch Blast") }),
+    ] });
+    const before = await app.saved(acquire, { build });
+    const sheet = await app.saved([app.asks(before, blast)]);
+    expect(sheet.build.features.some(row => row.source.catalogId === blast.id)).toBe(true);
+    expect(await use(app, sheet, "Fire Bolt")).toMatchObject({ kind: "attack", damage: [{ roll: { text: "1d10" } }] });
+    expect(await use(app, sheet, "Sacred Flame")).toMatchObject({ kind: "save", damage: { roll: { text: "1d8" } } });
+    const { offer, evidence, source } = await binding(app, sheet, "Eldritch Blast");
+    expect(offer).toMatchObject({ code: "modified" });
+    expect(bindPcUse(sheet, source, { kind: "none" }, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
+  });
+
   test("a direct Warlock grant adds Charisma once even to a critical Chill Touch", async () => {
     const { app, sheet } = await warlockWithBlast("Chill Touch");
     expect(await use(app, sheet, "Chill Touch")).toMatchObject({
@@ -118,20 +144,29 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     expect(bindPcUse(sheet, source, { kind: "none" }, { ...evidence, tome: null })).toMatchObject({ ok: false, refusal: { code: "modified" } });
   });
 
-  test("a Chthonic Tiefling casts Chill Touch with the chosen ability", async () => {
-    const app = await pinnedWorld({ races: records("races.json", "race", "Tiefling") });
+  test("a Chthonic Tiefling uses Wisdom and no invocation even with a second Warlock grant of Chill Touch", async () => {
+    const { app } = await warlockWithBlast("Chill Touch");
+    await app.load({ races: records("races.json", "race", "Tiefling") });
     const species = await app.option("species", "Tiefling");
     const legacy = await app.option("lineage", "Tiefling – Chthonic Legacy");
-    const id = await spells("Chill Touch", "Thaumaturgy");
+    await spells("Thaumaturgy");
     const start = await app.read();
     start.build.species = pcBuildOrigin(species);
-    const sheet = await app.saved([app.asks(start, species, [picks("lineage", ["new", legacy.name, { catalogId: legacy.id }])]),
-      benefits(app.asks(start, legacy, [picks("spellcasting-ability", ["wis", "Wisdom"])]))], { build: start.build });
+    const sheet = await app.saved([
+      { ...app.asks(start, species, [picks("lineage", ["new", legacy.name, { catalogId: legacy.id }])]), classId: undefined },
+      { ...benefits(app.asks(start, legacy, [picks("spellcasting-ability", ["wis", "Wisdom"])])), classId: undefined },
+    ], { build: start.build });
     const feature = sheet.build.features.find(row => row.source.catalogId === legacy.id)!;
     const source = sheet.build.spellSources.find(row => row.featureId === feature.id)!;
     expect(source.classId).toBeUndefined();
-    expect(await use(app, sheet, "Chill Touch")).toMatchObject({ kind: "attack", melee: true });
-    expect(sheet.calculated.spells.find(row => row.spellId === id("Chill Touch"))).toMatchObject({
+    sheet.calculated.abilities.cha.modifier = 3;
+    expect(sheet.calculated.spells.filter(row => row.name === "Chill Touch")).toHaveLength(2);
+    const lineage = await binding(app, sheet, "Chill Touch", source.id);
+    expect(lineage.offer).toMatchObject({ applies: true });
+    expect(bindPcUse(sheet, lineage.source, { kind: "none" }, lineage.evidence)).toMatchObject({
+      ok: true, use: { resolution: { kind: "attack", melee: true, damage: [{ roll: { text: "1d10" } }] } },
+    });
+    expect(sheet.calculated.spells.find(row => row.sourceId === source.id && row.name === "Chill Touch")).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "necromancy", attack: true },
     });
   });
