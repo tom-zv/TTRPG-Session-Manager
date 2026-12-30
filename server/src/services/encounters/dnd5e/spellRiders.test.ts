@@ -8,6 +8,19 @@ import { RecordingEncounterEngine } from "../../../../tests/support/encounterEng
 const gm = encounterUser();
 const heal = (targetId: number): DnD5eEncounterEvent => ({ type: "heal", values: { targetId, amount: 3 } });
 
+test("clearing an earlier reaction mark does not lift Arms of Hadar, but the recipient's next turn does", async () => {
+  const state = encounterState([encounterEntity(0), encounterEntity(1, { reactionUsed: true })]);
+  const engine = new RecordingEncounterEngine(withRider(state, "armsOfHadar"));
+  const mark = (used: boolean) => engine.dispatch(encounterRequest([{ type: "setReactionUsed", values: { targetId: 1, used } }],
+    { baseVersion: engine.snapshot().version }), gm);
+  await mark(false);
+  await expect(mark(true)).rejects.toThrow(/reaction/i);
+  expect(engine.snapshot().entityStates[1].reactionUsed).toBe(false);
+  await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
+  await mark(true);
+  expect(engine.snapshot().entityStates[1].reactionUsed).toBe(true);
+});
+
 test("Chill Touch refuses the entire Heal batch at zero HP but leaves temporary HP and corrections available", async () => {
   const state = encounterState([encounterEntity(0, { currentHp: 4 }), encounterEntity(1, { currentHp: 0, deathSaveFailures: 1 })]);
   const engine = new RecordingEncounterEngine(withRider(state, "chillTouch"));

@@ -278,6 +278,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       (event.type === "effectChange" && event.values.kind !== "exhaustion")) read.add("settings:automation");
   if (isEntityEvent(event)) {
     const id = event.values.targetId;
+    // A later spend, including a named exception with no mark change, relied on being free to react.
+    if (event.type === "namedReaction" || (event.type === "setReactionUsed" && event.values.used)) {
+      read.add(`linkEdit:armsOfHadar:${id}`);
+    }
     // A correction must not bring a healing block back underneath a later heal or Sentinel choice.
     if (event.type === "heal" || (event.type === "damage" && typeof event.values.stayAtOne === "object")) {
       read.add(`linkEdit:chillTouch:${id}`);

@@ -4,7 +4,7 @@ import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shar
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { effectAnchors, effectSlice, replaceEffects, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
-    changeEffects, heldConcentration, sameConcentration, spellRiders, type EffectChange,
+    changeEffects, heldConcentration, reactionsBlocked, sameConcentration, spellRiders, type EffectChange,
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -774,6 +774,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return !since.some(touches) && !originals.some(action => corrected.has(action.operationId) && touches(action));
     }
 
+    private checkReaction(targetId: number) {
+        if (reactionsBlocked(this.state.effects, targetId)) throw new Error("This combatant cannot take Reactions right now.");
+    }
+
     /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
     private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB, baseVersion?: number) {
         const { transaction, campaign, pcAuthority } = this;
@@ -783,6 +787,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (!pcAuthority.isBound(member.templateId, targetId)) {
             throw new Error("This copy does not share the character's sheet. Mark its reaction by hand.");
         }
+        this.checkReaction(targetId);
         const spent = member.reactionUsed;
         if (request.expected.reactionUsed !== spent || request.override !== spent || !await this.reactionUntouchedSince(baseVersion, targetId)) {
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
@@ -936,6 +941,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;
         if (entity?.inReserve && event.type !== "setInitiative" && event.type !== "setHidden") {
             throw new Error("Deploy this member before targeting it");
+        }
+        // Both manual marks and paid class actions reach this step. Clearing a
+        // mistaken mark is still possible and does not lift the restriction.
+        if (event.type === "namedReaction" || (event.type === "setReactionUsed" && event.values.used)) {
+            this.checkReaction(event.values.targetId);
         }
         // Heal, Use and bound sheet commands reach this step inside the same transaction
         // as their costs. Exact HP corrections and temporary HP are separate events.

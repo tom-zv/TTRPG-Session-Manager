@@ -34,6 +34,28 @@ async function resume(t: Table, ...riders: Rider[]) {
   return t.join(t.gm);
 }
 
+test.each(["manual", "Shield", "override"])("Arms of Hadar survives reload and cannot be restored across a later reaction (%s)", async mode => {
+  const t = await reactionTable();
+  const mark = (used: boolean) => ({ type: "setReactionUsed", values: { targetId: LIN, used } } as const);
+  if (mode === "override") await t.send(mark(true));
+  const gm = await resume(t, ["armsOfHadar"]);
+  const player = await t.join(t.mira);
+  const before = await t.standing();
+  const spend = async () => mode === "manual"
+    ? emitWithAck(gm.socket, "encounter:request", encounterRequest([mark(true)], {
+      encounterId: t.encounterId, baseVersion: (await t.stored()).version,
+    }))
+    : t.use(player);
+  expect(await spend()).toMatchObject({ success: false, error: expect.stringMatching(/reaction/i) });
+  expect(await t.standing()).toEqual(before);
+  const [app] = spellRiders(gm.state.effects, LIN, "armsOfHadar");
+  await gm.send({ type: "effect", values: { type: "remove", applicationId: app.id, revision: app.revision } });
+  const removed = gm.operations.at(-1)!.operationId;
+  expect(await spend()).toEqual({ success: true });
+  expect(await t.standing()).toMatchObject({ slots: mode === "manual" ? 2 : 1, spent: true });
+  expect((await t.entries(t.gm)).find(row => row.operationId === removed)?.correction).toMatchObject({ ok: false, reason: "dependency" });
+});
+
 test("a blocked Land's Aid leaves Wild Shape available and undoing the removal cannot put the block under a later heal", async () => {
   const t = await reactionTable();
   const original = await t.sheet();
@@ -212,4 +234,28 @@ test.skipIf(!existsSync(spells))("an immune target spends Guiding Bolt even when
   const state = await t.stored();
   expect(state.entityStates[CAPTAIN].currentHp).toBe(30);
   expect(spellRiders(state.effects, CAPTAIN, "guidingBolt")).toHaveLength(0);
+});
+
+test("a blocked Cosmic Omen rolls back its class payment until the Druid's turn starts", async () => {
+  const t = await reactionTable();
+  const original = await t.sheet();
+  const { build, play } = druidFixture(6, "stars", { known: [] });
+  play.druid!.omen = "woe";
+  await withTransaction(dnd5ePool, async db => {
+    await storePcBuild(db, t.lin, build, original.revisions.build + 1);
+    await storePcPlay(db, t.lin, play, { play: original.revisions.play + 1, carry: 0 });
+  });
+  await resume(t, ["armsOfHadar"]);
+  const player = await t.join(t.mira);
+  const before = await t.sheet();
+  const use = async () => emitWithAck(player.socket, "encounter:request", encounterRequest([{ type: "useDruid", values: {
+    targetId: LIN, command: { kind: "druid", action: { kind: "omen" }, expected: (await t.sheet()).revisions },
+  } }], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }));
+  expect(await use()).toMatchObject({ success: false, error: expect.stringMatching(/reaction/i) });
+  expect((await t.sheet()).revisions).toEqual(before.revisions);
+  expect((await t.stored()).entityStates[LIN].reactionUsed).toBe(false);
+  await t.advance();
+  expect(await use()).toEqual({ success: true });
+  expect((await t.sheet()).play.spent).toMatchObject({ "cosmic-omen": 1 });
+  expect((await t.stored()).entityStates[LIN].reactionUsed).toBe(true);
 });
