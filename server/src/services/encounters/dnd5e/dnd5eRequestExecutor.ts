@@ -38,7 +38,7 @@ import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import { approveProposal } from "./actionProposals.js";
 import type { ActionEffect } from "./actionEffects.js";
-import { assertNoSurvivalChoice, prepareActionUse } from "./prepareActionUse.js";
+import { assertNoSurvivalChoice, prepareActionUse, type PreparedStrike } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -239,6 +239,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
     private afterHit?: ActionEffect;
+    private strikes?: PreparedStrike[];
     /** Who holds a Hunter's Mark that damage cannot end, as the request found them. No hit of a request starts another focus. */
     private relentless: ReadonlySet<number> = new Set();
     private reviewer?: UserDB;
@@ -467,6 +468,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if ("heals" in prepared) {
                 for (const heal of prepared.heals) this.authorizeEvent(heal, user);
                 this.sheetEvents = prepared.heals;
+            } else if ("strikes" in prepared) {
+                this.reviewer = user;
+                this.strikes = prepared.strikes;
             } else if (prepared.hit) {
                 this.reviewer = user;
                 this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
@@ -689,7 +693,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const clock = scheduleClock(this.state);
         // Snapshot the roster once. Vitals can change in place during a hit.
         const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" &&
-            !(requested.type === "useAction" && this.reviewedDamage);
+            !(requested.type === "useAction" && (this.reviewedDamage || this.strikes));
         const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
         const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
@@ -850,6 +854,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {
             if (!this.actionUse) throw new Error("Missing action outcome.");
+            if (this.strikes) return this.applySpellAttacks(this.actionUse, this.strikes);
             if (this.reviewedDamage) {
                 const applied = this.applyReviewedDamage();
                 const rider = this.afterHit;
@@ -1002,9 +1007,33 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
+    /** Each hit runs the whole board step before the next attack, including concentration and class effects.
+     * A later strike at 0 HP would need a death or death-save ruling, even without automatic burial. */
+    private applySpellAttacks(use: NonNullable<NewAction["actionUse"]>, strikes: PreparedStrike[]) {
+        const applied: DnD5eEncounterEvent[] = [];
+        const actorId = use.request.intent.actor.instanceId;
+        use.strikes = [];
+        for (const strike of strikes) {
+            const { targetId, attack } = strike;
+            const actor = this.findEntity(actorId);
+            const target = this.findEntity(targetId);
+            if (actor.currentHp <= 0 || actor.inGrave || actor.inReserve || target.currentHp <= 0 || target.inGrave || target.inReserve) {
+                throw new Error("An attack needs a ruling at 0 HP or after a combatant left play. Cast from the sheet and use Damage.");
+            }
+            if (attack === "miss") {
+                use.strikes.push({ targetId, attack });
+                continue;
+            }
+            const damage = strike.resolve(target);
+            use.strikes.push({ targetId, attack, damage: { command: damage.history, outcomes: damage.results } });
+            applied.push(...this.applyReviewedDamage(damage));
+        }
+        return applied;
+    }
+
     /** A review that every recipient prevented still commits, as an operation without events. */
-    private applyReviewedDamage(): DnD5eEncounterEvent[] {
-        const { reviewedDamage, reviewer } = this;
+    private applyReviewedDamage(reviewedDamage = this.reviewedDamage): DnD5eEncounterEvent[] {
+        const { reviewer } = this;
         if (!reviewedDamage || !reviewer) throw new Error("Missing reviewed damage");
         const { actionSource, guardedDamageTargetId, link } = reviewedDamage.history;
         const outcomes = settledOutcomes(reviewedDamage);

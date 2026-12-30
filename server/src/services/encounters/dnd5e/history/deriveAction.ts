@@ -608,6 +608,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (actionUse) {
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
+    // Every strike checked that both combatants were still up, even on a miss or immunity.
+    if (actionUse.strikes) {
+      read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
+      for (const { targetId } of actionUse.strikes) read.add(`vitals:${targetId}`);
+    }
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
   }

@@ -1,11 +1,11 @@
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { prepareActionEffect, type ActionEffect } from "./actionEffects.js";
 import type { ApprovedProposal } from "./actionProposals.js";
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import { preventsZero } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import { preventsZero, type DeathPrevention } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
@@ -27,8 +27,8 @@ import { commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import { reactionCast } from "src/api/pcSheets/pcReactionCast.js";
-import { readConditionImmunities } from "./damageDefenses.js";
-import type { PreparedDamage } from "./damageRequest.js";
+import { loadDamageDefenses, readConditionImmunities } from "./damageDefenses.js";
+import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
 import { readMasteries } from "./monkMastery.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
@@ -36,6 +36,7 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
   | { heals: Extract<DnD5eEncounterEvent, { type: "heal" }>[] }
   | { hit?: DamageRequest }
+  | { strikes: PreparedStrike[] }
 );
 
 /** The sheet names the record. The submitter still needs access to that exact printing. */
@@ -84,16 +85,21 @@ function saveRecipients(outcomes: readonly UseOutcome[], defenses: NonNullable<U
 /** Staying up at 0 HP is that player's choice, which this request cannot carry. */
 export async function assertNoSurvivalChoice(db: PoolConnection, viewer: PcSheetViewer, { history, hits }: PreparedDamage) {
   const offers = await readMasteries(db, viewer, history.encounterId, history.recipients);
-  if (hits.some(hit => {
-    const offered = offers.get(hit.targetId);
-    return offered && preventsZero(offered.offer, hit.amount);
-  })) throw new Error("A target can choose to stay above 0 HP. Cast from the sheet and use Damage.");
+  for (const hit of hits) checkSurvival(offers.get(hit.targetId)?.offer, hit.amount);
+}
+
+function checkSurvival(offer: DeathPrevention | undefined, amount: number, target?: DnD5eEntityState) {
+  if (!offer) return;
+  // The locked offer names the opening vitals. A prior attack may have spent some of them.
+  const current = target ? { ...offer, threshold: target.currentHp + target.tempHp } : offer;
+  if (preventsZero(current, amount)) throw new Error("A target can choose to stay above 0 HP. Cast from the sheet and use Damage.");
 }
 
 /** One printed weapon or spell attack. The rider on a hit is independent of the HP change. */
-function attackOutcome(state: DnD5eEncounterState, request: UseActionRequest, outcome: UseOutcome) {
-  const { defenses, intent: { actor, targets: [target], turn: { runId } } } = request;
-  const { result: attack, effect } = outcome;
+function attackOutcome(state: DnD5eEncounterState, request: UseActionRequest, outcome: UseOutcome, defenses = request.defenses) {
+  const { actor, turn: { runId } } = request.intent;
+  const { instanceId, templateId, result: attack, effect } = outcome;
+  const target = { instanceId, templateId };
   if (attack === "miss" && !defenses) return { attack, hit: undefined } as const;
   if ((attack !== "critical" && attack !== "hit") || !defenses || effect.kind !== "damage" ||
     (attack === "critical" && defenses.criticalProtection)) throw new Error("Review the hit and target defenses.");
@@ -107,6 +113,41 @@ function attackOutcome(state: DnD5eEncounterState, request: UseActionRequest, ou
     recipients: [{ recipient: target, facts: defenses, share }],
   };
   return { attack, hit } as const;
+}
+
+export type PreparedStrike = { targetId: number } & (
+  | { attack: "miss" }
+  | { attack: "hit" | "critical"; resolve: (target: DnD5eEntityState) => PreparedDamage }
+);
+
+/** The GM and the locked sheet have already established the run, source and distinct recipients.
+ * Keep misses in order too. Only hits consume defenses, and each hit is reviewed on its own. */
+async function prepareStrikes(
+  db: PoolConnection, state: DnD5eEncounterState, authority: PcEncounterAuthority, viewer: PcSheetViewer,
+  request: UseActionRequest, outcomes: UseOutcome[],
+): Promise<PreparedStrike[]> {
+  const { attackDefenses, intent: { actor, turn: { runId } } } = request;
+  if (!viewer.isGm || request.intent.source.kind !== "pcSpell" || !attackDefenses) throw new Error("The GM resolves these attacks.");
+  const facts = await loadDamageDefenses(db, state, viewer, attackDefenses.map(row => row.targetId), authority);
+  let index = 0;
+  const attacks = outcomes.map((outcome, strike) => {
+    if (outcome.strike !== strike) throw new Error("Review the attack order.");
+    const defense = outcome.result === "miss" ? undefined : attackDefenses[index++];
+    return { targetId: outcome.instanceId, ...attackOutcome(state, request, outcome, defense) };
+  });
+  const offers = await readMasteries(db, viewer, state.id, attacks.flatMap(({ hit }) => hit?.recipients ?? []));
+  return attacks.map(({ targetId, attack, hit }) => {
+    if (!hit) return { targetId, attack };
+    return { targetId, attack, resolve(target) {
+      const recipient = hit.recipients[0].recipient;
+      const damage = prepareDamageRequest(hit, {
+        encounterId: state.id, runId, source: actor, recipients: [{ recipient, facts: facts(targetId) }],
+      });
+      if (!damage) throw new Error("The hit changed. Review the attacks and try again.");
+      if (damage.hits.length) checkSurvival(offers.get(targetId)?.offer, damage.hits[0].amount, target);
+      return damage;
+    } };
+  });
 }
 
 /**
@@ -212,6 +253,8 @@ export async function prepareActionUse(
         expression: String(damage.portions.reduce((sum, part) => sum + part.amount, 0)), portions: damage.portions, recipients: hits,
       };
     }
+  } else if (resolution.kind === "attacks") {
+    prepared = { record, strikes: await prepareStrikes(db, state, authority, viewer, request, outcomes) };
   } else if (resolution.kind === "attack") {
     const { attack, hit } = attackOutcome(state, request, outcomes[0]);
     record.attack = attack;
@@ -239,6 +282,7 @@ export async function prepareActionUse(
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };
-  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { hits: "hit" in prepared && !!prepared.hit });
+  const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") : "hit" in prepared && !!prepared.hit;
+  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { hits });
   return { ...prepared, sheetUse };
 }

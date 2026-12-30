@@ -27,7 +27,8 @@ import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { levelTo } from "../../support/pcAcquireSetup.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
-import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
+import { held as monkBuild } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
+import { readPcSheetRow, storePcBuild, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -988,6 +989,137 @@ test.skipIf(!pinned)("a cantrip attack refuses a forged slot and accepts a criti
   expect(await t.hp(CAPTAIN)).toBe(before - 14);
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([before, 0]);
+});
+
+const noDefense = (targetId: number): NonNullable<UseActionRequest["attackDefenses"]>[number] =>
+  ({ targetId, status: "known", defenses: [] });
+const missed = (instanceId: number) => ({ instanceId, grade: "miss" as const });
+
+test.skipIf(!pinned)("an upcast Scorching Ray keeps attack order, separate resistance, temporary HP and credit through retry and correction", async () => {
+  const t = await pinnedCast("Scorching Ray", 5, { resist: ["fire"] });
+  await t.send({ type: "setTempHp", values: { targetId: CAPTAIN, tempHp: 5, correction: true } });
+  const use = await t.cast(3, [ORIN, CAPTAIN], { kind: "attacks", attacks: [
+    { instanceId: CAPTAIN, grade: "hit", damage: 7 }, missed(ORIN),
+    { instanceId: ORIN, grade: "hit", damage: 6 }, { instanceId: CAPTAIN, grade: "critical", damage: 9 },
+  ] });
+  const captain = noDefense(CAPTAIN);
+  captain.defenses.push({ kind: "resistance", damageType: "fire" });
+  const standing = async () => [await t.hp(CAPTAIN), (await t.stored()).entityStates[CAPTAIN].tempHp, await t.hp(ORIN), await t.third()];
+  const before = await standing();
+  const version = (await t.stored()).version;
+  const play = (await t.sheet()).revisions.play;
+  use.attackDefenses = [captain, noDefense(ORIN), noDefense(CAPTAIN)];
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  expect(await standing()).toEqual(before);
+  use.attackDefenses[2] = captain;
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const after = [28, 0, 14, 1];
+  expect(await standing()).toEqual(after);
+  expect((await t.stored()).version).toBe(version + 1);
+  expect((await t.sheet()).revisions.play).toBe(play + 1);
+  const operation = t.table.operations.at(-1)!;
+  expect(JSON.stringify(operation)).not.toMatch(/attackDefenses|resistance|critical|Scorching Ray/);
+  const { operationId } = operation;
+  const entry = await t.entry(operationId, t.gm);
+  expect(entry.summary).toContain("Hit 3 / Miss / Hit 6 / Critical hit 4");
+  expect(entry.results.map(({ instanceId, event }) => [instanceId, event?.sourceInstanceId, event?.rawAmount, event?.tempHpAbsorbed]))
+    .toEqual([[CAPTAIN, LIN, 3, 3], [ORIN, LIN, 6, 0], [CAPTAIN, LIN, 4, 2]]);
+  expect((await t.entry(operationId)).results).toEqual([]);
+  encounterEngineManager.discardEngine(t.encounterId);
+  await t.reverse(operationId, true);
+  expect(await t.apply(use, t.table, version)).toEqual({ success: true, recovered: true });
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(after);
+  expect((await t.entry(operationId, t.gm)).results).toEqual(entry.results);
+});
+
+test.skipIf(!pinned)("two Eldritch Blast hits on the caster each ask for concentration and spend no slot", async () => {
+  const t = await pinnedCast("Eldritch Blast", 5);
+  await t.ward();
+  const use = await t.cast(0, [LIN], { kind: "attacks", attacks: [
+    { instanceId: LIN, grade: "hit", damage: 4 }, { instanceId: LIN, grade: "hit", damage: 4 },
+  ] });
+  use.attackDefenses = [noDefense(LIN), noDefense(LIN)];
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  const checks = async () => (await t.stored()).effects?.pending.map(check => check.instanceId);
+  expect(await checks()).toEqual([LIN, LIN]);
+  expect([await t.hp(LIN), await t.third()]).toEqual([12, 2]);
+  await t.reverse(operationId, true);
+  expect(await checks()).toEqual([]);
+  expect(await t.hp(LIN)).toBe(20);
+  await t.reverse(operationId, true);
+  expect(await checks()).toEqual([LIN, LIN]);
+});
+
+test.skipIf(!pinned)("one beam rounded to zero does not erase a later hit on the same target from Activity", async () => {
+  const t = await pinnedCast("Eldritch Blast", 5, { resist: ["force"] });
+  const use = await t.cast(0, [CAPTAIN], { kind: "attacks", attacks: [
+    { instanceId: CAPTAIN, grade: "hit", damage: 1 }, { instanceId: CAPTAIN, grade: "hit", damage: 5 },
+  ] });
+  const defense = noDefense(CAPTAIN);
+  defense.defenses.push({ kind: "resistance", damageType: "force" });
+  use.attackDefenses = [defense, defense];
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const entry = await t.entry(t.table.operations.at(-1)!.operationId, t.gm);
+  expect(entry.results).toMatchObject([{ instanceId: CAPTAIN, event: null }, { instanceId: CAPTAIN, event: { rawAmount: 2 } }]);
+});
+
+test.skipIf(!pinned)("three missed rays use one slot and a hidden assignment keeps even that empty replay private", async () => {
+  const t = await pinnedCast("Scorching Ray", 3);
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const use = await t.cast(2, [ORIN], { kind: "attacks", attacks: [missed(ORIN), missed(ORIN), missed(ORIN)] });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  use.proposalRevision = 1;
+  intent.targets.push(t.copy(CAPTAIN));
+  intent.rolls = { kind: "attacks", attacks: [missed(ORIN), missed(CAPTAIN), missed(ORIN)] };
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  use.attackDefenses = [];
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const { operationId, appliedEvents } = t.table.operations.at(-1)!;
+  expect(appliedEvents).toEqual([]);
+  expect(await t.left(2)).toBe(1);
+  expect((await t.entry(operationId, t.gm)).summary).toContain("Miss / Miss / Miss");
+  expect(await t.historyText(t.mira)).not.toContain(operationId);
+  expect(await t.receipt(use)).toMatchObject({ saved: true, operationId });
+  await t.reverse(operationId, true);
+  expect(await t.left(2)).toBe(2);
+});
+
+test.skipIf(!pinned)("a later attack on a fallen target refuses the whole cast, including after automatic burial", async () => {
+  const t = await pinnedCast("Scorching Ray", 3);
+  await t.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } });
+  for (const instanceId of [CAPTAIN, ORIN]) {
+    await t.send({ type: "setCurrentHp", values: { targetId: instanceId, hp: 4 } });
+    const before = await t.stored();
+    const use = await t.cast(2, [instanceId], { kind: "attacks", attacks: [
+      missed(instanceId), { instanceId, grade: "hit", damage: 5 }, missed(instanceId),
+    ] });
+    use.attackDefenses = [noDefense(instanceId)];
+    expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+    expect(await t.stored()).toEqual(before);
+    expect(await t.left(2)).toBe(2);
+    expect(await t.receipt(use, t.gm)).toEqual({ saved: false });
+  }
+});
+
+test.skipIf(!pinned)("the second beam checks Mastery of Death against the HP left by the first", async () => {
+  const t = await pinnedCast("Eldritch Blast", 5);
+  const orin = await t.sheet(t.sam, t.orin);
+  await withTransaction(dnd5ePool, db => storePcBuild(db, t.orin, monkBuild(11, "death", ["masteryDeath"]), orin.revisions.build + 1));
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  await t.send({ type: "setTempHp", values: { targetId: ORIN, tempHp: 4, correction: true } });
+  const use = await t.cast(0, [ORIN], { kind: "attacks", attacks: [
+    { instanceId: ORIN, grade: "hit", damage: 4 }, { instanceId: ORIN, grade: "hit", damage: 5 },
+  ] });
+  use.attackDefenses = [noDefense(ORIN), noDefense(ORIN)];
+  const before = await t.stored();
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false, error: expect.stringContaining("stay above 0 HP") });
+  expect(await t.stored()).toEqual(before);
 });
 
 test.skipIf(!pinned)("a mixed Mass Healing Word waits for one GM decision and uses the player's corrected total", async () => {

@@ -13,7 +13,7 @@ import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5
 import { hasPaladinCover, hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
-import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
+import { livePcAuthority, readLivePc, type PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
 type Member = DnD5eEncounterState["entityStates"][number];
@@ -114,6 +114,16 @@ export async function readDamageDefenses(
   db: SqlExecutor, board: DnD5eEncounterState,
   viewer: PcSheetViewer, targetIds: readonly number[],
 ): Promise<RecipientDefenses[]> {
+  const facts = await loadDamageDefenses(db, board, viewer, targetIds);
+  return targetIds.map(id => facts(id));
+}
+
+/** Load the rules together, but project them on the current copy when each attack reaches it.
+ * A previous hit may have ended a form or changed a defense on the staged sheet. */
+export async function loadDamageDefenses(
+  db: SqlExecutor, board: DnD5eEncounterState, viewer: PcSheetViewer, targetIds: readonly number[],
+  authority?: PcEncounterAuthority,
+) {
   const byId = new Map(board.entityStates.map(member => [member.instanceId, member]));
   const templateOf = (targetId: number) => {
     const member = byId.get(targetId);
@@ -132,22 +142,23 @@ export async function readDamageDefenses(
   const sheets = await readPcCombatSheets(db, pcs);
   const activeCopy = await activeCopies(db, board, sheets);
 
-  return targetIds.map(targetId => {
+  return (targetId: number): RecipientDefenses => {
     const templateId = templateOf(targetId);
     if (!viewer.isGm && (templateId === undefined || !inspectable.has(templateId))) return { targetId, status: "settled" };
-    const member = byId.get(targetId);
+    const member = authority ? board.entityStates.find(row => row.instanceId === targetId) : byId.get(targetId);
     const rules = templateId === undefined ? undefined : stored.get(templateId);
     if (!member || !rules) return { targetId, status: "unknown" };
     const entity = dnd5eEntityDbToDomain(rules);
     const inventory = gear.get(entity.templateId) ?? [];
     const row = sheets.get(entity.templateId);
     if (!row?.build && !row?.play) return { targetId, status: "known", defenses: damageDefenses(entity, inventory) };
-    const play = activeCopy.get(entity.templateId) === member.instanceId ? row.play : null;
+    const play = authority?.isBound(member.templateId, member.instanceId) ? authority.commandRow(member).play
+      : activeCopy.get(entity.templateId) === member.instanceId ? row.play : null;
     const sheet = combatSheet(viewer.campaignId, board, member, { entity, inventory, build: row.build, play });
     const { defenses, criticalProtection } = sheet.calculated;
     return {
       targetId, status: "known", defenses: resolvedDamageDefenses(defenses),
       ...(criticalProtection && !druidUnableToAct(sheet) && { criticalProtection }),
     };
-  });
+  };
 }

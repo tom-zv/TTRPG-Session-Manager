@@ -112,6 +112,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
     label: string;
     alreadyMarked?: boolean;
     attack?: "hit" | "critical" | "miss";
+    /** In casting order. Misses have no damage review, prevented hits have a zero outcome. */
+    strikes?: ({ targetId: number; attack: "miss" } | { targetId: number; attack: "hit" | "critical"; damage: ReviewedDamage })[];
     /** The player whose submission the GM approved. Private. */
     requestedBy?: number;
   };

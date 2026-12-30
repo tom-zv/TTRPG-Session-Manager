@@ -148,13 +148,20 @@ function reminderOf(command: ScheduleCommand, { changes }: ActionRecord, schedul
 function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
+  const strikes = action.actionUse?.strikes;
   if (action.actionUse) {
     const { label, attack, alreadyMarked } = action.actionUse;
     if (gm || own) {
       labels.add(label);
       if (alreadyMarked) labels.add("Already marked on sheet");
       if (attack) labels.add(({ hit: "Hit", critical: "Critical hit", miss: "Miss" })[attack]);
-    } else if (attack) labels.add("Attack");
+      if (strikes) labels.add(strikes.map(strike => {
+        if (strike.attack === "miss") return "Miss";
+        const grade = strike.attack === "critical" ? "Critical hit" : "Hit";
+        const outcome = strike.damage.outcomes[0];
+        return exact ? `${grade} ${outcome.status === "zero" ? 0 : outcome.amount}` : grade;
+      }).join(" / "));
+    } else if (attack || strikes) labels.add("Attack");
   }
   let added = 0;
   const outcomes = action.reviewedDamage?.outcomes;
@@ -166,7 +173,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   for (const event of action.appliedEvents) {
     switch (event.type) {
       case "damage":
-        if (!outcomes) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
+        if (!outcomes && !(strikes && (gm || own))) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
       case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
       case "setTempHp":
@@ -229,6 +236,29 @@ function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: Ret
   };
 }
 
+/** Each positive hit has one event in strike order. Pair even voided events before hiding them
+ * from players so later hits keep their positions. Null denotes prevention, never a miss. */
+function actionResults(action: ActionRecord, recorded: CombatEventRecord[], nameOf: ReturnType<typeof viewerNames>): HistoryResult[] {
+  const strikes = action.actionUse?.strikes;
+  if (strikes) {
+    let index = 0;
+    return strikes.flatMap((strike): HistoryResult[] => {
+      if (strike.attack === "miss") return [];
+      const instanceId = strike.targetId;
+      const event = strike.damage.outcomes[0].status === "zero" ? null : recorded[index++];
+      const row = action.participants.find(row => row.instanceId === instanceId);
+      if (!row || (event !== null && event?.targetInstanceId !== instanceId)) return [];
+      return [{ instanceId, name: nameOf(row), event }];
+    });
+  }
+  const prevented = new Set(action.reviewedDamage?.outcomes.flatMap(result => result.status === "zero" ? result.targetId : []));
+  return action.participants.flatMap((row): HistoryResult[] => {
+    const result = { instanceId: row.instanceId, name: nameOf(row) };
+    if (prevented.has(row.instanceId)) return [{ ...result, event: null }];
+    return recorded.filter(event => event.targetInstanceId === row.instanceId).map(event => ({ ...result, event }));
+  });
+}
+
 /** A reversal that would be accepted now. */
 type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools">;
 
@@ -253,7 +283,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   const nameOf = viewerNames(context, run);
   const permitted = viewer.isGm ? events
     // Nothing in Activity reads a side. That of a disguised creature is the GM's.
-    : eventsForPlayer(events, hidden, run.identity).filter(event => !event.isVoided).map(event => ({ ...event, targetSide: null, sourceSide: null }));
+    : eventsForPlayer(events, hidden, run.identity).map(event => ({ ...event, targetSide: null, sourceSide: null }));
   const eventsByVersion = new Map<number, CombatEventRecord[]>();
   for (const event of permitted) {
     eventsByVersion.set(event.operationVersion, [...eventsByVersion.get(event.operationVersion) ?? [], event]);
@@ -278,14 +308,8 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
     const affected = recipientsOf(action);
-    // A reviewed hit lists its recipients in order. Anyone it hit without a record took nothing.
     const recorded = eventsByVersion.get(action.version) ?? [];
-    const prevented = new Set(action.reviewedDamage?.outcomes.flatMap(result => result.status === "zero" ? result.targetId : []));
-    const results = !exact ? [] : action.participants.flatMap((row): HistoryResult[] => {
-      const result = { instanceId: row.instanceId, name: nameOf(row) };
-      if (prevented.has(row.instanceId)) return [{ ...result, event: null }];
-      return recorded.filter(event => event.targetInstanceId === row.instanceId).map(event => ({ ...result, event }));
-    });
+    const results = exact ? actionResults(action, recorded, nameOf).filter(row => viewer.isGm || !row.event?.isVoided) : [];
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
