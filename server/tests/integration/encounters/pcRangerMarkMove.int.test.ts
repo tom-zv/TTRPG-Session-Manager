@@ -50,7 +50,8 @@ const older = async () => {
 
 describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry", () => {
   test("after the quarry drops the same spell moves at once, with its clock and focus and without a payment", async () => {
-    const app = await hunt();
+    // From level 13 damage would ask for no check, and one has to be due here.
+    const app = await hunt({ level: 12 });
     const t = await marked(app);
     await t.stays(NOTHING);
     await t.hit(t.ogre, 9);
