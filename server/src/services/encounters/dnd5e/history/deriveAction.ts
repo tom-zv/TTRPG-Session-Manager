@@ -4,6 +4,7 @@ import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encou
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { activeConditions, endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -446,6 +447,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
               effect.implications.some(edge => edge.child === "incapacitated")) {
             read.add(`concentration:${r.instanceId}`);
             write.add(`conditions:${r.instanceId}`);
+          } else if (effect.conditions.some(isIncapacitatingCondition)) {
+            // Stunned and the like stop a use also where the table keeps implied conditions off.
+            // A link key leaves two such effects independent of each other.
+            write.add(`linkEdit:canAct:${r.instanceId}`);
           }
         }
       }
@@ -631,7 +636,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     observe(find(actionUse.request.intent.actor.instanceId));
     const { actor, targets, impairment, rolls } = actionUse.request.intent;
     // Every use needed someone up and able to act, so whatever made them so is undone after it.
-    for (const key of ["zeroHp", "conditions", "exhaustion"]) read.add(`${key}:${actor.instanceId}`);
+    for (const key of ["zeroHp", "conditions", "exhaustion", "linkEdit:canAct"]) read.add(`${key}:${actor.instanceId}`);
     // A concentration cast found the caster free or ended the earlier hold, even when nobody was affected.
     const resolution = spellDefinition(actionUse.request.intent.definition.key)?.resolution;
     if (resolution && "lasting" in resolution && resolution.lasting?.concentration) read.add(`concentration:${actor.instanceId}`);

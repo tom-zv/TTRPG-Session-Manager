@@ -150,6 +150,30 @@ test.each(["hold", "bless", "ray"] as const)("what let the caster cast %s stays 
   await expect(t.reverse(cast, true)).rejects.toThrow(/dependency/);
 });
 
+test("the end of a stun that let the caster cast stays, also with implied conditions off", async () => {
+  const t = await magicTable();
+  await t.send({ type: "updateEncounterSettings", values: { patch: { automation: { impliedConditions: false } } } });
+  const last = () => t.table.operations.at(-1)!.operationId;
+  const give = (name: "stunned" | "paralyzed") => t.send({ type: "effect", values: { type: "apply", source: "manual",
+    targets: [{ instanceId: LIN }], preset: { name, conditions: [{ name }] } } });
+  const names = async () => (await t.apps()).map(app => app.snapshot.name);
+  await give("stunned");
+  const stun = last();
+  await give("paralyzed");
+  const hold = last();
+  // Two such effects do not depend on each other.
+  await t.reverse(stun, true);
+  expect(await names()).toEqual(["paralyzed"]);
+  await t.reverse(stun, true);
+  expect((await names()).sort()).toEqual(["paralyzed", "stunned"]);
+  await t.reverse(hold, true);
+  const [{ id, revision }] = await t.apps();
+  await t.send({ type: "effect", values: { type: "remove", applicationId: id, revision } });
+  const operationId = last();
+  expect(await t.apply(await t.ray(), t.table)).toEqual({ success: true });
+  await expect(t.reverse(operationId, true)).rejects.toThrow(/dependency/);
+});
+
 test("a cast that drops its own caster is undone and redone, also once the turn has passed", async () => {
   const t = await table(await blaster());
   expect(await t.apply(await t.blast(24, [[LIN, "fail"]]), t.table)).toEqual({ success: true });
