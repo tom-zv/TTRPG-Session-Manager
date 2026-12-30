@@ -63,7 +63,9 @@ export async function hunt({ klass = "Ranger", second = false, level = 17, winte
     const options = await app.previewOptions();
     const subclass = options.find(row => row.kind === "subclass" && row.name === "Winter Walker")!;
     build.classes[0].subclass = pcBuildOrigin(subclass);
-    acquire.push(app.asks({ build, entity: blank.entity }, subclass));
+    const ask = app.asks({ build, entity: blank.entity }, subclass);
+    // On loan the subclass's spells join the class's own list, which this preview does not know yet. They are not needed here.
+    acquire.push(klass === "Ranger" ? ask : { ...ask, keys: ask.keys.filter(key => key.includes(":feature:")) });
     // Its level 3 entry leads to the features of that level, as the Build dialog follows it.
     acquire.push(app.asks({ build, entity: blank.entity }, options.find(row => row.kind === "subclassFeature" && row.name === "Winter Walker")!));
     for (const { id, kind, level: from, metadata } of options) {

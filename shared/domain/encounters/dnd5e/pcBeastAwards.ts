@@ -1,7 +1,7 @@
 import type { PcBuild, PcClass, PcClassId, PcFeature } from "shared/DTO/pcSheets/types.js";
 import { PC_AWARD_MARK, PC_COPY_MARK } from "./pcAcquire/marks.js";
 
-// Primal Companion and Pet Specialization work only as the award of their class. The server marks what an owner gives
+// Primal Companion, Pet Specialization and the Winter Walker's Hunter's Rime and Frozen Haunt work only as the award of their class. The server marks what an owner gives
 // (`award.<owner>`). A save marks each other linked copy (`copy.`), which then never works and never counts as the award
 // (`resolveAcquirePlan`). A feature with neither mark comes from a save before these marks, and keeps working.
 // The 2014 Beast Master's level 3 feature asks for Ranger's Companion or its replacement. The server records that pick on the
@@ -14,6 +14,10 @@ export interface BeastPrintings {
   heading?: number;
   /** The 2014 subclass on loan to a revised parent, its level 3 feature, and the two companions that one chooses between. */
   olderBeastMaster?: number; olderHeading?: number; bond?: number; olderCompanion?: number;
+  /** The revised Ranger and the classes of Azeroth on its progression. */
+  classes?: ReadonlySet<number>;
+  /** The FRHoF subclass, its level 3 feature, and the two features that change a cast of Hunter's Mark. */
+  winterWalker?: number; winterHeading?: number; rime?: number; haunt?: number;
 }
 
 const OLDER_CHOICE = "replaces-ranger-s-companion";
@@ -29,6 +33,10 @@ export function beastBranch({ level, origin, subclass }: PcClass, printed: Beast
   const older = branch === printed.olderBeastMaster;
   return direct || ((older || branch === printed.beastMaster) && (warcraft || parent === printed.ranger)) ? { warcraft, direct, older } : undefined;
 }
+
+/** Whether a class holds the Winter Walker: a Ranger's own, or the one that a class of Azeroth borrows. */
+export const winterBranch = ({ level, origin, subclass }: PcClass, printed: BeastPrintings) => level >= 3 && printed.winterWalker !== undefined
+  && subclass?.catalogId === printed.winterWalker && origin.catalogId !== undefined && !!printed.classes?.has(origin.catalogId);
 
 const givers = ({ source, from }: PcFeature): string[] => [
   ...(source.applied ?? []).flatMap(mark => mark.startsWith(PC_AWARD_MARK) ? [mark.slice(PC_AWARD_MARK.length)] : []),
@@ -52,7 +60,7 @@ function awarded(build: PcBuild, feature: PcFeature, printed: BeastPrintings, se
     if (!giver) return true;
     if (giver.classId !== classId || seen.includes(giver.id)) return false;
     const linked = giver.source.catalogId;
-    return (unmarked(giver) && linked !== undefined && (linked === printed.heading || linked === printed.olderHeading))
+    return (unmarked(giver) && linked !== undefined && [printed.heading, printed.olderHeading, printed.winterHeading].includes(linked))
       || awarded(build, giver, printed, [...seen, feature.id]);
   });
 }
@@ -84,13 +92,16 @@ export function olderCompanion(build: PcBuild, classId: PcClassId, printed: Beas
  */
 export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcBuild, printed: BeastPrintings): PcBuild {
   const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.petSpecialization, 6],
-    [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
+    [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3],
+    [printed.winterHeading, 3], [printed.rime, 3], [printed.haunt, 15]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
+  const winter = new Set([printed.winterHeading, printed.rime, printed.haunt]);
+  const holds = (entry: PcClass, catalogId: number) => winter.has(catalogId) ? winterBranch(entry, printed) : !!beastBranch(entry, printed);
   const added = (row: PcFeature) => !stored?.features.some(held => held.id === row.id && held.source.catalogId === row.source.catalogId);
   /** The copy that works: awarded, or unmarked where the same class had already reached it in the earlier save. */
   const working = (row: PcFeature, catalogId: number) => {
     const entry = build.classes.find(held => held.id === row.classId);
     const before = stored?.classes.find(held => held.id === row.classId);
-    const own = entry && before && beastBranch(before, printed) && before.level >= levels.get(catalogId)!
+    const own = entry && before && holds(before, catalogId) && before.level >= levels.get(catalogId)!
       && before.origin.catalogId === entry.origin.catalogId && before.subclass?.catalogId === entry.subclass?.catalogId
       ? beastFeature(stored!, entry.id, catalogId, printed) : undefined;
     return own?.id === row.id && unmarked(row);
@@ -102,7 +113,7 @@ export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcB
     if (added(row)) return true;
     // A copy beside the working one does nothing. It is judged once it could take that one's place.
     const entry = build.classes.find(held => held.id === row.classId);
-    if (!entry || entry.level < level || !beastBranch(entry, printed)) return false;
+    if (!entry || entry.level < level || !holds(entry, catalogId)) return false;
     return !working(row, catalogId) && !build.features.some(other => other !== row && other.classId === row.classId && other.source.catalogId === catalogId
       && (awarded(build, other, printed) || working(other, catalogId)));
   });

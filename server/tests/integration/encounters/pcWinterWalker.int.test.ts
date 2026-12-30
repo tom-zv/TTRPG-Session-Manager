@@ -23,6 +23,7 @@ type Hunt = Awaited<ReturnType<typeof hunt>>;
 
 const winterHunt = (level = 17, second = false) => hunt({ winter: true, level, second });
 const withRoll = (command: Cast, roll = 6, more: Partial<WinterCasting> = {}): Cast => ({ ...command, winter: { roll, ...more } });
+const answer = (choice: "keep" | "replace", over: number) => ({ choice, over });
 const haunt = async (app: Hunt) => pool(await app.read(), HAUNT).id;
 
 /** What a cast can change, on the board and on the sheet. */
@@ -54,17 +55,19 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
       await app.command(await free(change)).expect(status);
       expect(await app.read()).toEqual(before);
     };
-    for (const winter of [undefined, { roll: 0 }, { roll: 11 }, { roll: 2.5 }, { roll: 4, tempHp: "replace" }]) await refused({ winter });
+    for (const winter of [undefined, { roll: 0 }, { roll: 11 }, { roll: 2.5 }, { roll: 4, tempHp: "replace" }, { roll: 4, tempHp: answer("keep", 0) }]) await refused({ winter });
+    await refused({ winter: { roll: 4, tempHp: answer("replace", 3) } }, 409);
     await refused({ winter: { roll: 4, haunt: "slot:1" } }, 409);
     await app.command(await free({ winter: { roll: 4 } })).expect(200);
     const held = await app.read();
     expect([held.vitals.tempHp, spent(held)]).toEqual([9, [["Favored Enemy", 1]]]);
-    await refused({ winter: { roll: 10 } });
-    await refused({ winter: { roll: 10, tempHp: "keep" }, expected: t.revisions }, 409);
-    await app.command(await free({ winter: { roll: 10, tempHp: "keep" } })).expect(200);
+    await refused({ winter: { roll: 10 } }, 409);
+    await refused({ winter: { roll: 10, tempHp: answer("keep", 8) } }, 409);
+    await refused({ winter: { roll: 10, tempHp: answer("keep", 9) }, expected: t.revisions }, 409);
+    await app.command(await free({ winter: { roll: 10, tempHp: answer("keep", 9) } })).expect(200);
     expect((await app.read()).vitals.tempHp).toBe(9);
     // A new grant may be lower. The player decides.
-    await app.command(await free({ winter: { roll: 1, tempHp: "replace" }, payment: slot(1) })).expect(200);
+    await app.command(await free({ winter: { roll: 1, tempHp: answer("replace", 9) }, payment: slot(1) })).expect(200);
     const sheet = await app.read();
     expect([sheet.vitals.tempHp, spent(sheet)]).toEqual([6, [["Favored Enemy", 2], ["Level 1 spell slots", 1]]]);
   });
@@ -74,19 +77,19 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     const t = await table(app);
     const free = await t.free();
     await t.refused(() => t.cast(free), "Invalid command");
-    await t.refused(() => t.cast(withRoll(free, 6, { tempHp: "keep" })), "Invalid command");
+    await t.refused(() => t.cast(withRoll(free, 6, { tempHp: answer("keep", 5) })), "Your temporary HP changed");
     const { version } = await t.stored();
     expect(await t.cast(withRoll(free), t.goblin, {}, version)).toEqual({ success: true });
     expect((await t.stored()).version).toBe(version + 1);
     expect(await t.now()).toMatchObject({ tempHp: 23, marks: [applied(t.goblin)], spent: [["Favored Enemy", 1]] });
     expect((await t.marks())[0].snapshot.reminders).toMatchObject([{ text: expect.stringContaining("can't take the Disengage action") as string }]);
     await t.refused(() => t.cast(withRoll(free), t.goblin, {}, version), "Review the current board");
-    await t.refused(() => t.cast(withRoll(free, 6, { tempHp: "replace" })));
+    await t.refused(() => t.cast(withRoll(free, 6, { tempHp: answer("replace", 23) })));
     const next = await t.paying(3);
-    await t.refused(() => t.cast(withRoll(next)), "Invalid command");
-    expect(await t.cast(withRoll(next, 10, { tempHp: "keep" }), t.ogre)).toEqual({ success: true });
+    await t.refused(() => t.cast(withRoll(next)), "Your temporary HP changed");
+    expect(await t.cast(withRoll(next, 10, { tempHp: answer("keep", 23) }), t.ogre)).toEqual({ success: true });
     expect(await t.now()).toMatchObject({ tempHp: 23, marks: [applied(t.ogre, 480)] });
-    expect(await t.cast(withRoll(await t.paying(3), 1, { tempHp: "replace" }))).toEqual({ success: true });
+    expect(await t.cast(withRoll(await t.paying(3), 1, { tempHp: answer("replace", 23) }))).toEqual({ success: true });
     expect(await t.now()).toMatchObject({ tempHp: 18, marks: [applied(t.goblin, 480)], spent: [["Favored Enemy", 1], ["Level 3 spell slots", 2]] });
   });
 
@@ -131,16 +134,16 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect([await t.tempHp(), spent(await app.read())]).toEqual([0, []]);
     await t.correct();
     const { version } = await t.stored();
-    await t.refused(async () => t.cast(await off({ tempHp: "keep" }), null, { replaces: undefined }), /changes nothing on the board/);
-    await app.command(await off({ tempHp: "keep" })).expect(200);
+    await t.refused(async () => t.cast(await off({ tempHp: answer("keep", 23) }), null, { replaces: undefined }), /changes nothing on the board/);
+    await app.command(await off({ tempHp: answer("keep", 23) })).expect(200);
     expect([await t.tempHp(), (await t.stored()).version, spent(await app.read())]).toEqual([23, version, [["Level 1 spell slots", 2]]]);
     // With a mark of their own on the board, that one ends in the same operation.
-    expect(await t.cast(withRoll(await t.free(), 6, { tempHp: "keep" }))).toEqual({ success: true });
-    await t.refused(async () => t.cast(await off({ tempHp: "replace" }), null, { replaces: undefined }), "Concentration changed");
-    expect(await t.cast(await off({ tempHp: "replace" }, 1), null)).toEqual({ success: true });
+    expect(await t.cast(withRoll(await t.free(), 6, { tempHp: answer("keep", 23) }))).toEqual({ success: true });
+    await t.refused(async () => t.cast(await off({ tempHp: answer("replace", 23) }), null, { replaces: undefined }), "Concentration changed");
+    expect(await t.cast(await off({ tempHp: answer("replace", 23) }, 1), null)).toEqual({ success: true });
     expect(await t.now()).toMatchObject({ tempHp: 18, marks: [] });
     // The form is paid for, and nothing on the board could end it.
-    expect(await t.cast(await off({ tempHp: "replace", haunt: await haunt(app) }, 2), null)).toEqual({ success: true });
+    expect(await t.cast(await off({ tempHp: answer("replace", 18), haunt: await haunt(app) }, 2), null)).toEqual({ success: true });
     expect(await t.now()).toMatchObject({ tempHp: 19, marks: [] });
     expect(pool(await app.read(), HAUNT).spent).toBe(1);
   });
@@ -157,7 +160,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
       .send({ scope: "campaign", hidden: true }).expect(200);
     const t = await table(app);
     for (const id of ["older", "gift"]) {
-      expect(await t.cast(withRoll(await t.copy(id), 6, await t.tempHp() ? { tempHp: "replace" } : {}))).toEqual({ success: true });
+      expect(await t.cast(withRoll(await t.copy(id), 6, await t.tempHp() ? { tempHp: answer("replace", await t.tempHp()) } : {}))).toEqual({ success: true });
       expect(await t.tempHp()).toBe(23);
       await t.gm({ type: "setTempHp", values: { targetId: 0, tempHp: 0, correction: true } });
     }
@@ -175,6 +178,97 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     await t.refused(async () => t.cast(withRoll(await t.free())));
     expect(await t.cast(await t.free())).toEqual({ success: true });
     expect(await t.now()).toMatchObject({ tempHp: 0, marks: [applied(t.goblin)] });
+  });
+
+  test("an answer about other temporary HP than the character now has is refused with both payments unspent", async () => {
+    const app = await winterHunt();
+    const t = await table(app);
+    await t.gm({ type: "setTempHp", values: { targetId: 0, tempHp: 23, correction: true } });
+    const own = await haunt(app);
+    const { goblin } = t;
+    for (const choice of ["keep", "replace"] as const) {
+      const command = withRoll(await t.paying(4), 1, { tempHp: answer(choice, 23), haunt: own });
+      const off: Cast = { ...command, noQuarry: true };
+      // A hit leaves some of it, and changes no revision of the sheet.
+      await t.gm({ type: "damage", values: { targetId: 0, amount: 20 } });
+      const before = await t.now();
+      expect(before.tempHp).toBe(3);
+      const { revisions } = await app.read();
+      expect(command.expected).toMatchObject({ play: revisions.play, build: revisions.build });
+      const { body } = await app.command(off).expect(409);
+      expect(body).toMatchObject({ message: expect.stringMatching(/temporary HP/i) as string });
+      await t.refused(() => t.cast(command, goblin), /temporary HP/i);
+      await t.refused(() => t.cast(off, null), /temporary HP|changed/i);
+      expect(await t.now()).toEqual(before);
+      await t.gm({ type: "setTempHp", values: { targetId: 0, tempHp: 23, correction: true } });
+    }
+    expect(spent(await app.read())).toEqual([]);
+    expect(await t.cast(withRoll(await t.paying(4), 1, { tempHp: answer("keep", 23), haunt: own }), goblin)).toEqual({ success: true });
+    expect(spent(await app.read())).toEqual([["Frozen Haunt", 1], ["Level 4 spell slots", 1]]);
+  });
+
+  test("only a Ranger's own award sets the level: not a linked copy on a higher class, before or after it, nor one left behind", async () => {
+    const app = await winterHunt(3);
+    const { build } = await app.read();
+    const [ranger] = build.classes;
+    const rime = build.features.find(row => row.name === "Hunter's Rime")!;
+    const { catalogId, name, book } = rime.source;
+    const copy = (classId: string) => ({ ...rime, id: `copy-${classId}` as never, classId: classId as never, source: { catalogId, name, book } });
+    const fighter = { ...ranger, id: "fighter" as never, level: 15, origin: { name: "Fighter", choices: [] }, spellcasting: undefined } as never;
+    for (const first of [true, false]) {
+      await rebuild(app.id, saved => {
+        saved.classes = first ? [fighter, ranger] : [ranger, fighter];
+        saved.features = first ? [copy("fighter"), ...build.features] : [...build.features, copy("fighter")];
+      });
+      expect((await app.read()).winterWalker?.level).toBe(3);
+    }
+    await rebuild(app.id, saved => { Object.assign(saved, structuredClone(build)); });
+    // Added by hand on the right class, it does nothing while the award is there, and nothing once that is gone.
+    const save = async (change: (saved: typeof build) => void) => {
+      const sheet = await app.read();
+      const next = structuredClone(sheet.build);
+      change(next);
+      await app.save({ build: next, expectedRevision: sheet.revisions.build }).expect(200);
+      return app.read();
+    };
+    expect((await save(next => { next.features.unshift(copy(ranger.id)); })).winterWalker?.level).toBe(3);
+    const left = await save(next => { next.features = next.features.filter(row => row.id !== rime.id); });
+    expect(left.build.features.filter(row => row.name === "Hunter's Rime")).toHaveLength(1);
+    expect(left.winterWalker).toBeUndefined();
+  });
+
+  test("a copy of Frozen Haunt before the real one hides no use, and a save from before awards were marked keeps working", async () => {
+    const app = await winterHunt();
+    const own = await haunt(app);
+    const change = async (edit: (saved: Awaited<ReturnType<typeof app.read>>["build"]) => void) => {
+      const sheet = await app.read();
+      const next = structuredClone(sheet.build);
+      edit(next);
+      await app.save({ build: next, expectedRevision: sheet.revisions.build }).expect(200);
+      return (await app.read()).winterWalker;
+    };
+    expect(await change(next => {
+      const real = next.features.find(row => row.name === HAUNT)!;
+      const { catalogId, name, book } = real.source;
+      next.features.unshift({ ...real, id: "copy" as never, poolIds: [], source: { catalogId, name, book } });
+    })).toMatchObject({ level: 17, haunt: own });
+    await rebuild(app.id, saved => {
+      saved.features = saved.features.filter(row => row.id !== "copy" as never);
+      for (const { source } of saved.features) source.applied = source.applied?.filter(line => !line.startsWith("award."));
+    });
+    expect((await app.read()).winterWalker).toMatchObject({ level: 17, haunt: own });
+    expect(await change(next => { next.story = { ...next.story, notes: "Later." }; })).toMatchObject({ level: 17, haunt: own });
+  });
+
+  test("a Warcraft Hunter's loan counts, and so does one that a Demon Hunter already held", async () => {
+    const app = await hunt({ klass: "Hunter", level: 5, winter: true });
+    expect((await app.read()).winterWalker?.level).toBe(5);
+    const demon = await app.option("class", "Demon Hunter");
+    await rebuild(app.id, saved => { Object.assign(saved.classes[0].origin, { catalogId: demon.id, name: demon.name }); });
+    expect((await app.read()).winterWalker?.level).toBe(5);
+    const t = await table(app);
+    expect(await t.cast(withRoll(await t.paying(1)))).toEqual({ success: true });
+    expect(await t.tempHp()).toBe(11);
   });
 
   test("a reviewed Use of another spell gives neither temporary HP nor a form", async () => {
@@ -198,7 +292,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     const t = await table(app);
     const own = await haunt(app);
     const cast = async (command: Cast, haunted?: string) =>
-      t.cast(withRoll(command, 6, { ...await t.tempHp() ? { tempHp: "keep" } : {}, ...(haunted && { haunt: haunted as never }) }));
+      t.cast(withRoll(command, 6, { ...await t.tempHp() ? { tempHp: answer("keep", await t.tempHp()) } : {}, ...(haunted && { haunt: haunted as never }) }));
     expect(await cast(await t.free())).toEqual({ success: true });
     expect([await t.names(), spent(await app.read())]).toEqual([[mark], [["Favored Enemy", 1]]]);
     await t.refused(async () => cast(await t.free(), "slot:4")); // The free use goes first.
@@ -223,7 +317,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     const app = await winterHunt();
     const t = await table(app);
     const start = async (more: Partial<WinterCasting>) => {
-      expect(await t.cast(withRoll(await t.free(), 6, { ...await t.tempHp() ? { tempHp: "keep" } : {}, ...more }))).toEqual({ success: true });
+      expect(await t.cast(withRoll(await t.free(), 6, { ...await t.tempHp() ? { tempHp: answer("keep", await t.tempHp()) } : {}, ...more }))).toEqual({ success: true });
       return t.marks();
     };
     const [quarry, form] = await start({ haunt: await haunt(app) });
@@ -308,7 +402,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect(JSON.stringify(seen)).not.toMatch(/useMark|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:|"roll"|winter/i);
     const entry = (await t.history())[0].correction;
     if (!entry?.ok) throw new Error(JSON.stringify(entry));
-    const next = withRoll(await t.free(), 6, { tempHp: "replace" });
+    const next = withRoll(await t.free(), 6, { tempHp: answer("replace", 23) });
     await asToken(app.http.put(`/api/dnd5e/entities/${app.id}/controllers`), app.gm.token).send({ userIds: [] }).expect(200);
     const now = await t.stored();
     expect(await t.cast(next)).toMatchObject({ success: false });

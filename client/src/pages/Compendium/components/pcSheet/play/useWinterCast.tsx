@@ -32,10 +32,10 @@ export function useWinterCast(spell: PcSpellView | undefined, onBoard: boolean, 
       {haunt && " Frozen Haunt · Spend its use or a level 4+ slot on the sheet."}</p> };
   }
   const current = markBoard?.tempHp ?? sheet.vitals.tempHp;
-  // A choice made over another amount says nothing about this one.
-  const on = `${authority.kind}:${current}:${roll}`;
-  const tempHp = choice?.on === on ? choice.value : undefined;
   const amount = fits(roll, 1, 10) ? rimeHp(held, roll) : undefined;
+  // A choice made between other amounts, or by another grant, says nothing about these.
+  const on = JSON.stringify([authority.kind, spell.sourceId, spell.id, current, roll, held.level, amount]);
+  const tempHp = choice?.on === on ? { choice: choice.value, over: current } : undefined;
   const ready = amount !== undefined && (!current || !!tempHp) && !formLost;
   const own = payments[0]?.id === haunt;
   return {
@@ -50,9 +50,9 @@ export function useWinterCast(spell: PcSpellView | undefined, onBoard: boolean, 
         <Button onClick={() => setRoll(rollDie?.(10) ?? Math.floor(Math.random() * 10) + 1)}>Roll d10</Button>
       </div>
       {amount !== undefined && <output>{amount} temporary HP</output>}
-      {amount !== undefined && current > 0 && <TempHpPicker recipient="You" current={current} grant={amount} value={tempHp}
+      {amount !== undefined && current > 0 && <TempHpPicker recipient="You" current={current} grant={amount} value={tempHp?.choice}
         change={value => setChoice({ value, on })} />}
-      {haunt && <label className={styles.mode}>
+      {(haunt || formLost) && <label className={styles.mode}>
         Frozen Haunt
         <select value={formLost ? "lost" : form ?? ""} onChange={({ target: { value } }) => {
           setForm(payments.find(({ id }) => id === value)?.id);
@@ -62,8 +62,8 @@ export function useWinterCast(spell: PcSpellView | undefined, onBoard: boolean, 
           <option value="">Stay as you are</option>
           {payments.map(({ id, label, current }) => <option key={id} value={id}>{own ? "Adopt the form · free use" : `Adopt the form · ${label} · ${current} left`}</option>)}
         </select>
-        {formLost && <span role="alert">That payment is no longer available. Choose again.</span>}
-        {!payments.length && <span>Used until a Long Rest. Needs a level 4+ slot.</span>}
+        {formLost && <span role="alert">{haunt ? "That payment" : "Frozen Haunt"} is no longer available. Choose again.</span>}
+        {haunt && !payments.length && <span>Used until a Long Rest. Needs a level 4+ slot.</span>}
         {form && <span>Creatures of your choice within 15 feet take 2d4 Cold damage now and at the start of each of your later turns.
           {onBoard ? " The form ends with the spell." : " The form is not shown. It ends with the spell."}</span>}
       </label>}

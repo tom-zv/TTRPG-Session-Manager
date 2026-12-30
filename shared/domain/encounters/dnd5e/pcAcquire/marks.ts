@@ -89,7 +89,7 @@ export const PC_OWN_MARK = "own.";
 /** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
  * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
 export const PC_AWARD_MARK = "award.";
-/** A linked copy of a companion feature that no owner awarded (`settleBeastAwards`). */
+/** A linked copy of a companion or Winter Walker feature that no owner awarded (`settleBeastAwards`). */
 export const PC_COPY_MARK = "copy.";
 
 /**

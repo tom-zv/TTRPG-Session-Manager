@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import type { PcClassId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
@@ -96,7 +96,45 @@ test("a Winter Walker's cast waits for the d10 and for each choice about tempora
   expect(recorder.runs).toEqual([]);
   await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Keep existing 8");
   await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
-  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast", winter: { roll: 2, tempHp: "keep" } })]);
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast", winter: { roll: 2, tempHp: { choice: "keep", over: 8 } } })]);
+});
+
+/** Reads the sheet again, as a host does when someone else changed it. */
+const watched = (before: ReturnType<typeof winterRanger>, change: (sheet: ReturnType<typeof winterRanger>) => object) =>
+  renderSheet(adapter => <><PlayTab layout="compact" /><button type="button" onClick={() => void adapter.refresh()}>Watch</button></>,
+    { sheet: before, refresh: sheet => ({ ...sheet, ...change(sheet as ReturnType<typeof winterRanger>) }) });
+const press = (name: string) => act(async () => { screen.getByText(name).click(); await Promise.resolve(); });
+
+test("a level that someone else changes asks about the new amount before it replaces temporary HP", async () => {
+  const user = userEvent.setup();
+  const { recorder } = watched(winterRanger(19), ({ winterWalker: { marks } }) => ({ winterWalker: { level: 14, marks } }));
+  const popup = await winterDialog(user);
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "5");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 22");
+  await press("Watch");
+  expect(popup.getByText("19 temporary HP")).toBeVisible();
+  expect(popup.getByRole("combobox", { name: /Temporary HP/ })).toHaveValue("");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([]);
+  await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Keep existing 19");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toHaveLength(1);
+});
+
+test("a form that a watched change took away can still be declined, and the cast goes on without it", async () => {
+  const user = userEvent.setup();
+  const { recorder } = watched(winterRanger(), ({ winterWalker: { marks } }) => ({ winterWalker: { level: 14, marks } }));
+  const popup = await winterDialog(user);
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "5");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Frozen Haunt/ }), "Adopt the form · free use");
+  await press("Watch");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([]);
+  expect(popup.getByRole("alert")).toHaveTextContent("no longer available");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Frozen Haunt/ }), "Stay as you are");
+  expect(popup.queryByRole("combobox", { name: /Frozen Haunt/ })).toBeNull();
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ winter: { roll: 5 } })]);
 });
 
 test("Frozen Haunt is chosen in the cast: free first, then with a level 4+ slot that the cast cannot take as well", async () => {

@@ -1,29 +1,25 @@
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import type { PcBuild, PcConflictReason, PcFeature, PcPlayState, PcPoolId, PcPoolView, PcRevisions, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcConflictReason, PcPlayState, PcPoolId, PcPoolView, PcRevisions, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { WinterWalker } from "shared/DTO/pcSheets/winterWalker.js";
+import { beastFeature, winterBranch, type BeastPrintings } from "./pcBeastAwards.js";
 import { setPoolSpent } from "./pcPoolCounts.js";
 import { pcPoolUsed } from "./pcSheet.js";
 
 type Cast = Extract<PcSheetCommand, { kind: "cast" }>;
 
-/** The printed options by catalog ID. An absent one was never imported. */
-export interface WinterPrintings { subclass?: number; rime?: number; haunt?: number }
-
-/** The held subclass itself, by its link: never a namesake, and never a feature left behind by it. */
-export function winterClass(build: PcBuild, { subclass, rime }: WinterPrintings) {
-  if (!subclass || !rime) return undefined;
-  // Two printings of a Ranger on an old save cast one spell, and temporary HP never adds up.
-  return build.classes.filter(entry => entry.level >= 3 && entry.subclass?.catalogId === subclass && feature(build, entry.id, rime))
+/** The class that holds the subclass and its own award of Hunter's Rime: a Ranger, or a class of Azeroth on its loan. Never a
+ * namesake, another class with the same links, or a copy added by hand or left behind. */
+export function winterClass(build: PcBuild, printed: BeastPrintings) {
+  const { rime } = printed;
+  // A character with two such classes casts one spell, and temporary HP never adds up.
+  return rime === undefined ? undefined : build.classes.filter(entry => winterBranch(entry, printed) && beastFeature(build, entry.id, rime, printed))
     .sort((a, b) => b.level - a.level)[0];
 }
 
-const feature = (build: PcBuild, classId: PcFeature["classId"], catalogId: number) =>
-  build.features.find(row => row.classId === classId && row.source.catalogId === catalogId);
-
-export function winterWalker(build: PcBuild, printed: WinterPrintings, marks: WinterWalker["marks"]): WinterWalker | undefined {
+export function winterWalker(build: PcBuild, printed: BeastPrintings, marks: WinterWalker["marks"]): WinterWalker | undefined {
   const entry = winterClass(build, printed);
   if (!entry || !marks.length) return undefined;
-  const form = entry.level >= 15 && printed.haunt ? feature(build, entry.id, printed.haunt) : undefined;
+  const form = entry.level >= 15 && printed.haunt ? beastFeature(build, entry.id, printed.haunt, printed) : undefined;
   const pools = form ? build.pools.filter(pool => pool.source.catalogId === printed.haunt && form.poolIds?.includes(pool.id)) : [];
   return { level: entry.level, marks: marks.map(({ sourceId, spellId }) => ({ sourceId, spellId })),
     ...(pools.length === 1 && { haunt: pools[0].id }) };
@@ -72,10 +68,11 @@ export function planWinterCast(
   const { roll, tempHp, haunt } = winter;
   if (!Number.isInteger(roll) || roll < 1 || roll > 10) return { field: "winter.roll", message: "Enter a d10 roll." };
   if (!preview) {
-    if (sheet.vitals.tempHp ? !tempHp : tempHp !== undefined) {
-      return { field: "winter.tempHp", message: "Choose whether to keep or replace existing temporary HP." };
+    // A hit on the board changes the amount and no revision, so the answer says itself what it was about.
+    if ((tempHp?.over ?? 0) !== sheet.vitals.tempHp) {
+      return { reason: "stale", domain: "play", message: "Your temporary HP changed. Choose again whether to keep or replace it." };
     }
-    if (!persistent && !board && (authority.kind !== "live" || tempHp !== "keep")) {
+    if (!persistent && !board && (authority.kind !== "live" || tempHp?.choice !== "keep")) {
       return { reason: "liveAuthority", domain: "play", message: "The encounter controls the character's temporary HP." };
     }
   }
@@ -92,7 +89,7 @@ export function planWinterCast(
       plan.winterHaunt = haunt;
     }
   }
-  if (tempHp === "keep") return plan;
+  if (tempHp?.choice === "keep") return plan;
   const amount = rimeHp(held, roll);
   if (sheet.vitals.tempHp) plan.replacedTempHp = true;
   if (persistent) plan.play = { ...(plan.play ?? paid ?? sheet.play), tempHp: amount };

@@ -15,8 +15,8 @@ export interface WinterWalker {
 export interface WinterCasting {
   /** The d10 of Hunter's Rime. */
   roll: number;
-  /** Required exactly while the character has temporary HP. */
-  tempHp?: TempHpChoice;
+  /** Required exactly while the character has temporary HP. `over`: the amount the player saw when they answered. */
+  tempHp?: { choice: TempHpChoice; over: number };
   /** What pays for adopting Frozen Haunt, apart from the cast's own payment. */
   haunt?: PcPoolId;
 }

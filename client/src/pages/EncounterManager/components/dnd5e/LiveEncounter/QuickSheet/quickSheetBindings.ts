@@ -402,7 +402,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         let send;
         const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
         const ending = command.kind === "cast" && endsConcentration(liveSheet, command, rules) ? command : undefined;
-        const rimed = command.kind === "cast" && command.winter && command.winter.tempHp !== "keep" ? command : undefined;
+        const rimed = command.kind === "cast" && command.winter && command.winter.tempHp?.choice !== "keep" ? command : undefined;
         if (requiresWizardBoard(liveSheet, command, rules)) {
           const dispatch = reaction?.sendWizard;
           if (!bound || !dispatch) return PAUSED;
