@@ -1245,7 +1245,7 @@ test("the GM rechecks a ray on a private warded target and cannot roll through a
 });
 
 /** Mira as a Wizard with one prepared level choice, whose stand-in text the definition accepts. */
-function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch" | "iceKnife", definitionKey: UseDefinitionKey, level: number) {
+function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch" | "iceKnife" | "kill" | "stun", definitionKey: UseDefinitionKey, level: number) {
   const definition = spellDefinition(definitionKey)!;
   definition.text = spellRecordText(spellRecord(key));
   definition.ordinaryClass!.components = fingerprintOf("V, S", "");
@@ -1253,6 +1253,8 @@ function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch" | "iceKnife"
   const base = mira({ instanceId: PC, build: build => {
     const owner = build.classes.find(row => row.origin.name === "Wizard")!;
     owner.level = level;
+    // A character stops at level 20.
+    if (level > 12) for (const row of build.classes) if (row !== owner) row.level = 1;
     owner.origin.applied = [pcSpellMark(spell.id, "level", level, "classLevel")];
     build.spellSources = [{ ...build.spellSources[1], origin: { name: "Wizard", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [spell] }];
     build.playChoices = { actions: { [`spell:${build.spellSources[0].id}:${spell.id}`]: true } };
@@ -1450,4 +1452,84 @@ test("a player corrects a returned Ice Knife from their own answers", async () =
   await user.click(form.getByRole("button", { name: "Send again" }));
   await waitFor(() => expect(commands).toMatchObject([{ kind: "send", revision: 2,
     intent: { rolls: { strike: { instanceId: GOBLIN, grade: "hit", attackTotal: 17, damage: 8 }, damage: 6, marks: [] } } }]));
+});
+
+/** A level 17 Wizard's Power Word Kill or Stun as the GM reviews it, with the Goblin's current HP. */
+async function reviewWord(word: "kill" | "stun", hp: number, block: object = goblin, changes: Partial<ActionProposal> = {}) {
+  const wizard = withWizardSpell(word, `xphb/power-word-${word}`, 17);
+  const encounter = joined(false, block);
+  Object.assign(encounter.entityStates[1], { currentHp: hp, maxHp: 400, tempHp: 50 });
+  const spell = wizard.current.calculated.spells[0];
+  return { encounter, ...await reviewWizard(wizard, spell.level, { kind: "threshold" }, spell.name, { dc: word === "stun" ? spell.dc : undefined, ...changes }) };
+}
+
+test("a phone sends Power Word Kill with its target alone, and both branches in general words", async () => {
+  withWizardSpell("kill", "xphb/power-word-kill", 17);
+  joined(false);
+  const user = open("phone");
+  const form = await openFromSheet(user, /Power Word Kill.*Wizard/, "Power Word Kill action");
+  await choose(user, form, /Goblin/);
+  expect(form.getByText(/At 100 HP or fewer: it dies\. With more: it takes 12d12 Psychic damage/)).toBeVisible();
+  expect(form.queryByRole("checkbox", { name: /Goblin/ })).toBeNull();
+  expect(form.queryByLabelText("Psychic damage")).toBeNull();
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect((commands[0] as { intent: UseIntent }).intent.rolls).toEqual({ kind: "threshold" });
+});
+
+test("the GM confirms a death for the HP it was read from, and another target asks again", async () => {
+  const { user, form } = await reviewWord("kill", 100);
+  const apply = form.getByRole("button", { name: "Apply" });
+  await user.click(form.getByRole("checkbox", { name: /Goblin has 100 HP, 100 or fewer: it dies outright/ }));
+  expect(apply).toBeEnabled();
+  await choose(user, form, /Orc/);
+  await user.click(form.getByRole("button", { name: /Remove Goblin/ }));
+  expect(form.getByRole("checkbox", { name: /Orc has/ })).not.toBeChecked();
+  expect(apply).toBeDisabled();
+  await user.click(form.getByRole("checkbox", { name: /Orc has/ }));
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  const [{ values }] = requests()[0].requestedEvents as Extract<DnD5eEncounterEvent, { type: "useAction" }>[];
+  expect(values).toMatchObject({ intent: { targets: [{ instanceId: ORC }], rolls: { kind: "threshold", branch: "atMost" } } });
+  expect(values).not.toHaveProperty("defenses");
+  expect(values).not.toHaveProperty("saveDc");
+});
+
+test("the GM enters Power Word Kill's damage above the limit, and another target clears it", async () => {
+  const { user, form } = await reviewWord("kill", 101);
+  expect(form.queryByRole("checkbox", { name: /Goblin has/ })).toBeNull();
+  await type(user, form.getByLabelText("Psychic damage"), "78");
+  expect(await form.findByText("78 damage")).toBeVisible();
+  await waitFor(() => expect(form.getByRole("button", { name: "Apply" })).toBeEnabled());
+  await choose(user, form, /Orc/);
+  await user.click(form.getByRole("button", { name: /Remove Orc/ }));
+  expect(form.getByLabelText("Psychic damage")).toHaveValue("");
+});
+
+test("the GM reads that a death-save target dies outright before confirming anything", async () => {
+  const { form } = await reviewWord("kill", 60, { ...goblin, role: "npc", settings: { combat: { deathSaves: true } } });
+  expect(form.getByText(/makes death saves, but this kills it outright/)).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+test.each([
+  [150, goblin, /it is Stunned/, "Stunned", "atMost"],
+  [151, goblin, /only the weaker effect/, /^Speed is 0/, "above"],
+  [90, { ...goblin, conditionImmunities: [{ conditionName: "Stunned" }] }, /it is Stunned/, /Nothing stays on it, and the slot is still spent/, "atMost"],
+])("the GM confirms Power Word Stun at %i HP and applies it with the save DC", async (hp, block, label, outcome, branch) => {
+  const { user, form } = await reviewWord("stun", hp, block);
+  expect(form.getByText(outcome)).toBeVisible();
+  await user.click(form.getByRole("checkbox", { name: label }));
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ values: { saveDc: expect.any(Number), intent: { rolls: { kind: "threshold", branch } } } }]);
+});
+
+test("the GM reopens the branch and damage they kept and returns them", async () => {
+  const rolls: UseRolls = { kind: "threshold", branch: "above", damage: 80 };
+  const { user, form } = await reviewWord("kill", 200, goblin, { review: { targets: [member(GOBLIN)], rolls } });
+  expect(form.getByLabelText("Psychic damage")).toHaveValue("80");
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "return", review: { rolls } }]));
 });

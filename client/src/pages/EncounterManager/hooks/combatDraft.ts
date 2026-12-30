@@ -41,6 +41,8 @@ export interface ActionDraft {
   cure?: RestorationCause;
   /** HP category when the GM entered a variable damage roll. */
   wounded?: boolean;
+  /** What the GM was shown for the target's HP, and answered. */
+  branch?: import("shared/domain/encounters/dnd5e/useAction/types.js").UseBranchKey;
   strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];
   /** The concentration the player confirmed this cast ends. */
   replaces?: import("shared/domain/encounters/dnd5e/combat/applications.js").HeldConcentration;
@@ -248,6 +250,9 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
     ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
     ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
+    // The answer was about the old target's HP.
+    ...(rest.use?.branch && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+      { input: "", use: { ...rest.use, branch: undefined } }),
     // A physical note can precede the first pick. A grade always belongs to a target,
     // even on a request reopened after that creature left play.
     ...((rest.ids.length > 0 || rest.use?.attack) && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&

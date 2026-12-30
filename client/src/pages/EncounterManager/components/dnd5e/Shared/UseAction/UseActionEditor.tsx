@@ -18,6 +18,7 @@ import { actionKind } from "./actionKinds.js";
 import { ReviewUse } from "./ReviewUse.js";
 import { privateReview, returnCommand } from "./returnRequest.js";
 import { SaveReview } from "./SaveReview.js";
+import { ThresholdReview } from "./ThresholdReview.js";
 import { actionChoice } from "src/app/contexts/SheetActionContext.js";
 import s from "./ActionReview.module.css";
 
@@ -102,6 +103,7 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
     : entry.key === use?.key && entry.fingerprint === use.fingerprint);
   if (selected) {
     const kind = actionKind(selected.definition!.key);
+    if (kind === "threshold") return <ThresholdReview {...props} entry={selected} subject={subject} />;
     return kind === "save" || kind === "attackSave"
       ? <SaveReview {...props} entry={selected} subject={subject} /> : <ReviewUse {...props} entry={selected} subject={subject} />;
   }

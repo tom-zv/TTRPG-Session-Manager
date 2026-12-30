@@ -30,6 +30,8 @@ function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: r
       ...hexNote({ grade, hex: use.hex }) };
   }
   const damage = parseAmount(input, true);
+  // The damage belongs to the branch it was rolled for.
+  if (kind === "threshold") return { kind, ...(use.branch && { branch: use.branch, ...(damage !== null && { damage }) }) };
   const marks: SaveAnswers["marks"] = targets.flatMap(({ instanceId }) => {
     const mark = use.marks?.[instanceId];
     return mark ? [{ instanceId, mark }] : [];
