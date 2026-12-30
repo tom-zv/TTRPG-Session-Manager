@@ -615,7 +615,8 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     school: "illusion",
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 10, sides: 10, perLevel: 0 }, onPass: "half" },
-      lasting: { preset: "core/spells/weird", conditions: ["frightened"], concentration: true } },
+      lasting: { preset: "core/spells/weird", conditions: ["frightened"], concentration: true,
+        reminder: "A failed repeat save deals 5d10 Psychic, rolled at the table." } },
     checks: "psychic", checksCast: true,
   },
   {

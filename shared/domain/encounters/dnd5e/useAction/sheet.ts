@@ -107,7 +107,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
   }
   // PHB 2024 p. 123. It shares any spell cast on oneself, which leaves out the attacks and saves.
-  if (/^(?:buff|heal|restore)$/.test(definition.resolution.kind) && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
+  if (who !== "other" && /^(?:buff|heal|restore)$/.test(definition.resolution.kind) && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
     notes.push("Cast on yourself, this can also affect your beast within 30 feet through Share Spells. Give the beast its part by hand.");
   }
   if (definition.checksCast) for (const { source } of sheet.build.features) {

@@ -250,6 +250,8 @@ export function ReviewUse(props: ChoiceProps) {
   const coverage = preview?.use.coverage;
   const max = preview?.use.targeting.max;
   const other = preview?.use.targeting.who === "other";
+  // A caster already chosen on the board stays listed, so they can be taken off.
+  const offered = (member: DnD5eEntity) => !other || member.instanceId !== actor.instanceId || picked.includes(member);
   const massHeal = kind === "heal" && max != null && max > 1;
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [changed && "Blade Ward changed. Enter the attack again.",
@@ -283,7 +285,7 @@ export function ReviewUse(props: ChoiceProps) {
       outcome: kind === "heal" ? healing(member) : affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome,
       mark: attacking && use.attack ? marks[use.attack] : choice === "keep" ? "Keep" : choice === "replace" ? "Replace" : undefined,
     }))}
-    roster={targets.members.filter(member => !other || member.instanceId !== actor.instanceId).map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
+    roster={targets.members.filter(offered).map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}

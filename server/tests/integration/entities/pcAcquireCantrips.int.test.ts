@@ -363,13 +363,16 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     expect(offer).toMatchObject({ applies: true, timing: /^(?:Expeditious Retreat|Divine Favor|Sanctuary|Hex)$/.test(title) ? "bonus action" : "action" });
     expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: true, use: { targeting, resolution } });
     const abjurer = { ...sheet, build: { ...sheet.build, features: [...sheet.build.features,
-      feature("arcane-ward", "Arcane Ward", ""), feature("adept", "Abjuration Adept", ""), feature("beguiling", "Beguiling Magic", "")] } };
+      feature("arcane-ward", "Arcane Ward", ""), feature("adept", "Abjuration Adept", ""), feature("beguiling", "Beguiling Magic", ""),
+      feature("share", "Share Spells", ""), feature("eldritch", "Eldritch Hex", "")] } };
     const warded = pcUseOffer(abjurer, source, { from: "sheet" });
     if ("code" in warded) throw new Error(warded.message);
     const byHand = warded.coverage.status === "assisted" ? warded.coverage.byHand : [];
     expect(byHand.filter(note => /Arcane Ward|Abjuration Adept/.test(note))).toEqual(wardNotes);
     // An Illusion or Enchantment benefit cast with a slot can set it off.
     expect(byHand.some(note => /Beguiling Magic/.test(note))).toBe(/^(?:Blur|Mirror Image|Disguise Self|Invisibility|Greater Invisibility|Glibness|Hex|Heroism)$/.test(title));
+    expect(byHand.some(note => /Share Spells/.test(note))).toBe(resolution.kind === "buff" && targeting.who !== "other");
+    expect(byHand.some(note => /Eldritch Hex/.test(note))).toBe(title === "Hex");
     const build = rider ? { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } : sheet.build;
     const marked = bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence);
     expect(marked).toMatchObject(rider ? { ok: false, refusal: { code: "modified" } }
@@ -423,6 +426,11 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     expect(bound.use).toMatchObject({ castLevel, resolution: { kind: "save", ability: save, dc: spell.dc } });
     const damage = bound.use.resolution.kind === "save" ? bound.use.resolution.damage : undefined;
     expect(damage ? [damage.roll, ...(damage.others ?? []).map(part => part.roll)].map(roll => roll.text) : []).toEqual(dice);
+    const noted = bindPcUse({ ...sheet, build: { ...sheet.build, features: [...sheet.build.features,
+      feature("illusions", "Improved Illusions", ""), feature("psychic", "Psychic Spells", "")] } }, source, payment, evidence);
+    const notes = noted.ok && noted.use.coverage.status === "assisted" ? noted.use.coverage.byHand : [];
+    expect(notes.some(note => /Improved Illusions/.test(note))).toBe(/^(?:Phantasmal Killer|Weird)$/.test(title));
+    expect(notes.includes("Use Damage for a change to Psychic damage.")).toBe(title === "Finger of Death");
     const changed = { ...sheet, build: { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } };
     expect(bindPcUse(changed, source, { ...payment, marked: true }, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
     const other = { ...spell, sourceId: "another-grant" as PcSpellSourceId };
