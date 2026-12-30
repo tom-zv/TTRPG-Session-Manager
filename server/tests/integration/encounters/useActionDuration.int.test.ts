@@ -3,12 +3,12 @@ import { bindPcUse } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { LIN, ORIN } from "../../fixtures/reactionTable.js";
-import { pinned, pinnedIntent, preparedWizard } from "./useActionFixtures.js";
+import { pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
 
-// Timed benefits from a real Wizard preparation: self only or willing creatures, concentration and Undo.
+// Timed benefits from real level choices: self only or willing creatures, concentration and Undo.
 
-async function caster(name: string, rank: number) {
-  const { t, grant } = await preparedWizard(name, rank, 2 * rank - 1);
+async function caster(name: string, rank: number, klass: "Wizard" | "Cleric" | "Bard" = "Wizard") {
+  const { t, grant } = await preparedCaster(klass, name, rank, 2 * rank - 1);
   const cast = (targets: number[]): UseActionRequest => {
     const request = t.draft(pinnedIntent(grant, rank, { kind: "buff" }));
     request.intent.targets = targets.map(t.copy);
@@ -25,8 +25,10 @@ async function caster(name: string, rank: number) {
   return { ...t, grant, cast, left, apps, ward };
 }
 
-test.skipIf(!pinned)("See Invisibility lasts an hour on the Wizard alone, beside a held concentration", async () => {
-  const t = await caster("See Invisibility", 2);
+test.skipIf(!pinned).each([
+  ["See Invisibility", "Wizard", 2], ["Glibness", "Bard", 8],
+] as const)("%s lasts an hour on the %s alone, beside a held concentration", async (name, klass, rank) => {
+  const t = await caster(name, rank, klass);
   const ward = await t.ward();
   const before = await t.left();
   expect(await t.apply(t.cast([ORIN]))).toMatchObject({ success: false });
@@ -37,7 +39,7 @@ test.skipIf(!pinned)("See Invisibility lasts an hour on the Wizard alone, beside
   expect(apps).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
     recipients: [expect.objectContaining({ instanceId: LIN })] })]);
   expect(apps.at(-1)!.snapshot).toMatchObject({
-    name: "See Invisibility", duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" },
+    name, duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" },
   });
   expect(apps.at(-1)!.snapshot.concentration).toBeFalsy();
   expect(await t.left()).toBe(before - 1);
@@ -64,8 +66,10 @@ test.skipIf(!pinned)("Expeditious Retreat replaces concentration only with conse
   expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
 });
 
-test.skipIf(!pinned)("Water Breathing takes up to ten creatures, the caster included, for a day", async () => {
-  const t = await caster("Water Breathing", 3);
+test.skipIf(!pinned).each([
+  ["Water Breathing", "Wizard", 14400], ["Water Walk", "Cleric", 600],
+] as const)("%s takes up to ten creatures, the caster included", async (name, klass, count) => {
+  const t = await caster(name, 3, klass);
   const ward = await t.ward();
   const before = await t.left();
   expect(bindPcUse(await t.sheet(), { kind: "pcSpell", sourceId: t.grant.sourceId, spellId: t.grant.id },
@@ -76,7 +80,7 @@ test.skipIf(!pinned)("Water Breathing takes up to ten creatures, the caster incl
   expect(apps).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
     recipients: [LIN, ORIN].map(instanceId => expect.objectContaining({ instanceId })) })]);
   expect(apps.at(-1)!.snapshot).toMatchObject({
-    name: "Water Breathing", duration: { kind: "rounds", count: 14400, anchor: "source", boundary: "start" },
+    name, duration: { kind: "rounds", count, anchor: "source", boundary: "start" },
   });
   expect(apps.at(-1)!.snapshot.concentration).toBeFalsy();
   expect(await t.left()).toBe(before - 1);

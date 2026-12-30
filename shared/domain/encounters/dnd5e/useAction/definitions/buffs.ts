@@ -34,7 +34,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 270
     key: "xphb/expeditious-retreat", revision: 1, name: "Expeditious Retreat", book: "XPHB", level: 1, text: "08wdynntl31", timing: "bonus action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
-    byHand: ["Take the Dash action now. Concentration, up to 10 minutes. Until it ends, you can Dash again as a Bonus Action."],
+    byHand: ["Check V and S. Take the Dash action now. Concentration, up to 10 minutes. Until it ends, you can Dash again as a Bonus Action."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/expeditious-retreat", conditions: [], concentration: true } },
   },
@@ -49,7 +49,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 279
     key: "xphb/glibness", revision: 1, name: "Glibness", book: "XPHB", level: 8, text: "0cer8wdswp7", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard"], components: "1i84upx9yz5" },
-    byHand: ["For 1 hour, on a Charisma check you may replace the number you roll with 15. Magic that tests truth reads you as truthful. Cast a Mystic Arcanum from the sheet."],
+    byHand: ["Check V. For 1 hour, on a Charisma check you may replace the number you roll with 15. Magic that tests truth reads you as truthful. Cast a Mystic Arcanum from the sheet."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/glibness", conditions: [], concentration: false } },
   },
@@ -71,7 +71,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 314
     key: "xphb/see-invisibility", revision: 1, name: "See Invisibility", book: "XPHB", level: 2, text: "1os7igsjvi9", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "1bbfjd2c9cg" },
-    byHand: ["For 1 hour, you see Invisible creatures and objects, and into the Ethereal Plane. The board reveals nothing by itself, so the GM says what you see."],
+    byHand: ["Check V, S and M (talc or a focus). For 1 hour, you see Invisible creatures and objects, and into the Ethereal Plane. The board reveals nothing by itself, so the GM says what you see."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/see-invisibility", conditions: [], concentration: false } },
   },
@@ -100,7 +100,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 340
     key: "xphb/water-breathing", revision: 1, name: "Water Breathing", book: "XPHB", level: 3, text: "2edj36wnxo3", timing: "action", applies: true,
     ordinaryClass: { classes: ["Druid", "Ranger", "Sorcerer", "Wizard"], components: "07uen1svb4q" },
-    byHand: ["Choose up to ten willing creatures within 30 feet, with a clear path to each. For 24 hours, they can breathe underwater and keep their normal breathing. Cast a ritual from the sheet."],
+    byHand: ["Check V, S and M (a reed or a focus). Choose up to ten willing creatures within 30 feet, with a clear path to each. For 24 hours, they can breathe underwater and keep their normal breathing. Cast a ritual from the sheet."],
     targeting: { who: "creature", max: { base: 10, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/water-breathing", conditions: [], concentration: false } },
   },
@@ -108,7 +108,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 340
     key: "xphb/water-walk", revision: 1, name: "Water Walk", book: "XPHB", level: 3, text: "0z0bxbynmyi", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric", "Druid", "Ranger", "Sorcerer"], components: "1rzkfe9n0et" },
-    byHand: ["Choose up to ten willing creatures within 30 feet, with a clear path to each. For 1 hour, they walk on liquids. A Bonus Action passes into or out of the liquid, a fall goes through the surface, and lava still harms them. Cast a ritual from the sheet."],
+    byHand: ["Check V, S and M (cork or a focus). Choose up to ten willing creatures within 30 feet, with a clear path to each. For 1 hour, they walk on liquids. A Bonus Action passes into or out of the liquid, a fall goes through the surface, and lava still harms them. Cast a ritual from the sheet."],
     targeting: { who: "creature", max: { base: 10, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/water-walk", conditions: [], concentration: false } },
   },
