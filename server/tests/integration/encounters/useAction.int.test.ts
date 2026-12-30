@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { restorationCause, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -1761,6 +1761,32 @@ test.skipIf(!pinned)("a player ends just one ally’s Blinded and deferred save,
   await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: ORIN }],
     preset: { name: "Dust", conditions: [{ name: "blinded" }] } } });
   expect((await t.entry(operationId, t.gm)).correction?.ok).toBe(false);
+});
+
+test.skipIf(!pinned)("a correction cannot bring another cause back across a cure or redo a group across a new cause", async () => {
+  const t = await restorationTable();
+  await t.inflict("blinded", ORIN);
+  const dust = async () => t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: ORIN }],
+    preset: { name: "Dust", conditions: [{ name: "poisoned" }] } } });
+  await dust();
+  const { id, revision } = (await t.stored()).effects!.applications[1];
+  await t.send({ type: "effect", values: { type: "remove", applicationId: id, revision } });
+  const dismissal = t.table.operations.at(-1)!.operationId;
+  expect(await t.apply(await t.restore(ORIN))).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  expect((await t.entry(dismissal, t.gm)).correction).toMatchObject({ ok: false, reason: "dependency" });
+  await t.send({ type: "setCurrentHp", values: { targetId: CAPTAIN, hp: 5 } });
+  const group = async (kind: "rewind" | "redo") => (await asToken(t.http
+    .get(`/api/dnd5e/encounters/${t.encounterId}/history/${operationId}/rewind-preview`).query({ kind }), t.gm.token)
+    .expect(200)).body as RewindPreview;
+  const back = await group("rewind");
+  if (!back.ok) throw new Error(JSON.stringify(back));
+  expect(back.preview.targets).toHaveLength(2);
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect(await group("redo")).toMatchObject({ ok: true });
+  await dust();
+  expect(await group("redo")).toMatchObject({ ok: false, reason: "dependency" });
+  expect(await t.left()).toBe(3);
 });
 
 test.skipIf(!pinned)("a private Deafened cure keeps the GM’s replacement across a return and an earlier mark at zero", async () => {

@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import { isBlindnessDeafness } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -435,6 +435,11 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           // Only causes of incapacitation (including unconsciousness) interact
           // with concentration and falls. Independent applications can stack.
           const effect = recipientEffect(app, r);
+          // A cure relied on the absence of other causes. Preserve this dependency
+          // across an earlier removal and a grouped Redo, even for manual effects.
+          if (!r.dormant && [...activeConditions(effect)].some(isRestorationCondition)) {
+            write.add(`linkEdit:restoration:${r.instanceId}`);
+          }
           if (effect.conditions.some(c => c.name === "incapacitated") ||
               effect.implications.some(edge => edge.child === "incapacitated")) {
             read.add(`concentration:${r.instanceId}`);
@@ -636,7 +641,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (rolls.kind === "restore") {
       const { actor, targets: [target] } = actionUse.request.intent;
       read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
-      read.add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
+      read.add(`linkEdit:restoration:${target.instanceId}`).add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
       if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
     }
     if (impairment && rolls.kind === "save") {

@@ -65,14 +65,17 @@ export function isBlindnessDeafness({ cast, snapshot }: EffectApplication) {
     snapshot.variant?.key === "blinded" || snapshot.variant?.key === "deafened";
 }
 
+export function isRestorationCondition(key: string) {
+  return LESSER_RESTORATION.some(name => name.toLowerCase() === key.trim());
+}
+
 /** Never infer the spell from a badge or a matching name. Only the recipient of a
  * verified, unchanged cast can be removed without also ending an unrelated rule. */
 export function restorationCause(board: RosterState, instanceId: number,
   profileOf: (id: number) => IdentityProfile | undefined): RestorationCause | undefined {
   const state = normalizeEffects(board);
   const { badges } = projectEffects(state, instanceId);
-  const causes = [...badges].flatMap(([key, rows]) =>
-    LESSER_RESTORATION.some(name => name.toLowerCase() === key.trim()) ? rows : []);
+  const causes = [...badges].flatMap(([key, rows]) => isRestorationCondition(key) ? rows : []);
   const [cause] = causes;
   if (causes.length !== 1 || cause === "fall" || !("applicationId" in cause)) return;
   const app = state.applications.find(row => row.id === cause.applicationId);

@@ -73,9 +73,9 @@ test("Shocking Grasp ends as the target starts its turn, but an unspent Guiding 
 });
 
 test("Lesser Restoration needs one public, verified cause even when the badge and display name look the same", () => {
-  const state = encounterState([encounterEntity(0), encounterEntity(1)]);
+  const state = encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2)]);
   const board = withRider(state, "blindnessDeafness");
-  const target = (current: typeof board) => actionBoardFacts(current, "run", false, current.entityStates[1],
+  const target = (current: typeof board) => actionBoardFacts(current, "run", false, current.entityStates[2],
     [current.entityStates[1]], () => ({ role: "pc", name: "Lin" }), 1).participants[0];
   const [cast] = board.effects.applications;
   expect(target(board).restoration).toMatchObject({ condition: "blinded", applicationId: cast.id, recipientId: cast.recipients[0].id });
@@ -86,9 +86,17 @@ test("Lesser Restoration needs one public, verified cause even when the badge an
   const unknown = target(unmarked);
   expect(unknown.restoration).toBeUndefined();
   expect(target(hidden)).toEqual(unknown);
+  const older = structuredClone(board);
+  delete older.effects.applications[0].originalTracking;
+  expect(target(older)).toEqual(target(board));
+  older.effects.applications[0].revision++;
+  expect(target(older)).toEqual(unknown);
+  const mixed = structuredClone(board);
+  mixed.effects.applications = [{ ...cast, cast: { name: "huntersMark", printing: "older" } }];
+  expect(target(mixed)).toEqual(unknown);
   const legacy = withRider(encounterState([encounterEntity(0), encounterEntity(1, {
     conditions: [{ name: "Blinded", duration: null, startedOnRound: null }],
-  })]), "blindnessDeafness");
+  }), encounterEntity(2)]), "blindnessDeafness");
   expect(target(legacy)).toEqual(unknown);
   const edited = changeEffects(board.effects, board, { type: "edit", applicationId: cast.id, revision: cast.revision,
     overrides: { saves: [{ ...cast.snapshot.saves[0], dc: { kind: "fixed", value: 17 } }] } });

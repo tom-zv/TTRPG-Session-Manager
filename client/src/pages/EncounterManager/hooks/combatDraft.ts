@@ -274,9 +274,10 @@ export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm:
   const here = (ids: number[]) => ids.filter(id => !away(id));
   const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
+  const lostTarget = value.ids.some(id => gone.includes(id));
   return { ...value, ids: here(value.ids), left: lost(value),
-    ...(value.ids.some(id => gone.includes(id)) && clearAttack(value.use)),
-    ...(value.use?.cure && { use: { ...value.use, cure: undefined } }),
+    ...(lostTarget && clearAttack(value.use)),
+    ...(lostTarget && value.use?.cure && { use: { ...value.use, cure: undefined } }),
     ...(value.use?.marks && { use: { ...value.use, marks: keepOthers(value.use.marks, gone), rolled: keepOthers(value.use.rolled, gone) } }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),
