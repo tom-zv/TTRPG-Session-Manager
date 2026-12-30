@@ -17,7 +17,7 @@ export type AttackModifier = "advantage" | "disadvantage";
 /** A single roll spends both effects even when their dice cancel. Other sources are table facts. */
 export function attackDice(guided: boolean, mocked: boolean, canceled?: AttackModifier) {
   const modifier = guided === mocked ? undefined : guided ? "advantage" : "disadvantage";
-  return { guided, mocked, modifier, rolling: modifier === canceled ? undefined : modifier };
+  return { guided, mocked, modifier, rolling: modifier === canceled ? undefined : modifier } as const;
 }
 
 export function attackRoll(bonus: number, modifier?: AttackModifier, die: Die = rollDie) {
