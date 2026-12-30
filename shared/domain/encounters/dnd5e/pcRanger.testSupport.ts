@@ -22,6 +22,24 @@ export function beastMaster(sheet: PcSheet, form: string | undefined = "beast-of
     choices: form ? [{ key: "branch.primal-companion", selections: [{ key: form, label: form }] }] : [] });
   return rebuilt(sheet, build);
 }
+/** The 2014 Beast Master that either parent borrows, with the answer of its level 3 feature and the companion that answer gave. */
+export function olderMaster(sheet: PcSheet, kind: "phb" | "tce", form = "beast-of-the-land"): PcSheet {
+  const build = structuredClone(sheet.build);
+  const [entry] = build.classes;
+  entry.subclass = { catalogId: printed.olderBeastMaster, name: "Beast Master", choices: [] };
+  const answer = kind === "phb" ? "printed" : "replacement";
+  const choice = "replaces-ranger-s-companion";
+  const name = kind === "phb" ? "Ranger's Companion" : "Primal Companion";
+  const heading = "older-heading" as PcFeatureId;
+  const shared = { classId: entry.id, level: 3, category: "subclass" as const, poolIds: [], paragraphs: [] };
+  build.features = build.features.filter(row => row.id !== companion);
+  build.features.push({ ...shared, id: heading, name: "Beast Master", choices: [{ key: `branch.${choice}`, selections: [{ key: answer, label: name }] }],
+    source: { catalogId: printed.olderHeading, name: "Beast Master", applied: [PC_AWARD_MARK + "subclass:" + entry.id] } },
+  { ...shared, id: companion, name, source: { catalogId: kind === "phb" ? printed.bond : printed.olderCompanion, name },
+    from: { ref: `feature:${heading}`, choice: `${choice}-${answer}` },
+    choices: kind === "tce" ? [{ key: "branch.primal-companion", selections: [{ key: form, label: form }] }] : [] });
+  return rebuilt(sheet, build);
+}
 /** A Warcraft Hunter with two answered weapon masteries: Beast Mastery, or Survival with the borrowed revised subclass. */
 export function petHunter(level = 6, survival = false): PcSheet {
   const base = beastMaster(rangerFixture(level), "");
