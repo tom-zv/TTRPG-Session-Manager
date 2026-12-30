@@ -150,8 +150,8 @@ function checkTargets(targets: readonly UseMember[], board: UseBoard, { targetin
       issues.block("targetKind", "This affects only the one using it.", { instanceId });
       return [];
     }
-    // A player is told to check it at the table, whatever the board knows.
-    if (type && board.seat === "gm" && found.creatureType && !new RegExp(`\\b${type}\\b`, "i").test(found.creatureType)) {
+    // A player is told to check it at the table, whatever the board knows. A swarm is typed by its members, in the plural.
+    if (type && board.seat === "gm" && found.creatureType && !new RegExp(`\\b${type}s?\\b`, "i").test(found.creatureType)) {
       issues.block("targetKind", `This target is not a ${type}.`, { instanceId });
       return [];
     }

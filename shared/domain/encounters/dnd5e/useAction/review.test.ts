@@ -481,7 +481,7 @@ describe("uses that leave a lasting effect", () => {
     } });
     const sheet = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
       play: { ...base.play, preparedSpellIds: [friendship.id] } }), featureCatalog: base.featureCatalog };
-    const seen = [participant(3, { creatureType: "beast" }), participant(4, { creatureType: "humanoid" })];
+    const seen = [participant(3, { creatureType: "Swarm of Tiny Beasts" }), participant(4, { creatureType: "humanoid" })];
     const intent = sheetIntent(sheet, spell("friend"), slot(2), { kind: "save", marks: seen.map(({ instanceId }) => ({ instanceId, mark: "fail" })) }, seen);
     const review = (seat: "gm" | "player") => previewOf(reviewUse(intent, { kind: "pc", sheet, evidence: { from: "sheet" } }, board(seat, seen)));
     expect(review("gm").issues).toEqual([{ code: "targetKind", message: "This target is not a Beast.", instanceId: 4 }]);

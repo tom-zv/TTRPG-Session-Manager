@@ -51,7 +51,8 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
       "Charmed lasts 24 hours. If you or an ally damages any target, the whole spell ends: remove it from every Beast in this cast by hand."],
     school: "enchantment",
     targeting: { who: "beast", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "beast"] },
-    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/animal-friendship", conditions: ["charmed"], concentration: false } },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/animal-friendship", conditions: ["charmed"], concentration: false,
+      reminder: "If the caster or an ally damages any Beast charmed by this cast, the spell ends for all of them." } },
     checksCast: true,
   },
   {

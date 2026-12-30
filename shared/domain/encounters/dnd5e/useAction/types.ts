@@ -187,7 +187,7 @@ export interface UseLasting {
   concentration: boolean;
   /** The preset's variant the caster chose. */
   variantKey?: string;
-  /** Replaces the preset's reminders, for a choice its variants do not hold. */
+  /** Replaces the preset's reminders where they do not say what this cast does. */
   reminder?: string;
   /** The effect stays on a target immune to every one of its conditions, which it does without. */
   keepsImmune?: true;
