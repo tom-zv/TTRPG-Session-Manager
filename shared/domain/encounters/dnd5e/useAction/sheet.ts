@@ -5,7 +5,7 @@ import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
 import { damageFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
-import { blastBonus, printedAgonizingBlast } from "./invocations.js";
+import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -46,10 +46,11 @@ const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: shee
 interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number; needsFocus: boolean }
 
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
-function spellCoverage({ definition, needsFocus }: FoundSpell, sheet: PcSheet) {
+function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
   if (definition.level === 0) {
+    if (tomeGrant(sheet, spell)) notes.push("The caster must be carrying the Book of Shadows.");
     const features = new Set(sheet.build.features.map(feature => feature.source.name));
     const { resolution } = definition;
     if (features.has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");

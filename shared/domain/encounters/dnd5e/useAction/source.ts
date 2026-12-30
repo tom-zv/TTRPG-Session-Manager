@@ -15,7 +15,7 @@ import type { UseBinding, UseRefusal, UseRefusalCode } from "./types.js";
  */
 export type UseEvidence =
   | { from: "sheet" }
-  | { from: "record"; spell: UseSpellRecord | null; agonizing?: UseOptionRecord | null }
+  | { from: "record"; spell: UseSpellRecord | null; agonizing?: UseOptionRecord | null; tome?: UseOptionRecord | null }
   | { from: "record"; option: UseOptionRecord | null };
 
 export type UseSpellRecord = Pick<Spell,

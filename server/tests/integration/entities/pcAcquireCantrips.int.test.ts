@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { PcAcquireRequest, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
+import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
+import { evidenceFor } from "src/services/encounters/dnd5e/prepareActionUse.js";
+import { dnd5ePool } from "src/db.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
@@ -26,8 +29,26 @@ function benefits(request: PcAcquireRequest) {
   return { ...request, keys: request.keys.filter(key => !key.includes(":feature:")) };
 }
 
+async function use(app: Awaited<ReturnType<typeof pinnedWorld>>, sheet: PcSheet, name: string, agonizing?: boolean) {
+  const spell = sheet.calculated.spells.find(row => row.name === name)!;
+  const source = { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id } as const;
+  const offer = pcUseOffer(sheet, source, { from: "sheet" });
+  const db = await dnd5ePool.getConnection();
+  try {
+    const evidence = await evidenceFor(db, { campaignId: app.campaign.id, userId: app.owner.user.id, isGm: false }, sheet, source);
+    if (name === "Toll the Dead" && "tome" in evidence && agonizing === false) {
+      expect(bindPcUse(sheet, source, { kind: "none" }, { ...evidence, tome: null })).toMatchObject({ ok: false, refusal: { code: "modified" } });
+    }
+    const locked = bindPcUse(sheet, source, { kind: "none" }, evidence, agonizing);
+    expect(offer).toMatchObject({ applies: true });
+    expect(locked).toMatchObject({ ok: true, use: { fingerprint: "fingerprint" in offer && offer.fingerprint } });
+    if (!locked.ok) throw new Error(locked.refusal.message);
+    return locked.use.resolution;
+  } finally { db.release(); }
+}
+
 describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
-  test("a Warlock chooses Agonizing Blast on a learned Chill Touch without creating another copy", async () => {
+  test.each(["Chill Touch", "Toll the Dead"])("a Warlock chooses Agonizing Blast on %s without changing other grants", async chosen => {
     const app = await pinnedWorld({ classFile: pinnedClasses(["warlock", "XPHB"]), throughLevel: 2,
       optionalFeatures: records("optionalfeatures.json", "optionalfeature", "Agonizing Blast", "Pact of the Tome") });
     const warlock = await app.option("class", "Warlock");
@@ -50,10 +71,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     const sheet = await app.saved([select(1, tome), benefits(app.asks(before, tome, [
       picks("spells-1-known-_-1", ...targets.map((name): [string, string, { spellId: number }] => [name, name, { spellId: id(name) }])),
     ])), select(2, blast), { optionId: blast.id, classId: ID, keys: [], selections: [
-      picks(blast.choices.find(choice => choice.kind === "spell")!.key, ["new", "Chill Touch", { spellId }]),
+      picks(blast.choices.find(choice => choice.kind === "spell")!.key, ["new", chosen, { spellId: id(chosen) }]),
     ] }]);
     expect(sheet.build.features.find(row => row.source.catalogId === blast.id)).toMatchObject({
-      classId: ID, choices: [{ key: "spell-rule-1-1", selections: [{ spellId }] }],
+      classId: ID, choices: [{ key: "spell-rule-1-1", selections: [{ spellId: id(chosen) }] }],
     });
     expect(sheet.calculated.spells.filter(row => row.spellId === spellId)).toMatchObject([{
       id: "touch", sourceId: "book", ability: "cha", prepared: true, magic: { school: "necromancy", damage: ["necrotic"], attack: true },
@@ -62,7 +83,20 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     expect(pact.classId).toBe(ID);
     const source = sheet.build.spellSources.find(row => row.featureId === pact.id)!;
     expect(source.classId).toBeUndefined();
+    sheet.calculated.abilities.cha.modifier = 3;
+    if (chosen === "Chill Touch") {
+      expect(await use(app, sheet, chosen)).toMatchObject({
+        kind: "attack", melee: true, agonizing: 3, damage: [{ critical: { text: "2d10+3" } }],
+      });
+      expect(await use(app, sheet, chosen, false)).toMatchObject({ damage: [{ critical: { text: "2d10" } }] });
+    } else {
+      expect(await use(app, sheet, chosen)).toMatchObject({
+        kind: "save", agonizing: 3, damage: { roll: { text: "1d8+3" }, woundedRoll: { text: "1d12+3" } },
+      });
+      expect(await use(app, sheet, chosen, false)).toMatchObject({ damage: { woundedRoll: { text: "1d12" } } });
+    }
     for (const name of targets) {
+      if (name !== chosen) expect(await use(app, sheet, name)).not.toHaveProperty("agonizing");
       expect(sheet.calculated.spells.find(row => row.spellId === id(name))).toMatchObject({
         sourceId: source.id, ability: "cha", prepared: true,
         magic: { school: name === "Toll the Dead" ? "necromancy" : "evocation" },
@@ -82,6 +116,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     const feature = sheet.build.features.find(row => row.source.catalogId === legacy.id)!;
     const source = sheet.build.spellSources.find(row => row.featureId === feature.id)!;
     expect(source.classId).toBeUndefined();
+    expect(await use(app, sheet, "Chill Touch")).toMatchObject({ kind: "attack", melee: true });
     expect(sheet.calculated.spells.find(row => row.spellId === id("Chill Touch"))).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "necromancy", attack: true },
     });
@@ -98,6 +133,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     build.classes[0].subclass = pcBuildOrigin(sea);
     const sheet = await app.saved([...acquire, app.asks({ ...start, build }, sea)], { build });
     const source = sheet.build.spellSources.find(row => row.classId === ID)!;
+    expect(await use(app, sheet, "Ray of Frost")).toMatchObject({ kind: "attack", damage: [{ damageType: "cold" }] });
     expect(sheet.calculated.spells.find(row => row.spellId === id("Ray of Frost"))).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "evocation", damage: ["cold"], attack: true },
     });

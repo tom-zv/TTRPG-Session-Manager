@@ -3,7 +3,7 @@ import type { DnD5eEntityState } from "./entity.js";
 import type { UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
-import { heldConcentration, projectEffects } from "./combat/applications.js";
+import { heldConcentration, projectEffects, spellRiders } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
 import type { EffectsState } from "./combat/effectsState.js";
@@ -66,7 +66,8 @@ export function actionBoardFacts(
     seat: gm ? "gm" : "player",
     turn: turnToken(board, runId),
     ownTurn: currentSlot(board)?.memberIds.includes(actor.instanceId) ?? false,
-    actor: { ...actor, conditions: [...actor.conditions ?? [], ...[...effects.badges.keys()].map(name => ({ name }))] },
+    actor: { ...actor, mocked: spellRiders(state, actor.instanceId, "viciousMockery").length > 0,
+      conditions: [...actor.conditions ?? [], ...[...effects.badges.keys()].map(name => ({ name }))] },
     participants: members.filter(row => gm || !row.hidden).map(row => {
       const profile = profileOf(row.templateId);
       return {

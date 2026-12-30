@@ -807,3 +807,24 @@ test("removing a recipient requires reassigning its rays and an all-miss cast se
     { instanceId: GOBLIN, grade: "miss", attackTotal: 19 }, { instanceId: GOBLIN, grade: "miss" }, { instanceId: GOBLIN, grade: "miss" },
   ] });
 });
+
+test("Vicious Mockery changes only the first beam and can be canceled without changing a physical result", async () => {
+  withSpell("eldritchBlast");
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  encounter.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: GOBLIN, targets: [{ instanceId: PC }], preset: { name: "A cruel joke" },
+    cast: { name: "viciousMockery", printing: "revised" },
+  })!;
+  const user = open("phone");
+  const form = await openFromSheet(user, /Eldritch Blast.*Cleric/, "Eldritch Blast action");
+  await choose(user, form, /Goblin/);
+  const first = within(form.getByRole("group", { name: "Beam 1" }));
+  const second = within(form.getByRole("group", { name: "Beam 2" }));
+  expect(first.getByText(/Lower of 2d20/)).toBeVisible();
+  expect(second.queryByText(/Lower of 2d20/)).toBeNull();
+  await user.click(first.getByRole("button", { name: "Miss" }));
+  await user.click(form.getByRole("checkbox", { name: /Advantage cancels/ }));
+  expect(first.queryByText(/Lower of 2d20/)).toBeNull();
+  expect(first.getByRole("button", { name: "Miss" })).toHaveAttribute("aria-pressed", "true");
+});

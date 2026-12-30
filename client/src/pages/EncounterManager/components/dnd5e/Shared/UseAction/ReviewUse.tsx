@@ -1,4 +1,5 @@
 import { FiZap } from "react-icons/fi";
+import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
@@ -103,7 +104,9 @@ export function ReviewUse(props: ChoiceProps) {
   const benefit = buff || kind === "heal" && entry.source.kind === "pcSpell";
   const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
-    ? "Choose a living creature." : undefined;
+    ? "Choose a living creature."
+    : kind === "heal" && !sending && picked.some(member => spellRiders(roster?.effects, member.instanceId, "chillTouch").length)
+      ? "A target can’t regain HP until Chill Touch ends." : undefined;
   const slotHelp = isGm && proposal ? `Send it back so ${actorName} can choose again.` : "If already marked on your sheet, check the box above.";
   let blocked = !targets.ready || !sending && !targets.actions ? "Waiting for the board." :
     handoff.stale(pool?.castLevel, slot && !pool) ??
