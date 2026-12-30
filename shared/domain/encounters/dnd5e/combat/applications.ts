@@ -140,6 +140,11 @@ export function spellRiders(effects: EffectsState | undefined, instanceId: numbe
     app.recipients.some(row => row.instanceId === instanceId && !row.dormant)) ?? [];
 }
 
+/** A temporary restriction is independent of whether the reaction was already spent. */
+export function reactionsBlocked(effects: EffectsState | undefined, instanceId: number) {
+  return spellRiders(effects, instanceId, "armsOfHadar").length > 0;
+}
+
 export function linked(app: EffectApplication, recipient: EffectRecipient) {
   return recipient.overrides.concentration ?? app.snapshot.concentration;
 }

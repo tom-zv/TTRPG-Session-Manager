@@ -21,6 +21,7 @@ const riders = new Map<string, SpellRider>([
   ["core/spells/vicious-mockery", "viciousMockery"],
   ["core/spells/guiding-bolt", "guidingBolt"],
   ["core/spells/shocking-grasp", "shockingGrasp"],
+  ["core/spells/arms-of-hadar", "armsOfHadar"],
 ]);
 
 // Use the same reviewed records as the Effect Library installer. A spell or creature can

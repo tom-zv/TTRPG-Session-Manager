@@ -7,7 +7,7 @@ import { buildPack } from "src/imports/5etools/encounterEffects/spells.js";
 
 /** A saved cast with a renamed display, retaining the reviewed clock and the server's attribution. */
 export function withRider(state: DnD5eEncounterState, name: SpellRider, source = 0, instanceId = 1) {
-  const key = { chillTouch: "chill-touch", viciousMockery: "vicious-mockery", guidingBolt: "guiding-bolt", shockingGrasp: "shocking-grasp" }[name];
+  const key = { armsOfHadar: "arms-of-hadar", chillTouch: "chill-touch", viciousMockery: "vicious-mockery", guidingBolt: "guiding-bolt", shockingGrasp: "shocking-grasp" }[name];
   const { preset } = buildPack([]).effects.find(row => row.key === key)!;
   const board = rosterState(state);
   const effects = changeEffects(normalizeEffects(board), board, {
