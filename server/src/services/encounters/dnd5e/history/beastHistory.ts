@@ -1,4 +1,4 @@
-import type { PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
+import type { BeastTurn, PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { readPcSheetRow, type PcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
@@ -49,44 +49,84 @@ export async function beastStands(db: SqlExecutor, actions: readonly ActionRecor
   return stands;
 }
 
-const health = ({ hp, tempHp, returning, returnRound }: PrimalBeast) => ({ hp, tempHp, returning, returnRound });
+// Magic and attacks compete for the same action. An order carries its maneuver and price,
+// but only the payment of that order links it to the action or bonus it used.
+const turnParts = {
+  action: ["action", "attacks"], bonus: ["bonus"], order: ["order", "cost", "maneuver"],
+  reaction: ["reaction"], markedHit: ["markedHit"], spell: ["spell"],
+} as const satisfies Record<string, readonly (keyof BeastTurn)[]>;
+const health = ["hp", "tempHp", "returning", "returnRound"] as const;
+type Part = keyof typeof turnParts | "health" | "vanished";
+const parts: Part[] = ["vanished", "health", ...Object.keys(turnParts) as (keyof typeof turnParts)[]];
 
-/** An order never owns HP. A revival does, so a later wound cannot be erased to refund the slot.
- * Keep the whole walk of a changed field, including its paired debit, across Rewind and Redo. */
+function value({ beast, vanished }: Body, part: Part) {
+  if (part === "vanished") return vanished;
+  if (part === "health") return health.map(key => beast[key]);
+  return turnParts[part].map(key => beast.turn?.[key]);
+}
+
+/** Use the same boundaries for dependencies between board operations and later private edits. */
+export function beastParts({ before, after }: BeastChange) {
+  return parts.filter(part => !sameJson(value(before, part), value(after, part)));
+}
+
+function restore(state: Body, part: Part, to: Body) {
+  if (part === "vanished") {
+    state.vanished = to.vanished;
+  } else if (part === "health") {
+    for (const key of health) {
+      if (to.beast[key] === undefined) delete state.beast[key];
+      else Object.assign(state.beast, { [key]: to.beast[key] });
+    }
+  } else {
+    const turn = { ...state.beast.turn };
+    for (const key of turnParts[part]) {
+      if (to.beast.turn?.[key] === undefined) delete turn[key];
+      else Object.assign(turn, { [key]: to.beast.turn[key] });
+    }
+    if (Object.keys(turn).length) state.beast.turn = turn;
+    else delete state.beast.turn;
+  }
+}
+
+/** Compare every step before applying any. A mismatch keeps just that field and its
+ * paired payment across the range, including any other fields bought by that payment. */
 export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>> | undefined, ordered: readonly ActionRecord[], replay: FieldReplay) {
   const results = new Map<number, Body>();
+  const edits: (() => void)[] = [];
   for (const action of ordered) {
     const changes = action.beasts ?? [];
     for (const change of replay.redo ? changes : [...changes].reverse()) {
       const { entityId, before, after } = change;
       const stand = stands?.get(entityId);
       const current = stand?.body;
-      const field = replay.field(entityId, "beast/" + before.beast.stamp);
-      field.check(!!current && current.beast.stamp === before.beast.stamp && current.beast.classId === before.beast.classId
-        && current.beast.featureId === before.beast.featureId && stand?.buildRevision === change.buildRevision);
-      if (change.pools || change.cast) field.pair(replay.payment(entityId, action.operationId));
+      const valid = !!current && current.beast.stamp === before.beast.stamp && current.beast.classId === before.beast.classId
+        && current.beast.featureId === before.beast.featureId && stand?.buildRevision === change.buildRevision;
+      const payment = change.pools || change.cast ? replay.payment(entityId, action.operationId) : undefined;
+      payment?.check(valid);
       if (!current) continue;
-      const turn = (state: Body) => [state.beast.turn ?? null, state.vanished];
-      field.walk(turn(current), turn(before), turn(after));
-      const end = replay.redo ? after : before;
-      const beast = { ...(results.get(entityId) ?? current).beast };
-      if (end.beast.turn) beast.turn = end.beast.turn;
-      else delete beast.turn;
-      if (!sameJson(health(before.beast), health(after.beast))) {
-        const hp = replay.field(entityId, "beastHealth/" + before.beast.stamp);
-        hp.pair(field);
-        hp.walk(health(current.beast), health(before.beast), health(after.beast));
-        beast.hp = end.beast.hp;
-        delete beast.returning;
-        delete beast.returnRound;
-        if (end.beast.returning) beast.returning = true;
-        if (end.beast.returnRound !== undefined) beast.returnRound = end.beast.returnRound;
+      const field = (part: Part) => replay.field(entityId, `beast/${before.beast.stamp}/${part}`);
+      for (const part of beastParts(change)) {
+        const step = field(part);
+        step.check(valid);
+        step.walk(value(current, part), value(before, part), value(after, part));
+        if (payment) step.pair(payment);
+        // A turn refresh can also clear a paid order. Restore the cost with it.
+        if (part === "order") {
+          const cost = before.beast.turn?.cost ?? after.beast.turn?.cost;
+          if (cost === "attack" || cost === "bonus") step.pair(field(cost === "attack" ? "action" : "bonus"));
+        }
+        edits.push(() => {
+          if (step.kept) return;
+          const state = results.get(entityId) ?? { ...current, beast: { ...current.beast } };
+          restore(state, part, replay.redo ? after : before);
+          results.set(entityId, state);
+        });
       }
-      results.set(entityId, { beast, vanished: end.vanished });
     }
   }
   return () => {
-    for (const [id, { beast }] of results) if (replay.field(id, "beast/" + beast.stamp).kept) results.delete(id);
+    for (const edit of edits) edit();
     return results;
   };
 }

@@ -19,6 +19,7 @@ import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5
 import type { PreparedDamage } from "../damageRequest.js";
 import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
+import { beastParts } from "./beastHistory.js";
 import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
@@ -624,9 +625,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
   }
-  for (const { instanceId, entityId, pools, cast, before, after } of context.beasts ?? []) {
-    write.add(`beast:${entityId}`);
+  for (const change of context.beasts ?? []) {
+    const { instanceId, entityId, pools, cast, before, after } = change;
+    for (const part of beastParts(change)) write.add(`beast:${entityId}:${part}`);
     if (!pools && !cast) continue;
+    read.add(`beast:${entityId}:vanished`);
+    read.add(`beast:${entityId}:health`);
     observe(find(instanceId));
     read.add("turn");
     for (const key of ["vitals", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);

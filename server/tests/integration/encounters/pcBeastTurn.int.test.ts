@@ -67,6 +67,126 @@ async function secondRanger(t: Awaited<ReturnType<typeof master>>) {
   return { instanceId, templateId, read };
 }
 
+/** A paid action, bonus spell and named reaction on the same Ranger. */
+async function caster() {
+  const t = await master(15);
+  const { app, stamp } = t;
+  await app.hold(sheetSpell("cure", "cure", { spellId: app.printing("Cure Wounds", "XPHB") }),
+    sheetSpell("word", "word", { spellId: app.printing("Healing Word", "XPHB") }),
+    { id: "shield", name: "Shield", source: "XPHB", spellId: app.printing("Shield", "XPHB") });
+  await t.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
+  const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), app.gm.token)
+    .query({ mine: 0 }).expect(200)).body as EncounterHistory;
+  const [{ controllerRevision }] = await getCombatProfiles([app.id]);
+  const actor = { instanceId: 0, templateId: app.id };
+  const reviewedHeal = async (id: "word" | "cure"): Promise<Extract<DnD5eEncounterEvent, { type: "useAction" }>> => {
+    const sheet = await app.read();
+    const spell = sheet.calculated.spells.find(row => row.id === id)!;
+    const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+      { kind: "slot", poolId: "slot:1", marked: false }, { kind: "heal", total: 7 });
+    return { type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision, intent: {
+      ...intent, actor, targets: [actor], turn: turnToken(rosterState(await t.stored()), runId!)!,
+    } } };
+  };
+  const exchange = { type: "order", stamp, order: "strike", cost: "attack" } as const;
+  return { ...t, reviewedHeal, exchange };
+}
+
+describe.skipIf(!existsSync(pinnedData))("Ranger spell timing and independent payments", () => {
+  test.each(["cure", "word"] as const)("reviewed %s reserves its own cost once and leaves the other available", async id => {
+    const t = await caster();
+    const request = await t.reviewedHeal(id);
+    expect(await t.send([request])).toEqual(ok);
+    expect(await t.send([request])).toMatchObject({ success: true, recovered: true });
+    const sheet = await t.app.read();
+    expect(sheet.vitals.currentHp).toBe(12);
+    expect(sheet.play.spent[slot]).toBe(1);
+    await t.refused(() => t.act(id === "cure" ? t.exchange : t.order));
+    if (id === "cure") await t.refused(() => t.act({ type: "attack", stamp: t.stamp }));
+    expect(await t.act(id === "cure" ? t.order : t.exchange)).toEqual(ok);
+  });
+
+  test.each(["cure", "word"] as const)("an earlier order blocks an already reviewed %s with the same cost", async id => {
+    const t = await caster();
+    const request = await t.reviewedHeal(id);
+    expect(await t.act(id === "cure" ? t.exchange : t.order)).toEqual(ok);
+    await t.refused(() => t.send([request]));
+  });
+
+  test("Shield on another turn uses only the Ranger’s reaction and its slot", async () => {
+    const t = await caster();
+    await t.advance();
+    const { revisions, calculated } = await t.app.read();
+    const spell = calculated.spells.find(row => row.id === "shield")!;
+    expect(await t.send([{ type: "useReaction", values: { targetId: 0, key: `spell:${spell.sourceId}:shield`,
+      payment: { kind: "slot", poolId: slot }, override: false,
+      expected: { build: revisions.build, play: revisions.play, reactionUsed: false } } }])).toEqual(ok);
+    expect((await t.stored()).entityStates[0].reactionUsed).toBe(true);
+    expect((await t.app.read()).play.spent[slot]).toBe(1);
+    expect((await t.beast())?.turn).toEqual({ spell: { name: "Shield", at: revisions.play + 1 } });
+    expect(await t.act({ type: "reaction", stamp: t.stamp })).toEqual(ok);
+  });
+
+  test.each(["undo", "rewind"] as const)("%s and redo of a mark leave a separate Cure Wounds intact", async kind => {
+    const t = await caster();
+    expect(await t.cast(await t.free())).toEqual(ok);
+    const anchor = (await t.history())[0].operationId;
+    await t.app.command(await t.paying(1, "Cure Wounds")).expect(200);
+    const spell = (await t.beast())!.turn!.spell;
+    expect(spell?.name).toBe("Cure Wounds");
+    const mark = await t.marks();
+    if (kind === "rewind") await t.board.send({ type: "damage", values: { targetId: t.goblin, amount: 1 } });
+    for (const redo of [false, true]) {
+      if (kind === "undo") await t.correct();
+      else await t.group(anchor, redo ? "redo" : "rewind");
+      const sheet = await t.app.read();
+      expect(await t.marks()).toEqual(redo ? mark : []);
+      expect(spent(sheet).filter(([name]) => name === "Favored Enemy")).toEqual(redo ? [["Favored Enemy", 1]] : []);
+      expect(sheet.play.spent[slot]).toBe(1);
+      expect(sheet.play.primalBeast?.turn).toEqual({ action: "spell", spell, ...(redo && { bonus: true }) });
+    }
+  });
+
+  test("a later exchanged attack on the board survives undoing and redoing the mark", async () => {
+    const t = await caster();
+    expect(await t.cast(await t.free())).toEqual(ok);
+    const anchor = (await t.history())[0].operationId;
+    expect(await t.act(t.exchange)).toEqual(ok);
+    const order = { attacks: 1, order: "strike", cost: "attack" };
+    for (const redo of [false, true]) {
+      const answer = (await t.history()).find(row => row.operationId === anchor)!.correction;
+      if (!answer?.ok) throw new Error(JSON.stringify(answer));
+      expect(await t.send([{ type: "history", values: answer.preview }], answer.preview.version)).toEqual(ok);
+      expect((await t.beast())?.turn).toEqual({ ...order, ...(redo && { bonus: true }) });
+      expect(await t.marks()).toHaveLength(redo ? 1 : 0);
+      expect(spent(await t.app.read())).toEqual(redo ? [["Favored Enemy", 1]] : []);
+    }
+  });
+
+  test("redo cannot restore an exchanged attack over a new Magic action", async () => {
+    const t = await caster();
+    expect(await t.act(t.exchange)).toEqual(ok);
+    await t.correct();
+    const redo = (await t.history()).find(row => row.reversal === null)!.correction;
+    if (!redo?.ok) throw new Error(JSON.stringify(redo));
+    await t.app.command(await t.paying(1, "Cure Wounds")).expect(200);
+    await t.refused(() => t.send([{ type: "history", values: redo.preview }], redo.preview.version));
+    expect((await t.history()).find(row => row.reversal === null)?.correction).toMatchObject({ ok: false });
+  });
+
+  test.each(["bonus", "attack"] as const)("an order paid by %s reverses independently of a later spell", async cost => {
+    const t = await caster();
+    expect(await t.act(cost === "bonus" ? t.order : t.exchange)).toEqual(ok);
+    await t.app.command(await t.paying(1, cost === "bonus" ? "Cure Wounds" : "Healing Word")).expect(200);
+    const turn = (await t.beast())!.turn!;
+    await t.correct();
+    expect((await t.beast())?.turn).toEqual({ spell: turn.spell, ...(cost === "bonus" ? { action: "spell" } : { bonus: true }) });
+    await t.correct();
+    expect((await t.beast())?.turn).toEqual(turn);
+    expect((await t.app.read()).play.spent[slot]).toBe(1);
+  });
+});
+
 describe.skipIf(!existsSync(pinnedData))("a bound revised Beast Master", () => {
   test.each([3, 7])("at %i a bonus maneuver requires Training and a bonus order", async level => {
     const t = await master(level);
@@ -291,6 +411,8 @@ describe.skipIf(!existsSync(pinnedData))("a bound revised Beast Master", () => {
     await t.correct();
     expect((await t.beast())?.hp).toBe(60);
     expect(spent(await t.app.read())).toEqual(paid);
+    await t.hp(1);
+    expect((await t.history()).find(row => row.reversal === null)?.correction).toMatchObject({ ok: false, reason: "resource" });
   }, 60_000);
 
   test.each([false, true])("Rewind and Redo keep a revival paired to its own slot, later independent spend %s", async later => {
@@ -307,6 +429,7 @@ describe.skipIf(!existsSync(pinnedData))("a bound revised Beast Master", () => {
       expect((await t.group(anchor, kind))?.map(row => row.poolId) ?? []).toEqual(later ? [slot] : []);
       const sheet = await t.app.read();
       expect(!!sheet.play.primalBeast?.returning).toBe(later || kind === "redo");
+      expect(sheet.play.primalBeast?.turn?.action).toBe(later || kind === "redo" ? "magic" : undefined);
       expect(sheet.play.spent[slot] ?? 0).toBe(later ? 2 : kind === "redo" ? 1 : 0);
     }
   }, 60_000);
