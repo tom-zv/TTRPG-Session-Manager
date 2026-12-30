@@ -862,17 +862,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {
             if (!this.actionUse) throw new Error("Missing action outcome.");
-            // The first recorded roll spends every outstanding Mockery, even a miss or a fully
-            // prevented hit. Damage on its own (including a save) says nothing about an attack roll.
             const applied: DnD5eEncounterEvent[] = [];
             if (this.actionUse.attack || this.strikes) {
-                const actor = this.actionUse.request.intent.actor.instanceId;
-                for (const app of spellRiders(this.state.effects, actor, "viciousMockery")) {
-                    const change = { type: "remove", applicationId: app.id, revision: app.revision } as const;
-                    this.effect = this.resolveEffect(change);
-                    applied.push(...this.applyBoardStep({ type: "effect", values: change }));
-                }
+                const { actor, targets } = this.actionUse.request.intent;
+                this.spendAttackRider("viciousMockery", actor.instanceId, applied);
                 if (this.strikes) return [...applied, ...this.applySpellAttacks(this.actionUse, this.strikes)];
+                this.spendAttackRider("guidingBolt", targets[0].instanceId, applied);
                 if (this.actionUse.attack === "miss") return applied;
             }
             if (this.reviewedDamage) {
@@ -1032,6 +1027,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
+    /** The roll spends every matching cast, even on a miss or a prevented hit. Resolve it
+     * before damage so a new Guiding Bolt cannot spend its own mark. */
+    private spendAttackRider(name: "viciousMockery" | "guidingBolt", instanceId: number, applied: DnD5eEncounterEvent[]) {
+        for (const app of spellRiders(this.state.effects, instanceId, name)) {
+            const change = { type: "remove", applicationId: app.id, revision: app.revision } as const;
+            this.effect = this.resolveEffect(change);
+            applied.push(...this.applyBoardStep({ type: "effect", values: change }));
+        }
+    }
+
     /** Each hit runs the whole board step before the next attack, including concentration and class effects.
      * A later strike at 0 HP would need a death or death-save ruling, even without automatic burial. */
     private applySpellAttacks(use: NonNullable<NewAction["actionUse"]>, strikes: PreparedStrike[]) {
@@ -1045,6 +1050,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (actor.currentHp <= 0 || actor.inGrave || actor.inReserve || target.currentHp <= 0 || target.inGrave || target.inReserve) {
                 throw new Error("An attack needs a ruling at 0 HP or after a combatant left play. Cast from the sheet and use Damage.");
             }
+            this.spendAttackRider("guidingBolt", targetId, applied);
             if (attack === "miss") {
                 use.strikes.push({ targetId, attack });
                 continue;

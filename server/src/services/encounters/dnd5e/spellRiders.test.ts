@@ -44,3 +44,16 @@ test("a named manual effect cannot grant the rider or supply the server's cast m
   await engine.dispatch(encounterRequest([heal(1)]), gm);
   expect(engine.snapshot().entityStates[1].currentHp).toBe(7);
 });
+
+test("Shocking Grasp ends as the target starts its turn, but an unspent Guiding Bolt lasts through the caster's next turn", async () => {
+  const state = encounterState([encounterEntity(0), encounterEntity(1)]);
+  const engine = new RecordingEncounterEngine(withRider(withRider(state, "guidingBolt"), "shockingGrasp"));
+  const advance = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
+  expect(spellRiders(engine.snapshot().effects, 1, "shockingGrasp")).toHaveLength(1);
+  await advance();
+  expect(spellRiders(engine.snapshot().effects, 1, "shockingGrasp")).toHaveLength(0);
+  await advance();
+  expect(spellRiders(engine.snapshot().effects, 1, "guidingBolt")).toHaveLength(1);
+  await advance();
+  expect(spellRiders(engine.snapshot().effects, 1, "guidingBolt")).toHaveLength(0);
+});

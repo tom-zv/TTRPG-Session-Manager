@@ -2,7 +2,7 @@ import type { EffectContext, EffectEnding, EffectOverrides, EffectPreset, Effect
 import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
-import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState } from "./effectsState.js";
+import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState, SpellRider } from "./effectsState.js";
 import { linkedDamage, settleDamage } from "./linkedDamage.js";
 import type { RosterState } from "./rosterTypes.js";
 import { isExtraTurn } from "./turnSlots.js";
@@ -135,7 +135,7 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
 }
 
 /** Only a reviewed Use grants these riders. The same name or library preset can also be applied by hand. */
-export function spellRiders(effects: EffectsState | undefined, instanceId: number, name: "chillTouch" | "viciousMockery") {
+export function spellRiders(effects: EffectsState | undefined, instanceId: number, name: SpellRider) {
   return effects?.applications.filter(app => app.cast?.name === name &&
     app.recipients.some(row => row.instanceId === instanceId && !row.dormant)) ?? [];
 }

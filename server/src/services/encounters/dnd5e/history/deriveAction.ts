@@ -615,12 +615,17 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (actionUse) {
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
-    // Even a miss depends on the previous attack having spent disadvantage.
+    // A miss still depends on earlier rolls having spent the attacker's Disadvantage
+    // and any Advantage against this particular target.
     if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
+    if (actionUse.attack) read.add(`linkEdit:guidingBolt:${actionUse.request.intent.targets[0].instanceId}`);
     // Every strike checked that both combatants were still up, even on a miss or immunity.
     if (actionUse.strikes) {
       read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
-      for (const { targetId } of actionUse.strikes) read.add(`vitals:${targetId}`);
+      for (const { targetId } of actionUse.strikes) {
+        read.add(`linkEdit:guidingBolt:${targetId}`);
+        read.add(`vitals:${targetId}`);
+      }
     }
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);

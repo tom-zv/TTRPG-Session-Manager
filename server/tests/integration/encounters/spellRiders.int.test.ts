@@ -3,10 +3,12 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -15,15 +17,18 @@ import { dnd5ePool, withTransaction } from "src/db.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { damage, encounterRequest } from "../../fixtures/encounters.js";
-import { LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
+import { CAPTAIN, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
 import { withRider } from "../../fixtures/spellRiders.js";
+import { asToken } from "../../support/http.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { emitWithAck } from "../../support/socket.js";
 
 type Table = Awaited<ReturnType<typeof reactionTable>>;
+type Rider = [name: SpellRider, source?: number, target?: number];
 
-async function resume(t: Table, name: "chillTouch" | "viciousMockery") {
-  const state = withRider(await t.stored(), name);
+async function resume(t: Table, ...riders: Rider[]) {
+  let state = await t.stored();
+  for (const rider of riders) state = withRider(state, ...rider);
   encounterEngineManager.discardEngine(t.encounterId);
   await snapshots.saveSnapshot(t.encounterId, state);
   return t.join(t.gm);
@@ -38,7 +43,7 @@ test("a blocked Land's Aid leaves Wild Shape available and undoing the removal c
     await storePcPlay(db, t.lin, play, { play: original.revisions.play + 1, carry: 0 });
   });
   await t.send(damage(LIN, 6));
-  const gm = await resume(t, "chillTouch");
+  const gm = await resume(t, ["chillTouch"]);
   const player = await t.join(t.mira);
   const before = await t.sheet();
   const heal = () => emitWithAck(player.socket, "encounter:request", encounterRequest([{ type: "useDruid", values: {
@@ -58,7 +63,7 @@ test("a blocked Land's Aid leaves Wild Shape available and undoing the removal c
 
 const spells = join(pinnedData, "spells/spells-xphb.json");
 
-async function caster(name: string, rider: "chillTouch" | "viciousMockery") {
+async function caster(name: string, ...riders: Rider[]) {
   const t = await reactionTable();
   const definition = SPELL_DEFINITIONS.find(row => row.name === name)!;
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
@@ -68,7 +73,7 @@ async function caster(name: string, rider: "chillTouch" | "viciousMockery") {
     levels: [1, 2, 3, 4, 5].map(level => ({ level, classId: "wizard", spells: [] })),
     spellSources: [{ ...build.spellSources[0], spells: [{ id: "spell", name, source: "XPHB", level: definition.level, spellId, availability: "alwaysPrepared" }] }],
   }));
-  const gm = await resume(t, rider);
+  const gm = await resume(t, ...riders);
   await t.advance();
   await gm.waitForVersion((await t.stored()).version);
   const { runId } = JSON.parse(await t.historyText(t.gm)) as EncounterHistory;
@@ -83,7 +88,7 @@ async function caster(name: string, rider: "chillTouch" | "viciousMockery") {
 }
 
 test.skipIf(!existsSync(spells))("a blocked second target leaves both Mass Healing Word recipients and the slot unchanged", async () => {
-  const { t, gm, base, controllerRevision } = await caster("Mass Healing Word", "chillTouch");
+  const { t, gm, base, controllerRevision } = await caster("Mass Healing Word", ["chillTouch"]);
   await gm.send([damage(LIN, 8), damage(ORIN, 8)]);
   const before = await t.stored();
   const sheet = await t.sheet();
@@ -103,17 +108,21 @@ test.skipIf(!existsSync(spells))("a blocked second target leaves both Mass Heali
   expect((await t.sheet()).play.spent).toMatchObject({ "slot:3": 1 });
 });
 
-test.skipIf(!existsSync(spells)).each(["miss", "hit", "beams"])("Mockery is spent on the first recorded attack (%s), with its own Undo and Redo", async grade => {
-  const { t, gm, base, controllerRevision } = await caster(grade === "beams" ? "Eldritch Blast" : "Fire Bolt", "viciousMockery");
+test.skipIf(!existsSync(spells)).each(["miss", "hit", "beams"])("Mockery and both Guiding Bolts are spent together (%s), including Undo and Redo", async grade => {
+  const { t, gm, base, controllerRevision } = await caster(grade === "beams" ? "Eldritch Blast" : "Fire Bolt",
+    ["viciousMockery"], ["guidingBolt", CAPTAIN, ORIN], ["guidingBolt", LIN, ORIN]);
   await gm.send({ type: "damage", values: { targetId: ORIN, amount: 1, source: { kind: "combatant", instanceId: LIN } } });
-  const waiting = async () => spellRiders((await t.stored()).effects, LIN, "viciousMockery").length;
-  expect(await waiting()).toBe(1);
-  const miss = { instanceId: ORIN, grade: "miss" } as const;
+  const waiting = ({ effects }: typeof gm.state) =>
+    [spellRiders(effects, LIN, "viciousMockery").length, spellRiders(effects, ORIN, "guidingBolt").length];
+  expect(waiting(await t.stored())).toEqual([1, 2]);
   const attack = (again = false) => {
+    // A later attack against someone else still depended on Mockery being spent.
+    const target = again ? base.actor : { instanceId: ORIN, templateId: t.orin };
+    const miss = { instanceId: target.instanceId, grade: "miss" } as const;
     const values: UseActionRequest = {
       useId: crypto.randomUUID(), controllerRevision,
       intent: { ...base, payment: { kind: "none" },
-        targets: [{ instanceId: ORIN, templateId: t.orin }],
+        targets: [target],
         rolls: grade === "beams" ? { kind: "attacks", attacks: [miss, miss] }
           : grade === "hit" && !again ? { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } }
           : { kind: "attack", grade: "miss" } },
@@ -123,17 +132,84 @@ test.skipIf(!existsSync(spells)).each(["miss", "hit", "beams"])("Mockery is spen
     return gm.send({ type: "useAction", values });
   };
   await attack();
-  expect(await waiting()).toBe(0);
+  expect(waiting(await t.stored())).toEqual([0, 0]);
   const spent = gm.operations.at(-1)!.operationId;
   const correction = async () => (await t.entries(t.gm, { undone: "show" })).find(row => row.operationId === spent)?.correction;
-  for (const expected of [1, 0]) {
+  for (const expected of [[1, 2], [0, 0]]) {
     const step = await correction();
     if (!step?.ok) throw new Error(JSON.stringify(step));
     expect(await t.correct(gm, step.preview)).toEqual({ success: true });
     await gm.waitForVersion(step.preview.version + 1);
-    expect(await waiting()).toBe(expected);
-    expect(spellRiders(gm.state.effects, LIN, "viciousMockery")).toHaveLength(expected);
+    expect(waiting(await t.stored())).toEqual(expected);
+    expect(waiting(gm.state)).toEqual(expected);
   }
   await attack(true);
   expect(await correction()).toMatchObject({ ok: false, reason: "dependency" });
+});
+
+test.skipIf(!existsSync(spells)).each(["Fire Bolt", "Eldritch Blast"])(
+  "only a later attack against the marked target blocks restoring Guiding Bolt (%s)", async name => {
+    const { t, gm, base, controllerRevision } = await caster(name, ["guidingBolt", CAPTAIN, ORIN]);
+    const miss = (instanceId: number) => ({ instanceId, grade: "miss" as const });
+    const attack = (target: UseMember) => {
+      const beams = name === "Eldritch Blast";
+      const targets = beams && target.instanceId !== LIN ? [base.actor, target] : [target];
+      const values: UseActionRequest = {
+        useId: crypto.randomUUID(), controllerRevision, ...(beams && { attackDefenses: [] }),
+        intent: { ...base, payment: { kind: "none" }, targets,
+          rolls: beams ? { kind: "attacks", attacks: [miss(LIN), miss(target.instanceId)] }
+            : { kind: "attack", grade: "miss" } },
+      };
+      return gm.send({ type: "useAction", values });
+    };
+    const orin = { instanceId: ORIN, templateId: t.orin };
+    await attack(orin);
+    const spent = gm.operations.at(-1)!.operationId;
+    const correction = async () => (await t.entries(t.gm)).find(row => row.operationId === spent)?.correction;
+    await attack(base.actor);
+    expect(await correction()).toMatchObject({ ok: true });
+    await attack(orin);
+    expect(await correction()).toMatchObject({ ok: false, reason: "dependency" });
+  });
+
+test.skipIf(!existsSync(spells))("rays spend Guiding Bolt in attack order, including a self miss and a repeated target", async () => {
+  const { t, gm, base, controllerRevision } = await caster("Scorching Ray",
+    ["guidingBolt", CAPTAIN, LIN], ["guidingBolt", LIN, ORIN], ["guidingBolt", ORIN, CAPTAIN]);
+  const orin = { targetId: ORIN, status: "known" as const, defenses: [] };
+  const values: UseActionRequest = {
+    useId: crypto.randomUUID(), controllerRevision, attackDefenses: [orin, orin],
+    intent: { ...base, payment: { kind: "slot", poolId: "slot:2", marked: false },
+      targets: [base.actor, { instanceId: ORIN, templateId: t.orin }],
+      rolls: { kind: "attacks", attacks: [
+        { instanceId: ORIN, grade: "critical", damage: 7 },
+        { instanceId: LIN, grade: "miss" },
+        { instanceId: ORIN, grade: "hit", damage: 4 },
+      ] } },
+  };
+  await gm.send({ type: "useAction", values });
+  const events = gm.operations.at(-1)!.appliedEvents;
+  expect(events).toMatchObject([
+    { type: "effectChange", values: { affectedIds: [ORIN] } },
+    { type: "damage", values: { targetId: ORIN, amount: 7 } },
+    { type: "effectChange", values: { affectedIds: [LIN] } },
+    { type: "damage", values: { targetId: ORIN, amount: 4 } },
+  ]);
+  const { effects } = await t.stored();
+  expect(spellRiders(effects, CAPTAIN, "guidingBolt")).toHaveLength(1);
+});
+
+test.skipIf(!existsSync(spells))("an immune target spends Guiding Bolt even when the hit deals no damage", async () => {
+  const { t, gm, base, controllerRevision } = await caster("Fire Bolt", ["guidingBolt", ORIN, CAPTAIN]);
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.captain}?campaignId=${t.campaign.id}`), t.gm.token)
+    .send({ data: { immunities: [{ damageType: "fire" }] } }).expect(200);
+  const values: UseActionRequest = {
+    useId: crypto.randomUUID(), controllerRevision,
+    defenses: { targetId: CAPTAIN, status: "known", defenses: [{ kind: "immunity", damageType: "fire" }] },
+    intent: { ...base, payment: { kind: "none" }, targets: [{ instanceId: CAPTAIN, templateId: t.captain }],
+      rolls: { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } } },
+  };
+  await gm.send({ type: "useAction", values });
+  const state = await t.stored();
+  expect(state.entityStates[CAPTAIN].currentHp).toBe(30);
+  expect(spellRiders(state.effects, CAPTAIN, "guidingBolt")).toHaveLength(0);
 });

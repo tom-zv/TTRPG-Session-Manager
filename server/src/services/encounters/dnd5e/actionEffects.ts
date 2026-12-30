@@ -1,6 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { conditionOutcome } from "shared/domain/encounters/dnd5e/useAction/conditionOutcome.js";
 import type { UsePreview } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -14,6 +15,13 @@ export type ActionEffect = {
   change: Apply | Extract<EffectChange, { type: "endConcentration" }>;
   context?: EffectContext;
 };
+
+const riders = new Map<string, SpellRider>([
+  ["core/spells/chill-touch", "chillTouch"],
+  ["core/spells/vicious-mockery", "viciousMockery"],
+  ["core/spells/guiding-bolt", "guidingBolt"],
+  ["core/spells/shocking-grasp", "shockingGrasp"],
+]);
 
 // Use the same reviewed records as the Effect Library installer. A spell or creature can
 // be imported on its own, before the group has installed any effect packs.
@@ -68,8 +76,7 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
     return;
   }
   const preset = await actionPreset(db, viewer, lasting.preset);
-  const name = lasting.preset === "core/spells/chill-touch" ? "chillTouch"
-    : lasting.preset === "core/spells/vicious-mockery" ? "viciousMockery" : undefined;
+  const name = riders.get(lasting.preset);
   return {
     change: { type: "apply", source, targets, ...preset,
       ...(name && { cast: { name, printing: "revised" } }),
