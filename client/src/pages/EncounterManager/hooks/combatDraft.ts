@@ -31,6 +31,7 @@ export interface ActionDraft {
   agonizing?: boolean;
   impairment?: UseIntent["impairment"];
   damageType?: UseIntent["damageType"];
+  choice?: UseIntent["choice"];
   cure?: RestorationCause;
   /** HP category when the GM entered a variable damage roll. */
   wounded?: boolean;

@@ -1,4 +1,5 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
+import { choiceName } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { actionName, conditionList } from "./actionKinds.js";
 
 export const proposalAction = ({ intent }: Pick<ActionProposal, "intent">) => actionName(intent.definition.key);
@@ -14,6 +15,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
     (intent.impairment || intent.damageType) && conditionList([intent.impairment ?? intent.damageType!]),
+    intent.choice && choiceName(intent.definition.key, intent.choice),
     rolls.kind === "restore" && rolls.cause && `End ${conditionList([rolls.cause.condition])}`,
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],

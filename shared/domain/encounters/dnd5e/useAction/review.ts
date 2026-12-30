@@ -51,6 +51,16 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
   if (!sameJson(definition, intent.definition) || fingerprint !== intent.fingerprint) {
     return refused("changed", "The rules of this use changed. Start it again.");
   }
+  if (intent.choice !== undefined) {
+    const { resolution } = bound.use;
+    const choice = spellDefinition(bound.use.definition.key)?.choice;
+    const option = choice?.options.find(entry => entry.key === intent.choice);
+    if (!choice || !option || resolution.kind !== "buff" || intent.impairment !== undefined || intent.damageType !== undefined) {
+      return refused("changed", "This use does not offer that choice.");
+    }
+    const picked = choice.reminder ? { reminder: choice.reminder(option.label) } : { variantKey: option.key };
+    return { ok: true, use: { ...bound.use, resolution: { ...resolution, lasting: { ...resolution.lasting, ...picked } } } };
+  }
   if (intent.impairment !== undefined) {
     const { resolution } = bound.use;
     if (definition.key !== "xphb/blindness-deafness" || resolution.kind !== "save" || !resolution.lasting) {
@@ -388,6 +398,8 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);
+  const choice = spellDefinition(use.definition.key)?.choice;
+  if (choice && intent.choice === undefined) issues.ask(`Choose the ${choice.label.toLowerCase()} for this cast.`);
   // The caster's own damage could end the concentration this same cast begins.
   if (use.resolution.kind === "save" && use.resolution.damage && use.resolution.lasting?.concentration && targets.some(target => sameMember(target, board.actor))) {
     issues.block("answer", `${use.name} on yourself also tests its concentration. Resolve it with the sheet, Damage and Effect.`, { instanceId: board.actor.instanceId });

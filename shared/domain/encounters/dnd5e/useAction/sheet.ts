@@ -114,7 +114,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
   }
-  if (definition.level === 0 && definition.resolution.kind !== "stabilize" && definition.key !== "xphb/blade-ward") {
+  if (definition.level === 0 && definition.resolution.kind !== "stabilize" && definition.resolution.kind !== "buff") {
     if (tomeGrant(sheet, spell)) notes.push("The caster must be carrying the Book of Shadows.");
     const features = new Set(sheet.build.features.map(feature => feature.source.name));
     const { resolution } = definition;
@@ -157,13 +157,14 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
       return refused("modified", definition.level === 0 ? "Only an ordinary class cantrip choice is supported. Resolve this grant on the sheet."
         : "Only an ordinary class level choice paid with a spell slot is supported. Resolve this grant on the sheet.");
     }
-    if (!sameComponents(spell, evidence, definition.ordinaryClass.components)) return refused("edited", EDITED);
+    const { components, consumed } = definition.ordinaryClass;
+    if (!sameComponents(spell, evidence, components, consumed)) return refused("edited", EDITED);
   }
   if (definition.resolution.kind === "stabilize" && (!levelChoice(sheet, spell, ["Cleric", "Druid"]) || stabilizationChanges(sheet.build))) {
     return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
   }
-  // Neither cantrip deals damage. Arcane Ward requires a slot, so an ordinary Blade Ward does not trigger it.
-  if (definition.resolution.kind === "stabilize" || definition.key === "xphb/blade-ward") {
+  // These cantrips deal no damage. Arcane Ward requires a slot, so an ordinary cantrip does not trigger it.
+  if (definition.resolution.kind === "stabilize" || definition.level === 0 && definition.resolution.kind === "buff") {
     return { ok: true, value: { spell, definition, fingerprint: definition.text, bonus: 0, needsFocus: false } };
   }
   const bonus = definition.level === 0 ? blastBonus(sheet, spell, evidence) : 0;

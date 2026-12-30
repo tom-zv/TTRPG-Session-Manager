@@ -1,0 +1,19 @@
+import { PC_SKILL_ABILITIES } from "../../pcSheet.js";
+import type { UseChoice } from "../types.js";
+
+const options = (keys: readonly string[]) =>
+  keys.map(key => ({ key, label: key.replace(/\b(?!of\b)\w/g, letter => letter.toUpperCase()) }));
+
+export const ENERGY_CHOICE: UseChoice = { label: "Damage type", options: options(["acid", "cold", "fire", "lightning", "thunder"]) };
+
+export const ABILITY_CHOICE: UseChoice = { label: "Ability", options: options(["strength", "dexterity", "intelligence", "wisdom", "charisma"]) };
+
+export const SKILL_CHOICE: UseChoice = {
+  label: "Skill", options: options(Object.keys(PC_SKILL_ABILITIES)), reminder: skill => `Add 1d4 to ${skill} checks.`,
+};
+
+export const RESISTANCE_CHOICE: UseChoice = {
+  label: "Damage type",
+  options: options(["acid", "bludgeoning", "cold", "fire", "lightning", "necrotic", "piercing", "poison", "radiant", "slashing", "thunder"]),
+  reminder: type => `Reduce ${type} damage taken by 1d4, once per turn.`,
+};

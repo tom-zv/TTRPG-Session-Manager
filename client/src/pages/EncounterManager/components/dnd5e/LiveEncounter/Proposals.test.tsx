@@ -504,6 +504,67 @@ test("a returned Spare the Dying reopens only the player's target and goes back 
     intent: { rolls: { kind: "stabilize" }, targets: sent.intent.targets } }]));
 });
 
+/** Mira's Guidance on the Goblin, whom the player cannot bless without the GM. */
+function guidance() {
+  const spell = sheetSpell("guidance", "guide", { availability: "learned" });
+  const base = mira({ instanceId: PC, build: build => {
+    build.classes[0].origin.applied = [pcSpellMark(spell.id, "level", 1, "classLevel")];
+    build.spellSources[0].origin = { name: "Cleric", book: "XPHB", catalogId: build.classes[0].origin.catalogId };
+    build.playChoices = { actions: { [`spell:${CLERIC}:${spell.id}`]: true } };
+    build.spellSources[0].spells.push(spell);
+  } });
+  const current = { ...base, context: sheet.context };
+  server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(current)));
+  const row = proposal();
+  const intent = sheetIntent(current, { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id }, { kind: "none" }, { kind: "buff" });
+  return { ...row, castLevel: 0, dc: undefined,
+    intent: { ...intent, choice: "stealth", actor: row.intent.actor, turn: row.intent.turn, targets: row.intent.targets } };
+}
+
+test("a player picks Guidance's skill before it can be sent", async () => {
+  guidance();
+  joined(false);
+  const user = open("phone");
+  const form = await openFromSheet(user, /Guidance.*Cleric/, "Guidance action");
+  await choose(user, form, /Goblin/);
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  expect(form.getByText("Choose the skill for this cast.")).toBeVisible();
+  await user.selectOptions(form.getByRole("combobox", { name: "Skill" }), "Sleight of Hand");
+  await user.click(send);
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: {
+    choice: "sleight of hand", targets: [{ instanceId: GOBLIN }],
+  } }]));
+});
+
+test("a returned Guidance keeps its skill and target while the player changes the skill", async () => {
+  const sent = guidance();
+  proposals = [{ ...sent, status: "returned", revision: 2 }];
+  const user = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "Fix Guidance" }));
+  const form = within(await screen.findByRole("region", { name: "Guidance action" }));
+  const skill = form.getByRole("combobox", { name: "Skill" });
+  expect(skill).toHaveDisplayValue("Stealth");
+  await user.selectOptions(skill, "Arcana");
+  await user.click(form.getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", revision: 2,
+    intent: { choice: "arcana", targets: sent.intent.targets } }]));
+});
+
+test("the GM reads the chosen skill and applies it unchanged", async () => {
+  proposals = [guidance()];
+  joined(false);
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Guidance/ }));
+  const form = within(await screen.findByRole("region", { name: "Guidance action" }));
+  expect(form.getByText("Stealth")).toBeVisible();
+  expect(form.queryByRole("combobox", { name: "Skill" })).toBeNull();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()[0]?.requestedEvents).toMatchObject([{ type: "useAction",
+    values: { proposalRevision: 1, intent: { choice: "stealth" } } }]));
+});
+
 function withSpell(key: "fireBolt" | "sacredFlame" | "massWord" | "scorchingRay" | "eldritchBlast", spent = {}) {
   const spell = sheetSpell(key, key);
   const base = mira({ instanceId: PC, spent, build: build => {

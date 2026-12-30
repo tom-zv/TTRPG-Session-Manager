@@ -380,6 +380,28 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     expect(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
   });
 
+  test.each([
+    ["Protection from Energy", 3, "Ranger", "wis", 10, undefined, true, false],
+    ["Enhance Ability", 2, "Bard", "cha", 8, "Transmutation Adept", true, false],
+    ["Stoneskin", 4, "Druid", "wis", 8, "Empowered Transmutation", true, true],
+    ["True Seeing", 6, "Cleric", "wis", 8, "Expert Divination", false, true],
+  ] as const)("%s records a benefit from an ordinary rank %i %s choice", async (title, rank, name, ability, hitDie, rider, concentration, consumed) => {
+    const { sheet, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
+    const castLevel = Math.max(3, rank);
+    const poolId = sheet.calculated.pools.find(pool => pool.id === `slot:${castLevel}`)!.id;
+    const payment = { kind: "slot", poolId, marked: false } as const;
+    expect(offer).toMatchObject({ applies: true, timing: "action" });
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: true, use: { castLevel,
+      targeting: { who: "creature", max: title === "Enhance Ability" ? 2 : 1 }, resolution: { kind: "buff", lasting: { concentration } } } });
+    if (!("spell" in evidence) || !evidence.spell) throw new Error("Missing " + title);
+    expect(evidence.spell.materialConsumed).toBe(consumed);
+    const edited = { ...evidence, spell: { ...evidence.spell, materialConsumed: !consumed } };
+    expect(bindPcUse(sheet, source, payment, edited)).toMatchObject({ ok: false, refusal: { code: "edited" } });
+    const build = rider ? { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } : sheet.build;
+    expect(bindPcUse({ ...sheet, build }, source, payment, evidence))
+      .toMatchObject(rider ? { ok: false, refusal: { code: "modified" } } : { ok: true });
+  });
+
   test.each([["Sorcerer", "cha"], ["Wizard", "int"]])("a %s uses the exact False Life grant even for an already marked slot", async (name, ability) => {
     const { sheet, source, evidence, spell } = await classSpellChoice("False Life", name, ability, 6, 1);
     if (!("spell" in evidence) || !evidence.spell) throw new Error("Missing False Life");
@@ -566,6 +588,15 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     sheet.calculated.spells.pop();
     sheet.build.spellSources.find(row => row.id === source.sourceId)!.featureId = "gift" as PcFeatureId;
     expect(cast()).toMatchObject({ ok: false, refusal: { code: "modified" } });
+  });
+
+  test.each([["Cleric", "Guidance"], ["Druid", "Resistance"]] as const)("a %s can use %s at will from the level-one choice", async (name, title) => {
+    const { app, cantrip } = await ordinary(name, title);
+    const sheet = await app.read();
+    const { source, evidence, offer } = await binding(app, sheet, cantrip.name);
+    expect(offer).toMatchObject({ applies: true, payments: [] });
+    expect(bindPcUse(sheet, source, { kind: "none" }, evidence)).toMatchObject({ ok: true, use: { castLevel: 0,
+      targeting: { who: "creature", max: 1 }, resolution: { kind: "buff", lasting: { concentration: true } } } });
   });
 
   test("a Wizard casts Shocking Grasp at will from the level-one choice", async () => {

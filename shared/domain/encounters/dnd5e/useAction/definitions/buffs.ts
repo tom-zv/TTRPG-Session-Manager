@@ -1,4 +1,5 @@
 import type { SpellDefinition } from "../definitions.js";
+import { ABILITY_CHOICE, ENERGY_CHOICE, RESISTANCE_CHOICE, SKILL_CHOICE } from "./choices.js";
 
 export const BUFF_SPELLS: readonly SpellDefinition[] = [
   {
@@ -38,6 +39,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V, S and touch. For 8 hours, the first drop to 0 HP leaves 1 HP, or one instant death without damage is stopped, and then the spell ends."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/death-ward", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 268
+    key: "xphb/enhance-ability", revision: 1, name: "Enhance Ability", book: "XPHB", level: 2, text: "1m86sglcl26", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric", "Druid", "Ranger", "Sorcerer", "Wizard"], components: "26zd0wqzc0p" },
+    choice: ABILITY_CHOICE,
+    byHand: ["Check V, S, M (fur, a feather or a focus) and touch. Concentration, up to 1 hour; each target has Advantage on checks with the chosen ability. One ability covers every target here. If targets need different abilities, cast on the sheet and use Effect."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/enhance-ability", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 270
@@ -88,6 +98,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/greater-invisibility", conditions: ["invisible"], concentration: true } },
   },
   {
+    // PHB 2024 p. 282
+    key: "xphb/guidance", revision: 1, name: "Guidance", book: "XPHB", level: 0, text: "21p9zwyyj4e", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid"], components: "17g64q4awoz" },
+    choice: SKILL_CHOICE,
+    byHand: ["Check V, S, touch and willingness. Concentration, up to 1 minute; add 1d4 to ability checks using the chosen skill."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/guidance", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 289
     key: "xphb/invisibility", revision: 1, name: "Invisibility", book: "XPHB", level: 2, text: "047vazsgcg3", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "00x89tc68gk" },
@@ -128,6 +147,24 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/mind-blank", conditions: [], concentration: false } },
   },
   {
+    // PHB 2024 p. 309
+    key: "xphb/protection-from-energy", revision: 1, name: "Protection from Energy", book: "XPHB", level: 3, text: "1kvp7fje9so", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid", "Ranger", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    school: "abjuration", choice: ENERGY_CHOICE,
+    byHand: ["Check V, S, touch and willingness. Concentration, up to 1 hour; apply Resistance to the chosen damage type at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/protection-from-energy", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 312
+    key: "xphb/resistance", revision: 1, name: "Resistance", book: "XPHB", level: 0, text: "2743ce0feen", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid"], components: "17g64q4awoz" },
+    choice: RESISTANCE_CHOICE,
+    byHand: ["Check V, S, touch and willingness. Concentration, up to 1 minute; once per turn, subtract 1d4 from damage of the chosen type."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/resistance", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 314
     key: "xphb/see-invisibility", revision: 1, name: "See Invisibility", book: "XPHB", level: 2, text: "1os7igsjvi9", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "1bbfjd2c9cg" },
@@ -150,11 +187,27 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/spider-climb", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 321
+    key: "xphb/stoneskin", revision: 1, name: "Stoneskin", book: "XPHB", level: 4, text: "0xlxi3hivkq", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Ranger", "Sorcerer", "Wizard"], components: "1zs4z7zuvng", consumed: true },
+    byHand: ["Check V, S, M (diamond dust worth 100+ GP), touch and willingness. The cast consumes the dust, so take it off the sheet’s inventory. Concentration, up to 1 hour; apply Resistance to Bludgeoning, Piercing and Slashing at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/stoneskin", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 334
     key: "xphb/tongues", revision: 1, name: "Tongues", book: "XPHB", level: 3, text: "1r5utiv0bao", timing: "action", applies: true,
     byHand: ["For 1 hour, the target understands spoken and signed languages. Creatures that know a language understand its speech and signs."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/tongues", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 336
+    key: "xphb/true-seeing", revision: 1, name: "True Seeing", book: "XPHB", level: 6, text: "1znmqtal9f2", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric", "Sorcerer", "Warlock", "Wizard"], components: "1pzo26v5ody", consumed: true },
+    byHand: ["Check V, S, M (mushroom powder worth 25+ GP), touch and willingness. The cast consumes the powder, so take it off the sheet’s inventory. For 1 hour, it has Truesight out to 120 feet. The board reveals nothing by itself, so the GM says what it sees."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/true-seeing", conditions: [], concentration: false } },
   },
   {
     // PHB 2024 p. 340

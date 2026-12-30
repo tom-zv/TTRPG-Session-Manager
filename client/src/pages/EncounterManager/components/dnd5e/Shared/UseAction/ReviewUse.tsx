@@ -3,7 +3,7 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -13,6 +13,7 @@ import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, AttackModifiers, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
 import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { CastChoice } from "./CastChoice.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -102,6 +103,7 @@ export function ReviewUse(props: ChoiceProps) {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,
     targets: picked.map(copy), rolls,
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
+    ...(use.choice && { choice: use.choice }),
     ...(consent.replaces && { replaces: consent.replaces }),
   };
   // Keep the formula visible at zero. Only the player's explicit mark can enable Apply.
@@ -244,6 +246,7 @@ export function ReviewUse(props: ChoiceProps) {
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: intent.turn.runId, useId: request.useId });
   };
   const locked = isGm && !!proposal;
+  const castChoice = spellDefinition(definition.key)?.choice;
   const coverage = preview?.use.coverage;
   const max = preview?.use.targeting.max;
   const massHeal = kind === "heal" && max != null && max > 1;
@@ -285,7 +288,8 @@ export function ReviewUse(props: ChoiceProps) {
       <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided} wards={wards}
         change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
     </>}
-    modifiers={attacking && <AttackModifiers dice={dice} change={canceled => change({ canceled })} />}
+    modifiers={attacking ? <AttackModifiers dice={dice} change={canceled => change({ canceled })} />
+      : castChoice && <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />}
     attack={resolution?.kind === "attack" && !ruling ? {
       dice: [attackFormula(resolution.bonus, dice.rolling, bladeWard), use.rolledAttack].filter(Boolean).join(" · "),
       value: use.attackTotal ?? "", change: changeAttack,

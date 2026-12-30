@@ -4,9 +4,9 @@ import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { asToken } from "../../support/http.js";
 import { CAPTAIN, LIN, ORIN } from "../../fixtures/reactionTable.js";
-import { pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
+import { classCantrip, pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
 
-// Timed benefits from real level choices: self only or willing creatures, concentration and Undo.
+// Timed benefits from real level choices: self only or willing creatures, a choice at cast, concentration and Undo.
 
 async function caster(name: string, rank: number, klass: "Wizard" | "Cleric" | "Bard" = "Wizard", highest = rank) {
   const { t, grant } = await preparedCaster(klass, name, rank, 2 * highest - 1);
@@ -132,4 +132,39 @@ test.skipIf(!pinned)("Invisibility from a level 3 slot hides two allies and repl
   expect([await t.apps(), await t.left(3)]).toEqual([ward.apps, before[1]]);
   await t.reverse(operation);
   expect([await t.apps(), await t.left(3)]).toEqual([applied, before[1] - 1]);
+});
+
+async function energy() {
+  const t = await caster("Protection from Energy", 3, "Cleric");
+  return { t, use: t.cast([CAPTAIN]) };
+}
+async function skill() {
+  const t = await classCantrip("Cleric", "Guidance", { kind: "buff" });
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  return { t: { ...t, apps }, use: t.cast(CAPTAIN) };
+}
+
+test.skipIf(!pinned).each([
+  ["Protection from Energy · Fire", energy, "fire", "cold", { variant: { key: "fire", name: "Fire" },
+    reminders: [{ context: "active", text: "Resist damage of type fire." }] }],
+  ["Guidance · Stealth", skill, "stealth", "arcana", { reminders: [{ context: "active", text: "Add 1d4 to Stealth checks." }] }],
+] as const)("%s keeps the caster's choice through approval, Undo and Redo", async (label, setup, choice, other, snapshot) => {
+  const { t, use } = await setup();
+  const chosen = { ...use, intent: { ...use.intent, choice } };
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  const { useId, controllerRevision, intent } = chosen;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+
+  expect(await t.apply({ ...chosen, intent: { ...intent, choice: other }, proposalRevision: 1 }, t.table)).toMatchObject({ success: false });
+  expect(await t.apps()).toEqual([]);
+  expect(await t.apply({ ...chosen, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }], snapshot: { concentration: true, ...snapshot } }]);
+  const { operationId } = t.table.operations.at(-1)!;
+  expect((await t.entry(operationId)).summary).toContain(label);
+  await t.reverse(operationId, true);
+  expect(await t.apps()).toEqual([]);
+  await t.reverse(operationId, true);
+  expect(await t.apps()).toEqual(applied);
 });

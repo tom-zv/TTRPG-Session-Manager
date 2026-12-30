@@ -41,13 +41,14 @@ export function spellCopyText({ name, source, level, details }: PcSpell): string
 export const spellRecordText = (spell: UseSpellRecord): string => useFingerprint(spell.name, spell.source, spell.level,
   spell.castingTime, spell.range, spell.duration, spell.concentration, spell.description, spell.higherLevels ?? "");
 
-/** Compare the material and price as acquired, separately from the description. These casts consume nothing. */
-export function sameComponents(spell: PcSpell, evidence: UseEvidence, expected: string) {
+/** Compare the material and price as acquired, separately from the description, and whether the cast uses it up. */
+export function sameComponents(spell: PcSpell, evidence: UseEvidence, expected: string, consumed = false) {
   if (!spell.details || useFingerprint(spell.details.components, spell.details.materialCost ?? "") !== expected) return false;
   if (evidence.from === "sheet") return true;
   const record = "spell" in evidence && evidence.spell;
-  if (!record || !record.components || record.materialConsumed !== false) return false;
-  const cost = record.materialCostCp ? `worth ${record.materialCostCp / 100} GP` : "";
+  if (!record || !record.components || record.materialConsumed !== consumed) return false;
+  // Worded as an acquired copy stores it.
+  const cost = [record.materialCostCp ? `worth ${record.materialCostCp / 100} GP` : "", consumed ? "consumed" : ""].filter(Boolean).join(", ");
   return useFingerprint(formatSpellComponents(record.components, record.material), cost) === expected;
 }
 

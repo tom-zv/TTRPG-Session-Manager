@@ -185,7 +185,7 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   const row = await proposals.find(db, run, request.useId);
   if (!row && proposalRevision === undefined) return;
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
-      !sameSource(row.intent, intent) || row.intent.impairment !== intent.impairment ||
+      !sameSource(row.intent, intent) || row.intent.impairment !== intent.impairment || row.intent.choice !== intent.choice ||
       row.intent.damageType !== intent.damageType || !sameJson(row.intent.payment, intent.payment) ||
       !sameJson(row.intent.replaces, intent.replaces) || row.dc !== request.saveDc) throw changed();
   if (row.intent.rolls.kind === "restore") {

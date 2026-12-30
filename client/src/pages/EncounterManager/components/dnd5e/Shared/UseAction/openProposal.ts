@@ -22,6 +22,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(cure.kind === "restore" && cure.cause && { cure: cure.cause }),
       ...(intent.impairment && { impairment: intent.impairment }),
       ...(intent.damageType && { damageType: intent.damageType }),
+      ...(intent.choice && { choice: intent.choice }),
       actor: { ...intent.actor, controllerRevision: actor?.controllerRevision ?? proposal.controllerRevision },
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),
       ...(replaces && { replaces }),

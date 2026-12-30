@@ -59,11 +59,11 @@ export function slotCastChanges(build: PcBuild, { key, level, resolution, ordina
     const name = feature.source.name.trim();
     if (/^(?:Wild Magic Surge|Tides of Chaos)$/i.test(name)) return true;
     if (level <= 4 && /^(?:Boon of )?Spell Recall$/i.test(name)) return true;
-    if (key === "xphb/mind-spike" && /^Expert Divination$/i.test(name)) return true;
+    if ((key === "xphb/mind-spike" || key === "xphb/true-seeing") && /^Expert Divination$/i.test(name)) return true;
     if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
     if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
     return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow"
-      || key === "xphb/gaseous-form")
+      || key === "xphb/gaseous-form" || key === "xphb/enhance-ability" || key === "xphb/stoneskin")
       && /^(?:Empowered Transmutation|Transmutation Adept)$/i.test(name);
   });
 }

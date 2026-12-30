@@ -36,6 +36,16 @@ const spells = {
     description: "Up to six creatures of your choice that you can see within range regain Hit Points equal to 2d4 plus your spellcasting ability modifier.",
     higherLevels: "The healing increases by 1d4 for each spell slot level above 3.",
   },
+  guidance: {
+    id: 113, name: "Guidance", level: 0, range: "Touch", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "You touch a willing creature and choose a skill. Until the spell ends, the creature adds 1d4 to any ability check using the chosen skill.",
+    higherLevels: undefined,
+  },
+  energy: {
+    id: 114, name: "Protection from Energy", level: 3, range: "Touch", duration: "Concentration, up to 1 hour", concentration: true,
+    description: "For the duration, the willing creature you touch has Resistance to one damage type of your choice: Acid, Cold, Fire, Lightning, or Thunder.",
+    higherLevels: undefined,
+  },
   bless: {
     id: 105, name: "Bless", level: 1, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
     description: "You bless up to three creatures within range. Whenever a target makes an attack roll or a saving throw before the spell ends, the target adds 1d4 to the attack roll or save.",

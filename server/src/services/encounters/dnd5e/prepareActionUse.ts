@@ -13,7 +13,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { spellDefinition, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { choiceName, spellDefinition, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -253,7 +253,8 @@ export async function prepareActionUse(
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
   const cure = outcomes[0]?.effect;
   const ended = cure?.kind === "restore" ? ` · End ${conditionLabel(cure.cause.condition)}` : "";
-  const action = intent.damageType ? `${label} · ${intent.damageType === "radiant" ? "Radiant" : "Necrotic"}`
+  const action = intent.choice ? `${label} · ${choiceName(intent.definition.key, intent.choice)}`
+    : intent.damageType ? `${label} · ${intent.damageType === "radiant" ? "Radiant" : "Necrotic"}`
     : intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${action}${ended} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),

@@ -91,6 +91,8 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
   return {
     change: { type: "apply", source, targets, ...preset,
       ...(intent.impairment && { variantKey: intent.impairment }),
+      ...(lasting.variantKey && { variantKey: lasting.variantKey }),
+      ...(lasting.reminder && { overrides: { reminders: [{ context: "active" as const, text: lasting.reminder }] } }),
       ...(name && { cast: { name, printing: "revised" } }),
       ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
     ...(resolution.kind === "save" && { context: { sourceDC: resolution.dc } }),

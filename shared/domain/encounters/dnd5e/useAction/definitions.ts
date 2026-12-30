@@ -1,5 +1,5 @@
 import type { PcAbility } from "../../../../DTO/pcSheets/types.js";
-import type { BoundUse, UseDefinitionKey, UseDefinitionRef, UseLasting, UseTableFact, UseTargeting } from "./types.js";
+import type { BoundUse, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseTableFact, UseTargeting } from "./types.js";
 import { ATTACK_SPELLS } from "./definitions/attacks.js";
 import { BUFF_SPELLS } from "./definitions/buffs.js";
 import { RECOVERY_SPELLS } from "./definitions/recovery.js";
@@ -56,8 +56,9 @@ export interface SpellDefinition extends Reviewed {
   level: number;
   targeting: { who: UseTargeting["who"]; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
-  /** Restricted to a class level choice with the reviewed components. */
-  ordinaryClass?: { classes: string[]; components: string };
+  /** Restricted to a class level choice with the reviewed components. `consumed`: the cast uses its material up. */
+  ordinaryClass?: { classes: string[]; components: string; consumed?: true };
+  choice?: UseChoice;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or an Abjuration cast can feed a ward. */
@@ -72,6 +73,9 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   ...RECOVERY_SPELLS,
   ...SAVE_SPELLS,
 ];
+
+export const choiceName = (key: UseDefinitionKey, choice: string) =>
+  spellDefinition(key)?.choice?.options.find(option => option.key === choice)?.label;
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

@@ -25,6 +25,7 @@ export type UseSource =
 export type UseDefinitionKey =
   | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
   | "xphb/fire-storm"
+  | "xphb/enhance-ability" | "xphb/guidance" | "xphb/protection-from-energy" | "xphb/resistance" | "xphb/stoneskin" | "xphb/true-seeing"
   | "xphb/death-ward" | "xphb/freedom-of-movement" | "xphb/gaseous-form" | "xphb/greater-invisibility" | "xphb/invisibility"
   | "xphb/mage-armor" | "xphb/mind-blank"
   | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
@@ -146,6 +147,8 @@ export interface UseIntent {
   impairment?: "blinded" | "deafened";
   /** The caster's choice for the second damage roll of Destructive Wave. */
   damageType?: UseDamageChoice;
+  /** A key from the definition's `choice`, one for the whole cast. */
+  choice?: string;
   /** The turn it is used on. Another turn needs a fresh look. */
   turn: TurnToken;
   /** In the order chosen. Empty for a use on oneself is filled in. */
@@ -181,6 +184,18 @@ export interface UseLasting {
   preset: string;
   conditions: StandardCondition[];
   concentration: boolean;
+  /** The preset's variant the caster chose. */
+  variantKey?: string;
+  /** Replaces the preset's reminders, for a choice its variants do not hold. */
+  reminder?: string;
+}
+
+/** What the caster picks at cast and the lasting application records. */
+export interface UseChoice {
+  label: string;
+  options: readonly { key: string; label: string }[];
+  /** Words the application's reminder. Without it the key names a variant of the preset. */
+  reminder?: (label: string) => string;
 }
 
 export type UseResolution =
