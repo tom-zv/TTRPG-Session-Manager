@@ -196,9 +196,9 @@ test.skipIf(!pinned)("Alter Self records the option chosen for it on the caster,
 test.skipIf(!pinned)("an aura sits on its caster alone, replaces their concentration and comes back off with Undo", async () => {
   const t = await caster("Aura of Life", 4, "Cleric");
   const ward = await t.ward();
-  expect(await t.apply(t.cast([ORIN]))).toMatchObject({ success: false });
-  const use = t.cast([LIN]);
-  use.intent.replaces = ward.held;
+  const other = t.cast([ORIN]), use = t.cast([LIN]);
+  other.intent.replaces = use.intent.replaces = ward.held;
+  expect(await t.apply(other)).toMatchObject({ success: false });
   expect(await t.apply(use)).toEqual({ success: true });
   expect(await t.apps()).toMatchObject([{ source: LIN, recipients: [{ instanceId: LIN }],
     snapshot: { name: "Aura of Life", concentration: true, duration: { kind: "rounds", count: 100 } } }]);

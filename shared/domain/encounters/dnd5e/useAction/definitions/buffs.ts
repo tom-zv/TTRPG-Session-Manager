@@ -71,7 +71,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/blur", revision: 1, name: "Blur", book: "XPHB", level: 2, text: "193ywe0y3bq", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "1i84upx9yz5" },
     school: "illusion",
-    byHand: ["Check V. Concentration, up to 1 minute. Attack rolls against you have Disadvantage unless the attacker has Blindsight or Truesight. Use does not apply it."],
+    byHand: ["Check V. Concentration, up to 1 minute. Attack rolls against you have Disadvantage unless the attacker perceives you with Blindsight or Truesight. Use does not apply it."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/blur", conditions: [], concentration: true } },
   },

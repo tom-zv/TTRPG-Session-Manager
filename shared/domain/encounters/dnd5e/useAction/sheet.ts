@@ -114,8 +114,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
   // It follows any Enchantment or Illusion cast with a slot, a benefit included.
-  if ((definition.school === "enchantment" || definition.school === "illusion" || /^xphb\/(?:confusion|fear|synaptic-static)$/.test(definition.key))
-      && sheet.build.features.some(feature => feature.source.name.trim() === "Beguiling Magic")) {
+  if ((definition.school === "enchantment" || definition.school === "illusion") && sheet.build.features.some(feature => feature.source.name.trim() === "Beguiling Magic")) {
     notes.push("Resolve Beguiling Magic with Effect.");
   }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
