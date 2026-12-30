@@ -50,7 +50,7 @@ function spellHitRiders(state: EffectsState, caster: number) {
     const { name, sources } = app.snapshot;
     const mark = app.cast?.name === "huntersMark" || /^hunter['’]s mark$/i.test(name.trim()) ||
       sources.some(row => row.candidateId === "2024|xphb|spell|hunter's%20mark");
-    const hex = /^hex$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|hex");
+    const hex = app.cast?.name === "hex" || /^hex$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|hex");
     if (!mark && !hex) continue;
     for (const row of app.recipients) if (!row.dormant) riders.set(row.instanceId, mark ? "Hunter’s Mark" : "Hex");
   }

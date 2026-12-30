@@ -26,6 +26,7 @@ const riders = new Map<string, SpellRider>([
   ["core/spells/guiding-bolt", "guidingBolt"],
   ["core/spells/shocking-grasp", "shockingGrasp"],
   ["core/spells/arms-of-hadar", "armsOfHadar"],
+  ["core/spells/hex", "hex"],
 ]);
 
 // Use the same reviewed records as the Effect Library installer. A spell or creature can

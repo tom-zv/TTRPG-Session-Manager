@@ -6,7 +6,7 @@ import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
-  | "blindnessDeafness" | "colorSpray" | "rayOfSickness";
+  | "blindnessDeafness" | "colorSpray" | "rayOfSickness" | "hex";
 
 export interface EffectRecipient {
   readonly id: number;

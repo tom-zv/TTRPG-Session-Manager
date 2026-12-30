@@ -10,7 +10,7 @@ export function withRider(state: DnD5eEncounterState, name: SpellRider, source =
   const key = {
     bladeWard: "blade-ward", armsOfHadar: "arms-of-hadar", blindnessDeafness: "blindness-deafness", chillTouch: "chill-touch",
     colorSpray: "color-spray", rayOfSickness: "ray-of-sickness",
-    viciousMockery: "vicious-mockery", guidingBolt: "guiding-bolt", shockingGrasp: "shocking-grasp",
+    viciousMockery: "vicious-mockery", guidingBolt: "guiding-bolt", shockingGrasp: "shocking-grasp", hex: "hex",
   }[name];
   const { preset } = buildPack([]).effects.find(row => row.key === key)!;
   const board = rosterState(state);

@@ -249,6 +249,7 @@ export function ReviewUse(props: ChoiceProps) {
   const castChoice = spellDefinition(definition.key)?.choice;
   const coverage = preview?.use.coverage;
   const max = preview?.use.targeting.max;
+  const other = preview?.use.targeting.who === "other";
   const massHeal = kind === "heal" && max != null && max > 1;
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [changed && "Blade Ward changed. Enter the attack again.",
@@ -270,6 +271,7 @@ export function ReviewUse(props: ChoiceProps) {
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
+    : other ? "One other creature"
     : buff ? max == null ? "Any number of creatures" : `Up to ${max} creature${max === 1 ? "" : "s"}` : attacking ?
       resolution?.kind === "attack" && resolution.melee ? "Melee spell attack · One creature" : "Ranged spell attack · One creature"
       : "Touch · One creature within reach";
@@ -281,7 +283,7 @@ export function ReviewUse(props: ChoiceProps) {
       outcome: kind === "heal" ? healing(member) : affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome,
       mark: attacking && use.attack ? marks[use.attack] : choice === "keep" ? "Keep" : choice === "replace" ? "Replace" : undefined,
     }))}
-    roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
+    roster={targets.members.filter(member => !other || member.instanceId !== actor.instanceId).map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}

@@ -226,8 +226,9 @@ test.skipIf(!pinned)("Hex on an enemy waits for the GM, keeps the named ability 
   const { useId, controllerRevision, intent } = use;
   const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === pool)!.current;
   const apps = async () => (await t.stored()).effects?.applications ?? [];
-  const riders = async (gm: boolean) => {
-    const board = rosterState(await t.stored());
+  const riders = async (gm: boolean, renamed?: string) => {
+    const board = structuredClone(rosterState(await t.stored()));
+    if (renamed) board.effects!.applications[0].snapshot.name = renamed;
     const members = board.entityStates.map(row => ({ ...row, identity: undefined }));
     return actionBoardFacts(board, intent.turn.runId, gm, members.find(row => row.instanceId === LIN)!, members,
       () => ({ role: "creature", name: "" })).participants.flatMap(row => row.hitRider ? [[row.instanceId, row.hitRider]] : []);
@@ -246,6 +247,8 @@ test.skipIf(!pinned)("Hex on an enemy waits for the GM, keeps the named ability 
   } }]);
   expect(await left()).toBe(before - 1);
   expect(await riders(true)).toEqual([[CAPTAIN, "Hex"]]);
+  // An installed preset can carry another display name.
+  expect(await riders(true, "Curse")).toEqual([[CAPTAIN, "Hex"]]);
   expect(await riders(false)).toEqual([]);
   const operation = t.table.operations.at(-1)!.operationId;
   await t.reverse(operation, true);

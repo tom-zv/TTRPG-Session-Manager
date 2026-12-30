@@ -267,7 +267,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/hex", revision: 1, name: "Hex", book: "XPHB", level: 1, text: "1dvrlulsl4h", timing: "bonus action", applies: true,
     ordinaryClass: { classes: ["Warlock"], components: "0222s5ruzs6" },
     choice: HEX_CHOICE,
-    byHand: ["Check V, S and M (the petrified eye of a newt). Choose one creature you can see within 90 feet. There is no save.",
+    byHand: ["Check V, S and M (the petrified eye of a newt). Choose one creature you can see within 90 feet. There is no save. It has Disadvantage on ability checks with the ability you name.",
       "Concentration, up to 1 hour, 4 hours with a level 2 slot, 8 hours with 3 or 4, 24 hours with 5 or higher. Add the 1d6 Necrotic on each attack hit at the table.",
       "If it drops to 0 HP, move the curse to another creature with a Bonus Action on a later turn and change the record by hand."],
     school: "enchantment",
