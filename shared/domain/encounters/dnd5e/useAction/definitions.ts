@@ -15,7 +15,7 @@ interface SpellDice {
 
 type SpellResolution =
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
-  | { kind: "attacks"; unit: "Ray" | "Beam"; base: number; damageType: string; dice: { count: number; sides: number }; lasting?: never }
+  | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; damageType: string; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; onPass: "half" | "zero" }; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
@@ -113,7 +113,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     key: "xphb/eldritch-blast", revision: 1, name: "Eldritch Blast", book: "XPHB", level: 0, text: "1iq5wiss7a0", timing: "action", applies: true,
     byHand: ["Ranged spell attacks within 120 feet. Use Damage for additional effects or other attack modifiers."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range"] },
-    resolution: { kind: "attacks", unit: "Beam", base: 1, damageType: "force", dice: { count: 1, sides: 10 } }, checks: "force",
+    resolution: { kind: "attacks", unit: "Beam", damageType: "force", dice: { count: 1, sides: 10 } }, checks: "force",
   },
   {
     // PHB 2024 p. 274
@@ -218,7 +218,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     key: "xphb/scorching-ray", revision: 1, name: "Scorching Ray", book: "XPHB", level: 2, text: "2evdffugga9", timing: "action", applies: true,
     byHand: ["Ranged spell attacks within 120 feet. Use Damage for additional effects or other attack modifiers."],
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
-    resolution: { kind: "attacks", unit: "Ray", base: 3, damageType: "fire", dice: { count: 2, sides: 6 } }, checks: "fire",
+    resolution: { kind: "attacks", unit: "Ray", damageType: "fire", dice: { count: 2, sides: 6 } }, checks: "fire",
   },
   {
     // PHB 2024 p. 334

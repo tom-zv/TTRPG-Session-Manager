@@ -165,13 +165,14 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       if (!target || !grade) return [];
       const result = { ...member(target), result: grade, strike, affected: false };
       if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
+      if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
       const roll = grade === "critical" ? damage.critical : damage.roll;
       if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
       else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
       else return [{ ...result, effect: { kind: "damage", portions: [{ damageType: damage.damageType, amount: total }], share: "full" } }];
       return [];
     });
-    if (targets.some(target => !assigned.has(target.instanceId)) && assigned.size && rolls.attacks.every(row => row.instanceId !== undefined)) {
+    if (targets.some(target => !assigned.has(target.instanceId)) && rolls.attacks.every(row => row.instanceId !== undefined)) {
       issues.block("answer", "Assign an attack to each selected target or remove the unused targets.");
     }
     return { rolls, outcomes };

@@ -5,8 +5,9 @@ import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
 import { damageFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
+import { agonizingBlast, blastBonus } from "./invocations.js";
 import { useRoll } from "./rolls.js";
-import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
+import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
 
 type SpellSource = Extract<UseSource, { kind: "pcSpell" }>;
@@ -42,7 +43,7 @@ const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: shee
 
 // ─── Spells ───────────────────────────────────────────────────────────────────
 
-interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string }
+interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number }
 
 function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): Bound<FoundSpell> {
   const spells = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.spellId);
@@ -64,24 +65,27 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
   }
-  return { ok: true, value: { spell, definition, fingerprint: definition.text } };
+  const bonus = definition.key === "xphb/eldritch-blast" ? blastBonus(sheet, spell, evidence) : 0;
+  if (typeof bonus !== "number") return { ok: false, refusal: bonus };
+  const fingerprint = bonus ? useFingerprint(definition.text, bonus) : definition.text;
+  return { ok: true, value: { spell, definition, fingerprint, bonus } };
 }
 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution }: SpellDefinition, spell: PcSpellView, above: number): UseResolution | UseRefusal {
+function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSpellView, above: number, bonus: number): UseResolution | UseRefusal {
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
   switch (resolution.kind) {
     case "heal":
       return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
     case "attacks": {
-      if (spell.attack === undefined) return missing;
-      const { unit, base, damageType, dice: { count, sides } } = resolution;
+      if (spell.attack === undefined || !targeting.max) return missing;
+      const { unit, damageType, dice: { count, sides } } = resolution;
       return {
-        kind: "attacks", unit, count: base + above, bonus: spell.attack,
-        damage: { damageType, roll: useRoll(count, sides), critical: useRoll(count * 2, sides) },
+        kind: "attacks", unit, count: targeting.max.base + targeting.max.perLevel * above, bonus: spell.attack,
+        damage: { damageType, roll: useRoll(count, sides, bonus), critical: useRoll(count * 2, sides, bonus) },
       };
     }
     case "attack": {
@@ -112,8 +116,11 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
   }
   if (!checks) return null;
-  const changes = checks === "healing" ? healingFeatures(sheet.build, name)
-    : damageFeatures(sheet.build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0);
+  // The chosen invocation has already been checked against the spell copy.
+  const build = resolution.kind === "attacks" && resolution.unit === "Beam"
+    ? { ...sheet.build, features: sheet.build.features.filter(feature => !agonizingBlast(feature)) } : sheet.build;
+  const changes = checks === "healing" ? healingFeatures(build, name)
+    : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
@@ -155,7 +162,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
     change = payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command };
   }
   const above = definition.level === 0 ? sheet.calculated.cantripMultiplier - 1 : castLevel - definition.level;
-  const resolution = spellResolution(definition, spell, above);
+  const resolution = spellResolution(definition, spell, above, found.value.bonus);
   if ("code" in resolution) return { ok: false, refusal: resolution };
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {

@@ -1,0 +1,88 @@
+import { expect, test } from "vitest";
+import { changeEffects } from "../combat/applications.js";
+import { normalizeEffects } from "../combat/legacyConditions.js";
+import { normalizeRoster } from "../combat/roster.js";
+import { state } from "../testSupport.js";
+import { actionBoardFacts } from "../useActionRequest.js";
+import { pcUseEntries } from "./entries.js";
+import { board, CLERIC, feature, mira, participant, sheetIntent, sheetSpell, spellRecord } from "./fixtures.testSupport.js";
+import { parseUseIntent } from "./intent.js";
+import { reviewUse } from "./review.js";
+import type { UseStrike } from "./types.js";
+
+const a = participant(2);
+const b = participant(3);
+const hit = { instanceId: 2, grade: "hit", attackTotal: 19, damage: 7 } as const;
+const miss = { instanceId: 3, grade: "miss" } as const;
+const critical = { instanceId: 2, grade: "critical", damage: 23 } as const;
+
+function cast(key: "scorchingRay" | "eldritchBlast", attacks: UseStrike[], level: 2 | 3 = 2) {
+  const spell = sheetSpell(key, key);
+  const sheet = mira({ build: build => build.spellSources[0].spells.push(spell) });
+  const intent = sheetIntent(sheet, { kind: "pcSpell", spellId: spell.id, sourceId: CLERIC },
+    key === "scorchingRay" ? { kind: "slot", poolId: `slot:${level}`, marked: false } : { kind: "none" },
+    { kind: "attacks", attacks }, [a, b]);
+  return { intent, subject: { kind: "pc", sheet, evidence: { from: "record", spell: spellRecord(key) } } as const };
+}
+
+test("a higher slot adds one independent ray and retains repeat recipients in casting order", () => {
+  const { intent, subject } = cast("scorchingRay", [hit, miss, critical, miss], 3);
+  expect(parseUseIntent(intent)).toEqual({ ok: true, value: intent });
+  expect(reviewUse(intent, subject, board("player", [a, b]))).toMatchObject({ ok: true, preview: {
+    status: "ready", route: "gm", use: { targeting: { max: 4 }, resolution: { count: 4, damage: { roll: { text: "2d6" } } } },
+    outcomes: [
+      { strike: 0, instanceId: 2, effect: { portions: [{ damageType: "fire", amount: 7 }] } },
+      { strike: 1, instanceId: 3, result: "miss" },
+      { strike: 2, instanceId: 2, result: "critical", effect: { portions: [{ damageType: "fire", amount: 23 }] } },
+      { strike: 3, instanceId: 3, effect: { kind: "none" } },
+    ],
+  } });
+});
+
+test.each<[string, UseStrike[], string]>([
+  ["a missing ray", [hit, miss], "answer"],
+  ["an unused recipient", [hit, critical, hit], "answer"],
+  ["an unselected recipient", [hit, miss, { ...hit, instanceId: 4 }], "targetUnavailable"],
+  ["a missing grade", [hit, miss, { instanceId: 2 }], "unanswered"],
+  ["damage on a miss", [hit, { ...miss, damage: 5 }, critical], "answer"],
+  ["a normal hit with a critical total", [hit, miss, { ...critical, grade: "hit" }], "range"],
+  ["too few dice on a critical hit", [hit, miss, { ...critical, damage: 3 }], "range"],
+])("the GM cannot apply %s", (_, attacks, code) => {
+  const { intent, subject } = cast("scorchingRay", attacks);
+  expect(reviewUse(intent, subject, board("gm", [a, b]))).toMatchObject({ ok: true, preview: { issues: [{ code }] } });
+});
+
+test("character level adds beams without changing the damage of a beam or spending a slot", () => {
+  const { intent, subject } = cast("eldritchBlast", [hit, { ...miss, grade: "critical", damage: 20 }]);
+  expect(reviewUse(intent, subject, board("gm", [a, b]))).toMatchObject({ ok: true, preview: { status: "ready", use: {
+    castLevel: 0, targeting: { max: 2 }, sheet: { command: { payment: { kind: "atWill" } } },
+    resolution: { count: 2, damage: { damageType: "force", roll: { text: "1d10" }, critical: { text: "2d10" } } },
+  } } });
+  const withSlot = { ...intent, payment: { kind: "slot", poolId: "slot:1", marked: true } } as const;
+  expect(reviewUse(withSlot, subject, board("gm", [a, b]))).toMatchObject({ ok: false, refusal: { code: "resource" } });
+});
+
+test("an unclear invocation choice cannot silently omit its modifier", () => {
+  const sheet = mira({ build: build => {
+    build.spellSources[0].spells.push(sheetSpell("eldritchBlast", "beam"));
+    build.features.push(feature("invocation", "Agonizing Blast", ""));
+  } });
+  expect(pcUseEntries(sheet).find(entry => entry.name === "Eldritch Blast")?.coverage).toMatchObject({
+    status: "manual", reason: { code: "modified" },
+  });
+});
+
+test.each(["Hex", "Hunter's Mark"])("%s needs a GM ruling only when its caster hits the affected creature", name => {
+  const { intent, subject } = cast("scorchingRay", [hit, miss, critical]);
+  const roster = normalizeRoster(state(4));
+  function check(gm: boolean, source: number, recipient: number) {
+    const effects = changeEffects(normalizeEffects(roster), roster,
+      { type: "apply", source, targets: [{ instanceId: recipient }], preset: { name, concentration: true } })!;
+    const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
+    return reviewUse(intent, subject, board(gm ? "gm" : "player", participants));
+  }
+  expect(check(false, 1, 2)).toMatchObject({ preview: { status: "ready", route: "gm" } });
+  expect(check(true, 0, 2)).toMatchObject({ preview: { status: "ready" } });
+  expect(check(true, 1, 3)).toMatchObject({ preview: { status: "ready" } });
+  expect(check(true, 1, 2)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }, { code: "answer" }] } });
+});

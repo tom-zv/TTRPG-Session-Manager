@@ -17,11 +17,11 @@ import { encounterRequest } from "../../fixtures/encounters.js";
 import { emitWithAck, waitForEvent } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
 
-async function battle() {
-  const record = spellRecord("fireball");
+async function battle(key: "fireball" | "scorchingRay" = "fireball") {
+  const record = spellRecord(key);
   const imported = await import5eToolsSpells([{
-    name: record.name, source: record.source, level: 3, school: "V", time: [{ number: 1, unit: "action" }],
-    range: { type: "point", distance: { type: "feet", amount: 150 } }, components: { v: true, s: true }, duration: [{ type: "instant" }],
+    name: record.name, source: record.source, level: record.level, school: "V", time: [{ number: 1, unit: "action" }],
+    range: { type: "point", distance: { type: "feet", amount: parseInt(record.range, 10) } }, components: { v: true, s: true }, duration: [{ type: "instant" }],
     entries: record.description.split("\n\n"), entriesHigherLevel: [{ type: "entries", name: "Using a Higher-Level Spell Slot", entries: [record.higherLevels!] }],
   }]);
   const spellId = imported.results[0].spellId;
@@ -30,7 +30,7 @@ async function battle() {
     startingClassId: "wizard", levels: Array.from({ length: 7 }, (_, i) => ({ level: i + 1, classId: "wizard", spells: [] })),
     classes: [{ id: "wizard", origin: { name: "Wizard" }, level: 7, hitDie: 6, spellcasting: "full" }],
     spellSources: [{ id: "wizard", origin: { name: "Wizard" }, classId: "wizard", ability: "int",
-      spells: [sheetSpell("fireball", "fire", { spellId, magic: undefined })] }],
+      spells: [sheetSpell(key, "fire", { spellId, magic: undefined })] }],
   } });
   const t = await reactionTable({ character, captain: results[0].entityId! });
   await t.advance();
@@ -92,6 +92,30 @@ test("only the player and GM see a submission, and a changed slot retains privat
   await post({ kind: "withdraw", useId, revision: 3 }).expect(200);
   expect(await list(gm)).toEqual([]);
   await post(send).expect(409);
+});
+
+test("a returned ray keeps the GM's hidden assignment while the player corrects a different ray and adds one", async () => {
+  const { send, post, useId, gm, list, hidden, slots } = await battle("scorchingRay");
+  const hit = { instanceId: ORIN, grade: "hit", damage: 8, attackTotal: 15 } as const;
+  const miss = { instanceId: ORIN, grade: "miss" } as const;
+  const attacks = [hit, miss, hit, hit];
+  const intent = { ...send.intent, rolls: { kind: "attacks", attacks } } as const;
+  const secret = { instanceId: CAPTAIN, grade: "critical", damage: 20 };
+  const request = { ...send, intent };
+  await post({ ...send, intent: { ...intent, rolls: { kind: "attacks", attacks: [hit, secret, hit, hit] } } }).expect(409);
+  await post(request).expect(200);
+  const review = { targets: [...intent.targets, hidden], rolls: { kind: "attacks", attacks: [hit, secret, hit, hit] } };
+  await post({ kind: "return", useId, revision: 1, note: "Check your slot.", review }, gm).expect(200);
+  const [returned] = await list();
+  expect(returned).not.toHaveProperty("review");
+  expect(returned.intent).toEqual(intent);
+  const corrected = { ...hit, damage: 4 };
+  await post({ ...request, revision: 2, intent: { ...intent, payment: { ...intent.payment, poolId: "slot:4" },
+    rolls: { kind: "attacks", attacks: [corrected, miss, hit, hit, miss] } } }).expect(200);
+  expect((await list(gm))[0].review).toEqual({ targets: review.targets,
+    rolls: { kind: "attacks", attacks: [corrected, secret, hit, hit, miss] } });
+  expect((await list())[0]).not.toHaveProperty("review");
+  expect(await slots()).toBe(3);
 });
 
 test("a depleted slot keeps the proposal open, and an earlier mark stays at zero through a private GM cast and Undo", async () => {

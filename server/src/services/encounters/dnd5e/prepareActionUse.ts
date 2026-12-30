@@ -13,6 +13,7 @@ import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRe
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { spellDefinition, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { agonizingBlast } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { reviewUse, useCommitIssue, type UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
@@ -42,7 +43,9 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
   if (source.kind === "pcSpell") {
     const spell = sheet.calculated.spells.find(s => s.sourceId === source.sourceId && s.id === source.spellId);
     const row = spell?.spellId && await fetchSpellById(db, spell.spellId, viewer);
-    return { from: "record", spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
+    const optionId = spell?.name === "Eldritch Blast" ? sheet.build.features.find(agonizingBlast)?.source.catalogId : undefined;
+    const agonizing = optionId && await readPcCatalogOption({ campaignId: viewer.campaignId, includeHidden: viewer.isGm, optionId }, db);
+    return { from: "record", spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null, ...(agonizing && { agonizing }) };
   }
   if (source.kind !== "pcFeature") throw new Error("Choose an action on the sheet.");
   const optionId = sheet.build.features.find(entry => entry.id === source.featureId)?.source.catalogId;

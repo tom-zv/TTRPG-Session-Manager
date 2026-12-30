@@ -229,6 +229,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   affiliation?: Affiliation;
   /** Read for the GM's seat only. */
   creatureType?: string;
+  /** GM only. A spell hit on this recipient may need extra damage. */
+  hitRider?: string;
 }
 
 export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {

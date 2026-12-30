@@ -6,6 +6,7 @@ import type { RosterState } from "./combat/rosterTypes.js";
 import { heldConcentration, projectEffects } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
+import type { EffectsState } from "./combat/effectsState.js";
 
 /** Private action use. The transport request ID changes on retry, the use ID does not. */
 export interface UseActionRequest {
@@ -37,6 +38,22 @@ export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
     projectEffects(normalizeEffects(board), target.instanceId).badges.has("dead");
 }
 
+/** An edited board effect can warn about extra dice but cannot authorize adding them.
+ * The older paid Hunter's Mark only adds damage to weapon hits. */
+function spellHitRiders(state: EffectsState, caster: number) {
+  const riders = new Map<number, string>();
+  for (const app of state.applications) {
+    if (app.source !== caster && app.source !== "manual" || app.cast?.printing === "older") continue;
+    const { name, sources } = app.snapshot;
+    const mark = app.cast?.name === "huntersMark" || /^hunter['’]s mark$/i.test(name.trim()) ||
+      sources.some(row => row.candidateId === "2024|xphb|spell|hunter's%20mark");
+    const hex = /^hex$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|hex");
+    if (!mark && !hex) continue;
+    for (const row of app.recipients) if (!row.dormant) riders.set(row.instanceId, mark ? "Hunter’s Mark" : "Hex");
+  }
+  return riders;
+}
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
@@ -44,6 +61,7 @@ export function actionBoardFacts(
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
+  const riders = gm ? spellHitRiders(state, actor.instanceId) : undefined;
   return {
     seat: gm ? "gm" : "player",
     turn: turnToken(board, runId),
@@ -55,6 +73,7 @@ export function actionBoardFacts(
         instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
+        ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),
       };
     }),
     held: heldConcentration(state, actor.instanceId),
