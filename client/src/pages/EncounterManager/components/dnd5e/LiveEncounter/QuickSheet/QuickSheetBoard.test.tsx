@@ -1394,7 +1394,7 @@ describe("a Ranger companion on a quick sheet", () => {
     const user = userEvent.setup();
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard(undefined, undefined, turnLabel("Your turn", "Neris Voss"));
-    await user.click(mySheet());
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
     await user.click(await screen.findByRole("button", { name: /^Primal Companion ·/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Primal Companion" }));
     await user.click(await sheet.findByRole("button", { name: "Command · Bonus Action" }));
