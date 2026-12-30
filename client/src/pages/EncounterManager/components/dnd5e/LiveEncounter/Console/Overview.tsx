@@ -7,7 +7,7 @@ import {
 } from "../../Shared/Effects/causes.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
-import { titleCase } from "../../Shared/Effects/effectText.js";
+import { spanText, titleCase } from "../../Shared/Effects/effectText.js";
 import { EffectBoard, shownEffectName, type Board } from "../../Shared/Effects/useEffectPicker.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
 import { EffectsLinkContext } from "./effectsLink.js";
@@ -105,7 +105,7 @@ function ActiveEffects({ controller, board, link }: {
   const loose = (cause: Exclude<Cause, EffectCause>, group: CauseGroup) => cause.kind === "fall" ? { id: "fall", text: "Fell prone", when: "Until they stand up" }
     : cause.kind === "sheet" ? { id: `sheet/${group.key}`, text: "No source on record", when: "" }
       : { id: `legacy-${cause.fact.id}`, text: cause.fact.condition.carry ? "Lasting sheet condition" : "Older entry",
-        when: cause.fact.clock ? `${cause.fact.clock.remaining} ${cause.fact.clock.remaining === 1 ? "round" : "rounds"} left` : cause.fact.condition.carry ? "" : "Until removed" };
+        when: cause.fact.clock ? `${spanText(cause.fact.clock.remaining)} left` : cause.fact.condition.carry ? "" : "Until removed" };
 
   const targetRow = (member: DnD5eEntity, group: CauseGroup, cause: Cause) => {
     const who = name(member.instanceId);

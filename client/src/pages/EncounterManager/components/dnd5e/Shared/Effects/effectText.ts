@@ -16,7 +16,23 @@ export type TurnOwners = {
 const turnOf = ({ anchor }: EffectTiming, { source, target, name }: TurnOwners) =>
   `${anchor === "source" ? source ?? "the source" : anchor === "target" ? target ?? "each target" : name(anchor.instanceId) ?? "another combatant"}’s`;
 const edge = ({ boundary }: EffectTiming) => boundary === "start" ? "Start" : "End";
-const counted = (count: number, unit: "rounds" | "minutes") => `${count} ${count === 1 ? unit.slice(0, -1) : unit}`;
+const units = [["day", 14400], ["hour", 600], ["minute", 10]] as const;
+const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+
+/** Rounds while a table counts them, below ten minutes. Longer spans read in their two largest units, rounded down. */
+export function spanText(rounds: number) {
+  if (rounds < 100) return plural(rounds, "round");
+  const parts: string[] = [];
+  let left = rounds;
+  for (const [unit, size] of units) {
+    if (left >= size) parts.push(plural(Math.floor(left / size), unit));
+    else if (parts.length) break;
+    left %= size;
+  }
+  return parts.slice(0, 2).join(" ");
+}
+const counted = (count: number, unit: "rounds" | "minutes") =>
+  unit === "minutes" && count < 10 ? plural(count, "minute") : spanText(unit === "minutes" ? count * 10 : count);
 
 /** When a duration ends: "End of Seren’s next turn". */
 export function durationText(duration: EffectDuration, owners: TurnOwners) {

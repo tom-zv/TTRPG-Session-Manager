@@ -7,7 +7,7 @@ import { linkedDamage, type LinkedDamage } from "shared/domain/encounters/dnd5e/
 import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { durationText, saveText, titleCase, type TurnOwners } from "./effectText.js";
+import { durationText, saveText, spanText, titleCase, type TurnOwners } from "./effectText.js";
 import { memberLabel, shownEffectName, type Board } from "./useEffectPicker.js";
 
 /** Whom one viewer may name. */
@@ -117,7 +117,7 @@ export function clockText(board: Board, app: EffectApplication, recipient: Effec
   const clock = clockOf(app, recipient);
   if (!clock || effect.duration.kind === "manual") return "Until removed";
   return effect.duration.kind === "nextTurn" ? durationText(effect.duration, owners(board, app, recipient?.instanceId))
-    : `${clock.remaining} ${clock.remaining === 1 ? "round" : "rounds"} left`;
+    : `${spanText(clock.remaining)} left`;
 }
 
 export const savesText = (board: Board, app: EffectApplication, recipient: EffectRecipient | undefined, effect: EffectSnapshot) =>
