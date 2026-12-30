@@ -14,7 +14,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import {
-  basisOf, chooseRecipients, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
+  basisOf, chooseRecipients, clearAttack, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
   type ActionDraft, type Draft, type HitLink, type Reopened, type Selection,
 } from "./combatDraft.js";
 
@@ -327,7 +327,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     const here = chosen.filter(id => eligible.has(id));
     const left = chosen.filter(id => !eligible.has(id));
     setDraft({ opening: ++openings.current, action: "use", use, input, turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
-      source: credit, seen, ids: here, ...(left.length && { left }), anchor: here.at(-1) });
+      source: credit, seen, ids: here, ...(left.length && { left, ...clearAttack(use) }), anchor: here.at(-1) });
     return true;
   }
 

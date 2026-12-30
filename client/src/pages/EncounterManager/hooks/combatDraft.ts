@@ -219,6 +219,11 @@ export function settleMode(latest: Draft, table: boolean): Partial<Draft> | unde
   return { ...next, damage: { ...shares && { shares }, ...!table && { answers: Object.fromEntries(ownAmounts(latest).map(id => [id, answers![id]])) } } };
 }
 
+export function clearAttack(use?: ActionDraft) {
+  if (!use?.attack && !use?.attackTotal && !use?.canceled) return;
+  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, canceled: undefined, otherTotals: undefined } };
+}
+
 /** Choosing another target restores the shared hit if the one left alone still has its original amount. */
 export function withTargets({ people, single, ...latest }: Draft, selection: Selection, eligible: ReadonlyMap<number, DnD5eEntity>, gm: boolean): Draft {
   const joins = single?.input === latest.input && selection.ids.some(id => !latest.ids.includes(id));
@@ -228,10 +233,10 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
     ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
     ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
-    // A physical roll can precede the first pick. Once assigned, it belongs to that creature.
-    ...(rest.ids.length > 0 && (rest.use?.attack || rest.use?.attackTotal || rest.use?.canceled) &&
-      (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
-      { input: "", use: { ...rest.use, attack: undefined, attackTotal: undefined, canceled: undefined, otherTotals: undefined } }),
+    // A physical note can precede the first pick. A grade always belongs to a target,
+    // even on a request reopened after that creature left play.
+    ...((rest.ids.length > 0 || rest.use?.attack) && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+      clearAttack(rest.use)),
     ...(rest.action === "effect" && { listed: joined(joined(rest.listed, rest.ids), selection.ids) }),
     people: new Map([...people ?? [], ...eligible]), again: again?.filter(id => selection.ids.includes(id)), damage,
     // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.
@@ -266,6 +271,7 @@ export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm:
   const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
   return { ...value, ids: here(value.ids), left: lost(value),
+    ...(value.ids.some(id => gone.includes(id)) && clearAttack(value.use)),
     ...(value.use?.marks && { use: { ...value.use, marks: keepOthers(value.use.marks, gone), rolled: keepOthers(value.use.rolled, gone) } }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),

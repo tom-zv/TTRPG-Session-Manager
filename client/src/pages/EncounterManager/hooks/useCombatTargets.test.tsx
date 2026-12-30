@@ -120,6 +120,31 @@ const pick = (target: () => ReturnType<typeof useCombatTargets>, ids: number[], 
   act(() => target().replace(ids));
 };
 
+test.each(["before opening", "while editing"])("a hit cannot follow a missing target that left %s", when => {
+  const { target, rerender } = trio();
+  if (when === "before opening") rerender({ away: [1] });
+  act(() => { target().beginUse({ ids: [1], use: { attack: "hit", otherTotals: ["4"] }, input: "12" }); });
+  if (when === "while editing") rerender({ away: [1] });
+  expect(target().missing).toEqual([1]);
+  act(() => target().review());
+  expect(target().draft?.use?.attack).toBeUndefined();
+  act(() => target().toggle(2));
+  expect(target().draft).toMatchObject({ ids: [2], input: "" });
+  expect(target().draft?.use?.attack).toBeUndefined();
+  expect(target().draft?.use?.otherTotals).toBeUndefined();
+});
+
+test("a player loses an ungraded note and cancellation when its target leaves", () => {
+  const { target, rerender } = trio(false);
+  act(() => { target().beginUse({ ids: [1], use: { attackTotal: "17", canceled: "advantage" } }); });
+  rerender({ away: [1] });
+  act(() => target().review());
+  act(() => target().toggle(0));
+  expect(target().draft?.ids).toEqual([0]);
+  expect(target().draft?.use?.attackTotal).toBeUndefined();
+  expect(target().draft?.use?.canceled).toBeUndefined();
+});
+
 test("who was buried while a draft waited stays out after a return, until the GM reviews it", async () => {
   const { target, rerender } = trio();
   pick(target, [0, 1]);
