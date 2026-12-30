@@ -72,10 +72,10 @@ test("Damage preserves death-save counters when it reaches zero or hits an entit
 test("Stability clears both counters without waking the target, and damage ends it even through temporary HP.", () => {
   for (const legacy of [false, true]) {
     const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, deathSaveSuccesses: legacy ? 3 : 2, deathSaveFailures: 2 })] }));
-    if (!legacy) {
-      apply(s, { type: "stabilize", values: { targetId: 0 } });
-      expect(s.entityStates[0]).toMatchObject({ stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
-    }
+    if (!legacy) apply(s, { type: "stabilize", values: { targetId: 0 } });
+    expect(s.entityStates[0]).toMatchObject(legacy
+      ? { deathSaveSuccesses: 3, deathSaveFailures: 2 }
+      : { stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
     apply(s, { type: "setTempHp", values: { targetId: 0, tempHp: 4 } });
     apply(s, damage(0, 0));
     expect(isStable(s.entityStates[0])).toBe(true);
@@ -83,6 +83,13 @@ test("Stability clears both counters without waking the target, and damage ends 
     expect(isStable(s.entityStates[0])).toBe(false);
     expect(s.entityStates[0]).toMatchObject({ currentHp: 0, tempHp: 2, deathSaveSuccesses: 0, deathSaveFailures: 0 });
   }
+});
+
+test("Restoring a stable combatant from the Grave at zero HP preserves stability.", () => {
+  const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, stable: true })] }));
+  apply(s, bury(0));
+  apply(s, { type: "restoreFromGrave", values: { targetId: 0, hp: 0 } });
+  expect(s.entityStates[0]).toMatchObject({ stable: true, inGrave: false, currentHp: 0 });
 });
 
 test("Corrections, recovery and reseeding cannot leave a stale Stable flag for the next fall.", () => {
@@ -96,15 +103,10 @@ test("Corrections, recovery and reseeding cannot leave a stale Stable flag for t
   ];
   for (const event of events) {
     const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, stable: true })] }));
-    if (event.type === "restoreFromGrave") {
-      apply(s, bury(0));
-      apply(s, { type: "restoreFromGrave", values: { targetId: 0, hp: 0 } });
-      expect(s.entityStates[0].stable).toBe(true);
-      apply(s, bury(0));
-    }
+    if (event.type === "restoreFromGrave") apply(s, bury(0));
     apply(s, event);
     apply(s, { type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
-    expect(isStable(s.entityStates[0]), event.type).toBe(false);
+    expect(isStable(s.entityStates[0])).toBe(false);
   }
 });
 
