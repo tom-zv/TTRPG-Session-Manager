@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { drainsTarget, grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -669,6 +669,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     };
     if (actionUse.attack && rolls.kind === "attack") {
       observeAttack(targets[0].instanceId, actionUse.attack !== "miss", rolls.bladeWard);
+      // Healed or not, the hit was judged by whether its caster could regain HP.
+      if (actionUse.attack !== "miss" && drainsTarget(actionUse.request.intent.definition.key)) read.add(`linkEdit:chillTouch:${actor.instanceId}`);
     }
     // Every strike checked that both combatants were still up, even on a miss or immunity.
     if (actionUse.strikes) {

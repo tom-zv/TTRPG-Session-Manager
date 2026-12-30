@@ -43,8 +43,9 @@ type SpellResolution =
     | { by: "pool"; total: number; temporary?: true }
   ))
   | { kind: "attacks"; unit: "Ray" | "Beam" | "Strike"; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
-  /** `chosen`: `damageType` is empty and the definition's `choice` names it. `burst`: see `UseRoll.burst`. */
-  | { kind: "attack"; melee?: boolean; damageType: string; chosen?: true; burst?: true; dice: SpellDice; lasting?: UseLasting }
+  /** `chosen`: `damageType` is empty and the definition's `choice` names it. `burst`: see `UseRoll.burst`.
+   * `onMiss` and `drains`: see the bound attack. */
+  | { kind: "attack"; melee?: boolean; damageType: string; chosen?: true; burst?: true; onMiss?: "half"; drains?: true; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
 
@@ -95,6 +96,15 @@ export const grantsTempHp = (key: UseDefinitionKey) => {
   const resolution = spellDefinition(key)?.resolution;
   return resolution?.kind === "heal" && resolution.by === "pool" && !!resolution.temporary;
 };
+
+const attackOf = (key: UseDefinitionKey) => {
+  const resolution = spellDefinition(key)?.resolution;
+  return resolution?.kind === "attack" ? resolution : undefined;
+};
+/** A miss deals a share of its damage, so it takes a total and the target's defenses as a hit does. */
+export const damagesOnMiss = (key: UseDefinitionKey) => !!attackOf(key)?.onMiss;
+/** A hit heals the caster for half the damage it deals. */
+export const drainsTarget = (key: UseDefinitionKey) => !!attackOf(key)?.drains;
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

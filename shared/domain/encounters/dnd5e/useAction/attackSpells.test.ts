@@ -4,7 +4,7 @@ import { projectPcSheet } from "../pcSheet.js";
 import { spellDefinition } from "./definitions.js";
 import { board, CLERIC, feature, mira, participant, PC, sheetIntent, sheetSpell, spellRecord, type SpellKey } from "./fixtures.testSupport.js";
 import { parseUseIntent } from "./intent.js";
-import { reviewUse } from "./review.js";
+import { drainedHealing, reviewUse } from "./review.js";
 import { pcUseOffer } from "./sheet.js";
 import { spellRecordText, useFingerprint } from "./source.js";
 import type { UseDefinitionKey, UsePayment, UseRolls } from "./types.js";
@@ -12,6 +12,7 @@ import type { UseDefinitionKey, UsePayment, UseRolls } from "./types.js";
 const KEYS = {
   fortify: "xphb/power-word-fortify", windStrike: "xphb/steel-wind-strike", orb: "xphb/chromatic-orb",
   burst: "xphb/sorcerous-burst", witchBolt: "xphb/witch-bolt",
+  acidArrow: "xphb/melfs-acid-arrow", vampiricTouch: "xphb/vampiric-touch",
 } as const satisfies Partial<Record<SpellKey, UseDefinitionKey>>;
 
 // The fixtures have stand-in text and components, so the review accepts those here.
@@ -109,6 +110,44 @@ test("a Witch Bolt that misses still leaves its concentration", () => {
     issues: expect.arrayContaining([expect.objectContaining({ code: "answer", instanceId: 1 })]) });
 });
 
+const missed = (total?: number): UseRolls => ({ kind: "attack", grade: "miss", ...(total !== undefined && { damage: { by: "rolled", totals: [total] } }) });
+
+test("a missed Acid Arrow takes an ordinary roll, deals half of it and leaves nothing for later", () => {
+  // A level 3 slot adds one die.
+  const review = cast("acidArrow", "Wizard", 5, 3);
+  expect(review(missed())).toMatchObject({ status: "incomplete", use: { resolution: { damage: [{ roll: { text: "5d4" }, critical: { text: "10d4" } }] } } });
+  // A curse on the target adds nothing to a miss.
+  expect(review(missed(19), {}, "gm", true)).toMatchObject({ status: "ready", lasting: null,
+    outcomes: [{ result: "miss", effect: { portions: [{ damageType: "acid", amount: 19 }], share: "half" } }] });
+  expect(review(missed(21)).status).toBe("blocked");
+  const struck = review(hit(40, "critical"));
+  expect(struck).toMatchObject({ status: "ready", outcomes: [{ effect: { share: "full" } }],
+    lasting: { concentration: false, recipients: [{ instanceId: 2 }] } });
+  expect(JSON.stringify(struck.use.coverage)).toContain("roll 3d4 Acid at the end");
+  expect(parseUseIntent(review(missed(19)).intent)).toMatchObject({ ok: true, value: { rolls: { grade: "miss", damage: { totals: [19] } } } });
+});
+
+test("Vampiric Touch heals half of its own damage after the target's defenses, never of a Hex die", () => {
+  const review = cast("vampiricTouch", "Wizard", 7, 4);
+  const healing = (kinds: ("resistance" | "vulnerability" | "immunity")[], rolls = hit(15), hexed = false) =>
+    drainedHealing(review(rolls, {}, "gm", hexed).outcomes[0], kinds.map(kind => ({ kind, damageType: "necrotic" })));
+  expect(review(hit(15))).toMatchObject({ status: "ready", use: { resolution: { damage: [{ roll: { text: "4d6" } }] } } });
+  expect([healing([]), healing(["resistance"]), healing(["vulnerability"]), healing(["immunity"])]).toEqual([7, 3, 15, 0]);
+  const cursed = { ...hit(15), hex: 5 } as UseRolls;
+  expect(review(cursed, {}, "gm", true).outcomes).toMatchObject([{ effect: { portions: [{ damageType: "necrotic", amount: 20 }] } }]);
+  expect(healing([], cursed, true)).toBe(7);
+  expect(healing([], missed())).toBe(0);
+});
+
+test("Vampiric Touch leaves its concentration on the caster, hit or miss, and refuses the caster as its target", () => {
+  const review = cast("vampiricTouch", "Wizard", 5, 3);
+  for (const rolls of [hit(10), missed()]) {
+    expect(review(rolls)).toMatchObject({ status: "ready", lasting: { concentration: true, recipients: [PC] } });
+  }
+  const self = participant(PC.instanceId, { templateId: PC.templateId });
+  expect(cast("vampiricTouch", "Wizard", 5, 3, [self], [])(hit(10)).status).toBe("blocked");
+});
+
 test("Power Word Fortify divides 120 temporary HP and reads no balance", () => {
   const review = cast("fortify", "Cleric", 13, 7, [A, B]);
   const shares = (a: number, b: number) => review({ kind: "heal", amounts: [{ instanceId: 2, amount: a }, { instanceId: 3, amount: b }] }, {}, "player");
@@ -118,7 +157,8 @@ test("Power Word Fortify divides 120 temporary HP and reads no balance", () => {
     outcomes: [{ effect: { kind: "grant", amount: 100 } }, { effect: { kind: "grant", amount: 20 } }] });
 });
 
-test.each([["orb", "Wizard", "Elemental Affinity"], ["windStrike", "Wizard", "Overchannel"], ["fortify", "Cleric", "Wild Magic Surge"]] as const)(
+test.each([["orb", "Wizard", "Elemental Affinity"], ["windStrike", "Wizard", "Overchannel"], ["fortify", "Cleric", "Wild Magic Surge"],
+  ["acidArrow", "Wizard", "Empowered Evocation"], ["vampiricTouch", "Wizard", "Overchannel"], ["vampiricTouch", "Wizard", "Undead Vitality"]] as const)(
   "%s is left to the table for a sheet with %s's %s", (key, className, name) => {
     const { sheet, source } = caster(key, className, 17, [name]);
     expect(pcUseOffer(sheet, source, { from: "sheet" })).toMatchObject({ code: "modified" });

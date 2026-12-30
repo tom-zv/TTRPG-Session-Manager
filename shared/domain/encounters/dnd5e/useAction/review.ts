@@ -1,4 +1,5 @@
-import type { DamagePortion } from "../combat/damageResolution.js";
+import { resolveDamage, type DamagePortion } from "../combat/damageResolution.js";
+import type { DamageDefense } from "../combat/damageDefenses.js";
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
 import { sameConcentration, type HeldConcentration } from "../combat/applications.js";
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
@@ -213,6 +214,16 @@ function withHex(portions: DamagePortion[], hex: number): DamagePortion[] {
     : portions.map((part, index) => index === same ? { ...part, amount: part.amount + hex } : part);
 }
 
+/**
+ * Half of what the target takes of the spell's own damage once its defenses are in. Temporary HP it loses and damage
+ * beyond 0 HP count as dealt. A Hex die beside it heals nothing.
+ */
+export function drainedHealing({ instanceId, effect }: UseOutcome, defenses: readonly DamageDefense[]): number {
+  if (effect.kind !== "damage" || !effect.drained) return 0;
+  const dealt = resolveDamage({ mode: "rolled", targetId: instanceId, portions: effect.drained, share: effect.share, defenses });
+  return dealt.status === "damage" ? Math.floor(dealt.amount / 2) : 0;
+}
+
 const healed = (target: UseMember, amount: number | "full"): UseOutcome => ({ ...member(target), effect: { kind: "heal", amount }, affected: false });
 const granted = (target: UseMember, amount: number): UseOutcome => ({ ...member(target), effect: { kind: "grant", amount }, affected: false });
 
@@ -355,11 +366,15 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       issues.ask("Mark a hit, a miss or a critical hit.");
       return none;
     }
-    if (grade === "miss") {
-      return { rolls: { kind: "attack", grade, ...(attackTotal !== undefined && { attackTotal }), ...(bladeWard !== undefined && { bladeWard }) },
-        outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: !!resolution.lasting?.evenOnMiss })) };
+    const missed = grade === "miss";
+    // Nothing that belongs to a hit alone stays with a miss.
+    const answers: Extract<UseRolls, { kind: "attack" }> = !missed ? { ...rolls, grade }
+      : { kind: "attack", grade, ...(attackTotal !== undefined && { attackTotal }), ...(bladeWard !== undefined && { bladeWard }) };
+    const affected = !!resolution.lasting && (!missed || !!resolution.lasting.evenOnMiss);
+    if (missed && !resolution.onMiss) {
+      return { rolls: answers, outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected })) };
     }
-    if (use.source.kind === "pcSpell") {
+    if (use.source.kind === "pcSpell" && !missed) {
       for (const target of targets) {
         if (target.hitRider) issues.block("answer", `${target.hitRider} can add damage. Resolve the cast and hit with the manual tools.`);
       }
@@ -380,15 +395,16 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         totals.push(checkTotal(entered, roll, issues, `the ${part.damageType && part.damageType + " "}damage`, several));
       });
     }
-    const hexes = targets.map(target => hexDamage(hexStays(target, !!resolution.lasting?.concentration), rolls, issues));
+    const hexes = targets.map(target => missed ? 0 : hexDamage(hexStays(target, !!resolution.lasting?.concentration), rolls, issues));
     // A chosen type still to come leaves nothing to judge a defense by.
     if (totals.length !== parts.length || totals.some(total => total === undefined) || hexes.some(hex => hex === undefined)
       || parts.some(part => !part.damageType)) return none;
     const portions = parts.map((part, index) => ({ amount: totals[index]!, damageType: part.damageType }));
     return {
-      rolls: damage?.by === "average" ? rolls : { ...rolls, grade, damage: { by: "rolled", totals: totals as number[] } },
-      outcomes: targets.map((target, index) => ({ ...member(target), result: grade,
-        effect: { kind: "damage", portions: withHex(portions, hexes[index]!), share: "full" }, affected: !!resolution.lasting })),
+      rolls: damage?.by === "average" ? rolls : { ...answers, damage: { by: "rolled", totals: totals as number[] } },
+      outcomes: targets.map((target, index) => ({ ...member(target), result: grade, affected,
+        effect: { kind: "damage", portions: withHex(portions, hexes[index]!), share: missed && resolution.onMiss || "full",
+          ...(resolution.drains && { drained: portions }) } })),
     };
   }
   if (resolution.kind === "save" && rolls.kind === "save") {
@@ -491,7 +507,8 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
   const lasting = lastingOf(use);
-  const recipients = outcomes.filter(outcome => outcome.affected).map(member);
+  const due = outcomes.filter(outcome => outcome.affected);
+  const recipients = (lasting?.onCaster && due.length ? [board.actor] : due).map(member);
   return { ok: true, preview: {
     status, issues: [...issues.wrong, ...issues.missing], route: routeOf(use, board, chosen, targets), use, outcomes,
     lasting: lasting && recipients.length ? { ...lasting, recipients } : null,

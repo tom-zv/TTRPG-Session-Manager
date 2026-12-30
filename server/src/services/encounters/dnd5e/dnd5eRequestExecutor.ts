@@ -239,6 +239,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
     private afterHit?: ActionEffect;
+    /** What the caster regains from the damage of its own hit. */
+    private drain?: Extract<DnD5eEncounterEvent, { type: "heal" }>;
     private strikes?: PreparedStrike[];
     /** Who holds a Hunter's Mark that damage cannot end, as the request found them. No hit of a request starts another focus. */
     private relentless: ReadonlySet<number> = new Set();
@@ -484,6 +486,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                     { userId: user.id, isGm: this.isGm }, this.campaign, prepared.hit);
                 if (action.values.intent.source.kind === "pcSpell") await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
                 this.afterHit = prepared.lasting;
+                this.drain = prepared.drain;
             } else if (prepared.lasting) {
                 // A miss that still leaves an effect resolves it once the attack's riders are spent.
                 if (prepared.record.attack) this.afterHit = prepared.lasting;
@@ -876,7 +879,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 this.spendAttackRider("viciousMockery", actor.instanceId, applied);
                 if (this.strikes) return [...applied, ...this.applySpellAttacks(this.actionUse, this.strikes)];
                 this.spendAttackRider("guidingBolt", targets[0].instanceId, applied);
-                if (this.actionUse.attack === "miss" && !this.afterHit) return applied;
+                if (this.actionUse.attack === "miss" && !this.afterHit && !this.reviewedDamage) return applied;
             }
             if (this.reviewedDamage || this.actionUse.attack === "miss") {
                 // Casting ends the earlier concentration before the save, even if everyone saves
@@ -888,6 +891,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                     applied.push(...this.applyBoardStep({ type: "effect", values: change }));
                 }
                 if (this.reviewedDamage) applied.push(...this.applyReviewedDamage());
+                // Whatever stops the caster from regaining HP leaves the damage and the spell alone.
+                if (this.drain && !spellRiders(this.state.effects, actor.instanceId, "chillTouch").length) {
+                    applied.push(...this.applyBoardStep(this.drain));
+                }
                 const rider = this.afterHit;
                 if (rider?.change.type === "apply") {
                     // Damage can bury the recipient or allocate other effects. A hit still

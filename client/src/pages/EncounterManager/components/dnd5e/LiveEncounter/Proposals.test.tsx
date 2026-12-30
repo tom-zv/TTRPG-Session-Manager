@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { UseIntent, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UseDefinitionKey, UseIntent, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { changeEffects, heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -14,7 +14,7 @@ import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { spellRecordText, useFingerprint } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { spellRecordText, useFingerprint as fingerprintOf } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { crawler, creature, mira, sheetIntent, sheetSpell, spellRecord, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
@@ -1244,20 +1244,27 @@ test("the GM rechecks a ray on a private warded target and cannot roll through a
   ] } } }]));
 });
 
-test("a phone sends a Chromatic Orb with the damage type changed after the roll was entered", async () => {
-  const orb = spellDefinition("xphb/chromatic-orb")!;
-  orb.text = spellRecordText(spellRecord("orb"));
-  orb.ordinaryClass!.components = useFingerprint("V, S", "");
-  const spell = sheetSpell("orb", "orb", { availability: "preparable" });
+/** Mira as a Wizard with one prepared level choice, whose stand-in text the definition accepts. */
+function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch", definitionKey: UseDefinitionKey, level: number) {
+  const definition = spellDefinition(definitionKey)!;
+  definition.text = spellRecordText(spellRecord(key));
+  definition.ordinaryClass!.components = fingerprintOf("V, S", "");
+  const spell = sheetSpell(key, key, { availability: "preparable" });
   const base = mira({ instanceId: PC, build: build => {
     const owner = build.classes.find(row => row.origin.name === "Wizard")!;
-    owner.origin.applied = [pcSpellMark(spell.id, "level", 1, "classLevel")];
+    owner.level = level;
+    owner.origin.applied = [pcSpellMark(spell.id, "level", level, "classLevel")];
     build.spellSources = [{ ...build.spellSources[1], origin: { name: "Wizard", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [spell] }];
     build.playChoices = { actions: { [`spell:${build.spellSources[0].id}:${spell.id}`]: true } };
   } });
   const current = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: sheet.context,
     play: { ...base.play, preparedSpellIds: [spell.id] } }), featureCatalog: base.featureCatalog };
   server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(current)));
+  return { current, source: { kind: "pcSpell", sourceId: current.build.spellSources[0].id, spellId: spell.id } as const };
+}
+
+test("a phone sends a Chromatic Orb with the damage type changed after the roll was entered", async () => {
+  withWizardSpell("orb", "xphb/chromatic-orb", 1);
   joined(false);
   const user = open("phone");
   const form = await openFromSheet(user, /Chromatic Orb.*Wizard/, "Chromatic Orb action");
@@ -1278,3 +1285,60 @@ test("a phone sends a Chromatic Orb with the damage type changed after the roll 
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).toMatchObject({ kind: "send", intent: { choice: "cold", rolls: { kind: "attack", damage: { totals: [14] } } } });
 });
+
+test("a phone sends a missed Acid Arrow with the damage to halve", async () => {
+  withWizardSpell("acidArrow", "xphb/melfs-acid-arrow", 3);
+  joined(false);
+  const user = open("phone");
+  const form = await openFromSheet(user, /Acid Arrow.*Wizard/, "Melf's Acid Arrow action");
+  await choose(user, form, /Goblin/);
+  await user.click(form.getByRole("button", { name: "Miss" }));
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  expect(form.getByText("Miss · half damage")).toBeVisible();
+  const damage = form.getByLabelText("acid damage before halving");
+  await user.click(form.getAllByRole("button", { name: "Roll" }).at(-1)!);
+  expect(damage).not.toHaveValue("");
+  await user.clear(damage);
+  await type(user, damage, "9");
+  await user.click(send);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { rolls: { kind: "attack", grade: "miss", damage: { by: "rolled", totals: [9] } } } });
+});
+
+async function reviewWizard({ current, source }: ReturnType<typeof withWizardSpell>, castLevel: number, rolls: UseRolls, name: string) {
+  const row = proposal();
+  const intent = { ...sheetIntent(current, source, { kind: "slot", poolId: `slot:${castLevel}`, marked: false }, rolls),
+    turn: row.intent.turn, actor: row.intent.actor, targets: row.intent.targets };
+  proposals = [{ ...row, intent, castLevel, dc: undefined }];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: new RegExp(`Review · .*${name}`) }));
+  return { user, form: within(await screen.findByRole("region", { name: name + " action" })) };
+}
+
+test("the GM returns a missed Acid Arrow with its damage corrected", async () => {
+  const wizard = withWizardSpell("acidArrow", "xphb/melfs-acid-arrow", 3);
+  const { user, form } = await reviewWizard(wizard, 2, { kind: "attack", grade: "miss", damage: { by: "rolled", totals: [9] } }, "Melf's Acid Arrow");
+  expect(await form.findByText("Miss · 4 damage")).toBeVisible();
+  const damage = form.getByLabelText("acid damage before halving");
+  await user.clear(damage);
+  await type(user, damage, "11");
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "return", review: { rolls: { grade: "miss", damage: { totals: [11] } } } }]));
+});
+
+test.each([[false, /Mira regains 5 HP/], [true, /Mira can’t regain HP until Chill Touch ends/]])(
+  "the GM reads what a Vampiric Touch gives its caster (under Chill Touch: %s) and can apply it", async (chilled, text) => {
+    const wizard = withWizardSpell("vampiricTouch", "xphb/vampiric-touch", 5);
+    const encounter = joined(false);
+    if (chilled) {
+      const board = rosterState(encounter);
+      encounter.effects = changeEffects(normalizeEffects(board), board, { type: "apply", source: GOBLIN, targets: [{ instanceId: PC }],
+        preset: { name: "Chill", concentration: false }, cast: { name: "chillTouch", printing: "revised" } })!;
+    }
+    const { form } = await reviewWizard(wizard, 3, { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [11] } }, "Vampiric Touch");
+    expect(await form.findByText(text)).toBeVisible();
+    await waitFor(() => expect(form.getByRole("button", { name: "Apply" })).toBeEnabled());
+  });

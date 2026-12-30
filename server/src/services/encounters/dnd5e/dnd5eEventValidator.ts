@@ -4,7 +4,7 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest, knownDefenseFacts } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -353,7 +353,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       }
       if (saveDefenses !== undefined || saveDc !== undefined) return false;
       if (rolls.kind !== "attack") return defenses === undefined;
-      const hit = rolls.grade !== "miss";
+      const hit = rolls.grade !== "miss" || damagesOnMiss(parsed.value.definition.key);
       return targets.length === 1 && (hit ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
     }
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);

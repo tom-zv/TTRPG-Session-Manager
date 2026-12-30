@@ -39,6 +39,7 @@ export type UseDefinitionKey =
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/heal" | "xphb/mass-heal" | "xphb/power-word-heal" | "xphb/armor-of-agathys"
   | "xphb/power-word-fortify" | "xphb/steel-wind-strike" | "xphb/chromatic-orb" | "xphb/sorcerous-burst" | "xphb/witch-bolt"
+  | "xphb/melfs-acid-arrow" | "xphb/vampiric-touch"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
@@ -212,6 +213,8 @@ export interface UseLasting {
   keepsImmune?: true;
   /** A missed attack leaves it too, as concentration that starts with the cast. */
   evenOnMiss?: true;
+  /** It sits on the caster, whoever the attack was made against. */
+  onCaster?: true;
 }
 
 /** What the caster picks at cast and the lasting application records. */
@@ -240,8 +243,9 @@ export type UseResolution =
     each?: true; melee?: boolean;
     agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
   }
-  /** `chosen`: the caster names the damage type with `UseIntent.choice`. The parts have none until then. */
-  | { kind: "attack"; melee?: boolean; agonizing?: number; chosen?: true; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
+  /** `chosen`: the caster names the damage type with `UseIntent.choice`. The parts have none until then.
+   * `onMiss`: a miss rolls the ordinary damage too and deals this share of it. `drains`: see `drainedHealing`. */
+  | { kind: "attack"; melee?: boolean; agonizing?: number; chosen?: true; onMiss?: "half"; drains?: true; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
     kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
     /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
@@ -397,8 +401,9 @@ export type UseOutcome = UseMember & {
     | { kind: "heal"; amount: number | "full" }
     /** Temporary HP offered. Only the server, on the locked row, says whether the target keeps its own. */
     | { kind: "grant"; amount: number }
-    /** Whole portions with the share to take of each, as the damage review reads them. */
-    | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };
+    /** Whole portions with the share to take of each, as the damage review reads them. `drained`: the spell's own part,
+     * without a Hex die, when it heals its caster. */
+    | { kind: "damage"; portions: DamagePortion[]; share: RolledShare; drained?: DamagePortion[] };
   /** Whether the lasting application is due. Independent of the damage it takes. */
   affected: boolean;
 };

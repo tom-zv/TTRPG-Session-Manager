@@ -139,4 +139,30 @@ export const ATTACK_SPELLS: readonly SpellDefinition[] = [
       lasting: { preset: "core/spells/witch-bolt", conditions: [], concentration: true, evenOnMiss: true },
     }, checks: "lightning",
   },
+  {
+    // PHB 2024 p. 297. The preset only reminds at that turn's end: it names no damage that comes due.
+    key: "xphb/melfs-acid-arrow", revision: 1, name: "Melf's Acid Arrow", book: "XPHB", level: 2, text: "04f1nvtuin3", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Wizard"], components: "0294c3t083h" },
+    school: "evocation", checksCast: true,
+    byHand: ["Check V, S and M (powdered rhubarb leaf). Ranged attack within 90 feet. A miss deals half of the damage rolled and nothing later."],
+    slotByHand: level => `After a hit, roll ${level}d4 Acid at the end of the target’s next turn and apply it with Damage. Whether a critical hit doubles those dice is the GM’s call.`,
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "attack", onMiss: "half", damageType: "acid", dice: { sides: 4, count: 4, perLevel: 1 },
+      lasting: { preset: "core/spells/melf-s-acid-arrow", conditions: [], concentration: false },
+    }, checks: "acid",
+  },
+  {
+    // PHB 2024 p. 337
+    key: "xphb/vampiric-touch", revision: 1, name: "Vampiric Touch", book: "XPHB", level: 3, text: "1dicnsxchrv", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    school: "necromancy", checksCast: true,
+    byHand: ["Check V and S. On a hit the caster regains half the damage dealt. It concentrates even on a miss."],
+    slotByHand: level => `On later turns an Action repeats the attack for ${level}d6 Necrotic. Apply it with Damage and Heal.`,
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: {
+      kind: "attack", melee: true, drains: true, damageType: "necrotic", dice: { sides: 6, count: 3, perLevel: 1 },
+      lasting: { preset: "core/spells/vampiric-touch", conditions: [], concentration: true, evenOnMiss: true, onCaster: true },
+    }, checks: "necrotic",
+  },
 ];

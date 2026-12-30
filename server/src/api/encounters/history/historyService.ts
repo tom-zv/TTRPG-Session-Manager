@@ -1,5 +1,5 @@
 import { changeProposal, listProposals, type IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
-import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { drainsTarget, grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
@@ -156,6 +156,8 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   // A target that kept its own temporary HP left no event, so the row reads the same with or without one.
   const divided = !!action.actionUse && grantsTempHp(action.actionUse.request.intent.definition.key);
   if (divided) labels.add("Temporary HP divided");
+  // Whether and how much a hit healed its caster would tell what the target's defenses left of it.
+  const drained = !exact && !!action.actionUse?.attack && action.actionUse.attack !== "miss" && drainsTarget(action.actionUse.request.intent.definition.key);
   if (action.actionUse) {
     const { label, attack, alreadyMarked } = action.actionUse;
     if (gm || own) {
@@ -180,12 +182,13 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
     else if (outcomes.every(result => result.status === "zero")) labels.add("No damage");
     else labels.add(`Damage ${outcomes.map(result => result.status === "zero" ? 0 : result.amount).join(" / ")}`);
   }
+  if (drained) labels.add("Heals half the damage dealt");
   for (const event of action.appliedEvents) {
     switch (event.type) {
       case "damage":
         if (!outcomes && !(strikes && (gm || own))) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
-      case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
+      case "heal": if (!drained) labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
       case "setTempHp":
         // Only the GM's row says it was a correction. A player reads that HP changed, also with exact HP.
         if (event.values.correction) {

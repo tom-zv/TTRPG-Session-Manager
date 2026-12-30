@@ -119,7 +119,7 @@ const spells = {
     id: 120, name: "Power Word Heal", level: 9, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. Heal one creature entirely.", higherLevels: undefined,
   },
-  // Stand-in text for the next five: a test sets the definition's `text` and components to match.
+  // Stand-in text for the next seven: a test sets the definition's `text` and components to match.
   fortify: {
     id: 121, name: "Power Word Fortify", level: 7, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. Divide temporary Hit Points among creatures.", higherLevels: undefined,
@@ -139,6 +139,14 @@ const spells = {
   witchBolt: {
     id: 125, name: "Witch Bolt", level: 1, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
     description: "Stand-in text. A lasting arc.", higherLevels: "Stand-in text.",
+  },
+  acidArrow: {
+    id: 126, name: "Melf's Acid Arrow", level: 2, range: "90 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. A splash of Acid now and later.", higherLevels: "Stand-in text.",
+  },
+  vampiricTouch: {
+    id: 127, name: "Vampiric Touch", level: 3, range: "Self", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. Harm that heals its caster.", higherLevels: "Stand-in text.",
   },
   // Stand-in text for the next three: a test sets the definition's `text` to match.
   command: {

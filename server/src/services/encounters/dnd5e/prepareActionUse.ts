@@ -17,7 +17,7 @@ import { choiceName, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { reviewUse, useCommitIssue, type UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { drainedHealing, reviewUse, useCommitIssue, type UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
@@ -39,7 +39,8 @@ type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetU
   | { stabilize: Extract<DnD5eEncounterEvent, { type: "stabilize" }> }
   /** Temporary HP divided among others, which only the locked review can authorize. */
   | { grants: Extract<DnD5eEncounterEvent, { type: "setTempHp" }>[] }
-  | { hit?: DamageRequest }
+  /** `drain`: what the caster regains from the hit, unless something keeps it from regaining HP by then. */
+  | { hit?: DamageRequest; drain?: Extract<DnD5eEncounterEvent, { type: "heal" }> }
   | { strikes: PreparedStrike[] }
 );
 
@@ -108,13 +109,13 @@ function checkSurvival(offer: DeathPrevention | undefined, amount: number, targe
   if (preventsZero(current, amount)) throw new Error("A target can choose to stay above 0 HP. Cast from the sheet and use Damage.");
 }
 
-/** One printed weapon or spell attack. The rider on a hit is independent of the HP change. */
+/** One printed weapon or spell attack. The rider on a hit is independent of the HP change. A miss can still deal a share. */
 function attackOutcome(state: DnD5eEncounterState, request: UseActionRequest, outcome: UseOutcome, defenses = request.defenses) {
   const { actor, turn: { runId } } = request.intent;
   const { instanceId, templateId, result: attack, effect } = outcome;
   const target = { instanceId, templateId };
-  if (attack === "miss" && !defenses) return { attack, hit: undefined } as const;
-  if ((attack !== "critical" && attack !== "hit") || !defenses || effect.kind !== "damage" ||
+  if (attack === "miss" && effect.kind === "none" && !defenses) return { attack, hit: undefined } as const;
+  if ((attack !== "critical" && attack !== "hit" && attack !== "miss") || !defenses || effect.kind !== "damage" ||
     (attack === "critical" && defenses.criticalProtection)) throw new Error("Review the hit and target defenses.");
   const { portions, share } = effect;
   if (damageRulingChoices({ targetId: target.instanceId, mode: "rolled", portions, share, defenses: defenses.defenses }).size) {
@@ -150,7 +151,7 @@ async function prepareStrikes(
   });
   const offers = await readMasteries(db, viewer, state.id, attacks.flatMap(({ hit }) => hit?.recipients ?? []));
   return attacks.map(({ targetId, attack, hit }) => {
-    if (!hit) return { targetId, attack };
+    if (!hit || attack === "miss") return { targetId, attack: "miss" };
     return { targetId, attack, resolve(target) {
       const recipient = hit.recipients[0].recipient;
       const damage = prepareDamageRequest(hit, {
@@ -281,6 +282,9 @@ export async function prepareActionUse(
     const { attack, hit } = attackOutcome(state, request, outcomes[0]);
     record.attack = attack;
     prepared.hit = hit;
+    // The hit is refused unless these defenses still hold, so its healing rests on the same ones.
+    const amount = request.defenses ? drainedHealing(outcomes[0], request.defenses.defenses) : 0;
+    if (amount) prepared.drain = { type: "heal", values: { source, amount, targetId: actor.instanceId } };
   } else if (resolution.kind === "stabilize") {
     const [outcome] = outcomes;
     if (outcomes.length !== 1 || outcome.effect.kind !== "stabilize") throw new Error("Missing stabilization outcome.");

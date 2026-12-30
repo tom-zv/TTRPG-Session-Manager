@@ -1,5 +1,5 @@
 import type { ActionProposal, ProposalCommand, ProposalReview, SaveAnswers } from "shared/DTO/actionProposals.js";
-import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { attackNote, hexNote, strikeRolls } from "./strikes.js";
@@ -26,7 +26,7 @@ function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: r
   if (kind === "attack") {
     const grade = use.attack;
     const totals = [input, ...use.otherTotals ?? []].map(text => parseAmount(text, true));
-    return { kind, ...attackNote(use), ...(grade && { grade }), ...((grade === "hit" || grade === "critical") && { damage: { by: "rolled" as const, totals } }),
+    return { kind, ...attackNote(use), ...(grade && { grade }), ...(grade && (grade !== "miss" || damagesOnMiss(definition.key)) && { damage: { by: "rolled" as const, totals } }),
       ...hexNote({ grade, hex: use.hex }) };
   }
   const damage = parseAmount(input, true);

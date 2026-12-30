@@ -125,12 +125,13 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   }
   // Spells whose damage features can add to after the roll, which the attack's own total leaves out.
   if (definition.resolution.kind === "attacks" && definition.resolution.each ||
-      definition.resolution.kind === "attack" && (definition.resolution.chosen || definition.key === "xphb/witch-bolt")) {
+      definition.resolution.kind === "attack" && definition.ordinaryClass) {
     for (const name of ["Fire's Burn", "Frost's Chill", "Celestial Revelation"]) {
       if (has(name)) notes.push(`Add ${name}'s extra damage with Damage.`);
     }
-    if (definition.key === "xphb/chromatic-orb" || definition.key === "xphb/witch-bolt") {
-      if (has("Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
+    const melee = !!definition.resolution.melee;
+    if (definition.level > 0 && definition.resolution.kind === "attack") {
+      if (!melee && has("Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
       if (has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
     }
   }
@@ -264,7 +265,8 @@ function spellResolution({ resolution, targeting, level, slotVariants, slotRemin
       const part = (base: number) => burstRoll(useRoll(base, sides, flat), sides, extra);
       return {
         kind: "attack", bonus: spell.attack, ...invocation, ...(resolution.melee && { melee: true }),
-        ...(resolution.chosen && { chosen: true as const }), ...(resolution.lasting && { lasting: resolution.lasting }),
+        ...(resolution.chosen && { chosen: true as const }), ...(resolution.onMiss && { onMiss: resolution.onMiss }),
+        ...(resolution.drains && { drains: true as const }), ...(resolution.lasting && { lasting: resolution.lasting }),
         damage: [{ damageType: resolution.damageType, roll: part(dice), critical: part(dice * 2) }],
       };
     }
@@ -310,11 +312,13 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   // Arcane Firearm changes only Artificer casts, which a checked cast never is.
   const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)
     && !(definition.checksCast && /^Arcane Firearm$/i.test(feature.source.name.trim()))) };
+  const drains = resolution.kind === "attack" && !!resolution.drains;
   const changes = checks === "healing" ? healingFeatures(build, name)
-    : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
+    : [...new Set([...[checks].flat().flatMap(type => damageFeatures(build, type, definition)), ...drains ? healingFeatures(build, name) : []])];
   // An attack spell has no save for the features that only change one.
   const attackRiders = key === "xphb/steel-wind-strike" ? /^(?:Overchannel|Spell Overload)$/i
-    : key === "xphb/witch-bolt" ? /^(?:Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
+    : drains ? /^(?:Overchannel|Spell Overload|Necromancy Spellbook|Undead Vitality|Necromancy Adept)$/i
+    : key === "xphb/witch-bolt" || key === "xphb/melfs-acid-arrow" ? /^(?:Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : definition.choice
     ? /^(?:Enhanced Bond|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : undefined;
@@ -331,8 +335,8 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     if ((riders.test(feature.source.name) || soul) && !changes.includes(feature.name)) changes.push(feature.name);
   }
   if (!changes.length) return null;
-  return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
-    + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
+  return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : drains ? "damage or healing" : "damage"}. `
+    + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : drains ? "Damage and Heal" : "Damage"}.`);
 }
 
 /** A reviewed cantrip still needs the sheet's permission and casting time, even with no counter. */

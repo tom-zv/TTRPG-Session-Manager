@@ -3,9 +3,9 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { damagesOnMiss, selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { hexDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
-import { hexStays, reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { drainedHealing, hexStays, reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
@@ -67,7 +67,8 @@ export function ReviewUse(props: ChoiceProps) {
   // Never attach the current penalty to an answer entered before a target or ward changed.
   const changed = attacking && stored.bladeWard !== bladeWard && !!(stored.attack || stored.attackTotal);
   const use = changed ? { ...stored, attack: undefined, attackTotal: undefined, rolledAttack: undefined, otherTotals: undefined, hex: undefined } : stored;
-  const needsDamage = attacking && (use.attack === "hit" || use.attack === "critical");
+  const missed = use.attack === "miss";
+  const needsDamage = attacking && !!use.attack && (!missed || !!definition && damagesOnMiss(definition.key));
   const saved: StrikeDraft[] = (use.strikes ?? []).map(row => {
     const current = row.instanceId !== undefined && picked.some(t => t.instanceId === row.instanceId) ? wards.get(row.instanceId) : undefined;
     return current === row.bladeWard ? row : { instanceId: row.instanceId };
@@ -206,6 +207,12 @@ export function ReviewUse(props: ChoiceProps) {
     const gain = heal.amount === "full" ? missing : Math.min(heal.amount, missing);
     return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${heal.amount !== "full" && gain < heal.amount ? " (at maximum)" : ""}`;
   };
+  /** What the caster gets back from its own hit. Only the GM reads it, as it tells what the target's defenses left. */
+  const regained = (heal: number) => {
+    if (spellRiders(roster?.effects, actor.instanceId, "chillTouch").length) return `${actorName} can’t regain HP until Chill Touch ends`;
+    const gain = Math.min(heal, Math.max(0, actor.maxHp - actor.currentHp));
+    return `${actorName} regains ${gain} HP${gain < heal ? " (at maximum)" : ""}`;
+  };
   if (kind === "tempHp") {
     outcome = effect?.kind === "tempHp" ? `Temporary HP: ${actor.tempHp} → ${effect.amount}` : `Current temporary HP: ${actor.tempHp}`;
   }
@@ -221,12 +228,13 @@ export function ReviewUse(props: ChoiceProps) {
       else {
         const condition = target && conditions.length ? conditionPreview(target, conditions) : undefined;
         if (condition?.ruling) blocked ??= "A conditional immunity needs a ruling. Resolve this action manually.";
-        outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", condition?.label ??
+        const drained = effect.drained && preview ? drainedHealing(preview.outcomes[0], facts.defenses) : undefined;
+        outcome = [missed && "Miss", hit.status === "zero" ? "No damage" : hit.amount + " damage", drained !== undefined && regained(drained), condition?.label ??
           (preview?.lasting ? affectedLabel(definition.key, entry.name) : undefined)].filter(Boolean).join(" · ");
       }
     }
-  } else if (attacking && use.attack === "miss") {
-    outcome = preview?.lasting ? `Miss · no damage · ${affectedLabel(definition.key, entry.name)}` : "Miss · no damage";
+  } else if (attacking && missed) {
+    outcome = needsDamage ? "Miss · half damage" : preview?.lasting ? `Miss · no damage · ${affectedLabel(definition.key, entry.name)}` : "Miss · no damage";
   }
   const affected = new Set(buff ? preview?.lasting?.recipients.map(entry => entry.instanceId) : []);
   const recipient = (member: DnD5eEntity): Recipient => ({
@@ -252,8 +260,8 @@ export function ReviewUse(props: ChoiceProps) {
   const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : [] :
     // A fixed grant has nothing to enter.
     resolution?.kind === "tempHp" ? resolution.roll.min === resolution.roll.max ? [] : [field("Temporary HP", resolution.roll, 0)] :
-    needsDamage ? parts.map((part, i) => field(part.damageType ? part.damageType + " damage" : "Damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
-  if (needsDamage && target && hexed.has(target.instanceId)) {
+    needsDamage ? parts.map((part, i) => field((part.damageType ? part.damageType + " damage" : "Damage") + (missed ? " before halving" : ""), use.attack === "critical" ? part.critical : part.roll, i)) : [];
+  if (needsDamage && !missed && target && hexed.has(target.instanceId)) {
     const { text } = hexDice(use.attack);
     fields.push({ label: "Hex: necrotic damage", dice: text, value: use.hex ?? "", change: hex => change({ hex }),
       roll: () => change({ hex: String(rollDice(text).total) }) });
