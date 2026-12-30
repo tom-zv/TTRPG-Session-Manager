@@ -40,7 +40,8 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, COPY, LIN, ORIN, reactionTable } from "../../fixtures/reactionTable.js";
 import { damage, encounterRequest, turnRequest } from "../../fixtures/encounters.js";
-import { emitWithAck } from "../../support/socket.js";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { emitWithAck, waitForEvent } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
 
 const spells = join(pinnedData, "spells/spells-xphb.json");
@@ -869,6 +870,16 @@ test("The third recorded success stabilizes in the same reversible operation and
   expect((await t.stored()).entityStates[LIN]).toEqual(before);
   await t.reverse(operationId);
   expect((await t.stored()).entityStates[LIN]).toEqual(after);
+
+  // A manual correction from Stable to dying can leave both counters and all HP unchanged.
+  const socket = t.player.socket;
+  expect(await emitWithAck(socket, PcSheetSocketEvents.WATCH, { watchId: "lin", campaignId: t.campaign.id, entityId: t.lin }))
+    .toEqual({ success: true });
+  const changed = waitForEvent(socket, PcSheetSocketEvents.CHANGED);
+  await t.player.send({ type: "setDeathSaves", values: { targetId: LIN, successes: 0, failures: 0 } });
+  expect(await changed).toEqual([{ reason: "live-vitals" }]);
+  expect((await t.sheet()).context.authority).toMatchObject({ kind: "live", combat: { deathSaveSuccesses: 0, deathSaveFailures: 0 } });
+  expect((await t.sheet()).context.authority).not.toHaveProperty("combat.stable");
 });
 
 test.skipIf(!pinned)("Bane holds only those who failed, adds no condition, and Undo and Redo move it with its slot", async () => {

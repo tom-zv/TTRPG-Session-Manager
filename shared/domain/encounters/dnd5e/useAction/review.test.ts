@@ -560,7 +560,7 @@ describe("what the board gives each seat", () => {
     expect(facts(false)).not.toHaveProperty("canStabilize");
     expect(facts(true).canStabilize).toBe(true);
     expect(facts(true, false).canStabilize).toBe(false);
-    roster.settings.visibility.monsterHp = "exact";
+    roster.settings = { ...roster.settings, visibility: { ...roster.settings.visibility, monsterHp: "exact" } };
     expect(facts(false).canStabilize).toBe(true);
     target.displayName = "Stranger";
     expect(facts(false)).not.toHaveProperty("canStabilize");

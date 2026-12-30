@@ -149,7 +149,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
   if (resolution.kind === "stabilize" && rolls.kind === "stabilize") {
     for (const target of targets) {
       if (target.canStabilize === false || seat === "gm" && target.canStabilize === undefined) {
-        issues.block("targetKind", "Choose a living creature at 0 HP that uses death saves.", { instanceId: target.instanceId });
+        issues.block("targetKind", "Choose a creature at 0 HP that uses death saves and isn’t dead.", { instanceId: target.instanceId });
       }
     }
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "stabilize" }, affected: false })) };

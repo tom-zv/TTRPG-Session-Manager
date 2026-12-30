@@ -81,6 +81,7 @@ test("Positive HP and death saves that are still running are reasons, finished o
   expect(judge(board, 2)).toMatchObject({ hp: 5 });
   expect(judge(board, 3, { role: "pc" })).toMatchObject({ deathSaves: { successes: 1, failures: 2 } });
   expect(judge(board, 3, { role: "pc", deathSaveFailures: 3 })).toBeNull();
+  expect(judge(board, 3, { role: "pc", stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 })).toBeNull();
   // A creature without death saves is Down, whatever its counters say.
   expect(judge(board, 3)).toBeNull();
 });

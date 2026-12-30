@@ -221,7 +221,7 @@ export function ReviewUse(props: ChoiceProps) {
     : undefined;
   const subtitle = resolution?.kind === "attacks"
     ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
-    : resolution?.kind === "stabilize" ? `One living creature at 0 HP within ${resolution.range} feet · No healing`
+    : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"

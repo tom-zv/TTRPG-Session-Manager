@@ -86,14 +86,15 @@ test("Stability clears both counters without waking the target, and damage ends 
 });
 
 test("Corrections, recovery and reseeding cannot leave a stale Stable flag for the next fall.", () => {
-  for (const event of [
+  const events: DnD5eEncounterEvent[] = [
     { type: "setDeathSaves", values: { targetId: 0, successes: 0, failures: 1 } },
     { type: "heal", values: { targetId: 0, amount: 1 } },
     { type: "setCurrentHp", values: { targetId: 0, hp: 5 } },
     { type: "restoreFromGrave", values: { targetId: 0, hp: 1 } },
     { type: "seedPcVitals", values: { targetId: 0, carryRevision: 3 } },
     { type: "resetEncounter", values: {} },
-  ] satisfies DnD5eEncounterEvent[]) {
+  ];
+  for (const event of events) {
     const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, stable: true })] }));
     if (event.type === "restoreFromGrave") {
       apply(s, bury(0));
