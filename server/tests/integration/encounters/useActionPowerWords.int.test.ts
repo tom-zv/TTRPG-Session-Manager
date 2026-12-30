@@ -152,6 +152,10 @@ test.skipIf(!pinned).each([
   expect(await t.standing()).toEqual(before);
   await t.reverse(operationId, true);
   expect(await t.standing()).toEqual(after);
+  // Its branch was read from the HP it had, so other HP keep it from coming back.
+  await t.reverse(operationId, true);
+  await t.send(damage(CAPTAIN, 10));
+  await expect(t.reverse(operationId, true)).rejects.toThrow(/dependency/);
 });
 
 test.skipIf(!pinned)("a target immune to Stunned keeps nothing and the slot is still spent", async () => {
